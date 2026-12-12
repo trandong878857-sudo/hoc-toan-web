@@ -1,0 +1,19 @@
+ext {
+    minSdkVersion = 26
+    compileSdkVersion = 36
+    targetSdkVersion = 36
+    androidxActivityVersion = '1.13.0'
+    androidxAppCompatVersion = '1.8.0'
+    androidxCoordinatorLayoutVersion = '1.3.0'
+    // GHIM 1.18.0 thay vì 1.19.1 (10/12/2026): core 1.19.1 yêu cầu compileSdk >= 37 nhưng
+    // Google chưa phát hành platform 37 (sdkmanager: "Package platforms/android-37 not found").
+    // Khi platform 37 có mặt thì gỡ ghim này (và resolutionStrategy trong app/build.gradle) rồi về lại 1.19.1.
+    androidxCoreVersion = '1.18.0'
+    androidxFragmentVersion = '1.9.1'
+    coreSplashScreenVersion = '1.2.0'
+    androidxWebkitVersion = '1.17.1'
+    junitVersion = '4.13.2'
+    androidxJunitVersion = '1.3.0'
+    androidxEspressoCoreVersion = '3.7.0'
+    cordovaAndroidVersion = '15.1.0'
+}

@@ -1,0 +1,11 @@
+node_modules
+.bun-cache
+.env
+client/dist-cvm
+.test-mail-last.eml
+app.db-shm
+app.db-wal
+blobs/index.sqlite-shm
+blobs/index.sqlite-wal
+.git
+*.log

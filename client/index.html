@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Đặt giao diện sáng/tối + họ màu ngay trước khi trang vẽ để không
+         chớp màu: ưu tiên lựa chọn người dùng đã lưu trong trình duyệt
+         này, chưa có thì theo chế độ của thiết bị (sáng/tối) và họ màu
+         mặc định "green" (Xanh lá cây — theo trang thiết kế). Nút chuyển trong app ghi cùng
+         khóa "ht-theme" / "ht-color-theme" và cùng thuộc tính
+         data-theme / data-color-theme trên <html>. -->
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem("ht-theme");
+          var theme = saved === "dark" || saved === "light"
+            ? saved
+            : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", theme);
+          var colorSaved = window.localStorage.getItem("ht-color-theme");
+          var colorThemes = ["blue", "wine", "amber", "green", "violet", "minimal"];
+          document.documentElement.setAttribute("data-color-theme", colorThemes.indexOf(colorSaved) >= 0 ? colorSaved : "green");
+        } catch (e) { /* Trình duyệt chặn lưu trữ: app sẽ tự đặt lại khi chạy. */ }
+      })();
+    </script>
+    <!-- PWA: các thẻ link/meta (manifest, favicon, theme-color, icon iOS)
+         được chèn vào HTML đã build bởi client/build-standalone.mjs —
+         KHÔNG viết link file local ở đây vì Bun.build sẽ coi chúng là
+         asset và cố bundle/hash (sw.js và manifest cần URL ổn định).
+         File gốc nằm trong client/public/, copy nguyên vẹn vào dist. -->
+    <!-- Chữ cho trang thi trực tuyến /thi/<token> (theo trang thiết kế
+         "Thi online kiểu Azota"): Be Vietnam Pro + IBM Plex Mono, tải
+         riêng qua Google Fonts như KaTeX (xem build-standalone.mjs) —
+         nếu CDN không tới được, font stack trong theme.css sẽ dùng
+         system-ui / ui-monospace dự phòng. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" />
+    <title>Học Toán Online</title>
+    <script src="./src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div
+      data-generated-space-root=""
+      data-generated-space-slug="h-c-to-n-online"
+    ><div class="app-shell"><div class="loading full">Đang mở không gian học…</div></div><noscript><p style="padding:24px;text-align:center">Trang học cần JavaScript — hãy bật JavaScript trong trình duyệt rồi tải lại trang.</p></noscript></div>
+  </body>
+</html>
