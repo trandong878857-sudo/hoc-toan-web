@@ -1152,3 +1152,110 @@ export const siteNews = sqliteTable("site_news", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   publishedAt: integer("published_at", { mode: "timestamp_ms" }),
 });
+
+// ===== Hệ học tập thích ứng (migration 0058) =====
+// Cây kiến thức: mỗi nút một mã duy nhất (vd "12.1.3"), cha-con qua
+// parentId, formulaSummaryTex là tóm tắt công thức hiện cho học sinh
+// khi làm sai thật (không hiện khi đoán nhanh). grade/chapter là chữ
+// tự do khớp quy ước bank_questions.grade / students.grade.
+export const knowledgeNodes = sqliteTable("knowledge_nodes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  code: text("code").notNull().unique(),
+  title: text("title").notNull(),
+  grade: text("grade").notNull().default(""),
+  chapter: text("chapter").notNull().default(""),
+  formulaSummaryTex: text("formula_summary_tex").notNull().default(""),
+  parentId: integer("parent_id").references((): any => knowledgeNodes.id, { onDelete: "set null" }),
+  position: integer("position").notNull().default(0),
+});
+
+// Cạnh tiên quyết: muốn học nodeId thì nên vững prerequisiteNodeId trước;
+// weight là độ mạnh của quan hệ (dùng khi xếp ưu tiên ôn).
+export const knowledgePrerequisites = sqliteTable("knowledge_prerequisites", {
+  nodeId: integer("node_id").notNull().references(() => knowledgeNodes.id, { onDelete: "cascade" }),
+  prerequisiteNodeId: integer("prerequisite_node_id").notNull().references(() => knowledgeNodes.id, { onDelete: "cascade" }),
+  weight: real("weight").notNull().default(1),
+}, (table) => [
+  primaryKey({ columns: [table.nodeId, table.prerequisiteNodeId] }),
+]);
+
+// Siêu dữ liệu thích ứng của một câu hỏi — khóa đa hình
+// (questionSource, questionId): bank = bank_questions, library =
+// library_exam_questions, lesson = questions. Sinh một lần rồi cache
+// (adaptiveGenerateDistractors), không gọi AI lại cho cùng một câu.
+// irtA/irtB/irtC để NULL cho tới khi đủ dữ liệu hiệu chuẩn IRT
+// (>= 200 lượt/câu); healthStatus do adaptiveItemHealthRun gắn cờ.
+export const questionAdaptiveMeta = sqliteTable("question_adaptive_meta", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  questionSource: text("question_source", { enum: ["bank", "library", "lesson"] }).notNull(),
+  questionId: integer("question_id").notNull(),
+  knowledgeCodesJson: text("knowledge_codes_json").notNull().default("[]"),
+  difficultyLevel: integer("difficulty_level").notNull().default(2),
+  irtA: real("irt_a"),
+  irtB: real("irt_b"),
+  irtC: real("irt_c"),
+  distractorReasonsJson: text("distractor_reasons_json").notNull().default("[]"),
+  expectedTimeMs: integer("expected_time_ms").notNull().default(60000),
+  healthStatus: text("health_status", { enum: ["ok", "flagged", "disabled"] }).notNull().default("ok"),
+  healthReason: text("health_reason").notNull().default(""),
+}, (table) => [
+  uniqueIndex("question_adaptive_meta_source_question_unique").on(table.questionSource, table.questionId),
+]);
+
+// Nhật ký từng lượt làm một câu — nguồn sự thật cho BKT/IRT/item-health
+// và xuất dữ liệu ẩn danh. questionId = 0 là mốc "câu trên giấy quét
+// chưa khớp ngân hàng" (sourceType paper_scan). isRapidGuess: trả lời
+// nhanh bất thường (xem adaptive/rte.ts) — lượt đó không cộng mastery.
+export const studentAttemptEvents = sqliteTable("student_attempt_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  sourceType: text("source_type", { enum: ["quiz", "exam", "adaptive_drill", "paper_scan"] }).notNull(),
+  questionSource: text("question_source", { enum: ["bank", "library", "lesson"] }).notNull(),
+  questionId: integer("question_id").notNull(),
+  knowledgeCode: text("knowledge_code").notNull().default(""),
+  selectedOption: text("selected_option"),
+  isCorrect: integer("is_correct", { mode: "boolean" }).notNull().default(false),
+  timeSpentMs: integer("time_spent_ms").notNull().default(0),
+  answerChanges: integer("answer_changes").notNull().default(0),
+  hintsUsed: integer("hints_used").notNull().default(0),
+  isRapidGuess: integer("is_rapid_guess", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+// Trạng thái BKT + quên lãng của một học sinh ở một mã kiến thức.
+// pMastery là xác suất đã vững SAU lượt luyện gần nhất (chưa trừ quên);
+// pEffective lúc đọc mới tính suy giảm theo halfLifeDays kể từ
+// lastPracticedAt (adaptive/forgetting.ts) — không ghi đè pMastery
+// chỉ vì thời gian trôi.
+export const studentSkillMastery = sqliteTable("student_skill_mastery", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  knowledgeCode: text("knowledge_code").notNull(),
+  pMastery: real("p_mastery").notNull().default(0.1),
+  pInit: real("p_init").notNull().default(0.1),
+  pTransit: real("p_transit").notNull().default(0.15),
+  pSlip: real("p_slip").notNull().default(0.1),
+  pGuess: real("p_guess").notNull().default(0.2),
+  halfLifeDays: real("half_life_days").notNull().default(7),
+  lastPracticedAt: integer("last_practiced_at", { mode: "timestamp_ms" }),
+  streakCorrect: integer("streak_correct").notNull().default(0),
+  streakWrong: integer("streak_wrong").notNull().default(0),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  uniqueIndex("student_skill_mastery_student_code_unique").on(table.studentId, table.knowledgeCode),
+]);
+
+// Phiên hỏi ngược Socratic cho một câu học sinh làm sai: messagesJson
+// là [{role:"student"|"tutor", text, at}], tối đa 4 lượt tutor
+// (adaptive/socratic.ts), resolved khi học sinh tự sửa được.
+export const socraticSessions = sqliteTable("socratic_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  questionSource: text("question_source", { enum: ["bank", "library", "lesson"] }).notNull(),
+  questionId: integer("question_id").notNull(),
+  selectedOption: text("selected_option"),
+  messagesJson: text("messages_json").notNull().default("[]"),
+  resolved: integer("resolved", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});

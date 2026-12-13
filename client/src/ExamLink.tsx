@@ -14,12 +14,13 @@
 // Trang này LUÔN sáng (ghi đè biến màu trong phạm vi .exam-link) bất kể
 // chế độ sáng/tối đã lưu của app — theo đúng yêu cầu giao diện sáng.
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ExamAttemptQuestion, type ExamAttemptResult, type ExamAttemptResultItem, type ExamAttemptSubmitResult } from "./api";
 import { MathText } from "./MathText";
 import { SharedStemBlock, stemGroupsByIndex, stemGroupStarts } from "./SharedStem";
 import { ShortAnswerBoxes } from "./QuestionBank";
 import { formatActionError, toast } from "./Toast";
+import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 
 export function parseExamLinkToken(): string {
   try {
@@ -291,6 +292,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       return Number.isInteger(value) && value > 0 ? value : null;
     } catch { return null; }
   };
+  const queryClient = useQueryClient();
   const [submittedAttemptId, setSubmittedAttemptId] = useState<number | null>(() => loadSubmittedAttemptId());
   const rememberSubmittedAttemptId = (attemptId: number) => {
     setSubmittedAttemptId(attemptId);
@@ -600,7 +602,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       saveRetryTimersRef.current.clear();
       return api.submitExamAttempt({ attemptId: attemptRef.current!.attemptId, ...attemptAccess() });
     },
-    onSuccess: (data) => { setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) rememberSubmittedAttemptId(attemptRef.current.attemptId); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
+    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) rememberSubmittedAttemptId(attemptRef.current.attemptId); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
     onError: (error) => {
       autoSubmittedRef.current = false;
       const message = error instanceof Error ? error.message : String(error);
@@ -858,6 +860,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         {showAnswers && reviewRows.length ? <div className="exam-link-review">{reviewRows.map((row, rowIndex) => {
           const item = row.item;
           const hideThisAnswer = exam.hideWrongAnswers && item?.correct === false;
+          const rapidLocked = item?.correct === false && item.adaptive?.isRapidGuess === true;
           const group = reviewStemStarts.get(rowIndex);
           return <Fragment key={row.key}>
           {group ? <SharedStemBlock stem={group.stem} start={reviewRows[group.start]?.position ?? row.position} end={reviewRows[group.end]?.position ?? row.position} /> : null}
@@ -865,8 +868,9 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
             <legend><span>Câu {row.position}</span>{row.question ? <small>{TYPE_LABELS[row.question.questionType]} · Mức {row.question.level}</small> : null}</legend>
             {row.question ? <MathText>{row.question.promptTex}</MathText> : null}
             {item ? <div className="generated-solution"><b>{item.correct === null || item.correct === undefined ? "Câu tự luận — giáo viên đối chiếu đáp án" : item.correct ? "Chính xác" : "Chưa đúng"}</b>
-              {!hideThisAnswer && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
-              {!hideThisAnswer && item.explanationTex ? <MathText>{item.explanationTex}</MathText> : null}
+              {!hideThisAnswer && !rapidLocked && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
+              {!hideThisAnswer && !rapidLocked && item.explanationTex ? <MathText>{item.explanationTex}</MathText> : null}
+              {!hideThisAnswer && item.correct === false ? <AdaptiveWrongHelp questionId={item.questionId} adaptive={item.adaptive} accessCode={studentAccessCode || undefined} sessionToken={sessionToken || undefined} /> : null}
             </div> : <p className="form-note">Chưa có kết quả chấm cho câu này.</p>}
           </fieldset></Fragment>;
         })}</div> : showAnswers ? <p className="form-note">Bài này không có phần chấm theo từng câu để đối chiếu.</p> : <p className="form-note">Giáo viên đã tắt phần xem đáp án — em chỉ xem được điểm tổng.</p>}

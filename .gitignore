@@ -26,3 +26,5 @@ GoogleService-Info.plist
 *.pem
 *.key
 .DS_Store
+.media-secret
+.test-mail-last.eml

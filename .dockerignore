@@ -9,3 +9,4 @@ blobs/index.sqlite-shm
 blobs/index.sqlite-wal
 .git
 *.log
+.media-secret
