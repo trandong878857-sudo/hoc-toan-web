@@ -20,6 +20,7 @@ import { MathText } from "./MathText";
 import { SharedStemBlock, stemGroupsByIndex, stemGroupStarts } from "./SharedStem";
 import { ShortAnswerBoxes } from "./QuestionBank";
 import { formatActionError, toast } from "./Toast";
+import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 
 export function parseExamLinkToken(): string {
   try {
@@ -867,6 +868,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
             {item ? <div className="generated-solution"><b>{item.correct === null || item.correct === undefined ? "Câu tự luận — giáo viên đối chiếu đáp án" : item.correct ? "Chính xác" : "Chưa đúng"}</b>
               {!hideThisAnswer && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
               {!hideThisAnswer && item.explanationTex ? <MathText>{item.explanationTex}</MathText> : null}
+              {!hideThisAnswer && item.correct === false ? <AdaptiveWrongHelp questionId={item.questionId} adaptive={item.adaptive} accessCode={studentAccessCode || undefined} sessionToken={sessionToken || undefined} /> : null}
             </div> : <p className="form-note">Chưa có kết quả chấm cho câu này.</p>}
           </fieldset></Fragment>;
         })}</div> : showAnswers ? <p className="form-note">Bài này không có phần chấm theo từng câu để đối chiếu.</p> : <p className="form-note">Giáo viên đã tắt phần xem đáp án — em chỉ xem được điểm tổng.</p>}
