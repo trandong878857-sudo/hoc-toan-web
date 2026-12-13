@@ -19,7 +19,7 @@ import { buildDistractorPrompt, parseDistractorReasons, reasonForOption } from "
 import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocraticMessages, socraticTurnCount } from "./adaptive/socratic";
 import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
 import { assessItemHealth } from "./adaptive/itemHealth";
-import { isIrtReady } from "./adaptive/irt";
+import { calibrateItemParams, estimateTheta, selectNextItem } from "./adaptive/irt";
 import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
 
 // Thông tin thích ứng kèm kết quả từng câu (chỉ thêm trường optional —
@@ -6323,6 +6323,11 @@ function filterShareAttemptResults(attempt: ExamAttemptRow, closeAtMs: number | 
     return { score: null, total: null, results: [], scoreHidden: true, visibleAfter: closeAtMs };
   }
   const filtered = results.map((item) => {
+    // Đoán nhanh mà sai: khóa đáp án + lời giải (chỉ còn cảnh báo
+    // thích ứng) — kể cả kết quả cũ đã lưu kèm đáp án trong resultsJson.
+    if (item.correct === false && item.adaptive?.isRapidGuess) {
+      return { ...item, answerTex: "", explanationTex: "" };
+    }
     const hide = !attempt.showAnswers || (attempt.hideWrongAnswers && item.correct !== true);
     if (!hide) return item;
     // Ẩn đáp án câu sai thì phải ẩn cả gợi ý thích ứng của câu đó
@@ -8669,6 +8674,7 @@ async function findAdaptiveDrill(
   knowledgeCode: string,
   excludeQuestionId: number,
   difficultyLevel: number,
+  studentId?: number,
 ): Promise<AdaptiveResultInfo["drill"]> {
   const db = ctx.db<typeof schema>();
   const targetLevel = Math.max(1, difficultyLevel - 1);
@@ -8686,12 +8692,40 @@ async function findAdaptiveDrill(
       eq(schema.questionAdaptiveMeta.questionSource, "bank"),
       eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
     )).limit(500);
-  const metaIds = candidates
+  const metaRows = candidates
     .filter((row) => row.difficultyLevel <= targetLevel
-      && parseKnowledgeCodes(row.knowledgeCodesJson).includes(knowledgeCode))
-    .sort((a, b) => a.difficultyLevel - b.difficultyLevel)
-    .slice(0, 12)
-    .map((row) => row.questionId);
+      && parseKnowledgeCodes(row.knowledgeCodesJson).includes(knowledgeCode));
+  // Ưu tiên IRT khi ứng viên đã hiệu chuẩn: theta từ lịch sử thật của
+  // học sinh (câu có tham số), chọn tối đa thông tin Fisher; chưa có
+  // tham số thì fallback BKT + difficulty_level như cũ.
+  const irtRows = metaRows.filter((row) => row.irtA !== null && row.irtB !== null && row.irtC !== null);
+  let orderedRows = [...metaRows].sort((a, b) => a.difficultyLevel - b.difficultyLevel);
+  if (irtRows.length) {
+    let theta = 0;
+    if (studentId) {
+      const recent = await db.select().from(schema.studentAttemptEvents)
+        .where(and(eq(schema.studentAttemptEvents.studentId, studentId),
+          eq(schema.studentAttemptEvents.isRapidGuess, false)))
+        .orderBy(desc(schema.studentAttemptEvents.id)).limit(100);
+      const metaByQ = new Map(candidates.map((row) => [row.questionId, row]));
+      theta = estimateTheta(recent.flatMap((event) => {
+        const meta = event.questionSource === "bank" ? metaByQ.get(event.questionId) : undefined;
+        return meta && meta.irtA !== null && meta.irtB !== null && meta.irtC !== null
+          ? [{ correct: event.isCorrect, params: { a: meta.irtA, b: meta.irtB, c: meta.irtC } }] : [];
+      }));
+    }
+    const picked: typeof irtRows = []; const used = new Set<number>([excludeQuestionId]);
+    while (picked.length < 12) {
+      const next = selectNextItem(theta,
+        irtRows.map((row) => ({ id: row.questionId, a: row.irtA as number, b: row.irtB as number, c: row.irtC as number })), used);
+      if (!next) break;
+      used.add(next.id);
+      const row = irtRows.find((r) => r.questionId === next.id);
+      if (row) picked.push(row);
+    }
+    orderedRows = [...picked, ...orderedRows.filter((row) => !picked.includes(row))];
+  }
+  const metaIds = orderedRows.slice(0, 12).map((row) => row.questionId);
   if (metaIds.length) {
     const questions = await db.select().from(schema.bankQuestions)
       .where(inArray(schema.bankQuestions.id, metaIds));
@@ -8805,6 +8839,7 @@ async function recordAdaptiveAttempts(
       drill = await findAdaptiveDrill(
         ctx, primaryCode, item.questionId,
         meta?.difficultyLevel ?? item.difficultyLevel ?? 2,
+        studentId,
       );
     }
     out.set(item.questionId, {
@@ -9842,6 +9877,12 @@ export const Actions = {
           for (const result of results) {
             const adaptive = adaptiveByQuestion.get(result.questionId);
             if (adaptive) (result as { adaptive?: AdaptiveResultInfo }).adaptive = adaptive;
+            // Sai do đoán nhanh: khóa đáp án + lời giải ngay ở máy chủ
+            // (correctIndex = -1 là dấu đã khóa), chỉ còn cảnh báo.
+            if (adaptive?.isRapidGuess && !result.correct) {
+              result.correctIndex = -1;
+              result.explanation = "";
+            }
           }
         } catch {
           // Việc nền — kết quả chấm vẫn trả bình thường.
@@ -14160,6 +14201,12 @@ export const Actions = {
         for (const result of results) {
           const adaptive = adaptiveByQuestion.get(result.bankQuestionId);
           if (adaptive) (result as { adaptive?: AdaptiveResultInfo }).adaptive = adaptive;
+          // Sai do đoán nhanh: khóa đáp án + lời giải ngay ở máy chủ,
+          // giao diện chỉ hiện cảnh báo khóa.
+          if (adaptive?.isRapidGuess && result.correct === false) {
+            result.answerTex = "";
+            result.explanationTex = "";
+          }
         }
       } catch {
         // Việc nền — kết quả chấm vẫn trả bình thường.
@@ -18290,11 +18337,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       } catch {
         // Việc nền — vẫn trả kết quả chấm câu ôn.
       }
+      // Sai do đoán nhanh: khóa đáp án + lời giải (correctIndex = -1),
+      // chỉ trả cờ để giao diện hiện cảnh báo khóa.
+      const lockSolution = isRapidGuess && !correct;
       return {
         correct,
-        correctIndex,
-        answerTex: OPTION_LETTERS[correctIndex] ?? row.answerTex,
-        explanationTex: row.explanationTex,
+        correctIndex: lockSolution ? -1 : correctIndex,
+        answerTex: lockSolution ? "" : (OPTION_LETTERS[correctIndex] ?? row.answerTex),
+        explanationTex: lockSolution ? "" : row.explanationTex,
         isRapidGuess,
       };
     },
@@ -18902,10 +18952,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             return {
               correct: row.isCorrect,
               totalScore: total && total.total ? (total.correct / total.total) * 10 : 0,
+              isRapidGuess: row.isRapidGuess,
             };
           });
         const assessment = assessItemHealth(samples);
         if (assessment.status === "flagged") flagged += 1;
+        const calibrated = calibrateItemParams(samples.filter((s) => !s.isRapidGuess));
         const existing = await getAdaptiveMeta(ctx, candidate.questionSource, candidate.questionId);
         if (existing) {
           // Không tự gỡ cờ disabled do người đặt; chỉ cập nhật ok/flagged.
@@ -18913,6 +18965,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             await db.update(schema.questionAdaptiveMeta).set({
               healthStatus: assessment.status,
               healthReason: assessment.reason,
+              ...(calibrated ? { irtA: calibrated.a, irtB: calibrated.b, irtC: calibrated.c } : {}),
             }).where(eq(schema.questionAdaptiveMeta.id, existing.id));
           }
         } else {
@@ -18921,6 +18974,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             questionId: candidate.questionId,
             healthStatus: assessment.status,
             healthReason: assessment.reason,
+            ...(calibrated ? { irtA: calibrated.a, irtB: calibrated.b, irtC: calibrated.c } : {}),
           });
         }
         results.push({
@@ -18930,7 +18984,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           pValue: assessment.pValue,
           correlation: assessment.correlation,
           status: assessment.status,
-          irtReady: isIrtReady(assessment.attempts),
+          irtReady: calibrated !== null,
           reason: assessment.reason,
         });
       }

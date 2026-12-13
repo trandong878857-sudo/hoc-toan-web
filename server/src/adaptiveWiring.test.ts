@@ -211,4 +211,86 @@ describe("nối submit vào thích ứng", () => {
     expect(seededAgain.nodesInserted).toBe(0);
     expect(seededAgain.edgesInserted).toBe(0);
   });
+
+  test("sai do đoán nhanh: máy chủ khóa đáp án + lời giải ở quiz, đề luyện, link thi và ôn nhanh", async () => {
+    const db = makeDb();
+    await setupStudent(db);
+    await seedKnowledge(db);
+    await insertBankDrillQuestions(db, 100);
+    await db.insert(schema.courses).values({ id: 1, title: "TOÁN 12 TEST", grade: "Lớp 12", status: "published", priceVnd: 0, ownerId: 0 });
+    await db.insert(schema.courseEnrollments).values({ studentId: 1, courseId: 1 });
+    await db.insert(schema.lessons).values({ id: 1, courseId: 1, title: "C3 · B9 Khoảng biến thiên", summary: "Mã bài 12.9" });
+    await db.insert(schema.questions).values({
+      id: 1, lessonId: 1, prompt: "Câu quiz?", optionA: "1", optionB: "2", optionC: "3", optionD: "4",
+      correctIndex: 1, explanation: "Đáp án B.", topic: "Thống kê", position: 1,
+    });
+    const quiz = await Actions.submitQuiz.handler(fakeCtx(db), {
+      lessonId: 1, answers: [0], timeSpentMsPerQuestion: [1000], sessionToken: TOKEN,
+    });
+    expect(quiz.results[0]?.adaptive?.isRapidGuess).toBe(true);
+    expect(quiz.results[0]?.correctIndex).toBe(-1);
+    expect(quiz.results[0]?.explanation).toBe("");
+
+    await db.insert(schema.bankQuestions).values({
+      id: 50, grade: "Lớp 12", lesson: "Bài 9: Khoảng biến thiên và khoảng tứ phân vị",
+      questionType: "multiple_choice", level: 1, promptTex: "Câu đề luyện?",
+      optionsJson: JSON.stringify(["1", "2", "3", "4"]), answerTex: "C",
+      explanationTex: "Đáp án C.", status: "approved", visibility: "public",
+    });
+    await db.insert(schema.generatedExams).values({
+      id: 20, title: "Đề luyện TEST", grade: "Lớp 12", durationMinutes: 45,
+      versionCode: "998", published: true, ownerId: 0,
+    });
+    await db.insert(schema.generatedExamQuestions).values({
+      examId: 20, bankQuestionId: 50, position: 1, optionOrderJson: "[]",
+    });
+    const exam = await Actions.submitGeneratedExam.handler(fakeCtx(db), {
+      examId: 20, answers: [{ bankQuestionId: 50, value: "0", timeSpentMs: 1000 }], sessionToken: TOKEN,
+    });
+    expect(exam.results[0]?.adaptive?.isRapidGuess).toBe(true);
+    expect(exam.results[0]?.answerTex).toBe("");
+    expect(exam.results[0]?.explanationTex).toBe("");
+
+    // Link thi nộp ngay (thời gian trung bình/câu rất ngắn) -> đoán nhanh.
+    await db.insert(schema.libraryExams).values({
+      id: 10, title: "ĐỀ THƯ VIỆN TEST", examType: "GK1", school: "THPT TEST",
+      province: "Tây Ninh", schoolYear: "2026-2027", status: "published",
+    });
+    await db.insert(schema.libraryExamQuestions).values({
+      id: 40, examId: 10, position: 1, questionType: "multiple_choice", level: 1,
+      promptTex: "Câu thư viện?", optionsJson: JSON.stringify(["1", "2", "3", "4"]),
+      answerTex: "B", explanationTex: "Đáp án B.", bankQuestionId: 100,
+    });
+    await db.insert(schema.examShareLinks).values({
+      id: 30, token: "tok-rapid-lock-test", libraryExamId: 10, examId: null, durationMinutes: 60,
+    });
+    await db.insert(schema.examAttempts).values({
+      id: 50, linkId: 30, studentId: 1, questionOrderJson: "[40]", optionOrderJson: "{}",
+      startedAt: new Date(), deadlineAt: new Date(Date.now() + 3600000), status: "in_progress",
+      resultVisibility: "immediate", showAnswers: true, hideWrongAnswers: false,
+    });
+    await db.insert(schema.examAttemptAnswers).values({
+      attemptId: 50, libraryQuestionId: 40, selectedValue: "0",
+    });
+    const link = await Actions.submitExamAttempt.handler(fakeCtx(db), {
+      attemptId: 50, sessionToken: TOKEN,
+    });
+    expect(link.results[0]?.adaptive?.isRapidGuess).toBe(true);
+    expect(link.results[0]?.answerTex).toBe("");
+    expect(link.results[0]?.explanationTex).toBe("");
+    // Xem lại kết quả cũ cũng vẫn khóa.
+    const again = await Actions.getExamAttemptResult.handler(fakeCtx(db), {
+      attemptId: 50, sessionToken: TOKEN,
+    });
+    expect(again.results[0]?.answerTex).toBe("");
+    expect(again.results[0]?.explanationTex).toBe("");
+
+    const drill = await Actions.adaptiveSubmitDrill.handler(fakeCtx(db), {
+      sessionToken: TOKEN, questionId: 100, selectedIndex: 0, timeSpentMs: 1000,
+    });
+    expect(drill.isRapidGuess).toBe(true);
+    expect(drill.correctIndex).toBe(-1);
+    expect(drill.answerTex).toBe("");
+    expect(drill.explanationTex).toBe("");
+  });
 });

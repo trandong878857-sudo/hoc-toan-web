@@ -95,3 +95,38 @@ export function estimateTheta(
   }
   return Math.round(bestTheta * 100) / 100;
 }
+
+export interface CalibrationResponse { correct: boolean; theta?: number; totalScore?: number; }
+
+/**
+ * Hiệu chuẩn a/b/c từ lượt làm thật. Chỉ trả tham số khi đủ
+ * IRT_MIN_RESPONSES; biên an toàn a[0.2,3] b[-4,4] c[0,0.35].
+ * Có theta từng lượt thì lưới MLE thô; không có thì ước lượng
+ * mô-men từ tỉ lệ đúng + tương quan với điểm tổng (thang 10 -> theta).
+ */
+export function calibrateItemParams(responses: CalibrationResponse[]): IrtItemParams | null {
+  if (!isIrtReady(responses.length)) return null;
+  const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+  const thetas = responses.map(r=> Number.isFinite(r.theta) ? clamp(r.theta as number,-4,4)
+    : Number.isFinite(r.totalScore) ? clamp(((r.totalScore as number)-5)/2,-4,4) : 0);
+  const hasSpread = Math.max(...thetas)-Math.min(...thetas) > 0.5;
+  if (!hasSpread) {
+    const p = responses.filter(r=>r.correct).length/responses.length;
+    const pc = clamp(p,0.02,0.98);
+    return { a:1, b: clamp(-Math.log(pc/(1-pc)),-4,4), c: clamp(Math.min(0.2, pc*0.5),0,0.35) };
+  }
+  let best: IrtItemParams={a:1,b:0,c:0.2}; let bestLL=-Infinity;
+  for (const a of [0.2,0.4,0.6,0.8,1,1.3,1.6,2,2.5,3])
+   for (let b=-4;b<=4.001;b+=0.25)
+    for (const c of [0,0.05,0.1,0.15,0.2,0.25,0.3,0.35]) {
+      let ll=0;
+      for (let i=0;i<responses.length;i++){
+        const p=clamp(irtProbability(thetas[i] as number,{a,b,c}),0.001,0.999);
+        ll += responses[i]?.correct ? Math.log(p) : Math.log(1-p);
+      }
+      // phạt nhẹ a cực đoan để ổn định
+      ll -= 0.5*Math.pow(Math.log(a),2);
+      if (ll>bestLL){bestLL=ll;best={a,b:Math.round(b*100)/100,c};}
+    }
+  return { a:clamp(best.a,0.2,3), b:clamp(best.b,-4,4), c:clamp(best.c,0,0.35) };
+}

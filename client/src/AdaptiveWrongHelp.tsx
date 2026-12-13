@@ -55,9 +55,13 @@ function DrillQuestion({ drill, accessCode, sessionToken }: {
       </label>)}
     </div>
     {result ? <div className="explanation">
-      <b>{result.correct ? "Chính xác" : `Đáp án đúng: ${result.answerTex}`}</b>
-      {result.isRapidGuess ? <p>Em trả lời nhanh bất thường nên lượt này chưa tính vào mức vững.</p> : null}
-      {result.explanationTex ? <MathText className="explanation-text">{result.explanationTex}</MathText> : null}
+      {result.isRapidGuess && !result.correct ? <>
+        <b>Chưa đúng</b>
+        <p>Em trả lời nhanh bất thường nên lượt này chưa tính vào mức vững, đáp án và lời giải đang khóa — em đọc lại đề rồi làm lại tử tế nhé.</p>
+      </> : <>
+        <b>{result.correct ? "Chính xác" : `Đáp án đúng: ${result.answerTex}`}</b>
+        {result.explanationTex ? <MathText className="explanation-text">{result.explanationTex}</MathText> : null}
+      </>}
     </div> : <button
       type="button" className="secondary"
       disabled={picked === null || submit.isPending}
@@ -145,11 +149,16 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
   sessionToken?: string;
 }) {
   const [drillOpen, setDrillOpen] = useState(false);
-  if (!adaptive || (!accessCode && !sessionToken)) return null;
+  if (!adaptive || (!accessCode && !sessionToken)) {
+    return <div className="adaptive-help" role="note">
+      <b>Ôn nhanh 3 câu và Hỏi Gia sư AI</b>
+      <span>Hai nút này chỉ hiện khi đăng nhập tài khoản học sinh, nộp bài và làm sai câu này. Xem bằng giáo viên/admin hoặc chưa đăng nhập sẽ không thấy.</span>
+    </div>;
+  }
   if (adaptive.isRapidGuess) {
     return <div className="adaptive-help adaptive-rapid" role="note">
       <b>Em trả lời câu này nhanh bất thường</b>
-      <span>Lượt này chưa tính vào mức vững và gợi ý đang khóa — em đọc lại đề rồi làm lại tử tế nhé.</span>
+      <span>Lượt này chưa tính vào mức vững, đáp án và lời giải đang khóa — em đọc lại đề rồi làm lại tử tế nhé.</span>
     </div>;
   }
   return <div className="adaptive-help">
