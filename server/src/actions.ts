@@ -4,7 +4,7 @@ import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } fro
 import { extractOrderCodeFromSepayPayload, loadSepayWebhookSecret, parseSepayWebhookPayload, SEPAY_WEBHOOK_PATH, verifySepaySignature } from "./sepay";
 export { SEPAY_WEBHOOK_PATH } from "./sepay";
 import { buildVietQrPayload, normalizeBankAccount, randomOrderCode, VIETQR_BANKS } from "./vietqr";
-import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or } from "drizzle-orm";
 import * as schema from "./schema";
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
@@ -27,7 +27,22 @@ function requireOwner(ctx: Ctx) {
   if (ctx.viewer?.isOwner !== true) throw new Error("Chỉ chủ sở hữu mới có thể thực hiện thao tác này.");
 }
 
-// ===== Đa giáo viên — Giai đoạn 1 (miễn phí hoàn toàn, không giới hạn) =====
+// Giai đoạn 1 (Alpha chốt 13/12/2026, cập nhật cùng ngày): giáo viên
+// TỰ ĐĂNG KÝ dùng dịch vụ cơ bản (ma trận, trộn đề, thư viện/ngân hàng
+// chung, tạo/gửi đề link/mã, chấm tự động, xem kết quả đề của mình);
+// chỉ bán khóa ghi sẵn do đơn vị vận hành bán; tính năng Lớp học (mở
+// lớp, quản lý thành viên, thông báo lớp, theo dõi/phân tích cả lớp)
+// khóa với giáo viên thường — giữ nguyên code cho giai đoạn sau. Admin
+// (owner) có quyền cao nhất nên vẫn quản lý lớp của mọi khóa. Công cụ
+// làm đề (ma trận/đề/link) KHÔNG qua cổng này.
+function requireClassFeatureOwner(ctx: Ctx) {
+  if (ctx.viewer?.isOwner !== true) throw new Error("Tính năng Lớp học đang khóa với giáo viên thường ở giai đoạn hiện tại. Chỉ quản trị mới quản lý lớp.");
+}
+
+// ===== Đa giáo viên — tự đăng ký, dịch vụ cơ bản (miễn phí) =====
+// status: pending = chưa xác thực email bằng mã 6 số (hoặc bị admin từ
+// chối, có rejectReason) — chưa dùng được dịch vụ; approved = đã xác
+// thực email; suspended = admin khóa.
 // Giáo viên đang hành động (acting teacher): chủ sở hữu (owner_id = 0)
 // hoặc một giáo viên ngoài (owner_id = id trong bảng teachers). Phiên
 // giáo viên là token lưu trong teacher_sessions; trình duyệt giữ trong
@@ -45,6 +60,15 @@ async function teacherBySessionToken(ctx: Ctx, token: string) {
   return teacher ?? null;
 }
 
+/** Giáo viên theo phiên CHỈ khi đã xác thực email (approved): pending
+ * (chưa xác thực / bị từ chối) và suspended coi như chưa đăng nhập ở
+ * các đường đọc dùng teacherToken trực tiếp (thư viện, workspace,
+ * khóa học, kho video...) — không lọt qua cổng resolveActingTeacher. */
+async function activeTeacherBySessionToken(ctx: Ctx, token: string) {
+  const teacher = await teacherBySessionToken(ctx, token);
+  return teacher && teacher.status === "approved" ? teacher : null;
+}
+
 /** Giáo viên đang hành động cho một thao tác phía giáo viên. */
 async function resolveActingTeacher(ctx: Ctx, args: { teacherToken?: string }): Promise<{ teacherId: number; isOwner: boolean; teacher?: typeof schema.teachers.$inferSelect }> {
   if (ctx.viewer?.isOwner === true) return { teacherId: 0, isOwner: true };
@@ -53,6 +77,11 @@ async function resolveActingTeacher(ctx: Ctx, args: { teacherToken?: string }): 
   const teacher = await teacherBySessionToken(ctx, token);
   if (!teacher) throw new Error("Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại.");
   if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+  if (teacher.status === "pending") {
+    throw new Error(teacher.rejectReason
+      ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
+      : "Tài khoản giáo viên chưa xác thực email. Hãy nhập mã 6 số đã gửi về email để kích hoạt tài khoản.");
+  }
   return { teacherId: teacher.id, isOwner: false, teacher };
 }
 
@@ -86,6 +115,38 @@ const ORDER_EXPIRY_MS = 24 * 3600 * 1000;
 function assertRowOwner<T extends { ownerId: number }>(row: T | undefined, teacherId: number): asserts row is T {
   if (!row) throw scopeError();
   if (row.ownerId !== teacherId) throw scopeError();
+}
+
+/** Admin (owner) có quyền cao nhất với nội dung của giáo viên cộng tác:
+ * sửa/xóa/xuất bản/xem kết quả đề, ma trận, ngân hàng, thư viện, link
+ * thi và video của giáo viên. Giáo viên thường chỉ chạm nội dung của
+ * chính mình; nội dung kho chung (ownerId = 0) chỉ đọc/dùng, muốn sửa
+ * thì sao chép về của mình (copy-on-write). */
+function assertRowOwnerOrAdmin<T extends { ownerId: number }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
+  if (!row) throw scopeError();
+  if (acting.isOwner || row.ownerId === acting.teacherId) return;
+  if (row.ownerId === 0) throw new Error("Đây là nội dung kho chung của đơn vị vận hành — giáo viên chỉ xem và dùng (tạo link, sao chép câu về ngân hàng của mình), không sửa hoặc xóa trực tiếp được.");
+  throw scopeError();
+}
+
+/** Câu ngân hàng thuộc pool chung mà giáo viên thường được đọc/dùng:
+ * của chính mình, hoặc của đơn vị vận hành (ownerId = 0) đã duyệt và
+ * công khai. Admin đọc mọi câu. */
+function assertBankQuestionReadable<T extends { ownerId: number; status: string; visibility: string }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
+  if (!row) throw scopeError();
+  if (acting.isOwner || row.ownerId === acting.teacherId) return;
+  if (row.ownerId === 0 && row.status === "approved" && row.visibility === "public") return;
+  throw scopeError();
+}
+
+/** Đề thư viện giáo viên được dùng (tạo link thi, đưa câu vào ngân
+ * hàng): của mình hoặc admin thì mọi trạng thái — kể cả nháp/riêng tư;
+ * giáo viên khác chỉ dùng được đề đã hoàn thiện + công khai. */
+function assertLibraryExamUsable<T extends { ownerId: number; status: string; visibility: string }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
+  if (!row) throw scopeError();
+  if (acting.isOwner || row.ownerId === acting.teacherId) return;
+  if (row.status === "published" && row.visibility === "public") return;
+  throw scopeError();
 }
 
 /** Các id học sinh mà giáo viên đang hành động được thấy: do mình tạo
@@ -151,6 +212,13 @@ async function studentTeacherIds(ctx: Ctx, studentId: number): Promise<Set<numbe
     .innerJoin(schema.courses, eq(schema.classMemberships.courseId, schema.courses.id))
     .where(and(eq(schema.classMemberships.studentId, studentId), eq(schema.classMemberships.status, "approved")));
   for (const row of rows) owners.add(row.ownerId);
+  // Học sinh mua khóa bằng mã kích hoạt cũng là học sinh của giáo viên
+  // đó (review HS 12/12): không tính ghi danh khóa thì em đã trả tiền
+  // vẫn bị coi là chưa vào lớp và không làm được đề luyện đã mở.
+  const enrolledRows = await db.select({ ownerId: schema.courses.ownerId }).from(schema.courseEnrollments)
+    .innerJoin(schema.courses, eq(schema.courseEnrollments.courseId, schema.courses.id))
+    .where(eq(schema.courseEnrollments.studentId, studentId));
+  for (const row of enrolledRows) owners.add(row.ownerId);
   return owners;
 }
 
@@ -162,7 +230,7 @@ async function assertExamReadable<T extends { published: boolean; ownerId: numbe
   if (!exam) throw new Error("Đề chưa được mở cho học sinh.");
   if (ctx.viewer?.isOwner === true) return exam;
   if (args.teacherToken) {
-    const teacher = await teacherBySessionToken(ctx, args.teacherToken);
+    const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken);
     if (!teacher || teacher.id !== exam.ownerId) throw scopeError();
     return exam;
   }
@@ -362,6 +430,11 @@ const LOGIN_CODE_TTL_MS = 20 * 60 * 1000;
 const LOGIN_CODE_COOLDOWN_MS = 60 * 1000;
 const LOGIN_CODE_HOURLY_LIMIT = 5;
 const LOGIN_CODE_MAX_ATTEMPTS = 5;
+// Chống spam đăng ký giáo viên: ctx không có IP nên giới hạn theo số
+// tài khoản CHƯA xác thực email tạo trong 1 giờ (toàn hệ thống). Giáo
+// viên thật xác thực xong chuyển sang approved nên ít bị chạm trần;
+// đợt đăng ký rác chưa xác thực sẽ bị chặn gửi thêm mail.
+const TEACHER_REGISTRATION_PENDING_HOURLY_LIMIT = 30;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Đăng nhập bằng mật khẩu (migration 0048, Alpha 08/12): mật khẩu chỉ
@@ -683,6 +756,31 @@ function cleanedBankShape(shape: BankShape): BankShape {
   };
 }
 
+// Công thức bị mất toán hạng / rỗng (review HS 12/12: câu hiển thị
+// "u_n = n + …", lời giải "u_1 = \cdot + = 3" là không làm được). Nhận
+// diện dè dặt chỉ các mẫu chắc chắn hỏng: phân số thiếu tử/mẫu, căn rỗng,
+// công thức rỗng $$ $$, phép nhân thiếu toán hạng quanh dấu =. Không suy
+// đoán nội dung toán học — chỉ chặn hình dạng không thể hiển thị đúng.
+export function formulaIssuesIn(text: string, label: string): string[] {
+  const issues: string[] = [];
+  if (!text) return issues;
+  if (/\\d?frac\s*\{\s*\}/.test(text) || /\\d?frac\s*\{[^{}]*\}\s*\{\s*\}/.test(text)) {
+    issues.push(`${label} có phân số bị mất tử số hoặc mẫu số (\\frac{}{…} / \\frac{…}{}) — hãy bổ sung đầy đủ công thức.`);
+  } else if (/\\d?frac\s*\{[^{}]*\}(?!\s*\{)/.test(text)) {
+    issues.push(`${label} có phân số thiếu mẫu số — hãy bổ sung đầy đủ công thức.`);
+  }
+  if (/\\sqrt\s*(\[[^\]]*\])?\s*\{\s*\}/.test(text)) {
+    issues.push(`${label} có căn thức rỗng (\\sqrt{}) — hãy bổ sung biểu thức dưới căn.`);
+  }
+  if (/^\s*\$\$?\s*\$\$?\s*$/.test(text) && text.includes("$")) {
+    issues.push(`${label} chỉ có công thức rỗng ($ $) — hãy bổ sung công thức.`);
+  }
+  if (/=\s*\\cdot/.test(text) || /\\cdot\s*[+=]/.test(text)) {
+    issues.push(`${label} có phép nhân thiếu toán hạng (dạng "= \\cdot + …") — hãy bổ sung số/biểu thức còn thiếu.`);
+  }
+  return issues;
+}
+
 // Kiểm tra một câu có đủ hình dạng theo dạng của nó hay không. catalogKeys
 // (tập "khối\u0000bài") được truyền khi cần kiểm tra cả việc gắn bài học.
 function validateBankQuestion(shape: BankShape, catalogKeys?: Set<string>): ConsistencyIssue[] {
@@ -692,6 +790,11 @@ function validateBankQuestion(shape: BankShape, catalogKeys?: Set<string>): Cons
   if (!Number.isInteger(shape.level) || shape.level < 1 || shape.level > 4) push("missing_level", "missing", "Chưa có mức độ hợp lệ (cần một mức từ 1 đến 4).");
   if (!shape.lesson.trim()) push("missing_lesson", "lesson", "Câu hỏi chưa gắn bài học nào.");
   else if (catalogKeys && !catalogKeys.has(`${shape.grade}\u0000${shape.lesson}`)) push("unknown_lesson", "lesson", `Bài học “${shape.lesson}” không còn trong danh mục của ${shape.grade} — câu hỏi đang treo ngoài cây thư viện.`);
+  for (const detail of formulaIssuesIn(shape.promptTex, "Đề bài")) push("formula_prompt", "missing", detail);
+  for (const detail of formulaIssuesIn(shape.explanationTex, "Lời giải")) push("formula_explanation", "missing", detail);
+  shape.options.forEach((option, index) => {
+    for (const detail of formulaIssuesIn(option, `Phương án/ý thứ ${index + 1}`)) push("formula_option", "missing", detail);
+  });
   for (const trace of sourceTracesIn(shape.promptTex)) push("trace_prompt", "trace", `Còn sót ${trace} trong đề bài — hệ thống tự gỡ được.`, true);
   for (const trace of sourceTracesIn(shape.explanationTex)) push("trace_explanation", "trace", `Còn sót ${trace} trong lời giải — hệ thống tự gỡ được.`, true);
   shape.options.forEach((option, index) => {
@@ -2436,13 +2539,15 @@ async function computeExamReport(ctx: Ctx, teacherId: number, examId: number, ki
   let rows: ExamRowFull[];
   if (kind === "library") {
     const [libraryExam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, examId)).limit(1);
-    assertRowOwner(libraryExam, teacherId);
+    if (!libraryExam) throw scopeError();
+    if (teacherId !== 0) assertRowOwner(libraryExam, teacherId);
     examTitle = libraryExam.title;
     versionCode = `LIB-${libraryExam.id}`;
     rows = await loadLibraryExamRows(ctx, libraryExam.id);
   } else {
     const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, examId)).limit(1);
-    assertRowOwner(exam, teacherId);
+    if (!exam) throw scopeError();
+    if (teacherId !== 0) assertRowOwner(exam, teacherId);
     examTitle = exam.title;
     versionCode = exam.versionCode;
     rows = await loadExamRows(ctx, exam.id);
@@ -2450,8 +2555,11 @@ async function computeExamReport(ctx: Ctx, teacherId: number, examId: number, ki
   const typeByQuestion = new Map(rows.map((row) => [row.bankQuestionId, row.questionType]));
 
   // 1) Lượt làm bài qua link thi của đúng giáo viên này.
-  const links = await db.select({ id: schema.examShareLinks.id }).from(schema.examShareLinks)
-    .where(and(kind === "library" ? eq(schema.examShareLinks.libraryExamId, examId) : eq(schema.examShareLinks.examId, examId), eq(schema.examShareLinks.ownerId, teacherId)));
+  const links = teacherId === 0
+    ? await db.select({ id: schema.examShareLinks.id }).from(schema.examShareLinks)
+      .where(kind === "library" ? eq(schema.examShareLinks.libraryExamId, examId) : eq(schema.examShareLinks.examId, examId))
+    : await db.select({ id: schema.examShareLinks.id }).from(schema.examShareLinks)
+      .where(and(kind === "library" ? eq(schema.examShareLinks.libraryExamId, examId) : eq(schema.examShareLinks.examId, examId), eq(schema.examShareLinks.ownerId, teacherId)));
   const linkIds = links.map((link) => link.id);
   const attempts = linkIds.length
     ? await db.select().from(schema.examAttempts).where(inArray(schema.examAttempts.linkId, linkIds)).orderBy(asc(schema.examAttempts.id))
@@ -5259,9 +5367,16 @@ const studentDashboardResponse = z.object({
   // một class_membership đã duyệt — quyết định bộ tab của cổng học sinh).
   profile: studentProfileSchema,
   enrolled: z.boolean(),
-  scores: z.array(z.object({ id: z.number(), testName: z.string(), score: z.number(), maxScore: z.number(), takenOn: z.string(), weakTopic: z.string() })),
-  attempts: z.array(z.object({ id: z.number(), lessonId: z.number(), lessonTitle: z.string(), courseTitle: z.string(), score: z.number(), total: z.number(), createdAt: z.string() })),
+  // Điểm/lịch sử THỐNG NHẤT mọi nguồn bài đã chấm (review HS 12/12):
+  // điểm giáo viên nhập, bài luyện trong khóa, đề thư viện/đề luyện qua
+  // link thi và đề luyện nộp trong app. source ghi rõ nguồn từng bài.
+  scores: z.array(z.object({ id: z.number(), testName: z.string(), score: z.number(), maxScore: z.number(), takenOn: z.string(), weakTopic: z.string(), source: z.string() })),
+  attempts: z.array(z.object({ id: z.number(), lessonId: z.number(), lessonTitle: z.string(), courseTitle: z.string(), score: z.number(), total: z.number(), createdAt: z.string(), source: z.string() })),
   weakTopics: z.array(z.object({ topic: z.string(), wrong: z.number(), total: z.number() })),
+  // Band + nội dung cần củng cố lấy CÙNG một nguồn phân tích
+  // (computeStudentWeakness) với thẻ gợi ý ở tab Nhiệm vụ.
+  band: z.string(),
+  bandScore: z.number().nullable(),
   recommendations: z.array(z.object({ courseId: z.number(), courseTitle: z.string(), lessonId: z.number(), lessonTitle: z.string(), topic: z.string() })),
   analyses: z.array(storedAnalysisResponse),
 });
@@ -5277,16 +5392,89 @@ async function loadStudentDashboard(ctx: Ctx, student: StudentRow): Promise<z.in
     total: schema.quizAttempts.total, createdAt: schema.quizAttempts.createdAt,
   }).from(schema.quizAttempts).innerJoin(schema.lessons, eq(schema.quizAttempts.lessonId, schema.lessons.id)).innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
     .where(eq(schema.quizAttempts.studentId, student.id)).orderBy(asc(schema.quizAttempts.createdAt));
-  const answerRows = await db.select({ topic: schema.quizAttemptAnswers.topic, correct: schema.quizAttemptAnswers.correct })
-    .from(schema.quizAttemptAnswers).innerJoin(schema.quizAttempts, eq(schema.quizAttemptAnswers.attemptId, schema.quizAttempts.id)).where(eq(schema.quizAttempts.studentId, student.id));
-  const topicMap = new Map<string, { wrong: number; total: number }>();
-  for (const answer of answerRows) {
-    const value = topicMap.get(answer.topic) ?? { wrong: 0, total: 0 };
-    value.total += 1;
-    if (!answer.correct) value.wrong += 1;
-    topicMap.set(answer.topic, value);
+  // Bài đã chấm qua link thi (đề thư viện + đề luyện mở): trước đây chỉ
+  // hiện trong thư viện, không vào Tổng quan/Điểm số/Lịch sử.
+  const linkRows = await db.select({
+    id: schema.examAttempts.id, scoreHundredths: schema.examAttempts.scoreHundredths,
+    totalHundredths: schema.examAttempts.totalHundredths, resultsJson: schema.examAttempts.resultsJson,
+    submittedAt: schema.examAttempts.submittedAt, createdAt: schema.examAttempts.createdAt,
+    libraryExamId: schema.examShareLinks.libraryExamId, examId: schema.examShareLinks.examId,
+    libraryTitle: schema.libraryExams.title, examTitle: schema.generatedExams.title,
+  }).from(schema.examAttempts)
+    .innerJoin(schema.examShareLinks, eq(schema.examAttempts.linkId, schema.examShareLinks.id))
+    .leftJoin(schema.libraryExams, eq(schema.examShareLinks.libraryExamId, schema.libraryExams.id))
+    .leftJoin(schema.generatedExams, eq(schema.examShareLinks.examId, schema.generatedExams.id))
+    .where(and(eq(schema.examAttempts.studentId, student.id), inArray(schema.examAttempts.status, ["submitted", "auto_submitted"])))
+    .orderBy(asc(schema.examAttempts.createdAt));
+  // Đề luyện nộp trong app (submitGeneratedExam chỉ ghi
+  // studentExamAnswers): gom theo từng lượt nộp (đề + thời điểm ghi).
+  // Lượt qua link cũng ghi studentExamAnswers lúc chốt bài nên bỏ nhóm
+  // trùng thời điểm với một lượt link của cùng đề để không đếm đôi.
+  const inAppRows = await db.select({
+    examId: schema.studentExamAnswers.examId, correct: schema.studentExamAnswers.correct,
+    createdAt: schema.studentExamAnswers.createdAt, examTitle: schema.generatedExams.title,
+  }).from(schema.studentExamAnswers)
+    .innerJoin(schema.generatedExams, eq(schema.studentExamAnswers.examId, schema.generatedExams.id))
+    .where(eq(schema.studentExamAnswers.studentId, student.id))
+    .orderBy(asc(schema.studentExamAnswers.createdAt), asc(schema.studentExamAnswers.id));
+  type GradedEntry = { key: string; title: string; source: string; score: number; maxScore: number; correct: number; total: number; at: Date; lessonId: number; courseTitle: string };
+  const graded: GradedEntry[] = [];
+  for (const row of attemptRows) {
+    graded.push({ key: `quiz-${row.id}`, title: row.lessonTitle, source: "Bài luyện trong khóa học", score: row.score, maxScore: row.total, correct: row.score, total: row.total, at: row.createdAt, lessonId: row.lessonId, courseTitle: row.courseTitle });
   }
-  const weakTopics = Array.from(topicMap, ([topic, value]) => ({ topic, ...value })).filter((item) => item.wrong > 0).sort((a, b) => (b.wrong / b.total) - (a.wrong / a.total));
+  for (const row of linkRows) {
+    let correct = 0;
+    let total = 0;
+    try {
+      const parsed: unknown = row.resultsJson ? JSON.parse(row.resultsJson) : [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed as { correct?: boolean | null }[]) {
+          if (item.correct === null || item.correct === undefined) continue;
+          total += 1;
+          if (item.correct) correct += 1;
+        }
+      }
+    } catch { /* kết quả cũ không đọc được thì dùng điểm đã chốt */ }
+    const hasPoints = row.scoreHundredths !== null && row.totalHundredths !== null && row.totalHundredths > 0;
+    if (!total && !hasPoints) continue;
+    graded.push({
+      key: `link-${row.id}`,
+      title: row.libraryTitle ?? row.examTitle ?? "Đề đã làm",
+      source: row.libraryExamId !== null ? "Thư viện đề thi" : "Đề luyện",
+      score: hasPoints ? (row.scoreHundredths as number) / 100 : correct,
+      maxScore: hasPoints ? (row.totalHundredths as number) / 100 : total,
+      correct: total ? correct : Math.round(((row.scoreHundredths as number) / (row.totalHundredths as number)) * 10),
+      total: total || 10,
+      at: row.submittedAt ?? row.createdAt, lessonId: 0,
+      courseTitle: row.libraryExamId !== null ? "Thư viện đề thi" : "Đề luyện đang mở",
+    });
+  }
+  const inAppGroups = new Map<string, GradedEntry & { examId: number }>();
+  for (const row of inAppRows) {
+    if (row.correct === null) continue;
+    const key = `inapp-${row.examId}-${row.createdAt.getTime()}`;
+    const group = inAppGroups.get(key) ?? {
+      key, examId: row.examId, title: row.examTitle, source: "Đề luyện",
+      score: 0, maxScore: 0, correct: 0, total: 0, at: row.createdAt, lessonId: 0, courseTitle: "Đề luyện đang mở",
+    };
+    group.total += 1;
+    if (row.correct) group.correct += 1;
+    group.score = group.correct;
+    group.maxScore = group.total;
+    inAppGroups.set(key, group);
+  }
+  for (const group of inAppGroups.values()) {
+    const duplicateOfLink = linkRows.some((row) => row.examId === group.examId
+      && Math.abs((row.submittedAt ?? row.createdAt).getTime() - group.at.getTime()) < 5 * 60 * 1000);
+    if (!duplicateOfLink && group.total > 0) graded.push(group);
+  }
+  graded.sort((a, b) => a.at.getTime() - b.at.getTime());
+  // Củng cố + band: cùng một nguồn phân tích với thẻ gợi ý Nhiệm vụ
+  // (computeStudentWeakness tính từ mọi bài làm: khóa học, đề đã tạo,
+  // đề thư viện) — không còn cảnh Nhiệm vụ báo sai 6/6 mà Tổng quan ghi
+  // "chưa phát hiện nội dung yếu".
+  const weakness = await computeStudentWeakness(ctx, student);
+  const weakTopics = weakness.analysis.weakLessons.map((item) => ({ topic: item.lesson, wrong: item.wrong, total: item.total }));
   const weakNames = new Set(weakTopics.map((item) => item.topic));
   // Gợi ý ôn tập chỉ từ khóa học của giáo viên mà em đang học.
   const myTeachers = await studentTeacherIds(ctx, student.id);
@@ -5296,13 +5484,21 @@ async function loadStudentDashboard(ctx: Ctx, student: StudentRow): Promise<z.in
   const analyses = await loadAnalysesForStudent(ctx, student.id);
   const enrolledRows = await db.select({ id: schema.classMemberships.id }).from(schema.classMemberships)
     .where(and(eq(schema.classMemberships.studentId, student.id), eq(schema.classMemberships.status, "approved"))).limit(1);
+  const courseEnrollmentRows = enrolledRows.length ? [] : await db.select({ id: schema.courseEnrollments.id }).from(schema.courseEnrollments)
+    .where(eq(schema.courseEnrollments.studentId, student.id)).limit(1);
+  const dayOf = (date: Date) => date.toISOString().slice(0, 10);
   return {
     student: { id: student.id, name: student.name, className: student.className, email: student.email, province: student.province ?? "", schoolName: student.schoolName ?? "", hasPassword: Boolean(student.passwordHash) },
     profile: profileOf(student),
-    enrolled: enrolledRows.length > 0,
-    scores: scoreRows.map((row) => ({ id: row.id, testName: row.testName, score: row.scoreHundredths / 100, maxScore: row.maxScoreHundredths / 100, takenOn: row.takenOn, weakTopic: row.weakTopic })),
-    attempts: attemptRows.map((row) => ({ id: row.id, lessonId: row.lessonId, lessonTitle: row.lessonTitle, courseTitle: row.courseTitle, score: row.score, total: row.total, createdAt: row.createdAt.toISOString() })),
+    enrolled: enrolledRows.length > 0 || courseEnrollmentRows.length > 0,
+    scores: [
+      ...scoreRows.map((row) => ({ id: row.id, testName: row.testName, score: row.scoreHundredths / 100, maxScore: row.maxScoreHundredths / 100, takenOn: row.takenOn, weakTopic: row.weakTopic, source: "Điểm giáo viên ghi" })),
+      ...graded.map((entry, index) => ({ id: -(index + 1), testName: entry.title, score: entry.score, maxScore: entry.maxScore, takenOn: dayOf(entry.at), weakTopic: "", source: entry.source })),
+    ],
+    attempts: graded.map((entry, index) => ({ id: -(index + 1), lessonId: entry.lessonId, lessonTitle: entry.title, courseTitle: entry.courseTitle, score: entry.correct, total: entry.total, createdAt: entry.at.toISOString(), source: entry.source })),
     weakTopics,
+    band: weakness.analysis.band,
+    bandScore: weakness.analysis.bandScore,
     recommendations: uniqueRecommendations,
     analyses,
   };
@@ -5513,7 +5709,7 @@ async function loadVideoProgressForStudent(ctx: Ctx, studentId: number): Promise
 // chỉ xem đề ĐÃ DUYỆT của giáo viên mình đang học, không thấy đáp án;
 // khách chưa đăng nhập trên trang chia sẻ công khai — chỉ xem đề đã duyệt
 // của chủ sở hữu.
-type LibraryViewer = { student: StudentRow | null; canManage: boolean; teacherId: number; ownerIds: number[] | null };
+type LibraryViewer = { student: StudentRow | null; canManage: boolean; teacherId: number; ownerIds: number[] | null; isOwner: boolean };
 
 async function resolveLibraryViewer(ctx: Ctx, args: { accessCode?: string; sessionToken?: string; teacherToken?: string }): Promise<LibraryViewer> {
   let student: StudentRow | null = null;
@@ -5525,20 +5721,20 @@ async function resolveLibraryViewer(ctx: Ctx, args: { accessCode?: string; sessi
   // Giáo viên ngoài quản lý thư viện của chính mình (teacherId riêng);
   // học sinh chỉ thấy đề đã mở của giáo viên mình đang học.
   if (!student && args.teacherToken && ctx.viewer?.isOwner !== true) {
-    const teacher = await teacherBySessionToken(ctx, args.teacherToken).catch(() => null);
-    if (teacher) return { student: null, canManage: true, teacherId: teacher.id, ownerIds: null };
+    const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken).catch(() => null);
+    if (teacher) return { student: null, canManage: true, teacherId: teacher.id, ownerIds: null, isOwner: false };
   }
   const canManage = !student && ctx.viewer?.isOwner === true;
   const ownerIds = student ? [...(await studentTeacherIds(ctx, student.id))] : null;
-  return { student, canManage, teacherId: 0, ownerIds };
+  return { student, canManage, teacherId: 0, ownerIds, isOwner: canManage };
 }
 
 // ===== Lịch sử làm việc của giáo viên + avatar giáo viên =====
 // Ghi một dòng lịch sử cho một thao tác quản trị. Lỗi ghi lịch sử KHÔNG
 // được làm hỏng thao tác chính nên mọi lỗi đều bị nuốt tại đây.
-async function logTeacherWork(ctx: Ctx, action: string, detail = ""): Promise<void> {
+async function logTeacherWork(ctx: Ctx, action: string, detail = "", teacherId = 0): Promise<void> {
   try {
-    await ctx.db<typeof schema>().insert(schema.teacherWorkLog).values({ action, detail: detail.slice(0, 300) });
+    await ctx.db<typeof schema>().insert(schema.teacherWorkLog).values({ action, detail: detail.slice(0, 300), teacherId });
   } catch { /* lịch sử là phụ trợ — bỏ qua khi ghi lỗi */ }
 }
 
@@ -5562,6 +5758,30 @@ async function upsertTeacherProfile(ctx: Ctx, values: TeacherProfilePatch): Prom
   } else {
     await db.insert(schema.teacherProfiles).values({ ...values });
   }
+}
+
+// Avatar giáo viên cộng tác: bảng teacher_profiles chỉ có 1 dòng của
+// admin, không thêm migration — trạng thái avatar từng giáo viên lưu
+// ở site_content theo key riêng (saveSiteBlock whitelist các key mặt
+// tiền nên không ghi đè qua đường đó được; getSiteContent khách không
+// nhận key lạ).
+type TeacherAvatarState = { avatarKind: string; avatarPreset: string; avatarBlobKey: string | null };
+async function getTeacherAvatarState(ctx: Ctx, teacherId: number): Promise<TeacherAvatarState> {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db.select().from(schema.siteContent).where(eq(schema.siteContent.key, `teacherAvatar:${teacherId}`)).limit(1);
+  if (row) {
+    try {
+      const parsed = JSON.parse(row.value) as Partial<TeacherAvatarState>;
+      return { avatarKind: parsed.avatarKind ?? "mascot", avatarPreset: parsed.avatarPreset ?? "mascot", avatarBlobKey: parsed.avatarBlobKey ?? null };
+    } catch { /* giá trị hỏng thì về mặc định */ }
+  }
+  return { avatarKind: "mascot", avatarPreset: "mascot", avatarBlobKey: null };
+}
+async function setTeacherAvatarState(ctx: Ctx, teacherId: number, state: TeacherAvatarState): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db.insert(schema.siteContent)
+    .values({ key: `teacherAvatar:${teacherId}`, value: JSON.stringify(state), visible: false, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: schema.siteContent.key, set: { value: JSON.stringify(state), visible: false, updatedAt: new Date() } });
 }
 
 const VIETNAM_PROVINCES = [
@@ -5699,7 +5919,7 @@ function buildExamTex(exam: { title: string; grade: string; durationMinutes: num
 }
 
 
-// ===== Link chia sẻ đề thi kiểu Azota (server) =====
+// ===== Link chia sẻ đề thi trực tuyến (server) =====
 // Các helper dùng chung cho 11 action exam-share: chấm theo đúng luật của
 // submitGeneratedExam (trắc nghiệm = chỉ số phương án hiển thị, Đúng/Sai =
 // 4 lựa chọn theo thứ tự hiển thị, trả lời ngắn = so khớp đã chuẩn hoá,
@@ -6112,12 +6332,12 @@ async function resolveSwapTarget(ctx: Ctx, args: { examId: number; generatedQues
   const acting = await resolveActingTeacher(ctx, args);
   const db = ctx.db<typeof schema>();
   const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
-  assertRowOwner(exam, acting.teacherId);
+  assertRowOwnerOrAdmin(exam, acting);
   const [row] = await db.select().from(schema.generatedExamQuestions).where(and(eq(schema.generatedExamQuestions.id, args.generatedQuestionId), eq(schema.generatedExamQuestions.examId, exam.id))).limit(1);
   if (!row) throw new Error("Không tìm thấy câu này trong đề.");
   const [current] = await db.select().from(schema.bankQuestions).where(eq(schema.bankQuestions.id, row.bankQuestionId)).limit(1);
   if (!current) throw new Error("Không tìm thấy câu này trong ngân hàng.");
-  assertRowOwner(current, acting.teacherId);
+  assertBankQuestionReadable(current, acting);
   return { acting, exam, row, current };
 }
 
@@ -6137,9 +6357,9 @@ async function loadValidSwapCandidates(ctx: Ctx, target: SwapTarget, usedIds: Se
     eq(schema.bankQuestions.questionType, target.current.questionType),
     eq(schema.bankQuestions.level, target.current.level),
     eq(schema.bankQuestions.status, "approved"),
-    eq(schema.bankQuestions.ownerId, target.acting.teacherId),
+    inArray(schema.bankQuestions.ownerId, [...new Set([0, target.exam.ownerId, target.acting.teacherId])]),
   )).orderBy(asc(schema.bankQuestions.id));
-  return pool.filter((item) => !usedIds.has(item.id)).flatMap((item) => {
+  return pool.filter((item) => !usedIds.has(item.id) && (item.ownerId !== 0 || item.visibility === "public" || target.exam.ownerId === 0)).flatMap((item) => {
     const gate = gateBankShape({ grade: item.grade, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: item.promptTex, options: safeStringArray(item.optionsJson), answerTex: item.answerTex, explanationTex: item.explanationTex });
     if (!gate.ok) return [];
     return [{ id: item.id, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: gate.cleaned.promptTex, options: gate.cleaned.options, answerTex: gate.cleaned.answerTex, sharedStemTex: item.sharedStemTex ?? "" }];
@@ -6157,9 +6377,9 @@ async function loadNearSwapCandidates(ctx: Ctx, target: SwapTarget, usedIds: Set
     eq(schema.bankQuestions.lesson, target.current.lesson),
     eq(schema.bankQuestions.questionType, target.current.questionType),
     eq(schema.bankQuestions.status, "approved"),
-    eq(schema.bankQuestions.ownerId, target.acting.teacherId),
+    inArray(schema.bankQuestions.ownerId, [...new Set([0, target.exam.ownerId, target.acting.teacherId])]),
   )).orderBy(asc(schema.bankQuestions.id));
-  const near = pool.filter((item) => item.level !== target.current.level && !usedIds.has(item.id)).flatMap((item) => {
+  const near = pool.filter((item) => item.level !== target.current.level && !usedIds.has(item.id) && (item.ownerId !== 0 || item.visibility === "public" || target.exam.ownerId === 0)).flatMap((item) => {
     const gate = gateBankShape({ grade: item.grade, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: item.promptTex, options: safeStringArray(item.optionsJson), answerTex: item.answerTex, explanationTex: item.explanationTex });
     if (!gate.ok) return [];
     return [{ id: item.id, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: gate.cleaned.promptTex, options: gate.cleaned.options, answerTex: gate.cleaned.answerTex, sharedStemTex: item.sharedStemTex ?? "" }];
@@ -6175,7 +6395,7 @@ function filterSwapCandidatesBySearch(candidates: SwapCandidate[], search: strin
 
 async function applySwapQuestion(ctx: Ctx, target: SwapTarget, next: typeof schema.bankQuestions.$inferSelect): Promise<{ ok: true; position: number; newBankQuestionId: number }> {
   const db = ctx.db<typeof schema>();
-  assertRowOwner(next, target.acting.teacherId);
+  assertBankQuestionReadable(next, target.acting);
   if (next.status !== "approved") throw new Error("Câu thay thế chưa được duyệt — chỉ câu đã duyệt mới được đưa vào đề.");
   // Bài học + dạng câu phải khớp (giữ cấu trúc phần thi của đề). Mức độ
   // ĐƯỢC PHÉP khác — câu gần đúng khi hết câu khớp đúng mức (Alpha gật
@@ -6878,8 +7098,10 @@ async function computeStudentWeakness(ctx: Ctx, student: StudentRow): Promise<We
           if (lib.bankQuestionId !== null) {
             if (item.correct) correctlyAnswered.add(lib.bankQuestionId); else wronglyAnswered.add(lib.bankQuestionId);
           }
-        } else {
-          touch(`Thư viện · ${lib.section.trim() || "Chưa rõ mục"}`, lib.level, item.correct, attempt.atMs);
+        } else if (lib.section.trim() && !/chưa rõ/i.test(lib.section)) {
+          // Alpha chốt 12/12: dạng thức chưa phân loại thì dẹp — câu thư
+          // viện không có mục không gom thành chủ đề, không vào bài ôn.
+          touch(`Thư viện · ${lib.section.trim()}`, lib.level, item.correct, attempt.atMs);
         }
       }
     }
@@ -7310,7 +7532,8 @@ async function collectMasteryEvents(ctx: Ctx, student: StudentRow): Promise<Map<
         if (!lib) continue;
         const bank = lib.bankQuestionId !== null ? bankById.get(lib.bankQuestionId) : undefined;
         if (bank) push(bank.lesson, { atMs: attempt.atMs, correct: item.correct, bankQuestionId: lib.bankQuestionId, level: bank.level });
-        else push(`Thư viện · ${lib.section.trim() || "Chưa rõ mục"}`, { atMs: attempt.atMs, correct: item.correct, bankQuestionId: null, level: lib.level });
+        else if (lib.section.trim() && !/chưa rõ/i.test(lib.section)) push(`Thư viện · ${lib.section.trim()}`, { atMs: attempt.atMs, correct: item.correct, bankQuestionId: null, level: lib.level });
+        // Câu thư viện chưa phân loại: bỏ khỏi mastery/bài ôn (Alpha 12/12).
       }
     }
   }
@@ -7413,7 +7636,11 @@ async function pickMasteryReviewQuestions(
 ): Promise<ReviewPlan> {
   const db = ctx.db<typeof schema>();
   const nowMs = Date.now();
-  const eligibleTopics = topics.filter((topic) => topic.eligible).slice(0, MASTERY_REVIEW_MAX_TOPICS);
+  // Ngân hàng chung (owner 0, 18.5k câu thư viện) luôn dùng được cho bài
+  // ôn — trước đây chỉ lọc owner giáo viên nên học sinh có giáo viên
+  // riêng bị báo "ngân hàng chưa có câu" dù thư viện cả ngàn câu.
+  const effectiveOwnerIds = [...new Set([0, ...ownerIds])];
+  const eligibleTopics = topics.filter((topic) => topic.eligible && !/chưa (rõ|phân loại)/i.test(topic.topic)).slice(0, MASTERY_REVIEW_MAX_TOPICS);
   if (!eligibleTopics.length) {
     const nextEligibleAt = topics
       .filter((topic) => topic.lastAt !== null)
@@ -7437,18 +7664,34 @@ async function pickMasteryReviewQuestions(
     : [];
   const retryByTopic = new Map<string, typeof retryRows>();
   for (const row of retryRows) {
-    if (row.status !== "approved" || !ownerIds.includes(row.ownerId)) continue;
+    if (row.status !== "approved" || !effectiveOwnerIds.includes(row.ownerId)) continue;
     if (!gateBankShape({ grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level, promptTex: row.promptTex, options: safeStringArray(row.optionsJson), answerTex: row.answerTex, explanationTex: row.explanationTex }).ok) continue;
     const list = retryByTopic.get(row.lesson) ?? [];
     list.push(row);
     retryByTopic.set(row.lesson, list);
   }
+  // Chủ đề "Thư viện · PHẦN I/II/III..." là DẠNG THỨC, không phải bài
+  // học: lấy câu theo loại câu (trắc nghiệm/đúng-sai/trả lời ngắn) chứ
+  // không truy vấn lesson = tên phần đề (luôn ra 0 câu — lỗi Alpha chỉ
+  // 12/12: thư viện cả ngàn câu mà bài ôn báo ngân hàng trống).
+  const formatQuestionType = (topicName: string): "multiple_choice" | "true_false" | "short_answer" | null => {
+    if (!topicName.startsWith("Thư viện ·")) return null;
+    const section = topicName.slice("Thư viện ·".length);
+    if (/PHẦN III\b/i.test(section)) return "short_answer";
+    if (/PHẦN II\b/i.test(section)) return "true_false";
+    if (/PHẦN I\b/i.test(section)) return "multiple_choice";
+    return null;
+  };
   const planTopics: z.infer<typeof masteryReviewPlanTopicSchema>[] = [];
   const picks: ReviewPick[] = [];
   let totalPicked = 0;
   for (const { topic, planned } of plans) {
     const topicName = topic.topic;
-    const retryPool = shuffled(retryByTopic.get(topicName) ?? []);
+    const formatType = formatQuestionType(topicName);
+    const retryPool = shuffled(formatType
+      ? retryRows.filter((row) => row.questionType === formatType && row.status === "approved" && effectiveOwnerIds.includes(row.ownerId)
+          && gateBankShape({ grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level, promptTex: row.promptTex, options: safeStringArray(row.optionsJson), answerTex: row.answerTex, explanationTex: row.explanationTex }).ok)
+      : (retryByTopic.get(topicName) ?? []));
     const chosen: ReviewPick[] = [];
     for (const row of retryPool) {
       if (chosen.length >= planned) break;
@@ -7468,10 +7711,12 @@ async function pickMasteryReviewQuestions(
         });
       const levelOrder = [...practiceLevels, ...expansionOrder];
       const pickedIds = new Set<number>([...detail.correctlyAnswered, ...detail.wronglyAnswered, ...chosen.map((item) => item.bankQuestionId)]);
-      const freshRows = await db.select({ id: schema.bankQuestions.id, level: schema.bankQuestions.level, grade: schema.bankQuestions.grade, questionType: schema.bankQuestions.questionType, promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex })
+      const freshRows = await db.select({ id: schema.bankQuestions.id, lesson: schema.bankQuestions.lesson, level: schema.bankQuestions.level, grade: schema.bankQuestions.grade, questionType: schema.bankQuestions.questionType, promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex })
         .from(schema.bankQuestions)
-        .where(and(eq(schema.bankQuestions.lesson, topicName), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.ownerId, ownerIds)));
-      const valid = freshRows.filter((row) => !pickedIds.has(row.id) && gateBankShape({ grade: row.grade, lesson: topicName, questionType: row.questionType, level: row.level, promptTex: row.promptTex, options: safeStringArray(row.optionsJson), answerTex: row.answerTex, explanationTex: row.explanationTex }).ok);
+        .where(formatType
+          ? and(eq(schema.bankQuestions.questionType, formatType), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.ownerId, effectiveOwnerIds))
+          : and(eq(schema.bankQuestions.lesson, topicName), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.ownerId, effectiveOwnerIds)));
+      const valid = freshRows.filter((row) => !pickedIds.has(row.id) && gateBankShape({ grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level, promptTex: row.promptTex, options: safeStringArray(row.optionsJson), answerTex: row.answerTex, explanationTex: row.explanationTex }).ok);
       for (const level of levelOrder) {
         if (chosen.length >= planned) break;
         const pool = shuffled(valid.filter((row) => row.level === level));
@@ -7740,17 +7985,409 @@ async function orderCheckoutResponse(
   };
 }
 
+// ===== Mặt tiền động (migration 0055, giai đoạn 1) =====
+// Khối nội dung admin tự sửa + bật/tắt hiện-ẩn độc lập. Chưa có hàng
+// trong site_content thì getSiteContent trả mặc định dưới đây (không
+// seed DB). contactEmail là email ví dụ chủ web sửa được trong admin;
+// contactPhone/businessInfo trống + ẩn chờ chủ web điền thật — không
+// bịa số điện thoại, số đăng ký kinh doanh hay số Bộ Công Thương.
+const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolean }> = [
+  { key: "heroSection", value: "Giới thiệu đầu trang", visible: true },
+  { key: "featuresSection", value: "Thẻ tính năng", visible: true },
+  { key: "examSection", value: "Kỳ thi sắp tới", visible: true },
+  { key: "newsSection", value: "Tin tức thi cử", visible: true },
+  { key: "librarySection", value: "Thư viện đề thi", visible: true },
+  { key: "howSection", value: "Mua khóa học 4 bước", visible: true },
+  { key: "footerSection", value: "Chân trang", visible: true },
+  { key: "headerBrand", value: "Học Gì Học Đi", visible: true },
+  { key: "headerSub", value: "Học Toán Online", visible: true },
+  { key: "navLogin", value: "Đăng nhập/Đăng ký", visible: true },
+  { key: "navCourses", value: "Khóa học", visible: true },
+  { key: "navLibrary", value: "Thư viện", visible: true },
+  { key: "heroTag", value: "Học Toán THPT online", visible: true },
+  { key: "heroTitle", value: "Học lại bài giảng bất cứ lúc nào — theo đúng nhịp của bạn.", visible: true },
+  { key: "heroIntro", value: "Khóa học Toán THPT đã ghi sẵn để em tự học: xem video bài giảng, luyện đề và chấm tự động, học lại bất cứ lúc nào theo đúng nhịp của mình.", visible: true },
+  { key: "feature1Title", value: "Xem lại bằng video", visible: true },
+  { key: "feature1Text", value: "Bài giảng được chia theo chương và từng bài học — phần nào chưa chắc thì mở đúng bài đó xem lại, không phải học lại cả chương.", visible: true },
+  { key: "feature2Title", value: "Luyện và chấm tự động", visible: true },
+  { key: "feature2Text", value: "Mỗi bài học có bài tập trắc nghiệm chấm ngay khi nộp, kèm đáp án và lời giải chi tiết để tự sửa lỗi sai.", visible: true },
+  { key: "feature3Title", value: "Theo lộ trình rõ ràng", visible: true },
+  { key: "feature3Text", value: "Học theo thứ tự bài trong khóa, biết mình đang ở đâu và còn bài nào phía trước.", visible: true },
+  { key: "examTitle", value: "Kỳ thi sắp tới", visible: true },
+  { key: "examCard1Name", value: "V-ACT 2027 — Đợt 1", visible: true },
+  { key: "examCard2Name", value: "V-ACT 2027 — Đợt 2", visible: true },
+  { key: "examCard3Name", value: "Đánh giá năng lực chuyên biệt (H-SCA) 2027", visible: true },
+  { key: "examCard4Name", value: "Thi tốt nghiệp THPT 2027", visible: true },
+  { key: "newsTitle", value: "Tin tức thi cử", visible: true },
+  { key: "newsEmpty", value: "Chưa có tin thi cử mới. Tin đã kiểm chứng nguồn chính thức sẽ hiện tại đây.", visible: true },
+  { key: "libraryTitle", value: "Thư viện đề thi", visible: true },
+  { key: "introInfo", value: "Thư viện đề thi và ngân hàng câu hỏi được biên soạn cho học sinh THPT ôn tập, luyện thi tốt nghiệp và V-ACT. Số liệu trên trang do hệ thống tự đếm từ dữ liệu thật.", visible: true },
+  { key: "statExamLabel", value: "đề thi trong thư viện", visible: true },
+  { key: "statQuestionLabel", value: "câu hỏi trong các đề thi", visible: true },
+  { key: "statBankLabel", value: "câu hỏi trong ngân hàng đề", visible: true },
+  { key: "statVideoLabel", value: "video bài giảng / bài giải", visible: true },
+  { key: "statCourseLabel", value: "khóa học", visible: true },
+  { key: "statGraduationLabel", value: "đề thi thử tốt nghiệp THPT", visible: true },
+  { key: "statVactLabel", value: "đề V-ACT (đánh giá năng lực)", visible: true },
+  { key: "statHscaLabel", value: "đề ĐGNL chuyên biệt (H-SCA)", visible: true },
+  { key: "libraryButton", value: "Vào thư viện đề thi →", visible: true },
+  { key: "howTitle", value: "Mua khóa học bằng mã kích hoạt — 4 bước", visible: true },
+  { key: "step1Title", value: "1. Chọn khóa học", visible: true },
+  { key: "step1Text", value: "Bấm “Khóa học” trên thanh menu để xem giá và lộ trình bài học.", visible: true },
+  { key: "step2Title", value: "2. Mua khóa học", visible: true },
+  { key: "step2Text", value: "Bấm “Mua khóa học”, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn mua rồi chuyển khoản đúng số tiền và đúng nội dung mã đơn. Đơn vị vận hành đối chiếu và xác nhận thủ công.", visible: true },
+  { key: "step3Title", value: "3. Nhận mã kích hoạt", visible: true },
+  { key: "step3Text", value: "Đơn vị vận hành đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của bạn.", visible: true },
+  { key: "step4Title", value: "4. Mở khóa học", visible: true },
+  { key: "step4Text", value: "Đăng nhập ở cổng học sinh rồi nhập mã kích hoạt trong email vào khóa học là mở ngay.", visible: true },
+  { key: "refundLinkText", value: "Xem Chính sách hoàn tiền trước khi mua.", visible: true },
+  { key: "courseInfo", value: "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.", visible: true },
+  { key: "footerBrand", value: "Học Gì Học Đi — Học Toán Online", visible: true },
+  { key: "footerTeam", value: "Đội ngũ Học Gì Học Đi", visible: true },
+  { key: "businessInfo", value: "", visible: false },
+  { key: "footerNote", value: "© Đội ngũ Học Gì Học Đi — hocgihocdi.online. Khóa học Toán trực tuyến ghi sẵn cho học sinh THPT tự học.", visible: true },
+  { key: "contactTitle", value: "Liên hệ", visible: true },
+  { key: "contactEmail", value: "lienhe@hocgihocdi.online", visible: true },
+  { key: "contactPhone", value: "", visible: false },
+  { key: "footerTermsLabel", value: "Điều khoản sử dụng", visible: true },
+  { key: "footerPrivacyLabel", value: "Chính sách quyền riêng tư", visible: true },
+  { key: "footerRefundLabel", value: "Chính sách hoàn tiền", visible: true },
+];
+
+const siteBlockSchema = z.object({ key: z.string(), value: z.string(), visible: z.boolean() });
+const siteNewsSchema = z.object({
+  id: z.number(), title: z.string(), body: z.string(), source: z.string(),
+  sourceUrl: z.string(), publishedAt: z.string().nullable(),
+});
+const siteNewsAdminSchema = siteNewsSchema.extend({
+  status: z.enum(["pending", "approved"]), createdAt: z.string(),
+});
+
+function siteNewsOut(row: typeof schema.siteNews.$inferSelect) {
+  return {
+    id: row.id, title: row.title, body: row.body, source: row.source,
+    sourceUrl: row.sourceUrl, publishedAt: row.publishedAt?.toISOString() ?? null,
+  };
+}
+
+// Giao diện sáng/tối theo tài khoản (Alpha 13/12/2026): khách luôn mặc
+// định sáng; HS/GV/admin đổi thì lưu riêng cho chính tài khoản đó ở máy
+// chủ, phiên đăng nhập sau áp lại đúng người. accountKind do client khai
+// chỉ để chọn đường xác thực — máy chủ vẫn kiểm cookie owner / token GV /
+// phiên-mã HS tương ứng, không tin id nào từ client.
+const themeAccountInput = {
+  accountKind: z.enum(["owner", "teacher", "student"]),
+  teacherToken: z.string().optional(),
+  accessCode: z.string().trim().min(4).max(20).optional(),
+  sessionToken: z.string().trim().min(20).max(200).optional(),
+};
+type ThemeModeValue = "light" | "dark";
+async function resolveThemeAccount(ctx: Ctx, args: { accountKind: "owner" | "teacher" | "student"; teacherToken?: string; accessCode?: string; sessionToken?: string }): Promise<{ theme: ThemeModeValue; save: (theme: ThemeModeValue) => Promise<void> }> {
+  const db = ctx.db<typeof schema>();
+  if (args.accountKind === "owner") {
+    requireOwner(ctx);
+    const [row] = await db.select().from(schema.settings).where(eq(schema.settings.id, 1)).limit(1);
+    return {
+      theme: row?.ownerThemeMode === "dark" ? "dark" : "light",
+      save: async (theme) => {
+        await db.insert(schema.settings).values({ id: 1, ownerThemeMode: theme, updatedAt: new Date() })
+          .onConflictDoUpdate({ target: schema.settings.id, set: { ownerThemeMode: theme, updatedAt: new Date() } });
+      },
+    };
+  }
+  if (args.accountKind === "teacher") {
+    const acting = await resolveActingTeacher(ctx, args);
+    if (acting.isOwner || !acting.teacher) throw new Error("Hãy đăng nhập bằng tài khoản giáo viên.");
+    const teacherId = acting.teacher.id;
+    return {
+      theme: acting.teacher.themeMode === "dark" ? "dark" : "light",
+      save: async (theme) => { await db.update(schema.teachers).set({ themeMode: theme, updatedAt: new Date() }).where(eq(schema.teachers.id, teacherId)); },
+    };
+  }
+  const student = await studentByCreds(ctx, args);
+  return {
+    theme: student.themeMode === "dark" ? "dark" : "light",
+    save: async (theme) => { await db.update(schema.students).set({ themeMode: theme }).where(eq(schema.students.id, student.id)); },
+  };
+}
+
+// ===== Thao tác hàng loạt kiểu Gmail: Thư viện đề + Ngân hàng câu hỏi =====
+// Alpha chốt 13/12/2026: tách Nháp (chưa hoàn thiện) khỏi Riêng tư.
+// status = mức hoàn thiện (library: draft/published, bank: draft/approved);
+// visibility = công khai/riêng tư, CHỈ đổi được khi đã hoàn thiện.
+// Bốn thao tác: approve (nháp -> hoàn thiện, giữ nguyên visibility nên
+// không tự công khai), public/private (chỉ đề/câu hoàn thiện), delete
+// (xóa thật). Chọn mục tiêu bằng ids (tích chọn từng mục) hoặc filter
+// (chọn tất cả kết quả lọc, không trần 100). Chỉ chủ sở hữu hoặc admin
+// (owner) mới đổi được; mục của giáo viên khác, mục không tồn tại, mục
+// chưa đủ điều kiện (nháp khi đổi visibility, đã ở trạng thái đích, câu
+// ngân hàng đang nằm trong đề đã tạo khi xóa, đề/câu hỏng hình dạng khi
+// duyệt) đều bị bỏ qua và đếm vào skipped. changed + skipped = total.
+const bulkStatusActionSchema = z.enum(["approve", "public", "private", "delete"]);
+const bulkLibraryFilterSchema = z.object({
+  examType: z.string().trim().max(80).optional(),
+  province: z.string().trim().max(120).optional(),
+  school: z.string().trim().max(160).optional(),
+  schoolYear: z.string().trim().max(40).optional(),
+  search: z.string().trim().max(120).optional(),
+  status: z.enum(["draft", "published"]).optional(),
+  visibility: z.enum(["public", "private"]).optional(),
+});
+const bulkBankFilterSchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]).optional(),
+  level: z.number().int().min(1).max(4).optional(),
+  grade: z.string().trim().max(40).optional(),
+  lesson: z.string().trim().max(140).optional(),
+  status: z.enum(["approved", "draft"]).optional(),
+  visibility: z.enum(["public", "private"]).optional(),
+});
+const bulkResultSchema = z.object({ ok: z.literal(true), changed: z.number(), skipped: z.number(), total: z.number() });
+type BulkStatusAction = z.infer<typeof bulkStatusActionSchema>;
+type BulkResult = { ok: true; changed: number; skipped: number; total: number };
+
+// SQLite giới hạn số biến trong một câu lệnh — mọi truy vấn theo danh
+// sách id (có thể hàng chục nghìn khi chọn tất cả kết quả lọc) đều chia
+// lô 400.
+function chunkIds(ids: number[], size = 400): number[][] {
+  const chunks: number[][] = [];
+  for (let index = 0; index < ids.length; index += size) chunks.push(ids.slice(index, index + size));
+  return chunks;
+}
+
+async function bulkUpdateLibraryExamsImpl(
+  ctx: Ctx,
+  acting: { teacherId: number; isOwner: boolean },
+  args: { action: BulkStatusAction; ids?: number[]; filter?: z.infer<typeof bulkLibraryFilterSchema> },
+): Promise<BulkResult> {
+  const db = ctx.db<typeof schema>();
+  const selectShape = {
+    id: schema.libraryExams.id, ownerId: schema.libraryExams.ownerId,
+    title: schema.libraryExams.title, examType: schema.libraryExams.examType,
+    school: schema.libraryExams.school, province: schema.libraryExams.province,
+    schoolYear: schema.libraryExams.schoolYear, status: schema.libraryExams.status,
+    visibility: schema.libraryExams.visibility,
+  };
+  type Row = { id: number; ownerId: number; title: string; examType: string; school: string; province: string; schoolYear: string; status: "draft" | "published"; visibility: "public" | "private" };
+  let rows: Row[];
+  let total: number;
+  if (args.ids?.length) {
+    const ids = [...new Set(args.ids)];
+    total = ids.length;
+    rows = [];
+    for (const chunk of chunkIds(ids)) {
+      rows.push(...await db.select(selectShape).from(schema.libraryExams).where(inArray(schema.libraryExams.id, chunk)));
+    }
+  } else if (args.filter) {
+    // Chọn tất cả kết quả lọc = đúng tập giáo viên đang thấy trong thư
+    // viện (admin: tất cả; giáo viên: đề của mình mọi trạng thái + đề
+    // hoàn thiện công khai của người khác — phần này sẽ bị skipped vì
+    // không phải chủ đề). Bộ lọc khớp listExamLibrary: tỉnh/trường rỗng
+    // là đề chung nên vẫn khớp mọi phạm vi tỉnh/trường.
+    const visibleRows = acting.isOwner
+      ? await db.select(selectShape).from(schema.libraryExams)
+      : await db.select(selectShape).from(schema.libraryExams)
+        .where(or(eq(schema.libraryExams.ownerId, acting.teacherId), and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"))));
+    const filter = args.filter;
+    const query = (filter.search ?? "").toLocaleLowerCase("vi");
+    rows = visibleRows.filter((row) =>
+      (!filter.province || row.province === filter.province || row.province === "")
+      && (!filter.school || row.school === filter.school || row.school === "")
+      && (!filter.schoolYear || row.schoolYear === filter.schoolYear)
+      && (!filter.examType || row.examType === filter.examType)
+      && (!filter.status || row.status === filter.status)
+      && (!filter.visibility || row.visibility === filter.visibility)
+      && (!query || `${row.title} ${row.school} ${row.province} ${row.examType} ${row.schoolYear}`.toLocaleLowerCase("vi").includes(query)));
+    total = rows.length;
+  } else {
+    throw new Error("Hãy chọn ít nhất một đề, hoặc chọn tất cả kết quả lọc, rồi mới thao tác hàng loạt.");
+  }
+  const allowed = rows.filter((row) => acting.isOwner || row.ownerId === acting.teacherId);
+  let toChange: Row[] = [];
+  if (args.action === "approve") {
+    const drafts = allowed.filter((row) => row.status === "draft");
+    // Cùng cổng duyệt như setExamLibraryPublished: đề còn câu có công
+    // thức hỏng thì không duyệt hàng loạt được — bỏ qua, đếm skipped.
+    const brokenExamIds = new Set<number>();
+    for (const chunk of chunkIds(drafts.map((row) => row.id))) {
+      const questions = await db.select({
+        examId: schema.libraryExamQuestions.examId, promptTex: schema.libraryExamQuestions.promptTex,
+        optionsJson: schema.libraryExamQuestions.optionsJson, explanationTex: schema.libraryExamQuestions.explanationTex,
+        sharedStemTex: schema.libraryExamQuestions.sharedStemTex,
+      }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, chunk));
+      for (const question of questions) {
+        const issues = [
+          ...formulaIssuesIn(question.promptTex, "Đề bài"),
+          ...formulaIssuesIn(question.explanationTex, "Lời giải"),
+          ...formulaIssuesIn(question.sharedStemTex ?? "", "Đề chung"),
+          ...safeStringArray(question.optionsJson).flatMap((option, index) => formulaIssuesIn(option, `Phương án/ý thứ ${index + 1}`)),
+        ];
+        if (issues.length) brokenExamIds.add(question.examId);
+      }
+    }
+    toChange = drafts.filter((row) => !brokenExamIds.has(row.id));
+  } else if (args.action === "public" || args.action === "private") {
+    // Chỉ đề hoàn thiện mới đổi công khai/riêng tư; nháp bị skipped.
+    toChange = allowed.filter((row) => row.status === "published" && row.visibility !== args.action);
+  } else {
+    toChange = allowed;
+  }
+  const changeIds = toChange.map((row) => row.id);
+  for (const chunk of chunkIds(changeIds)) {
+    if (args.action === "delete") {
+      // Xóa thật như deleteExamLibraryItem: câu hỏi/link thi của đề bị
+      // xóa theo khóa ngoại cascade; câu đã vào ngân hàng không bị xóa.
+      await db.delete(schema.libraryExams).where(inArray(schema.libraryExams.id, chunk));
+    } else if (args.action === "approve") {
+      // Duyệt chỉ đổi status, giữ nguyên visibility — không tự công khai.
+      await db.update(schema.libraryExams).set({ status: "published", updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
+    } else {
+      await db.update(schema.libraryExams).set({ visibility: args.action, updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
+    }
+  }
+  if (changeIds.length) {
+    const label = { approve: "Duyệt hàng loạt đề thư viện", public: "Công khai hàng loạt đề thư viện", private: "Chuyển hàng loạt đề thư viện về riêng tư", delete: "Xóa hàng loạt đề thư viện" }[args.action];
+    await logTeacherWork(ctx, label, `${changeIds.length} đề`, acting.teacherId);
+  }
+  ctx.invalidateQueries();
+  return { ok: true, changed: changeIds.length, skipped: total - changeIds.length, total };
+}
+
+async function bulkUpdateBankQuestionsImpl(
+  ctx: Ctx,
+  acting: { teacherId: number; isOwner: boolean },
+  args: { action: BulkStatusAction; ids?: number[]; filter?: z.infer<typeof bulkBankFilterSchema> },
+): Promise<BulkResult> {
+  const db = ctx.db<typeof schema>();
+  const selectShape = {
+    id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId,
+    grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
+    questionType: schema.bankQuestions.questionType, level: schema.bankQuestions.level,
+    promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson,
+    answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex,
+    tags: schema.bankQuestions.tags, status: schema.bankQuestions.status,
+    visibility: schema.bankQuestions.visibility,
+  };
+  type Row = {
+    id: number; ownerId: number; grade: string; lesson: string;
+    questionType: "multiple_choice" | "true_false" | "short_answer" | "essay"; level: number;
+    promptTex: string; optionsJson: string; answerTex: string; explanationTex: string;
+    tags: string; status: "approved" | "draft"; visibility: "public" | "private";
+  };
+  let rows: Row[];
+  let total: number;
+  if (args.ids?.length) {
+    const ids = [...new Set(args.ids)];
+    total = ids.length;
+    rows = [];
+    for (const chunk of chunkIds(ids)) {
+      rows.push(...await db.select(selectShape).from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, chunk)));
+    }
+  } else if (args.filter) {
+    // Chọn tất cả kết quả lọc = đúng tập giáo viên đang thấy trong ngân
+    // hàng (admin: tất cả; giáo viên: câu của mình mọi trạng thái + câu
+    // kho chung đã duyệt/công khai — phần kho chung sẽ bị skipped vì
+    // không phải chủ câu). Bộ lọc khớp listQuestionBank.
+    const visibleRows = acting.isOwner
+      ? await db.select(selectShape).from(schema.bankQuestions)
+      : await db.select(selectShape).from(schema.bankQuestions)
+        .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))));
+    const filter = args.filter;
+    const query = (filter.search ?? "").toLocaleLowerCase("vi");
+    rows = visibleRows.filter((row) =>
+      (!filter.questionType || row.questionType === filter.questionType)
+      && (!filter.level || row.level === filter.level)
+      && (!filter.grade || row.grade === filter.grade)
+      && (!filter.lesson || row.lesson === filter.lesson)
+      && (!filter.status || row.status === filter.status)
+      && (!filter.visibility || row.visibility === filter.visibility)
+      && (!query || `${row.grade} ${row.lesson} ${row.promptTex} ${row.optionsJson} ${row.tags}`.toLocaleLowerCase("vi").includes(query)));
+    total = rows.length;
+  } else {
+    throw new Error("Hãy chọn ít nhất một câu hỏi, hoặc chọn tất cả kết quả lọc, rồi mới thao tác hàng loạt.");
+  }
+  const allowed = rows.filter((row) => acting.isOwner || row.ownerId === acting.teacherId);
+  let toChange: Row[] = [];
+  if (args.action === "approve") {
+    // Cùng cổng hình dạng như duyệt từng câu qua saveBankQuestion: câu
+    // nháp chưa đủ phương án/đáp án hoặc công thức hỏng thì bỏ qua.
+    toChange = allowed.filter((row) => row.status === "draft" && gateBankShape({
+      grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level,
+      promptTex: row.promptTex, options: safeStringArray(row.optionsJson),
+      answerTex: row.answerTex, explanationTex: row.explanationTex,
+    }).ok);
+  } else if (args.action === "public" || args.action === "private") {
+    // Chỉ câu hoàn thiện (đã duyệt) mới đổi công khai/riêng tư; nháp skipped.
+    toChange = allowed.filter((row) => row.status === "approved" && row.visibility !== args.action);
+  } else {
+    // Xóa thật như deleteBankQuestion: câu đã nằm trong một đề đã tạo
+    // thì không xóa được — bỏ qua, đếm skipped thay vì chặn cả lô.
+    const usedIds = new Set<number>();
+    for (const chunk of chunkIds(allowed.map((row) => row.id))) {
+      const used = await db.select({ bankQuestionId: schema.generatedExamQuestions.bankQuestionId })
+        .from(schema.generatedExamQuestions).where(inArray(schema.generatedExamQuestions.bankQuestionId, chunk));
+      for (const item of used) usedIds.add(item.bankQuestionId);
+    }
+    toChange = allowed.filter((row) => !usedIds.has(row.id));
+  }
+  const changeIds = toChange.map((row) => row.id);
+  for (const chunk of chunkIds(changeIds)) {
+    if (args.action === "delete") {
+      await db.delete(schema.bankQuestions).where(inArray(schema.bankQuestions.id, chunk));
+    } else if (args.action === "approve") {
+      // Duyệt chỉ đổi status, giữ nguyên visibility — không tự công khai.
+      await db.update(schema.bankQuestions).set({ status: "approved", updatedAt: new Date() }).where(inArray(schema.bankQuestions.id, chunk));
+    } else {
+      await db.update(schema.bankQuestions).set({ visibility: args.action, updatedAt: new Date() }).where(inArray(schema.bankQuestions.id, chunk));
+    }
+  }
+  if (args.action === "delete" && toChange.length) {
+    // Dọn ảnh ngân hàng không còn câu nào dùng, như deleteBankQuestion;
+    // lỗi dọn ảnh không được làm hỏng thao tác xóa đã xong.
+    try {
+      await cleanupBankImages(ctx, bankImageUrlsIn(toChange.flatMap((row) => [row.promptTex, row.optionsJson, row.answerTex, row.explanationTex])));
+    } catch { /* ảnh mồ côi dọn sau, không chặn kết quả xóa */ }
+  }
+  if (changeIds.length) {
+    const label = { approve: "Duyệt hàng loạt câu ngân hàng", public: "Công khai hàng loạt câu ngân hàng", private: "Chuyển hàng loạt câu ngân hàng về riêng tư", delete: "Xóa hàng loạt câu ngân hàng" }[args.action];
+    await logTeacherWork(ctx, label, `${changeIds.length} câu`, acting.teacherId);
+  }
+  ctx.invalidateQueries();
+  return { ok: true, changed: changeIds.length, skipped: total - changeIds.length, total };
+}
+
 export const Actions = {
+  getMyTheme: defineAction({
+    description: "Đọc lựa chọn giao diện sáng/tối đã lưu của chính tài khoản đang đăng nhập.",
+    request: z.object(themeAccountInput),
+    response: z.object({ theme: z.enum(["light", "dark"]) }),
+    async handler(ctx, args) {
+      const account = await resolveThemeAccount(ctx, args);
+      return { theme: account.theme };
+    },
+  }),
+
+  updateMyTheme: defineAction({
+    description: "Lưu lựa chọn giao diện sáng/tối cho chính tài khoản đang đăng nhập.",
+    request: z.object({ ...themeAccountInput, theme: z.enum(["light", "dark"]) }),
+    response: z.object({ theme: z.enum(["light", "dark"]) }),
+    async handler(ctx, args) {
+      const account = await resolveThemeAccount(ctx, args);
+      await account.save(args.theme);
+      return { theme: args.theme };
+    },
+  }),
+
   getWorkspace: defineAction({
     description: "Tải toàn bộ không gian làm việc của giáo viên: khóa học, số liệu tổng quan và hướng dẫn thanh toán.",
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({
       isOwner: z.boolean(),
-      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), status: z.string() }).nullable(),
+      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string(), status: z.string() }).nullable(),
       courses: z.array(z.object({
         id: z.number(), title: z.string(), grade: z.string(), description: z.string(),
         priceVnd: z.number(), status: z.enum(["draft", "published"]),
-        lessonCount: z.number(), questionCount: z.number(), hasVideo: z.boolean(), updatedAt: z.string(),
+        lessonCount: z.number(), questionCount: z.number(), hasVideo: z.boolean(), videoLessonCount: z.number(), updatedAt: z.string(),
         classCode: z.string().nullable(), autoApprove: z.boolean(),
         // Tên giáo viên sở hữu khóa — mặt tiền hiện tên khi khóa không
         // phải của chủ sở hữu; khóa chủ sở hữu để "" (không hiện tên).
@@ -7765,9 +8402,9 @@ export const Actions = {
       // Giáo viên ngoài (đăng nhập bằng token) chỉ thấy lớp của chính mình;
       // chủ sở hữu thấy tất cả; khách vãng lai chỉ thấy khóa đã mở bán
       // (khóa chủ sở hữu + khóa có giá của giáo viên ngoài).
-      const acting = !isOwner && args.teacherToken ? await teacherBySessionToken(ctx, args.teacherToken) : null;
+      const acting = !isOwner && args.teacherToken ? await activeTeacherBySessionToken(ctx, args.teacherToken) : null;
       const teacherId = acting?.id ?? null;
-      if (args.teacherToken && !isOwner && !acting) throw new Error("Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại.");
+      if (args.teacherToken && !isOwner && !acting) throw new Error("Phiên đăng nhập giáo viên đã hết hạn, hoặc tài khoản chưa xác thực email / đã bị khóa. Hãy đăng nhập lại.");
       const allCourses = teacherId !== null
           ? await db.select().from(schema.courses).where(eq(schema.courses.ownerId, teacherId)).orderBy(desc(schema.courses.updatedAt))
           : isOwner
@@ -7776,7 +8413,7 @@ export const Actions = {
             // + khóa CÓ GIÁ đã xuất bản của mọi giáo viên. Lớp miễn phí
             // của giáo viên ngoài là lớp riêng (vào bằng mã lớp), không
             // rao trên mặt tiền.
-            : await db.select().from(schema.courses).where(and(eq(schema.courses.status, "published"), or(eq(schema.courses.ownerId, 0), gt(schema.courses.priceVnd, 0)))).orderBy(desc(schema.courses.updatedAt));
+            : await db.select().from(schema.courses).where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0))).orderBy(desc(schema.courses.updatedAt));
       const courseIds = allCourses.map((course) => course.id);
       const lessonRows = courseIds.length
         ? await db.select({ id: schema.lessons.id, courseId: schema.lessons.courseId, videoBlobKey: schema.lessons.videoBlobKey, videoUrl: schema.lessons.videoUrl }).from(schema.lessons).where(inArray(schema.lessons.courseId, courseIds))
@@ -7788,7 +8425,11 @@ export const Actions = {
       const lessonToCourse = new Map(lessonRows.map((lesson) => [lesson.id, lesson.courseId]));
       const lessonCounts = new Map<number, number>();
       const questionCounts = new Map<number, number>();
-      for (const lesson of lessonRows) lessonCounts.set(lesson.courseId, (lessonCounts.get(lesson.courseId) ?? 0) + 1);
+      const videoLessonCounts = new Map<number, number>();
+      for (const lesson of lessonRows) {
+        lessonCounts.set(lesson.courseId, (lessonCounts.get(lesson.courseId) ?? 0) + 1);
+        if (lesson.videoBlobKey || lesson.videoUrl) videoLessonCounts.set(lesson.courseId, (videoLessonCounts.get(lesson.courseId) ?? 0) + 1);
+      }
       for (const question of questionRows) {
         const courseId = lessonToCourse.get(question.lessonId);
         if (courseId !== undefined) questionCounts.set(courseId, (questionCounts.get(courseId) ?? 0) + 1);
@@ -7796,16 +8437,14 @@ export const Actions = {
       // Số đơn chờ xác nhận: chủ sở hữu thấy tất cả; giáo viên ngoài chỉ
       // thấy đơn của khóa học thuộc về mình (nối orders → courses theo
       // ownerId); khách vãng lai không thấy đơn nào.
+      // Giai đoạn 1: bán hàng chỉ của đơn vị vận hành — giáo viên thường
+      // không nhận số đơn chờ, mã lớp hay hướng dẫn thanh toán.
       const pending = isOwner
         ? await db.select({ id: schema.orders.id }).from(schema.orders).where(eq(schema.orders.status, "pending"))
-        : teacherId !== null
-          ? await db.select({ id: schema.orders.id }).from(schema.orders)
-              .innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id))
-              .where(and(eq(schema.orders.status, "pending"), eq(schema.courses.ownerId, teacherId)))
-          : [];
+        : [];
       return {
         isOwner,
-        teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, status: acting.status } : null,
+        teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, school: acting.school, status: acting.status } : null,
         courses: await Promise.all(allCourses.map(async (course) => ({
           id: course.id,
           title: course.title,
@@ -7815,12 +8454,13 @@ export const Actions = {
           status: course.status,
           lessonCount: lessonCounts.get(course.id) ?? 0,
           questionCount: questionCounts.get(course.id) ?? 0,
-          hasVideo: lessonRows.some((lesson) => lesson.courseId === course.id && Boolean(lesson.videoBlobKey || lesson.videoUrl)),
+          hasVideo: (videoLessonCounts.get(course.id) ?? 0) > 0,
+          videoLessonCount: videoLessonCounts.get(course.id) ?? 0,
           updatedAt: course.updatedAt.toISOString(),
           // Mã lớp chỉ trả cho chủ sở hữu và chính giáo viên đó — khách
           // vãng lai không cần (vào khóa bán bằng mã kích hoạt, không
           // bằng mã lớp; mã lớp của khóa có phí đã bị chặn ở máy chủ).
-          classCode: (isOwner || teacherId !== null) ? course.classCode : null,
+          classCode: isOwner ? course.classCode : null,
           autoApprove: course.autoApprove,
           teacherName: course.ownerId === 0 ? "" : await ownerDisplayName(ctx, course.ownerId),
         }))),
@@ -7828,18 +8468,23 @@ export const Actions = {
         // Hướng dẫn thanh toán riêng của giáo viên đang gọi (migration
         // 0045): chủ sở hữu và khách vãng lai dùng bản của chủ sở hữu
         // (teacherId 0), giáo viên ngoài dùng bản của chính mình.
-        paymentInstructions: await getPaymentInstructions(ctx, isOwner ? 0 : (teacherId ?? 0)),
+        paymentInstructions: teacherId !== null && !isOwner ? "" : await getPaymentInstructions(ctx, 0),
       };
     },
   }),
 
   // Avatar giáo viên.
   getTeacherProfile: defineAction({
-    description: "Đọc hồ sơ hiển thị của giáo viên (avatar và thông tin cơ bản).",
-    request: z.object({}),
+    description: "Đọc hồ sơ hiển thị của giáo viên đang đăng nhập (avatar của chính mình).",
+    request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({ avatarKind: z.string(), avatarPreset: z.string(), avatarUrl: z.string().nullable() }),
-    async handler(ctx) {
-      requireOwner(ctx);
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      if (!acting.isOwner) {
+        const state = await getTeacherAvatarState(ctx, acting.teacherId);
+        const avatarUrl = state.avatarKind === "upload" && state.avatarBlobKey ? await ctx.blobs.getUrl(state.avatarBlobKey, { public: true }) : null;
+        return { avatarKind: state.avatarKind, avatarPreset: state.avatarPreset, avatarUrl };
+      }
       const row = await getTeacherProfileRow(ctx);
       if (!row) return { avatarKind: "mascot", avatarPreset: "mascot", avatarUrl: null };
       const avatarUrl = row.avatarKind === "upload" && row.avatarBlobKey ? await ctx.blobs.getUrl(row.avatarBlobKey, { public: true }) : null;
@@ -7979,12 +8624,13 @@ export const Actions = {
 
   setTeacherAvatar: defineAction({
     description: "Đổi avatar của giáo viên sang một mẫu có sẵn hoặc về linh vật mặc định.",
-    request: z.object({ preset: z.enum(["mascot", "mint", "sun", "ocean", "rose"]) }),
+    request: z.object({ preset: z.enum(["mascot", "mint", "sun", "ocean", "rose"]), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      requireOwner(ctx);
-      await upsertTeacherProfile(ctx, { avatarKind: args.preset === "mascot" ? "mascot" : "preset", avatarPreset: args.preset, avatarBlobKey: null });
-      await logTeacherWork(ctx, "Đổi avatar", args.preset === "mascot" ? "Về linh vật mặc định" : `Sang mẫu avatar “${args.preset}”`);
+      const acting = await resolveActingTeacher(ctx, args);
+      if (acting.isOwner) await upsertTeacherProfile(ctx, { avatarKind: args.preset === "mascot" ? "mascot" : "preset", avatarPreset: args.preset, avatarBlobKey: null });
+      else await setTeacherAvatarState(ctx, acting.teacherId, { avatarKind: args.preset === "mascot" ? "mascot" : "preset", avatarPreset: args.preset, avatarBlobKey: null });
+      await logTeacherWork(ctx, "Đổi avatar", args.preset === "mascot" ? "Về linh vật mặc định" : `Sang mẫu avatar “${args.preset}”`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -7995,17 +8641,19 @@ export const Actions = {
     request: z.object({
       imageDataBase64: z.string().min(10).max(9_000_000),
       imageMimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+      teacherToken: z.string().optional(),
     }),
     response: z.object({ ok: z.boolean(), avatarUrl: z.string() }),
     async handler(ctx, args) {
-      requireOwner(ctx);
+      const acting = await resolveActingTeacher(ctx, args);
       const bytes = Buffer.from(args.imageDataBase64, "base64");
       if (!bytes.byteLength || bytes.byteLength > 6 * 1024 * 1024) throw new Error("Ảnh avatar cần nhỏ hơn 6 MB và không được rỗng.");
       const ext = args.imageMimeType === "image/png" ? "png" : args.imageMimeType === "image/webp" ? "webp" : "jpg";
-      const blobKey = `teacher-avatar/avatar-${Date.now()}.${ext}`;
+      const blobKey = `teacher-avatar/avatar-${acting.teacherId}-${Date.now()}.${ext}`;
       await ctx.blobs.put(blobKey, bytes, { contentType: args.imageMimeType, public: true });
-      await upsertTeacherProfile(ctx, { avatarKind: "upload", avatarPreset: "upload", avatarBlobKey: blobKey });
-      await logTeacherWork(ctx, "Đổi avatar", "Tải ảnh avatar mới lên");
+      if (acting.isOwner) await upsertTeacherProfile(ctx, { avatarKind: "upload", avatarPreset: "upload", avatarBlobKey: blobKey });
+      else await setTeacherAvatarState(ctx, acting.teacherId, { avatarKind: "upload", avatarPreset: "upload", avatarBlobKey: blobKey });
+      await logTeacherWork(ctx, "Đổi avatar", "Tải ảnh avatar mới lên", acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true, avatarUrl: await ctx.blobs.getUrl(blobKey, { public: true }) };
     },
@@ -8025,18 +8673,18 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const limit = args.limit ?? 60;
       const entries: { id: string; action: string; detail: string; createdAt: string; ts: number }[] = [];
-      const pushDerived = (id: string, action: string, detail: string, at: Date) => entries.push({ id, action, detail, createdAt: at.toISOString(), ts: at.getTime() });
-      // teacher_work_log không có cột giáo viên; logTeacherWork chỉ ghi
-      // thao tác của chủ sở hữu nên các dòng trực tiếp chỉ hiện với chủ sở
-      // hữu. Giáo viên ngoài chỉ thấy các mục dẫn xuất từ bảng của mình.
-      if (acting.isOwner) {
-        const logged = await db.select().from(schema.teacherWorkLog).orderBy(desc(schema.teacherWorkLog.createdAt)).limit(limit);
-        for (const row of logged) entries.push({ id: `log-${row.id}`, action: row.action, detail: row.detail, createdAt: row.createdAt.toISOString(), ts: row.createdAt.getTime() });
+      const directKeys = new Set<string>();
+      const pushDerived = (id: string, action: string, detail: string, at: Date) => { if (!directKeys.has(`${action}|${detail}`)) entries.push({ id, action, detail, createdAt: at.toISOString(), ts: at.getTime() }); };
+      // Lịch sử trực tiếp lọc theo giáo viên đang hành động (migration
+      // 0053): chủ sở hữu teacher_id=0, giáo viên ngoài là id của mình.
+      {
+        const logged = await db.select().from(schema.teacherWorkLog).where(eq(schema.teacherWorkLog.teacherId, acting.teacherId)).orderBy(desc(schema.teacherWorkLog.createdAt)).limit(limit);
+        for (const row of logged) { directKeys.add(`${row.action}|${row.detail}`); entries.push({ id: `log-${row.id}`, action: row.action, detail: row.detail, createdAt: row.createdAt.toISOString(), ts: row.createdAt.getTime() }); }
       }
       const visibleStudentIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
       // Chủ sở hữu thấy tất cả như cũ; GV ngoài chỉ thấy hàng của mình.
       const byOwner = <T extends { ownerId: number }>(rows: T[]) => (acting.isOwner ? rows : rows.filter((row) => row.ownerId === acting.teacherId));
-      const [courses, questions, matrices, exams, tasks, videos, students, codes] = await Promise.all([
+      const [courses, questions, matrices, exams, tasks, videos, students, codes, bankLessonRows] = await Promise.all([
         db.select().from(schema.courses),
         db.select().from(schema.bankQuestions),
         db.select().from(schema.examMatrices),
@@ -8045,17 +8693,19 @@ export const Actions = {
         db.select().from(schema.solutionVideos),
         db.select().from(schema.students),
         db.select().from(schema.activationCodes),
+        db.select().from(schema.bankLessons),
       ]);
       const ownedCourses = byOwner(courses);
       const courseTitleById = new Map(ownedCourses.map((course) => [course.id, course.title]));
-      for (const course of ownedCourses) pushDerived(`d-course-${course.id}`, "Tạo khóa học", course.title, course.createdAt);
+      if (acting.isOwner) for (const course of ownedCourses) pushDerived(`d-course-${course.id}`, "Tạo khóa học", course.title, course.createdAt);
+      for (const lesson of byOwner(bankLessonRows)) pushDerived(`d-bank-lesson-${lesson.id}`, "Thêm bài học", `${lesson.grade} · ${lesson.title}`, lesson.createdAt);
       for (const question of byOwner(questions)) pushDerived(`d-question-${question.id}`, question.status === "draft" ? "Thêm câu hỏi nháp" : "Thêm câu hỏi đã duyệt", `${question.grade} · ${question.lesson}`, question.createdAt);
       for (const matrix of byOwner(matrices)) pushDerived(`d-matrix-${matrix.id}`, "Tạo ma trận đề", matrix.title, matrix.createdAt);
       for (const exam of byOwner(exams)) pushDerived(`d-exam-${exam.id}`, "Sinh đề", `${exam.title} · Mã ${exam.versionCode}`, exam.createdAt);
-      for (const task of byOwner(tasks)) pushDerived(`d-task-${task.id}`, "Giao nhiệm vụ", task.title, task.createdAt);
+      if (acting.isOwner) for (const task of byOwner(tasks)) pushDerived(`d-task-${task.id}`, "Giao nhiệm vụ", task.title, task.createdAt);
       for (const video of byOwner(videos)) pushDerived(`d-video-${video.id}`, "Thêm video vào kho", video.title, video.createdAt);
-      for (const student of students) if (visibleStudentIds.has(student.id)) pushDerived(`d-student-${student.id}`, "Thêm hồ sơ học sinh", `${student.name}${student.className ? ` · ${student.className}` : ""}`, student.createdAt);
-      for (const code of codes) {
+      if (acting.isOwner) for (const student of students) if (visibleStudentIds.has(student.id)) pushDerived(`d-student-${student.id}`, "Thêm hồ sơ học sinh", `${student.name}${student.className ? ` · ${student.className}` : ""}`, student.createdAt);
+      for (const code of acting.isOwner ? codes : []) {
         const title = courseTitleById.get(code.courseId);
         if (title) pushDerived(`d-code-${code.id}`, "Tạo mã kích hoạt", title, code.createdAt);
       }
@@ -8087,17 +8737,24 @@ export const Actions = {
       const includes = (text: string) => text.toLocaleLowerCase("vi").includes(needle);
       const results: { kind: "course" | "question" | "exam" | "matrix" | "student" | "video" | "task"; refId: number; title: string; meta: string }[] = [];
       const visibleStudentIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
+      // Giai đoạn 1: giáo viên thường tìm trong công cụ làm đề (ngân
+      // hàng của mình + pool chung đã duyệt/công khai, đề/ma trận/video
+      // của mình + video công khai kho chung) — KHÔNG thấy học sinh,
+      // khóa học hay nhiệm vụ. Admin tìm mọi nội dung kể cả của giáo viên.
       const [courses, questions, exams, matrices, students, videos, tasks] = await Promise.all([
-        db.select().from(schema.courses).where(eq(schema.courses.ownerId, acting.teacherId)),
-        db.select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, promptTex: schema.bankQuestions.promptTex, tags: schema.bankQuestions.tags, status: schema.bankQuestions.status }).from(schema.bankQuestions).where(eq(schema.bankQuestions.ownerId, acting.teacherId)),
-        db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)),
-        db.select().from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, acting.teacherId)),
-        db.select().from(schema.students),
-        db.select().from(schema.solutionVideos).where(eq(schema.solutionVideos.ownerId, acting.teacherId)),
-        db.select().from(schema.learningTasks).where(eq(schema.learningTasks.ownerId, acting.teacherId)),
+        acting.isOwner ? db.select().from(schema.courses) : Promise.resolve([] as typeof schema.courses.$inferSelect[]),
+        acting.isOwner
+          ? db.select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, promptTex: schema.bankQuestions.promptTex, tags: schema.bankQuestions.tags, status: schema.bankQuestions.status }).from(schema.bankQuestions)
+          : db.select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, promptTex: schema.bankQuestions.promptTex, tags: schema.bankQuestions.tags, status: schema.bankQuestions.status }).from(schema.bankQuestions)
+            .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")))),
+        acting.isOwner ? db.select().from(schema.generatedExams) : db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)),
+        acting.isOwner ? db.select().from(schema.examMatrices) : db.select().from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, acting.teacherId)),
+        acting.isOwner ? db.select().from(schema.students) : Promise.resolve([] as typeof schema.students.$inferSelect[]),
+        acting.isOwner ? db.select().from(schema.solutionVideos) : db.select().from(schema.solutionVideos).where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")))),
+        acting.isOwner ? db.select().from(schema.learningTasks) : Promise.resolve([] as typeof schema.learningTasks.$inferSelect[]),
       ]);
       const snippet = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 90);
-      for (const course of courses) if (includes(`${course.title} ${course.grade} ${course.description}`)) results.push({ kind: "course", refId: course.id, title: course.title, meta: `${course.grade} · ${course.status === "published" ? "Đang mở bán" : "Bản nháp"}` });
+      for (const course of courses) if (includes(`${course.title} ${course.grade} ${course.description}`)) results.push({ kind: "course", refId: course.id, title: course.title, meta: `${course.grade} · ${course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}` });
       for (const question of questions) if (includes(`${question.grade} ${question.lesson} ${question.promptTex} ${question.tags}`)) results.push({ kind: "question", refId: question.id, title: snippet(question.promptTex) || `Câu hỏi #${question.id}`, meta: `${question.grade} · ${question.lesson} · ${question.status === "approved" ? "Đã duyệt" : "Bản nháp"}` });
       for (const exam of exams) if (includes(`${exam.title} ${exam.grade} ${exam.versionCode}`)) results.push({ kind: "exam", refId: exam.id, title: exam.title, meta: `Mã ${exam.versionCode} · ${exam.grade} · ${exam.published ? "Đã mở" : "Chưa mở"}` });
       for (const matrix of matrices) if (includes(`${matrix.title} ${matrix.grade}`)) results.push({ kind: "matrix", refId: matrix.id, title: matrix.title, meta: `${matrix.grade} · ${matrix.durationMinutes} phút` });
@@ -8216,18 +8873,24 @@ export const Actions = {
   }),
 
   saveCourse: defineAction({
-    description: "Tạo mới hoặc cập nhật một khóa học (tiêu đề, lớp, mô tả, giá, trạng thái mở bán).",
+    description: "Tạo mới hoặc cập nhật một khóa học (tiêu đề, lớp, mô tả, giá, trạng thái mở bán). Giai đoạn 1: chỉ admin tạo khóa, đặt giá và xuất bản; giáo viên thường chỉ sửa khóa sẵn có của mình ở bản nháp, giá 0.",
     request: courseInput,
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       if (args.id) await assertCourseScope(ctx, args.id, acting.teacherId);
-      // Giáo viên ngoài cũng bán khóa của mình (05/12): giá do chính
-      // giáo viên đặt, giới hạn 0–100.000.000 như chủ sở hữu (zod kiểm
-      // tra ở courseInput). Cửa video: chủ sở hữu mở bán luôn cần video;
-      // giáo viên ngoài chỉ cần video khi mở BÁN (giá > 0) — lớp miễn
-      // phí mở bằng mã lớp thì không cần video.
+      // Giai đoạn 1 (13/12/2026): người bán duy nhất là đơn vị vận
+      // hành — giáo viên thường không tạo khóa mới, không đặt giá > 0,
+      // không xuất bản/đăng bán; chỉ sửa khóa sẵn có của mình (bản
+      // nháp, giá 0) để cộng tác soạn nội dung. Admin làm đủ.
+      if (!acting.isOwner) {
+        if (!args.id) throw new Error("Giáo viên thường không tạo khóa học mới ở giai đoạn hiện tại. Khóa học chính do quản trị tạo và quản lý.");
+        if (args.priceVnd > 0) throw new Error("Giáo viên thường không tự đặt giá bán khóa học ở giai đoạn hiện tại. Chỉ quản trị mới đăng bán khóa học.");
+        if (args.status === "published") throw new Error("Giáo viên thường không tự xuất bản khóa học ở giai đoạn hiện tại. Chỉ quản trị mới đăng bán khóa học.");
+      }
+      // Cửa video: mở bán (published) luôn cần ít nhất một video xem
+      // được trong khóa.
       const priceVnd = args.priceVnd;
       if (args.status === "published" && (acting.isOwner || priceVnd > 0)) {
         if (!args.id) throw new Error("Hãy tạo khóa học ở trạng thái bản nháp, thêm ít nhất một video rồi mới mở bán.");
@@ -8259,15 +8922,18 @@ export const Actions = {
   }),
 
   ensureClassCode: defineAction({
-    description: "Giáo viên lấy mã lớp cho khóa học của mình: khóa đã có mã thì giữ nguyên, khóa cũ chưa có mã (chủ app tạo trước 10/12) thì sinh mã mới.",
+    description: "Quản trị lấy mã lớp cho một khóa học: khóa đã có mã thì giữ nguyên, khóa cũ chưa có mã thì sinh mã mới. Giai đoạn 1 chỉ admin (Lớp học khóa với giáo viên thường).",
     request: z.object({ courseId: z.number().int().positive(), teacherToken: z.string().trim().min(20).max(200).optional() }),
     response: z.object({ classCode: z.string() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
+      void acting;
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course) throw scopeError();
-      assertRowOwner(course, acting.teacherId);
+      // Admin quyền cao nhất: quản lý lớp của mọi khóa, không chỉ khóa
+      // của chính admin (owner_id = 0).
       if (course.classCode) return { classCode: course.classCode };
       const classCode = await generateUniqueClassCode(ctx);
       await db.update(schema.courses).set({ classCode, updatedAt: new Date() }).where(eq(schema.courses.id, args.courseId));
@@ -8277,10 +8943,11 @@ export const Actions = {
   }),
 
   deleteCourse: defineAction({
-    description: "Xóa một khóa học cùng các bài học và câu hỏi trong khóa ở phạm vi hiện tại.",
+    description: "Xóa một khóa học cùng các bài học và câu hỏi trong khóa. Chỉ quản trị (admin) xóa khóa học.",
     request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.id, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -8329,7 +8996,7 @@ export const Actions = {
       // kín cho thành viên lớp.
       let access: { locked: boolean; enrolled: boolean } | null = null;
       if (args.teacherToken && ctx.viewer?.isOwner !== true) {
-        const teacher = await teacherBySessionToken(ctx, args.teacherToken);
+        const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken);
         if (!teacher || teacher.id !== course.ownerId) throw scopeError();
         access = { locked: false, enrolled: true };
       } else if (course.ownerId !== 0 && ctx.viewer?.isOwner !== true) {
@@ -8340,15 +9007,19 @@ export const Actions = {
           if (member || await isEnrolled(ctx, student.id, course.id)) access = { locked: false, enrolled: true };
         }
         if (!access) {
-          if (!(course.priceVnd > 0 && course.status === "published")) throw scopeError();
-          access = await resolveCourseAccess(ctx, course, args);
+          // Giai đoạn 1: khóa của giáo viên cộng tác không bán/xem trước
+          // trên mặt tiền nữa — chỉ học sinh đã ghi danh/thành viên từ
+          // trước mới vào học tiếp được (nhánh trên).
+          throw scopeError();
         }
       }
       access ??= await resolveCourseAccess(ctx, course, args);
-      const requiresActivation = course.priceVnd > 0 && course.status === "published";
+      const requiresActivation = course.ownerId === 0 && course.priceVnd > 0 && course.status === "published";
       const lessonRows = await db.select().from(schema.lessons).where(eq(schema.lessons.courseId, args.id)).orderBy(asc(schema.lessons.position), asc(schema.lessons.id));
       const lessonIds = lessonRows.map((lesson) => lesson.id);
-      const questionRows = lessonIds.length
+      // Khóa chưa mở: không trả câu hỏi nên cũng không truy vấn câu hỏi
+      // (trang khóa xem trước chỉ cần lộ trình + trạng thái video).
+      const questionRows = lessonIds.length && !access.locked
         ? await db.select().from(schema.questions).where(inArray(schema.questions.lessonId, lessonIds)).orderBy(asc(schema.questions.position), asc(schema.questions.id))
         : [];
       const byLesson = new Map<number, typeof questionRows>();
@@ -8378,21 +9049,25 @@ export const Actions = {
       // Bài luyện của học sinh hiện tại trong khóa này (chỉ bài của khóa,
       // không lộ bài của khóa khác). Không đăng nhập → rỗng.
       const student = args.sessionToken || args.accessCode ? await studentByCreds(ctx, args).catch(() => null) : null;
-      const attemptRows = student && lessonIds.length
-        ? await db.select({ lessonId: schema.quizAttempts.lessonId, score: schema.quizAttempts.score, total: schema.quizAttempts.total, createdAt: schema.quizAttempts.createdAt })
-          .from(schema.quizAttempts)
-          .where(and(eq(schema.quizAttempts.studentId, student.id), inArray(schema.quizAttempts.lessonId, lessonIds)))
-          .orderBy(asc(schema.quizAttempts.createdAt))
-        : [];
+      const [attemptRows, paymentInstructions, bankRow] = await Promise.all([
+        student && lessonIds.length
+          ? db.select({ lessonId: schema.quizAttempts.lessonId, score: schema.quizAttempts.score, total: schema.quizAttempts.total, createdAt: schema.quizAttempts.createdAt })
+            .from(schema.quizAttempts)
+            .where(and(eq(schema.quizAttempts.studentId, student.id), inArray(schema.quizAttempts.lessonId, lessonIds)))
+            .orderBy(asc(schema.quizAttempts.createdAt))
+          : Promise.resolve([] as { lessonId: number; score: number; total: number; createdAt: Date }[]),
+        // Hướng dẫn thanh toán của đúng giáo viên sở hữu khóa này
+        // (migration 0045) — không lộ hướng dẫn của giáo viên khác.
+        course.ownerId === 0 ? getPaymentInstructions(ctx, 0) : Promise.resolve(""),
+        course.ownerId === 0 ? getBankSettingsRow(ctx, 0) : Promise.resolve(null),
+      ]);
       return {
         course: { id: course.id, title: course.title, grade: course.grade, description: course.description, priceVnd: course.priceVnd, status: course.status },
         locked: access.locked,
         enrolled: access.enrolled,
         requiresActivation,
-        // Hướng dẫn thanh toán của đúng giáo viên sở hữu khóa này
-        // (migration 0045) — không lộ hướng dẫn của giáo viên khác.
-        paymentInstructions: await getPaymentInstructions(ctx, course.ownerId),
-        bankConfigured: bankSettingsComplete(await getBankSettingsRow(ctx, course.ownerId)),
+        paymentInstructions,
+        bankConfigured: bankSettingsComplete(bankRow),
         lessons: resolvedLessons,
         quizAttempts: attemptRows.map((row) => ({ lessonId: row.lessonId, score: row.score, total: row.total, createdAt: row.createdAt.toISOString() })),
       };
@@ -8539,7 +9214,7 @@ export const Actions = {
       }).returning({ id: schema.lessons.id });
       if (!inserted) throw new Error("Không thể thêm bài học.");
       await db.update(schema.courses).set({ updatedAt: new Date() }).where(eq(schema.courses.id, args.courseId));
-      if (acting.isOwner) await logTeacherWork(ctx, "Thêm bài học", args.title);
+      await logTeacherWork(ctx, "Thêm bài học", args.title, acting.teacherId);
       ctx.invalidateQueries();
       return { id: inserted.id };
     },
@@ -8553,9 +9228,10 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       await assertLessonCourseScope(ctx, args.id, acting.teacherId);
       const db = ctx.db<typeof schema>();
-      const [row] = await db.select({ key: schema.lessons.videoBlobKey }).from(schema.lessons).where(eq(schema.lessons.id, args.id)).limit(1);
+      const [row] = await db.select({ key: schema.lessons.videoBlobKey, title: schema.lessons.title }).from(schema.lessons).where(eq(schema.lessons.id, args.id)).limit(1);
       if (row?.key) await ctx.blobs.delete(row.key);
       await db.delete(schema.lessons).where(eq(schema.lessons.id, args.id));
+      await logTeacherWork(ctx, "Xóa bài học", row?.title ?? `Bài #${args.id}`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -8693,7 +9369,7 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
-      if (!course || course.status !== "published") throw new Error("Khóa học hiện chưa mở đăng ký.");
+      if (!course || course.status !== "published" || course.ownerId !== 0) throw new Error("Khóa học hiện chưa mở đăng ký. Chỉ khóa học của đơn vị vận hành mới bán trên trang web ở giai đoạn hiện tại.");
       if (course.priceVnd <= 0) throw new Error("Khóa học này miễn phí — không cần mua.");
       // Học sinh đã đăng nhập: dùng họ tên + email trong hồ sơ của em.
       let learnerName = args.learnerName?.trim() ?? "";
@@ -8764,6 +9440,7 @@ export const Actions = {
       banks: z.array(z.object({ bin: z.string(), name: z.string() })),
     }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const row = await getBankSettingsRow(ctx, acting.teacherId);
       const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
@@ -8783,6 +9460,7 @@ export const Actions = {
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({ orders: z.array(z.object({ id: z.number(), courseId: z.number(), courseTitle: z.string(), learnerName: z.string(), learnerEmail: z.string(), amountVnd: z.number(), status: z.enum(["pending", "paid"]), createdAt: z.string(), orderCode: z.string().nullable(), expiresAt: z.string().nullable(), claimedPaidAt: z.string().nullable(), paidVia: z.enum(["manual", "sepay"]), activationCode: z.string().nullable() })) }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const columns = {
@@ -8809,6 +9487,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean(), activationCode: z.string().nullable() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, args.id)).limit(1);
@@ -9046,15 +9725,20 @@ export const Actions = {
   }),
 
   announceToClass: defineAction({
-    description: "Giáo viên gửi thông báo đẩy cho mọi học sinh đã vào lớp của mình (chỉ em nào bật nhận thông báo lớp và có thiết bị đã đăng ký).",
+    description: "Quản trị gửi thông báo cho mọi học sinh đã vào lớp (hộp thư trong app + thông báo đẩy cho em nào bật nhận). Giai đoạn 1 chỉ admin (Lớp học khóa với giáo viên thường).",
     request: z.object({ courseId: z.number().int().positive(), title: z.string().trim().min(1).max(120), body: z.string().trim().min(1).max(500), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean(), fcmConfigured: z.boolean(), sent: z.number(), recipients: z.number(), invalidTokensRemoved: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
+      const db = ctx.db<typeof schema>();
+      // Lưu hộp thư trước: học sinh mở app là thấy thông báo kể cả khi
+      // chưa có FCM / không dùng app điện thoại (review HS 12/12).
+      await db.insert(schema.classAnnouncements).values({ courseId: args.courseId, title: args.title, body: args.body });
+      ctx.invalidateQueries();
       const sa = loadFcmServiceAccount();
       if (!sa) return { ok: true, fcmConfigured: false, sent: 0, recipients: 0, invalidTokensRemoved: 0 };
-      const db = ctx.db<typeof schema>();
       const members = await db.select({ studentId: schema.classMemberships.studentId }).from(schema.classMemberships)
         .where(and(eq(schema.classMemberships.courseId, args.courseId), eq(schema.classMemberships.status, "approved")));
       if (!members.length) return { ok: true, fcmConfigured: true, sent: 0, recipients: 0, invalidTokensRemoved: 0 };
@@ -9072,6 +9756,30 @@ export const Actions = {
         invalidTokensRemoved += result.invalidRemoved;
       }
       return { ok: true, fcmConfigured: true, sent, recipients: students.length, invalidTokensRemoved };
+    },
+  }),
+
+  listMyAnnouncements: defineAction({
+    description: "Học sinh đọc hộp thư thông báo: thông báo giáo viên đã gửi cho các lớp em đã vào, mới nhất trước.",
+    request: z.object({ ...studentCredsInput }),
+    response: z.object({ announcements: z.array(z.object({ id: z.number(), courseId: z.number(), courseTitle: z.string(), title: z.string(), body: z.string(), createdAt: z.string() })) }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select({
+        id: schema.classAnnouncements.id, courseId: schema.classAnnouncements.courseId,
+        courseTitle: schema.courses.title, title: schema.classAnnouncements.title,
+        body: schema.classAnnouncements.body, createdAt: schema.classAnnouncements.createdAt,
+      }).from(schema.classAnnouncements)
+        .innerJoin(schema.courses, eq(schema.classAnnouncements.courseId, schema.courses.id))
+        .innerJoin(schema.classMemberships, and(
+          eq(schema.classMemberships.courseId, schema.classAnnouncements.courseId),
+          eq(schema.classMemberships.studentId, student.id),
+          eq(schema.classMemberships.status, "approved"),
+        ))
+        .orderBy(desc(schema.classAnnouncements.createdAt), desc(schema.classAnnouncements.id))
+        .limit(50);
+      return { announcements: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })) };
     },
   }),
 
@@ -9909,6 +10617,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const existing = await getBankSettingsRow(ctx, acting.teacherId);
@@ -9943,6 +10652,7 @@ export const Actions = {
     request: z.object({ courseId: z.number().int().positive(), count: z.number().int().min(1).max(50).default(1), teacherToken: z.string().optional() }),
     response: z.object({ codes: z.array(z.string()) }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
       const codes: string[] = [];
@@ -9968,6 +10678,7 @@ export const Actions = {
       enrolledCount: z.number(),
     }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10000,6 +10711,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive(), disabled: z.boolean(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [row] = await db.select({ courseId: schema.activationCodes.courseId, usedByStudentId: schema.activationCodes.usedByStudentId }).from(schema.activationCodes).where(eq(schema.activationCodes.id, args.id)).limit(1);
@@ -10026,6 +10738,7 @@ export const Actions = {
       if (!course || course.status !== "published") throw new Error("Khóa học hiện chưa mở đăng ký.");
       const student = await studentByCreds(ctx, args);
       if (await isEnrolled(ctx, student.id, course.id)) throw new Error("Bạn đã mở khóa học này rồi — không cần nhập mã nữa.");
+      if (course.ownerId !== 0) throw new Error("Khóa học này không bán bằng mã kích hoạt trên trang web ở giai đoạn hiện tại.");
       const hash = await sha256Hex(normalizeActivationCode(args.code));
       const [row] = await db.select().from(schema.activationCodes).where(eq(schema.activationCodes.codeHash, hash)).limit(1);
       if (!row) throw new Error("Mã kích hoạt không đúng. Hãy kiểm tra lại mã giáo viên đã cấp.");
@@ -10060,6 +10773,7 @@ export const Actions = {
     request: z.object({ courseId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ token: z.string().nullable(), enabled: z.boolean() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10073,6 +10787,7 @@ export const Actions = {
     request: z.object({ courseId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ token: z.string(), enabled: z.boolean() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10094,6 +10809,7 @@ export const Actions = {
     request: z.object({ courseId: z.number().int().positive(), enabled: z.boolean(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean(), enabled: z.boolean() }),
     async handler(ctx, args) {
+      requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertCourseScope(ctx, args.courseId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10124,7 +10840,7 @@ export const Actions = {
       const [link] = await db.select().from(schema.courseRegistrationLinks).where(eq(schema.courseRegistrationLinks.token, args.token)).limit(1);
       if (!link) return { found: false, enabled: false, courseTitle: "", grade: "", provinces: VIETNAM_PROVINCES, knownSchools: [] };
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, link.courseId)).limit(1);
-      if (!course) return { found: false, enabled: false, courseTitle: "", grade: "", provinces: VIETNAM_PROVINCES, knownSchools: [] };
+      if (!course || course.ownerId !== 0) return { found: false, enabled: false, courseTitle: "", grade: "", provinces: VIETNAM_PROVINCES, knownSchools: [] };
       const schoolRows = await db.select().from(schema.schools).orderBy(asc(schema.schools.name));
       // Sổ Trường hiện danh mục trường nạp sẵn trước (Tây Ninh: 9 trường
       // khu vực thầy dạy), rồi trường đã có trong hệ thống — học sinh
@@ -10164,7 +10880,7 @@ export const Actions = {
       if (!link) throw new Error("Mã đăng ký không tồn tại.");
       if (!link.enabled) throw new Error("Link đã đóng — hiện không nhận đăng ký nữa.");
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, link.courseId)).limit(1);
-      if (!course) throw new Error("Khóa học của link này không còn tồn tại.");
+      if (!course || course.ownerId !== 0) throw new Error("Link đăng ký này không còn mở — chỉ lớp/khóa của đơn vị vận hành mới nhận đăng ký ở giai đoạn hiện tại.");
       // Link đăng ký miễn phí không mở được khóa có phí — học sinh mua
       // khóa rồi nhập mã kích hoạt để vào (kẻo bán không còn ý nghĩa).
       if (course.priceVnd > 0) throw new Error("Khóa này có phí — em cần mua khóa rồi nhập mã kích hoạt để vào, không đăng ký miễn phí qua link này được.");
@@ -10217,7 +10933,7 @@ export const Actions = {
         clash = await db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.accessCodeHash, accessCodeHash)).limit(1);
       }
       const [inserted] = await db.insert(schema.students).values({
-        name: args.name.trim(), className: course.grade, email, passwordHash: await hashLinkPassword(args.password), accessCodeHash, ownerId: course.ownerId,
+        name: args.name.trim(), className: course?.grade ?? "", email, passwordHash: await hashLinkPassword(args.password), accessCodeHash, ownerId: 0,
         province, ward, schoolName, schoolId: schoolId ?? null,
       }).returning({ id: schema.students.id });
       if (!inserted) throw new Error("Không tạo được hồ sơ — hãy thử lại.");
@@ -10240,9 +10956,9 @@ export const Actions = {
   // đè mật khẩu). Chỉ tạo TÀI KHOẢN — không ghi danh vào khóa (học sinh
   // vào khóa bằng mã kích hoạt sau khi trả tiền, như cũ).
   registerStudent: defineAction({
-    description: "Học sinh tự đăng ký tài khoản bằng họ tên, email và mật khẩu để mua khóa học; đăng ký xong đăng nhập luôn.",
+    description: "Học sinh tự đăng ký tài khoản miễn phí bằng họ tên, email và mật khẩu, không cần mua khóa học hay mã lớp; đăng ký xong đăng nhập luôn.",
     request: z.object({
-      courseId: z.number().int().positive(),
+      courseId: z.number().int().positive().optional(),
       name: z.string().trim().min(2).max(100),
       email: z.string().trim().email().max(200),
       password: passwordInput,
@@ -10253,9 +10969,12 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
-      if (!course || course.status !== "published") throw new Error("Khóa học hiện chưa mở đăng ký.");
-      if (course.priceVnd <= 0) throw new Error("Khóa học này miễn phí — không cần đăng ký mua.");
+      // Đăng ký tài khoản miễn phí (Alpha 13/12): không cần mua khóa,
+      // không cần mã lớp/mã đăng ký. courseId chỉ còn là ngữ cảnh khi
+      // đăng ký ngay tại trang khóa (để gán khối lớp gợi ý), không phải
+      // điều kiện tạo tài khoản.
+      const [course] = args.courseId ? await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1) : [undefined];
+      if (args.courseId && (!course || course.status !== "published" || course.ownerId !== 0)) throw new Error("Khóa học hiện chưa mở đăng ký. Chỉ khóa học của đơn vị vận hành mới bán trên trang web ở giai đoạn hiện tại.");
       const email = normalizeEmail(args.email);
       if (!EMAIL_PATTERN.test(email)) throw new Error("Email đăng nhập chưa đúng định dạng (ví dụ đúng: em@example.com).");
       const [sameEmail] = await db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.email, email)).limit(1);
@@ -10269,12 +10988,12 @@ export const Actions = {
         clash = await db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.accessCodeHash, accessCodeHash)).limit(1);
       }
       const [inserted] = await db.insert(schema.students).values({
-        name: args.name.trim(), className: course.grade, email, passwordHash: await hashLinkPassword(args.password), accessCodeHash, ownerId: course.ownerId,
+        name: args.name.trim(), className: course?.grade ?? "", email, passwordHash: await hashLinkPassword(args.password), accessCodeHash, ownerId: 0,
       }).returning({ id: schema.students.id });
       if (!inserted) throw new Error("Không tạo được tài khoản — hãy thử lại.");
       const sessionToken = await issueStudentSession(ctx, inserted.id);
       ctx.invalidateQueries();
-      return { sessionToken, student: { id: inserted.id, name: args.name.trim(), className: course.grade, email, hasPassword: true } };
+      return { sessionToken, student: { id: inserted.id, name: args.name.trim(), className: course?.grade ?? "", email, hasPassword: true } };
     },
   }),
 
@@ -10294,6 +11013,7 @@ export const Actions = {
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       // Nhập tay từng em: họ tên, lớp và email đều bắt buộc — kiểm tra lại
       // ở máy chủ (ngoài kiểm tra tại form) với thông báo rõ ràng.
@@ -10356,6 +11076,7 @@ export const Actions = {
       })),
     }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       // AUD-34: nạp email đã có trên TOÀN BỘ bảng students vì
@@ -10436,6 +11157,7 @@ export const Actions = {
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({ csv: z.string(), count: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const visible = await teacherVisibleStudentIds(ctx, acting.teacherId);
@@ -10472,6 +11194,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const student = await assertStudentOwned(ctx, args.id, acting.teacherId);
@@ -10515,6 +11238,7 @@ export const Actions = {
     request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertStudentOwned(ctx, args.id, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10543,6 +11267,7 @@ export const Actions = {
     }).refine((value) => value.score <= value.maxScore, { message: "Điểm đạt được không thể lớn hơn điểm tối đa." }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertStudentVisible(ctx, args.studentId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -10715,6 +11440,7 @@ export const Actions = {
       registeredClasses: z.array(z.string()),
     }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const visibleStudentIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
@@ -10982,14 +11708,23 @@ export const Actions = {
   }),
 
   setStudentPassword: defineAction({
-    description: "Học sinh đã đăng nhập đặt hoặc đổi mật khẩu (lần đầu sau khi đăng nhập bằng mã, hoặc đổi trong hồ sơ).",
-    request: z.object({ ...studentCredsInput, newPassword: passwordInput }),
+    description: "Học sinh đã đăng nhập đặt hoặc đổi mật khẩu. Đã có mật khẩu thì phải nhập đúng mật khẩu hiện tại; đổi xong đăng xuất các phiên khác.",
+    request: z.object({ ...studentCredsInput, newPassword: passwordInput, currentPassword: z.string().max(200).optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const student = await studentByCreds(ctx, args);
+      if (student.passwordHash) {
+        if (!args.currentPassword) throw new Error("Hãy nhập mật khẩu hiện tại để đổi mật khẩu.");
+        const check = await verifyLinkPassword(args.currentPassword, student.passwordHash);
+        if (!check.ok) throw new Error("Mật khẩu hiện tại chưa đúng.");
+      }
       const passwordHash = await hashLinkPassword(args.newPassword);
       await db.update(schema.students).set({ passwordHash }).where(eq(schema.students.id, student.id));
+      if (args.sessionToken) {
+        const currentHash = await sha256Hex(args.sessionToken.trim());
+        await db.delete(schema.studentSessions).where(and(eq(schema.studentSessions.studentId, student.id), ne(schema.studentSessions.tokenHash, currentHash)));
+      }
       if (student.email) await clearPasswordFailures(ctx, normalizeEmail(student.email), "student");
       return { ok: true };
     },
@@ -11013,10 +11748,11 @@ export const Actions = {
   // thành "chưa dùng" khi FK set null).
   deleteStudentAccount: defineAction({
     description: "Học sinh tự xóa tài khoản của mình: xóa hồ sơ, phiên đăng nhập, token thông báo và toàn bộ dữ liệu học tập cá nhân; bài làm qua link thi chỉ còn lại dưới dạng ẩn danh để không lệch thống kê lớp.",
-    request: z.object({ sessionToken: z.string().trim().min(20).max(200) }),
+    request: z.object({ sessionToken: z.string().trim().min(20).max(200), currentPassword: z.string().max(200).optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       const student = await studentBySession(ctx, args.sessionToken);
+      if (student.passwordHash) { if (!args.currentPassword) throw new Error("Hãy nhập mật khẩu hiện tại để xác nhận xóa tài khoản."); const check = await verifyLinkPassword(args.currentPassword, student.passwordHash); if (!check.ok) throw new Error("Mật khẩu hiện tại chưa đúng."); }
       const db = ctx.db<typeof schema>();
       const studentId = student.id;
       const email = student.email ? normalizeEmail(student.email) : null;
@@ -11087,6 +11823,7 @@ export const Actions = {
     request: z.object({ studentId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ email: z.string().nullable(), code: z.string().nullable(), expiresAt: z.string().nullable(), sent: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       await assertStudentOwned(ctx, args.studentId, acting.teacherId);
       const db = ctx.db<typeof schema>();
@@ -11102,9 +11839,10 @@ export const Actions = {
     },
   }),
 
-  // ===== Đa giáo viên — đăng ký / đăng nhập / quản trị (Giai đoạn 1) =====
-  // Miễn phí hoàn toàn, không giới hạn: trạng thái pending/approved chỉ để
-  // chống spam — giáo viên chờ duyệt vẫn dùng đầy đủ tính năng.
+  // ===== Đa giáo viên — tự đăng ký / đăng nhập / quản trị =====
+  // Giáo viên tự đăng ký miễn phí dùng dịch vụ cơ bản; bắt buộc xác
+  // thực email bằng mã 6 số (pending -> approved) mới dùng được. Admin
+  // không tạo tài khoản hộ nữa, chỉ duyệt/khóa/mở lại khi cần.
   getOwnerLoginEmail: defineAction({
     description: "Email đăng nhập của chủ sở hữu (OWNER_EMAIL) để cổng đăng nhập rẽ nhánh sang ô mật khẩu. Email này không bí mật — chính là Gmail gửi thư hệ thống.",
     request: z.object({}),
@@ -11116,7 +11854,7 @@ export const Actions = {
   }),
 
   registerTeacher: defineAction({
-    description: "Giáo viên ngoài đăng ký dùng app miễn phí: tạo tài khoản ở trạng thái chờ duyệt rồi gửi mã OTP xác thực email.",
+    description: "Giáo viên tự đăng ký miễn phí dùng dịch vụ cơ bản (ma trận, trộn đề, thư viện/ngân hàng chung, tạo/gửi đề link/mã, chấm tự động, xem kết quả đề của mình). Tạo tài khoản ở trạng thái chờ xác thực và gửi mã 6 số về email; nhập đúng mã (verifyTeacherLoginCode) mới kích hoạt. Không bán khóa/mở lớp/quản lý lớp.",
     request: z.object({
       name: z.string().trim().min(2).max(120),
       email: z.string().trim().email().max(200),
@@ -11129,6 +11867,14 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const email = normalizeEmail(args.email);
+      if (!EMAIL_PATTERN.test(email)) throw new Error("Email đăng ký chưa đúng định dạng (ví dụ đúng: giaovien@example.com).");
+      // Chống spam: quá nhiều tài khoản chưa xác thực trong 1 giờ thì
+      // tạm dừng nhận đăng ký mới (không gửi thêm mail xác thực).
+      const pendingRecent = await db.select({ id: schema.teachers.id }).from(schema.teachers)
+        .where(and(eq(schema.teachers.status, "pending"), gte(schema.teachers.createdAt, new Date(Date.now() - 60 * 60 * 1000))));
+      if (pendingRecent.length >= TEACHER_REGISTRATION_PENDING_HOURLY_LIMIT) {
+        throw new Error("Hệ thống đang nhận quá nhiều đăng ký giáo viên chưa xác thực. Hãy đợi một lúc rồi đăng ký lại.");
+      }
       const ownerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase() ?? "";
       if (ownerEmail && email === ownerEmail) throw new Error("Email này là email đăng nhập của chủ sở hữu — không dùng để đăng ký tài khoản giáo viên. Hãy đăng nhập bằng mật khẩu ở tab Giáo viên.");
       const [existing] = await db.select({ id: schema.teachers.id, status: schema.teachers.status }).from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
@@ -11155,6 +11901,7 @@ export const Actions = {
       const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
       if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên. Hãy đăng ký trước.");
       if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+      if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
       const { expiresAt, delivery } = await createTeacherLoginCode(ctx, teacher);
       return { ok: true, expiresAt: expiresAt.toISOString(), delivery };
     },
@@ -11173,6 +11920,7 @@ export const Actions = {
       const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
       if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên.");
       if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+      if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
       const [row] = await db.select().from(schema.teacherLoginCodes)
         .where(eq(schema.teacherLoginCodes.teacherId, teacher.id))
         .orderBy(desc(schema.teacherLoginCodes.createdAt)).limit(1);
@@ -11186,6 +11934,12 @@ export const Actions = {
         throw new Error(remaining > 0 ? `Mã chưa đúng. Còn ${remaining} lần thử cho mã này.` : "Mã chưa đúng và đã bị khóa. Hãy xin mã mới.");
       }
       await db.update(schema.teacherLoginCodes).set({ usedAt: new Date() }).where(eq(schema.teacherLoginCodes.id, row.id));
+      // Nhập đúng mã 6 số = đã xác thực email: kích hoạt tài khoản.
+      let status = teacher.status;
+      if (status === "pending") {
+        status = "approved";
+        await db.update(schema.teachers).set({ status, rejectReason: "", updatedAt: new Date() }).where(eq(schema.teachers.id, teacher.id));
+      }
       const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
       const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
       const tokenHash = await sha256Hex(sessionToken);
@@ -11193,7 +11947,7 @@ export const Actions = {
       // phiên không tích lũy không giới hạn.
       await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, teacher.id));
       await db.insert(schema.teacherSessions).values({ teacherId: teacher.id, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
-      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status: teacher.status, hasPassword: Boolean(teacher.passwordHash) } };
+      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status, hasPassword: Boolean(teacher.passwordHash) } };
     },
   }),
 
@@ -11222,21 +11976,37 @@ export const Actions = {
         throw new Error(remaining > 0 ? `Email hoặc mật khẩu chưa đúng. Còn ${remaining} lần thử trước khi bị khóa 15 phút.` : "Email hoặc mật khẩu chưa đúng. Tài khoản bị khóa đăng nhập bằng mật khẩu 15 phút — hãy đăng nhập bằng mã gửi qua email.");
       }
       await clearPasswordFailures(ctx, email, "teacher");
+      // Mật khẩu đúng nhưng email chưa xác thực thì chưa vào được —
+      // phải nhập mã 6 số gửi về email một lần để kích hoạt.
+      if (teacher.status === "pending") {
+        throw new Error(teacher.rejectReason
+          ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
+          : "Tài khoản giáo viên chưa xác thực email. Hãy đăng nhập bằng mã 6 số gửi về email để kích hoạt tài khoản.");
+      }
       const sessionToken = await issueTeacherSession(ctx, teacher.id);
       return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status: teacher.status, hasPassword: true } };
     },
   }),
 
   setTeacherPassword: defineAction({
-    description: "Giáo viên đã đăng nhập đặt hoặc đổi mật khẩu (lần đầu sau khi đăng nhập bằng mã, hoặc đổi trong hồ sơ).",
-    request: z.object({ newPassword: passwordInput, teacherToken: z.string().optional() }),
+    description: "Giáo viên đã đăng nhập đặt hoặc đổi mật khẩu. Đã có mật khẩu thì phải nhập đúng mật khẩu hiện tại; đổi xong đăng xuất các phiên khác.",
+    request: z.object({ newPassword: passwordInput, currentPassword: z.string().max(200).optional(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       if (acting.isOwner) throw new Error("Chủ sở hữu đổi mật khẩu bằng lệnh đặt lại mật khẩu owner qua SSH — không đổi ở đây.");
       const db = ctx.db<typeof schema>();
+      if (acting.teacher?.passwordHash) {
+        if (!args.currentPassword) throw new Error("Hãy nhập mật khẩu hiện tại để đổi mật khẩu.");
+        const check = await verifyLinkPassword(args.currentPassword, acting.teacher.passwordHash);
+        if (!check.ok) throw new Error("Mật khẩu hiện tại chưa đúng.");
+      }
       const passwordHash = await hashLinkPassword(args.newPassword);
       await db.update(schema.teachers).set({ passwordHash, updatedAt: new Date() }).where(eq(schema.teachers.id, acting.teacherId));
+      if (args.teacherToken) {
+        const currentHash = await sha256Hex(args.teacherToken.trim());
+        await db.delete(schema.teacherSessions).where(and(eq(schema.teacherSessions.teacherId, acting.teacherId), ne(schema.teacherSessions.tokenHash, currentHash)));
+      }
       const [teacher] = await db.select({ email: schema.teachers.email }).from(schema.teachers).where(eq(schema.teachers.id, acting.teacherId)).limit(1);
       if (teacher) await clearPasswordFailures(ctx, normalizeEmail(teacher.email), "teacher");
       return { ok: true };
@@ -11245,35 +12015,55 @@ export const Actions = {
 
   // Giáo viên ngoài tự xóa tài khoản của mình (Apple 5.1.1, Alpha 10/12).
   // Chủ sở hữu KHÔNG BAO GIỜ xóa được qua đây (chặn ngay từ đầu, kể cả
-  // khi gọi trực tiếp bằng action). Giáo viên còn khóa học, đề thư viện
-  // hoặc đơn chưa xử lý thì bị chặn — trả về số lượng từng loại để giao
-  // diện báo rõ phải dọn gì trước; KHÔNG xóa cascade nội dung của giáo
-  // viên (quá phá hoại). Chỉ giáo viên không còn nội dung nào mới xóa
-  // được: xóa tài khoản + phiên + mã đăng nhập + token FCM + thông tin
-  // thanh toán đã lưu. Không có tham số id: phiên của ai thì xóa tài
-  // khoản người đó, không xóa được tài khoản người khác.
+  // khi gọi trực tiếp bằng action). Giáo viên còn nội dung (khóa học, đề
+  // thư viện, đề đã tạo, ma trận, câu ngân hàng, link thi, video, học
+  // sinh do mình tạo) hoặc đơn chưa xử lý thì bị chặn — trả về số lượng
+  // từng loại để giao diện báo rõ phải dọn gì trước; KHÔNG xóa cascade
+  // nội dung của giáo viên (quá phá hoại, mất kết quả học sinh). Chỉ
+  // giáo viên không còn nội dung nào mới xóa được: xóa tài khoản +
+  // phiên + mã đăng nhập + token FCM + thông tin thanh toán + bài học
+  // ngân hàng trống + avatar + lịch sử làm việc của mình. Không có tham
+  // số id: phiên của ai thì xóa tài khoản người đó.
   deleteTeacherAccount: defineAction({
-    description: "Giáo viên ngoài tự xóa tài khoản của mình. Chủ sở hữu không xóa được; giáo viên còn khóa học, đề thư viện hoặc đơn chưa xử lý thì bị chặn và được báo rõ số lượng từng loại.",
-    request: z.object({ teacherToken: z.string().optional() }),
-    response: z.object({ ok: z.boolean(), blocked: z.boolean(), courses: z.number(), libraryExams: z.number(), pendingOrders: z.number() }),
+    description: "Giáo viên ngoài tự xóa tài khoản của mình. Chủ sở hữu không xóa được; giáo viên còn khóa học, đề thư viện, đề đã tạo, ma trận, câu ngân hàng, link thi, video, học sinh do mình tạo hoặc đơn chưa xử lý thì bị chặn và được báo rõ số lượng từng loại.",
+    request: z.object({ teacherToken: z.string().optional(), currentPassword: z.string().max(200).optional() }),
+    response: z.object({
+      ok: z.boolean(), blocked: z.boolean(), courses: z.number(), libraryExams: z.number(), pendingOrders: z.number(),
+      generatedExams: z.number(), examMatrices: z.number(), bankQuestions: z.number(), examShareLinks: z.number(),
+      solutionVideos: z.number(), students: z.number(),
+    }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       if (acting.isOwner) throw new Error("Tài khoản chủ sở hữu không thể xóa. Hãy liên hệ quản trị hệ thống nếu bạn cần đóng ứng dụng.");
+      if (acting.teacher?.passwordHash) { if (!args.currentPassword) throw new Error("Hãy nhập mật khẩu hiện tại để xác nhận xóa tài khoản."); const check = await verifyLinkPassword(args.currentPassword, acting.teacher.passwordHash); if (!check.ok) throw new Error("Mật khẩu hiện tại chưa đúng."); }
       const teacherId = acting.teacherId;
       const db = ctx.db<typeof schema>();
-      const [courseRows, libraryRows, orderRows] = await Promise.all([
+      const [courseRows, libraryRows, orderRows, generatedRows, matrixRows, bankRows, linkRows, videoRows, studentRows] = await Promise.all([
         db.select({ id: schema.courses.id }).from(schema.courses).where(eq(schema.courses.ownerId, teacherId)),
         db.select({ id: schema.libraryExams.id }).from(schema.libraryExams).where(eq(schema.libraryExams.ownerId, teacherId)),
         db.select({ id: schema.orders.id }).from(schema.orders)
           .innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id))
           .where(and(eq(schema.courses.ownerId, teacherId), eq(schema.orders.status, "pending"))),
+        db.select({ id: schema.generatedExams.id }).from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, teacherId)),
+        db.select({ id: schema.examMatrices.id }).from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, teacherId)),
+        db.select({ id: schema.bankQuestions.id }).from(schema.bankQuestions).where(eq(schema.bankQuestions.ownerId, teacherId)),
+        db.select({ id: schema.examShareLinks.id }).from(schema.examShareLinks).where(eq(schema.examShareLinks.ownerId, teacherId)),
+        db.select({ id: schema.solutionVideos.id }).from(schema.solutionVideos).where(eq(schema.solutionVideos.ownerId, teacherId)),
+        db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.ownerId, teacherId)),
       ]);
-      const blockers = { courses: courseRows.length, libraryExams: libraryRows.length, pendingOrders: orderRows.length };
-      if (blockers.courses > 0 || blockers.libraryExams > 0 || blockers.pendingOrders > 0) {
+      const blockers = {
+        courses: courseRows.length, libraryExams: libraryRows.length, pendingOrders: orderRows.length,
+        generatedExams: generatedRows.length, examMatrices: matrixRows.length, bankQuestions: bankRows.length,
+        examShareLinks: linkRows.length, solutionVideos: videoRows.length, students: studentRows.length,
+      };
+      if (Object.values(blockers).some((count) => count > 0)) {
         return { ok: false, blocked: true, ...blockers };
       }
       const email = acting.teacher ? normalizeEmail(acting.teacher.email) : null;
       await db.transaction(async (tx) => {
+        await tx.delete(schema.bankLessons).where(eq(schema.bankLessons.ownerId, teacherId));
+        await tx.delete(schema.teacherWorkLog).where(eq(schema.teacherWorkLog.teacherId, teacherId));
+        await tx.delete(schema.siteContent).where(eq(schema.siteContent.key, `teacherAvatar:${teacherId}`));
         await tx.delete(schema.pushTokens).where(and(eq(schema.pushTokens.ownerType, "teacher"), eq(schema.pushTokens.ownerId, teacherId)));
         await tx.delete(schema.teacherPaymentInstructions).where(eq(schema.teacherPaymentInstructions.teacherId, teacherId));
         await tx.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, teacherId));
@@ -11282,7 +12072,43 @@ export const Actions = {
         await tx.delete(schema.teachers).where(eq(schema.teachers.id, teacherId));
       });
       ctx.invalidateQueries();
-      return { ok: true, blocked: false, courses: 0, libraryExams: 0, pendingOrders: 0 };
+      return {
+        ok: true, blocked: false, courses: 0, libraryExams: 0, pendingOrders: 0,
+        generatedExams: 0, examMatrices: 0, bankQuestions: 0, examShareLinks: 0, solutionVideos: 0, students: 0,
+      };
+    },
+  }),
+
+  updateTeacherProfile: defineAction({
+    description: "Giáo viên ngoài sửa hồ sơ của mình: họ tên, email đăng nhập, điện thoại, môn dạy, trường.",
+    request: z.object({ name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).default(""), subject: z.string().trim().max(80).default(""), school: z.string().trim().max(140).default(""), teacherToken: z.string().optional() }),
+    response: z.object({ ok: z.boolean(), teacher: z.object({ name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string() }) }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      if (acting.isOwner || !acting.teacher) throw new Error("Hồ sơ chủ sở hữu không sửa ở đây.");
+      const db = ctx.db<typeof schema>();
+      const email = normalizeEmail(args.email);
+      if (!EMAIL_PATTERN.test(email)) throw new Error("Email chưa đúng định dạng (ví dụ đúng: giaovien@example.com).");
+      const ownerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase() ?? "";
+      if (ownerEmail && email === ownerEmail) throw new Error("Email này là email đăng nhập của chủ sở hữu — không dùng cho tài khoản giáo viên.");
+      const [dup] = await db.select({ id: schema.teachers.id }).from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
+      if (dup && dup.id !== acting.teacherId) throw new Error("Email này đã được dùng cho một tài khoản giáo viên khác.");
+      const emailChanged = email !== normalizeEmail(acting.teacher.email);
+      await db.update(schema.teachers).set({
+        name: args.name, email, phone: args.phone, subject: args.subject, school: args.school, updatedAt: new Date(),
+        // Đổi email = phải xác thực lại email mới bằng mã 6 số; thu hồi
+        // mọi phiên hiện tại để email chưa xác thực không dùng tiếp được.
+        ...(emailChanged ? { status: "pending" as const, rejectReason: "" } : {}),
+      }).where(eq(schema.teachers.id, acting.teacherId));
+      if (emailChanged) {
+        await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, acting.teacherId));
+        const [updated] = await db.select().from(schema.teachers).where(eq(schema.teachers.id, acting.teacherId)).limit(1);
+        if (updated) {
+          try { await createTeacherLoginCode(ctx, updated); } catch { /* giáo viên xin mã lại ở cổng đăng nhập */ }
+        }
+      }
+      await logTeacherWork(ctx, "Cập nhật hồ sơ", args.name, acting.teacherId);
+      return { ok: true, teacher: { name: args.name, email, phone: args.phone, subject: args.subject, school: args.school } };
     },
   }),
 
@@ -11327,6 +12153,7 @@ export const Actions = {
         const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
         if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên. Hãy đăng ký trước.");
         if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+        if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
         const { expiresAt, delivery } = await createTeacherLoginCode(ctx, teacher, "reset");
         return { ok: true, expiresAt: expiresAt.toISOString(), delivery };
       }
@@ -11372,12 +12199,17 @@ export const Actions = {
         const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
         if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên.");
         if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+        if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
         const [row] = await db.select().from(schema.teacherLoginCodes)
           .where(eq(schema.teacherLoginCodes.teacherId, teacher.id))
           .orderBy(desc(schema.teacherLoginCodes.createdAt)).limit(1);
         await checkCode(row, "teacher");
         await db.update(schema.teacherLoginCodes).set({ usedAt: new Date() }).where(eq(schema.teacherLoginCodes.id, (row as CodeRow).id));
-        await db.update(schema.teachers).set({ passwordHash, updatedAt: new Date() }).where(eq(schema.teachers.id, teacher.id));
+        // Đặt lại mật khẩu bằng mã email cũng là xác thực email.
+        await db.update(schema.teachers).set({
+          passwordHash, updatedAt: new Date(),
+          ...(teacher.status === "pending" ? { status: "approved" as const, rejectReason: "" } : {}),
+        }).where(eq(schema.teachers.id, teacher.id));
         await clearPasswordFailures(ctx, email, "teacher");
         const sessionToken = await issueTeacherSession(ctx, teacher.id);
         return { sessionToken, account: { kind: "teacher" as const, id: teacher.id, name: teacher.name, email: teacher.email } };
@@ -11406,6 +12238,47 @@ export const Actions = {
       const tokenHash = await sha256Hex(args.sessionToken.trim());
       await db.delete(schema.studentSessions).where(eq(schema.studentSessions.tokenHash, tokenHash));
       return { ok: true };
+    },
+  }),
+
+  createTeacher: defineAction({
+    description: "ĐÃ BỎ: quản trị không tạo tài khoản giáo viên nữa — giáo viên tự đăng ký (registerTeacher) và xác thực email bằng mã 6 số. Action giữ lại để client cũ nhận lỗi rõ ràng thay vì lỗi không tìm thấy.",
+    request: z.object({
+      name: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().max(200),
+      password: z.string().min(6).max(200).optional(),
+      phone: z.string().trim().max(30).default(""),
+      subject: z.string().trim().max(80).default(""),
+      school: z.string().trim().max(140).default(""),
+    }),
+    response: z.object({ teacherId: z.number(), status: z.enum(["pending", "approved", "suspended"]) }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      // Alpha chốt 13/12/2026: bỏ quản trị tạo tài khoản — giáo viên tự
+      // đăng ký + xác thực email. Code cũ giữ bên dưới cho tham khảo,
+      // cờ boolean tường minh để TypeScript vẫn kiểm tra được.
+      const adminCreateTeacherDisabled: boolean = true;
+      if (adminCreateTeacherDisabled) {
+        throw new Error("Quản trị không tạo tài khoản giáo viên nữa. Giáo viên hãy tự đăng ký bằng email của mình và nhập mã xác thực 6 số gửi về email.");
+      }
+      const db = ctx.db<typeof schema>();
+      const email = normalizeEmail(args.email);
+      if (!EMAIL_PATTERN.test(email)) throw new Error("Email giáo viên chưa đúng định dạng (ví dụ đúng: giaovien@example.com).");
+      const ownerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase() ?? "";
+      if (ownerEmail && email === ownerEmail) throw new Error("Email này là email đăng nhập của quản trị — hãy dùng email khác cho giáo viên cộng tác.");
+      const [existing] = await db.select({ id: schema.teachers.id }).from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
+      if (existing) throw new Error("Email này đã có tài khoản giáo viên — hãy dùng email khác, hoặc mở lại tài khoản cũ nếu đang bị khóa.");
+      const [teacher] = await db.insert(schema.teachers).values({
+        name: args.name.trim(), email,
+        passwordHash: args.password ? await hashLinkPassword(args.password) : null,
+        phone: args.phone.trim(), subject: args.subject.trim(), school: args.school.trim(),
+        // Tài khoản do quản trị tạo dùng ngay, không qua chờ duyệt.
+        status: "approved", rejectReason: "",
+      }).returning({ id: schema.teachers.id });
+      if (!teacher) throw new Error("Không thể tạo tài khoản giáo viên. Hãy thử lại.");
+      await logTeacherWork(ctx, "Tạo tài khoản giáo viên cộng tác", `${args.name.trim()} · ${email}`);
+      ctx.invalidateQueries();
+      return { teacherId: teacher.id, status: "approved" as const };
     },
   }),
 
@@ -11474,7 +12347,7 @@ export const Actions = {
         rejectReason = "";
       }
       await db.update(schema.teachers).set({ status, rejectReason, updatedAt: new Date() }).where(eq(schema.teachers.id, args.teacherId));
-      if (status === "suspended") {
+      if (status === "suspended" || args.action === "reject") {
         await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, args.teacherId));
       }
       return { ok: true, status };
@@ -11493,7 +12366,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const code = normalizeCode(args.classCode);
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.classCode, code)).limit(1);
-      if (!course || course.status !== "published") return { found: false, course: null };
+      if (!course || course.status !== "published" || course.ownerId !== 0) return { found: false, course: null };
       return { found: true, course: { id: course.id, title: course.title, grade: course.grade, teacherName: await ownerDisplayName(ctx, course.ownerId) } };
     },
   }),
@@ -11511,6 +12384,7 @@ export const Actions = {
       const [existing] = await db.select().from(schema.classMemberships).where(and(eq(schema.classMemberships.courseId, course.id), eq(schema.classMemberships.studentId, student.id))).limit(1);
       const teacherName = await ownerDisplayName(ctx, course.ownerId);
       if (existing) return { status: existing.status as "pending" | "approved", courseTitle: course.title, teacherName };
+      if (course.ownerId !== 0) throw new Error("Lớp này không nhận học sinh mới ở giai đoạn hiện tại — chỉ lớp/khóa của đơn vị vận hành mới mở đăng ký.");
       // Khóa có phí không vào bằng mã lớp — học sinh đã là thành viên
       // (được giáo viên mời / vào từ lúc khóa còn miễn phí) thì giữ
       // nguyên quyền ở nhánh trên; chỉ chặn lượt xin vào MỚI.
@@ -11542,15 +12416,17 @@ export const Actions = {
   }),
 
   listClassMembers: defineAction({
-    description: "Giáo viên xem danh sách học sinh trong lớp của mình (kèm trạng thái chờ duyệt / đã vào).",
+    description: "Quản trị xem danh sách học sinh trong một lớp (kèm trạng thái chờ duyệt / đã vào). Giai đoạn 1 chỉ admin (Lớp học khóa với giáo viên thường).",
     request: z.object({ courseId: z.number().int().positive(), teacherToken: z.string().trim().min(20).max(200).optional() }),
     response: z.object({ members: z.array(z.object({ membershipId: z.number(), studentId: z.number(), name: z.string(), email: z.string().nullable(), className: z.string(), status: z.enum(["pending", "approved"]), joinedAt: z.string() })) }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
+      void acting;
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course) throw scopeError();
-      assertRowOwner(course, acting.teacherId);
+      // Admin quyền cao nhất: xem lớp của mọi khóa.
       const rows = await db.select({
         membershipId: schema.classMemberships.id, studentId: schema.classMemberships.studentId, status: schema.classMemberships.status, joinedAt: schema.classMemberships.createdAt,
         name: schema.students.name, email: schema.students.email, className: schema.students.className,
@@ -11561,17 +12437,19 @@ export const Actions = {
   }),
 
   setClassMemberStatus: defineAction({
-    description: "Giáo viên duyệt học sinh xin vào lớp, hoặc xóa học sinh khỏi lớp.",
+    description: "Quản trị duyệt học sinh xin vào lớp, hoặc xóa học sinh khỏi lớp. Giai đoạn 1 chỉ admin (Lớp học khóa với giáo viên thường).",
     request: z.object({ membershipId: z.number().int().positive(), action: z.enum(["approve", "remove"]), teacherToken: z.string().trim().min(20).max(200).optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
+      void acting;
       const db = ctx.db<typeof schema>();
       const [membership] = await db.select().from(schema.classMemberships).where(eq(schema.classMemberships.id, args.membershipId)).limit(1);
       if (!membership) throw scopeError();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, membership.courseId)).limit(1);
       if (!course) throw scopeError();
-      assertRowOwner(course, acting.teacherId);
+      // Admin quyền cao nhất: duyệt lớp của mọi khóa.
       if (args.action === "approve") {
         await db.update(schema.classMemberships).set({ status: "approved", updatedAt: new Date() }).where(eq(schema.classMemberships.id, args.membershipId));
       } else {
@@ -11582,15 +12460,17 @@ export const Actions = {
   }),
 
   setClassAutoApprove: defineAction({
-    description: "Giáo viên bật/tắt tự động duyệt học sinh xin vào lớp.",
+    description: "Quản trị bật/tắt tự động duyệt học sinh xin vào lớp. Giai đoạn 1 chỉ admin (Lớp học khóa với giáo viên thường).",
     request: z.object({ courseId: z.number().int().positive(), autoApprove: z.boolean(), teacherToken: z.string().trim().min(20).max(200).optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
+      void acting;
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course) throw scopeError();
-      assertRowOwner(course, acting.teacherId);
+      // Admin quyền cao nhất: quản lý lớp của mọi khóa.
       await db.update(schema.courses).set({ autoApprove: args.autoApprove, updatedAt: new Date() }).where(eq(schema.courses.id, args.courseId));
       return { ok: true };
     },
@@ -11606,11 +12486,13 @@ export const Actions = {
     }),
     response: z.object({ ok: z.boolean(), studentId: z.number(), delivery: z.enum(["queued", "unavailable"]) }),
     async handler(ctx, args) {
+      // Giai đoạn 1: chỉ admin cho học sinh vào lớp.
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course) throw scopeError();
-      assertRowOwner(course, acting.teacherId);
+      // Admin quyền cao nhất: mời vào lớp của mọi khóa.
       if (!course.classCode) throw new Error("Lớp này chưa có mã lớp.");
       const email = normalizeEmail(args.email);
       let [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
@@ -11661,7 +12543,7 @@ export const Actions = {
       teacherToken: z.string().optional(),
     }),
     response: z.object({
-      questions: z.array(z.object({ id: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), updatedAt: z.string() })),
+      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), updatedAt: z.string() })),
       // questionTotal = số câu KHỚP bộ lọc (để phân trang/tải thêm); summary
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
@@ -11671,9 +12553,9 @@ export const Actions = {
         byLevel: z.array(z.object({ level: z.number(), count: z.number() })),
         groups: z.array(z.object({ grade: z.string(), chapter: z.string(), lesson: z.string(), count: z.number(), approvedCount: z.number(), draftCount: z.number() })),
       }),
-      matrices: z.array(z.object({ id: z.number(), title: z.string(), grade: z.string(), durationMinutes: z.number(), shuffleQuestions: z.boolean(), shuffleOptions: z.boolean(), sectionPoints: z.object({ multiple_choice: z.number(), true_false: z.number(), short_answer: z.number(), essay: z.number() }), rows: z.array(z.object({ id: z.number(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), quantity: z.number() })) })),
-      exams: z.array(z.object({ id: z.number(), title: z.string(), grade: z.string(), durationMinutes: z.number(), versionCode: z.string(), published: z.boolean(), questionCount: z.number(), shareCode: z.string().nullable(), createdAt: z.string(), ...examLineageResponseFields })),
-      lessons: z.array(z.object({ id: z.number(), grade: z.string(), chapter: z.string(), title: z.string(), questionCount: z.number() })),
+      matrices: z.array(z.object({ id: z.number(), ownerId: z.number(), title: z.string(), grade: z.string(), durationMinutes: z.number(), shuffleQuestions: z.boolean(), shuffleOptions: z.boolean(), sectionPoints: z.object({ multiple_choice: z.number(), true_false: z.number(), short_answer: z.number(), essay: z.number() }), rows: z.array(z.object({ id: z.number(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), quantity: z.number() })) })),
+      exams: z.array(z.object({ id: z.number(), ownerId: z.number(), title: z.string(), grade: z.string(), durationMinutes: z.number(), versionCode: z.string(), published: z.boolean(), questionCount: z.number(), shareCode: z.string().nullable(), createdAt: z.string(), ...examLineageResponseFields })),
+      lessons: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), chapter: z.string(), title: z.string(), questionCount: z.number() })),
       // Lớp đã đăng ký của phạm vi = lớp của các khóa học trong phạm vi —
       // nguồn duy nhất cho các sổ chọn lớp phía khách.
       registeredClasses: z.array(z.string()),
@@ -11687,17 +12569,36 @@ export const Actions = {
       const registeredClassList = await registeredClasses(ctx, acting.teacherId);
       // Thứ tự id = thứ tự nhập vào danh mục (Bài 1, Bài 2, …) — sắp theo tên
       // dạng chữ sẽ đẩy "Bài 10" lên trước "Bài 2".
-      const lessonCatalog = await db.select().from(schema.bankLessons).where(eq(schema.bankLessons.ownerId, acting.teacherId)).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+      // Danh mục bài học ma trận: giáo viên thường thấy kho chung
+      // (ownerId = 0) + của mình, trùng khối+tên thì ưu tiên bản của
+      // mình để sửa được; admin thấy mọi danh mục kể cả của giáo viên.
+      const lessonCatalogRaw = acting.isOwner
+        ? await db.select().from(schema.bankLessons).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id))
+        : await db.select().from(schema.bankLessons).where(inArray(schema.bankLessons.ownerId, [0, acting.teacherId])).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+      const lessonCatalog = acting.isOwner ? lessonCatalogRaw : (() => {
+        const byKey = new Map<string, (typeof lessonCatalogRaw)[number]>();
+        for (const lesson of lessonCatalogRaw) {
+          const key = `${lesson.grade}\u0000${lesson.title}`;
+          const prev = byKey.get(key);
+          if (!prev || (prev.ownerId === 0 && lesson.ownerId === acting.teacherId)) byKey.set(key, lesson);
+        }
+        return [...byKey.values()];
+      })();
       const chapterByLesson = new Map<string, string>();
       for (const lesson of lessonCatalog) chapterByLesson.set(`${lesson.grade}\u0000${lesson.title}`, effectiveChapter(lesson.grade, lesson.title, lesson.chapter));
       // Hàng "nhẹ" chỉ gồm các cột cần cho đếm/lọc/tìm — không kéo lời giải
       // và phương án đầy đủ của hàng nghìn câu lên chỉ để đếm số lượng.
-      const lightRows = await db.select({
-        id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
+      const lightSelect = {
+        id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
         questionType: schema.bankQuestions.questionType, level: schema.bankQuestions.level, status: schema.bankQuestions.status,
         visibility: schema.bankQuestions.visibility,
         promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, tags: schema.bankQuestions.tags,
-      }).from(schema.bankQuestions).where(eq(schema.bankQuestions.ownerId, acting.teacherId)).orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id));
+      };
+      const lightRows = acting.isOwner
+        ? await db.select(lightSelect).from(schema.bankQuestions).orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id))
+        : await db.select(lightSelect).from(schema.bankQuestions)
+          .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))))
+          .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id));
       const query = args.search.trim().toLocaleLowerCase("vi");
       const filtered = lightRows.filter((item) => (!args.id || item.id === args.id)
         && (!args.questionType || item.questionType === args.questionType)
@@ -11715,8 +12616,10 @@ export const Actions = {
       // ngân hàng — đều tính phía máy chủ, client chỉ hiện.
       const catalogKeys = new Set(lessonCatalog.map((lesson) => lessonCatalogKey(lesson.grade, lesson.title)));
       const attemptStats = await bankQuestionAttemptStats(ctx, pageIds);
-      const videoRows = await db.select({ id: schema.solutionVideos.id, bankLessonId: schema.solutionVideos.bankLessonId, bankQuestionId: schema.solutionVideos.bankQuestionId, visibility: schema.solutionVideos.visibility })
-        .from(schema.solutionVideos).where(eq(schema.solutionVideos.ownerId, acting.teacherId)).orderBy(asc(schema.solutionVideos.id));
+      const videoRows = acting.isOwner
+        ? await db.select({ id: schema.solutionVideos.id, bankLessonId: schema.solutionVideos.bankLessonId, bankQuestionId: schema.solutionVideos.bankQuestionId, visibility: schema.solutionVideos.visibility }).from(schema.solutionVideos).orderBy(asc(schema.solutionVideos.id))
+        : await db.select({ id: schema.solutionVideos.id, bankLessonId: schema.solutionVideos.bankLessonId, bankQuestionId: schema.solutionVideos.bankQuestionId, visibility: schema.solutionVideos.visibility })
+          .from(schema.solutionVideos).where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")))).orderBy(asc(schema.solutionVideos.id));
       const videoByQuestion = new Map<number, number>();
       for (const video of videoRows) {
         if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) videoByQuestion.set(video.bankQuestionId, video.id);
@@ -11800,8 +12703,12 @@ export const Actions = {
         if (!chapterByLesson.has(key)) groups.push({ grade, chapter: "", lesson, ...bucket });
       }
       const matrixRows = await db.select().from(schema.examMatrixRows).orderBy(asc(schema.examMatrixRows.id));
-      const matrices = await db.select().from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, acting.teacherId)).orderBy(desc(schema.examMatrices.updatedAt));
-      const exams = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)).orderBy(desc(schema.generatedExams.createdAt));
+      const matrices = acting.isOwner
+        ? await db.select().from(schema.examMatrices).orderBy(desc(schema.examMatrices.updatedAt))
+        : await db.select().from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, acting.teacherId)).orderBy(desc(schema.examMatrices.updatedAt));
+      const exams = acting.isOwner
+        ? await db.select().from(schema.generatedExams).orderBy(desc(schema.generatedExams.createdAt))
+        : await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)).orderBy(desc(schema.generatedExams.createdAt));
       const examQuestionRows = await db.select({ examId: schema.generatedExamQuestions.examId }).from(schema.generatedExamQuestions);
       const countByExam = new Map<number, number>();
       for (const item of examQuestionRows) countByExam.set(item.examId, (countByExam.get(item.examId) ?? 0) + 1);
@@ -11819,14 +12726,14 @@ export const Actions = {
           byLevel: [1, 2, 3, 4].map((level) => ({ level, count: byLevelMap.get(level) ?? 0 })),
           groups,
         },
-        matrices: matrices.map((matrix) => ({ id: matrix.id, title: matrix.title, grade: matrix.grade, durationMinutes: matrix.durationMinutes, shuffleQuestions: matrix.shuffleQuestions, shuffleOptions: matrix.shuffleOptions, sectionPoints: parseSectionPoints(matrix.sectionPointsJson), rows: matrixRows.filter((row) => row.matrixId === matrix.id).map((row) => ({ id: row.id, lesson: row.lesson, questionType: row.questionType, level: row.level, quantity: row.quantity })) })),
+        matrices: matrices.map((matrix) => ({ id: matrix.id, ownerId: matrix.ownerId, title: matrix.title, grade: matrix.grade, durationMinutes: matrix.durationMinutes, shuffleQuestions: matrix.shuffleQuestions, shuffleOptions: matrix.shuffleOptions, sectionPoints: parseSectionPoints(matrix.sectionPointsJson), rows: matrixRows.filter((row) => row.matrixId === matrix.id).map((row) => ({ id: row.id, lesson: row.lesson, questionType: row.questionType, level: row.level, quantity: row.quantity })) })),
         exams: exams.map((exam) => {
           const lineage = lineageByExam.get(exam.id) ?? { kind: "legacy_shuffled" as const, sourceExamId: null, sourceVersionCode: null };
           const sourceExists = lineage.sourceExamId !== null && exams.some((item) => item.id === lineage.sourceExamId);
-          return { id: exam.id, title: exam.title, grade: exam.grade, durationMinutes: exam.durationMinutes, versionCode: exam.versionCode, published: exam.published, questionCount: countByExam.get(exam.id) ?? 0, shareCode: exam.shareCode ?? null, createdAt: exam.createdAt.toISOString(), lineageKind: lineage.kind, sourceExamId: sourceExists ? lineage.sourceExamId : null, sourceVersionCode: lineage.sourceVersionCode };
+          return { id: exam.id, ownerId: exam.ownerId, title: exam.title, grade: exam.grade, durationMinutes: exam.durationMinutes, versionCode: exam.versionCode, published: exam.published, questionCount: countByExam.get(exam.id) ?? 0, shareCode: exam.shareCode ?? null, createdAt: exam.createdAt.toISOString(), lineageKind: lineage.kind, sourceExamId: sourceExists ? lineage.sourceExamId : null, sourceVersionCode: lineage.sourceVersionCode };
         }),
         lessons: lessonCatalog.map((lesson) => ({
-          id: lesson.id,
+          id: lesson.id, ownerId: lesson.ownerId,
           grade: lesson.grade,
           chapter: effectiveChapter(lesson.grade, lesson.title, lesson.chapter),
           title: lesson.title,
@@ -11853,28 +12760,32 @@ export const Actions = {
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
+      const [currentLesson] = args.id ? await db.select().from(schema.bankLessons).where(eq(schema.bankLessons.id, args.id)).limit(1) : [];
+      if (args.id) assertRowOwnerOrAdmin(currentLesson, acting);
+      const lessonOwnerId = currentLesson?.ownerId ?? acting.teacherId;
       const [duplicate] = await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
-        .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.title), eq(schema.bankLessons.ownerId, acting.teacherId))).limit(1);
+        .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.title), eq(schema.bankLessons.ownerId, lessonOwnerId))).limit(1);
       if (duplicate && duplicate.id !== args.id) throw new Error("Bài học này đã có trong khối lớp đã chọn.");
       if (args.id) {
-        const [current] = await db.select().from(schema.bankLessons).where(eq(schema.bankLessons.id, args.id)).limit(1);
-        assertRowOwner(current, acting.teacherId);
-        const matrixIds = (await db.select({ id: schema.examMatrices.id }).from(schema.examMatrices).where(and(eq(schema.examMatrices.grade, current.grade), eq(schema.examMatrices.ownerId, acting.teacherId)))).map((item) => item.id);
+        const current = currentLesson!;
+        const matrixIds = (await db.select({ id: schema.examMatrices.id }).from(schema.examMatrices).where(and(eq(schema.examMatrices.grade, current.grade), eq(schema.examMatrices.ownerId, current.ownerId)))).map((item) => item.id);
         const usedMatrix = matrixIds.length ? await db.select({ id: schema.examMatrixRows.id }).from(schema.examMatrixRows)
           .where(and(inArray(schema.examMatrixRows.matrixId, matrixIds), eq(schema.examMatrixRows.lesson, current.title))).limit(1) : [];
         if (current.grade !== args.grade && usedMatrix.length) throw new Error("Bài học đang được dùng trong ma trận nên chưa thể chuyển sang khối khác.");
         const chapter = args.chapter !== undefined ? args.chapter : current.chapter;
         await db.update(schema.bankLessons).set({ grade: args.grade, chapter, title: args.title, updatedAt: new Date() }).where(eq(schema.bankLessons.id, args.id));
         await db.update(schema.bankQuestions).set({ grade: args.grade, lesson: args.title, updatedAt: new Date() })
-          .where(and(eq(schema.bankQuestions.grade, current.grade), eq(schema.bankQuestions.lesson, current.title), eq(schema.bankQuestions.ownerId, acting.teacherId)));
+          .where(and(eq(schema.bankQuestions.grade, current.grade), eq(schema.bankQuestions.lesson, current.title), eq(schema.bankQuestions.ownerId, current.ownerId)));
         if (matrixIds.length) await db.update(schema.examMatrixRows).set({ lesson: args.title })
           .where(and(inArray(schema.examMatrixRows.matrixId, matrixIds), eq(schema.examMatrixRows.lesson, current.title)));
         ctx.invalidateQueries();
+        await logTeacherWork(ctx, "Sửa bài học", `${args.grade} · ${args.title}`, acting.teacherId);
         return { id: args.id };
       }
       const [inserted] = await db.insert(schema.bankLessons).values({ grade: args.grade, chapter: args.chapter ?? "", title: args.title, ownerId: acting.teacherId }).returning({ id: schema.bankLessons.id });
       if (!inserted) throw new Error("Không thể thêm bài học.");
       ctx.invalidateQueries();
+      await logTeacherWork(ctx, "Thêm bài học", `${args.grade} · ${args.title}`, acting.teacherId);
       return { id: inserted.id };
     },
   }),
@@ -11888,14 +12799,15 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [lesson] = await db.select().from(schema.bankLessons).where(eq(schema.bankLessons.id, args.id)).limit(1);
       if (!lesson) return { ok: true };
-      assertRowOwner(lesson, acting.teacherId);
+      assertRowOwnerOrAdmin(lesson, acting);
       const usedQuestion = await db.select({ id: schema.bankQuestions.id }).from(schema.bankQuestions)
-        .where(and(eq(schema.bankQuestions.grade, lesson.grade), eq(schema.bankQuestions.lesson, lesson.title), eq(schema.bankQuestions.ownerId, acting.teacherId))).limit(1);
-      const matrixIds = (await db.select({ id: schema.examMatrices.id }).from(schema.examMatrices).where(and(eq(schema.examMatrices.grade, lesson.grade), eq(schema.examMatrices.ownerId, acting.teacherId)))).map((item) => item.id);
+        .where(and(eq(schema.bankQuestions.grade, lesson.grade), eq(schema.bankQuestions.lesson, lesson.title), eq(schema.bankQuestions.ownerId, lesson.ownerId))).limit(1);
+      const matrixIds = (await db.select({ id: schema.examMatrices.id }).from(schema.examMatrices).where(and(eq(schema.examMatrices.grade, lesson.grade), eq(schema.examMatrices.ownerId, lesson.ownerId)))).map((item) => item.id);
       const usedMatrix = matrixIds.length ? await db.select({ id: schema.examMatrixRows.id }).from(schema.examMatrixRows)
         .where(and(inArray(schema.examMatrixRows.matrixId, matrixIds), eq(schema.examMatrixRows.lesson, lesson.title))).limit(1) : [];
       if (usedQuestion.length || usedMatrix.length) throw new Error("Bài học đang được dùng trong câu hỏi hoặc ma trận. Hãy sửa nội dung liên quan trước khi xóa.");
       await db.delete(schema.bankLessons).where(eq(schema.bankLessons.id, args.id));
+      await logTeacherWork(ctx, "Xóa bài học", `#${args.id}`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -11947,8 +12859,11 @@ export const Actions = {
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
-      const [catalogLesson] = await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
-        .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson), eq(schema.bankLessons.ownerId, acting.teacherId))).limit(1);
+      const [catalogLesson] = acting.isOwner
+        ? await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
+          .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson))).limit(1)
+        : await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
+          .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson), inArray(schema.bankLessons.ownerId, [0, acting.teacherId]))).limit(1);
       if (!catalogLesson) throw new Error("Hãy chọn một bài học đã tạo trong danh mục bài học.");
       const cleanOptions = args.options.map((item) => item.trim()).filter((item) => item.length > 0);
       let storedOptions: string[] = [];
@@ -11993,19 +12908,30 @@ export const Actions = {
       const status = args.status ?? (args.id ? undefined : "approved");
       const values = { grade: args.grade, lesson: args.lesson, questionType: args.questionType, level: args.level, promptTex: cleanedSave.promptTex, optionsJson: JSON.stringify(storedOptions), answerTex: storedAnswer, explanationTex: cleanedSave.explanationTex, tags: args.tags, updatedAt: new Date(), ...(status ? { status } : {}), ...(args.visibility ? { visibility: args.visibility } : {}), ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}) };
       if (args.id) {
-        const [previousRow] = await db.select({ ownerId: schema.bankQuestions.ownerId }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
-        assertRowOwner(previousRow, acting.teacherId);
+        const [previousRow] = await db.select({ ownerId: schema.bankQuestions.ownerId, status: schema.bankQuestions.status, visibility: schema.bankQuestions.visibility }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
+        // Copy-on-write: giáo viên sửa câu kho chung (đã duyệt + công
+        // khai) thì tạo bản sao của chính mình, không chạm bản gốc.
+        if (!acting.isOwner && previousRow?.ownerId === 0) {
+          assertBankQuestionReadable(previousRow, acting);
+          const [copy] = await db.insert(schema.bankQuestions).values({ ...values, status: status ?? "approved", visibility: args.visibility ?? "private", ownerId: acting.teacherId }).returning({ id: schema.bankQuestions.id });
+          if (!copy) throw new Error("Không thể sao chép câu hỏi kho chung.");
+          await logTeacherWork(ctx, "Sao chép câu kho chung về ngân hàng của mình", `${args.grade} · ${args.lesson}`, acting.teacherId);
+          ctx.invalidateQueries();
+          const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, copy.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
+          return { id: copy.id, consistencyIssues };
+        }
+        assertRowOwnerOrAdmin(previousRow, acting);
         const [previous] = await db.select({ promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
         await db.update(schema.bankQuestions).set(values).where(eq(schema.bankQuestions.id, args.id));
         if (previous) await cleanupBankImages(ctx, bankImageUrlsIn([previous.promptTex, previous.optionsJson, previous.answerTex, previous.explanationTex]));
-        if (acting.isOwner) await logTeacherWork(ctx, "Sửa câu hỏi ngân hàng", `${args.grade} · ${args.lesson}`);
+        await logTeacherWork(ctx, "Sửa câu hỏi ngân hàng", `${args.grade} · ${args.lesson}`, acting.teacherId);
         ctx.invalidateQueries();
         const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, args.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
         return { id: args.id, consistencyIssues };
       }
       const [inserted] = await db.insert(schema.bankQuestions).values({ ...values, visibility: args.visibility ?? "public", ownerId: acting.teacherId }).returning({ id: schema.bankQuestions.id });
       if (!inserted) throw new Error("Không thể lưu câu hỏi.");
-      if (acting.isOwner) await logTeacherWork(ctx, values.status === "draft" ? "Thêm câu hỏi nháp" : "Thêm câu hỏi đã duyệt", `${args.grade} · ${args.lesson}`);
+      await logTeacherWork(ctx, values.status === "draft" ? "Thêm câu hỏi nháp" : "Thêm câu hỏi đã duyệt", `${args.grade} · ${args.lesson}`, acting.teacherId);
       ctx.invalidateQueries();
       const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, inserted.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
       return { id: inserted.id, consistencyIssues };
@@ -12021,7 +12947,7 @@ export const Actions = {
         const db0 = ctx.db<typeof schema>();
         const [q0] = await db0.select({ ownerId: schema.bankQuestions.ownerId }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
         if (!q0) return { ok: true };
-        assertRowOwner(q0, acting.teacherId);
+        assertRowOwnerOrAdmin(q0, acting);
       }
       const db = ctx.db<typeof schema>();
       const used = await db.select({ id: schema.generatedExamQuestions.id }).from(schema.generatedExamQuestions).where(eq(schema.generatedExamQuestions.bankQuestionId, args.id)).limit(1);
@@ -12029,8 +12955,24 @@ export const Actions = {
       const [question] = await db.select({ promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
       await db.delete(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id));
       if (question) await cleanupBankImages(ctx, bankImageUrlsIn([question.promptTex, question.optionsJson, question.answerTex, question.explanationTex]));
+      await logTeacherWork(ctx, "Xóa câu hỏi ngân hàng", `#${args.id}`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  bulkUpdateBankQuestions: defineAction({
+    description: "Thao tác hàng loạt kiểu Gmail trên ngân hàng câu hỏi: duyệt nháp thành hoàn thiện (giữ nguyên công khai/riêng tư), chuyển công khai/riêng tư (chỉ câu đã duyệt), hoặc xóa thật. Chọn bằng ids hoặc filter (chọn tất cả kết quả lọc, không trần số lượng). Chỉ chủ câu hoặc admin; câu của giáo viên khác và câu chưa đủ điều kiện bị bỏ qua, trả về changed/skipped/total.",
+    request: z.object({
+      action: bulkStatusActionSchema,
+      ids: z.array(z.number().int().positive()).max(100_000).optional(),
+      filter: bulkBankFilterSchema.optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: bulkResultSchema,
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      return bulkUpdateBankQuestionsImpl(ctx, acting, args);
     },
   }),
 
@@ -12053,9 +12995,13 @@ export const Actions = {
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
-      const catalog = await db.select({ grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons).where(eq(schema.bankLessons.ownerId, acting.teacherId));
+      const catalog = acting.isOwner
+        ? await db.select({ grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons)
+        : await db.select({ grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons).where(inArray(schema.bankLessons.ownerId, [0, acting.teacherId]));
       const catalogKeys = new Set(catalog.map((item) => lessonCatalogKey(item.grade, item.title)));
-      const all = await db.select().from(schema.bankQuestions).where(eq(schema.bankQuestions.ownerId, acting.teacherId)).orderBy(asc(schema.bankQuestions.id));
+      const all = acting.isOwner
+        ? await db.select().from(schema.bankQuestions).orderBy(asc(schema.bankQuestions.id))
+        : await db.select().from(schema.bankQuestions).where(eq(schema.bankQuestions.ownerId, acting.teacherId)).orderBy(asc(schema.bankQuestions.id));
       const groupTitles: Record<string, string> = {
         missing: "Thiếu trường bắt buộc",
         answer: "Đáp án lệch dạng",
@@ -12150,7 +13096,7 @@ export const Actions = {
       id: z.number().int().positive().optional(), title: z.string().trim().min(3).max(160), grade: z.string().trim().min(1).max(40), durationMinutes: z.number().int().min(5).max(300), shuffleQuestions: z.boolean(), shuffleOptions: z.boolean(),
       // Điểm từng phần do giáo viên gán trong bảng đặc tả; thiếu thì dùng mặc định.
       sectionPoints: z.object({ multiple_choice: z.number().min(0).max(100), true_false: z.number().min(0).max(100), short_answer: z.number().min(0).max(100), essay: z.number().min(0).max(100) }).optional(),
-      rows: z.array(z.object({ lesson: z.string().trim().min(2).max(140), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number().int().min(1).max(4), quantity: z.number().int().min(1).max(100) })).min(1).max(80),
+      rows: z.array(z.object({ lesson: z.string().trim().min(2).max(140), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number().int().min(1).max(4), quantity: z.number().int().min(1).max(100) })).max(80),
       teacherToken: z.string().optional(),
     }),
     response: z.object({ id: z.number() }),
@@ -12159,9 +13105,11 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       if (args.id) {
         const [existingMatrix] = await db.select({ ownerId: schema.examMatrices.ownerId }).from(schema.examMatrices).where(eq(schema.examMatrices.id, args.id)).limit(1);
-        assertRowOwner(existingMatrix, acting.teacherId);
+        assertRowOwnerOrAdmin(existingMatrix, acting);
       }
-      const catalog = await db.select({ title: schema.bankLessons.title }).from(schema.bankLessons).where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.ownerId, acting.teacherId)));
+      const catalog = acting.isOwner
+        ? await db.select({ title: schema.bankLessons.title }).from(schema.bankLessons).where(eq(schema.bankLessons.grade, args.grade))
+        : await db.select({ title: schema.bankLessons.title }).from(schema.bankLessons).where(and(eq(schema.bankLessons.grade, args.grade), inArray(schema.bankLessons.ownerId, [0, acting.teacherId])));
       const catalogTitles = new Set(catalog.map((item) => item.title));
       const missingLesson = args.rows.find((row) => !catalogTitles.has(row.lesson));
       if (missingLesson) throw new Error(`Bài học “${missingLesson.lesson}” chưa có trong danh mục ${args.grade}.`);
@@ -12175,8 +13123,8 @@ export const Actions = {
         if (!inserted) throw new Error("Không thể lưu ma trận.");
         matrixId = inserted.id;
       }
-      await db.insert(schema.examMatrixRows).values(args.rows.map((row) => ({ matrixId, ...row })));
-      if (acting.isOwner) await logTeacherWork(ctx, args.id ? "Sửa ma trận đề" : "Tạo ma trận đề", args.title);
+      if (args.rows.length) await db.insert(schema.examMatrixRows).values(args.rows.map((row) => ({ matrixId, ...row })));
+      await logTeacherWork(ctx, args.id ? "Sửa ma trận đề" : "Tạo ma trận đề", args.title, acting.teacherId);
       ctx.invalidateQueries();
       return { id: matrixId };
     },
@@ -12190,7 +13138,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [matrix] = await db.select({ ownerId: schema.examMatrices.ownerId }).from(schema.examMatrices).where(eq(schema.examMatrices.id, args.id)).limit(1);
       if (!matrix) return { ok: true };
-      assertRowOwner(matrix, acting.teacherId);
+      assertRowOwnerOrAdmin(matrix, acting);
       await db.delete(schema.examMatrices).where(eq(schema.examMatrices.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -12214,10 +13162,14 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [matrix] = await db.select().from(schema.examMatrices).where(eq(schema.examMatrices.id, args.matrixId)).limit(1);
-      assertRowOwner(matrix, acting.teacherId);
+      assertRowOwnerOrAdmin(matrix, acting);
       const rows = await db.select().from(schema.examMatrixRows).where(eq(schema.examMatrixRows.matrixId, matrix.id)).orderBy(asc(schema.examMatrixRows.id));
       if (!rows.length) return { ok: false, blockedReason: "Ma trận này chưa có dòng yêu cầu câu hỏi nào. Hãy sửa ma trận và thêm ít nhất một dòng bài học, dạng câu và mức độ.", id: 0, ids: [], codes: [], excluded: [], shortages: [] };
-      const allQuestions = await db.select().from(schema.bankQuestions).where(and(eq(schema.bankQuestions.grade, matrix.grade), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.ownerId, acting.teacherId)));
+      // Pool chung: câu của chủ ma trận + câu kho chung (ownerId = 0)
+      // đã duyệt và công khai. Câu riêng tư của kho chung không bốc.
+      const poolOwnerIds = [...new Set([0, matrix.ownerId, acting.teacherId])];
+      const allQuestions = (await db.select().from(schema.bankQuestions).where(and(eq(schema.bankQuestions.grade, matrix.grade), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.ownerId, poolOwnerIds))))
+        .filter((item) => item.ownerId !== 0 || item.visibility === "public" || matrix.ownerId === 0);
       // Cổng chuẩn hoá trước sinh đề: chỉ câu ĐÃ DUYỆT và đạt chuẩn nhất
       // quán mới được bốc (bản nháp vẫn bị loại như trước). Câu lỗi bị loại
       // kèm lý do để giáo viên biết chính xác vì sao kho câu "thiếu" — không
@@ -12237,6 +13189,7 @@ export const Actions = {
       const shortages: ExamShortage[] = [];
       const selected: typeof allQuestions = [];
       const selectedIds = new Set<number>();
+      const selectedPromptKeys = new Set<string>();
       for (const row of rows) {
         const invalidHere = invalidByCell.get(`${row.lesson}\u0000${row.questionType}\u0000${row.level}`) ?? [];
         for (const item of invalidHere) {
@@ -12244,7 +13197,7 @@ export const Actions = {
           excludedIds.add(item.id);
           excluded.push(item);
         }
-        const candidates = shuffled(validQuestions.filter((item) => !selectedIds.has(item.id) && item.lesson === row.lesson && item.questionType === row.questionType && item.level === row.level));
+        const candidates = shuffled(validQuestions.filter((item) => !selectedIds.has(item.id) && !selectedPromptKeys.has(normalizedPromptForDuplicate(item.promptTex).text) && item.lesson === row.lesson && item.questionType === row.questionType && item.level === row.level));
         if (candidates.length < row.quantity) {
           shortages.push({
             lesson: row.lesson,
@@ -12259,7 +13212,7 @@ export const Actions = {
         // Vẫn giữ phần câu lấy được trong lần duyệt mô phỏng này để các dòng
         // ma trận trùng ô phía sau tính đúng số câu còn lại. Nếu có bất kỳ ô
         // nào thiếu, toàn bộ lần sinh đề bị dừng trước khi ghi mã đề nào.
-        for (const item of candidates.slice(0, row.quantity)) { selected.push(item); selectedIds.add(item.id); }
+        for (const item of candidates.slice(0, row.quantity)) { selected.push(item); selectedIds.add(item.id); selectedPromptKeys.add(normalizedPromptForDuplicate(item.promptTex).text); }
       }
       if (shortages.length) return { ok: false, blockedReason: "", id: 0, ids: [], codes: [], excluded, shortages };
       // Cấu trúc đề chuẩn: Phần I trắc nghiệm → Phần II Đúng/Sai → Phần III
@@ -12273,7 +13226,7 @@ export const Actions = {
         const versionQuestions = matrix.shuffleQuestions
           ? permuteQuestionsWithinLevelBands(ordered)
           : ordered;
-        const [exam] = await db.insert(schema.generatedExams).values({ matrixId: matrix.id, title: matrix.title, grade: matrix.grade, durationMinutes: matrix.durationMinutes, versionCode, published: args.publish, lineageKind: "root", sourceExamId: null, sourceVersionCode: null, ownerId: acting.teacherId }).returning({ id: schema.generatedExams.id });
+        const [exam] = await db.insert(schema.generatedExams).values({ matrixId: matrix.id, title: matrix.title, grade: matrix.grade, durationMinutes: matrix.durationMinutes, versionCode, published: args.publish, lineageKind: "root", sourceExamId: null, sourceVersionCode: null, ownerId: matrix.ownerId }).returning({ id: schema.generatedExams.id });
         if (!exam) throw new Error("Không thể tạo đề.");
         ids.push(exam.id);
         await db.insert(schema.generatedExamQuestions).values(versionQuestions.map((item, index) => ({
@@ -12284,7 +13237,7 @@ export const Actions = {
         })));
       }
       ctx.invalidateQueries();
-      if (acting.isOwner) await logTeacherWork(ctx, "Sinh đề từ ma trận", `${matrix.title} · ${codes.length} mã đề`);
+      await logTeacherWork(ctx, "Sinh đề từ ma trận", `${matrix.title} · ${codes.length} mã đề`, acting.teacherId);
       return { ok: true, blockedReason: "", id: ids[0] ?? 0, ids, codes, excluded, shortages: [] };
     },
   }),
@@ -12308,7 +13261,7 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [source] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
-      assertRowOwner(source, acting.teacherId);
+      assertRowOwnerOrAdmin(source, acting);
       const sourceRows = await loadExamRows(ctx, source.id);
       if (!sourceRows.length) throw new Error("Đề gốc chưa có câu hỏi nào.");
       // Trộn đề cũng qua cổng chuẩn hoá: đề gốc còn câu lỗi thì chặn trộn và
@@ -12322,14 +13275,14 @@ export const Actions = {
       // Dòng dõi của bản trộn: luôn ghi về đề GỐC xa nhất (trộn từ bản trộn
       // thì vẫn chỉ về gốc ban đầu) để danh sách nhóm các bản trộn dưới
       // đúng một đề gốc và nhãn "Trộn từ mã X" luôn là mã gốc thật.
-      const allExams = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId));
+      const allExams = acting.isOwner ? await db.select().from(schema.generatedExams) : await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId));
       const shuffleRoot = resolveShuffleRoot(source, allExams);
       const ids: number[] = [];
       for (const versionCode of codes) {
         const orderedRows = args.shuffleQuestions
           ? permuteQuestionsWithinLevelBands(sourceRows)
           : sourceRows;
-        const [exam] = await db.insert(schema.generatedExams).values({ matrixId: source.matrixId, title: source.title, grade: source.grade, durationMinutes: source.durationMinutes, versionCode, published: false, lineageKind: "shuffled", sourceExamId: shuffleRoot?.id ?? null, sourceVersionCode: shuffleRoot?.versionCode ?? null, ownerId: acting.teacherId }).returning({ id: schema.generatedExams.id });
+        const [exam] = await db.insert(schema.generatedExams).values({ matrixId: source.matrixId, title: source.title, grade: source.grade, durationMinutes: source.durationMinutes, versionCode, published: false, lineageKind: "shuffled", sourceExamId: shuffleRoot?.id ?? null, sourceVersionCode: shuffleRoot?.versionCode ?? null, ownerId: source.ownerId }).returning({ id: schema.generatedExams.id });
         if (!exam) throw new Error("Không thể tạo mã đề trộn.");
         ids.push(exam.id);
         await db.insert(schema.generatedExamQuestions).values(orderedRows.map((row, index) => {
@@ -12358,9 +13311,9 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
-      const allExams = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId));
+      const allExams = acting.isOwner ? await db.select().from(schema.generatedExams) : await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId));
       const lineage = examLineageOf(exam, allExams);
       // Nếu mã gốc đã bị xóa, sourceExamId không còn trỏ tới đề nào còn
       // tồn tại — trả về null để giao diện hiện nhãn dạng chữ thường (mất
@@ -12394,7 +13347,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
       if (!exam) return { ok: true };
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       if (exam.published) throw new Error(`Đề mã ${exam.versionCode} đang mở cho học sinh (đã xuất bản) nên chưa xóa được — xóa lúc này sẽ làm học sinh mất đề đang làm và mất dữ liệu chấm liên quan. Hãy bấm “Đóng đề” để gỡ xuất bản trước, rồi mới xóa.`);
       const linkedTasks = await db.select({ id: schema.learningTasks.id }).from(schema.learningTasks).where(eq(schema.learningTasks.examId, exam.id));
       if (linkedTasks.length) {
@@ -12497,7 +13450,7 @@ export const Actions = {
       {
         const db0 = ctx.db<typeof schema>();
         const [exam0] = await db0.select({ ownerId: schema.generatedExams.ownerId }).from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
-        assertRowOwner(exam0, acting.teacherId);
+        assertRowOwnerOrAdmin(exam0, acting);
       }
       // Mở đề cho học sinh là một đường xuất: còn câu lỗi thì chặn mở và
       // liệt kê rõ, để học sinh không bao giờ nhận một đề có câu hỏng.
@@ -12688,7 +13641,7 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       // Cổng chuẩn hoá trước xuất: câu lỗi bị loại khỏi file .tex và được
       // liệt kê trong trường excluded để giao diện báo rõ cho giáo viên.
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
@@ -12714,7 +13667,7 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       // Cổng chuẩn hoá trước xuất PDF: cùng quy tắc với bản .tex — câu lỗi
       // bị loại và liệt kê trong excluded, không lặng lẽ in ra.
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
@@ -12787,7 +13740,7 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
       const rows = gate.ok;
       if (!rows.length) throw new Error(gate.excluded.length ? `Chưa xuất được Word: cả ${gate.excluded.length} câu trong đề đều chưa đạt chuẩn nhất quán — ${excludedSummary(gate.excluded, 3)}. Hãy sửa trong ngân hàng rồi xuất lại.` : "Đề chưa có câu hỏi nào để xuất Word.");
@@ -12935,6 +13888,7 @@ export const Actions = {
       keepAllQuestions: z.boolean().optional(),
       gradeHint: z.string().trim().max(40).optional(),
       lessonHint: z.string().trim().max(140).optional(),
+      teacherToken: z.string().optional(),
     }),
     response: z.object({
       drafts: z.array(z.object({
@@ -12963,12 +13917,21 @@ export const Actions = {
       skippedNonMath: SKIPPED_NON_MATH_SCHEMA,
     }),
     async handler(ctx, args) {
-      requireOwner(ctx);
+      const acting = await resolveActingTeacher(ctx, args);
+      // Giáo viên thường dùng Nhập đề bằng Cách 2 tách thuần code;
+      // Cách 1 AI (key của đơn vị vận hành) giữ cổng quản trị như cũ.
+      if (!acting.isOwner && !(args.sourceKind === "tex" && args.parseMode === "code")) {
+        throw new Error("Giáo viên cộng tác nhập đề bằng Cách 2 (tách thuần bằng code từ nguồn TeX). Cách 1 dùng AI do quản trị phụ trách ở giai đoạn hiện tại.");
+      }
       // Đường thư viện đề giữ hết câu (kể cả phi Toán); đường ngân hàng
       // câu hỏi Toán vẫn lọc câu phi Toán như trước.
       const keepAllQuestions = args.keepAllQuestions === true;
       const db = ctx.db<typeof schema>();
-      const catalogRows = await db.select({ grade: schema.bankLessons.grade, chapter: schema.bankLessons.chapter, title: schema.bankLessons.title }).from(schema.bankLessons).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+      const catalogRowsRaw = acting.isOwner
+        ? await db.select({ grade: schema.bankLessons.grade, chapter: schema.bankLessons.chapter, title: schema.bankLessons.title }).from(schema.bankLessons).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id))
+        : await db.select({ grade: schema.bankLessons.grade, chapter: schema.bankLessons.chapter, title: schema.bankLessons.title }).from(schema.bankLessons).where(inArray(schema.bankLessons.ownerId, [0, acting.teacherId])).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+      const catalogSeen = new Set<string>();
+      const catalogRows = catalogRowsRaw.filter((row) => { const key = `${row.grade}\u0000${row.title}`; if (catalogSeen.has(key)) return false; catalogSeen.add(key); return true; });
       const catalog: CatalogLesson[] = catalogRows.map((item) => ({ grade: item.grade, title: item.title, chapter: effectiveChapter(item.grade, item.title, item.chapter) }));
       const catalogText = catalogTextFor(catalog);
 
@@ -13648,11 +14611,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({
       canManage: z.boolean(),
-      exams: z.array(z.object({ id: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), questionCount: z.number(), subjects: z.array(z.string()), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
+      exams: z.array(z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "private"]), questionCount: z.number(), subjects: z.array(z.string()), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
         // Cá nhân hóa cho học sinh (migration 0042): khối suy ra của đề
         // ("10"/"11"/"12"/null = chung), các mức câu trong đề, số lần chính
         // học sinh đang xem đã nộp + điểm cao nhất của em (thang 10).
-        grade: z.string().nullable(), levels: z.array(z.number()), attemptCount: z.number(), bestScore: z.number().nullable(),
+        grade: z.string().nullable(), levels: z.array(z.number()), attemptCount: z.number(), bestScore: z.number().nullable(), totalAttemptCount: z.number(), averageScore: z.number().nullable(),
         // Dòng tóm tắt chương/bài của đề ("C6 · B15", "C6–C9", null nếu
         // không xác định được) — hiển thị dưới tên đề trong thư viện.
         lessonSummary: z.string().nullable() })),
@@ -13673,11 +14636,13 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const viewer = await resolveLibraryViewer(ctx, args);
       const db = ctx.db<typeof schema>();
       const rows = viewer.canManage
-        ? await db.select().from(schema.libraryExams)
-          .where(eq(schema.libraryExams.ownerId, viewer.teacherId))
-          .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id))
+        ? viewer.isOwner
+          ? await db.select().from(schema.libraryExams).orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id))
+          : await db.select().from(schema.libraryExams)
+            .where(or(eq(schema.libraryExams.ownerId, viewer.teacherId), and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"))))
+            .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id))
         : await db.select().from(schema.libraryExams)
-          .where(and(eq(schema.libraryExams.status, "published"), inArray(schema.libraryExams.ownerId, viewer.ownerIds?.length ? viewer.ownerIds : [0])))
+          .where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"), inArray(schema.libraryExams.ownerId, viewer.ownerIds?.length ? viewer.ownerIds : [0])))
           .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id));
       const visible = rows;
       const questionRows = visible.length ? await db.select({ examId: schema.libraryExamQuestions.examId, section: schema.libraryExamQuestions.section, level: schema.libraryExamQuestions.level, bankQuestionId: schema.libraryExamQuestions.bankQuestionId }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id))) : [];
@@ -13749,6 +14714,26 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // nộp đã submit có student_id của em; lượt làm qua link mở dạng
       // khách không gắn được vào hồ sơ nên không đếm.
       const attemptByExam = new Map<number, { count: number; best: number | null }>();
+      // Tổng lượt làm + điểm trung bình mọi lượt nộp của đề (thẻ đề phía
+      // giáo viên/quản trị hiện ngay, không cần mở đề). Chỉ tính lượt đã
+      // nộp qua link thi gắn với đề thư viện này.
+      const totalAttemptByExam = new Map<number, { count: number; scoreSum: number; scored: number }>();
+      if (viewer.canManage && visible.length) {
+        const libLinks = await db.select({ id: schema.examShareLinks.id, libraryExamId: schema.examShareLinks.libraryExamId }).from(schema.examShareLinks).where(inArray(schema.examShareLinks.libraryExamId, visible.map((row) => row.id)));
+        if (libLinks.length) {
+          const linkExam = new Map(libLinks.map((item) => [item.id, item.libraryExamId]));
+          const attemptRows = await db.select({ linkId: schema.examAttempts.linkId, score: schema.examAttempts.scoreHundredths, total: schema.examAttempts.totalHundredths }).from(schema.examAttempts)
+            .where(and(inArray(schema.examAttempts.status, ["submitted", "auto_submitted"]), inArray(schema.examAttempts.linkId, [...linkExam.keys()])));
+          for (const item of attemptRows) {
+            const examId = linkExam.get(item.linkId);
+            if (examId === null || examId === undefined) continue;
+            const slot = totalAttemptByExam.get(examId) ?? { count: 0, scoreSum: 0, scored: 0 };
+            slot.count += 1;
+            if (item.score !== null && item.total !== null && item.total > 0) { slot.scoreSum += (item.score / item.total) * 10; slot.scored += 1; }
+            totalAttemptByExam.set(examId, slot);
+          }
+        }
+      }
       let levelInfo: z.infer<typeof studentLevelInfoSchema> | null = null;
       if (viewer.student) {
         levelInfo = await studentLevelInfo(ctx, viewer.student);
@@ -13793,7 +14778,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         && (!args.schoolYear || row.schoolYear === args.schoolYear)
         && (!args.examType || row.examType === args.examType)
         && (!query || `${row.title} ${row.school} ${row.province} ${row.examType} ${row.schoolYear}`.toLocaleLowerCase("vi").includes(query)));
-      let exams = filtered.map((row) => ({ id: row.id, title: row.title, examType: row.examType, school: row.school, province: row.province, schoolYear: row.schoolYear, status: row.status, questionCount: countByExam.get(row.id) ?? 0, subjects: subjectsForExamSections(sectionsByExam.get(row.id) ?? []), isFork: row.forkedFromExamId !== null, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), grade: gradeByExam.get(row.id) ?? null, levels: [...new Set(levelsByExam.get(row.id) ?? [])].sort((a, b) => a - b), attemptCount: attemptByExam.get(row.id)?.count ?? 0, bestScore: attemptByExam.get(row.id)?.best ?? null, lessonSummary: lessonSummaryByExam.get(row.id) ?? null }));
+      let exams = filtered.map((row) => ({ id: row.id, ownerId: row.ownerId, title: row.title, examType: row.examType, school: row.school, province: row.province, schoolYear: row.schoolYear, status: row.status, visibility: row.visibility, questionCount: countByExam.get(row.id) ?? 0, subjects: subjectsForExamSections(sectionsByExam.get(row.id) ?? []), isFork: row.forkedFromExamId !== null, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), grade: gradeByExam.get(row.id) ?? null, levels: [...new Set(levelsByExam.get(row.id) ?? [])].sort((a, b) => a - b), attemptCount: attemptByExam.get(row.id)?.count ?? 0, bestScore: attemptByExam.get(row.id)?.best ?? null, totalAttemptCount: totalAttemptByExam.get(row.id)?.count ?? 0, averageScore: (() => { const slot = totalAttemptByExam.get(row.id); return slot && slot.scored ? Math.round((slot.scoreSum / slot.scored) * 100) / 100 : null; })(), lessonSummary: lessonSummaryByExam.get(row.id) ?? null }));
       // Học sinh: xếp đề phù hợp với em trước (hợp khối + hợp kỳ thi +
       // hợp mức), rồi mới đến mới nhất. Đề không có thông tin mức vẫn hiện
       // nhưng xếp sau. Mục đích "Tham khảo tài liệu" thì không thu hẹp
@@ -13859,7 +14844,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({
       canManage: z.boolean(),
-      exam: z.object({ id: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), shareCode: z.string().nullable(), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string() }).nullable(),
+      exam: z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "private"]), shareCode: z.string().nullable(), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string() }).nullable(),
       subjects: z.array(z.string()),
       questions: z.array(z.object({
         id: z.number(), position: z.number(),
@@ -13877,7 +14862,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
       const visible = exam
-        && (viewer.canManage ? exam.ownerId === viewer.teacherId : exam.status === "published" && (viewer.ownerIds?.length ? viewer.ownerIds.includes(exam.ownerId) : exam.ownerId === 0));
+        && (viewer.canManage
+          ? viewer.isOwner || exam.ownerId === viewer.teacherId || (exam.status === "published" && exam.visibility === "public")
+          : exam.status === "published" && exam.visibility === "public" && (viewer.ownerIds?.length ? viewer.ownerIds.includes(exam.ownerId) : exam.ownerId === 0));
       if (!visible) {
         return { canManage: viewer.canManage, exam: null, subjects: [], questions: [] };
       }
@@ -13886,7 +14873,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         .orderBy(asc(schema.libraryExamQuestions.position), asc(schema.libraryExamQuestions.id));
       return {
         canManage: viewer.canManage,
-        exam: { id: exam.id, title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear, status: exam.status, shareCode: viewer.canManage ? (exam.shareCode ?? null) : null, isFork: exam.forkedFromExamId !== null, createdAt: exam.createdAt.toISOString(), updatedAt: exam.updatedAt.toISOString() },
+        exam: { id: exam.id, ownerId: exam.ownerId, title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear, status: exam.status, visibility: exam.visibility, shareCode: viewer.canManage && (viewer.isOwner || exam.ownerId === viewer.teacherId) ? (exam.shareCode ?? null) : null, isFork: exam.forkedFromExamId !== null, createdAt: exam.createdAt.toISOString(), updatedAt: exam.updatedAt.toISOString() },
         subjects: subjectsForExamSections(questionRows.map((row) => row.section ?? "")),
         questions: questionRows.map((row) => ({
           id: row.id, position: row.position, questionType: row.questionType, level: row.level,
@@ -13940,7 +14927,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const db = ctx.db<typeof schema>();
       const [exam] = await db.insert(schema.libraryExams).values({
         title: args.title, examType: args.examType, school: args.school, province: args.province,
-        schoolYear: args.schoolYear, status: args.publish ? "published" : "draft", ownerId: acting.teacherId,
+        // publish = duyệt hoàn thiện ngay, KHÔNG tự công khai: đề mới
+        // luôn riêng tư, giáo viên chọn công khai sau khi đã hoàn thiện.
+        schoolYear: args.schoolYear, status: args.publish ? "published" : "draft", visibility: "private", ownerId: acting.teacherId,
       }).returning({ id: schema.libraryExams.id });
       if (!exam) throw new Error("Không thể lưu đề vào thư viện.");
       for (const [index, question] of args.questions.entries()) {
@@ -13980,7 +14969,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       await db.update(schema.libraryExams).set({ title: args.title, examType: args.examType, school: args.school, province: args.province, schoolYear: args.schoolYear, ...(args.lessonSummaryOverride !== undefined ? { lessonSummaryOverride: args.lessonSummaryOverride || null } : {}), updatedAt: new Date() }).where(eq(schema.libraryExams.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -14016,7 +15005,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.examId)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       const values = {
         questionType: args.questionType, level: args.level, promptTex: args.promptTex,
         optionsJson: JSON.stringify(args.options.map((item) => item.trim()).filter((item) => item.length > 0)),
@@ -14057,7 +15046,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const [question] = await db.select({ examId: schema.libraryExamQuestions.examId }).from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.id, args.id)).limit(1);
       if (!question) return { ok: true };
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, question.examId)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       await db.delete(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.id, args.id));
       await db.update(schema.libraryExams).set({ updatedAt: new Date() }).where(eq(schema.libraryExams.id, question.examId));
       ctx.invalidateQueries();
@@ -14066,18 +15055,61 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
   }),
 
   setExamLibraryPublished: defineAction({
-    description: "Duyệt một đề trong thư viện đề thi (hiện cho học sinh xem) hoặc gỡ duyệt (quay về bản nháp, học sinh không thấy nữa).",
+    description: "Duyệt một đề trong thư viện đề thi thành hoàn thiện (giữ nguyên công khai/riêng tư hiện tại — duyệt không tự công khai) hoặc gỡ duyệt (quay về bản nháp chưa hoàn thiện).",
     request: z.object({ id: z.number().int().positive(), published: z.boolean(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId, title: schema.libraryExams.title }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
+      // Cổng duyệt đề thư viện (review HS 12/12): còn câu có công thức
+      // rỗng/thiếu toán hạng thì không duyệt cho học sinh thấy.
+      if (args.published) {
+        const questions = await db.select({
+          position: schema.libraryExamQuestions.position, promptTex: schema.libraryExamQuestions.promptTex,
+          optionsJson: schema.libraryExamQuestions.optionsJson, explanationTex: schema.libraryExamQuestions.explanationTex,
+          sharedStemTex: schema.libraryExamQuestions.sharedStemTex,
+        }).from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.examId, args.id))
+          .orderBy(asc(schema.libraryExamQuestions.position));
+        const broken: string[] = [];
+        for (const question of questions) {
+          const issues = [
+            ...formulaIssuesIn(question.promptTex, "Đề bài"),
+            ...formulaIssuesIn(question.explanationTex, "Lời giải"),
+            ...formulaIssuesIn(question.sharedStemTex ?? "", "Đề chung"),
+            ...safeStringArray(question.optionsJson).flatMap((option, index) => formulaIssuesIn(option, `Phương án/ý thứ ${index + 1}`)),
+          ];
+          if (issues.length) broken.push(`Câu ${question.position}: ${issues[0]}`);
+        }
+        if (broken.length) throw new Error(`Chưa duyệt được đề: còn ${broken.length} câu có công thức hỏng — ${broken.slice(0, 3).join(" ")} Hãy sửa các câu này rồi duyệt lại.`);
+      }
+      // Chỉ đổi status, giữ nguyên visibility: đề nháp riêng tư duyệt
+      // xong vẫn riêng tư cho tới khi giáo viên chọn công khai.
       await db.update(schema.libraryExams).set({ status: args.published ? "published" : "draft", updatedAt: new Date() }).where(eq(schema.libraryExams.id, args.id));
       if (acting.isOwner) await logTeacherWork(ctx, args.published ? "Duyệt đề thư viện" : "Gỡ duyệt đề thư viện", exam.title);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  setExamLibraryPrivateBulk: defineAction({
+    description: "Cũ: gỡ duyệt hàng loạt tối đa 100 đề thư viện về bản nháp; chỉ chủ đề hoặc admin, đề của giáo viên khác bị bỏ qua và báo số lượng. Thao tác hàng loạt mới dùng bulkUpdateLibraryExams.",
+    request: z.object({ ids: z.array(z.number().int().positive()).min(1).max(100), teacherToken: z.string().optional() }),
+    response: z.object({ ok: z.boolean(), changed: z.number(), skipped: z.number() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const ids = [...new Set(args.ids)].slice(0, 100);
+      const exams = await db.select({ id: schema.libraryExams.id, ownerId: schema.libraryExams.ownerId, status: schema.libraryExams.status }).from(schema.libraryExams).where(inArray(schema.libraryExams.id, ids));
+      const allowed = exams.filter((exam) => acting.isOwner || exam.ownerId === acting.teacherId);
+      const toChange = allowed.filter((exam) => exam.status === "published");
+      if (toChange.length) {
+        await db.update(schema.libraryExams).set({ status: "draft", updatedAt: new Date() }).where(inArray(schema.libraryExams.id, toChange.map((exam) => exam.id)));
+        if (acting.isOwner) await logTeacherWork(ctx, "Chuyển đề thư viện về Riêng tư", `${toChange.length} đề`);
+      }
+      ctx.invalidateQueries();
+      return { ok: true, changed: toChange.length, skipped: ids.length - toChange.length };
     },
   }),
 
@@ -14090,10 +15122,25 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
       if (!exam) return { ok: true };
-      assertRowOwner(exam, acting.teacherId);
+      assertRowOwnerOrAdmin(exam, acting);
       await db.delete(schema.libraryExams).where(eq(schema.libraryExams.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  bulkUpdateLibraryExams: defineAction({
+    description: "Thao tác hàng loạt kiểu Gmail trên thư viện đề: duyệt nháp thành hoàn thiện (giữ nguyên công khai/riêng tư), chuyển công khai/riêng tư (chỉ đề đã duyệt), hoặc xóa thật. Chọn bằng ids hoặc filter (chọn tất cả kết quả lọc, không trần số lượng). Chỉ chủ đề hoặc admin; đề của giáo viên khác và đề chưa đủ điều kiện bị bỏ qua, trả về changed/skipped/total.",
+    request: z.object({
+      action: bulkStatusActionSchema,
+      ids: z.array(z.number().int().positive()).max(100_000).optional(),
+      filter: bulkLibraryFilterSchema.optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: bulkResultSchema,
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      return bulkUpdateLibraryExamsImpl(ctx, acting, args);
     },
   }),
 
@@ -14113,13 +15160,19 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const [libraryQuestion] = await db.select().from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.id, args.libraryQuestionId)).limit(1);
       if (!libraryQuestion) throw scopeError();
       const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, libraryQuestion.examId)).limit(1);
-      assertRowOwner(exam, acting.teacherId);
+      assertLibraryExamUsable(exam, acting);
+      // Sao chép câu thư viện chung vào ngân hàng của giáo viên; admin
+      // thao tác trên đề của giáo viên thì bản sao thuộc giáo viên đó.
+      const targetOwnerId = exam.ownerId === 0 && !acting.isOwner ? acting.teacherId : exam.ownerId;
       if (libraryQuestion.bankQuestionId) {
-        const [existing] = await db.select({ id: schema.bankQuestions.id }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, libraryQuestion.bankQuestionId)).limit(1);
-        if (existing) return { bankQuestionId: existing.id, alreadyAdded: true };
+        const [existing] = await db.select({ id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, libraryQuestion.bankQuestionId)).limit(1);
+        if (existing && existing.ownerId === targetOwnerId) return { bankQuestionId: existing.id, alreadyAdded: true };
       }
-      const [catalogLesson] = await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
-        .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson), eq(schema.bankLessons.ownerId, acting.teacherId))).limit(1);
+      const [catalogLesson] = acting.isOwner
+        ? await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
+          .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson))).limit(1)
+        : await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
+          .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson), inArray(schema.bankLessons.ownerId, [0, acting.teacherId]))).limit(1);
       if (!catalogLesson) throw new Error("Hãy chọn một bài học đã tạo trong danh mục bài học.");
       // Cùng bộ kiểm tra hình dạng như khi lưu câu hỏi ngân hàng trực
       // tiếp: câu trong đề chưa đạt chuẩn (thiếu phương án, chưa có đáp
@@ -14186,14 +15239,19 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const cleaned = cleanedBankShape({ grade: args.grade, lesson: args.lesson, questionType: libraryQuestion.questionType, level: args.level, promptTex: libraryQuestion.promptTex, options: storedOptions, answerTex: storedAnswer, explanationTex: libraryQuestion.explanationTex });
       const issues = validateBankQuestion(cleaned, new Set([`${args.grade}\u0000${args.lesson}`])).filter((issue) => !issue.fixable);
       if (issues.length) throw new Error(issues[0]?.detail ?? "Câu hỏi chưa đủ hình dạng chuẩn để vào ngân hàng.");
+      const [alreadyCopied] = await db.select({ id: schema.bankQuestions.id }).from(schema.bankQuestions)
+        .where(and(eq(schema.bankQuestions.ownerId, targetOwnerId), eq(schema.bankQuestions.grade, args.grade), eq(schema.bankQuestions.lesson, args.lesson), eq(schema.bankQuestions.promptTex, cleaned.promptTex))).limit(1);
+      if (alreadyCopied) return { bankQuestionId: alreadyCopied.id, alreadyAdded: true };
       const [inserted] = await db.insert(schema.bankQuestions).values({
         grade: args.grade, lesson: args.lesson, questionType: libraryQuestion.questionType, level: args.level,
         promptTex: cleaned.promptTex, optionsJson: JSON.stringify(cleaned.options), answerTex: cleaned.answerTex,
-        explanationTex: cleaned.explanationTex, tags: `Thư viện đề thi: ${exam.title}`.slice(0, 300), status: "approved", ownerId: acting.teacherId,
+        explanationTex: cleaned.explanationTex, tags: `Thư viện đề thi: ${exam.title}`.slice(0, 300), status: "approved", visibility: "private", ownerId: targetOwnerId,
         sharedStemTex: libraryQuestion.sharedStemTex ?? "",
       }).returning({ id: schema.bankQuestions.id });
       if (!inserted) throw new Error("Không thể đưa câu vào ngân hàng đề.");
-      await db.update(schema.libraryExamQuestions).set({ bankQuestionId: inserted.id, level: args.level }).where(eq(schema.libraryExamQuestions.id, args.libraryQuestionId));
+      // Chỉ ghi liên kết ngược khi bản sao thuộc cùng chủ với đề; sao
+      // chép từ kho chung không chạm vào đề gốc của đơn vị vận hành.
+      if (exam.ownerId === targetOwnerId) await db.update(schema.libraryExamQuestions).set({ bankQuestionId: inserted.id, level: args.level }).where(eq(schema.libraryExamQuestions.id, args.libraryQuestionId));
       if (acting.isOwner) await logTeacherWork(ctx, "Đưa câu từ đề thư viện vào ngân hàng", `${exam.title} → ${args.grade} · ${args.lesson}`);
       ctx.invalidateQueries();
       return { bankQuestionId: inserted.id, alreadyAdded: false };
@@ -14210,8 +15268,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       schoolName: z.string().trim().max(160).default(""),
       purpose: z.enum(["midterm", "final", "exam", "reference"]),
       examInterests: z.array(z.enum(["tn", "vact", "dgnl"])).max(3).default([]),
+      // Tên hiển thị học sinh tự sửa trong Hồ sơ (P3 review HS 12/12);
+      // không gửi thì giữ nguyên tên cũ.
+      name: z.string().trim().min(1).max(80).optional(),
     }),
-    response: z.object({ ok: z.boolean(), profile: studentProfileSchema }),
+    response: z.object({ ok: z.boolean(), profile: studentProfileSchema, name: z.string() }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
@@ -14223,13 +15284,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         if (schoolRow) schoolId = schoolRow.id;
       }
       await db.update(schema.students).set({
+        ...(args.name ? { name: args.name } : {}),
         grade: args.grade, latestMathScore: args.latestMathScore,
         province: args.province, schoolName: args.schoolName, schoolId,
         purpose: args.purpose, examInterests: JSON.stringify(interests), profileCompleted: true,
       }).where(eq(schema.students.id, student.id));
       ctx.invalidateQueries();
       const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
-      return { ok: true, profile: profileOf(updated ?? student) };
+      return { ok: true, profile: profileOf(updated ?? student), name: (updated ?? student).name };
     },
   }),
 
@@ -14282,7 +15344,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const db = ctx.db<typeof schema>();
       let lesson: { id: number; grade: string; title: string } | undefined;
       if (args.bankLessonId) {
-        [lesson] = await db.select({ id: schema.bankLessons.id, grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons).where(and(eq(schema.bankLessons.id, args.bankLessonId), eq(schema.bankLessons.ownerId, acting.teacherId))).limit(1);
+        [lesson] = acting.isOwner
+          ? await db.select({ id: schema.bankLessons.id, grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons).where(eq(schema.bankLessons.id, args.bankLessonId)).limit(1)
+          : await db.select({ id: schema.bankLessons.id, grade: schema.bankLessons.grade, title: schema.bankLessons.title }).from(schema.bankLessons).where(and(eq(schema.bankLessons.id, args.bankLessonId), inArray(schema.bankLessons.ownerId, [0, acting.teacherId]))).limit(1);
         if (!lesson) throw new Error("Bài học đã chọn không còn trong danh mục. Hãy chọn lại hoặc bỏ gắn bài học.");
       }
       // Video không gắn bài học cụ thể (luyện thi, V-ACT…) vẫn cần một phạm vi
@@ -14292,7 +15356,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const track = args.track || lesson?.grade || fallbackTrack;
       if (!lesson && !track) throw new Error("Hãy chọn bài học video thuộc về, hoặc ghi chương trình/phạm vi (ví dụ Lớp 12, Luyện thi tốt nghiệp, V-ACT).");
       const [existing] = args.id ? await db.select().from(schema.solutionVideos).where(eq(schema.solutionVideos.id, args.id)).limit(1) : [];
-      if (args.id) assertRowOwner(existing, acting.teacherId);
+      if (args.id) assertRowOwnerOrAdmin(existing, acting);
       let videoBlobKey = existing?.videoBlobKey ?? null;
       let externalUrl = existing?.videoUrl ?? null;
       if (args.videoUploadId) {
@@ -14322,21 +15386,34 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       if (!videoBlobKey && !externalUrl) throw new Error("Hãy tải file video lên hoặc dán liên kết YouTube/Vimeo/MP4.");
       // Video chỉ được gắn vào câu hỏi ngân hàng của chính giáo viên này.
       if (args.bankQuestionId) {
-        const [linkedQuestion] = await db.select({ ownerId: schema.bankQuestions.ownerId }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.bankQuestionId)).limit(1);
-        assertRowOwner(linkedQuestion, acting.teacherId);
+        const [linkedQuestion] = await db.select({ ownerId: schema.bankQuestions.ownerId, status: schema.bankQuestions.status, visibility: schema.bankQuestions.visibility }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.bankQuestionId)).limit(1);
+        assertBankQuestionReadable(linkedQuestion, acting);
       }
-      const visibility = args.visibility ?? existing?.visibility ?? "public";
+      // Kiểm tra trước khi đăng (review HS 12/12): tiêu đề/loại/bài học
+      // phải khớp nội dung — video "bài giải" không có bài toán/tóm tắt/
+      // câu gắn kèm thì học sinh mở ra không biết giải bài nào; video
+      // "bài học" phải gắn đúng bài học.
+      if (args.kind === "solution" && !args.summary.trim() && !args.questionTex.trim() && !args.bankQuestionId && !existing?.bankQuestionId) {
+        throw new Error("Video bài giải cần ghi rõ giải bài toán nào: điền Tóm tắt hoặc Đề bài trong video, hoặc gắn câu hỏi ngân hàng — tránh tiêu đề hứa bài giải mà nội dung không khớp.");
+      }
+      if (args.kind === "lesson" && !lesson) {
+        throw new Error("Video bài học cần gắn đúng bài học trong danh mục — hãy chọn bài học của video trước khi đăng.");
+      }
+      // Giai đoạn 1: video giáo viên cộng tác mặc định riêng tư, không
+      // tự đăng công khai — chỉ admin mới đăng công khai được (kể cả
+      // video của giáo viên, qua quyền cao nhất).
+      const visibility = acting.isOwner ? (args.visibility ?? existing?.visibility ?? "public") : "private";
       const bankQuestionId = args.bankQuestionId !== undefined ? args.bankQuestionId : existing?.bankQuestionId ?? null;
       const videoValues = { title: args.title, kind: args.kind, track, summary: args.summary, questionTex: args.questionTex, bankLessonId: lesson?.id ?? null, visibility, bankQuestionId, videoBlobKey, videoUrl: externalUrl };
       if (existing) {
         await db.update(schema.solutionVideos).set({ ...videoValues, updatedAt: new Date() }).where(eq(schema.solutionVideos.id, existing.id));
-        if (acting.isOwner) await logTeacherWork(ctx, "Sửa video trong kho", args.title);
+        await logTeacherWork(ctx, "Sửa video trong kho", args.title, acting.teacherId);
         ctx.invalidateQueries();
         return { id: existing.id };
       }
       const [inserted] = await db.insert(schema.solutionVideos).values({ ...videoValues, ownerId: acting.teacherId }).returning({ id: schema.solutionVideos.id });
       if (!inserted) throw new Error("Không thể lưu video bài giải.");
-      if (acting.isOwner) await logTeacherWork(ctx, "Thêm video vào kho", args.title);
+      await logTeacherWork(ctx, "Thêm video vào kho", args.title, acting.teacherId);
       ctx.invalidateQueries();
       return { id: inserted.id };
     },
@@ -14350,10 +15427,15 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [scopeRow] = await db.select({ ownerId: schema.solutionVideos.ownerId }).from(schema.solutionVideos).where(eq(schema.solutionVideos.id, args.id)).limit(1);
-      assertRowOwner(scopeRow, acting.teacherId);
+      // Admin/chủ web (teacherId 0) xóa được mọi video, kể cả video của
+      // giáo viên khác/video kiểm thử; giáo viên thường chỉ xóa video
+      // của chính mình.
+      if (!scopeRow) throw new Error("Không tìm thấy video này. Có thể video đã bị xóa trước đó.");
+      assertRowOwnerOrAdmin(scopeRow, acting);
       const [row] = await db.select({ key: schema.solutionVideos.videoBlobKey }).from(schema.solutionVideos).where(eq(schema.solutionVideos.id, args.id)).limit(1);
       if (row?.key) await ctx.blobs.delete(row.key);
       await db.delete(schema.solutionVideos).where(eq(schema.solutionVideos.id, args.id));
+      await logTeacherWork(ctx, "Xóa video trong kho", `#${args.id}`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -14368,7 +15450,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         kind: z.enum(["solution", "lesson", "exam_prep", "vact"]),
         track: z.string(), summary: z.string(), questionTex: z.string(),
         lessonId: z.number().nullable(), grade: z.string().nullable(), lessonTitle: z.string().nullable(),
-        visibility: z.enum(["public", "private"]), bankQuestionId: z.number().nullable(),
+        visibility: z.enum(["public", "private"]), bankQuestionId: z.number().nullable(), ownerId: z.number(),
         url: z.string().nullable(), likeCount: z.number(), createdAt: z.string(),
       })),
     }),
@@ -14379,7 +15461,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // — nhưng từ migration 0044 chỉ thấy video CÔNG KHAI, video riêng
       // tư chỉ chủ của nó thấy. Chủ sở hữu xem toàn bộ như trước.
       const actingTeacher = args.teacherToken && ctx.viewer?.isOwner !== true
-        ? await teacherBySessionToken(ctx, args.teacherToken) : null;
+        ? await activeTeacherBySessionToken(ctx, args.teacherToken) : null;
       const isOwnerViewer = ctx.viewer?.isOwner === true;
       const likeRows = await db.select({ videoId: schema.studentVideoMarks.videoId }).from(schema.studentVideoMarks)
         .innerJoin(schema.students, eq(schema.studentVideoMarks.studentId, schema.students.id))
@@ -14387,14 +15469,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const likeCountByVideo = new Map<number, number>();
       for (const row of likeRows) likeCountByVideo.set(row.videoId, (likeCountByVideo.get(row.videoId) ?? 0) + 1);
       const conditions = [];
-      if (actingTeacher) conditions.push(eq(schema.solutionVideos.ownerId, actingTeacher.id));
+      if (actingTeacher) conditions.push(or(eq(schema.solutionVideos.ownerId, actingTeacher.id), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public"))));
       else if (!isOwnerViewer) conditions.push(eq(schema.solutionVideos.visibility, "public"));
       const rows = await db.select({
         id: schema.solutionVideos.id, title: schema.solutionVideos.title,
         kind: schema.solutionVideos.kind, track: schema.solutionVideos.track,
         summary: schema.solutionVideos.summary, questionTex: schema.solutionVideos.questionTex,
         lessonId: schema.bankLessons.id, grade: schema.bankLessons.grade, lessonTitle: schema.bankLessons.title,
-        visibility: schema.solutionVideos.visibility, bankQuestionId: schema.solutionVideos.bankQuestionId,
+        visibility: schema.solutionVideos.visibility, bankQuestionId: schema.solutionVideos.bankQuestionId, ownerId: schema.solutionVideos.ownerId,
         videoBlobKey: schema.solutionVideos.videoBlobKey, videoUrl: schema.solutionVideos.videoUrl,
         createdAt: schema.solutionVideos.createdAt,
       }).from(schema.solutionVideos)
@@ -14412,7 +15494,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         grade: row.grade,
         lessonTitle: row.lessonTitle,
         visibility: row.visibility,
-        bankQuestionId: row.bankQuestionId,
+        bankQuestionId: row.bankQuestionId, ownerId: row.ownerId,
         url: row.videoBlobKey ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 }) : row.videoUrl,
         likeCount: likeCountByVideo.get(row.id) ?? 0,
         createdAt: row.createdAt.toISOString(),
@@ -14717,6 +15799,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({ id: z.number(), assigned: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       // AUD-30 (b): học sinh mà đề luyện này được sinh ra cho (null = đề thường).
@@ -14726,16 +15809,16 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       if (args.kind === "lesson_quiz" && !args.lessonId) throw new Error("Hãy chọn bài học cho nhiệm vụ luyện bài.");
       if (args.kind === "video") {
         const [video] = await db.select({ id: schema.solutionVideos.id, ownerId: schema.solutionVideos.ownerId }).from(schema.solutionVideos).where(eq(schema.solutionVideos.id, args.videoId ?? 0)).limit(1);
-        assertRowOwner(video, acting.teacherId);
+        assertRowOwnerOrAdmin(video, acting);
       }
       if (args.kind === "exam") {
         const [exam] = await db.select({ id: schema.generatedExams.id, ownerId: schema.generatedExams.ownerId, practiceStudentId: schema.generatedExams.practiceStudentId }).from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId ?? 0)).limit(1);
-        assertRowOwner(exam, acting.teacherId);
+        assertRowOwnerOrAdmin(exam, acting);
         practiceStudentId = exam?.practiceStudentId ?? null;
       }
       if (args.kind === "lesson_quiz") {
         const [lesson] = await db.select({ id: schema.lessons.id, ownerId: schema.courses.ownerId }).from(schema.lessons).innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id)).where(eq(schema.lessons.id, args.lessonId ?? 0)).limit(1);
-        assertRowOwner(lesson, acting.teacherId);
+        assertRowOwnerOrAdmin(lesson, acting);
       }
       const visibleStudentIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
       const allStudents = (await db.select({ id: schema.students.id }).from(schema.students))
@@ -14796,13 +15879,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ assignmentId: z.number().int().positive(), status: z.enum(["pending", "completed"]), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       {
         const db0 = ctx.db<typeof schema>();
         const [row0] = await db0.select({ ownerId: schema.learningTasks.ownerId }).from(schema.taskAssignments)
           .innerJoin(schema.learningTasks, eq(schema.taskAssignments.taskId, schema.learningTasks.id))
           .where(eq(schema.taskAssignments.id, args.assignmentId)).limit(1);
-        assertRowOwner(row0, acting.teacherId);
+        assertRowOwnerOrAdmin(row0, acting);
       }
       const db = ctx.db<typeof schema>();
       await db.update(schema.taskAssignments).set({
@@ -14819,11 +15903,12 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       {
         const db0 = ctx.db<typeof schema>();
         const [task0] = await db0.select({ ownerId: schema.learningTasks.ownerId }).from(schema.learningTasks).where(eq(schema.learningTasks.id, args.id)).limit(1);
-        assertRowOwner(task0, acting.teacherId);
+        assertRowOwnerOrAdmin(task0, acting);
       }
       const db = ctx.db<typeof schema>();
       await db.delete(schema.learningTasks).where(eq(schema.learningTasks.id, args.id));
@@ -14854,6 +15939,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ studentId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: weaknessAnalysisSchema,
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const student = await assertStudentVisible(ctx, args.studentId, acting.teacherId);
       const detail = await computeStudentWeakness(ctx, student);
@@ -14867,6 +15953,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ studentId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: practiceBuildResultSchema,
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const student = await assertStudentVisible(ctx, args.studentId, acting.teacherId);
       const detail = await computeStudentWeakness(ctx, student);
@@ -14883,6 +15970,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({ suggestions: z.array(practiceSuggestionSchema) }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const drafts = await db.select({
@@ -14935,6 +16023,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({ results: z.array(classPracticeResultSchema), built: z.number(), skipped: z.number() }),
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const visibleIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
@@ -14992,12 +16081,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ teacherToken: z.string().optional(), courseId: z.number().int().positive().optional(), className: z.string().trim().max(40).optional() }),
     response: heatmapResponseSchema,
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       let visibleIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
       if (args.courseId !== undefined) {
         const [course] = await db.select({ id: schema.courses.id, ownerId: schema.courses.ownerId }).from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
-        assertRowOwner(course, acting.teacherId);
+        if (!course) throw scopeError();
+        // Admin quyền cao nhất: heat map lớp của mọi khóa.
         const members = await db.select({ studentId: schema.classMemberships.studentId }).from(schema.classMemberships)
           .where(and(eq(schema.classMemberships.courseId, args.courseId), eq(schema.classMemberships.status, "approved")));
         const memberIds = new Set(members.map((row) => row.studentId));
@@ -15109,6 +16200,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ studentId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: masteryResponseSchema,
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const student = await assertStudentVisible(ctx, args.studentId, acting.teacherId);
       const { analysis, detail, topics } = await computeStudentMastery(ctx, student);
@@ -15132,6 +16224,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({ studentId: z.number().int().positive(), maxQuestions: z.number().int().min(1).max(10).optional(), teacherToken: z.string().optional() }),
     response: masteryBuildResultSchema,
     async handler(ctx, args) {
+      requireClassFeatureOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
       const student = await assertStudentVisible(ctx, args.studentId, acting.teacherId);
       const { detail, topics } = await computeStudentMastery(ctx, student);
@@ -15498,7 +16591,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     },
   }),
 
-  // ===== Link chia sẻ đề thi kiểu Azota =====
+  // ===== Link chia sẻ đề thi trực tuyến =====
   // Giáo viên tạo link công khai cho một đề; học sinh mở link, đăng nhập
   // bằng email + OTP rồi làm bài có đếm ngược, tự lưu đáp án, giám sát
   // chuyển tab. Không có phân cấp học sinh — mọi học sinh đã đăng nhập
@@ -15520,8 +16613,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const [libraryExam] = hasLibrary
         ? await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.libraryExamId!)).limit(1)
         : [undefined];
-      if (generatedExam) assertRowOwner(generatedExam, acting.teacherId);
-      if (libraryExam) assertRowOwner(libraryExam, acting.teacherId);
+      if (generatedExam) assertRowOwnerOrAdmin(generatedExam, acting);
+      if (libraryExam) assertLibraryExamUsable(libraryExam, acting);
       if (!generatedExam && !libraryExam) throw new Error("Không tìm thấy đề để tạo link.");
       const openAtMs = shareLinkTimeMs(args.config.openAt);
       const closeAtMs = shareLinkTimeMs(args.config.closeAt);
@@ -15555,18 +16648,26 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (!exam) throw new Error("Không tìm thấy đề thi.");
       if (exam.status !== "published") throw new Error("Đề này chưa được duyệt nên chưa làm bài được.");
       // Giáo viên đang đăng nhập (token đính kèm tự động) chỉ được mở
-      // link cho đề của chính mình; học sinh/khách xem đề đã duyệt thì
-      // được vào làm ngay mà không cần đăng nhập.
+      // link cho đề của chính mình (kể cả đề riêng tư); học sinh/khách
+      // chỉ vào làm ngay được với đề hoàn thiện + công khai.
       const token = args.teacherToken?.trim() ?? "";
-      if (token.length >= TEACHER_TOKEN_MIN_LENGTH) {
+      let linkOwnerId = exam.ownerId;
+      if (ctx.viewer?.isOwner === true) {
+        linkOwnerId = 0;
+      } else if (token.length >= TEACHER_TOKEN_MIN_LENGTH) {
         const acting = await resolveActingTeacher(ctx, args);
-        assertRowOwner(exam, acting.teacherId);
+        assertLibraryExamUsable(exam, acting);
+        // Link tạo từ đề của giáo viên khác (hoàn thiện + công khai)
+        // thuộc về giáo viên tạo link.
+        linkOwnerId = acting.teacherId;
+      } else if (exam.visibility !== "public") {
+        throw new Error("Đề này đang ở chế độ riêng tư nên chưa làm bài trực tiếp được. Hãy chờ giáo viên gửi link thi.");
       }
       // Tìm link tự phục vụ đã có cho đề này để dùng chung — tránh tạo
       // một link mới mỗi lần bấm nút (kết quả làm bài dồn về một link).
       const [existing] = await db.select().from(schema.examShareLinks).where(and(
         eq(schema.examShareLinks.libraryExamId, exam.id),
-        eq(schema.examShareLinks.ownerId, exam.ownerId),
+        eq(schema.examShareLinks.ownerId, linkOwnerId),
         eq(schema.examShareLinks.enabled, true),
         eq(schema.examShareLinks.accessMode, "open"),
         isNull(schema.examShareLinks.passwordHash),
@@ -15584,7 +16685,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (existing) return { linkId: existing.id, token: existing.token };
       const newToken = randomLinkToken();
       const [inserted] = await db.insert(schema.examShareLinks).values({
-        examId: null, libraryExamId: exam.id, token: newToken, enabled: true, ownerId: exam.ownerId,
+        examId: null, libraryExamId: exam.id, token: newToken, enabled: true, ownerId: linkOwnerId,
         shuffleQuestions: true, shuffleOptions: true,
         monitorTabSwitch: true, maxTabSwitches: null,
         openAt: null, closeAt: null,
@@ -15606,11 +16707,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
+      const ownerCond = acting.isOwner ? undefined : eq(schema.examShareLinks.ownerId, acting.teacherId);
       const links = args.libraryExamId !== undefined
-        ? await db.select().from(schema.examShareLinks).where(and(eq(schema.examShareLinks.libraryExamId, args.libraryExamId), eq(schema.examShareLinks.ownerId, acting.teacherId))).orderBy(desc(schema.examShareLinks.createdAt))
+        ? await db.select().from(schema.examShareLinks).where(and(eq(schema.examShareLinks.libraryExamId, args.libraryExamId), ownerCond)).orderBy(desc(schema.examShareLinks.createdAt))
         : args.examId !== undefined
-          ? await db.select().from(schema.examShareLinks).where(and(eq(schema.examShareLinks.examId, args.examId), eq(schema.examShareLinks.ownerId, acting.teacherId))).orderBy(desc(schema.examShareLinks.createdAt))
-          : await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.ownerId, acting.teacherId)).orderBy(desc(schema.examShareLinks.createdAt));
+          ? await db.select().from(schema.examShareLinks).where(and(eq(schema.examShareLinks.examId, args.examId), ownerCond)).orderBy(desc(schema.examShareLinks.createdAt))
+          : await db.select().from(schema.examShareLinks).where(ownerCond).orderBy(desc(schema.examShareLinks.createdAt));
       const examIds = [...new Set(links.map((link) => link.examId).filter((id): id is number => id !== null))];
       const exams = examIds.length
         ? await db.select({ id: schema.generatedExams.id, title: schema.generatedExams.title }).from(schema.generatedExams).where(inArray(schema.generatedExams.id, examIds))
@@ -15640,7 +16742,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, args.linkId)).limit(1);
-      assertRowOwner(link, acting.teacherId);
+      assertRowOwnerOrAdmin(link, acting);
       const patch: Partial<typeof link> = {};
       const config = args.config;
       if (config.shuffleQuestions !== undefined) patch.shuffleQuestions = config.shuffleQuestions;
@@ -15680,7 +16782,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, args.linkId)).limit(1);
-      assertRowOwner(link, acting.teacherId);
+      assertRowOwnerOrAdmin(link, acting);
       await db.update(schema.examShareLinks).set({ enabled: args.enabled }).where(eq(schema.examShareLinks.id, link.id));
       ctx.invalidateQueries();
       return { ok: true as boolean };
@@ -15695,7 +16797,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, args.linkId)).limit(1);
-      assertRowOwner(link, acting.teacherId);
+      assertRowOwnerOrAdmin(link, acting);
       const [attempt] = await db.select({ id: schema.examAttempts.id }).from(schema.examAttempts).where(eq(schema.examAttempts.linkId, link.id)).limit(1);
       if (attempt) throw new Error("Link đã có lượt làm bài nên không xóa được — hãy tắt link thay vì xóa.");
       await db.delete(schema.examShareLinks).where(eq(schema.examShareLinks.id, link.id));
@@ -15719,7 +16821,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         return { name: fullName || "Giáo viên" };
       }
       if (args.teacherToken) {
-        const teacher = await teacherBySessionToken(ctx, args.teacherToken);
+        const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken);
         if (teacher) return { name: teacher.name };
       }
       return { name: null as string | null };
@@ -15808,7 +16910,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
-      const exams = await db.select({ id: schema.libraryExams.id, examType: schema.libraryExams.examType }).from(schema.libraryExams).where(eq(schema.libraryExams.status, "published"));
+      const exams = await db.select({ id: schema.libraryExams.id, examType: schema.libraryExams.examType }).from(schema.libraryExams).where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
       const byTypeMap = new Map<string, number>();
       for (const exam of exams) byTypeMap.set(exam.examType, (byTypeMap.get(exam.examType) ?? 0) + 1);
       const byType = [...byTypeMap.entries()].map(([examType, examCount]) => ({ examType, examCount })).sort((a, b) => b.examCount - a.examCount);
@@ -15833,6 +16935,233 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       }
       const [bank] = await db.select({ c: count() }).from(schema.bankQuestions).where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")));
       return { examCount: exams.length, questionCount, bankQuestionCount: bank?.c ?? 0, fullyExplainedExamCount, explainedQuestionCount, byType };
+    },
+  }),
+
+  // Mặt tiền động: khối nội dung admin sửa (mặc định khi chưa lưu),
+  // tin thi cử ĐÃ DUYỆT và số liệu tự đếm từ dữ liệu thật. Công khai,
+  // không cần đăng nhập; khối visible=false vẫn trả về để giao diện
+  // tự ẩn (admin sửa tại chỗ cần thấy cả khối đang ẩn).
+  getSiteContent: defineAction({
+    description: "Nội dung mặt tiền: các khối chữ admin tự sửa (kèm cờ hiện/ẩn), tin tức thi cử đã duyệt và số liệu tự đếm thật (đề/câu/video/khóa). Công khai, không cần đăng nhập.",
+    request: z.object({}),
+    response: z.object({
+      blocks: z.array(siteBlockSchema),
+      news: z.array(siteNewsSchema),
+      stats: z.object({
+        examCount: z.number(), questionCount: z.number(), bankQuestionCount: z.number(),
+        videoCount: z.number(), courseCount: z.number(),
+        graduationExamCount: z.number(), vactExamCount: z.number(), hscaExamCount: z.number(),
+      }),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const isOwnerViewer = ctx.viewer?.isOwner === true;
+      const blockRows = await db.select().from(schema.siteContent);
+      const blockByKey = new Map(blockRows.map((row) => [row.key, row]));
+      // Khách không nhận giá trị khối đang ẩn (visible=false) và không
+      // nhận key lạ ngoài 8 khối mặt tiền; admin vẫn nhận đủ để sửa.
+      const blocks = SITE_CONTENT_DEFAULTS.map((fallback) => {
+        const row = blockByKey.get(fallback.key);
+        const block = row ? { key: row.key, value: row.value, visible: row.visible } : { ...fallback };
+        return isOwnerViewer || block.visible ? block : { ...block, value: "" };
+      });
+      if (isOwnerViewer) {
+        for (const row of blockRows) {
+          if (!SITE_CONTENT_DEFAULTS.some((fallback) => fallback.key === row.key) && !row.key.startsWith("teacherAvatar:")) {
+            blocks.push({ key: row.key, value: row.value, visible: row.visible });
+          }
+        }
+      }
+      const newsRowsAll = await db.select().from(schema.siteNews)
+        .where(eq(schema.siteNews.status, "approved"))
+        .orderBy(desc(schema.siteNews.publishedAt), desc(schema.siteNews.id));
+      // Tin công khai bắt buộc có nguồn + link nguồn http(s).
+      const newsRows = newsRowsAll.filter((row) => row.source.trim() && /^https?:\/\//i.test(row.sourceUrl.trim()));
+      // Số liệu tự đếm thật, đúng phần khách xem được: đề thư viện đã
+      // xuất bản + câu của các đề đó, câu ngân hàng đã duyệt + công
+      // khai, khóa đã xuất bản, video bài học trong khóa đã xuất bản
+      // cộng video chữa bài công khai (cả hai đều phải có file/link).
+      const publishedExams = await db.select({ examType: schema.libraryExams.examType })
+        .from(schema.libraryExams).where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
+      const [libraryQuestions] = await db.select({ c: count() }).from(schema.libraryExamQuestions)
+        .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
+        .where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
+      const [bankQuestions] = await db.select({ c: count() }).from(schema.bankQuestions)
+        .where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")));
+      const [publishedCourses] = await db.select({ c: count() }).from(schema.courses)
+        .where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0)));
+      const [lessonVideos] = await db.select({ c: count() }).from(schema.lessons)
+        .innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
+        .where(and(
+          eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0),
+          or(isNotNull(schema.lessons.videoBlobKey), and(isNotNull(schema.lessons.videoUrl), ne(schema.lessons.videoUrl, ""))),
+        ));
+      const [solutionVideos] = await db.select({ c: count() }).from(schema.solutionVideos)
+        .where(and(
+          eq(schema.solutionVideos.ownerId, 0),
+          eq(schema.solutionVideos.visibility, "public"),
+          or(isNotNull(schema.solutionVideos.videoBlobKey), and(isNotNull(schema.solutionVideos.videoUrl), ne(schema.solutionVideos.videoUrl, ""))),
+        ));
+      return {
+        blocks,
+        news: newsRows.map(siteNewsOut),
+        stats: {
+          examCount: publishedExams.length,
+          questionCount: libraryQuestions?.c ?? 0,
+          bankQuestionCount: bankQuestions?.c ?? 0,
+          videoCount: (lessonVideos?.c ?? 0) + (solutionVideos?.c ?? 0),
+          courseCount: publishedCourses?.c ?? 0,
+          graduationExamCount: publishedExams.filter((exam) => exam.examType.toLocaleLowerCase("vi").includes("tốt nghiệp")).length,
+          vactExamCount: publishedExams.filter((exam) => {
+            const type = exam.examType.toLocaleLowerCase("vi");
+            return type.includes("v-act") || type.includes("vact");
+          }).length,
+          hscaExamCount: publishedExams.filter((exam) => {
+            const type = exam.examType.toLocaleLowerCase("vi");
+            return type.includes("h-sca") || type.includes("hsca") || type.includes("chuyên biệt");
+          }).length,
+        },
+      };
+    },
+  }),
+
+  saveSiteBlock: defineAction({
+    description: "Admin lưu một khối nội dung mặt tiền (tạo mới hoặc ghi đè theo key, kèm bật/tắt hiện-ẩn). Chỉ chủ sở hữu.",
+    request: z.object({
+      key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+      value: z.string().max(10_000),
+      visible: z.boolean().default(true),
+    }),
+    response: z.object({ ok: z.boolean(), block: siteBlockSchema }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      if (!SITE_CONTENT_DEFAULTS.some((fallback) => fallback.key === args.key)) {
+        throw new Error("Khối nội dung này không thuộc mặt tiền — chỉ sửa được các khối mặt tiền đã định sẵn.");
+      }
+      if (args.key === "contactEmail" && !EMAIL_PATTERN.test(args.value.trim())) {
+        throw new Error("Email liên hệ chưa đúng định dạng (ví dụ đúng: lienhe@hocgihocdi.online) — email liên hệ không được để trống.");
+      }
+      const db = ctx.db<typeof schema>();
+      await db.insert(schema.siteContent)
+        .values({ key: args.key, value: args.value, visible: args.visible, updatedAt: new Date() })
+        .onConflictDoUpdate({
+          target: schema.siteContent.key,
+          set: { value: args.value, visible: args.visible, updatedAt: new Date() },
+        });
+      ctx.invalidateQueries();
+      return { ok: true, block: { key: args.key, value: args.value, visible: args.visible } };
+    },
+  }),
+
+  listSiteNewsAdmin: defineAction({
+    description: "Admin xem mọi tin mặt tiền kể cả nháp chờ duyệt (kèm status). Chỉ chủ sở hữu.",
+    request: z.object({}),
+    response: z.object({ news: z.array(siteNewsAdminSchema) }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.siteNews)
+        .orderBy(desc(schema.siteNews.createdAt), desc(schema.siteNews.id));
+      return { news: rows.map((row) => ({ ...siteNewsOut(row), status: row.status, createdAt: row.createdAt.toISOString() })) };
+    },
+  }),
+
+  saveSiteNews: defineAction({
+    description: "Admin tạo/sửa một tin mặt tiền; status approved thì đăng ngay (đóng dấu ngày đăng), pending thì giữ nháp chờ duyệt. Chỉ chủ sở hữu.",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      title: z.string().trim().min(1).max(300),
+      body: z.string().max(10_000).default(""),
+      source: z.string().trim().max(300).default(""),
+      sourceUrl: z.string().trim().max(1_000).default(""),
+      status: z.enum(["pending", "approved"]).default("pending"),
+    }),
+    response: z.object({ ok: z.boolean(), id: z.number(), news: siteNewsAdminSchema }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      if (args.sourceUrl && !/^https?:\/\//i.test(args.sourceUrl)) {
+        throw new Error("Link nguồn phải bắt đầu bằng http:// hoặc https:// — hoặc để trống nếu chưa có link nguồn.");
+      }
+      if (args.status === "approved" && (!args.source.trim() || !/^https?:\/\//i.test(args.sourceUrl.trim()))) {
+        throw new Error("Chưa duyệt đăng được: tin công khai bắt buộc ghi nguồn và link nguồn chính thức (http/https). Hãy bổ sung nguồn, kiểm chứng với nguồn chính thức rồi duyệt lại.");
+      }
+      const db = ctx.db<typeof schema>();
+      let row: typeof schema.siteNews.$inferSelect | undefined;
+      if (args.id) {
+        const [existing] = await db.select().from(schema.siteNews).where(eq(schema.siteNews.id, args.id)).limit(1);
+        if (!existing) throw new Error("Không tìm thấy tin này — có thể tin đã bị xóa.");
+        // Duyệt lần đầu mới đóng dấu ngày đăng; sửa tin đã đăng giữ
+        // nguyên ngày đăng cũ; đưa về nháp thì gỡ ngày đăng.
+        const publishedAt = args.status === "approved" ? (existing.publishedAt ?? new Date()) : null;
+        [row] = await db.update(schema.siteNews).set({
+          title: args.title, body: args.body, source: args.source,
+          sourceUrl: args.sourceUrl, status: args.status, publishedAt,
+        }).where(eq(schema.siteNews.id, args.id)).returning();
+      } else {
+        [row] = await db.insert(schema.siteNews).values({
+          title: args.title, body: args.body, source: args.source,
+          sourceUrl: args.sourceUrl, status: args.status,
+          publishedAt: args.status === "approved" ? new Date() : null,
+        }).returning();
+      }
+      if (!row) throw new Error("Không lưu được tin. Hãy thử lại.");
+      ctx.invalidateQueries();
+      return { ok: true, id: row.id, news: { ...siteNewsOut(row), status: row.status, createdAt: row.createdAt.toISOString() } };
+    },
+  }),
+
+  deleteSiteNews: defineAction({
+    description: "Admin xóa một tin mặt tiền. Chỉ chủ sở hữu.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select({ id: schema.siteNews.id }).from(schema.siteNews).where(eq(schema.siteNews.id, args.id)).limit(1);
+      if (!existing) throw new Error("Không tìm thấy tin này — có thể tin đã bị xóa.");
+      await db.delete(schema.siteNews).where(eq(schema.siteNews.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  suggestSiteNews: defineAction({
+    description: "Admin nhờ AI soạn NHÁP một tin thi cử theo chủ đề; nháp lưu ở trạng thái chờ duyệt kèm yêu cầu ghi nguồn, không tự đăng. Chỉ chủ sở hữu.",
+    request: z.object({ topic: z.string().trim().min(2).max(300) }),
+    response: z.object({ ok: z.boolean(), id: z.number(), news: siteNewsAdminSchema }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const draftSchema = z.object({
+        title: z.string().trim().min(1).max(300),
+        body: z.string().trim().min(1).max(5_000),
+        source: z.string().trim().max(300),
+        sourceUrl: z.string().trim().max(1_000),
+      });
+      const prompt = [
+        "Soạn một bản NHÁP tin tức thi cử ngắn cho mặt tiền trang web học Toán THPT hocgihocdi.online.",
+        `Chủ đề admin yêu cầu: ${args.topic}`,
+        "Yêu cầu bắt buộc:",
+        "- Viết tiếng Việt, ngắn gọn, chỉ thông tin thi cử liên quan học sinh THPT (tốt nghiệp THPT, V-ACT, H-SCA, tuyển sinh đại học).",
+        "- GHI RÕ NGUỒN trong trường source (tên cơ quan/trang chính thức, ví dụ Bộ GD&ĐT, ĐHQG-HCM) và link nguồn chính thức trong sourceUrl nếu chắc chắn biết link đó.",
+        "- TUYỆT ĐỐI không bịa ngày thi, số liệu, mốc thời gian hay link. Chỗ nào chưa chắc chắn thì ghi rõ trong body là «cần kiểm chứng với nguồn chính thức trước khi đăng» và để source/sourceUrl trống nếu không chắc nguồn.",
+        "- Đây là nháp chờ admin duyệt, không phải tin đã đăng; không viết kiểu khẳng định đã kiểm chứng.",
+      ].join("\n");
+      let draft: z.infer<typeof draftSchema>;
+      try {
+        draft = await aiComplete(ctx, { prompt, schema: draftSchema });
+      } catch (error) {
+        throw new Error(`Không soạn được nháp tin bằng AI: ${error instanceof Error ? error.message : String(error)} Hãy thử lại sau hoặc nhập tin bằng tay.`);
+      }
+      const sourceUrl = /^https?:\/\//i.test(draft.sourceUrl) ? draft.sourceUrl : "";
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.siteNews).values({
+        title: draft.title, body: draft.body, source: draft.source,
+        sourceUrl, status: "pending", publishedAt: null,
+      }).returning();
+      if (!row) throw new Error("AI đã soạn xong nhưng không lưu được nháp tin. Hãy thử lại.");
+      ctx.invalidateQueries();
+      return { ok: true, id: row.id, news: { ...siteNewsOut(row), status: row.status, createdAt: row.createdAt.toISOString() } };
     },
   }),
 
@@ -16162,7 +17491,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const [exam] = isLibrary
           ? await db.select({ ownerId: schema.libraryExams.ownerId, shareCode: schema.libraryExams.shareCode }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.examId)).limit(1)
           : await db.select({ ownerId: schema.generatedExams.ownerId, shareCode: schema.generatedExams.shareCode }).from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
-        assertRowOwner(exam, acting.teacherId);
+        assertRowOwnerOrAdmin(exam, acting);
         if (args.clear) {
           if (isLibrary) await db.update(schema.libraryExams).set({ shareCode: null }).where(eq(schema.libraryExams.id, args.examId));
           else await db.update(schema.generatedExams).set({ shareCode: null }).where(eq(schema.generatedExams.id, args.examId));
@@ -16235,7 +17564,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           }
           const [inserted] = await tx.insert(schema.libraryExams).values({
             title: source.title, examType: source.examType, school: source.school, province: source.province,
-            schoolYear: source.schoolYear, status: source.status, ownerId: acting.teacherId,
+            schoolYear: source.schoolYear, status: source.status, visibility: "private", ownerId: acting.teacherId,
             shareCode: null, forkedFromExamId: source.id, forkedFromKind: "library",
           }).returning({ id: schema.libraryExams.id });
           if (!inserted) throw new Error("Không nhận được đề chia sẻ — hãy thử lại.");
@@ -16295,7 +17624,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
         const [inserted] = await tx.insert(schema.libraryExams).values({
           title: source.title, examType: examTypeFromGeneratedTitle(matrixTitle), school, province: "", schoolYear: schoolYearOfDate(source.createdAt),
-          status: source.published ? "published" : "draft", ownerId: acting.teacherId,
+          status: source.published ? "published" : "draft", visibility: "private", ownerId: acting.teacherId,
           shareCode: null, forkedFromExamId: source.id, forkedFromKind: "generated",
         }).returning({ id: schema.libraryExams.id });
         if (!inserted) throw new Error("Không nhận được đề chia sẻ — hãy thử lại.");
@@ -16335,7 +17664,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, args.linkId)).limit(1);
-      assertRowOwner(link, acting.teacherId);
+      assertRowOwnerOrAdmin(link, acting);
       const attempts = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.linkId, link.id)).orderBy(desc(schema.examAttempts.startedAt));
       const studentIds = [...new Set(attempts.map((attempt) => attempt.studentId).filter((id): id is number => id !== null))];
       const students = studentIds.length

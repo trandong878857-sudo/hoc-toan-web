@@ -76,6 +76,7 @@ function makeDb() {
     id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, student_id INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
   sqlite.exec(`CREATE TABLE courses (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, grade TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', price_vnd INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', class_code TEXT, auto_approve INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
+  sqlite.exec(`CREATE TABLE class_announcements (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
   return drizzle(sqlite, { schema });
 }
 

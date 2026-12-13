@@ -1,15 +1,16 @@
+import type { ReactNode } from "react";
 import { EXAM_COUNTDOWN_ENTRIES, countdownLabel, daysUntil, formatExamDate } from "./examDates";
 
 // Mục "Kỳ thi sắp tới" trên mặt tiền: 1 thẻ/kỳ thi, gọn, ít chữ.
 // Số ngày đếm ngược tính động lúc render theo ngày hiện tại.
-export default function ExamCountdown() {
+export default function ExamCountdown({ titleNode, nameNodes }: { titleNode?: ReactNode; nameNodes?: ReactNode[] } = {}) {
   return <section className="exam-countdown" aria-label="Kỳ thi sắp tới">
-    <h2>Kỳ thi sắp tới</h2>
+    <h2>{titleNode ?? "Kỳ thi sắp tới"}</h2>
     <div className="exam-countdown-grid">
-      {EXAM_COUNTDOWN_ENTRIES.map((entry) => {
+      {EXAM_COUNTDOWN_ENTRIES.map((entry, index) => {
         const days = entry.examDate ? daysUntil(entry.examDate) : null;
         return <article key={entry.id} className="exam-countdown-card">
-          <b>{entry.name}</b>
+          <b>{nameNodes?.[index] ?? entry.name}</b>
           <span className="exam-countdown-date">
             {entry.dateText ?? (entry.examDate ? formatExamDate(entry.examDate) : "")}
             {entry.tentative ? " (dự kiến)" : ""}

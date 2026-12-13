@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   /* Defaults for the tailwindcss-safe-area variables so every Space can use
    * `var(--twsa-safe-area-inset-*)` regardless of whether the Tailwind plugin
@@ -30,9 +30,15 @@ html canvas {
 
 [data-generated-space-root] {
   inset: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   position: fixed;
   scrollbar-width: none;
+  /* Cuộn cảm ứng mượt ngay trên iOS/Android: quán tính gốc của trình
+     duyệt, chỉ nhận cử chỉ dọc, không kéo lan sang trang nền. */
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
 }
 
 .hatch-space-root[data-hatch-space-root] {
@@ -50,14 +56,6 @@ html canvas {
   padding-bottom: var(--hatch-space-bottom-padding);
   background: var(--bg, #f4f7fb);
   color: var(--text, #0f172a);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-hatch-host-theme][data-hatch-color-scheme="light"])
-    .hatch-space-root[data-hatch-space-root] {
-    background: var(--bg, #0c111b);
-    color: var(--text, #e5eef9);
-  }
 }
 
 :root[data-hatch-host-theme][data-hatch-color-scheme="dark"]

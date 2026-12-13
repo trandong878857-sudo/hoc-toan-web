@@ -23,6 +23,7 @@ import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_M
 import { BASIC_CLASS_PRESETS, bankGradeForClass, ClassSelect, isExamPrepClass, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
 import { MathText } from "./MathText";
 import { ColorThemePicker } from "./ColorTheme";
+import { syncAccountTheme, ThemeToggle } from "./ThemeToggle";
 import { formatActionError, toast } from "./Toast";
 import trangNguyenChao from "./avatars/trang-nguyen-chao.gif";
 import trangNguyenCho from "./avatars/trang-nguyen-cho.gif";
@@ -53,7 +54,7 @@ type PhotoAnalysis = ApiResponse<typeof api, "analyzeWorksheetPhoto">["analysis"
 // khỏi đụng StudentSection "videos" của HS); "bank-import",
 // "bank-consistency", "bank-videos", "library" cũng chỉ còn trong
 // legacyTeacherSection.
-type TeacherSection = "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales";
+type TeacherSection = "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales" | "scores";
 
 const bankTabForSection = (section: TeacherSection): BankTab | null => {
   switch (section) {
@@ -84,6 +85,7 @@ const TEACHER_SECTION_PATHS: Partial<Record<TeacherSection, string>> = {
   "bank-lessons": "/ngan-hang",
   "teacher-videos": "/video",
   sales: "/ban-khoa-hoc",
+  scores: "/diem-so",
 };
 const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/": "matrices",
@@ -96,8 +98,9 @@ const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/lop-hoc": "studio",
   "/lop-hoc/hoc-sinh": "students",
   "/ban-khoa-hoc": "sales",
+  "/diem-so": "scores",
 };
-const TEACHER_SECTIONS: TeacherSection[] = ["studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales"];
+const TEACHER_SECTIONS: TeacherSection[] = ["studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales", "scores"];
 // Đợt 2 (05/12): "overview" và "catalog" đã bỏ khỏi phía giáo viên —
 // mục cũ còn lưu trong history.state / localStorage thì rơi về
 // "matrices" (mục mặc định mới) thay vì bị bỏ qua.
@@ -189,18 +192,512 @@ function formatDateTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function Field({ label, children, hint, error, errorId }: { label: ReactNode; children: ReactNode; hint?: string; error?: string; errorId?: string }) {
-  return <label className="field"><span>{label}</span>{children}{hint ? <small>{hint}</small> : null}{error ? <small className="field-error" id={errorId} role="alert">{error}</small> : null}</label>;
+// Trường bắt buộc: truyền required để nhãn tự có dấu * đỏ (Alpha 13/12:
+// chỗ nào bắt buộc thì nhãn thêm *, không bắt buộc thì không thêm).
+function Field({ label, children, hint, error, errorId, required = false }: { label: ReactNode; children: ReactNode; hint?: string; error?: string; errorId?: string; required?: boolean }) {
+  return <label className="field"><span>{label}{required ? <> <span className="required-mark" aria-hidden="true">*</span><span className="sr-only">(bắt buộc)</span></> : null}</span>{children}{hint ? <small>{hint}</small> : null}{error ? <small className="field-error" id={errorId} role="alert">{error}</small> : null}</label>;
 }
+
+
+// ===== Mặt tiền động (giai đoạn 1): khối nội dung + tin + số liệu =====
+// Contract máy chủ (làm song song): getSiteContent / saveSiteBlock /
+// listSiteNewsAdmin / saveSiteNews / deleteSiteNews / suggestSiteNews.
+// api tự sinh kiểu từ server/src/actions.ts nên khi máy chủ chưa có các
+// action này, gọi thẳng api.xxx sẽ lỗi biên dịch — cast qua interface cục
+// bộ dưới đây để client biên dịch được trước/sau khi máy chủ xong, và
+// chạy được ngay khi action lên. Lỗi tải nội dung thì mặt tiền dùng chữ
+// mặc định bên dưới, không trắng trang.
+type SiteBlockKey = "heroSection" | "featuresSection" | "examSection" | "newsSection" | "librarySection" | "howSection" | "footerSection" | "headerBrand" | "headerSub" | "navLogin" | "navCourses" | "navLibrary" | "heroTag" | "heroTitle" | "heroIntro" | "feature1Title" | "feature1Text" | "feature2Title" | "feature2Text" | "feature3Title" | "feature3Text" | "examTitle" | "examCard1Name" | "examCard2Name" | "examCard3Name" | "examCard4Name" | "newsTitle" | "newsEmpty" | "libraryTitle" | "introInfo" | "statExamLabel" | "statQuestionLabel" | "statBankLabel" | "statVideoLabel" | "statCourseLabel" | "statGraduationLabel" | "statVactLabel" | "statHscaLabel" | "libraryButton" | "howTitle" | "step1Title" | "step1Text" | "step2Title" | "step2Text" | "step3Title" | "step3Text" | "step4Title" | "step4Text" | "refundLinkText" | "courseInfo" | "footerBrand" | "footerTeam" | "businessInfo" | "footerNote" | "contactTitle" | "contactEmail" | "contactPhone" | "footerTermsLabel" | "footerPrivacyLabel" | "footerRefundLabel";
+type SiteBlock = { key: string; value: string; visible: boolean };
+type SiteNewsItem = { id: number; title: string; body: string; source: string; sourceUrl: string; publishedAt: number | string | null };
+type SiteNewsAdminItem = SiteNewsItem & { status: string };
+type SiteStats = { examCount: number; questionCount: number; bankQuestionCount: number; videoCount: number; courseCount: number; graduationExamCount: number; vactExamCount: number; hscaExamCount?: number };
+type SiteContent = { blocks: SiteBlock[]; news: SiteNewsItem[]; stats: SiteStats };
+interface SiteApi {
+  getSiteContent: (args: Record<string, never>) => Promise<SiteContent>;
+  saveSiteBlock: (args: { key: SiteBlockKey; value: string; visible: boolean }) => Promise<unknown>;
+  listSiteNewsAdmin: (args: Record<string, never>) => Promise<{ news: SiteNewsAdminItem[] }>;
+  saveSiteNews: (args: { id?: number; title: string; body: string; source: string; sourceUrl: string; status: string }) => Promise<unknown>;
+  deleteSiteNews: (args: { id: number }) => Promise<unknown>;
+  suggestSiteNews: (args: { topic: string }) => Promise<unknown>;
+}
+const siteApi = api as unknown as SiteApi;
+
+const SITE_BLOCK_LABELS: Record<SiteBlockKey, string> = {
+  heroSection: "Mục · Giới thiệu đầu trang",
+  featuresSection: "Mục · Thẻ tính năng",
+  examSection: "Mục · Kỳ thi sắp tới",
+  newsSection: "Mục · Tin tức thi cử",
+  librarySection: "Mục · Thư viện đề thi",
+  howSection: "Mục · Mua khóa học 4 bước",
+  footerSection: "Mục · Chân trang",
+  headerBrand: "Đầu trang · Tên phụ (không hiện ở header)",
+  headerSub: "Đầu trang · Tên web",
+  navLogin: "Đầu trang · Nút đăng nhập/đăng ký",
+  navCourses: "Đầu trang · Nút Khóa học",
+  navLibrary: "Đầu trang · Nút Thư viện",
+  heroTag: "Giới thiệu · Nhãn nhỏ",
+  heroTitle: "Giới thiệu · Tiêu đề chính",
+  heroIntro: "Giới thiệu · Đoạn giới thiệu",
+  feature1Title: "Thẻ tính năng 1 · Tiêu đề",
+  feature1Text: "Thẻ tính năng 1 · Nội dung",
+  feature2Title: "Thẻ tính năng 2 · Tiêu đề",
+  feature2Text: "Thẻ tính năng 2 · Nội dung",
+  feature3Title: "Thẻ tính năng 3 · Tiêu đề",
+  feature3Text: "Thẻ tính năng 3 · Nội dung",
+  examTitle: "Kỳ thi · Tiêu đề mục",
+  examCard1Name: "Kỳ thi · Tên thẻ 1",
+  examCard2Name: "Kỳ thi · Tên thẻ 2",
+  examCard3Name: "Kỳ thi · Tên thẻ 3",
+  examCard4Name: "Kỳ thi · Tên thẻ 4",
+  newsTitle: "Tin tức · Tiêu đề mục",
+  newsEmpty: "Tin tức · Chữ khi chưa có tin",
+  libraryTitle: "Thư viện · Tiêu đề mục",
+  introInfo: "Thư viện · Giới thiệu chung",
+  statExamLabel: "Thư viện · Nhãn số đề thi",
+  statQuestionLabel: "Thư viện · Nhãn số câu hỏi",
+  statBankLabel: "Thư viện · Nhãn câu ngân hàng",
+  statVideoLabel: "Thư viện · Nhãn số video",
+  statCourseLabel: "Thư viện · Nhãn số khóa học",
+  statGraduationLabel: "Thư viện · Nhãn đề tốt nghiệp",
+  statVactLabel: "Thư viện · Nhãn đề V-ACT",
+  statHscaLabel: "Thư viện · Nhãn đề H-SCA",
+  libraryButton: "Thư viện · Nút vào thư viện",
+  howTitle: "Mua khóa · Tiêu đề mục",
+  step1Title: "Mua khóa · Bước 1 tiêu đề",
+  step1Text: "Mua khóa · Bước 1 nội dung",
+  step2Title: "Mua khóa · Bước 2 tiêu đề",
+  step2Text: "Mua khóa · Bước 2 nội dung",
+  step3Title: "Mua khóa · Bước 3 tiêu đề",
+  step3Text: "Mua khóa · Bước 3 nội dung",
+  step4Title: "Mua khóa · Bước 4 tiêu đề",
+  step4Text: "Mua khóa · Bước 4 nội dung",
+  refundLinkText: "Mua khóa · Chữ link hoàn tiền",
+  courseInfo: "Trang Khóa học · Thông tin khóa học",
+  footerBrand: "Chân trang · Tên web",
+  footerTeam: "Chân trang · Đơn vị vận hành",
+  businessInfo: "Chân trang · Đăng ký kinh doanh / Thông báo website bán hàng Bộ Công Thương",
+  footerNote: "Chân trang · Ghi chú bản quyền",
+  contactTitle: "Chân trang · Tiêu đề liên hệ",
+  contactEmail: "Chân trang · Email liên hệ",
+  contactPhone: "Chân trang · Số điện thoại liên hệ",
+  footerTermsLabel: "Chân trang · Link Điều khoản",
+  footerPrivacyLabel: "Chân trang · Link Riêng tư",
+  footerRefundLabel: "Chân trang · Link Hoàn tiền",
+};
+const SITE_BLOCK_KEYS = Object.keys(SITE_BLOCK_LABELS) as SiteBlockKey[];
+const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
+  heroSection: "Giới thiệu đầu trang",
+  featuresSection: "Thẻ tính năng",
+  examSection: "Kỳ thi sắp tới",
+  newsSection: "Tin tức thi cử",
+  librarySection: "Thư viện đề thi",
+  howSection: "Mua khóa học 4 bước",
+  footerSection: "Chân trang",
+  headerBrand: "Học Gì Học Đi",
+  headerSub: "Học Toán Online",
+  navLogin: "Đăng nhập/Đăng ký",
+  navCourses: "Khóa học",
+  navLibrary: "Thư viện",
+  heroTag: "Học Toán THPT online",
+  heroTitle: "Học lại bài giảng bất cứ lúc nào — theo đúng nhịp của bạn.",
+  heroIntro: "Khóa học Toán THPT đã ghi sẵn để em tự học: xem video bài giảng, luyện đề và chấm tự động, học lại bất cứ lúc nào theo đúng nhịp của mình.",
+  feature1Title: "Xem lại bằng video",
+  feature1Text: "Bài giảng được chia theo chương và từng bài học — phần nào chưa chắc thì mở đúng bài đó xem lại, không phải học lại cả chương.",
+  feature2Title: "Luyện và chấm tự động",
+  feature2Text: "Mỗi bài học có bài tập trắc nghiệm chấm ngay khi nộp, kèm đáp án và lời giải chi tiết để tự sửa lỗi sai.",
+  feature3Title: "Theo lộ trình rõ ràng",
+  feature3Text: "Học theo thứ tự bài trong khóa, biết mình đang ở đâu và còn bài nào phía trước.",
+  examTitle: "Kỳ thi sắp tới",
+  examCard1Name: "V-ACT 2027 — Đợt 1",
+  examCard2Name: "V-ACT 2027 — Đợt 2",
+  examCard3Name: "Đánh giá năng lực chuyên biệt (H-SCA) 2027",
+  examCard4Name: "Thi tốt nghiệp THPT 2027",
+  newsTitle: "Tin tức thi cử",
+  newsEmpty: "Chưa có tin thi cử mới. Tin đã kiểm chứng nguồn chính thức sẽ hiện tại đây.",
+  libraryTitle: "Thư viện đề thi",
+  introInfo: "Thư viện đề thi và ngân hàng câu hỏi được biên soạn cho học sinh THPT ôn tập, luyện thi tốt nghiệp và V-ACT. Số liệu trên trang do hệ thống tự đếm từ dữ liệu thật.",
+  statExamLabel: "đề thi trong thư viện",
+  statQuestionLabel: "câu hỏi trong các đề thi",
+  statBankLabel: "câu hỏi trong ngân hàng đề",
+  statVideoLabel: "video bài giảng / bài giải",
+  statCourseLabel: "khóa học",
+  statGraduationLabel: "đề thi thử tốt nghiệp THPT",
+  statVactLabel: "đề V-ACT (đánh giá năng lực)",
+  statHscaLabel: "đề ĐGNL chuyên biệt (H-SCA)",
+  libraryButton: "Vào thư viện đề thi →",
+  howTitle: "Mua khóa học bằng mã kích hoạt — 4 bước",
+  step1Title: "1. Chọn khóa học",
+  step1Text: "Bấm “Khóa học” trên thanh menu để xem giá và lộ trình bài học.",
+  step2Title: "2. Mua khóa học",
+  step2Text: "Bấm “Mua khóa học”, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn mua rồi chuyển khoản đúng số tiền và đúng nội dung mã đơn. Đơn vị vận hành đối chiếu và xác nhận thủ công.",
+  step3Title: "3. Nhận mã kích hoạt",
+  step3Text: "Đơn vị vận hành đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của bạn.",
+  step4Title: "4. Mở khóa học",
+  step4Text: "Đăng nhập ở cổng học sinh rồi nhập mã kích hoạt trong email vào khóa học là mở ngay.",
+  refundLinkText: "Xem Chính sách hoàn tiền trước khi mua.",
+  courseInfo: "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.",
+  footerBrand: "Học Gì Học Đi — Học Toán Online",
+  footerTeam: "Đội ngũ Học Gì Học Đi",
+  businessInfo: "",
+  footerNote: "© Đội ngũ Học Gì Học Đi — hocgihocdi.online. Khóa học Toán trực tuyến ghi sẵn cho học sinh THPT tự học.",
+  contactTitle: "Liên hệ",
+  contactEmail: "lienhe@hocgihocdi.online",
+  contactPhone: "",
+  footerTermsLabel: "Điều khoản sử dụng",
+  footerPrivacyLabel: "Chính sách quyền riêng tư",
+  footerRefundLabel: "Chính sách hoàn tiền",
+};
+
+function useSiteContent() {
+  return useQuery({
+    queryKey: ["site-content"],
+    queryFn: () => siteApi.getSiteContent({}),
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+function siteBlockInfo(blocks: SiteBlock[] | undefined, key: SiteBlockKey): { value: string; visible: boolean } {
+  const found = blocks?.find((block) => block.key === key);
+  if (!found) return { value: SITE_BLOCK_DEFAULTS[key], visible: true };
+  return { value: found.value ?? "", visible: found.visible !== false };
+}
+
+function formatSiteDate(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+// Chuẩn hóa chữ công khai: "Khoá" → "Khóa", chèn khoảng trắng bị dính
+// kiểu "lớp12" / "20bài" để thẻ khóa không hiện chữ dính nhau.
+function normalizePublicText(value: string): string {
+  return value
+    .replace(/Khoá/g, "Khóa")
+    .replace(/khoá/g, "khóa")
+    .replace(/(\p{L})(\d)/gu, "$1 $2")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+// Khối chữ mặt tiền sửa tại chỗ: người ngoài chỉ thấy chữ (ẩn khi
+// visible=false hoặc trống); chủ sở hữu xem trước thì nhấp đúp để sửa
+// (textarea/input + Lưu/Hủy + bật/tắt hiện). Khối đang ẩn/trống vẫn hiện
+// ô dashed cho chủ sở hữu để mở lại được.
+function EditableSiteBlock({ blockKey, blocks, editable = false, as = "p", className, multiline = true, linkType }: {
+  blockKey: SiteBlockKey;
+  blocks?: SiteBlock[];
+  editable?: boolean;
+  as?: "h1" | "h2" | "p" | "div" | "span";
+  className?: string;
+  multiline?: boolean;
+  linkType?: "email" | "phone";
+}) {
+  const queryClient = useQueryClient();
+  const info = siteBlockInfo(blocks, blockKey);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [draftVisible, setDraftVisible] = useState(true);
+  const save = useMutation({
+    mutationFn: (args?: { value: string; visible: boolean }) => siteApi.saveSiteBlock({ key: blockKey, value: args ? args.value : draft.trim(), visible: args ? args.visible : draftVisible }),
+    onSuccess: async () => { setEditing(false); await queryClient.invalidateQueries({ queryKey: ["site-content"] }); toast.success("Đã lưu khối nội dung", SITE_BLOCK_LABELS[blockKey]); },
+    onError: (error) => toast.fromError(error, "Không lưu được khối nội dung"),
+  });
+  const startEdit = () => { setDraft(info.value); setDraftVisible(info.visible); setEditing(true); };
+  if (editing) {
+    return <div className="site-block-editor">
+      <b>{SITE_BLOCK_LABELS[blockKey]}{blockKey === "contactEmail" ? <> <span className="required-mark" aria-hidden="true">*</span></> : null}</b>
+      {multiline
+        ? <textarea data-vn-ime rows={4} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[blockKey]} autoFocus />
+        : <input data-vn-ime value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[blockKey]} autoFocus />}
+      <label className="checkbox-row"><input type="checkbox" checked={draftVisible} onChange={(e) => setDraftVisible(e.target.checked)} /> Hiện khối này trên mặt tiền</label>
+      {save.error ? <p className="error">{formatActionError(save.error)}</p> : null}
+      <div className="row-actions">
+        <button type="button" className="primary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>{save.isPending ? "Đang lưu…" : "Lưu"}</button>
+        <button type="button" className="secondary" disabled={save.isPending} onClick={() => setEditing(false)}>Hủy</button>
+      </div>
+    </div>;
+  }
+  if (!editable && (!info.visible || !info.value.trim())) return null;
+  const Tag = as;
+  const toggleButton = editable ? <button type="button" className="site-block-toggle" disabled={save.isPending || blockKey === "contactEmail"} title={blockKey === "contactEmail" ? "Email liên hệ luôn hiện — không tắt được" : info.visible ? "Ẩn nội dung này khỏi mặt tiền khách xem" : "Hiện nội dung này trên mặt tiền"} onClick={() => save.mutate({ value: info.value, visible: !info.visible })}>{info.visible ? "Đang hiện · Ẩn" : "Đang ẩn · Hiện"}</button> : null;
+  if (editable && (!info.visible || !info.value.trim())) {
+    return <div className="site-block-hidden">
+      <span role="button" tabIndex={0} title="Nhấp đúp để sửa khối này" onDoubleClick={startEdit} onKeyDown={(e) => { if (e.key === "Enter") startEdit(); }}>{SITE_BLOCK_LABELS[blockKey]} — đang {info.visible ? "trống" : "ẩn"} (nhấp đúp để sửa)</span>
+      {toggleButton}
+    </div>;
+  }
+  const content = !editable && linkType === "email"
+    ? <a href={`mailto:${info.value.trim()}`}>{info.value.trim()}</a>
+    : !editable && linkType === "phone"
+      ? <a href={`tel:${info.value.replace(/[^\d+]/g, "")}`}>{info.value.trim()}</a>
+      : info.value;
+  const tag = <Tag
+    className={editable ? `${className ?? ""} site-block-editable`.trim() : className}
+    title={editable ? "Nhấp đúp để sửa khối này" : undefined}
+    onDoubleClick={editable ? startEdit : undefined}
+  >{content}</Tag>;
+  return editable ? <span className="site-block-wrap">{tag}{toggleButton}</span> : tag;
+}
+
+// Mục mặt tiền: admin thấy thanh tên mục + nút bật/tắt NGAY KẾ BÊN mục;
+// tắt thì khách không thấy cả mục, admin vẫn thấy mờ để mở lại.
+function SiteSection({ sectionKey, label, blocks, editable = false, className, id, ariaLabel, children }: {
+  sectionKey: SiteBlockKey; label: string; blocks?: SiteBlock[]; editable?: boolean;
+  className?: string; id?: string; ariaLabel?: string; children: ReactNode;
+}) {
+  const queryClient = useQueryClient();
+  const info = siteBlockInfo(blocks, sectionKey);
+  const toggle = useMutation({
+    mutationFn: () => siteApi.saveSiteBlock({ key: sectionKey, value: info.value || label, visible: !info.visible }),
+    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["site-content"] }); toast.success(info.visible ? "Đã ẩn mục khỏi mặt tiền" : "Đã hiện mục trên mặt tiền", label); },
+    onError: (error) => toast.fromError(error, "Không đổi được trạng thái mục"),
+  });
+  if (!editable && !info.visible) return null;
+  return <section id={id} className={`${className ?? ""}${editable && !info.visible ? " site-section-hidden" : ""}`.trim()} aria-label={ariaLabel ?? label}>
+    {editable ? <div className="site-section-bar"><span>Mục: {label}{info.visible ? "" : " — đang ẩn với khách"}</span><button type="button" className="site-block-toggle" disabled={toggle.isPending} onClick={() => toggle.mutate()}>{info.visible ? "Đang hiện · Ẩn mục" : "Đang ẩn · Hiện mục"}</button></div> : null}
+    {children}
+  </section>;
+}
+
+// Ô tick đồng ý điều khoản + riêng tư dưới nút đăng nhập/đăng ký.
+function TermsConsent() {
+  return <label className="checkbox-row terms-consent">
+    <input type="checkbox" required />
+    <span>Tôi đồng ý với <a href="/terms.html" target="_blank" rel="noreferrer">Điều khoản sử dụng</a> và <a href="/privacy.html" target="_blank" rel="noreferrer">Chính sách quyền riêng tư</a>. <span className="required-mark" aria-hidden="true">*</span><span className="sr-only">(bắt buộc)</span></span>
+  </label>;
+}
+
+// Link thường dưới nút đăng nhập (không ô tick bắt buộc — ô tick chỉ ở
+// đăng ký/mua/đăng ký vào lớp).
+// Chuyển tab cổng đăng nhập: cuộn về đầu trang ngay, không giữ vị trí
+// cuộn của form cũ (tránh tiêu đề bị cắt/chồng chữ khi form đổi chiều cao).
+function scrollGateTop() {
+  document.querySelector("[data-generated-space-root]")?.scrollTo({ top: 0 });
+}
+function TermsLinks() {
+  return <p className="gate-note terms-links">Xem <a href="/terms.html" target="_blank" rel="noreferrer">Điều khoản sử dụng</a> và <a href="/privacy.html" target="_blank" rel="noreferrer">Chính sách quyền riêng tư</a>.</p>;
+}
+
+// Đầu trang mặt tiền: logo/tên + menu Đăng nhập/Đăng ký (gộp một mục, mở
+// màn chọn học sinh/giáo viên) · Khóa học · Thư viện + nút sáng/tối
+// (ThemeToggle có sẵn; nút nổi toàn cục được ẩn khi có header này để
+// không trùng 2 nút — xem theme.css). Không lặp nhóm nút đăng nhập dưới
+// đoạn giới thiệu nữa (Alpha 13/12: trùng với header).
+type AuthIntent = "login" | "register";
+function PublicHeader({ onLogin, onHome, onLibrary, onCourses, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; editable?: boolean }) {
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const [authMenuOpen, setAuthMenuOpen] = useState(false);
+  const authMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!authMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => { if (!authMenuRef.current?.contains(event.target as Node)) setAuthMenuOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setAuthMenuOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); };
+  }, [authMenuOpen]);
+  const chooseAuth = (intent: AuthIntent) => {
+    setAuthMenuOpen(false);
+    if (onLogin) { onLogin(intent); return; }
+    window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login");
+  };
+  const goHome = () => {
+    if (onHome) { onHome(); return; }
+    window.location.assign("/" + window.location.hash);
+  };
+  // Khóa học: mở trang danh sách khóa riêng, KHÔNG cuộn xuống mặt tiền
+  // (Alpha 13/12). Thư viện: vào thẳng thư viện — đã đăng nhập mở tab
+  // Thư viện, chưa đăng nhập mở trang đăng nhập rồi rơi đúng thư viện
+  // (onLibrary xử lý); màn không có onLibrary thì về /?library=1 để
+  // VisitorHome mở đúng luồng đó. Tương tự Khóa học về /?courses=1.
+  const goCourses = () => {
+    if (onCourses) { onCourses(); return; }
+    window.location.assign("/?courses=1");
+  };
+  const goLibrary = () => {
+    if (onLibrary?.()) return;
+    window.location.assign("/?library=1");
+  };
+  return <header className="public-header">
+    <button type="button" className="public-brand" onClick={goHome} aria-label="Học Toán Online, về trang chính">
+      <span className="public-logo" aria-hidden="true">∑</span>
+      <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" /></span>
+    </button>
+    <nav className="public-nav" aria-label="Menu mặt tiền">
+      <div className="public-auth-menu" ref={authMenuRef}>
+        <button type="button" className="primary public-login-button" aria-haspopup="menu" aria-expanded={authMenuOpen} onClick={() => setAuthMenuOpen((value) => !value)}><EditableSiteBlock blockKey="navLogin" blocks={blocks} editable={editable} as="span" /><span aria-hidden="true">▾</span></button>
+        {authMenuOpen ? <div className="public-auth-dropdown" role="menu" aria-label="Đăng nhập hoặc đăng ký">
+          <button type="button" role="menuitem" onClick={() => chooseAuth("login")}>Đăng nhập</button>
+          <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
+        </div> : null}
+      </div>
+      <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>
+      <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" /></button>
+      <ThemeToggle />
+    </nav>
+  </header>;
+}
+
+// Chân trang mọi trang công khai + đăng nhập/đăng ký. Email/điện thoại/
+// thông tin đơn vị/ghi chú lấy từ khối nội dung (chủ sở hữu sửa tại chỗ
+// khi xem trước mặt tiền).
+function SiteFooter({ editable = false }: { editable?: boolean }) {
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const footerInfo = siteBlockInfo(blocks, "footerSection");
+  if (!editable && !footerInfo.visible) return null;
+  return <SiteSection sectionKey="footerSection" label="Chân trang" blocks={blocks} editable={editable} className="site-footer-wrap" ariaLabel="Chân trang">
+  <footer className="site-footer">
+    <div className="site-footer-main">
+      <div className="site-footer-brand">
+        <EditableSiteBlock blockKey="footerBrand" blocks={blocks} editable={editable} as="span" className="site-footer-brand-name" />
+        <EditableSiteBlock blockKey="footerTeam" blocks={blocks} editable={editable} as="span" />
+        <EditableSiteBlock blockKey="businessInfo" blocks={blocks} editable={editable} as="span" className="site-footer-business" />
+        <EditableSiteBlock blockKey="footerNote" blocks={blocks} editable={editable} as="span" className="site-footer-note" />
+      </div>
+      <nav className="site-footer-links" aria-label="Liên kết chân trang">
+        <a href="/terms.html"><EditableSiteBlock blockKey="footerTermsLabel" blocks={blocks} editable={editable} as="span" /></a>
+        <a href="/privacy.html"><EditableSiteBlock blockKey="footerPrivacyLabel" blocks={blocks} editable={editable} as="span" /></a>
+        <a href="/hoan-tien.html"><EditableSiteBlock blockKey="footerRefundLabel" blocks={blocks} editable={editable} as="span" /></a>
+      </nav>
+      <div className="site-footer-contact">
+        <EditableSiteBlock blockKey="contactTitle" blocks={blocks} editable={editable} as="span" />
+        <EditableSiteBlock blockKey="contactEmail" blocks={blocks} editable={editable} as="span" multiline={false} linkType="email" />
+        <EditableSiteBlock blockKey="contactPhone" blocks={blocks} editable={editable} as="span" multiline={false} linkType="phone" />
+      </div>
+    </div>
+  </footer>
+  </SiteSection>;
+}
+
+const SITE_NEWS_STATUS_LABELS: Record<string, string> = {
+  pending: "Chờ duyệt",
+  published: "Đã duyệt",
+  approved: "Đã duyệt",
+  draft: "Bản nháp",
+  rejected: "Đã từ chối",
+};
+
+// Panel quản trị mặt tiền (chỉ chủ sở hữu, trong mục Mặt tiền): bật/tắt
+// từng khối, tin chờ duyệt (duyệt/sửa/xóa), AI đề xuất tin theo chủ đề
+// (vào hàng chờ duyệt), thêm tin tay.
+function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
+  const queryClient = useQueryClient();
+  const newsAdmin = useQuery({ queryKey: ["site-news-admin"], queryFn: () => siteApi.listSiteNewsAdmin({}), retry: false });
+  const [editingKey, setEditingKey] = useState<SiteBlockKey | null>(null);
+  const [blockDraft, setBlockDraft] = useState("");
+  const [topic, setTopic] = useState("");
+  const [newsForm, setNewsForm] = useState<{ id?: number; title: string; body: string; source: string; sourceUrl: string; status: string }>({ title: "", body: "", source: "", sourceUrl: "", status: "pending" });
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["site-content"] });
+    await queryClient.invalidateQueries({ queryKey: ["site-news-admin"] });
+  };
+  const saveBlock = useMutation({
+    mutationFn: (args: { key: SiteBlockKey; value: string; visible: boolean }) => siteApi.saveSiteBlock(args),
+    onSuccess: async () => { setEditingKey(null); await refresh(); toast.success("Đã lưu khối nội dung"); },
+    onError: (error) => toast.fromError(error, "Không lưu được khối nội dung"),
+  });
+  const saveNews = useMutation({
+    mutationFn: (args: { id?: number; title: string; body: string; source: string; sourceUrl: string; status: string }) => siteApi.saveSiteNews(args),
+    onSuccess: async (_result, args) => { setNewsForm({ title: "", body: "", source: "", sourceUrl: "", status: "pending" }); await refresh(); toast.success(args.status === "approved" ? "Đã duyệt / đăng tin" : "Đã lưu tin (chờ duyệt)"); },
+    onError: (error) => toast.fromError(error, "Không lưu được tin"),
+  });
+  const deleteNews = useMutation({
+    mutationFn: (id: number) => siteApi.deleteSiteNews({ id }),
+    onSuccess: async () => { await refresh(); toast.success("Đã xóa tin"); },
+    onError: (error) => toast.fromError(error, "Không xóa được tin"),
+  });
+  const suggest = useMutation({
+    mutationFn: () => siteApi.suggestSiteNews({ topic: topic.trim() }),
+    onSuccess: async () => { setTopic(""); await refresh(); toast.success("AI đã soạn nháp tin", "Bản nháp nằm ở hàng chờ duyệt bên dưới — admin kiểm chứng nguồn chính thức (nguồn + link nguồn) rồi mới duyệt đăng."); },
+    onError: (error) => toast.fromError(error, "AI chưa soạn được bản nháp tin"),
+  });
+  const news = newsAdmin.data?.news ?? [];
+  const pendingNews = news.filter((item) => item.status === "pending" || item.status === "draft");
+  const otherNews = news.filter((item) => item.status !== "pending" && item.status !== "draft");
+  const renderNewsRow = (item: SiteNewsAdminItem) => { const missingSource = !item.source.trim() || !/^https?:\/\//i.test(item.sourceUrl.trim()); return <article key={item.id} className="site-admin-news-row">
+    <div>
+      <b>{item.title}</b>
+      <span className={`status-pill status-${item.status}`}>{SITE_NEWS_STATUS_LABELS[item.status] ?? item.status}</span>
+      {item.body ? <p>{item.body}</p> : null}
+      <small>{item.source ? `Nguồn: ${item.source}` : "Chưa ghi nguồn"}{item.sourceUrl ? <> · <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a></> : null}{formatSiteDate(item.publishedAt) ? ` · ${formatSiteDate(item.publishedAt)}` : ""}</small>
+    </div>
+    <div className="row-actions">
+      {item.status !== "approved" ? <button type="button" className="primary" disabled={saveNews.isPending || missingSource} title={missingSource ? "Chưa duyệt được: tin công khai bắt buộc có nguồn và link nguồn chính thức (http/https). Bấm Sửa để bổ sung nguồn, kiểm chứng rồi duyệt." : undefined} onClick={() => saveNews.mutate({ id: item.id, title: item.title, body: item.body, source: item.source, sourceUrl: item.sourceUrl, status: "approved" })}>Duyệt đăng</button> : null}
+      {item.status !== "approved" && missingSource ? <small className="error">Chưa duyệt đăng được: thiếu nguồn hoặc link nguồn chính thức (http/https) — bấm Sửa để bổ sung và kiểm chứng nguồn trước khi duyệt.</small> : null}
+      <button type="button" className="secondary" onClick={() => setNewsForm({ id: item.id, title: item.title, body: item.body, source: item.source, sourceUrl: item.sourceUrl, status: item.status })}>Sửa</button>
+      <button type="button" className="text-button muted" disabled={deleteNews.isPending} onClick={() => { if (window.confirm(`Xóa tin “${item.title}”?`)) deleteNews.mutate(item.id); }}>Xóa</button>
+    </div>
+  </article>; };
+  return <section className="site-admin-panel" aria-label="Quản trị mặt tiền">
+    <header>
+      <h2>Quản trị mặt tiền</h2>
+      <p>Mỗi mục và từng nội dung trên trang đều có nút Đang hiện/Ẩn ngay kế bên; nhấp đúp vào chữ để sửa tại chỗ. Panel này liệt kê toàn bộ nội dung mặt tiền để bật/tắt và sửa nhanh. Tin chỉ hiện công khai sau khi duyệt.</p>
+    </header>
+    <div className="site-admin-blocks">
+      {SITE_BLOCK_KEYS.map((key) => {
+        const info = siteBlockInfo(blocks, key);
+        return <div key={key} className="site-admin-block-row">
+          <label className="checkbox-row">
+            <input type="checkbox" checked={info.visible} disabled={saveBlock.isPending || key === "contactEmail"} title={key === "contactEmail" ? "Email liên hệ luôn hiện — không tắt được" : undefined} onChange={(e) => saveBlock.mutate({ key, value: info.value, visible: e.target.checked })} />
+            <span><b>{SITE_BLOCK_LABELS[key]}{key === "contactEmail" ? <> <span className="required-mark" aria-hidden="true">*</span></> : null}</b><small>{info.value.trim() ? info.value.trim().slice(0, 120) : "(trống)"}</small>{key === "businessInfo" ? <small>Điền số thật khi đã có giấy đăng ký kinh doanh / thông báo website bán hàng Bộ Công Thương; để trống hoặc tắt thì không hiện trên mặt tiền và các trang pháp lý. Không ghi đăng ký sàn.</small> : null}{key === "contactEmail" ? <small>Email liên hệ luôn hiện, không để trống.</small> : null}</span>
+          </label>
+          {editingKey === key ? <div className="site-block-editor">
+            <textarea data-vn-ime rows={3} value={blockDraft} onChange={(e) => setBlockDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[key]} autoFocus />
+            <div className="row-actions">
+              <button type="button" className="primary" disabled={saveBlock.isPending} onClick={() => saveBlock.mutate({ key, value: blockDraft.trim(), visible: info.visible })}>{saveBlock.isPending ? "Đang lưu…" : "Lưu"}</button>
+              <button type="button" className="secondary" onClick={() => setEditingKey(null)}>Hủy</button>
+            </div>
+          </div> : <button type="button" className="secondary" onClick={() => { setEditingKey(key); setBlockDraft(info.value); }}>Sửa</button>}
+        </div>;
+      })}
+    </div>
+    <form className="site-admin-suggest" onSubmit={(event) => { event.preventDefault(); if (topic.trim()) suggest.mutate(); }}>
+      <Field required label="AI soạn nháp tin theo chủ đề — admin kiểm chứng nguồn chính thức trước khi duyệt"><input data-vn-ime value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Ví dụ: Lịch thi tốt nghiệp THPT, đổi mới đề Toán…" /></Field>
+      <button type="submit" className="primary" disabled={suggest.isPending || !topic.trim()}>{suggest.isPending ? "AI đang soạn nháp…" : "AI soạn nháp tin"}</button>
+      {suggest.error ? <p className="error">{formatActionError(suggest.error)}</p> : null}
+    </form>
+    <div className="site-admin-news">
+      <h3>Tin chờ duyệt ({pendingNews.length})</h3>
+      {newsAdmin.isPending ? <p className="gate-note">Đang tải danh sách tin…</p>
+        : newsAdmin.error ? <p className="error">Không tải được tin quản trị: {formatActionError(newsAdmin.error)}</p>
+        : pendingNews.length ? pendingNews.map(renderNewsRow) : <p className="gate-note">Không có tin nào chờ duyệt.</p>}
+      {otherNews.length ? <><h3>Tin đã xử lý ({otherNews.length})</h3>{otherNews.map(renderNewsRow)}</> : null}
+    </div>
+    <form className="site-admin-news-form" onSubmit={(event) => { event.preventDefault(); saveNews.mutate({ id: newsForm.id, title: newsForm.title.trim(), body: newsForm.body.trim(), source: newsForm.source.trim(), sourceUrl: newsForm.sourceUrl.trim(), status: newsForm.status }); }}>
+      <h3>{newsForm.id ? "Sửa tin" : "Thêm tin thủ công"}</h3>
+      <Field required label="Tiêu đề"><input data-vn-ime value={newsForm.title} onChange={(e) => setNewsForm((c) => ({ ...c, title: e.target.value }))} required /></Field>
+      <Field required label="Nội dung"><textarea data-vn-ime rows={4} value={newsForm.body} onChange={(e) => setNewsForm((c) => ({ ...c, body: e.target.value }))} required /></Field>
+      <div className="form-grid">
+        <Field required={newsForm.status === "approved"} label="Nguồn"><input data-vn-ime value={newsForm.source} onChange={(e) => setNewsForm((c) => ({ ...c, source: e.target.value }))} placeholder="Ví dụ: Bộ Giáo dục và Đào tạo" /></Field>
+        <Field required={newsForm.status === "approved"} label="Link nguồn"><input type="url" value={newsForm.sourceUrl} onChange={(e) => setNewsForm((c) => ({ ...c, sourceUrl: e.target.value }))} placeholder="https://…" /></Field>
+      </div>
+      <Field label="Trạng thái"><select value={newsForm.status} onChange={(e) => setNewsForm((c) => ({ ...c, status: e.target.value }))}>
+        <option value="pending">Chờ duyệt</option>
+        <option value="approved">Đã duyệt (hiện công khai)</option>
+      </select></Field>
+      {newsForm.status === "approved" && (!newsForm.source.trim() || !/^https?:\/\//i.test(newsForm.sourceUrl.trim())) ? <p className="error">Chưa duyệt đăng được: tin công khai bắt buộc ghi nguồn và link nguồn chính thức (http/https). Hãy bổ sung nguồn, kiểm chứng với nguồn chính thức rồi duyệt.</p> : null}
+      {saveNews.error ? <p className="error">{formatActionError(saveNews.error)}</p> : null}
+      <div className="row-actions">
+        <button type="submit" className="primary" disabled={saveNews.isPending || !newsForm.title.trim() || !newsForm.body.trim() || (newsForm.status === "approved" && (!newsForm.source.trim() || !/^https?:\/\//i.test(newsForm.sourceUrl.trim())))}>{saveNews.isPending ? "Đang lưu…" : newsForm.id ? "Lưu tin" : "Thêm tin"}</button>
+        {newsForm.id ? <button type="button" className="secondary" onClick={() => setNewsForm({ title: "", body: "", source: "", sourceUrl: "", status: "pending" })}>Hủy sửa</button> : null}
+      </div>
+    </form>
+  </section>;
+}
+
 
 function EmptyState({ onCreate, isTeacher = false }: { onCreate: () => void; isTeacher?: boolean }) {
   return (
     <section className="empty-stage">
       <div className="equation" aria-hidden="true">f(x) → {isTeacher ? "lớp học" : "khóa học"}</div>
       <p className="stage-label">Bắt đầu từ bài bạn phải dạy lại nhiều nhất</p>
-      <h2>{isTeacher ? "Mở lớp đầu tiên cho học sinh của bạn." : "Đóng gói một bài giảng thành khóa học có thể bán."}</h2>
-      <p>{isTeacher ? "Tạo lớp, thêm video và câu hỏi tự chấm — học sinh vào bằng mã lớp." : "Tạo khóa học, thêm video và câu hỏi tự chấm."}</p>
-      <button className="primary big" onClick={onCreate}>{isTeacher ? "Tạo lớp học đầu tiên" : "Tạo khóa học đầu tiên"}</button>
+      <h2>{isTeacher ? "Chưa có khóa học nào trong phạm vi của bạn." : "Đóng gói một bài giảng thành khóa học có thể bán."}</h2>
+      <p>{isTeacher ? "Dịch vụ cơ bản của giáo viên: soạn đề, ngân hàng câu hỏi và video trong các mục bên trái." : "Tạo khóa học, thêm video và câu hỏi tự chấm."}</p>
+      {isTeacher ? null : <button className="primary big" onClick={onCreate}>Tạo khóa học đầu tiên</button>}
       <div className="stage-steps" aria-label="Quy trình tạo khóa học">
         <span><b>01</b> {isTeacher ? "Tên lớp & khối" : "Giá & mô tả"}</span><span><b>02</b> Video bài học</span><span><b>03</b> Bài tập tự chấm</span>
       </div>
@@ -226,9 +723,8 @@ function CourseForm({ initial, onDone, isTeacher = false }: { initial?: CourseSu
   const [description, setDescription] = useState(initial?.description ?? "");
   const [price, setPrice] = useState(initial?.priceVnd ? String(initial.priceVnd) : "");
   const [status, setStatus] = useState<"draft" | "published">(initial?.status ?? "draft");
-  const [openClass, setOpenClass] = useState(initial?.status !== "draft");
   const save = useMutation({
-    mutationFn: () => api.saveCourse({ id: initial?.id, title, grade, description, priceVnd: Number(price || 0), status: isTeacher ? (openClass ? "published" : "draft") : status }),
+    mutationFn: () => api.saveCourse({ id: initial?.id, title, grade, description, priceVnd: isTeacher ? 0 : Number(price || 0), status: isTeacher ? "draft" : status }),
     onSuccess: async (result) => { await queryClient.invalidateQueries({ queryKey: ["workspace"] }); await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); await queryClient.invalidateQueries({ queryKey: ["student-insights"] }); await queryClient.invalidateQueries({ queryKey: ["teacher-work-log"] }); toast.success(initial ? (isTeacher ? "Đã lưu thay đổi lớp học" : "Đã lưu thay đổi khóa học") : (isTeacher ? "Đã tạo lớp học mới" : "Đã tạo khóa học mới"), isTeacher && !initial ? (Number(price || 0) > 0 ? `“${title}” đã mở bán — tạo mã kích hoạt ở tab “Mã kích hoạt” để cấp cho học sinh đã trả tiền.` : `“${title}” đã mở — mã lớp hiện trong trang lớp, gửi mã cho học sinh để các em xin vào.`) : `“${title}” đã sẵn sàng trong danh sách khóa học.`); onDone(result.id); },
     onError: (error) => toast.fromError(error, initial ? (isTeacher ? "Không lưu được lớp học" : "Không lưu được khóa học") : (isTeacher ? "Không tạo được lớp học" : "Không tạo được khóa học")),
   });
@@ -240,15 +736,14 @@ function CourseForm({ initial, onDone, isTeacher = false }: { initial?: CourseSu
   };
   return (
     <form className="editor-form" onSubmit={submit}>
-      <div className="form-heading"><div><span className="step-no">01</span><h2>{initial ? (isTeacher ? "Thông tin lớp học" : "Thông tin khóa học") : (isTeacher ? "Lớp học mới" : "Khóa học mới")}</h2></div><p>{isTeacher ? "Đặt giá 0 để mở lớp miễn phí — học sinh vào bằng mã lớp. Đặt giá để bán: học sinh mua rồi nhập mã kích hoạt, không vào bằng mã lớp." : "Học sinh sẽ nhìn thấy phần này đầu tiên."}</p></div>
+      <div className="form-heading"><div><span className="step-no">01</span><h2>{initial ? (isTeacher ? "Thông tin lớp học" : "Thông tin khóa học") : (isTeacher ? "Lớp học mới" : "Khóa học mới")}</h2></div><p>{isTeacher ? "Bán khóa học và mở lớp không thuộc dịch vụ cơ bản của giáo viên tự đăng ký." : "Học sinh sẽ nhìn thấy phần này đầu tiên."}</p></div>
       <div className="form-grid">
-        <Field label={isTeacher ? "Tên lớp học" : "Tên khóa học"}><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Nắm chắc hàm số bậc hai" required /></Field>
-        <Field label="Khối lớp" hint={gradeChoice === OTHER_CLASS_VALUE ? undefined : bankGradeForClass(gradeChoice) ? `Khóa lớp này sẽ gợi ý bài học từ kho ngân hàng ${gradeChoice} khi thêm bài.` : isExamPrepClass(gradeChoice) ? "Khóa ôn thi sẽ gợi ý bài học từ toàn bộ kho ngân hàng (nhiều khối) khi thêm bài." : undefined} error={gradeError} errorId="course-grade-err">
+        <Field required label={isTeacher ? "Tên lớp học" : "Tên khóa học"}><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Nắm chắc hàm số bậc hai" required /></Field>
+        <Field required label="Khối lớp" hint={gradeChoice === OTHER_CLASS_VALUE ? undefined : bankGradeForClass(gradeChoice) ? `Khóa lớp này sẽ gợi ý bài học từ kho ngân hàng ${gradeChoice} khi thêm bài.` : isExamPrepClass(gradeChoice) ? "Khóa ôn thi sẽ gợi ý bài học từ toàn bộ kho ngân hàng (nhiều khối) khi thêm bài." : undefined} error={gradeError} errorId="course-grade-err">
           <ClassSelect value={gradeChoice} options={[...BASIC_CLASS_PRESETS]} includeOther onChange={(value) => { setGradeChoice(value); setGradeError(""); }} ariaLabel="Sổ chọn khối lớp của khóa học" />
           {gradeChoice === OTHER_CLASS_VALUE ? <input value={customGrade} onChange={(e) => { setCustomGrade(e.target.value); setGradeError(""); }} placeholder="Tự nhập tên lớp, ví dụ: Chuyên đề vectơ" aria-label="Tên lớp tự nhập của khóa học" aria-required="true" aria-invalid={Boolean(gradeError)} aria-describedby={gradeError ? "course-grade-err" : undefined} autoFocus /> : null}
         </Field>
-        {isTeacher ? <><Field label="Mở lớp cho học sinh vào" hint={openClass ? "Học sinh xin vào được bằng mã lớp (hoặc được duyệt tự động nếu bạn bật tự động duyệt trong trang lớp)." : "Lớp tạm đóng — học sinh chưa xin vào được bằng mã lớp."}><label className="checkbox-row"><input type="checkbox" checked={openClass} onChange={(e) => setOpenClass(e.target.checked)} /> Đang mở</label></Field>
-        <Field label="Giá bán (VNĐ)" hint="Nhập 0 để mở lớp miễn phí. Đặt giá để bán khóa học — học sinh mua rồi nhập mã kích hoạt để vào (không vào bằng mã lớp); khóa bán cần có ít nhất một video mới mở bán được."><input type="number" min="0" step="1000" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="399000" /></Field></>
+        {isTeacher ? <p className="gate-note">Dịch vụ cơ bản không gồm đặt giá, mở bán khóa học hay mở lớp.</p>
         : <><Field label="Giá bán (VNĐ)" hint="Nhập 0 nếu muốn mở miễn phí"><input type="number" min="0" step="1000" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="399000" /></Field>
         <Field label="Trạng thái" hint={!initial ? "Tạo bản nháp trước; sau khi có video mới có thể mở bán." : "Chỉ mở bán khi đã có ít nhất một video xem được."}><select value={status} onChange={(e) => setStatus(e.target.value as "draft" | "published")}><option value="draft">Bản nháp</option><option value="published" disabled={!initial}>Đang mở bán</option></select></Field></>}
         <Field label={isTeacher ? "Mô tả lớp học" : "Mô tả khóa học"}><textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Học sinh sẽ đạt được gì sau khóa học?" rows={4} /></Field>
@@ -303,7 +798,7 @@ function AddLessonForm({ courseId, courseGrade, onAdded }: { courseId: number; c
     <form className="subform" onSubmit={(event) => { event.preventDefault(); add.mutate(); }}>
       <p className="class-select-note">Bài học mới sẽ thuộc khóa học này — lớp của bài học mặc định là lớp của khóa học: <b>{courseGrade}</b>.</p>
       <div className="form-grid">
-        <Field label="Tên bài học"><input value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Ví dụ: Đỉnh và trục đối xứng" /></Field>
+        <Field required label="Tên bài học"><input value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Ví dụ: Đỉnh và trục đối xứng" /></Field>
         {bankGrade || examPrep ? <Field label={bankGrade ? `Gợi ý từ kho ngân hàng ${bankGrade}` : "Gợi ý từ kho ngân hàng (mọi khối — khóa ôn thi)"} hint="Chọn một bài trong kho để điền sẵn tên bài học cho khóa này; vẫn sửa tên thoải mái.">
           <select value={pickedSuggestion} onChange={(e) => { const picked = suggestedLessons.find((lesson) => `${lesson.grade}\u0000${lesson.title}` === e.target.value); setPickedSuggestion(e.target.value); if (picked) setTitle(picked.title); }} aria-label="Chọn bài gợi ý từ kho ngân hàng">
             <option value="">— Chọn bài trong kho ngân hàng —</option>
@@ -338,10 +833,10 @@ function AddQuestionForm({ lessonId, onAdded }: { lessonId: number; onAdded: () 
   const updateOption = (index: number, value: string) => setOptions((current) => current.map((item, i) => i === index ? value : item));
   return (
     <form className="subform question-form" onSubmit={(event) => { event.preventDefault(); add.mutate(); }}>
-      <Field label="Nội dung kiến thức" hint="Dùng cùng một tên để hệ thống gom lỗi sai, ví dụ: Phương trình lượng giác"><input value={topic} onChange={(e) => setTopic(e.target.value)} required placeholder="Ví dụ: Hàm số lượng giác" /></Field>
-      <Field label="Đề bài"><textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} required placeholder="Nhập câu hỏi…" /></Field>
-      <fieldset><legend>Phương án trả lời</legend>{options.map((option, index) => <label className="option-input" key={index}><input type="radio" name={`correct-${lessonId}`} checked={correctIndex === index} onChange={() => setCorrectIndex(index)} aria-label={`Đặt phương án ${String.fromCharCode(65 + index)} là đáp án đúng`} /><span>{String.fromCharCode(65 + index)}</span><input value={option} onChange={(e) => updateOption(index, e.target.value)} required aria-label={`Phương án ${String.fromCharCode(65 + index)}`} /></label>)}</fieldset>
-      <Field label="Lời giải"><textarea rows={3} value={explanation} onChange={(e) => setExplanation(e.target.value)} required placeholder="Giải thích vì sao đáp án đúng" /></Field>
+      <Field required label="Nội dung kiến thức" hint="Dùng cùng một tên để hệ thống gom lỗi sai, ví dụ: Phương trình lượng giác"><input value={topic} onChange={(e) => setTopic(e.target.value)} required placeholder="Ví dụ: Hàm số lượng giác" /></Field>
+      <Field required label="Đề bài"><textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} required placeholder="Nhập câu hỏi…" /></Field>
+      <fieldset><legend>Phương án trả lời <RequiredMark /></legend>{options.map((option, index) => <label className="option-input" key={index}><input type="radio" name={`correct-${lessonId}`} checked={correctIndex === index} onChange={() => setCorrectIndex(index)} aria-label={`Đặt phương án ${String.fromCharCode(65 + index)} là đáp án đúng`} /><span>{String.fromCharCode(65 + index)}</span><input value={option} onChange={(e) => updateOption(index, e.target.value)} required aria-label={`Phương án ${String.fromCharCode(65 + index)}`} /></label>)}</fieldset>
+      <Field required label="Lời giải"><textarea rows={3} value={explanation} onChange={(e) => setExplanation(e.target.value)} required placeholder="Giải thích vì sao đáp án đúng" /></Field>
       {add.error ? <p className="error">{String(add.error)}</p> : null}
       <button className="primary" disabled={add.isPending}>{add.isPending ? "Đang lưu…" : "Lưu câu hỏi"}</button>
     </form>
@@ -393,22 +888,6 @@ function ActivationCodesPanel({ course }: { course: CourseSummary }) {
 
 
 const OTHER_OPTION_VALUE = "__other__";
-
-// Link đăng ký vào lớp: app đã chạy độc lập trên tên miền riêng nên link
-// dựng thẳng từ window.location.origin — học sinh mở link là ra ngay form
-// đăng ký công khai (?register=<mã>), không cần qua nút Chia sẻ như hồi
-// còn chạy trong khung Space. Hàm này nhận cả mã trần lẫn một link/bất cứ
-// đoạn chữ nào chứa mã — trích đúng mã ra để học sinh dán kiểu gì cũng
-// mở được form.
-function extractRegistrationToken(raw: string): string {
-  const text = raw.trim();
-  if (!text) return "";
-  const pathMatch = text.match(/register\/([A-Za-z0-9_-]{8,80})/);
-  if (pathMatch?.[1]) return pathMatch[1];
-  const queryMatch = text.match(/[?&#]register=([A-Za-z0-9_-]{8,80})/);
-  if (queryMatch?.[1]) return queryMatch[1];
-  return text.replace(/\s+/g, "");
-}
 
 function RegistrationLinkPanel({ course }: { course: CourseSummary }) {
   const queryClient = useQueryClient();
@@ -514,19 +993,19 @@ function PublicRegistrationForm({ token }: { token: string }) {
     return Object.keys(next).length === 0;
   };
   if (info.isPending) return <section className="public-register"><div className="loading">Đang mở form đăng ký…</div></section>;
-  if (info.error || !info.data?.found) return <section className="public-register"><h1>Mã đăng ký không đúng</h1><p>Mã đăng ký này không tồn tại hoặc khóa học đã bị gỡ. Hãy kiểm tra lại mã giáo viên đã gửi, hoặc liên hệ giáo viên để nhận mã mới.</p></section>;
-  if (!info.data.enabled) return <section className="public-register"><h1>Đăng ký đã đóng</h1><p>Giáo viên đã tắt đăng ký của lớp “{info.data.courseTitle}” — hiện không nộp được form. Hãy liên hệ giáo viên để được thêm vào lớp.</p></section>;
+  if (info.error || !info.data?.found) return <section className="public-register"><h1>Mã đăng ký không đúng</h1><p>Mã đăng ký này không tồn tại hoặc khóa học đã bị gỡ. Hãy kiểm tra lại mã quản trị/đơn vị vận hành đã gửi, hoặc liên hệ đơn vị vận hành qua email ở chân trang để nhận mã mới.</p></section>;
+  if (!info.data.enabled) return <section className="public-register"><h1>Đăng ký đã đóng</h1><p>Đơn vị vận hành đã tắt đăng ký của lớp “{info.data.courseTitle}” — hiện không nộp được form. Hãy liên hệ đơn vị vận hành qua email ở chân trang để được hỗ trợ.</p></section>;
   if (done) return <section className="public-register"><h1>Đăng ký thành công</h1><p>Đã đăng ký vào lớp <b>{info.data.courseTitle}</b>.</p><p><b>Bước tiếp theo:</b> vào cổng học sinh, nhập email <b>{email.trim()}</b> và mật khẩu vừa đặt để đăng nhập — không cần chờ mã nữa.</p><button type="button" className="primary big" onClick={() => window.location.assign("/")}>Vào cổng học sinh</button></section>;
   return <section className="public-register">
     <span className="step-no">∑</span>
     <h1>Đăng ký vào lớp</h1>
     <p className="public-register-course"><b>{info.data.courseTitle}</b>{info.data.grade ? <span> · {info.data.grade}</span> : null}</p>
     <p>Điền đúng các mục dưới đây — trường có dấu <RequiredMark /> là bắt buộc.</p>
-    {already ? <><p className="error" role="alert">Email này đã đăng ký — email đã là học sinh trong lớp của giáo viên này, không tạo thêm hồ sơ trùng. Hãy dùng email đó để đăng nhập vào cổng học sinh.</p><button type="button" className="secondary" onClick={() => window.location.assign("/")}>Vào cổng học sinh</button></> : null}
+    {already ? <><p className="error" role="alert">Email này đã đăng ký — email đã là học sinh trong lớp này, không tạo thêm hồ sơ trùng. Hãy dùng email đó để đăng nhập vào cổng học sinh.</p><button type="button" className="secondary" onClick={() => window.location.assign("/")}>Vào cổng học sinh</button></> : null}
     <form noValidate onSubmit={(event) => { event.preventDefault(); if (validate()) submitReg.mutate(); }}>
       <Field label={<>Họ và tên <RequiredMark /></>} error={errors.name} errorId="reg-err-name"><input value={name} onChange={(e) => { setName(e.target.value); setErrors((c) => ({ ...c, name: undefined })); }} aria-required="true" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "reg-err-name" : undefined} aria-label="Họ và tên học sinh đăng ký" autoComplete="name" /></Field>
       <Field label={<>Email đăng nhập <RequiredMark /></>} hint="Email + mật khẩu này là tài khoản đăng nhập vào cổng học sinh" error={errors.email} errorId="reg-err-email"><input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setErrors((c) => ({ ...c, email: undefined })); setAlready(false); }} aria-required="true" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "reg-err-email" : undefined} aria-label="Email đăng nhập của học sinh đăng ký" autoComplete="email" /></Field>
-      <PasswordField label={<>Mật khẩu <RequiredMark /></>} value={password} onChange={(value) => { setPassword(value); setErrors((c) => ({ ...c, password: undefined })); }} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote error={errors.password} errorId="reg-err-password" />
+      <PasswordField label="Mật khẩu" value={password} onChange={(value) => { setPassword(value); setErrors((c) => ({ ...c, password: undefined })); }} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote error={errors.password} errorId="reg-err-password" />
       <Field label={<>Tỉnh/Thành phố <RequiredMark /></>} error={errors.province} errorId="reg-err-province">
         <select value={province} onChange={(e) => { setProvince(e.target.value); setSchoolChoice(""); setSchoolCustom(""); setErrors((c) => ({ ...c, province: undefined })); }} aria-required="true" aria-invalid={Boolean(errors.province)} aria-describedby={errors.province ? "reg-err-province" : undefined} aria-label="Sổ chọn Tỉnh/Thành phố">
           <option value="">— Chọn tỉnh/thành phố —</option>
@@ -542,7 +1021,7 @@ function PublicRegistrationForm({ token }: { token: string }) {
         {!province ? <small>Chọn Tỉnh/Thành phố trước.</small> : knownSchools.length ? null : <small>Trường của em chưa có trong hệ thống — chọn “Trường khác” và tự nhập tên trường.</small>}
         {schoolChoice === OTHER_OPTION_VALUE ? <input value={schoolCustom} onChange={(e) => { setSchoolCustom(e.target.value); setErrors((c) => ({ ...c, school: undefined })); }} placeholder="Nhập tên trường THPT của em" aria-label="Tên trường THPT tự nhập" aria-required="true" autoFocus /> : null}
       </Field>
-      {submitReg.error ? <p className="error">{String(submitReg.error)}</p> : null}
+      <TermsConsent />{submitReg.error ? <p className="error">{formatActionError(submitReg.error)}</p> : null}
       <button className="primary big" disabled={submitReg.isPending}>{submitReg.isPending ? "Đang nộp…" : "Đăng ký vào lớp"}</button>
     </form>
   </section>;
@@ -559,18 +1038,17 @@ async function clearOwnerSession(): Promise<void> {
   try { await fetch("/owner/logout", { method: "POST", credentials: "same-origin" }); } catch { /* dọn phiên lỗi thì vẫn tiếp tục đăng nhập giáo viên */ }
 }
 
-// ===== Đăng ký giáo viên ngoài (đa giáo viên, Giai đoạn 1) =====
-// Form công khai ở ?teacher-register=1: họ tên, email, SĐT, môn, trường
-// → gửi mã OTP xác thực email → đăng nhập ngay bằng mã đó. Giai đoạn 1
-// miễn phí hoàn toàn, không giới hạn: tài khoản mới ở trạng thái chờ
-// duyệt nhưng dùng được đầy đủ tính năng ngay, không cần chờ duyệt.
-function TeacherRegistrationForm() {
+// ===== Đăng ký giáo viên: TỰ ĐĂNG KÝ dịch vụ cơ bản =====
+// ?teacher-register=1 mở form công khai: họ tên / email / mật khẩu (dấu
+// * bắt buộc) + ô tick đồng ý điều khoản (dấu *), rồi xác thực mã 6 số
+// gửi qua email. Dịch vụ cơ bản: soạn đề từ ma trận / thư viện / ngân
+// hàng câu hỏi, gửi đề qua link / mã đề, chấm tự động, xem kết quả của
+// đề mình gửi, video riêng tư. Không gồm bán khóa học, mở lớp, quản lý
+// lớp hay theo dõi tiến độ dài hạn của từng học sinh.
+function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [phone, setPhone] = useState("");
-  const [subject, setSubject] = useState("");
-  const [school, setSchool] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [otp, setOtp] = useState("");
   const [delivery, setDelivery] = useState<"queued" | "unavailable" | null>(null);
@@ -581,7 +1059,7 @@ function TeacherRegistrationForm() {
     return () => window.clearTimeout(timer);
   }, [cooldown]);
   const register = useMutation({
-    mutationFn: () => api.registerTeacher({ name: name.trim(), email: email.trim(), password, phone: phone.trim(), subject: subject.trim(), school: school.trim() }),
+    mutationFn: () => api.registerTeacher({ name: name.trim(), email: email.trim(), password, phone: "", subject: "", school: "" }),
     onSuccess: (result) => { setSentTo(email.trim()); setDelivery(result.delivery); setCooldown(60); toast.success("Đã gửi mã xác thực", "Kiểm tra email của bạn để lấy mã 6 số — mã có hiệu lực 20 phút."); },
     onError: (error) => toast.fromError(error, "Không đăng ký được"),
   });
@@ -592,33 +1070,40 @@ function TeacherRegistrationForm() {
   });
   const verify = useMutation({
     mutationFn: () => api.verifyTeacherLoginCode({ email: sentTo, code: otp }),
-    onSuccess: async (result) => { await clearOwnerSession(); setTeacherToken(result.sessionToken); toast.success(`Chào ${result.teacher.name}`, result.teacher.status === "pending" ? "Tài khoản của bạn đang chờ duyệt — nhưng bạn dùng được đầy đủ tính năng ngay, không cần chờ." : "Bạn đã đăng nhập vào trang giáo viên."); window.location.href = "/"; },
+    onSuccess: async (result) => { await clearOwnerSession(); setTeacherToken(result.sessionToken); toast.success(`Chào ${result.teacher.name}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt."); window.location.href = "/"; },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
   });
-  return <div className="page-wrap"><section className="student-gate" aria-label="Đăng ký làm giáo viên">
-    <div className="gate-copy"><span>Miễn phí · Không giới hạn</span><h1>Đăng ký làm<br />giáo viên.</h1><p>Mở lớp của riêng bạn: tạo lớp, mời học sinh vào bằng mã lớp, soạn đề và giao bài — không giới hạn số lớp, học sinh hay đề thi. Tài khoản mới dùng được ngay, không cần chờ duyệt.</p></div>
-    <div className="gate-panel">
-      {!sentTo ? <form noValidate onSubmit={(event) => { event.preventDefault(); register.mutate(); }}>
-        <Field label={<>Họ và tên <RequiredMark /></>}><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={120} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
-        <Field label={<>Email <RequiredMark /></>}><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={200} autoComplete="email" placeholder="Ví dụ: giaovien@example.com" /></Field>
-        <small className="gate-note">Email này là tài khoản đăng nhập của bạn — mã xác thực sẽ gửi về đây.</small>
-        <PasswordField label={<>Mật khẩu <RequiredMark /></>} value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote />
-        <Field label="Số điện thoại"><input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} autoComplete="tel" placeholder="Ví dụ: 09xx xxx xxx" /></Field>
-        <Field label="Môn dạy"><input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={80} placeholder="Ví dụ: Toán" /></Field>
-        <Field label="Trường đang dạy"><input value={school} onChange={(e) => setSchool(e.target.value)} maxLength={140} placeholder="Ví dụ: THPT ABC" /></Field>
-        {register.error ? <p className="error">{String(register.error)}</p> : null}
-        <button type="submit" className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang đăng ký…" : "Đăng ký & gửi mã xác thực"}</button>
-        <div className="row-actions"><a className="text-button" href="/">← Về trang chính</a><a className="text-button" href="/?teacher-login=1">Đã đăng ký rồi? Đăng nhập giáo viên</a></div>
-      </form> : <form noValidate onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
-        <Field label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
-        {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy thử gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}
-        {verify.error ? <p className="error">{String(verify.error)}</p> : null}
-        {resend.error ? <p className="error">{String(resend.error)}</p> : null}
-        <button type="submit" className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Xác thực & vào trang giáo viên"}</button>
-        <div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resend.isPending} onClick={() => resend.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resend.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div>
-      </form>}
-    </div>
-  </section></div>;
+  return <>
+        <p className="gate-note">Đăng ký tài khoản giáo viên miễn phí để dùng dịch vụ cơ bản: soạn đề từ ma trận, thư viện và ngân hàng câu hỏi; gửi đề qua link / mã đề; chấm tự động và xem kết quả của đề mình gửi. Không gồm bán khóa học, mở lớp hay quản lý lớp. Mã xác thực 6 số sẽ gửi về email.</p>
+        {!sentTo ? <form onSubmit={(event) => { event.preventDefault(); register.mutate(); }}>
+          <Field required label="Họ tên"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={120} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
+          <Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={200} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
+          <PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote />
+          <TermsConsent />
+          {register.error ? <p className="error">{formatActionError(register.error)}</p> : null}
+          <button type="submit" className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang đăng ký…" : "Đăng ký & gửi mã xác thực"}</button>
+          <div className="row-actions">{onSwitchLogin ? <button type="button" className="text-button" onClick={onSwitchLogin}>Đã có tài khoản? Đăng nhập</button> : <><a className="text-button" href="/">← Về trang chính</a><a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập</a></>}</div>
+        </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
+          <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
+          {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy thử gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}
+          {verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}
+          {resend.error ? <p className="error">{formatActionError(resend.error)}</p> : null}
+          <button type="submit" className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Xác thực & vào trang giáo viên"}</button>
+          <div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resend.isPending} onClick={() => resend.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resend.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div>
+        </form>}
+  </>;
+}
+
+// Trang riêng ?teacher-register=1: cùng panel gọn như cổng đăng nhập,
+// không khối tiêu đề lớn riêng (đối xứng học sinh/giáo viên).
+function TeacherRegistrationForm() {
+  return <>
+    <PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?teacher-register=1" : "/?teacher-login=1")} />
+    <div className="page-wrap"><section className="student-gate gate-no-copy" aria-label="Đăng ký giáo viên">
+      <div className="gate-panel"><TeacherRegistrationFields /></div>
+    </section></div>
+    <SiteFooter />
+  </>;
 }
 
 // ===== Gửi thông báo đẩy cho cả lớp (FCM, migration 0051) =====
@@ -643,8 +1128,8 @@ function ClassAnnounceForm({ courseId }: { courseId: number }) {
   return <form className="class-announce-form" onSubmit={(event) => { event.preventDefault(); announce.mutate(); }}>
     <h4>Thông báo cho lớp</h4>
     <p className="gate-note">Gửi thông báo đẩy tới điện thoại của học sinh đã vào lớp. Chỉ em nào bật nhận thông báo lớp và đã cài app mới nhận được.</p>
-    <Field label="Tiêu đề"><input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} placeholder="Ví dụ: Kiểm tra chương 3 vào thứ 7" /></Field>
-    <Field label="Nội dung"><textarea value={body} onChange={(e) => setBody(e.target.value)} required maxLength={500} rows={3} placeholder="Ví dụ: Thứ 7 kiểm tra chương 3, các em ôn lại dạng bài trọng tâm rồi vào app làm thử một đề." /></Field>
+    <Field required label="Tiêu đề"><input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} placeholder="Ví dụ: Kiểm tra chương 3 vào thứ 7" /></Field>
+    <Field required label="Nội dung"><textarea value={body} onChange={(e) => setBody(e.target.value)} required maxLength={500} rows={3} placeholder="Ví dụ: Thứ 7 kiểm tra chương 3, các em ôn lại dạng bài trọng tâm rồi vào app làm thử một đề." /></Field>
     {announce.error ? <p className="error">{String(announce.error)}</p> : null}
     <button type="submit" className="primary" disabled={announce.isPending || !title.trim() || !body.trim()}>{announce.isPending ? "Đang gửi…" : "Gửi thông báo cho lớp"}</button>
   </form>;
@@ -711,8 +1196,8 @@ function ClassMembersPanel({ course }: { course: CourseSummary }) {
     <form className="class-invite-form" onSubmit={(event) => { event.preventDefault(); invite.mutate(); }}>
       <h4>Thêm học sinh bằng email</h4>
       <div className="form-grid">
-        <Field label="Họ và tên học sinh"><input value={inviteName} onChange={(e) => setInviteName(e.target.value)} required minLength={2} placeholder="Ví dụ: Nguyễn Văn A" /></Field>
-        <Field label="Email học sinh"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required placeholder="Ví dụ: em@example.com" /></Field>
+        <Field required label="Họ và tên học sinh"><input value={inviteName} onChange={(e) => setInviteName(e.target.value)} required minLength={2} placeholder="Ví dụ: Nguyễn Văn A" /></Field>
+        <Field required label="Email học sinh"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required placeholder="Ví dụ: email@gmail.com" /></Field>
       </div>
       <small className="gate-note">Học sinh được thêm sẽ vào lớp ngay và nhận thư mời kèm mã lớp (nếu gửi được email). Học sinh chưa có hồ sơ thì hệ thống tạo mới theo lớp này.</small>
       {invite.error ? <p className="error">{String(invite.error)}</p> : null}
@@ -756,7 +1241,7 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
   return (
     <section className="builder">
       <FloatingBackButton onClick={onBack}>← {isTeacher ? "Tất cả lớp học" : "Tất cả khóa học"}</FloatingBackButton>
-      <header className="course-head"><div><span className={`status ${course.status}`}>{course.status === "published" ? (isTeacher && course.priceVnd === 0 ? "Đang mở" : "Đang mở bán") : "Bản nháp"}</span><h1>{course.title}</h1><p>{course.grade}{course.classCode ? ` · Mã lớp: ${course.classCode}` : ""}{isTeacher ? (course.priceVnd > 0 ? ` · ${money.format(course.priceVnd)}` : "") : ` · ${money.format(course.priceVnd)}`}</p></div><div className="head-actions">{course.classCode ? <button type="button" className="secondary" onClick={() => { void copyHeadCode(); }}>{copiedHead ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}<button className="secondary" onClick={() => { if (isTeacher) setEditingInfo((v) => !v); else setCourseTab("price"); }}>Sửa thông tin</button><button className="primary" onClick={onPreview}>Xem như học sinh</button></div></header>
+      <header className="course-head"><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h1>{course.title}</h1><p>{course.grade}{course.classCode ? ` · Mã lớp: ${course.classCode}` : ""}{isTeacher ? (course.priceVnd > 0 ? ` · ${money.format(course.priceVnd)}` : "") : ` · ${money.format(course.priceVnd)}`}</p></div><div className="head-actions">{course.classCode ? <button type="button" className="secondary" onClick={() => { void copyHeadCode(); }}>{copiedHead ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}<button className="secondary" onClick={() => { if (isTeacher) setEditingInfo((v) => !v); else setCourseTab("price"); }}>Sửa thông tin</button><button className="primary" onClick={onPreview}>Xem như học sinh</button></div></header>
       {editingInfo && isTeacher ? <CourseForm initial={course} isTeacher={isTeacher} onDone={() => setEditingInfo(false)} /> : null}
       <nav className="bank-tabs" aria-label="Các phần của khóa học">
         {courseTabs.map((tab) => <button key={tab.key} type="button" className={courseTab === tab.key ? "active" : ""} aria-pressed={courseTab === tab.key} onClick={() => setCourseTab(tab.key)}>{tab.label}</button>)}
@@ -823,7 +1308,7 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
     onSession(token);
     void registerStudentPushToken(token);
     void api.logStudentLogin({ sessionToken: token, method, device: collectDeviceInfo() }).catch(() => undefined);
-    toast.success("Đăng nhập thành công", "Chào em — giờ tạo đơn mua để quét mã QR nhé.");
+    toast.success("Đăng nhập thành công", "Chào em — giờ tạo đơn mua và chuyển khoản đúng mã đơn nhé.");
   };
   const register = useMutation({
     mutationFn: () => api.registerStudent({ courseId, name: name.trim(), email: email.trim(), password }),
@@ -850,27 +1335,27 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
     {pendingCode ? <p className="gate-note">Mã kích hoạt <code>{pendingCode}</code> đã lưu — đăng nhập xong mã sẽ tự nhập, không cần gõ lại.</p> : null}
     <div className="status-chips" role="group" aria-label="Đăng ký hay đăng nhập"><button type="button" className={tab === "register" ? "active" : ""} onClick={() => setTab("register")}>Đăng ký mới</button><button type="button" className={tab === "login" || tab === "code" ? "active" : ""} onClick={() => setTab("login")}>Đã có tài khoản</button></div>
     {tab === "register" ? <form onSubmit={(event) => { event.preventDefault(); register.mutate(); }}>
-      <Field label="Họ tên của em"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
-      <Field label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@gmail.com" /></Field>
+      <Field required label="Họ tên"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
+      <Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
       <PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" />
       {register.error ? <p className="error">{String(register.error)}</p> : null}
-      <button className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang tạo tài khoản…" : "Đăng ký & tiếp tục mua"}</button>
+      <button className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang tạo tài khoản…" : "Đăng ký & tiếp tục mua"}</button><TermsConsent />
       <div className="row-actions"><button type="button" className="text-button" onClick={onClose}>Để sau</button></div>
     </form> : tab === "login" ? <form onSubmit={(event) => { event.preventDefault(); loginPassword.mutate(); }}>
-      <Field label="Email của bạn"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@gmail.com" /></Field>
+      <Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
       <PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" />
       {loginPassword.error ? <p className="error">{String(loginPassword.error)}</p> : null}
-      <button className="primary" disabled={loginPassword.isPending || !email.trim() || !password}>{loginPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button>
+      <button className="primary" disabled={loginPassword.isPending || !email.trim() || !password}>{loginPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
       <div className="row-actions"><button type="button" className="text-button" onClick={() => setTab("code")}>Quên mật khẩu / nhận mã qua email</button><button type="button" className="text-button" onClick={onClose}>Để sau</button></div>
     </form> : (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}>
-      <Field label="Email của bạn"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@gmail.com" /></Field>
+      <Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
       <small className="gate-note">Mã 6 số gửi qua email, hiệu lực 20 phút.</small>
       {requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}
       <button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button>
       <div className="row-actions"><button type="button" className="text-button" onClick={() => setTab("login")}>Quay lại đăng nhập bằng mật khẩu</button></div>
     </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
-      <Field label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
-      {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động — nhờ giáo viên đọc mã hỗ trợ nếu chưa nhận được thư.</small>}
+      <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
+      {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động — liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang nếu chưa nhận được thư.</small>}
       {verify.error ? <p className="error">{String(verify.error)}</p> : null}
       <button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button>
       <div className="row-actions"><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); }}>Dùng email khác</button></div>
@@ -910,7 +1395,7 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
   });
   const claim = useMutation({
     mutationFn: () => api.markOrderClaimedPaid({ orderId: order!.orderId, learnerEmail: order!.learnerEmail }),
-    onSuccess: (result) => { setOrder((prev) => prev ? { ...prev, claimedPaidAt: result.claimedPaidAt } : prev); toast.success("Đã ghi nhận", "Khi tiền vào tài khoản, mã kích hoạt sẽ tự gửi về email của em."); },
+    onSuccess: (result) => { setOrder((prev) => prev ? { ...prev, claimedPaidAt: result.claimedPaidAt } : prev); toast.success("Đã ghi nhận", "Đơn vị vận hành sẽ đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của em."); },
     onError: (error) => toast.fromError(error, "Không ghi nhận được"),
   });
   const refresh = useMutation({
@@ -926,24 +1411,24 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
   const panelState = resolveBuyPanelState({ loggedIn, bankConfigured, hasOrder: Boolean(order), orderPaid: order?.status === "paid" && Boolean(order.activationCode), authOpen });
   if (panelState === "no-bank") return <div className="order-panel buy-panel">
     <h2>Mua khóa học</h2>
-    <p>Giáo viên chưa đăng ký tài khoản ngân hàng — em liên hệ giáo viên để mua khóa học nhé.</p>
+    <p>Khóa này chưa mở mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học; đơn vị vận hành đối chiếu tiền và mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email cho em nhé.</p>
   </div>;
   if (panelState === "auth") return <CourseAuthBox courseId={courseId} pendingCode={pendingCode} initialTab={authTab} onSession={(token) => { setAuthOpen(false); onSession(token); }} onClose={() => setAuthOpen(false)} />;
   if (panelState === "cta") return <div className="order-panel buy-panel">
     <h2>Mua khóa học</h2>
-    <p>Mua như mua hàng online: bấm nút dưới, đăng ký tài khoản (hoặc đăng nhập nếu đã có), rồi quét mã QR để chuyển khoản — tiền vào là mã kích hoạt tự gửi về email của em.</p>
+    <p>Mua như mua hàng online: bấm nút dưới, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn rồi chuyển khoản đúng số tiền và đúng nội dung mã đơn. Đơn vị vận hành đối chiếu tiền vào với mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email của em.</p>
     <button className="primary big" onClick={() => { setAuthTab("register"); setAuthOpen(true); }}>Mua khóa học — {money.format(priceVnd)}</button>
     <div className="row-actions"><button type="button" className="text-button" onClick={() => { setAuthTab("login"); setAuthOpen(true); }}>Đã có tài khoản — đăng nhập để mua</button></div>
   </div>;
   if (panelState === "form") return <div className="order-panel buy-panel">
-    <h2>Mua khóa học — quét mã QR để chuyển khoản</h2>
-    <p>Chuyển khoản đúng số tiền và <b>đúng nội dung mã đơn</b> thì hệ thống tự gửi mã kích hoạt về email của em — không cần chờ giáo viên xác nhận.</p>
+    <h2>Mua khóa học — chuyển khoản theo mã đơn</h2>
+    <p>Chuyển khoản đúng số tiền và <b>đúng nội dung mã đơn</b>. Đơn vị vận hành đối chiếu tiền vào với mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email của em.</p>
     <p className="gate-note">Em đã đăng nhập — họ tên và email lấy từ hồ sơ của em (để trống 2 ô dưới cũng được).</p>
     <form onSubmit={(event) => { event.preventDefault(); place.mutate(); }}>
       <Field label="Họ tên của em"><input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
-      <Field label="Email nhận mã kích hoạt"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="Ví dụ: em@gmail.com" /></Field>
+      <Field label="Email nhận mã kích hoạt"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
       {place.error ? <p className="error">{String(place.error)}</p> : null}
-      <button className="primary" disabled={place.isPending}>{place.isPending ? "Đang tạo đơn…" : "Tạo đơn mua — lấy mã QR"}</button>
+      <button className="primary" disabled={place.isPending}>{place.isPending ? "Đang tạo đơn…" : "Tạo đơn mua"}</button>
     </form>
   </div>;
   // Tới đây panelState chỉ còn "qr" hoặc "paid" nên chắc chắn đã có đơn.
@@ -956,8 +1441,8 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
     <p className="gate-note">Mã cũng đã gửi về email {order.learnerEmail}.</p>
   </div>;
   return <div className="order-panel buy-panel">
-    <h2>Quét mã QR để chuyển khoản</h2>
-    {order.qrPayload ? <QrCodeImage payload={order.qrPayload} alt={`Mã QR chuyển khoản ${money.format(order.amountVnd)} cho khóa ${courseTitle}`} /> : <p className="error">Giáo viên chưa đăng ký tài khoản ngân hàng nên chưa tạo được mã QR — hãy chuyển khoản thủ công theo thông tin bên dưới (và nhớ ghi đúng mã đơn).</p>}
+    <h2>Chuyển khoản theo mã đơn</h2>
+    {order.qrPayload ? <QrCodeImage payload={order.qrPayload} alt={`Mã QR chuyển khoản ${money.format(order.amountVnd)} cho khóa ${courseTitle}`} /> : <p className="error">Hãy chuyển khoản theo thông tin bên dưới và ghi đúng mã đơn; đơn vị vận hành sẽ đối chiếu, xác nhận thủ công rồi gửi mã kích hoạt qua email.</p>}
     <dl className="buy-details">
       <div><dt>Số tiền</dt><dd><b>{money.format(order.amountVnd)}</b></dd></div>
       <div><dt>Nội dung chuyển khoản</dt><dd><code>{order.orderCode}</code><button type="button" className="secondary" onClick={() => copyText(order.orderCode, "order")}>{copied === "order" ? "Đã sao chép" : "Sao chép"}</button></dd></div>
@@ -969,9 +1454,9 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
       <div><dt>Email nhận mã</dt><dd>{order.learnerEmail}</dd></div>
       {order.expiresAt ? <div><dt>Đơn hết hạn lúc</dt><dd>{new Date(order.expiresAt).toLocaleString("vi-VN")}</dd></div> : null}
     </dl>
-    {order.paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn từ giáo viên:</b> {order.paymentInstructions}</p> : null}
-    <p className="gate-note">Chuyển đúng số tiền và đúng nội dung mã đơn — tiền vào tài khoản, mã kích hoạt tự gửi về email của em. Đơn hết hạn sau 24 giờ nếu chưa chuyển khoản.</p>
-    {order.claimedPaidAt ? <p><b>Đã ghi nhận em báo đã chuyển khoản</b> ({new Date(order.claimedPaidAt).toLocaleString("vi-VN")}) — đang chờ tiền vào tài khoản.</p> : <button className="primary" disabled={claim.isPending} onClick={() => claim.mutate()}>{claim.isPending ? "Đang ghi nhận…" : "Đã chuyển khoản"}</button>}
+    {order.paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {order.paymentInstructions}</p> : null}
+    <p className="gate-note">Chuyển đúng số tiền và đúng nội dung mã đơn, rồi bấm “Đã chuyển khoản” bên dưới. Đơn vị vận hành đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của em. Đơn hết hạn sau 24 giờ nếu chưa chuyển khoản.</p>
+    {order.claimedPaidAt ? <p><b>Đã ghi nhận em báo đã chuyển khoản</b> ({new Date(order.claimedPaidAt).toLocaleString("vi-VN")}) — đơn vị vận hành đang đối chiếu tiền vào với mã đơn; xác nhận xong sẽ gửi mã kích hoạt qua email của em.</p> : <button className="primary" disabled={claim.isPending} onClick={() => claim.mutate()}>{claim.isPending ? "Đang ghi nhận…" : "Đã chuyển khoản"}</button>}
     {claim.error ? <p className="error">{String(claim.error)}</p> : null}
     <button type="button" className="secondary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>{refresh.isPending ? "Đang kiểm tra…" : "Kiểm tra lại — tiền đã vào chưa?"}</button>
     {refresh.error ? <p className="error">{String(refresh.error)}</p> : null}
@@ -1007,31 +1492,38 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
   if (detail.error || !detail.data) return <p className="error">{String(detail.error)}</p>;
   const { course, lessons, locked, enrolled, requiresActivation, paymentInstructions, quizAttempts } = detail.data;
   const hasAnyVideo = lessons.some((lesson) => lesson.hasVideo);
+  const videoLessonCount = lessons.filter((lesson) => lesson.hasVideo).length;
+  const building = lessons.length > 0 && videoLessonCount < lessons.length;
   const loggedIn = Boolean(accessCode || sessionToken);
   // App native (Capacitor): ẩn giá + hướng dẫn mua bán (quy tắc store),
   // chỉ giữ ô nhập mã kích hoạt — xem nativeApp.ts. Web giữ nguyên.
   const native = isNativeApp();
   const treeGrade = courseGradeCode(course.grade, lessons);
-  return <section className="learner-course"><FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton><header className="learner-hero"><div><span>{course.grade}{course.status === "published" && !hasAnyVideo ? " · Đang hoàn thiện" : ""}</span><h1>{course.title}</h1><p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p></div><div className="price-panel">{native ? null : <strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>}<small>{lessons.length} bài học</small>{requiresActivation ? <small>{enrolled && !locked ? "Bạn đã mở khóa này" : "Mở bằng mã kích hoạt"}</small> : null}</div></header>
-  {course.status === "published" && !hasAnyVideo ? <div className="order-panel"><b>Khóa học đang hoàn thiện.</b><p>Giáo viên đang chuẩn bị video cho khóa này — khóa chưa sẵn sàng để học, vui lòng quay lại sau.</p></div> : null}
+  return <section className="learner-course"><FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton><header className="learner-hero"><div><span>{normalizePublicText(course.grade)}{course.status === "published" && building ? ` · Đang xây dựng — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span><h1>{normalizePublicText(course.title)}</h1><p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p></div><div className="price-panel">{native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong><a className="refund-link" href="/hoan-tien.html">Xem Chính sách hoàn tiền trước khi mua.</a></>}<small>{lessons.length} bài học · {videoLessonCount}/{lessons.length} bài có video</small>{requiresActivation ? <small>{enrolled && !locked ? "Bạn đã mở khóa này" : "Mở bằng mã kích hoạt"}</small> : null}</div></header>
+  {course.status === "published" && building ? <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div> : null}
+  {!native && course.priceVnd > 0 && !detail.data.bankConfigured && !(enrolled && !locked) ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
   {locked ? <div className="order-panel activation-panel-public">
     <h2>Mở khóa học bằng mã kích hoạt</h2>
-    {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: mua trực tiếp bằng mã QR bên dưới, hoặc liên hệ giáo viên để chuyển khoản qua kênh riêng rồi nhận mã nhập vào đây. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
-    {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn từ giáo viên:</b> {paymentInstructions}</p> : null}
-    {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
+    {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận thủ công rồi gửi mã kích hoạt qua email. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
+    {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
+    {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
     {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
     {!native && course.priceVnd > 0 ? <BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /> : null}
   </div> : null}
   {treeGrade ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-  <div className="learning-layout" ref={learningRef}><aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? "Cần mở khóa để xem" : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell">{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>∑</span><b>Video đang được chuẩn bị</b></div>}</div><div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
+  <div className="learning-layout" ref={learningRef}><aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell">{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>∑</span><b>Video đang được chuẩn bị</b></div>}</div><div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
 }
 
 function ProgressChart({ scores, attempts }: { scores: StudentDashboardData["scores"]; attempts: StudentDashboardData["attempts"] }) {
-  const data = [
-    ...scores.map((item) => ({ label: item.testName, date: item.takenOn, value: Number(((item.score / item.maxScore) * 10).toFixed(2)), kind: "Bài kiểm tra" })),
-    ...attempts.map((item) => ({ label: item.lessonTitle, date: item.createdAt, value: item.total ? Number(((item.score / item.total) * 10).toFixed(2)) : 0, kind: "Luyện tập" })),
-  ].sort((a, b) => a.date.localeCompare(b.date));
-  if (!data.length) return <div className="chart-empty"><b>Chưa có dữ liệu điểm.</b><span>Điểm kiểm tra và bài luyện sẽ tạo thành đường tiến bộ tại đây.</span></div>;
+  // scores đã thống nhất mọi bài đã chấm (thư viện/khóa học/đề luyện/
+  // điểm giáo viên ghi) nên biểu đồ chỉ lấy scores — lấy thêm attempts
+  // sẽ vẽ trùng cùng một bài hai lần.
+  void attempts;
+  const data = scores
+    .filter((item) => item.maxScore > 0)
+    .map((item) => ({ label: item.testName, date: item.takenOn, value: Number(((item.score / item.maxScore) * 10).toFixed(2)), kind: item.source }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (!data.length) return <div className="chart-empty"><b>Chưa có dữ liệu điểm.</b><span>Mọi bài đã chấm — thư viện, khóa học, đề luyện — sẽ tạo thành đường tiến bộ tại đây.</span></div>;
   return <div className="chart-wrap" role="img" aria-label="Đồ thị tiến bộ điểm số theo thang 10"><ResponsiveContainer width="100%" height={260}><LineChart data={data} margin={{ top: 12, right: 14, left: -20, bottom: 22 }} accessibilityLayer><CartesianGrid stroke="var(--border)" vertical={false} /><XAxis dataKey="label" stroke="var(--dim)" tick={{ fontSize: 11 }} angle={-12} textAnchor="end" height={56} interval="preserveStartEnd" /><YAxis domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]} stroke="var(--dim)" tick={{ fontSize: 11 }} /><Tooltip contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8 }} formatter={(value) => [`${String(value)}/10`, "Điểm quy đổi"]} labelFormatter={(label) => String(label)} /><Line type="monotone" dataKey="value" stroke="var(--success)" strokeWidth={3} dot={{ r: 4, fill: "var(--accent)", stroke: "var(--surface)", strokeWidth: 2 }} activeDot={{ r: 6 }} /></LineChart></ResponsiveContainer></div>;
 }
 
@@ -1133,7 +1625,7 @@ function PhotoAnalysisForm({ studentId }: { studentId: number }) {
     if (picked && !["image/jpeg", "image/png"].includes(picked.type)) { event.target.value = ""; setFile(null); setFileError("Chỉ nhận ảnh JPG hoặc PNG."); return; }
     setFileError(""); setFile(picked);
   };
-  return <form className="data-panel photo-analysis-form" onSubmit={(event) => { event.preventDefault(); analyze.mutate(); }}><div className="panel-head"><div><h3>Phân tích ảnh bài làm</h3><span>AI đọc phần chấm, đối chiếu nội dung và gợi ý ôn tập</span></div></div><Field label="Tên bài kiểm tra"><input data-vn-ime value={testName} onChange={(e) => setTestName(e.target.value)} required placeholder="Ví dụ: Kiểm tra Chương I" /></Field><Field label="Ảnh bài làm đã chấm" hint="JPG hoặc PNG, tối đa 10 MB. Ảnh nên rõ cả câu hỏi, bài làm và dấu chấm."><input type="file" accept="image/jpeg,image/png" onChange={chooseFile} required /></Field><Field label="Ghi chú cho hệ thống (không bắt buộc)"><textarea data-vn-ime value={teacherNote} onChange={(e) => setTeacherNote(e.target.value)} rows={2} placeholder="Ví dụ: Trang 1/2, học sinh làm tự luận" /></Field>{fileError ? <p className="error">{fileError}</p> : null}{analyze.error ? <p className="error">{String(analyze.error)}</p> : null}<button className="primary" disabled={analyze.isPending}>{analyze.isPending ? "Đang đọc và phân tích ảnh…" : "Phân tích bài làm"}</button><small className="analysis-note">Kết quả có ghi độ tin cậy. Hãy kiểm tra lại những lỗi đánh dấu “thấp” hoặc ảnh chưa đủ rõ.</small></form>;
+  return <form className="data-panel photo-analysis-form" onSubmit={(event) => { event.preventDefault(); analyze.mutate(); }}><div className="panel-head"><div><h3>Phân tích ảnh bài làm</h3><span>AI đọc phần chấm, đối chiếu nội dung và gợi ý ôn tập</span></div></div><Field required label="Tên bài kiểm tra"><input data-vn-ime value={testName} onChange={(e) => setTestName(e.target.value)} required placeholder="Ví dụ: Kiểm tra Chương I" /></Field><Field required label="Ảnh bài làm đã chấm" hint="JPG hoặc PNG, tối đa 10 MB. Ảnh nên rõ cả câu hỏi, bài làm và dấu chấm."><input type="file" accept="image/jpeg,image/png" onChange={chooseFile} required /></Field><Field label="Ghi chú cho hệ thống (không bắt buộc)"><textarea data-vn-ime value={teacherNote} onChange={(e) => setTeacherNote(e.target.value)} rows={2} placeholder="Ví dụ: Trang 1/2, học sinh làm tự luận" /></Field>{fileError ? <p className="error">{fileError}</p> : null}{analyze.error ? <p className="error">{String(analyze.error)}</p> : null}<button className="primary" disabled={analyze.isPending}>{analyze.isPending ? "Đang đọc và phân tích ảnh…" : "Phân tích bài làm"}</button><small className="analysis-note">Kết quả có ghi độ tin cậy. Hãy kiểm tra lại những lỗi đánh dấu “thấp” hoặc ảnh chưa đủ rõ.</small></form>;
 }
 
 function StudentAccessPanel({ studentId, email }: { studentId: number; email: string | null }) {
@@ -1406,7 +1898,7 @@ function StudentImportExport({ students }: { students: { name: string; email: st
     }
     downloadTextFile("ket-qua-nhap-hoc-sinh.csv", `\uFEFF${lines.join("\r\n")}`);
   };
-  return <section className="data-panel import-export"><div className="panel-head"><div><h3>Cách 2 · Import file Excel</h3><span>Tải file .xlsx hoặc .csv — cột theo thứ tự: Họ và tên, Lớp, Email, Khối, Điểm Toán gần nhất (Khối và Điểm không bắt buộc; có hàng tiêu đề càng tốt; điểm dùng 7.5 hoặc 7,5)</span></div></div><div className="import-grid"><div><Field label="Chọn file danh sách (.xlsx / .csv)"><input type="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" onChange={onFile} aria-label="Chọn file Excel hoặc CSV danh sách học sinh" /></Field>{fileError ? <p className="error" role="alert">{fileError}</p> : null}<div className="row-actions"><button type="button" className="secondary" onClick={() => downloadTextFile("mau-danh-sach-hoc-sinh.csv", "\uFEFFHọ và tên,Lớp,Email,Khối,Điểm Toán gần nhất\r\nNguyễn Văn A,12A1,a@example.com,12,7.5")}>Tải file mẫu CSV</button><button type="button" className="secondary" disabled={doExport.isPending || !students.length} onClick={() => doExport.mutate()}>{doExport.isPending ? "Đang xuất…" : `Xuất danh sách (${students.length} học sinh)`}</button></div>{doExport.error ? <p className="error">{String(doExport.error)}</p> : null}<small className="gate-note">File xuất ra gồm họ tên, lớp và email — mở được bằng Excel. Mã truy cập của học sinh được lưu dạng mã băm nên không xuất ra được; mã mới tạo khi nhập sẽ có trong file kết quả nhập.</small></div><div>{rows.length ? <><div className="import-summary"><b>{rows.length} dòng{fileName ? ` từ ${fileName}` : ""}</b><span>{okCount} dòng sẵn sàng nhập · {dupCount} dòng trùng email · {checked.length - okCount - dupCount} dòng chưa hợp lệ</span></div><div className="import-preview" role="table" aria-label="Xem trước danh sách nhập">{checked.map((item, index) => <div className={`import-row ${item.status}`} role="row" key={`${index}-${item.row.email}-${item.row.name}`}><span className="import-row-no">{index + 1}</span><span className="import-row-main"><b>{item.row.name || "(chưa có tên)"}</b><small>{item.row.className || "—"} · {item.row.email || "chưa có email"}{item.row.grade ? ` · Khối ${item.row.grade}` : ""}{typeof item.row.latestMathScore === "number" ? ` · Điểm ${String(item.row.latestMathScore).replace(".", ",")}` : ""}</small></span><span className={`import-status ${item.status}`}>{item.message}</span></div>)}</div>{doImport.error ? <p className="error">{String(doImport.error)}</p> : null}{doImport.data ? <div className="import-result"><p className="success-note">Đã nhập {doImport.data.imported}/{rows.length} học sinh. {doImport.data.results.filter((r) => r.status !== "imported").length ? "Các dòng bị bỏ qua có ghi rõ lý do bên dưới." : ""}</p>{doImport.data.results.filter((r) => r.status !== "imported").map((r) => <p className="error" key={r.row}>Dòng {r.row} — {r.name || "(chưa có tên)"}: {r.message}</p>)}{doImport.data.results.some((r) => r.accessCode) ? <><div className="import-codes">{doImport.data.results.filter((r) => r.accessCode).map((r) => <div key={r.row}><b>{r.name}</b><code>{r.accessCode}</code></div>)}</div><small className="gate-note">Đây là mã truy cập dự phòng của các học sinh vừa nhập — chỉ hiện lần này. Hãy tải file kết quả để lưu lại và phát cho từng em.</small><button type="button" className="secondary" onClick={downloadResults}>Tải kết quả nhập (CSV, kèm mã truy cập)</button></> : null}</div> : <button type="button" className="primary" disabled={!okCount || doImport.isPending} onClick={() => doImport.mutate()}>{doImport.isPending ? "Đang nhập…" : `Nhập ${okCount} học sinh hợp lệ`}</button>}</> : <div className="chart-empty"><b>Chưa có danh sách để nhập.</b><span>Chọn file .xlsx hoặc .csv — hệ thống sẽ kiểm tra từng dòng và báo ngay dòng nào trùng email trước khi bạn bấm nhập.</span></div>}</div></div></section>;
+  return <section className="data-panel import-export"><div className="panel-head"><div><h3>Cách 2 · Import file Excel</h3><span>Tải file .xlsx hoặc .csv — cột theo thứ tự: Họ và tên, Lớp, Email, Khối, Điểm Toán gần nhất (Khối và Điểm không bắt buộc; có hàng tiêu đề càng tốt; điểm dùng 7.5 hoặc 7,5)</span></div></div><div className="import-grid"><div><Field required label="Chọn file danh sách (.xlsx / .csv)"><input type="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" onChange={onFile} aria-label="Chọn file Excel hoặc CSV danh sách học sinh" /></Field>{fileError ? <p className="error" role="alert">{fileError}</p> : null}<div className="row-actions"><button type="button" className="secondary" onClick={() => downloadTextFile("mau-danh-sach-hoc-sinh.csv", "\uFEFFHọ và tên,Lớp,Email,Khối,Điểm Toán gần nhất\r\nNguyễn Văn A,12A1,a@example.com,12,7.5")}>Tải file mẫu CSV</button><button type="button" className="secondary" disabled={doExport.isPending || !students.length} onClick={() => doExport.mutate()}>{doExport.isPending ? "Đang xuất…" : `Xuất danh sách (${students.length} học sinh)`}</button></div>{doExport.error ? <p className="error">{String(doExport.error)}</p> : null}<small className="gate-note">File xuất ra gồm họ tên, lớp và email — mở được bằng Excel. Mã truy cập của học sinh được lưu dạng mã băm nên không xuất ra được; mã mới tạo khi nhập sẽ có trong file kết quả nhập.</small></div><div>{rows.length ? <><div className="import-summary"><b>{rows.length} dòng{fileName ? ` từ ${fileName}` : ""}</b><span>{okCount} dòng sẵn sàng nhập · {dupCount} dòng trùng email · {checked.length - okCount - dupCount} dòng chưa hợp lệ</span></div><div className="import-preview" role="table" aria-label="Xem trước danh sách nhập">{checked.map((item, index) => <div className={`import-row ${item.status}`} role="row" key={`${index}-${item.row.email}-${item.row.name}`}><span className="import-row-no">{index + 1}</span><span className="import-row-main"><b>{item.row.name || "(chưa có tên)"}</b><small>{item.row.className || "—"} · {item.row.email || "chưa có email"}{item.row.grade ? ` · Khối ${item.row.grade}` : ""}{typeof item.row.latestMathScore === "number" ? ` · Điểm ${String(item.row.latestMathScore).replace(".", ",")}` : ""}</small></span><span className={`import-status ${item.status}`}>{item.message}</span></div>)}</div>{doImport.error ? <p className="error">{String(doImport.error)}</p> : null}{doImport.data ? <div className="import-result"><p className="success-note">Đã nhập {doImport.data.imported}/{rows.length} học sinh. {doImport.data.results.filter((r) => r.status !== "imported").length ? "Các dòng bị bỏ qua có ghi rõ lý do bên dưới." : ""}</p>{doImport.data.results.filter((r) => r.status !== "imported").map((r) => <p className="error" key={r.row}>Dòng {r.row} — {r.name || "(chưa có tên)"}: {r.message}</p>)}{doImport.data.results.some((r) => r.accessCode) ? <><div className="import-codes">{doImport.data.results.filter((r) => r.accessCode).map((r) => <div key={r.row}><b>{r.name}</b><code>{r.accessCode}</code></div>)}</div><small className="gate-note">Đây là mã truy cập dự phòng của các học sinh vừa nhập — chỉ hiện lần này. Hãy tải file kết quả để lưu lại và phát cho từng em.</small><button type="button" className="secondary" onClick={downloadResults}>Tải kết quả nhập (CSV, kèm mã truy cập)</button></> : null}</div> : <button type="button" className="primary" disabled={!okCount || doImport.isPending} onClick={() => doImport.mutate()}>{doImport.isPending ? "Đang nhập…" : `Nhập ${okCount} học sinh hợp lệ`}</button>}</> : <div className="chart-empty"><b>Chưa có danh sách để nhập.</b><span>Chọn file .xlsx hoặc .csv — hệ thống sẽ kiểm tra từng dòng và báo ngay dòng nào trùng email trước khi bạn bấm nhập.</span></div>}</div></div></section>;
 }
 
 // ===== Sổ chọn (dropdown) cho bộ lọc Khối / Lớp =====
@@ -1702,12 +2194,12 @@ function AssignTaskForm({ student, students, targets, initial, onDone }: { stude
     <div className="form-grid">
       <Field label="Loại nhiệm vụ"><select value={kind} onChange={(e) => pickKind(e.target.value as typeof kind)} aria-label="Loại nhiệm vụ"><option value="video">Xem video trong kho</option><option value="exam">Làm bài trắc nghiệm (đề đã tạo)</option><option value="lesson_quiz">Luyện bài trắc nghiệm trong khóa học</option><option value="custom">Việc khác (tự mô tả)</option></select></Field>
       <Field label="Giao cho"><select value={scope} onChange={(e) => setScope(e.target.value as "one" | "all")} aria-label="Phạm vi giao nhiệm vụ">{student ? <option value="one">Chỉ {student.name}</option> : <option value="one">Chọn một em…</option>}<option value="all">Tất cả học sinh</option></select></Field>
-      {scope === "one" && !student ? <Field label="Chọn học sinh"><select value={targetStudentId} onChange={(e) => setTargetStudentId(e.target.value)} required aria-label="Chọn học sinh nhận nhiệm vụ"><option value="">Chọn em…</option>{students.map((item) => <option key={item.id} value={item.id}>{item.name}{item.className ? ` · ${item.className}` : ""}</option>)}</select></Field> : null}
-      {kind === "video" ? <Field label="Chọn video"><select value={videoId} onChange={(e) => { setVideoId(e.target.value); const video = targets.videos.find((item) => item.id === Number(e.target.value)); if (video) setTitle(`Xem video: ${video.title}`); }} required aria-label="Chọn video cho nhiệm vụ"><option value="">Chọn video…</option>{targets.videos.map((video) => <option key={video.id} value={video.id}>{video.title}</option>)}</select></Field> : null}
-      {kind === "exam" ? <Field label="Chọn đề"><select value={examId} onChange={(e) => { setExamId(e.target.value); const exam = targets.exams.find((item) => item.id === Number(e.target.value)); if (exam) setTitle(`Làm đề: ${exam.title}`); }} required aria-label="Chọn đề cho nhiệm vụ"><option value="">Chọn đề…</option>{targets.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</select></Field> : null}
-      {kind === "lesson_quiz" ? <Field label="Chọn bài luyện"><select value={lessonId} onChange={(e) => { setLessonId(e.target.value); const lesson = targets.lessonQuizzes.find((item) => item.lessonId === Number(e.target.value)); if (lesson) setTitle(`Luyện bài: ${lesson.lessonTitle}`); }} required aria-label="Chọn bài luyện cho nhiệm vụ"><option value="">Chọn bài…</option>{targets.lessonQuizzes.map((lesson) => <option key={lesson.lessonId} value={lesson.lessonId}>{lesson.courseTitle} — {lesson.lessonTitle}</option>)}</select></Field> : null}
+      {scope === "one" && !student ? <Field required label="Chọn học sinh"><select value={targetStudentId} onChange={(e) => setTargetStudentId(e.target.value)} required aria-label="Chọn học sinh nhận nhiệm vụ"><option value="">Chọn em…</option>{students.map((item) => <option key={item.id} value={item.id}>{item.name}{item.className ? ` · ${item.className}` : ""}</option>)}</select></Field> : null}
+      {kind === "video" ? <Field required label="Chọn video"><select value={videoId} onChange={(e) => { setVideoId(e.target.value); const video = targets.videos.find((item) => item.id === Number(e.target.value)); if (video) setTitle(`Xem video: ${video.title}`); }} required aria-label="Chọn video cho nhiệm vụ"><option value="">Chọn video…</option>{targets.videos.map((video) => <option key={video.id} value={video.id}>{video.title}</option>)}</select></Field> : null}
+      {kind === "exam" ? <Field required label="Chọn đề"><select value={examId} onChange={(e) => { setExamId(e.target.value); const exam = targets.exams.find((item) => item.id === Number(e.target.value)); if (exam) setTitle(`Làm đề: ${exam.title}`); }} required aria-label="Chọn đề cho nhiệm vụ"><option value="">Chọn đề…</option>{targets.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</select></Field> : null}
+      {kind === "lesson_quiz" ? <Field required label="Chọn bài luyện"><select value={lessonId} onChange={(e) => { setLessonId(e.target.value); const lesson = targets.lessonQuizzes.find((item) => item.lessonId === Number(e.target.value)); if (lesson) setTitle(`Luyện bài: ${lesson.lessonTitle}`); }} required aria-label="Chọn bài luyện cho nhiệm vụ"><option value="">Chọn bài…</option>{targets.lessonQuizzes.map((lesson) => <option key={lesson.lessonId} value={lesson.lessonId}>{lesson.courseTitle} — {lesson.lessonTitle}</option>)}</select></Field> : null}
       <Field label="Hạn hoàn thành (không bắt buộc)"><input type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} /></Field>
-      <Field label="Tên nhiệm vụ"><input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={160} placeholder="Ví dụ: Xem video chữa câu vận dụng cao" /></Field>
+      <Field required label="Tên nhiệm vụ"><input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={160} placeholder="Ví dụ: Xem video chữa câu vận dụng cao" /></Field>
       <Field label="Dặn dò thêm (không bắt buộc)"><input value={instructions} onChange={(e) => setInstructions(e.target.value)} maxLength={1000} placeholder="Ví dụ: Xem kỹ phần phút 10–15 rồi làm lại câu tương tự" /></Field>
     </div>
     {kind === "video" && !targets.videos.length ? <p className="form-note">Kho video đang trống — hãy thêm video ở thẻ Ngân hàng đề → Kho video trước.</p> : null}
@@ -2147,7 +2639,7 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
         <section className="data-panel inner-panel"><div className="panel-head"><h3>Sơ đồ tiến bộ</h3><span>Radar tỉ lệ làm đúng — theo bài học hoặc theo 4 mức độ</span></div><StudentRadar student={active} /></section>
         <div className="panel-grid">
           <section className="data-panel inner-panel"><div className="panel-head"><h3>Phân tích lỗi sai</h3><span>Số câu sai theo nội dung</span></div><WeakTopicChart topics={active.weakTopics} /></section>
-          <form className="data-panel inner-panel score-form" onSubmit={(event) => { event.preventDefault(); addScore.mutate(); }}><div className="panel-head"><h3>Ghi điểm kiểm tra</h3><span>Điểm trên lớp hoặc bài thi giấy</span></div><Field label="Tên bài kiểm tra"><input value={testName} onChange={(e) => setTestName(e.target.value)} required placeholder="Ví dụ: Giữa kỳ I" /></Field><div className="score-inputs"><Field label="Điểm"><input type="number" min="0" step="0.01" value={score} onChange={(e) => setScore(e.target.value)} required /></Field><Field label="Thang điểm"><input type="number" min="0.01" step="0.01" value={maxScore} onChange={(e) => setMaxScore(e.target.value)} required /></Field></div><Field label="Ngày kiểm tra"><input type="date" value={takenOn} onChange={(e) => setTakenOn(e.target.value)} required /></Field><Field label="Nội dung còn yếu"><input value={weakTopic} onChange={(e) => setWeakTopic(e.target.value)} placeholder="Ví dụ: Công thức lượng giác" /></Field>{addScore.error ? <p className="error">{String(addScore.error)}</p> : null}<button className="primary" disabled={addScore.isPending}>Lưu điểm</button></form>
+          <form className="data-panel inner-panel score-form" onSubmit={(event) => { event.preventDefault(); addScore.mutate(); }}><div className="panel-head"><h3>Ghi điểm kiểm tra</h3><span>Điểm trên lớp hoặc bài thi giấy</span></div><Field required label="Tên bài kiểm tra"><input value={testName} onChange={(e) => setTestName(e.target.value)} required placeholder="Ví dụ: Giữa kỳ I" /></Field><div className="score-inputs"><Field required label="Điểm"><input type="number" min="0" step="0.01" value={score} onChange={(e) => setScore(e.target.value)} required /></Field><Field required label="Thang điểm"><input type="number" min="0.01" step="0.01" value={maxScore} onChange={(e) => setMaxScore(e.target.value)} required /></Field></div><Field required label="Ngày kiểm tra"><input type="date" value={takenOn} onChange={(e) => setTakenOn(e.target.value)} required /></Field><Field label="Nội dung còn yếu"><input value={weakTopic} onChange={(e) => setWeakTopic(e.target.value)} placeholder="Ví dụ: Công thức lượng giác" /></Field>{addScore.error ? <p className="error">{String(addScore.error)}</p> : null}<button className="primary" disabled={addScore.isPending}>Lưu điểm</button></form>
         </div>
         <section className="data-panel inner-panel"><div className="panel-head"><h3>Tiến độ xem video</h3><span>Tự ghi nhận khi xem đủ 80%</span></div><StudentProgressPanel student={active} /></section>
         <PhotoAnalysisForm studentId={active.id} />
@@ -2357,7 +2849,7 @@ function ContinueCard({ accessCode, sessionToken, tasks, profileCompleted, onReq
   </section>;
 }
 
-function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompleted, onRequireProfile, onGoSection }: { accessCode?: string; sessionToken?: string; onOpen: (courseId: number, lessonId?: number) => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; onGoSection: (section: StudentSection) => void }) {
+function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompleted, onRequireProfile, onGoSection, enrolled = true, hasAttempt = false }: { accessCode?: string; sessionToken?: string; onOpen: (courseId: number, lessonId?: number) => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; onGoSection: (section: StudentSection) => void; enrolled?: boolean; hasAttempt?: boolean }) {
   const queryClient = useQueryClient();
   const missions = useQuery({ queryKey: ["student-missions", accessCode, sessionToken], queryFn: () => api.getStudentMissions({ accessCode, sessionToken }), retry: false });
   const complete = useMutation({
@@ -2383,6 +2875,25 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
   const today = new Date().toISOString().slice(0, 10);
   return <section className="missions">
     <header className="missions-head"><div><span>Nhiệm vụ của em</span><h2>{data.tasks.length ? (done === data.tasks.length ? "Hoàn thành hết nhiệm vụ — giỏi lắm!" : `Còn ${pending.length} nhiệm vụ đang chờ`) : "Chưa có nhiệm vụ nào được giao"}</h2></div>{data.tasks.length ? <div className="mission-progress"><strong>{done}/{data.tasks.length}</strong><div className="progress-bar" role="img" aria-label={`Đã hoàn thành ${done} trên ${data.tasks.length} nhiệm vụ`}><i style={{ width: `${Math.round((done / data.tasks.length) * 100)}%` }} /></div></div> : null}</header>
+    {!enrolled ? <section className="data-panel next-step-empty" aria-label="Hướng dẫn bắt đầu cho học sinh chưa vào lớp">
+      <b>Em chưa vào lớp nào — 3 việc làm tiếp theo:</b>
+      <ol className="practice-class-list">
+        <li><b>Hỏi giáo viên để lấy mã lớp</b> (6 ký tự, ví dụ K7M2QX) hoặc mã học sinh, rồi nhập mã lớp ở ô bên dưới để xin vào lớp.</li>
+        <li><b>Trong lúc chờ, luyện đề trong Thư viện đề thi</b> — bài làm được chấm ngay và tính vào điểm/lịch sử của em.</li>
+        <li><b>Xem Tổng quan</b> để biết điểm, nội dung cần củng cố và kế hoạch ôn của em.</li>
+      </ol>
+      <div className="row-actions"><button type="button" className="primary" onClick={() => onGoSection("library")}>Luyện đề trong Thư viện →</button><button type="button" className="secondary" onClick={() => onGoSection("overview")}>Xem Tổng quan</button></div>
+      <JoinClassBox accessCode={accessCode} sessionToken={sessionToken} />
+    </section> : null}
+    <section className="data-panel" aria-label="Checklist bắt đầu">
+      <div className="panel-head"><h2>Checklist bắt đầu</h2><span>{[enrolled, Boolean(profileCompleted), hasAttempt, data.videoProgress.length > 0].filter(Boolean).length}/4 việc xong</span></div>
+      <ul className="practice-class-list">
+        <li>{enrolled ? "✓" : "○"} Vào lớp bằng mã lớp giáo viên cấp{enrolled ? "" : " — nhập mã ở mục Nhập mã vào lớp"}</li>
+        <li>{profileCompleted ? "✓" : "○"} Hoàn thiện hồ sơ học tập và xem Tổng quan</li>
+        <li>{hasAttempt ? "✓" : "○"} Làm 1 đề thử trong Thư viện đề thi</li>
+        <li>{data.videoProgress.length ? "✓" : "○"} Xem video đầu tiên trong Kho video</li>
+      </ul>
+    </section>
     <ContinueCard accessCode={accessCode} sessionToken={sessionToken} tasks={data.tasks} profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} onOpen={onOpen} onGoSection={onGoSection} onRequestOpenExam={requestOpenExam} onCompleteCustom={(assignmentId) => complete.mutate(assignmentId)} completingCustom={complete.isPending} />
     {(() => {
       // Mục 22: tuần không có bài đến hạn thì nói rõ bài tiếp theo là gì
@@ -2508,29 +3019,6 @@ function isScrollbarPress(event: PointerEvent): boolean {
   return event.clientX >= rect.left + el.clientWidth || event.clientY >= rect.top + el.clientHeight;
 }
 
-function StudentAvatarMenu({ name, className, email, onLogout, large = false }: { name: string; className: string; email: string | null; onLogout: () => void; large?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => { if (isScrollbarPress(event)) return; if (menuRef.current && !menuRef.current.contains(event.target as Node)) setOpen(false); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); };
-  }, [open ]);
-  return <div className={`student-avatar-menu${large ? " in-panel" : ""}`} ref={menuRef}>
-    <button type="button" className={`student-avatar-button${large ? " large" : ""}`} aria-haspopup="menu" aria-expanded={open} aria-label={`Tài khoản của ${name} — mở menu tài khoản`} onClick={() => setOpen((value) => !value)}>
-      <span className="student-avatar-halo" aria-hidden="true" />
-      <TrangNguyenAvatar size={large ? 100 : 44} />
-    </button>
-    {open ? <div className="student-avatar-dropdown" role="menu" aria-label="Menu tài khoản học sinh">
-      <div className="student-avatar-id"><TrangNguyenAvatar size={40} /><div><b>{name}</b><small>{className || "Hồ sơ học tập"}{email ? ` · ${email}` : ""}</small></div></div>
-      <button type="button" role="menuitem" className="student-avatar-logout" onClick={onLogout}>Đăng xuất</button>
-    </div> : null}
-  </div>;
-}
-
 // ===== Học sinh xin vào lớp bằng mã lớp (đa giáo viên, Giai đoạn 1) =====
 // Hộp nhập mã lớp + danh sách "Lớp của em", hiện trong mục Khóa học của
 // em ở cổng học sinh. Link mời /?join=<MÃ> tự điền sẵn mã vào ô này.
@@ -2558,7 +3046,7 @@ function JoinClassBox({ accessCode, sessionToken }: { accessCode?: string; sessi
   return <section className="data-panel join-class-panel">
     <div className="panel-head"><div><h2>Nhập mã lớp để xin vào lớp</h2><span>Giáo viên gửi mã lớp 6 ký tự (hoặc link mời) — nhập mã vào đây để xin vào lớp của thầy/cô.</span></div></div>
     <form className="join-class-form" onSubmit={(event) => { event.preventDefault(); if (code.trim().length === 6) lookup.mutate(code.trim().toUpperCase()); }}>
-      <Field label="Mã lớp (6 ký tự)"><input value={code} onChange={(e) => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); setLookedUp(false); }} required minLength={6} maxLength={6} autoComplete="off" placeholder="Ví dụ: K7M2QX" /></Field>
+      <Field required label="Mã lớp (6 ký tự)"><input value={code} onChange={(e) => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); setLookedUp(false); }} required minLength={6} maxLength={6} autoComplete="off" placeholder="Ví dụ: K7M2QX" /></Field>
       <button type="submit" className="secondary" disabled={lookup.isPending || code.trim().length < 6}>{lookup.isPending ? "Đang tìm lớp…" : "Tìm lớp"}</button>
     </form>
     {lookedUp && !found ? <p className="error">Không tìm thấy lớp với mã này, hoặc lớp chưa mở cho học sinh vào — kiểm tra lại mã giáo viên đã gửi.</p> : null}
@@ -2579,8 +3067,14 @@ function JoinClassBox({ accessCode, sessionToken }: { accessCode?: string; sessi
 // thông báo từ giáo viên của lớp. Lưu qua getPushSettings /
 // updatePushSettings. Trên web trình duyệt vẫn cho sửa (lưu cho app);
 // chỉ app trên điện thoại mới hiện thông báo thật.
-function StudentPushSettings({ accessCode, sessionToken }: { accessCode?: string; sessionToken?: string }) {
+export function StudentPushSettings({ accessCode, sessionToken }: { accessCode?: string; sessionToken?: string }) {
   const queryClient = useQueryClient();
+  const inbox = useQuery({
+    queryKey: ["my-announcements", sessionToken ?? accessCode ?? ""],
+    queryFn: () => api.listMyAnnouncements({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }),
+    enabled: Boolean(accessCode || sessionToken),
+    retry: false,
+  });
   const settings = useQuery({
     queryKey: ["push-settings", sessionToken ?? accessCode ?? ""],
     queryFn: () => api.getPushSettings({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }),
@@ -2600,10 +3094,16 @@ function StudentPushSettings({ accessCode, sessionToken }: { accessCode?: string
     <h4>Thông báo nhắc học</h4>
     {!isNativeApp() ? <p className="gate-note">Thông báo đẩy chỉ hiện trên app điện thoại — cài app Học Toán để nhận nhắc. Cài đặt dưới đây vẫn được lưu cho app.</p>
       : !data.hasToken ? <p className="gate-note">Thiết bị này chưa đăng ký nhận thông báo — mở app trên điện thoại và cho phép thông báo để nhận nhắc.</p> : null}
-    <label className="checkbox-row"><input type="checkbox" checked={data.reminderEnabled} disabled={save.isPending} onChange={(e) => save.mutate({ reminderEnabled: e.target.checked })} /> Nhắc luyện Toán hằng ngày</label>
+    <label className="checkbox-row"><input type="checkbox" checked={data.reminderEnabled} disabled={save.isPending} onChange={(e) => save.mutate({ reminderEnabled: e.target.checked })} /> Nhắc ôn bài lúc {data.reminderTime}: {data.reminderEnabled ? "Đang bật" : "Đang tắt"}</label>
     {data.reminderEnabled ? <Field label="Giờ nhắc hằng ngày"><input type="time" value={timeDraft} disabled={save.isPending} onChange={(e) => setTimeDraft(e.target.value)} onBlur={() => { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(timeDraft) && timeDraft !== data.reminderTime) save.mutate({ reminderTime: timeDraft }); }} /></Field> : null}
-    <label className="checkbox-row"><input type="checkbox" checked={data.examReminders} disabled={save.isPending} onChange={(e) => save.mutate({ examReminders: e.target.checked })} /> Nhắc kỳ thi sắp tới (V-ACT, tốt nghiệp)</label>
-    <label className="checkbox-row"><input type="checkbox" checked={data.announcements} disabled={save.isPending} onChange={(e) => save.mutate({ announcements: e.target.checked })} /> Thông báo từ giáo viên của lớp em</label>
+    <label className="checkbox-row"><input type="checkbox" checked={data.examReminders} disabled={save.isPending} onChange={(e) => save.mutate({ examReminders: e.target.checked })} /> Nhắc kỳ thi sắp tới (V-ACT, tốt nghiệp): {data.examReminders ? "Đang bật" : "Đang tắt"}</label>
+    <label className="checkbox-row"><input type="checkbox" checked={data.announcements} disabled={save.isPending} onChange={(e) => save.mutate({ announcements: e.target.checked })} /> Thông báo từ giáo viên của lớp em: {data.announcements ? "Đang bật" : "Đang tắt"}</label>
+    <div className="announcement-inbox" aria-label="Hộp thư thông báo">
+      <h4>Hộp thư thông báo</h4>
+      {inbox.isPending ? <p className="gate-note">Đang tải thông báo…</p>
+        : inbox.data?.announcements.length ? inbox.data.announcements.map((item) => <article key={item.id} className="rail-row"><div><b>{item.title}</b><small>{item.courseTitle} · {formatDateTime(item.createdAt)}</small><small>{item.body}</small></div></article>)
+        : <p className="gate-note">Chưa có thông báo nào. Khi giáo viên gửi thông báo cho lớp, thông báo sẽ hiện tại hộp thư này (và đẩy về app điện thoại nếu em đã bật nhận thông báo).</p>}
+    </div>
     {save.error ? <p className="error">{String(save.error)}</p> : null}
   </div>;
 }
@@ -2632,7 +3132,7 @@ const gradeFromClassName = (className: string): "" | "10" | "11" | "12" => {
   return m ? (m[1] as "10" | "11" | "12") : "";
 };
 
-function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEditSchool, studentClassName, onDone, onSkip }: { profile: StudentDashboardData["profile"]; accessCode?: string; sessionToken?: string; mode: "onboarding" | "optional" | "edit"; initialEditSchool?: boolean; studentClassName?: string; onDone: () => void; onSkip?: () => void }) {
+function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEditSchool, studentClassName, studentName, onDone, onSkip }: { profile: StudentDashboardData["profile"]; accessCode?: string; sessionToken?: string; mode: "onboarding" | "optional" | "edit"; initialEditSchool?: boolean; studentClassName?: string; studentName?: string; onDone: () => void; onSkip?: () => void }) {
   const queryClient = useQueryClient();
   // Khối đã biết (lưu sẵn trong hồ sơ, hoặc suy ra từ lớp của khóa học
   // lúc đăng ký qua link — vd "Lớp 10") thì chỉ hiện 1 dòng tóm tắt +
@@ -2648,6 +3148,7 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
   // có (kể cả onboarding mà trường đã lưu qua thẻ thư viện).
   const schoolSaved = profile.province.trim().length > 0 && profile.schoolName.trim().length > 0;
   const [editingSchool, setEditingSchool] = useState(initialEditSchool ?? false);
+  const [name, setName] = useState(studentName ?? "");
   const [purpose, setPurpose] = useState(profile.purpose || "");
   const [interests, setInterests] = useState<string[]>(profile.examInterests);
   const [formError, setFormError] = useState("");
@@ -2676,6 +3177,7 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
         province: province.trim(), schoolName: school.trim(),
         purpose: purpose as "midterm" | "final" | "exam" | "reference",
         examInterests: (grade === "12" ? interests : []) as ("tn" | "vact" | "dgnl")[],
+        name: name.trim() || undefined,
       });
     },
     onSuccess: async () => {
@@ -2692,6 +3194,7 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
       <h2>Hồ sơ học tập của em</h2>
       <p className="form-note">Để gợi ý đề thi phù hợp nhất với em, vui lòng cung cấp một vài thông tin. Em có thể chỉnh sửa lại bất cứ lúc nào.</p>
       <div className="profile-form-fields">
+        <Field label="Họ tên của em"><input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
         {knownGrade && !editingGrade ? <div className="field"><span>Khối lớp đang học</span><div className="profile-school-summary"><span>Lớp {knownGrade}</span><button type="button" className="text-button" onClick={() => setEditingGrade(true)}>Đổi khối</button></div></div> : <Field label={<>Khối lớp đang học <span className="required-mark" aria-hidden="true">*</span></>}><div className="profile-choice-group" role="radiogroup" aria-label="Khối lớp đang học">
           {(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="profile-grade" value={value} checked={grade === value} onChange={() => setGrade(value)} /> Lớp {value}</label>)}
         </div></Field>}
@@ -2720,8 +3223,10 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
   </div>;
 }
 
-function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen, initialAudience = "student" }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher" }) {
+function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen, initialAudience = "student", initialIntent = "login", initialSection }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher"; initialIntent?: AuthIntent; initialSection?: StudentSection }) {
+  const [authIntent, setAuthIntent] = useState<AuthIntent>(initialIntent);
   const [mode, setMode] = useState<"password" | "email" | "code" | "forgot">("password");
+  const [regName, setRegName] = useState("");
   // Đối tượng đăng nhập ở cổng chung: học sinh là mặc định; tab "Giáo viên"
   // cho giáo viên ngoài đăng nhập trực tiếp bằng email + mật khẩu (mã email
   // làm đường dự phòng); đúng email chủ sở hữu thì hiện ô mật khẩu owner
@@ -2760,7 +3265,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const enrolled = dashboardQuery.data?.enrolled ?? false;
   // Khung phải kiểu panel muse.ai: thanh pill 4 biểu tượng lọc danh sách
   // "Hôm nay" theo nhóm — mặc định chọn biểu tượng đầu tiên (Nhiệm vụ).
-  const [railFilter, setRailFilter] = useState<RailFilter>("tasks");
+  const [railFilter, setRailFilter] = useState<RailFilter>("scores");
   // Pill "Giao diện" trong panel hồ sơ học sinh: mở mục chọn họ màu
   // (ColorThemePicker) thay cho danh sách "Hôm nay" ngay trong panel —
   // dùng chung bộ chọn với panel giáo viên, lưu cùng một khóa trình
@@ -2769,9 +3274,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   // Đổi mật khẩu trong panel hồ sơ học sinh (chỉ khi đăng nhập bằng phiên
   // email — đăng nhập bằng mã học sinh thì chưa có phiên để đặt mật khẩu).
   const [studentPasswordFormOpen, setStudentPasswordFormOpen] = useState(false);
+  const [studentAccountOpen, setStudentAccountOpen] = useState(false);
   // Tự xóa tài khoản (Apple 5.1.1): chỉ khi đăng nhập bằng phiên email —
   // đăng nhập bằng mã học sinh thì chưa đủ mạnh cho thao tác hủy dữ liệu.
   const [deleteStudentAccountOpen, setDeleteStudentAccountOpen] = useState(false);
+  const [deleteStudentPassword, setDeleteStudentPassword] = useState("");
   // Panel hồ sơ học sinh dạng LỒI RA ở chiều rộng hẹp (≤900px): bấm nút
   // avatar nằm giữa phía trên màn hình thì panel khung phải cũ (avatar,
   // tên, "Đã kết nối", thanh pill, danh sách "Hôm nay") hiện phủ lên nội
@@ -2797,9 +3304,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   // tải lại trang vẫn ở đúng mục gần nhất. Mục mặc định: đã vào lớp thì
   // Nhiệm vụ, miễn phí thì Thư viện đề thi; mục đã lưu mà không còn thuộc
   // bộ tab của em thì rơi về mặc định.
-  const FREE_SECTIONS: StudentSection[] = ["library", "videos", "join"];
+  // Học sinh chưa vào lớp vẫn mở được Nhiệm vụ (hướng dẫn bắt đầu +
+  // checklist) và Tổng quan (điểm bài thư viện) — review HS 12/12.
+  const FREE_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "videos", "join"];
   const ENROLLED_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "videos", "courses"];
   const [section, setSection] = useState<StudentSection>(() => {
+    if (initialSection) return initialSection;
     try {
       const fromPath = studentSectionForPath(window.location.pathname);
       if (fromPath) return fromPath;
@@ -2843,7 +3353,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     // rơi về mặc định — và sửa URL cho khớp tab thật (replace, không tạo
     // thêm entry) để F5 sau đó vẫn đúng.
     const fromPath = studentSectionForPath(window.location.pathname);
-    const next = fromPath && keys.includes(fromPath) ? fromPath : (!savedValid || !keys.includes(section) ? fallback : section);
+    const next = initialSection && keys.includes(initialSection) ? initialSection : fromPath && keys.includes(fromPath) ? fromPath : (!savedValid || !keys.includes(section) ? fallback : section);
     if (next !== section) {
       setSection(next);
       try { window.localStorage.setItem("ht-student-section", next); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
@@ -2982,7 +3492,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   });
   const requestCode = useMutation({
     mutationFn: () => api.requestEmailLoginCode({ email: email.trim() }),
-    onSuccess: (result) => { setSentTo(email.trim().toLocaleLowerCase("vi")); setDelivery(result.delivery); setOtp(""); setCooldown(60); if (result.delivery === "queued") toast.success("Đã gửi mã đăng nhập", `Mã 6 số đang được gửi tới ${email.trim()} — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy.`); else toast.info("Đã tạo mã đăng nhập", "Hệ thống chưa xác nhận gửi được email tự động — nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ."); },
+    onSuccess: (result) => { setSentTo(email.trim().toLocaleLowerCase("vi")); setDelivery(result.delivery); setOtp(""); setCooldown(60); if (result.delivery === "queued") toast.success("Đã gửi mã đăng nhập", `Mã 6 số đang được gửi tới ${email.trim()} — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy.`); else toast.info("Đã tạo mã đăng nhập", "Hệ thống chưa xác nhận gửi được email tự động — nếu chưa nhận được thư, hãy bấm gửi lại mã."); },
     onError: (error) => toast.fromError(error, "Không gửi được mã đăng nhập"),
   });
   const resendCode = useMutation({
@@ -3011,6 +3521,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       void api.logStudentLogin({ sessionToken: result.sessionToken, method: "password", device: collectDeviceInfo() }).catch(() => undefined);
     },
   });
+  const registerFree = useMutation({
+    mutationFn: () => api.registerStudent({ name: regName.trim(), email: email.trim(), password }),
+    onSuccess: (result) => { toast.success("Đăng ký thành công", "Chào em — tài khoản miễn phí đã sẵn sàng, em vào Thư viện đề thi và Video học ngay nhé."); onSession(result.sessionToken); void registerStudentPushToken(result.sessionToken); void api.logStudentLogin({ sessionToken: result.sessionToken, method: "password", device: collectDeviceInfo() }).catch(() => undefined); },
+    onError: (error) => toast.fromError(error, "Không đăng ký được"),
+  });
   const setStudentPasswordAfterCode = useMutation({
     mutationFn: (newPassword: string) => api.setStudentPassword({ newPassword, sessionToken: pendingStudentSession ?? "" }),
     onSuccess: () => { const token = pendingStudentSession; setPendingStudentSession(null); if (!token) return; toast.success("Đã đặt mật khẩu", "Lần sau đăng nhập bằng email và mật khẩu này, khỏi mở Gmail lấy mã.");
@@ -3021,22 +3536,22 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onError: (error) => toast.fromError(error, "Không đặt được mật khẩu"),
   });
   const changeStudentPassword = useMutation({
-    mutationFn: (newPassword: string) => api.setStudentPassword({ newPassword, sessionToken: sessionToken || "" }),
-    onSuccess: () => { setStudentPasswordFormOpen(false); toast.success("Đã đổi mật khẩu", "Lần sau đăng nhập bằng mật khẩu mới."); },
+    mutationFn: (input: { newPassword: string; currentPassword?: string }) => api.setStudentPassword({ ...input, sessionToken: sessionToken || "" }),
+    onSuccess: () => { setStudentPasswordFormOpen(false); toast.success("Đã đổi mật khẩu", "Lần sau đăng nhập bằng mật khẩu mới. Các phiên khác đã bị đăng xuất."); },
     onError: (error) => toast.fromError(error, "Không đổi được mật khẩu"),
   });
   const deleteStudentAccount = useMutation({
-    mutationFn: () => api.deleteStudentAccount({ sessionToken: sessionToken || "" }),
+    mutationFn: (currentPassword: string) => api.deleteStudentAccount({ sessionToken: sessionToken || "", currentPassword: currentPassword || undefined }),
     onSuccess: () => { toast.success("Đã xóa tài khoản", "Tài khoản và dữ liệu của em đã được xóa."); onLogout(); },
     onError: (error) => toast.fromError(error, "Không xóa được tài khoản"),
   });
-  if (!accessCode && !sessionToken) return <section className="student-gate"><div className="gate-copy">{audience === "teacher" ? <><span>Dành cho giáo viên</span><h1>Đăng nhập giáo viên</h1><p>Giáo viên đã đăng ký: đăng nhập bằng email và mật khẩu; chưa có mật khẩu thì đăng nhập bằng mã 6 số gửi về email đó.</p></> : <><span>Cổng học sinh</span><h1>Xem điểm.<br />Biết chỗ yếu.<br />Luyện đúng bài.</h1><p>Nhập email đã đăng ký với giáo viên và mật khẩu của bạn — chưa có mật khẩu thì đăng nhập bằng mã gửi qua email, hệ thống sẽ nhắc đặt mật khẩu cho lần sau.</p>{invitedJoinCode ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}</>}</div><div className="gate-panel"><div className="status-chips" role="group" aria-label="Đối tượng đăng nhập"><button type="button" className={audience === "student" ? "active" : ""} onClick={() => setAudience("student")}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => setAudience("teacher")}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm /> : pendingStudentSession ? <PasswordSetForm
+  if (!accessCode && !sessionToken) return <section className="student-gate gate-no-copy">{invitedJoinCode && audience === "student" ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}<div className="gate-panel"><h1 className="gate-title">{authIntent === "register" ? "Đăng ký tài khoản" : "Đăng nhập"}</h1><div className="status-chips auth-audience-tabs" role="group" aria-label={authIntent === "register" ? "Đăng ký học sinh hoặc giáo viên" : "Đăng nhập học sinh hoặc giáo viên"}><button type="button" className={audience === "student" ? "active" : ""} onClick={() => { setAudience("student"); scrollGateTop(); }}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => { setAudience("teacher"); scrollGateTop(); }}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm intent={authIntent} onIntentChange={(intent) => { setAuthIntent(intent); scrollGateTop(); }} /> : pendingStudentSession ? <PasswordSetForm
     title="Đặt mật khẩu để lần sau đăng nhập nhanh hơn — không cần mở Gmail lấy mã nữa."
     submitLabel="Đặt mật khẩu & vào hồ sơ"
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
     onCancel={() => { const token = pendingStudentSession; setPendingStudentSession(null); if (!token) return; toast.success("Đăng nhập thành công", "Chào em — chúc em học tốt."); onSession(token); void api.logStudentLogin({ sessionToken: token, method: "email_code", device: collectDeviceInfo() }).catch(() => undefined); }}
     busy={setStudentPasswordAfterCode.isPending}
-  /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <><div className="status-chips" role="group" aria-label="Cách đăng nhập"><button type="button" className={mode === "password" ? "active" : ""} onClick={() => setMode("password")}>Email + mật khẩu</button><button type="button" className={mode === "email" ? "active" : ""} onClick={() => setMode("email")}>Email + mã gửi qua email</button><button type="button" className={mode === "code" ? "active" : ""} onClick={() => setMode("code")}>Mã học sinh</button></div>{mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field label="Email của bạn"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của bạn.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="text-button" onClick={() => setMode("forgot")}>Quên mật khẩu?</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field label="Email của bạn"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></Field><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của bạn. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><Field label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Mở hồ sơ học tập"}</button></form>}</>}</div></section>;
+  /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp. Đăng ký xong em vào Thư viện đề thi và Video miễn phí ngay.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><TermsConsent />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Đăng ký miễn phí"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
   const dashboard = sessionToken ? sessionDashboard : codeDashboard;
   if (dashboard.isPending) return <div className="loading full">Đang mở hồ sơ học tập…</div>;
   if (dashboard.error || !dashboard.data) return <section className="student-gate"><div><h1>Không mở được hồ sơ</h1><p>{formatActionError(dashboard.error)}</p><button className="secondary" onClick={onLogout}>Đăng nhập lại</button></div></section>;
@@ -3067,6 +3582,10 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     { key: "videos", label: "Kho video", hint: "Bài giải & bài học", badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, icon: navIcons.video },
     { key: "courses", label: "Vào lớp", hint: "Khóa học của em", badge: enrolledIds.size ? `${enrolledIds.size} đã mở` : undefined, icon: navIcons.book },
   ] : [
+    { key: "missions", label: "Nhiệm vụ của em", hint: "Bắt đầu từ đây", badge: pendingTasks.length ? `${pendingTasks.length} đang chờ` : undefined, icon: navIcons.missions },
+    { key: "overview", label: "Tổng quan", hint: "Điểm & tiến bộ", badge: data.weakTopics.length ? `${data.weakTopics.length} cần ôn` : undefined, icon: navIcons.overview, subs: [
+      { key: "weak", label: "Nội dung cần củng cố", hint: "Chủ đề yếu · tỉ lệ sai", badge: data.weakTopics.length ? `${data.weakTopics.length} chủ đề` : undefined },
+    ] },
     { key: "library", label: "Thư viện đề thi", hint: "Đề phù hợp với em", icon: navIcons.library },
     { key: "videos", label: "Kho video", hint: "Bài giải & bài học", badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, icon: navIcons.video },
     { key: "join", label: "Nhập mã vào lớp", hint: "Mã lớp 6 ký tự", icon: navIcons.book },
@@ -3112,7 +3631,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     id: `score-${scoreItem.id}`,
     done: true,
     title: scoreItem.testName,
-    desc: `Điểm ${scoreItem.score}/${scoreItem.maxScore}${scoreItem.weakTopic ? ` · Cần ôn: ${scoreItem.weakTopic}` : ""}`,
+    desc: `Điểm ${String(scoreItem.score).replace(".", ",")}/${String(scoreItem.maxScore).replace(".", ",")} · ${scoreItem.source}${scoreItem.weakTopic ? ` · Cần ôn: ${scoreItem.weakTopic}` : ""}`,
     meta: new Date(`${scoreItem.takenOn}T00:00:00`).toLocaleDateString("vi-VN"),
     target: "overview",
   }));
@@ -3121,7 +3640,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       id: `attempt-${attempt.id}`,
       done: true,
       title: attempt.lessonTitle,
-      desc: `Đúng ${attempt.score}/${attempt.total} câu · ${attempt.courseTitle}`,
+      desc: `Đúng ${attempt.score}/${attempt.total} câu · ${attempt.source}`,
       meta: formatDateTime(attempt.createdAt),
       target: "overview" as StudentSection,
     })),
@@ -3141,12 +3660,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const railFeeds: Record<RailFilter, RailFeedItem[]> = { tasks: taskFeedItems, scores: scoreFeedItems, history: historyFeedItems, saved: savedFeedItems };
   const railFeedEmpty: Record<RailFilter, string> = {
     tasks: "Chưa có nhiệm vụ nào được giao — em cứ tự xem video và làm đề luyện, tiến độ vẫn được ghi lại.",
-    scores: "Chưa có điểm kiểm tra nào được ghi cho em.",
-    history: "Chưa có lượt luyện nào — làm bài trong khóa học hoặc nộp một đề để lịch sử hiện tại đây.",
+    scores: "Chưa có điểm nào — làm một đề trong Thư viện hoặc bài luyện trong khóa học, điểm sẽ hiện tại đây.",
+    history: "Chưa có lượt làm bài nào — làm đề trong Thư viện, đề luyện hoặc bài trong khóa học để lịch sử hiện tại đây.",
     saved: "Chưa lưu video nào — mở Kho video và bấm nút Lưu ở video em muốn xem lại.",
   };
   const railFilters: { key: RailFilter; label: string; icon: ReactNode }[] = [
-    { key: "tasks", label: "Nhiệm vụ", icon: <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.6" /></svg> },
     { key: "scores", label: "Điểm số", icon: <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-3 7.7-7 9-4-1.3-7-4.4-7-9V6l7-3z" /><path d="M9 12l2.2 2.2L15.5 10" /></svg> },
     { key: "history", label: "Lịch sử làm bài", icon: <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6" /><path d="M3.5 12H7M3.5 12l2-2.2" /><path d="M12 7.5V12l3 2" /></svg> },
     { key: "saved", label: "Video đã lưu", icon: <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true"><path d="M6.5 3.5h11V20L12 16l-5.5 4V3.5z" /></svg> },
@@ -3164,16 +3682,16 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         {(() => { const group = navItems.find((item) => item.key === section || item.subs?.some((sub) => sub.key === section)); if (!group?.subs?.length) return null; const tabs = group.key === "overview" ? [{ key: group.key, label: group.label, hint: group.hint, badge: group.badge }, ...group.subs] : group.subs; return <nav className="bank-tabs center-subtabs" aria-label={`Tab phụ của ${group.label}`}>{tabs.map((sub) => <button key={`${sub.key}-${sub.label}`} type="button" className={section === sub.key ? "active" : ""} aria-pressed={section === sub.key} onClick={() => pickSection(sub.key)}>{sub.label}{sub.badge ? ` (${sub.badge})` : ""}</button>)}</nav>; })()}
         {section === "overview" ? <div className="student-overview">
           <StudentMilestones grade={data.profile.grade} accessCode={accessCode} sessionToken={sessionToken} onOpenExam={openLibraryExam} onEditProfile={() => openProfileForm("edit")} />
-          {data.scores.length || data.attempts.length || data.weakTopics.length ? <div className="metric-row"><article><span>Bài kiểm tra</span><strong>{data.scores.length}</strong></article><article><span>Lượt luyện</span><strong>{data.attempts.length}</strong></article><article><span>Cần ôn thêm</span><strong>{data.weakTopics.length}</strong></article></div> : <section className="data-panel first-step-card"><div className="panel-head"><h2>Bắt đầu học từ đây</h2><span>Bài đầu tiên của lộ trình</span></div><p>Em chưa có điểm hay bài làm nào — mở Thư viện đề, chọn 1 đề đúng khối của em và làm thử. Làm xong, hệ thống sẽ biết em yếu bài nào và gợi ý đề luyện riêng.</p><div className="row-actions"><button type="button" className="primary" onClick={() => pickSection("library")}>Mở Thư viện đề →</button><button type="button" className="secondary" onClick={() => pickSection("videos")}>Xem Kho video</button></div></section>}
+          {data.scores.length || data.attempts.length || data.weakTopics.length ? <div className="metric-row"><article><span>Bài đã chấm điểm</span><strong>{data.scores.length}</strong></article><article><span>Lượt làm bài</span><strong>{data.attempts.length}</strong></article><article><span>Band của em</span><strong>{data.band}</strong></article><article><span>Cần ôn thêm</span><strong>{data.weakTopics.length}</strong></article></div> : <section className="data-panel first-step-card"><div className="panel-head"><h2>Bắt đầu học từ đây</h2><span>Bài đầu tiên của lộ trình</span></div><p>Em chưa có điểm hay bài làm nào — mở Thư viện đề, chọn 1 đề đúng khối của em và làm thử. Làm xong, hệ thống sẽ biết em yếu bài nào và gợi ý đề luyện riêng.</p><div className="row-actions"><button type="button" className="primary" onClick={() => pickSection("library")}>Mở Thư viện đề →</button><button type="button" className="secondary" onClick={() => pickSection("videos")}>Xem Kho video</button></div></section>}
           <div className="dashboard-grid">
             <section className="data-panel wide"><div className="panel-head"><h2>Đường tiến bộ</h2><span>Thang 10</span></div><ProgressChart scores={data.scores} attempts={data.attempts} /></section>
             <section className="data-panel"><div className="panel-head"><h2>Nội dung cần củng cố</h2><span>Từ lỗi sai đã ghi nhận</span></div><WeakTopicChart topics={data.weakTopics} /></section>
-            <section className="data-panel"><div className="panel-head"><h2>Điểm kiểm tra</h2><span>{data.scores.length} bài</span></div>{data.scores.length ? <div className="score-list">{[...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).map((scoreItem) => <article key={scoreItem.id}><div><b>{scoreItem.testName}</b><span>{new Date(`${scoreItem.takenOn}T00:00:00`).toLocaleDateString("vi-VN")}{scoreItem.weakTopic ? ` · Cần ôn: ${scoreItem.weakTopic}` : ""}</span></div><strong>{scoreItem.score}/{scoreItem.maxScore}</strong></article>)}</div> : <div className="chart-empty"><b>Chưa có điểm kiểm tra.</b><span>Giáo viên nhập điểm xong, điểm sẽ hiện tại đây.</span></div>}</section>
+            <section className="data-panel"><div className="panel-head"><h2>Điểm số</h2><span>{data.scores.length} bài đã chấm</span></div>{data.scores.length ? <div className="score-list">{[...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).map((scoreItem) => <article key={`${scoreItem.source}-${scoreItem.id}`}><div><b>{scoreItem.testName}</b><span>{scoreItem.source} · {new Date(`${scoreItem.takenOn}T00:00:00`).toLocaleDateString("vi-VN")}{scoreItem.weakTopic ? ` · Cần ôn: ${scoreItem.weakTopic}` : ""}</span></div><strong>{String(scoreItem.score).replace(".", ",")}/{String(scoreItem.maxScore).replace(".", ",")}</strong></article>)}</div> : <div className="chart-empty"><b>Chưa có điểm nào.</b><span>Làm một đề trong Thư viện hoặc bài luyện trong khóa học — điểm sẽ hiện tại đây ngay sau khi chấm.</span></div>}</section>
           </div>
           <MasteryChallenge mode="student" accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} />
           {data.analyses.length ? <section className="student-analysis-section"><div className="section-intro"><span>Phân tích từ bài làm đã chụp</span><h2>Hiểu lỗi sai, biết bước tiếp theo.</h2></div>{data.analyses.map((analysis) => <AnalysisReport key={analysis.id} analysis={analysis} onOpen={onOpen} />)}</section> : null}
-        </div> : section === "missions" ? <StudentMissionsSection accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onOpen={onOpen} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} onGoSection={pickSection} />
-        : section === "videos" ? <SolutionVideoLibrary accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} showEmpty selectedVideoId={activeVideoId} onSelectVideo={openVideoInCenter} watchingVideo={watchingVideo} onBackToNetwork={() => setWatchingVideo(false)} watchedIds={watchedVideoIds} completedIds={completedVideoIds} />
+        </div> : section === "missions" ? <StudentMissionsSection accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onOpen={onOpen} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} onGoSection={pickSection} enrolled={enrolled} hasAttempt={data.attempts.length > 0} />
+        : section === "videos" ? <SolutionVideoLibrary accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} showEmpty selectedVideoId={activeVideoId} onSelectVideo={openVideoInCenter} watchingVideo={watchingVideo} onBackToNetwork={() => setWatchingVideo(false)} watchedIds={watchedVideoIds} completedIds={completedVideoIds} onGoLibrary={() => pickSection("library")} />
         : section === "library" ? <ExamLibrary mode="student" accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onEditProfile={(options) => openProfileForm("edit", options)} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} showProfileNudge={enrolled || profileLoginCount >= 2} />
         : section === "weak" ? <div className="student-subview">
           <section className="data-panel"><div className="panel-head"><h2>Nội dung cần củng cố</h2><span>Từ lỗi sai đã ghi nhận</span></div><WeakTopicChart topics={data.weakTopics} /></section>
@@ -3189,14 +3707,32 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         <section className="muse-panel" aria-label="Hồ sơ và danh sách hôm nay">
           <button type="button" className="profile-panel-close" aria-label="Đóng panel hồ sơ" onClick={() => setProfilePanelOpen(false)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg></button>
           <div className="muse-profile">
-            <StudentAvatarMenu large name={data.student.name} className={data.student.className} email={data.student.email} onLogout={onLogout} />
+            <TrangNguyenAvatar size={100} />
             <b className="muse-profile-name">{data.student.name}</b>
             <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối{data.student.className ? ` · ${data.student.className}` : ""}</span>
-            <button type="button" className="text-button" onClick={() => openProfileForm("edit")}>Hồ sơ học tập</button>
-            {sessionToken ? <button type="button" className="text-button" onClick={() => setStudentPasswordFormOpen((value) => !value)}>Đổi mật khẩu</button> : null}
-            {sessionToken ? <button type="button" className="text-button danger-text" onClick={() => setDeleteStudentAccountOpen((value) => !value)}>Xóa tài khoản</button> : null}
+            <div className="profile-action-row">
+              <button type="button" className="text-button" onClick={() => openProfileForm("edit")}>Hồ sơ học tập</button>
+              <button type="button" className="text-button" aria-expanded={studentAccountOpen} onClick={() => setStudentAccountOpen((value) => !value)}>Tài khoản</button>
+            </div>
           </div>
-          {sessionToken && studentPasswordFormOpen ? <div className="teacher-panel-result"><PasswordSetForm title="Đổi mật khẩu đăng nhập của em." submitLabel="Đổi mật khẩu" cancelLabel="Hủy" busy={changeStudentPassword.isPending} onSubmit={(password) => changeStudentPassword.mutate(password)} onCancel={() => setStudentPasswordFormOpen(false)} /></div> : null}
+          {studentAccountOpen ? <section className="settings-section account-section" aria-label="Tài khoản của em">
+            <h3 className="settings-section-title">Tài khoản</h3>
+            <dl className="account-info">
+              <div><dt>Họ và tên</dt><dd>{data.student.name}</dd></div>
+              <div><dt>Email (Gmail)</dt><dd>{data.student.email ?? "Chưa có email trong hồ sơ"}</dd></div>
+              <div><dt>Tên đăng nhập</dt><dd>{data.student.email ?? "Đăng nhập bằng mã học sinh"}</dd></div>
+              {data.student.className ? <div><dt>Lớp</dt><dd>{data.student.className}</dd></div> : null}
+              <div><dt>Mật khẩu</dt><dd>{data.student.hasPassword ? "Đã đặt mật khẩu" : "Chưa đặt mật khẩu"}</dd></div>
+            </dl>
+            {sessionToken ? <>
+            <button type="button" className="text-button" onClick={() => setStudentPasswordFormOpen((value) => !value)}>{data.student.hasPassword ? "Đổi mật khẩu" : "Đặt mật khẩu"}</button>
+            {studentPasswordFormOpen ? <div className="teacher-panel-result"><PasswordSetForm requireCurrent={data.student.hasPassword} title={data.student.hasPassword ? "Đổi mật khẩu đăng nhập của em — nhập đúng mật khẩu cũ mới đổi được." : "Đặt mật khẩu đăng nhập của em."} submitLabel={data.student.hasPassword ? "Đổi mật khẩu" : "Đặt mật khẩu"} cancelLabel="Hủy" busy={changeStudentPassword.isPending} onSubmit={(password, currentPassword) => changeStudentPassword.mutate({ newPassword: password, currentPassword })} onCancel={() => setStudentPasswordFormOpen(false)} /></div> : null}
+            </> : <p className="form-note">Em đang đăng nhập bằng mã học sinh. Đăng nhập bằng email để đổi mật khẩu hoặc xóa tài khoản.</p>}
+            <div className="settings-section">
+              <button type="button" className="text-button" onClick={onLogout}>Đăng xuất</button>
+            </div>
+          {sessionToken ? <div className="settings-section settings-section-danger">
+            <button type="button" className="text-button danger-text" onClick={() => setDeleteStudentAccountOpen((value) => !value)}>Xóa tài khoản</button>
           {sessionToken && deleteStudentAccountOpen ? <div className="teacher-panel-result delete-account-box" role="alertdialog" aria-label="Xác nhận xóa tài khoản">
             <b>Xóa tài khoản của em?</b>
             <p>Thao tác này không thể hoàn tác. Sẽ xóa vĩnh viễn:</p>
@@ -3206,13 +3742,14 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
               <li>Điểm kiểm tra, lượt luyện bài, video đã xem, nhiệm vụ được giao</li>
               <li>Ghi danh lớp và khóa học đã mở bằng mã kích hoạt</li>
               <li>Bài làm qua link thi sẽ được ẩn danh — điểm số chung của lớp giữ nguyên, không còn gắn tên em</li>
-            </ul>
+            </ul><PasswordField label="Mật khẩu hiện tại để xác nhận" value={deleteStudentPassword} onChange={setDeleteStudentPassword} placeholder="Nhập mật khẩu đang dùng" autoComplete="current-password" />
             <div className="form-actions">
-              <button type="button" className="danger" disabled={deleteStudentAccount.isPending} onClick={() => deleteStudentAccount.mutate()}>{deleteStudentAccount.isPending ? "Đang xóa…" : "Xóa tài khoản của em"}</button>
+              <button type="button" className="danger" disabled={deleteStudentAccount.isPending} onClick={() => deleteStudentAccount.mutate(deleteStudentPassword)}>{deleteStudentAccount.isPending ? "Đang xóa…" : "Xóa tài khoản của em"}</button>
               <button type="button" className="secondary" onClick={() => setDeleteStudentAccountOpen(false)}>Hủy</button>
             </div>
           </div> : null}
-          <StudentPushSettings accessCode={accessCode} sessionToken={sessionToken} />
+          </div> : null}
+          </section> : null}
           <div className="muse-pillbar" role="group" aria-label="Lọc danh sách Hôm nay theo nhóm">
             {railFilters.map((filter) => <button key={filter.key} type="button" className={railFilter === filter.key && !appearanceOpen ? "active" : ""} aria-pressed={railFilter === filter.key && !appearanceOpen} aria-label={`${filter.label} (${railFeeds[filter.key].length})`} title={filter.label} onClick={() => { setRailFilter(filter.key); setAppearanceOpen(false); }}>{filter.icon}<span className="muse-pill-label" aria-hidden="true">{filter.label}</span></button>)}
             <button type="button" className={appearanceOpen ? "active" : ""} aria-pressed={appearanceOpen} aria-label="Giao diện website — chọn họ màu" title="Giao diện" onClick={() => setAppearanceOpen((value) => !value)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.9 0-.8-.6-1.3-.6-2.1 0-.9.8-1.6 1.8-1.6h1.8a5 5 0 0 0 5-5C22 6.4 17.5 3 12 3z" /><circle cx="7.5" cy="10.5" r="1.15" fill="currentColor" stroke="none" /><circle cx="11" cy="6.8" r="1.15" fill="currentColor" stroke="none" /><circle cx="15.5" cy="8.3" r="1.15" fill="currentColor" stroke="none" /></svg><span className="muse-pill-label" aria-hidden="true">Giao diện</span></button>
@@ -3232,23 +3769,18 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       </aside>
     </div>
     <BottomNav
-      tabs={enrolled ? [
+      tabs={[
         { key: "missions", label: "Nhiệm vụ", icon: navIcons.missions, badge: pendingTasks.length ? `${pendingTasks.length} đang chờ` : undefined, active: section === "missions", onSelect: () => pickSection("missions") },
         { key: "library", label: "Thư viện", icon: navIcons.library, active: section === "library", onSelect: () => pickSection("library") },
         { key: "videos", label: "Video", icon: navIcons.video, badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, active: section === "videos", onSelect: () => { setWatchingVideo(false); pickSection("videos"); } },
-      ] : [
-        { key: "library", label: "Thư viện", icon: navIcons.library, active: section === "library", onSelect: () => pickSection("library") },
-        { key: "videos", label: "Video", icon: navIcons.video, badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, active: section === "videos", onSelect: () => { setWatchingVideo(false); pickSection("videos"); } },
-        { key: "join", label: "Nhập mã", icon: navIcons.book, active: section === "join", onSelect: () => pickSection("join") },
-      ]}
-      more={enrolled ? { label: "Hồ sơ", icon: <span className="bottom-nav-avatar"><TrangNguyenAvatar size={24} /></span>, active: section === "overview" || section === "weak" || section === "courses", items: [
         { key: "overview", label: "Tổng quan", icon: navIcons.overview, badge: data.weakTopics.length ? `${data.weakTopics.length} cần ôn` : undefined, active: section === "overview" || section === "weak", onSelect: () => pickSection("overview") },
-        { key: "courses", label: "Vào lớp", icon: navIcons.book, badge: enrolledIds.size ? `${enrolledIds.size} đã mở` : undefined, active: section === "courses", onSelect: () => pickSection("courses") },
-        { key: "profile", label: "Hồ sơ học tập", icon: navIcons.pencil, active: false, onSelect: () => openProfileForm("edit") },
-      ] } : undefined}
+        enrolled
+          ? { key: "courses", label: "Vào lớp", icon: navIcons.book, badge: enrolledIds.size ? `${enrolledIds.size} đã mở` : undefined, active: section === "courses", onSelect: () => pickSection("courses") }
+          : { key: "join", label: "Vào lớp", icon: navIcons.book, active: section === "join", onSelect: () => pickSection("join") },
+      ]}
     />
     {profilePanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setProfilePanelOpen(false)} /> : null}
-    {profileFormOpen ? <StudentProfileForm profile={data.profile} accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} mode={profileFormMode} initialEditSchool={profileFormEditSchool} studentClassName={data.student.className} onDone={handleProfileFormDone} onSkip={profileFormMode === "optional" ? () => setProfileFormOpen(false) : undefined} /> : null}
+    {profileFormOpen ? <StudentProfileForm profile={data.profile} accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} mode={profileFormMode} initialEditSchool={profileFormEditSchool} studentClassName={data.student.className} studentName={data.student.name} onDone={handleProfileFormDone} onSkip={profileFormMode === "optional" ? () => setProfileFormOpen(false) : undefined} /> : null}
   </div>;
 }
 
@@ -3510,8 +4042,8 @@ function AiSettingsView() {
         </div>
       </article></div> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (webUrl.trim().length >= 8 && webSecretInput.trim().length >= 4) { setWebNotice(null); saveWebBridge.mutate(); } }}>
-        <Field label="Bridge URL (địa chỉ cầu nối trên máy của bạn)"><input value={webUrl} onChange={(event) => setWebUrlInput(event.target.value)} placeholder="Ví dụ: https://… (địa chỉ tunnel trỏ về cầu nối, cổng 8787)" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
-        <Field label="Bridge Secret"><input type="password" value={webSecretInput} onChange={(event) => setWebSecretInput(event.target.value)} placeholder={data?.geminiWeb.hasConfig ? `Đã lưu: ${data.geminiWeb.maskedSecret} — gõ secret mới nếu muốn đổi, hoặc gõ lại secret cũ khi đổi URL` : "Dán Bridge Secret trùng với secret lúc chạy cầu nối"} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Bridge URL (địa chỉ cầu nối trên máy của bạn)"><input value={webUrl} onChange={(event) => setWebUrlInput(event.target.value)} placeholder="Ví dụ: https://… (địa chỉ tunnel trỏ về cầu nối, cổng 8787)" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Bridge Secret"><input type="password" value={webSecretInput} onChange={(event) => setWebSecretInput(event.target.value)} placeholder={data?.geminiWeb.hasConfig ? `Đã lưu: ${data.geminiWeb.maskedSecret} — gõ secret mới nếu muốn đổi, hoặc gõ lại secret cũ khi đổi URL` : "Dán Bridge Secret trùng với secret lúc chạy cầu nối"} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={saveWebBridge.isPending || webUrl.trim().length < 8 || webSecretInput.trim().length < 4}>{saveWebBridge.isPending ? "Đang kiểm tra cầu nối…" : "Kiểm tra & lưu cầu nối"}</button>
       </form>
       {webNotice ? <p className={webNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={webNotice.ok ? "status" : "alert"}>{webNotice.message}</p> : null}
@@ -3560,7 +4092,7 @@ function AiSettingsView() {
       <p className="form-note">Lấy key miễn phí tại <b>Google AI Studio</b> (mục API keys) rồi dán vào đây — đừng gửi key qua khung chat. <b>Lưu ý quan trọng:</b> hạn mức miễn phí tính theo <b>project Google Cloud</b>, không tính theo key — nhiều key trong cùng một project <b>không</b> cộng dồn hạn mức. Muốn nhân hạn mức thật sự, mỗi key phải thuộc một project khác nhau. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký. Số lượt gọi hôm nay do app tự đếm các lượt nó đã gọi — hạn mức thật của Google xem trong AI Studio của bạn.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (apiKeyInput.trim().length >= 20) { setAddKeyNotice(null); addKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key project 1)"><input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Key project 1" maxLength={80} autoComplete="off" /></Field>
-        <Field label="API key Gemini"><input type="password" value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} placeholder="Dán API key (AIza…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="API key Gemini"><input type="password" value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} placeholder="Dán API key (AIza…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addKey.isPending || apiKeyInput.trim().length < 20}>{addKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key"}</button>
       </form>
       {addKeyNotice ? <p className={addKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addKeyNotice.ok ? "status" : "alert"}>{addKeyNotice.message}</p> : null}
@@ -3631,7 +4163,7 @@ function AiSettingsView() {
       <p className="form-note">Lấy key miễn phí tại <b>Groq Console</b> (mục API Keys) — tạo tài khoản là có key, không cần thẻ — rồi dán vào đây; đừng gửi key qua khung chat. Chỉ cần <b>một key Groq</b> là đường dự phòng đã chạy: khi chưa có key Gemini, hoặc Gemini quá tải/hết lượt, app dùng Groq ngay. <b>Lưu ý:</b> hạn mức miễn phí của Groq (30 lượt/phút, 1.000 lượt/ngày, 200.000 token/ngày với GPT-OSS 120B) tính theo <b>tài khoản</b> — nhiều key cùng một tài khoản <b>không</b> cộng dồn hạn mức; muốn nhân hạn mức, mỗi key phải thuộc một tài khoản Groq khác nhau. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký. Số lượt gọi hôm nay do app tự đếm — hạn mức thật xem trong Groq Console của bạn.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (groqApiKeyInput.trim().length >= 20) { setAddGroqKeyNotice(null); addGroqKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key Groq chính)"><input value={groqLabel} onChange={(event) => setGroqLabel(event.target.value)} placeholder="Key Groq chính" maxLength={80} autoComplete="off" /></Field>
-        <Field label="API key Groq"><input type="password" value={groqApiKeyInput} onChange={(event) => setGroqApiKeyInput(event.target.value)} placeholder="Dán API key (gsk_…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="API key Groq"><input type="password" value={groqApiKeyInput} onChange={(event) => setGroqApiKeyInput(event.target.value)} placeholder="Dán API key (gsk_…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addGroqKey.isPending || groqApiKeyInput.trim().length < 20}>{addGroqKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key Groq"}</button>
       </form>
       {addGroqKeyNotice ? <p className={addGroqKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addGroqKeyNotice.ok ? "status" : "alert"}>{addGroqKeyNotice.message}</p> : null}
@@ -3696,7 +4228,7 @@ function AiSettingsView() {
       </div>
       {data?.openrouterModel && !(data?.openrouterModels ?? []).some((model) => model.id === data.openrouterModel) ? <p className="form-note">Model đang dùng: <code>{data.openrouterModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orCustomModel.trim().endsWith(":free")) saveOrModel.mutate(orCustomModel.trim()); }}>
-        <Field label="Hoặc tự nhập model “:free” khác"><input value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Hoặc tự nhập model “:free” khác"><input value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveOrModel.isPending || !orCustomModel.trim().endsWith(":free")}>Dùng model này</button>
       </form>
       <p className="form-note">Cả ba model có sẵn đều thuộc gói miễn phí của OpenRouter (0đ/token) và đã được kiểm chứng còn miễn phí, đọc được ảnh trang đề. Danh sách model miễn phí của OpenRouter thay đổi nhanh — khi một model hết miễn phí, hãy tra danh sách model “:free” hiện hành trên openrouter.ai (mục Models) rồi tự nhập model id mới vào ô trên; app chỉ chấp nhận model kết thúc bằng <b>:free</b> nên không bao giờ phát sinh phí.</p>
@@ -3708,7 +4240,7 @@ function AiSettingsView() {
       <p className="form-note"><b>Minh bạch:</b> OpenRouter là cổng trung gian — yêu cầu được chuyển tới các hãng model bên thứ ba đang host model miễn phí bạn chọn, và một số host của gói miễn phí có thể dùng nội dung prompt để huấn luyện. App chỉ gửi dữ liệu tổng hợp và tài liệu giảng dạy (không tên/email/điểm học sinh) nên vẫn trong giới hạn an toàn, nhưng bạn nên biết rõ điều này trước khi thêm key.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orApiKeyInput.trim().length >= 20) { setAddOrKeyNotice(null); addOrKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key OpenRouter chính)"><input value={orLabel} onChange={(event) => setOrLabel(event.target.value)} placeholder="Key OpenRouter chính" maxLength={80} autoComplete="off" /></Field>
-        <Field label="API key OpenRouter"><input type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="API key OpenRouter"><input type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addOrKey.isPending || orApiKeyInput.trim().length < 20}>{addOrKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key OpenRouter"}</button>
       </form>
       {addOrKeyNotice ? <p className={addOrKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addOrKeyNotice.ok ? "status" : "alert"}>{addOrKeyNotice.message}</p> : null}
@@ -3773,11 +4305,11 @@ function AiSettingsView() {
       </div>
       {data?.freellmapiModel && !(data?.freellmapiModels ?? []).some((model) => model.id === data.freellmapiModel) ? <p className="form-note">Model đang dùng: <code>{data.freellmapiModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flCustomModel.trim()) saveFlSettings.mutate(flCustomModel.trim()); }}>
-        <Field label="Hoặc tự nhập model khác của router"><input value={flCustomModel} onChange={(event) => setFlCustomModel(event.target.value)} placeholder="Ví dụ: openai/gpt-oss-120b:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Hoặc tự nhập model khác của router"><input value={flCustomModel} onChange={(event) => setFlCustomModel(event.target.value)} placeholder="Ví dụ: openai/gpt-oss-120b:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flCustomModel.trim()}>Dùng model này</button>
       </form>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flBaseUrl.trim()) saveFlSettings.mutate(data?.freellmapiModel ?? "auto"); }}>
-        <Field label="Địa chỉ router FreeLLMAPI"><input value={flBaseUrl} onChange={(event) => setFlBaseUrlInput(event.target.value)} placeholder="http://freellmapi:3001/v1" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Địa chỉ router FreeLLMAPI"><input value={flBaseUrl} onChange={(event) => setFlBaseUrlInput(event.target.value)} placeholder="http://freellmapi:3001/v1" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flBaseUrl.trim()}>Lưu địa chỉ router</button>
       </form>
       <p className="form-note">FreeLLMAPI là router tự host trên chính máy chủ này (container <code>freellmapi</code>, cổng 3001, chỉ nghe nội bộ) — app gọi router bằng tên dịch vụ <code>http://freellmapi:3001/v1</code> khi chạy trong Docker (chạy app trực tiếp trên máy chủ thì đổi thành <code>http://127.0.0.1:3001/v1</code>). Model <b>auto</b> để router tự chọn model tốt nhất trong kho key của bạn; <b>fusion</b> để nhiều model trả lời song song rồi có giám khảo chấm. Muốn gom thêm hãng nào (Cerebras, Mistral…) thì thêm key hãng đó trong <b>dashboard FreeLLMAPI</b> — app không cần sửa gì.</p>
@@ -3789,7 +4321,7 @@ function AiSettingsView() {
       <p className="form-note"><b>Minh bạch:</b> FreeLLMAPI là cổng trung gian tự host — yêu cầu được chuyển tới các hãng model mà bạn đã gắn key trong dashboard FreeLLMAPI, và một số host của gói miễn phí có thể dùng nội dung prompt để huấn luyện. App chỉ gửi dữ liệu tổng hợp và tài liệu giảng dạy (không tên/email/điểm học sinh) nên vẫn trong giới hạn an toàn, nhưng bạn nên biết rõ điều này trước khi thêm key.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flApiKeyInput.trim().length >= 20) { setAddFlKeyNotice(null); addFlKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key FreeLLMAPI chính)"><input value={flLabel} onChange={(event) => setFlLabel(event.target.value)} placeholder="Key FreeLLMAPI chính" maxLength={80} autoComplete="off" /></Field>
-        <Field label="Key thống nhất FreeLLMAPI"><input type="password" value={flApiKeyInput} onChange={(event) => setFlApiKeyInput(event.target.value)} placeholder="Dán key (freellmapi-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Key thống nhất FreeLLMAPI"><input type="password" value={flApiKeyInput} onChange={(event) => setFlApiKeyInput(event.target.value)} placeholder="Dán key (freellmapi-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addFlKey.isPending || flApiKeyInput.trim().length < 20}>{addFlKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key FreeLLMAPI"}</button>
       </form>
       {addFlKeyNotice ? <p className={addFlKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addFlKeyNotice.ok ? "status" : "alert"}>{addFlKeyNotice.message}</p> : null}
@@ -3856,7 +4388,7 @@ function AiSettingsView() {
 function SalesCard({ courses, onOpenSales }: { courses: { id: number; title: string; priceVnd: number; status: string }[]; onOpenSales: () => void }) {
   const orders = useQuery({ queryKey: ["orders"], queryFn: () => api.listOrders({}) });
   const onSale = courses.filter((course) => course.status === "published" && course.priceVnd > 0);
-  if (onSale.length === 0) return <section className="sales-card sales-card-empty" aria-label="Khóa học đang bán"><p><b>Chưa có khóa học nào đang bán.</b><span>Xuất bản khóa học có giá để mở bán.</span></p><button type="button" className="secondary" onClick={onOpenSales}>Mở Khóa học →</button></section>;
+  if (onSale.length === 0) return <section className="sales-card sales-card-empty" aria-label="Khóa học đang bán"><p><b>Chưa có khóa học nào đang bán.</b><span>Xuất bản khóa học có giá để mở bán.</span></p><button type="button" className="secondary" onClick={onOpenSales}>Mở Bán khóa học / Thanh toán →</button></section>;
   const list = orders.data?.orders ?? [];
   return <section className="sales-card" aria-label="Khóa học đang bán">
     <header><div><span>Đang mở bán</span><h2>Khóa học đang bán</h2></div><button type="button" className="secondary" onClick={onOpenSales}>Quản lý đơn →</button></header>
@@ -3885,7 +4417,7 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
       setBankLoaded(true);
     }
   }, [bank.data, bankLoaded]);
-  const saveInstructions = useMutation({ mutationFn: () => api.savePaymentInstructions({ paymentInstructions: instructions, bankName, bankBin, accountNumber, accountHolder }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workspace"] }); queryClient.invalidateQueries({ queryKey: ["bank-settings"] }); toast.success("Đã lưu thông tin thanh toán", "Học sinh đăng ký mới sẽ quét mã QR chuyển khoản vào tài khoản này."); }, onError: (error) => toast.fromError(error, "Không lưu được thông tin thanh toán") });
+  const saveInstructions = useMutation({ mutationFn: () => api.savePaymentInstructions({ paymentInstructions: instructions, bankName, bankBin, accountNumber, accountHolder }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workspace"] }); queryClient.invalidateQueries({ queryKey: ["bank-settings"] }); toast.success("Đã lưu thông tin thanh toán", "Học sinh đăng ký mới sẽ chuyển khoản vào tài khoản này; đơn được đối chiếu và xác nhận thủ công khi thanh toán tự động đang tắt."); }, onError: (error) => toast.fromError(error, "Không lưu được thông tin thanh toán") });
   const markPaid = useMutation({ mutationFn: (id: number) => api.markOrderPaid({ id }), onSuccess: (result) => { queryClient.invalidateQueries({ queryKey: ["orders"] }); queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã xác nhận thanh toán", result.activationCode ? `Mã kích hoạt đã cấp và gửi về email học sinh: ${result.activationCode}` : "Đơn đăng ký đã chuyển sang trạng thái đã thanh toán."); }, onError: (error) => toast.fromError(error, "Không xác nhận được thanh toán") });
   const [copied, setCopied] = useState("");
   const copyText = async (text: string, key: string) => {
@@ -3894,10 +4426,10 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
     catch { /* Clipboard bị chặn — chép tay từ màn hình */ }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay.");
   };
-  return <section className="orders"><header className="section-head"><div><span className="step-no">03</span><h1>Khóa học</h1></div><p>Đơn mua khóa học: tiền vào đúng tài khoản + đúng mã đơn thì hệ thống tự cấp mã kích hoạt; đơn không khớp thì xác nhận thủ công sau khi đối chiếu tiền trong app ngân hàng. Giá, xuất bản và mã kích hoạt nằm trong trang từng khóa học.</p></header>
+  return <section className="orders"><header className="section-head"><div><span className="step-no">03</span><h1>Bán khóa học / Thanh toán</h1></div><p>Đơn mua khóa học: tiền vào đúng tài khoản + đúng mã đơn thì hệ thống tự cấp mã kích hoạt; đơn không khớp thì xác nhận thủ công sau khi đối chiếu tiền trong app ngân hàng. Giá, xuất bản và mã kích hoạt nằm trong trang từng khóa học.</p></header>
   <form className="payment-settings" onSubmit={(event) => { event.preventDefault(); saveInstructions.mutate(); }}>
     <h2>Tài khoản ngân hàng nhận tiền</h2>
-    <p className="gate-note">Học sinh quét mã QR chuyển khoản vào tài khoản này (mã VietQR tự tạo từ thông tin bên dưới). Chỉ lưu số tài khoản và tên chủ tài khoản — <b>không bao giờ</b> nhập mật khẩu hay mã OTP ngân hàng vào đây.</p>
+    <p className="gate-note">Học sinh chuyển khoản vào tài khoản này theo mã đơn; đơn vị vận hành đối chiếu và xác nhận thủ công khi thanh toán tự động đang tắt. Chỉ lưu số tài khoản và tên chủ tài khoản — <b>không bao giờ</b> nhập mật khẩu hay mã OTP ngân hàng vào đây.</p>
     {bank.isPending ? <p className="loading">Đang tải thông tin ngân hàng…</p> : bank.error ? <p className="error">{String(bank.error)}</p> : <>
       <Field label="Ngân hàng"><select value={bankBin} onChange={(e) => { const bin = e.target.value; setBankBin(bin); const found = bank.data?.banks.find((b) => b.bin === bin); setBankName(found?.name ?? ""); }}><option value="">— Chưa chọn —</option>{bank.data?.banks.map((b) => <option key={b.bin} value={b.bin}>{b.name}</option>)}</select></Field>
       <Field label="Số tài khoản"><input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ""))} inputMode="numeric" autoComplete="off" placeholder="Ví dụ: 0123456789" /></Field>
@@ -3907,9 +4439,8 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
       <div className="sepay-status">
         <b>Thanh toán tự động (SePay): {bank.data?.sepayConfigured ? "đã kết nối" : "chưa kết nối"}</b>
         {bank.data?.sepayConfigured
-          ? <p>Tiền vào đúng tài khoản + đúng mã đơn sẽ tự cấp mã kích hoạt cho học sinh.</p>
-          : <p>Chưa có khóa webhook SePay trên máy chủ — đơn vẫn cần xác nhận tay. Khi đã có tài khoản SePay: tạo webhook trỏ tới địa chỉ bên dưới (chọn xác thực HMAC-SHA256), rồi lưu khóa webhook vào file cấu hình máy chủ.</p>}
-        <p>URL webhook: <code>{bank.data?.webhookUrl ?? ""}</code> <button type="button" className="secondary" onClick={() => copyText(bank.data?.webhookUrl ?? "", "webhook")}>{copied === "webhook" ? "Đã sao chép" : "Sao chép"}</button></p>
+          ? <><p>Tiền vào đúng tài khoản + đúng mã đơn sẽ tự cấp mã kích hoạt cho học sinh.</p><p>URL webhook: <code>{bank.data?.webhookUrl ?? ""}</code> <button type="button" className="secondary" onClick={() => copyText(bank.data?.webhookUrl ?? "", "webhook")}>{copied === "webhook" ? "Đã sao chép" : "Sao chép"}</button></p></>
+          : <p><b>Thanh toán tự động đang tắt.</b> Đơn mua sẽ được xác nhận thủ công: đối chiếu tiền vào tài khoản và mã đơn, rồi bấm “Xác nhận đã trả” ở danh sách đơn bên dưới. Học sinh cũng được thông báo đơn cần giáo viên xác nhận thủ công.</p>}
       </div>
     </>}
   </form>
@@ -3921,96 +4452,97 @@ function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }
   // App native (Capacitor): ẩn giá trên thẻ khóa (quy tắc store) — chỉ giữ
   // số bài/câu và ghi chú "Mở bằng mã kích hoạt". Web giữ nguyên.
   const native = isNativeApp();
-  return <section className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Học theo nhịp của bạn"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất.<br />Luyện đến khi chắc.</>}</h1><p>Video ngắn hoặc dài, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && !course.hasVideo; const opened = enrolledIds?.has(course.id) ?? false; return <button className="catalog-course" key={course.id} onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{course.grade} {course.status === "draft" ? "· Bản xem trước" : ""}{finishing ? " · Đang hoàn thiện" : ""}{opened ? " · Đã mở khóa" : ""}{course.teacherName ? ` · Giáo viên: ${course.teacherName}` : ""}</span><h2>{course.title}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài · {course.questionCount} câu hỏi{course.priceVnd > 0 && !opened ? " · Mở bằng mã kích hoạt" : ""}</span></div></div><i aria-hidden="true">→</i></button>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
+  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{course.priceVnd > 0 && !opened ? " · Mở bằng mã kích hoạt" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/hoan-tien.html">Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
 }
 
-// ===== Mặt tiền công khai cho phụ huynh / học sinh ngoài =====
-// Hiện với người xem không phải chủ sở hữu: giới thiệu
-// nền tảng, cách học, danh sách khóa đang mở bán và hướng dẫn mua bằng mã
-// kích hoạt. Bên dưới mặt tiền vẫn là cổng học sinh như cũ để đăng nhập và
-// nhập mã mở khóa. Giáo viên xem trước qua nút "Mặt tiền" — dựng cùng một
-// VisitorHome nên nội dung xem trước khớp trang công khai.
-function Storefront({ courses, onOpen, onLogin }: { courses: CourseSummary[]; onOpen: (id: number) => void; onLogin?: (audience: "student" | "teacher") => void }) {
-  const featured = courses.filter((course) => course.status === "published");
-  // App native (Capacitor): ẩn mục hướng dẫn mua khóa (quy tắc store).
+// ===== Mặt tiền công khai =====
+// Nội dung động từ getSiteContent: khối chữ (hero/giới thiệu/khóa học),
+// tin đã duyệt và số liệu tự đếm. Chủ sở hữu xem trước (editable) thì
+// nhấp đúp sửa khối tại chỗ + panel quản trị mặt tiền ở cuối trang.
+// Không còn nhóm nút đăng nhập dưới giới thiệu (trùng header — Alpha
+// 13/12): đăng nhập/đăng ký chỉ ở header, mở màn chọn học sinh/giáo viên;
+// giáo viên tự đăng ký dịch vụ cơ bản ở mục riêng trên mặt tiền.
+function Storefront({ onLogin, onLibrary, editable = false }: { courses?: CourseSummary[]; onOpen?: (id: number) => void; onLogin?: (intent: AuthIntent) => void; onLibrary?: () => void; editable?: boolean }) {
   const native = isNativeApp();
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const stats = site.data?.stats;
+  const news = site.data?.news ?? [];
+  const format = (value: number) => value.toLocaleString("vi-VN");
+  const statCards = stats ? [
+    { value: stats.examCount, labelKey: "statExamLabel" as SiteBlockKey },
+    { value: stats.questionCount, labelKey: "statQuestionLabel" as SiteBlockKey },
+    { value: stats.bankQuestionCount, labelKey: "statBankLabel" as SiteBlockKey },
+    { value: stats.videoCount, labelKey: "statVideoLabel" as SiteBlockKey },
+    { value: stats.courseCount, labelKey: "statCourseLabel" as SiteBlockKey },
+    { value: stats.graduationExamCount, labelKey: "statGraduationLabel" as SiteBlockKey },
+    { value: stats.vactExamCount, labelKey: "statVactLabel" as SiteBlockKey },
+    { value: stats.hscaExamCount ?? 0, labelKey: "statHscaLabel" as SiteBlockKey },
+  ] : [];
+  const featureKeys = [["feature1Title", "feature1Text"], ["feature2Title", "feature2Text"], ["feature3Title", "feature3Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
+  const stepKeys = [["step1Title", "step1Text"], ["step2Title", "step2Text"], ["step3Title", "step3Text"], ["step4Title", "step4Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
+  const examNameKeys = ["examCard1Name", "examCard2Name", "examCard3Name", "examCard4Name"] as SiteBlockKey[];
   return <>
-    <section className="storefront-hero">
-      <span className="storefront-tag">Học Toán THPT online</span>
-      <h1>Học lại bài giảng bất cứ lúc nào —<br />theo đúng nhịp của bạn.</h1>
-      <p>Mỗi khóa học là một chương trình Toán THPT được quay thành video theo từng bài: xem lại phần chưa hiểu, làm bài trắc nghiệm chấm tự động ngay sau khi xem, và đọc đáp án cùng lời giải để biết mình sai ở đâu.</p>
-      {onLogin ? <div className="storefront-auth-cta"><button type="button" className="primary" onClick={() => onLogin("student")}>Cổng học sinh →</button><button type="button" className="secondary" onClick={() => onLogin("teacher")}>Cổng giáo viên →</button><span>Đã có tài khoản? Đăng nhập bằng email và mật khẩu.</span></div> : null}
+    <SiteSection sectionKey="heroSection" label="Giới thiệu đầu trang" blocks={blocks} editable={editable} className="storefront-hero">
+      <EditableSiteBlock blockKey="heroTag" blocks={blocks} editable={editable} as="span" className="storefront-tag" />
+      <EditableSiteBlock blockKey="heroTitle" blocks={blocks} editable={editable} as="h1" />
+      <EditableSiteBlock blockKey="heroIntro" blocks={blocks} editable={editable} as="p" />
+    </SiteSection>
+    <SiteSection sectionKey="featuresSection" label="Thẻ tính năng" blocks={blocks} editable={editable} className="storefront-features">
       <div className="storefront-points">
-        <article><b>Xem lại bằng video</b><p>Bài giảng được chia theo chương và từng bài học — phần nào chưa chắc thì mở đúng bài đó xem lại, không phải học lại cả chương.</p></article>
-        <article><b>Luyện và chấm tự động</b><p>Mỗi bài học có bài tập trắc nghiệm chấm ngay khi nộp, kèm đáp án và lời giải chi tiết để tự sửa lỗi sai.</p></article>
-        <article><b>Theo lộ trình rõ ràng</b><p>Học theo thứ tự bài trong khóa, biết mình đang ở đâu và còn bài nào phía trước.</p></article>
+        {featureKeys.map(([titleKey, textKey]) => <article key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-point-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="p" /></article>)}
       </div>
-      <div className="storefront-teacher-cta">
-        <div><b>Bạn là giáo viên?</b><span>Mở lớp của riêng bạn trên nền tảng này — tạo lớp, mời học sinh bằng mã lớp, soạn đề và giao bài. Miễn phí, không giới hạn số lớp, học sinh hay đề thi.</span></div>
-        <a className="secondary" href="/?teacher-register=1">Đăng ký mở lớp miễn phí →</a>
-      </div>
-    </section>
-    <ExamCountdown />
-    <LibraryStats />
-    {native ? null : <section className="storefront-how" aria-label="Hướng dẫn mua khóa học bằng mã kích hoạt">
-      <h2>Mua khóa học bằng mã kích hoạt — 4 bước</h2>
+    </SiteSection>
+    <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={editable} className="storefront-exam-wrap">
+      <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" />} nameNodes={examNameKeys.map((key) => <EditableSiteBlock key={key} blockKey={key} blocks={blocks} editable={editable} as="span" />)} />
+    </SiteSection>
+    <SiteSection sectionKey="newsSection" label="Tin tức thi cử" blocks={blocks} editable={editable} className="storefront-news" ariaLabel="Tin tức">
+      <EditableSiteBlock blockKey="newsTitle" blocks={blocks} editable={editable} as="h2" />
+      {news.length ? <div className="storefront-news-list">
+        {news.map((item) => <article key={item.id} className="storefront-news-card">
+          <h3>{item.title}</h3>
+          {item.body ? <p>{item.body}</p> : null}
+          <small>
+            {item.source ? <>Nguồn: {item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a> : item.source}</> : item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a> : null}
+            {formatSiteDate(item.publishedAt) ? `${item.source || item.sourceUrl ? " · " : ""}${formatSiteDate(item.publishedAt)}` : ""}
+          </small>
+        </article>)}
+      </div> : <EditableSiteBlock blockKey="newsEmpty" blocks={blocks} editable={editable} as="p" className="storefront-news-empty" />}
+    </SiteSection>
+    <SiteSection sectionKey="librarySection" label="Thư viện đề thi" blocks={blocks} editable={editable} id="thu-vien-de-thi" className="library-stats" ariaLabel="Thư viện đề thi">
+      <EditableSiteBlock blockKey="libraryTitle" blocks={blocks} editable={editable} as="h2" />
+      <EditableSiteBlock blockKey="introInfo" blocks={blocks} editable={editable} as="p" className="storefront-block-text" />
+      {statCards.length ? <div className="library-stats-grid">
+          {statCards.map((card) => <article key={card.labelKey} className="library-stats-card">
+            <span className="library-stats-num">{format(card.value)}</span>
+            <EditableSiteBlock blockKey={card.labelKey} blocks={blocks} editable={editable} as="span" className="library-stats-label" />
+          </article>)}
+        </div> : <LibraryStats />}
+      {onLogin ? <div><button type="button" className="secondary" onClick={() => (onLibrary ? onLibrary() : onLogin("login"))}><EditableSiteBlock blockKey="libraryButton" blocks={blocks} editable={editable} as="span" /></button></div> : null}
+    </SiteSection>
+    {native ? null : <SiteSection sectionKey="howSection" label="Mua khóa học 4 bước" blocks={blocks} editable={editable} className="storefront-how" ariaLabel="Hướng dẫn mua khóa học bằng mã kích hoạt">
+      <EditableSiteBlock blockKey="howTitle" blocks={blocks} editable={editable} as="h2" />
       <ol className="storefront-steps">
-        <li><b>1. Chọn khóa học</b><span>Chọn khóa bên dưới để xem giá và lộ trình bài học.</span></li>
-        <li><b>2. Mua khóa học — liên hệ giáo viên để lấy mã kích hoạt</b><span>Liên hệ giáo viên để mua rồi nhận mã kích hoạt. Nếu khóa hiện nút “Mua khóa học” thì bấm nút đó, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn mua rồi quét mã QR — chuyển đúng số tiền và đúng nội dung mã đơn, hệ thống tự gửi mã kích hoạt về email của bạn.</span></li>
-        <li><b>3. Nhận mã kích hoạt</b><span>Mã kích hoạt gửi về email của bạn — tự động khi chuyển khoản đúng mã đơn qua mã QR, hoặc giáo viên gửi tay nếu bạn mua qua kênh riêng (nhớ ghi đúng mã đơn để giáo viên xác nhận nhanh).</span></li>
-        <li><b>4. Mở khóa học</b><span>Đã đăng nhập thì mã tự nhập sau khi mua xong; chưa đăng nhập thì đăng nhập ở cổng học sinh rồi nhập mã vào khóa học là mở ngay.</span></li>
+        {stepKeys.map(([titleKey, textKey]) => <li key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-step-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="span" className="storefront-step-text" /></li>)}
       </ol>
-    </section>}
-    <Catalog courses={featured} ownerPreview={false} onOpen={onOpen} />
-    <footer className="storefront-footer"><a href="/privacy.html">Chính sách quyền riêng tư</a></footer>
+      <p className="gate-note"><a href="/hoan-tien.html"><EditableSiteBlock blockKey="refundLinkText" blocks={blocks} editable={editable} as="span" /></a></p>
+    </SiteSection>}
+    <section className="storefront-how" aria-label="Giáo viên tự đăng ký dịch vụ cơ bản">
+      <h2>Giáo viên tự đăng ký — dịch vụ cơ bản</h2>
+      <p className="storefront-block-text">Giáo viên tự tạo tài khoản bằng họ tên, email và mật khẩu để soạn đề từ ma trận, thư viện và ngân hàng câu hỏi; gửi đề cho học sinh qua link / mã đề; chấm tự động và xem kết quả của đề mình gửi. Học sinh đăng ký tài khoản miễn phí, không cần chọn hay mua khóa học. Bán khóa học và mở lớp không thuộc dịch vụ cơ bản của giáo viên.</p>
+      <div className="row-actions"><a className="primary teacher-register-login-link" href="/?teacher-register=1">Tự đăng ký giáo viên →</a><a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập giáo viên</a></div>
+    </section>
+    {editable ? <SiteAdminPanel blocks={blocks} /> : null}
   </>;
 }
 
-// Mục "Đăng ký vào lớp" trên trang người ngoài: học sinh nhận MÃ đăng ký
-// từ giáo viên (hoặc cả link đăng ký), dán mã — hoặc dán cả link có chứa
-// mã — vào đây là mở được form đăng ký của đúng khóa đó. Đây là đường
-// vào chính khi không có tham số ?register=/#register/ trên địa chỉ.
-function RegistrationEntry() {
-  const [input, setInput] = useState("");
-  const [token, setToken] = useState("");
-  const [error, setError] = useState("");
-  if (token) return <div className="page-wrap registration-entry-open">
-    <button type="button" className="text-button" onClick={() => { setToken(""); setError(""); }}>← Quay lại trang chính</button>
-    <PublicRegistrationForm token={token} />
-  </div>;
-  return <div className="page-wrap"><section className="registration-entry" aria-label="Đăng ký vào lớp bằng mã đăng ký">
-    <div>
-      <h2>Đăng ký vào lớp</h2>
-      <p>Giáo viên có gửi cho bạn một <b>mã đăng ký</b> không? Dán mã vào đây để mở form đăng ký của lớp — điền họ tên, email, tỉnh, phường/xã và trường THPT là vào lớp, chưa cần đăng nhập.</p>
-    </div>
-    <form noValidate onSubmit={(event) => {
-      event.preventDefault();
-      const extracted = extractRegistrationToken(input);
-      if (extracted.length < 8) { setError("Mã chưa đúng — hãy dán đúng mã đăng ký giáo viên đã gửi."); return; }
-      setError("");
-      setToken(extracted);
-    }}>
-      <Field label="Mã đăng ký lớp" error={error || undefined} errorId="reg-entry-err"><input value={input} onChange={(e) => { setInput(e.target.value); setError(""); }} placeholder="Dán mã đăng ký (hoặc cả link có chứa mã)" aria-label="Mã đăng ký lớp" aria-invalid={Boolean(error)} aria-describedby={error ? "reg-entry-err" : undefined} autoComplete="off" /></Field>
-      <button type="submit" className="primary" disabled={!input.trim()}>Mở form đăng ký</button>
-    </form>
-  </section></div>;
+// Thông tin khóa học chuyển sang trang Khóa học riêng (mặt tiền không còn
+// danh sách khóa — header đã có Khóa học, Alpha 13/12).
+function CourseInfoBlock({ editable = false }: { editable?: boolean }) {
+  const site = useSiteContent();
+  return <EditableSiteBlock blockKey="courseInfo" blocks={site.data?.blocks} editable={editable} as="p" className="storefront-block-text storefront-course-info" />;
 }
 
-// Toàn bộ trang người ngoài nhìn thấy — mục 15: 2 màn riêng (Trang chính
-// = mặt tiền + đăng ký vào lớp; Cổng học sinh = đăng nhập, mở bằng nút
-// "Đăng nhập" ở đầu trang chính). Nhánh người xem không phải chủ sở hữu
-// dùng đúng component này, và nút "Mặt tiền" trong trang quản trị cũng
-// dựng đúng component này để giáo viên xem trước — một đường dựng duy
-// nhất nên bản xem trước không thể lệch khỏi trang công khai thật.
-// ===== Đăng nhập owner (giáo viên) — chỉ ở trang công khai =====
-// Server: POST /owner/login (đặt cookie session) và POST /owner/setup
-// (đặt mật khẩu LẦN ĐẦU, chỉ khi chưa có mật khẩu). Khi login báo
-// "chưa đặt mật khẩu" thì hiện form đặt mật khẩu lần đầu; đặt xong thì
-// quay lại form đăng nhập thường (mật khẩu vừa đặt được điền sẵn).
-// Mật khẩu không ghi vào log/file. Đăng nhập xong thì workspace refetch
-// và App chuyển sang trang quản trị (isOwner=true).
-// Icon mắt hiện/ẩn mật khẩu — vẽ tay theo phong cách icon của app
-// (nét mảnh, currentColor), dùng cho nút hiện mật khẩu trong ô nhập.
 function EyeIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -4127,14 +4659,14 @@ function OwnerPasswordLoginForm({ email, onUseOtherEmail }: { email: string; onU
 
   return mode === "login" ? <form onSubmit={login}>
     <small className="gate-note">Email {email} là tài khoản chủ sở hữu — đăng nhập bằng mật khẩu owner.</small>
-    <Field label="Mật khẩu chủ sở hữu"><div className="password-field"><input type={showLoginPassword ? "text" : "password"} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} required autoComplete="current-password" placeholder="Nhập mật khẩu owner" /><button type="button" className="password-visibility" aria-label={showLoginPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showLoginPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowLoginPassword((v) => !v)}>{showLoginPassword ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
+    <Field required label="Mật khẩu chủ sở hữu"><div className="password-field"><input type={showLoginPassword ? "text" : "password"} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} required autoComplete="current-password" placeholder="Nhập mật khẩu owner" /><button type="button" className="password-visibility" aria-label={showLoginPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showLoginPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowLoginPassword((v) => !v)}>{showLoginPassword ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
     {setupDone ? <small className="gate-note">Đã đặt mật khẩu — đăng nhập ngay bên dưới.</small> : null}
     {error ? <p className="error">{error}</p> : null}
-    <button className="primary" disabled={busy || !password}>{busy ? "Đang kiểm tra…" : "Đăng nhập"}</button>
+    <button className="primary" disabled={busy || !password}>{busy ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
     <div className="row-actions"><button type="button" className="text-button" onClick={onUseOtherEmail}>Dùng email khác</button></div>
   </form> : <form onSubmit={setup}>
-    <Field label="Mật khẩu mới (từ 8 ký tự)"><div className="password-field"><input type={showSetupPassword ? "text" : "password"} value={setupPassword} onChange={(e) => { setSetupPassword(e.target.value); setSetupError(""); }} required minLength={8} autoComplete="new-password" placeholder="Đặt mật khẩu owner" /><button type="button" className="password-visibility" aria-label={showSetupPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showSetupPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowSetupPassword((v) => !v)}>{showSetupPassword ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
-    <Field label="Nhập lại mật khẩu"><div className="password-field"><input type={showSetupConfirm ? "text" : "password"} value={setupConfirm} onChange={(e) => { setSetupConfirm(e.target.value); setSetupError(""); }} required minLength={8} autoComplete="new-password" placeholder="Nhập lại mật khẩu" /><button type="button" className="password-visibility" aria-label={showSetupConfirm ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showSetupConfirm ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowSetupConfirm((v) => !v)}>{showSetupConfirm ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
+    <Field required label="Mật khẩu mới (từ 8 ký tự)"><div className="password-field"><input type={showSetupPassword ? "text" : "password"} value={setupPassword} onChange={(e) => { setSetupPassword(e.target.value); setSetupError(""); }} required minLength={8} autoComplete="new-password" placeholder="Đặt mật khẩu owner" /><button type="button" className="password-visibility" aria-label={showSetupPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showSetupPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowSetupPassword((v) => !v)}>{showSetupPassword ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
+    <Field required label="Nhập lại mật khẩu"><div className="password-field"><input type={showSetupConfirm ? "text" : "password"} value={setupConfirm} onChange={(e) => { setSetupConfirm(e.target.value); setSetupError(""); }} required minLength={8} autoComplete="new-password" placeholder="Nhập lại mật khẩu" /><button type="button" className="password-visibility" aria-label={showSetupConfirm ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={showSetupConfirm ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShowSetupConfirm((v) => !v)}>{showSetupConfirm ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>
     <small className="gate-note">Chỉ đặt được một lần duy nhất — sau này muốn đổi thì dùng lệnh đặt lại qua SSH. Mật khẩu chỉ lưu dạng băm trên máy chủ.</small>
     {setupError ? <p className="error">{setupError}</p> : null}
     <button className="primary" disabled={setupBusy}>{setupBusy ? "Đang đặt mật khẩu…" : "Đặt mật khẩu"}</button>
@@ -4154,29 +4686,32 @@ function PasswordField({ label, value, onChange, placeholder, autoComplete, requ
   error?: string; errorId?: string;
 }) {
   const [show, setShow] = useState(false);
-  return <Field label={label} hint={showNote ? PASSWORD_NOTE : undefined} error={error} errorId={errorId}><div className="password-field"><input type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} required={required} minLength={minLength} maxLength={100} autoComplete={autoComplete} placeholder={placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /><button type="button" className="password-visibility" aria-label={show ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={show ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShow((v) => !v)}>{show ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>;
+  return <Field label={label} required={required} hint={showNote ? PASSWORD_NOTE : undefined} error={error} errorId={errorId}><div className="password-field"><input type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} required={required} minLength={minLength} maxLength={100} autoComplete={autoComplete} placeholder={placeholder} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /><button type="button" className="password-visibility" aria-label={show ? "Ẩn mật khẩu" : "Hiện mật khẩu"} title={show ? "Ẩn mật khẩu" : "Hiện mật khẩu"} onClick={() => setShow((v) => !v)}>{show ? <EyeOffIcon /> : <EyeIcon />}</button></div></Field>;
 }
 
 // Form đặt/đổi mật khẩu dùng chung: nhắc đặt lần đầu sau khi đăng nhập
 // bằng mã (có nút Bỏ qua) và đổi mật khẩu trong hồ sơ (nút Hủy).
-function PasswordSetForm({ title, submitLabel, onSubmit, onCancel, cancelLabel = "Bỏ qua", busy = false }: {
-  title: string; submitLabel: string; onSubmit: (password: string) => void; onCancel: () => void; cancelLabel?: string; busy?: boolean;
+function PasswordSetForm({ title, submitLabel, onSubmit, onCancel, cancelLabel = "Bỏ qua", busy = false, requireCurrent = false }: {
+  title: string; submitLabel: string; onSubmit: (password: string, currentPassword?: string) => void; onCancel: () => void; cancelLabel?: string; busy?: boolean; requireCurrent?: boolean;
 }) {
+  const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (requireCurrent && !current) { setError("Hãy nhập mật khẩu hiện tại."); return; }
     if (password.length < 6) { setError("Mật khẩu phải từ 6 ký tự trở lên."); return; }
     if (password !== confirm) { setError("Hai lần nhập mật khẩu chưa khớp."); return; }
-    onSubmit(password);
+    onSubmit(password, requireCurrent ? current : undefined);
   };
   return <form onSubmit={submit}>
-    <p className="gate-note">{title}</p>
+    <p className="gate-note">{title}{requireCurrent ? " Đổi xong, các phiên đăng nhập khác sẽ bị đăng xuất." : ""}</p>
+    {requireCurrent ? <PasswordField label="Mật khẩu hiện tại" value={current} onChange={(value) => { setCurrent(value); setError(""); }} placeholder="Nhập mật khẩu đang dùng" autoComplete="current-password" /> : null}
     <PasswordField label="Mật khẩu mới (từ 6 ký tự)" value={password} onChange={(value) => { setPassword(value); setError(""); }} placeholder="Đặt mật khẩu cho lần sau" autoComplete="new-password" showNote />
     <PasswordField label="Nhập lại mật khẩu" value={confirm} onChange={(value) => { setConfirm(value); setError(""); }} placeholder="Nhập lại mật khẩu" autoComplete="new-password" />
     {error ? <p className="error">{error}</p> : null}
-    <button className="primary" disabled={busy || password.length < 6}>{busy ? "Đang lưu…" : submitLabel}</button>
+    <button className="primary" disabled={busy}>{busy ? "Đang lưu…" : submitLabel}</button>
     <div className="row-actions"><button type="button" className="text-button" onClick={onCancel}>{cancelLabel}</button></div>
   </form>;
 }
@@ -4224,26 +4759,26 @@ function PasswordResetForm({ audience, initialEmail, onDone, onCancel }: {
     reset.mutate();
   };
   if (step === "email") return <form onSubmit={(event) => { event.preventDefault(); request.mutate(); }}>
-    <Field label="Email đã đăng ký"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></Field>
+    <Field required label="Email đã đăng ký"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
     <small className="gate-note">Hệ thống gửi mã 6 số về email này để đặt lại mật khẩu. Mã có hiệu lực 20 phút.</small>
-    {request.error ? <p className="error">{String(request.error)}</p> : null}
+    {request.error ? <p className="error">{formatActionError(request.error)}</p> : null}
     <button className="primary" disabled={request.isPending || !email.trim()}>{request.isPending ? "Đang gửi mã…" : "Gửi mã đặt lại mật khẩu"}</button>
     <div className="row-actions"><button type="button" className="text-button" onClick={onCancel}>Quay lại đăng nhập</button></div>
   </form>;
   return <form onSubmit={submitCode}>
-    <Field label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
+    <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
     {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã.</small>}
     <PasswordField label="Mật khẩu mới (từ 6 ký tự)" value={newPassword} onChange={(value) => { setNewPassword(value); setFormError(""); }} placeholder="Đặt mật khẩu mới" autoComplete="new-password" showNote />
     <PasswordField label="Nhập lại mật khẩu mới" value={confirm} onChange={(value) => { setConfirm(value); setFormError(""); }} placeholder="Nhập lại mật khẩu mới" autoComplete="new-password" />
     {formError ? <p className="error">{formError}</p> : null}
-    {reset.error ? <p className="error">{String(reset.error)}</p> : null}
-    {resend.error ? <p className="error">{String(resend.error)}</p> : null}
+    {reset.error ? <p className="error">{formatActionError(reset.error)}</p> : null}
+    {resend.error ? <p className="error">{formatActionError(resend.error)}</p> : null}
     <button className="primary" disabled={reset.isPending || code.length < 6 || newPassword.length < 6}>{reset.isPending ? "Đang đặt lại…" : "Đặt mật khẩu mới & đăng nhập"}</button>
     <div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resend.isPending} onClick={() => resend.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resend.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setStep("email"); setCode(""); setNewPassword(""); setConfirm(""); setFormError(""); }}>Dùng email khác</button></div>
   </form>;
 }
 
-function TeacherLoginForm() {
+function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthIntent; onIntentChange?: (intent: AuthIntent) => void }) {
   const queryClient = useQueryClient();
   const [teacherEmail, setTeacherEmail] = useState("");
   const [teacherSentTo, setTeacherSentTo] = useState("");
@@ -4278,7 +4813,7 @@ function TeacherLoginForm() {
     setTeacherPassword("");
     setPendingTeacherSession(null);
     await queryClient.invalidateQueries();
-    toast.success(`Chào ${name}`, status === "pending" ? "Tài khoản của bạn đang chờ duyệt — nhưng bạn dùng được đầy đủ tính năng ngay, không cần chờ." : "Bạn đã đăng nhập vào trang giáo viên.");
+    toast.success(`Chào ${name}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa." : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản.");
   };
   const loginTeacherPassword = useMutation({
     mutationFn: () => api.loginTeacherWithPassword({ email: teacherEmail.trim(), password: teacherPassword }),
@@ -4329,32 +4864,32 @@ function TeacherLoginForm() {
     onCancel={() => { const pending = pendingTeacherSession; setPendingTeacherSession(null); if (pending) void completeTeacherLogin(pending.token, pending.name, pending.status); }}
     busy={setTeacherPasswordAfterCode.isPending}
   />;
+  if (intent === "register") return <TeacherRegistrationFields onSwitchLogin={() => { onIntentChange?.("login"); setView("password"); scrollGateTop(); }} />;
   if (view === "forgot") return <PasswordResetForm audience="teacher" initialEmail={teacherEmail.trim()} onDone={(token, name) => { void completeTeacherLogin(token, name, "approved"); }} onCancel={() => setView("password")} />;
-  if (view === "code") return !teacherSentTo ? <form onSubmit={submitEmailForCode}>
-    <Field label="Email đã đăng ký làm giáo viên"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: giaovien@example.com" /></Field>
+  if (view === "code") return <>{!teacherSentTo ? <form onSubmit={submitEmailForCode}>
+    <Field required label="Email đăng nhập"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
     <small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>
-    {requestTeacherCode.error ? <p className="error">{String(requestTeacherCode.error)}</p> : null}
-    <button className="primary" disabled={requestTeacherCode.isPending || !teacherEmail.trim()}>{requestTeacherCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button>
-    <div className="row-actions"><button type="button" className="text-button" onClick={() => setView("password")}>Đăng nhập bằng mật khẩu</button></div>
+    {requestTeacherCode.error ? <p className="error">{formatActionError(requestTeacherCode.error)}</p> : null}
+    <button className="primary" disabled={requestTeacherCode.isPending || !teacherEmail.trim()}>{requestTeacherCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setView("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { onIntentChange?.("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div>
   </form> : <form onSubmit={(event) => { event.preventDefault(); verifyTeacherCode.mutate(); }}>
-    <Field label={`Mã 6 số đã gửi tới ${teacherSentTo}`}><input value={teacherOtp} onChange={(e) => setTeacherOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
+    <Field required label={`Mã 6 số đã gửi tới ${teacherSentTo}`}><input value={teacherOtp} onChange={(e) => setTeacherOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>
     {teacherDelivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã.</small>}
-    {verifyTeacherCode.error ? <p className="error">{String(verifyTeacherCode.error)}</p> : null}
-    {resendTeacherCode.error ? <p className="error">{String(resendTeacherCode.error)}</p> : null}
-    <button className="primary" disabled={verifyTeacherCode.isPending || teacherOtp.length < 6}>{verifyTeacherCode.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button>
+    {verifyTeacherCode.error ? <p className="error">{formatActionError(verifyTeacherCode.error)}</p> : null}
+    {resendTeacherCode.error ? <p className="error">{formatActionError(resendTeacherCode.error)}</p> : null}
+    <button className="primary" disabled={verifyTeacherCode.isPending || teacherOtp.length < 6}>{verifyTeacherCode.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks />
     <div className="row-actions"><button type="button" className="secondary" disabled={teacherCooldown > 0 || resendTeacherCode.isPending} onClick={() => resendTeacherCode.mutate()}>{teacherCooldown > 0 ? `Gửi lại mã (${teacherCooldown}s)` : resendTeacherCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setTeacherSentTo(""); setTeacherOtp(""); setTeacherDelivery(null); }}>Dùng email khác</button></div>
-  </form>;
+  </form>}</>;
   return <form onSubmit={submitPassword}>
-    <Field label="Email đã đăng ký làm giáo viên"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: giaovien@example.com" /></Field>
+    <Field required label="Email đăng nhập"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
     <PasswordField label="Mật khẩu" value={teacherPassword} onChange={setTeacherPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" />
-    <small className="gate-note">Chưa đăng ký? Về mặt tiền ở trên, bấm “Đăng ký mở lớp miễn phí” để tạo tài khoản giáo viên — dùng được ngay, không cần chờ duyệt.</small>
-    {loginTeacherPassword.error ? <p className="error">{String(loginTeacherPassword.error)}</p> : null}
-    <button className="primary" disabled={loginTeacherPassword.isPending || !teacherEmail.trim() || !teacherPassword}>{loginTeacherPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button>
-    <div className="row-actions"><button type="button" className="text-button" onClick={() => setView("forgot")}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => setView("code")}>Đăng nhập bằng mã email</button></div>
+    <small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>
+    {loginTeacherPassword.error ? <p className="error">{formatActionError(loginTeacherPassword.error)}</p> : null}
+    <button className="primary" disabled={loginTeacherPassword.isPending || !teacherEmail.trim() || !teacherPassword}>{loginTeacherPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
+    <div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setView("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setView("code"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { onIntentChange?.("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div>
   </form>;
 }
 
-function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken, onSession, onStudentLogout, forceStorefront = false, initialTeacherLogin = false }: {
+function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken, onSession, onStudentLogout, forceStorefront = false, initialTeacherLogin = false, initialStudentLogin = false, initialRegister = false, ownerPreview = false }: {
   courses: CourseSummary[];
   onOpen: (id: number) => void;
   studentCode: string;
@@ -4363,37 +4898,75 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   onSession: (token: string) => void;
   onStudentLogout: () => void;
   forceStorefront?: boolean;
-  // Mở bằng ?teacher-login=1 (link trong form đăng ký giáo viên) thì vào
-  // thẳng cổng đăng nhập ở tab Giáo viên, không dừng ở mặt tiền.
+  // Mở bằng ?teacher-login=1 thì vào thẳng cổng đăng nhập ở tab Giáo viên;
+  // ?login=1 (header trang pháp lý) vào tab Học sinh.
   initialTeacherLogin?: boolean;
+  initialStudentLogin?: boolean;
+  initialRegister?: boolean;
+  // Chủ sở hữu xem trước mặt tiền: sửa khối tại chỗ + panel quản trị.
+  ownerPreview?: boolean;
 }) {
-  // Học sinh đã đăng nhập thì chỉ hiện cổng học sinh (mở ở mục Tổng quan),
-  // không hiện lại mặt tiền công khai và form đăng ký lớp ở phía trên.
-  // forceStorefront chỉ dùng cho nút "Mặt tiền" của giáo viên: xem trước
-  // trang công khai đúng như người ngoài thấy, kể cả khi tab đang có sẵn
-  // một phiên học sinh.
   const studentLoggedIn = Boolean(studentCode || sessionToken);
-  // Mục 15: trang ngoài tách thành 2 màn riêng — "Trang chính" (mặt tiền
-  // + đăng ký vào lớp) và "Cổng học sinh" (đăng nhập). Người ngoài thấy
-  // nút "Đăng nhập" rõ ràng ở đầu trang chính thay vì cổng học sinh xếp
-  // chồng bên dưới mặt tiền như trước.
-  const [view, setView] = useState<"home" | "portal">(initialTeacherLogin ? "portal" : "home");
-  // Nút nào trên mặt tiền được bấm ("Cổng học sinh" / "Cổng giáo viên")
-  // thì cổng đăng nhập mở đúng tab đó; ?teacher-login=1 cũng vào thẳng
-  // tab Giáo viên.
+  // Header/trang pháp lý: /?courses=1 (hoặc hash cũ #khoa-hoc) mở trang
+  // danh sách khóa riêng; /?library=1 (hoặc #thu-vien-de-thi) vào thẳng
+  // thư viện — chưa đăng nhập thì cổng đăng nhập hiện trước, đăng nhập
+  // xong rơi đúng tab Thư viện. Không cuộn mặt tiền nữa (Alpha 13/12).
+  const initialParams = (() => { try { return new URLSearchParams(window.location.search); } catch { return new URLSearchParams(); } })();
+  const initialHash = window.location.hash.replace(/^#\/?/, "");
+  const initialLibrary = initialParams.get("library") !== null || initialHash === "thu-vien-de-thi";
+  const initialCourses = !initialLibrary && (initialParams.get("courses") !== null || initialHash === "khoa-hoc");
+  const [view, setView] = useState<"home" | "portal" | "courses">(initialTeacherLogin || initialStudentLogin || initialRegister || initialLibrary ? "portal" : initialCourses ? "courses" : "home");
   const [portalAudience, setPortalAudience] = useState<"student" | "teacher">(initialTeacherLogin ? "teacher" : "student");
-  if (studentLoggedIn && !forceStorefront) {
-    return <StudentPortal courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} />;
+  const [portalIntent, setPortalIntent] = useState<AuthIntent>(initialRegister ? "register" : "login");
+  const [portalSection, setPortalSection] = useState<StudentSection | undefined>(initialLibrary ? "library" : undefined);
+  const [portalNonce, setPortalNonce] = useState(0);
+  const openPortal = (intent: AuthIntent) => { setPortalIntent(intent); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); };
+  // Vào thư viện: đã đăng nhập vào thẳng tab Thư viện; chưa đăng nhập mở
+  // trang đăng nhập và sau khi đăng nhập xong rơi đúng tab Thư viện.
+  const openLibraryPortal = () => {
+    setPortalAudience("student");
+    setPortalIntent("login");
+    setPortalSection("library");
+    setPortalNonce((value) => value + 1);
+    setView("portal");
+  };
+  // Header Thư viện: luôn xử lý tại chỗ — đã đăng nhập vào thẳng tab
+  // Thư viện, chưa đăng nhập mở trang đăng nhập (portalSection=library
+  // nên đăng nhập xong rơi đúng thư viện), không cuộn mặt tiền.
+  const headerLibrary = () => {
+    openLibraryPortal();
+    return true;
+  };
+  // Header Khóa học: mở trang danh sách mọi khóa riêng.
+  const openCoursesPage = () => setView("courses");
+  if (view === "courses") {
+    return <>
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} editable={ownerPreview} />
+      <div className="page-wrap visitor-courses-view">
+        <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
+        <CourseInfoBlock editable={ownerPreview} />
+        <Catalog courses={courses} ownerPreview={false} onOpen={onOpen} />
+      </div>
+      <SiteFooter editable={ownerPreview} />
+    </>;
   }
-  if (view === "portal" && !forceStorefront) {
-    return <div className="page-wrap visitor-portal-view">
-      <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
-      <StudentPortal courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} />
-    </div>;
+  if (studentLoggedIn && !forceStorefront) {
+    return <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />;
+  }
+  if (view === "portal") {
+    return <>
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} />
+      <div className="page-wrap visitor-portal-view">
+        <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
+        <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />
+      </div>
+      <SiteFooter />
+    </>;
   }
   return <>
-    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={(audience) => { setPortalAudience(audience); setView("portal"); }} /></div>
-    <RegistrationEntry />
+    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} editable={ownerPreview} />
+    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryPortal} editable={ownerPreview} /></div>
+    <SiteFooter editable={ownerPreview} />
   </>;
 }
 
@@ -4426,7 +4999,7 @@ function AssistantQuestionDraftCard({ draft }: { draft: AssistantQuestionDraft }
     {draft.questionType !== "essay" ? <p className="assistant-draft-answer"><b>Đáp án:</b> {draft.answerTex || "—"}</p> : null}
     {draft.explanationTex ? <div className="assistant-draft-explanation"><b>{draft.questionType === "essay" ? "Hướng dẫn giải" : "Lời giải"}</b><MathText>{draft.explanationTex}</MathText></div> : null}
     {draft.levelReason ? <p className="assistant-draft-reason"><b>Căn cứ mức độ:</b> {draft.levelReason}</p> : null}
-    <label className="assistant-draft-lesson"><span>Bài học (chọn đúng bài trước khi lưu)</span>
+    <label className="assistant-draft-lesson"><span>Bài học (chọn đúng bài trước khi lưu) <RequiredMark /></span>
       <select aria-label="Bài học cho câu hỏi nháp" value={effectiveChoice} onChange={(e) => setChoice(e.target.value)}>
         <option value="">— Chọn bài học —</option>
         {lessons.map((lesson) => <option key={lesson.id} value={`${lesson.grade}\u0000${lesson.title}`}>{lesson.grade} · {lesson.title}</option>)}
@@ -4574,6 +5147,7 @@ const navIcons = {
   pencil: navIcon(<><path d="M4.2 19.8 5.2 15.8 16.6 4.4a2.12 2.12 0 0 1 3 3L8.2 18.8z" /><path d="M14.6 6.4l3 3" /></>),
   key: navIcon(<><circle cx="8" cy="14.5" r="4.6" /><path d="M11.3 11.2 19.5 3" /><path d="M16.2 6.3l3 3" /><path d="M13.4 9.1l2.4 2.4" /></>),
   library: navIcon(<><path d="M6 3.5h13.5v17H6z" /><path d="M9.5 3.5v17" /><path d="M13 8h3.8M13 11.5h3.8M13 15h3.8" /></>),
+  profile: navIcon(<><circle cx="12" cy="8" r="3.6" /><path d="M5 20c.8-3.4 3.4-5.2 7-5.2s6.2 1.8 7 5.2" /></>),
 };
 // Số đầu tiên trong huy hiệu ("2 việc chờ" → "2") để hiện bong bóng số
 // trên thanh biểu tượng hẹp; huy hiệu đầy đủ vẫn giữ trong tên truy cập.
@@ -4637,58 +5211,53 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
   // chờ" của Tổng quan cũ mất theo — số chưa nộp vẫn xem được trong
   // tab Học sinh.
   const items: TeacherNavItem[] = [
-    { key: "matrices", label: "Đề", hint: isTeacher ? "Ma trận · đề đã tạo · thư viện đề" : "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
-    { key: "studio", label: "Lớp học", hint: isTeacher ? "Soạn lớp · học sinh" : "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} lớp` : undefined, icon: navIcons.book },
+    { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
+    { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
     { key: "teacher-videos", label: "Video", hint: "Kho video bài học · bài giải", icon: navIcons.video },
     { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal} câu` : undefined, icon: navIcons.questions },
+    { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
   ];
-  // Tab "Khóa học" mở cho MỌI giáo viên (05/12): mỗi người bán khóa của
-  // mình, đơn và hướng dẫn thanh toán lọc theo giáo viên ở phía máy chủ.
-  items.unshift({ key: "sales", label: "Khóa học", hint: "Bán khóa học · đơn đăng ký", badge: s.pendingOrders ? `${s.pendingOrders} đơn chờ` : undefined, icon: navIcons.storefront });
+  // Dịch vụ cơ bản cho giáo viên tự đăng ký: Đề (gồm link thi trực
+  // tuyến), Video, Ngân hàng. Bỏ "Khóa học" (studio), "Điểm số" theo
+  // lớp (scores) và không có "Bán khóa học / Thanh toán" (sales).
+  // Quản trị (chủ sở hữu) giữ đủ, gồm sales ở đầu nav.
+  if (isTeacher) return items.filter((item) => item.key !== "studio" && item.key !== "scores");
+  items.unshift({ key: "sales", label: "Bán khóa học / Thanh toán", hint: "Đơn đăng ký · xác nhận thanh toán", badge: s.pendingOrders ? `${s.pendingOrders} đơn chờ` : undefined, icon: navIcons.storefront });
   return items;
 }
 
-// ===== Panel admin quản lý giáo viên ngoài (chỉ chủ sở hữu) =====
-// Giai đoạn 1 miễn phí hoàn toàn, không giới hạn: luồng duyệt chỉ để
-// chống spam/tài khoản rác — giáo viên ở trạng thái chờ duyệt vẫn dùng
-// đầy đủ tính năng như giáo viên đã duyệt. Từ chối chỉ ghi lý do, giữ
-// nguyên trạng thái chờ duyệt; khóa thì đăng xuất mọi phiên của giáo viên
-// đó ngay; mở lại đưa về đã duyệt (hoặc chờ duyệt nếu trước đó chưa duyệt).
+// ===== Panel admin quản lý giáo viên tự đăng ký (chỉ chủ sở hữu) =====
+// Giáo viên tự đăng ký dịch vụ cơ bản, dùng ngay không chờ duyệt.
+// Quản trị không tạo tài khoản giáo viên ở đây — chỉ khóa tài khoản vi
+// phạm (đăng xuất mọi phiên ngay) hoặc mở lại tài khoản đã khóa.
 type TeacherRow = ApiResponse<typeof api, "listTeachers">["teachers"][number];
-const teacherStatusLabels: Record<TeacherRow["status"], string> = { pending: "Chờ duyệt", approved: "Đã duyệt", suspended: "Đã khóa" };
+const teacherStatusLabels: Record<TeacherRow["status"], string> = { pending: "Đã tự đăng ký", approved: "Giáo viên", suspended: "Đã khóa" };
 
 function TeachersAdminPanel() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<"all" | TeacherRow["status"]>("all");
-  const [rejectingId, setRejectingId] = useState<number | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
   const list = useQuery({ queryKey: ["teachers", filter], queryFn: () => api.listTeachers({ status: filter === "all" ? undefined : filter }) });
   const setStatus = useMutation({
-    mutationFn: ({ teacherId, action, reason }: { teacherId: number; action: "approve" | "reject" | "suspend" | "reopen"; reason?: string }) => api.setTeacherStatus({ teacherId, action, reason: reason ?? "" }),
-    onSuccess: async (_result, { action }) => { setRejectingId(null); setRejectReason(""); await queryClient.invalidateQueries({ queryKey: ["teachers"] }); toast.success(action === "approve" ? "Đã duyệt giáo viên" : action === "reject" ? "Đã ghi lý do từ chối" : action === "suspend" ? "Đã khóa tài khoản giáo viên" : "Đã mở lại tài khoản giáo viên", action === "approve" ? "Giáo viên đó đã ở trạng thái đã duyệt." : action === "reject" ? "Giáo viên vẫn ở trạng thái chờ duyệt và vẫn dùng được đầy đủ tính năng." : action === "suspend" ? "Mọi phiên đăng nhập của giáo viên đó đã bị đăng xuất." : ""); },
+    mutationFn: ({ teacherId, action }: { teacherId: number; action: "suspend" | "reopen" }) => api.setTeacherStatus({ teacherId, action, reason: "" }),
+    onSuccess: async (_result, { action }) => { await queryClient.invalidateQueries({ queryKey: ["teachers"] }); toast.success(action === "suspend" ? "Đã khóa tài khoản giáo viên" : "Đã mở lại tài khoản giáo viên", action === "suspend" ? "Mọi phiên đăng nhập của giáo viên đó đã bị đăng xuất." : ""); },
     onError: (error) => toast.fromError(error, "Không cập nhật được trạng thái giáo viên"),
   });
   const teachers = list.data?.teachers ?? [];
   return <section className="teachers-admin">
-    <header className="studio-heading"><div><span>Chỉ chủ sở hữu</span><h1>Giáo viên ngoài</h1><p>Duyệt chỉ để chống spam — giáo viên chờ duyệt vẫn dùng đầy đủ tính năng, miễn phí, không giới hạn.</p></div></header>
+    <header className="studio-heading"><div><span>Chỉ chủ sở hữu</span><h1>Giáo viên tự đăng ký</h1><p>Giáo viên tự đăng ký dịch vụ cơ bản: soạn đề, ngân hàng câu hỏi và video; không bán khóa hay mở lớp. Quản trị chỉ khóa hoặc mở lại tài khoản tại đây.</p></div></header>
     <nav className="bank-tabs" aria-label="Lọc giáo viên theo trạng thái">
       {(["all", "pending", "approved", "suspended"] as const).map((key) => <button key={key} type="button" className={filter === key ? "active" : ""} aria-pressed={filter === key} onClick={() => setFilter(key)}>{key === "all" ? "Tất cả" : teacherStatusLabels[key]}</button>)}
     </nav>
-    {list.isPending ? <div className="loading">Đang tải danh sách giáo viên…</div> : list.error ? <p className="error">Không tải được danh sách giáo viên: {String(list.error)}</p> : teachers.length === 0 ? <div className="inline-empty"><b>Chưa có giáo viên nào{filter === "all" ? "" : ` ở trạng thái “${teacherStatusLabels[filter]}”`}.</b><span>Giáo viên ngoài đăng ký ở mặt tiền công khai — tài khoản mới sẽ hiện tại đây để bạn duyệt.</span></div> : <div className="teachers-list">{teachers.map((teacher) => <article key={teacher.id} className="teacher-admin-row">
+    {list.isPending ? <div className="loading">Đang tải danh sách giáo viên…</div> : list.error ? <p className="error">Không tải được danh sách giáo viên: {String(list.error)}</p> : teachers.length === 0 ? <div className="inline-empty"><b>Chưa có giáo viên nào{filter === "all" ? "" : ` ở trạng thái “${teacherStatusLabels[filter]}”`}.</b><span>Giáo viên tự đăng ký dịch vụ cơ bản sẽ hiện tại đây.</span></div> : <div className="teachers-list">{teachers.map((teacher) => <article key={teacher.id} className="teacher-admin-row">
       <div><b>{teacher.name}</b><small>{teacher.email}{teacher.phone ? ` · ${teacher.phone}` : ""}</small><small>{teacher.subject || "Chưa ghi môn dạy"}{teacher.school ? ` · ${teacher.school}` : ""}</small><small>{teacher.classCount} lớp · {teacher.studentCount} học sinh · Đăng ký {new Date(teacher.createdAt).toLocaleDateString("vi-VN")}</small></div>
       <div className="teacher-admin-status"><span className={`status-pill status-${teacher.status}`}>{teacherStatusLabels[teacher.status]}</span>{teacher.rejectReason ? <small>Lý do từ chối: {teacher.rejectReason}</small> : null}</div>
       <div className="row-actions">
-        {teacher.status === "pending" ? <><button type="button" className="primary" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ teacherId: teacher.id, action: "approve" })}>Duyệt</button><button type="button" className="secondary" disabled={setStatus.isPending} onClick={() => { setRejectingId(teacher.id); setRejectReason(""); }}>Từ chối</button></> : null}
-        {teacher.status === "approved" ? <button type="button" className="danger" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ teacherId: teacher.id, action: "suspend" })}>Khóa tài khoản</button> : null}
+        {teacher.status !== "suspended" ? <button type="button" className="danger" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ teacherId: teacher.id, action: "suspend" })}>Khóa tài khoản</button> : null}
         {teacher.status === "suspended" ? <button type="button" className="primary" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ teacherId: teacher.id, action: "reopen" })}>Mở lại</button> : null}
       </div>
-      {rejectingId === teacher.id ? <form className="teacher-reject-form" onSubmit={(event) => { event.preventDefault(); setStatus.mutate({ teacherId: teacher.id, action: "reject", reason: rejectReason.trim() }); }}>
-        <Field label="Lý do từ chối (giáo viên sẽ thấy lý do này)"><input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} required maxLength={280} placeholder="Ví dụ: Thông tin đăng ký chưa rõ ràng — vui lòng đăng ký lại với tên và trường đầy đủ." /></Field>
-        <div className="row-actions"><button type="submit" className="danger" disabled={setStatus.isPending || !rejectReason.trim()}>Ghi lý do từ chối</button><button type="button" className="text-button" onClick={() => { setRejectingId(null); setRejectReason(""); }}>Hủy</button></div>
-      </form> : null}
     </article>)}</div>}
     {setStatus.error ? <p className="error">{String(setStatus.error)}</p> : null}
-    <p className="gate-note">Lưu ý: “Từ chối” không khóa tính năng — giáo viên vẫn dùng đầy đủ như thường; chỉ “Khóa tài khoản” mới ngăn giáo viên đó đăng nhập.</p>
+    <p className="gate-note">Giáo viên tự đăng ký dùng ngay dịch vụ cơ bản; “Khóa tài khoản” ngăn giáo viên đó đăng nhập và đăng xuất mọi phiên của họ.</p>
   </section>;
 }
 
@@ -4844,7 +5413,62 @@ function AppSearchKindIcon({ kind }: { kind: AppSearchResult["kind"] }) {
   }
 }
 
-function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; status: string } | null }) {
+
+function TeacherScoresView() {
+  const insights = useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}) });
+  const students = insights.data?.students ?? [];
+  const byClass = new Map<string, typeof students>();
+  for (const student of students) { const key = student.className || "Chưa đặt lớp"; byClass.set(key, [...(byClass.get(key) ?? []), student]); }
+  return <section className="studio-home"><header className="studio-heading"><div><span>Điểm kiểm tra · lượt luyện</span><h1>Điểm số</h1><p>Tổng hợp theo lớp và từng học sinh. Chưa có học sinh hoặc chưa ghi điểm thì bảng để trống kèm hướng dẫn.</p></div></header>
+    {insights.isPending ? <div className="loading">Đang tải điểm số…</div> : insights.error ? <p className="error">Không tải được điểm số: {String(insights.error)}</p> : !students.length ? <div className="inline-empty"><b>Chưa có học sinh.</b><span>Tạo lớp, mời học sinh vào bằng mã lớp, rồi ghi điểm trong hồ sơ từng em — điểm sẽ tổng hợp tại đây.</span></div> :
+    [...byClass.entries()].map(([className, rows]) => <section key={className} className="data-panel"><div className="panel-head"><h2>{className}</h2><span>{rows.length} học sinh</span></div>
+      <div className="score-list">{rows.map((student) => <article key={student.id}><div><b>{student.name}</b><span>{student.scores.length} điểm đã ghi · {student.attempts.length} lượt luyện{student.weakTopics.length ? ` · ${student.weakTopics.length} nội dung cần ôn` : ""}</span></div><strong>{student.overallPercent !== null ? `${(student.overallPercent / 10).toFixed(2).replace(".", ",")}/10` : "Chưa có điểm"}</strong></article>)}</div>
+    </section>)}
+  </section>;
+}
+
+function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher = false }: { summary: TeacherSummary; onCreateClass: () => void; onNavigate: (section: TeacherSection) => void; isTeacher?: boolean }) {
+  const queryClient = useQueryClient();
+  const [sampleIds, setSampleIds] = useState<{ courseId?: number; questionId?: number; lessonId?: number }>(() => { try { return JSON.parse(window.localStorage.getItem("ht-sample-data") ?? "{}") as { courseId?: number; questionId?: number; lessonId?: number }; } catch { return {}; } });
+  const createSample = useMutation({
+    mutationFn: async () => {
+      const course = await api.saveCourse({ title: "Lớp mẫu — xóa được", grade: "Lớp 10", description: "Lớp mẫu để thử tính năng. Xóa bằng nút Xóa dữ liệu mẫu.", priceVnd: 0, status: "draft" });
+      const lesson = await api.saveBankLesson({ grade: "Lớp 10", chapter: "Chương mẫu", title: "Bài mẫu — xóa được" });
+      const question = await api.saveBankQuestion({ grade: "Lớp 10", lesson: "Bài mẫu — xóa được", questionType: "multiple_choice", level: 1, promptTex: "Câu hỏi mẫu: $1+1$ bằng bao nhiêu?", options: ["1", "2", "3", "4"], answerTex: "B", explanationTex: "$1+1=2$.", tags: "Mẫu", status: "draft" });
+      return { courseId: course.id, lessonId: lesson.id, questionId: question.id };
+    },
+    onSuccess: async (ids) => { setSampleIds(ids); try { window.localStorage.setItem("ht-sample-data", JSON.stringify(ids)); } catch { /* giữ trong phiên */ } await queryClient.invalidateQueries(); toast.success("Đã tạo dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã sẵn sàng để thử — xóa bằng một nút khi xong."); },
+    onError: (error) => toast.fromError(error, "Không tạo được dữ liệu mẫu"),
+  });
+  const deleteSample = useMutation({
+    mutationFn: async () => {
+      if (sampleIds.questionId) await api.deleteBankQuestion({ id: sampleIds.questionId });
+      if (sampleIds.lessonId) await api.deleteBankLesson({ id: sampleIds.lessonId }).catch(() => undefined);
+      if (sampleIds.courseId) await api.deleteCourse({ id: sampleIds.courseId });
+    },
+    onSuccess: async () => { setSampleIds({}); try { window.localStorage.removeItem("ht-sample-data"); } catch { /* bỏ qua */ } await queryClient.invalidateQueries(); toast.success("Đã xóa dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã được gỡ."); },
+    onError: (error) => toast.fromError(error, "Không xóa được dữ liệu mẫu"),
+  });
+  // Giáo viên tự đăng ký (dịch vụ cơ bản): checklist chỉ gồm việc thuộc
+  // dịch vụ cơ bản — không tạo lớp/khóa, không dữ liệu mẫu có lớp mẫu.
+  const steps = isTeacher ? [
+    { done: summary.bankTotal > 0, label: "Thêm câu hỏi vào ngân hàng", action: () => onNavigate("bank-questions") },
+    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: () => onNavigate("matrices") },
+    { done: summary.exams > 0, label: "Sinh đề và gửi link / mã đề cho học sinh", action: () => onNavigate("matrices") },
+  ] : [
+    { done: summary.courses > 0, label: "Tạo lớp đầu tiên", action: onCreateClass },
+    { done: summary.bankTotal > 0, label: "Thêm bài học và câu hỏi vào ngân hàng", action: () => onNavigate("bank-questions") },
+    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: () => onNavigate("matrices") },
+    { done: summary.exams > 0, label: "Sinh đề từ ma trận", action: () => onNavigate("matrices") },
+  ];
+  if (steps.every((step) => step.done) && !sampleIds.courseId) return null;
+  return <section className="data-panel" aria-label="Checklist bắt đầu cho giáo viên mới"><div className="panel-head"><h2>Bắt đầu trong {steps.length} bước</h2><span>{isTeacher ? "Giáo viên · dịch vụ cơ bản" : "Giáo viên mới"}</span></div>
+    <ol>{steps.map((step) => <li key={step.label}><span>{step.done ? "✓" : "○"} {step.label}</span>{step.done ? null : <button type="button" className="text-button" onClick={step.action}>Làm ngay →</button>}</li>)}</ol>
+    {isTeacher ? null : <div className="row-actions">{sampleIds.courseId ? <button type="button" className="danger" disabled={deleteSample.isPending} onClick={() => deleteSample.mutate()}>{deleteSample.isPending ? "Đang xóa…" : "Xóa dữ liệu mẫu"}</button> : <button type="button" className="secondary" disabled={createSample.isPending} onClick={() => createSample.mutate()}>{createSample.isPending ? "Đang tạo…" : "Tạo lớp mẫu + ngân hàng mẫu để thử"}</button>}</div>}
+  </section>;
+}
+
+function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; school?: string; status: string } | null }) {
   // Khung phải giữ trạng thái RIÊNG: bấm một biểu tượng pill thì kết quả
   // của nó mở rộng NGAY BÊN DƯỚI thanh pill trong chính khung phải —
   // khung giữa không đổi. Áp dụng cho cả 3 thẻ cũ (thêm câu hỏi, giao
@@ -4869,8 +5493,8 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
   // khẩu owner riêng, đặt lại bằng bun run owner:reset — không qua đây).
   const [passwordFormOpen, setPasswordFormOpen] = useState(false);
   const changeTeacherPassword = useMutation({
-    mutationFn: (newPassword: string) => api.setTeacherPassword({ newPassword, teacherToken: getTeacherToken() ?? "" }),
-    onSuccess: () => { setPasswordFormOpen(false); toast.success("Đã đổi mật khẩu", "Lần sau đăng nhập bằng mật khẩu mới."); },
+    mutationFn: (input: { newPassword: string; currentPassword?: string }) => api.setTeacherPassword({ ...input, teacherToken: getTeacherToken() ?? "" }),
+    onSuccess: () => { setPasswordFormOpen(false); toast.success("Đã đổi mật khẩu", "Lần sau đăng nhập bằng mật khẩu mới. Các phiên khác đã bị đăng xuất."); },
     onError: (error) => toast.fromError(error, "Không đổi được mật khẩu"),
   });
   // Tự xóa tài khoản (Apple 5.1.1): chỉ giáo viên ngoài — chủ sở hữu
@@ -4878,8 +5502,17 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
   // lượng khóa học / đề thư viện / đơn chưa xử lý nếu bị chặn.
   const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
   const [deleteBlockers, setDeleteBlockers] = useState<{ courses: number; libraryExams: number; pendingOrders: number } | null>(null);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", school: teacher?.school ?? "" });
+  const updateProfile = useMutation({
+    mutationFn: () => api.updateTeacherProfile(profileForm),
+    onSuccess: async () => { setProfileOpen(false); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã cập nhật hồ sơ", "Tên và email đăng nhập mới đã được lưu."); },
+    onError: (error) => toast.fromError(error, "Không cập nhật được hồ sơ"),
+  });
   const deleteTeacherAccount = useMutation({
-    mutationFn: () => api.deleteTeacherAccount({}),
+    mutationFn: () => api.deleteTeacherAccount({ currentPassword: deletePassword || undefined }),
     onSuccess: (result) => {
       if (result.blocked) { setDeleteBlockers({ courses: result.courses, libraryExams: result.libraryExams, pendingOrders: result.pendingOrders }); return; }
       setTeacherToken(null); window.location.reload();
@@ -4908,10 +5541,11 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
     <div className="muse-profile">
       {isTeacher ? <><TeacherAvatarGraphic kind="mascot" preset="mint" url={null} size={68} />
       <b className="muse-profile-name">{teacher?.name ?? "Giáo viên"}</b>
-      <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · {teacher?.status === "approved" ? "Đã duyệt" : "Chờ duyệt"}</span>
-      <button type="button" className="text-button muted" disabled={teacherLogout.isPending} onClick={() => teacherLogout.mutate()}>{teacherLogout.isPending ? "Đang đăng xuất…" : "Đăng xuất"}</button>
-      <button type="button" className="text-button muted" onClick={() => setPasswordFormOpen((value) => !value)}>Đổi mật khẩu</button>
-      <button type="button" className="text-button danger-text" onClick={() => setDeleteAccountOpen((value) => !value)}>Xóa tài khoản</button></> : <><TeacherAvatarMenu />
+      <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · {teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</span>
+      <div className="profile-action-row">
+        <button type="button" className="text-button muted" onClick={() => { setProfileForm({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", school: teacher?.school ?? "" }); setProfileOpen((value) => !value); }}>Hồ sơ</button>
+        <button type="button" className="text-button muted" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>Tài khoản</button>
+      </div></> : <><TeacherAvatarMenu />
       <b className="muse-profile-name">Giáo viên</b>
       <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · Quản trị</span>
       {/* Đăng xuất owner thì dọn HẾT cache (không chỉ workspace): các
@@ -4919,21 +5553,42 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
           vi chủ sở hữu — để lại là bộ đếm hiện số cũ sau khi đổi tài khoản. */}
       <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/owner/logout", { method: "POST", credentials: "same-origin" }); } catch { /* vẫn thoát khỏi trang quản trị */ } await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
     </div>
-    {isTeacher && passwordFormOpen ? <div className="teacher-panel-result"><PasswordSetForm title="Đổi mật khẩu đăng nhập của bạn." submitLabel="Đổi mật khẩu" cancelLabel="Hủy" busy={changeTeacherPassword.isPending} onSubmit={(password) => changeTeacherPassword.mutate(password)} onCancel={() => setPasswordFormOpen(false)} /></div> : null}
-    {isTeacher && deleteAccountOpen ? <div className="teacher-panel-result delete-account-box" role="alertdialog" aria-label="Xác nhận xóa tài khoản">
-      <b>Xóa tài khoản giáo viên?</b>
-      <p>Thao tác này không thể hoàn tác. Sẽ xóa vĩnh viễn tài khoản, phiên đăng nhập, thông báo đẩy và thông tin thanh toán đã lưu của bạn.</p>
-      <p>Bạn chỉ xóa được khi không còn khóa học, đề thư viện hay đơn chưa xử lý nào — hãy xóa các nội dung đó trong trang quản trị trước.</p>
-      {deleteBlockers ? <p className="danger-text">Chưa xóa được vì bạn còn: {[
-        deleteBlockers.courses ? `${deleteBlockers.courses} khóa học` : null,
-        deleteBlockers.libraryExams ? `${deleteBlockers.libraryExams} đề thư viện` : null,
-        deleteBlockers.pendingOrders ? `${deleteBlockers.pendingOrders} đơn chưa xử lý` : null,
-      ].filter(Boolean).join(" · ")}. Hãy xóa hoặc xử lý xong rồi thử lại.</p> : null}
-      <div className="form-actions">
-        <button type="button" className="danger" disabled={deleteTeacherAccount.isPending} onClick={() => deleteTeacherAccount.mutate()}>{deleteTeacherAccount.isPending ? "Đang xóa…" : "Xóa tài khoản của tôi"}</button>
-        <button type="button" className="secondary" onClick={() => { setDeleteAccountOpen(false); setDeleteBlockers(null); }}>Hủy</button>
+    {isTeacher && accountOpen ? <section className="teacher-panel-result account-section" aria-label="Tài khoản giáo viên">
+      <h3 className="settings-section-title">Tài khoản</h3>
+      <dl className="account-info">
+        <div><dt>Họ và tên</dt><dd>{teacher?.name ?? "Giáo viên"}</dd></div>
+        <div><dt>Email (Gmail)</dt><dd>{teacher?.email ?? "—"}</dd></div>
+        <div><dt>Tên đăng nhập</dt><dd>{teacher?.email ?? "—"}</dd></div>
+        {teacher?.phone ? <div><dt>Số điện thoại</dt><dd>{teacher.phone}</dd></div> : null}
+        {teacher?.subject ? <div><dt>Môn dạy</dt><dd>{teacher.subject}</dd></div> : null}
+        {teacher?.school ? <div><dt>Trường đang dạy</dt><dd>{teacher.school}</dd></div> : null}
+        <div><dt>Trạng thái</dt><dd>{teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</dd></div>
+      </dl>
+      <button type="button" className="text-button" onClick={() => setPasswordFormOpen((value) => !value)}>Đổi mật khẩu</button>
+      {passwordFormOpen ? <PasswordSetForm requireCurrent title="Đổi mật khẩu đăng nhập của bạn — nhập đúng mật khẩu cũ mới đổi được." submitLabel="Đổi mật khẩu" cancelLabel="Hủy" busy={changeTeacherPassword.isPending} onSubmit={(password, currentPassword) => changeTeacherPassword.mutate({ newPassword: password, currentPassword })} onCancel={() => setPasswordFormOpen(false)} /> : null}
+      <div className="settings-section"><button type="button" className="text-button" disabled={teacherLogout.isPending} onClick={() => teacherLogout.mutate()}>{teacherLogout.isPending ? "Đang đăng xuất…" : "Đăng xuất"}</button></div>
+      <div className="settings-section settings-section-danger">
+        <button type="button" className="text-button danger-text" onClick={() => setDeleteAccountOpen((value) => !value)}>Xóa tài khoản</button>
+        {deleteAccountOpen ? <div className="delete-account-box" role="alertdialog" aria-label="Xác nhận xóa tài khoản">
+          <b>Xóa tài khoản giáo viên?</b>
+          <p>Cảnh báo: thao tác này không thể hoàn tác. Sẽ xóa vĩnh viễn tài khoản, phiên đăng nhập, thông báo đẩy và thông tin thanh toán đã lưu của bạn.</p>
+          <p>Bạn chỉ xóa được khi không còn khóa học, đề thư viện hay đơn chưa xử lý nào — hãy xóa các nội dung đó trong trang quản trị trước.</p>
+          <PasswordField label="Mật khẩu hiện tại để xác nhận" value={deletePassword} onChange={setDeletePassword} placeholder="Nhập mật khẩu đang dùng" autoComplete="current-password" />
+          {deleteBlockers ? <p className="danger-text">Chưa xóa được vì bạn còn: {[deleteBlockers.courses ? `${deleteBlockers.courses} khóa học` : null, deleteBlockers.libraryExams ? `${deleteBlockers.libraryExams} đề thư viện` : null, deleteBlockers.pendingOrders ? `${deleteBlockers.pendingOrders} đơn chưa xử lý` : null].filter(Boolean).join(" · ")}. Hãy xóa hoặc xử lý xong rồi thử lại.</p> : null}
+          <div className="form-actions"><button type="button" className="danger" disabled={deleteTeacherAccount.isPending} onClick={() => deleteTeacherAccount.mutate()}>{deleteTeacherAccount.isPending ? "Đang xóa…" : "Xóa tài khoản của tôi"}</button><button type="button" className="secondary" onClick={() => { setDeleteAccountOpen(false); setDeleteBlockers(null); }}>Hủy</button></div>
+        </div> : null}
       </div>
-    </div> : null}
+    </section> : null}
+    {isTeacher && profileOpen ? <form className="teacher-panel-result" onSubmit={(event) => { event.preventDefault(); updateProfile.mutate(); }}>
+      <p className="gate-note">Hồ sơ giáo viên — sửa tên, email đăng nhập và thông tin liên hệ.</p>
+      <Field required label="Họ và tên"><input value={profileForm.name} onChange={(e) => setProfileForm((c) => ({ ...c, name: e.target.value }))} required minLength={2} maxLength={120} autoComplete="name" /></Field>
+      <Field required label="Email đăng nhập"><input type="email" value={profileForm.email} onChange={(e) => setProfileForm((c) => ({ ...c, email: e.target.value }))} required maxLength={200} autoComplete="email" /></Field>
+      <Field label="Số điện thoại"><input value={profileForm.phone} onChange={(e) => setProfileForm((c) => ({ ...c, phone: e.target.value }))} maxLength={30} autoComplete="tel" /></Field>
+      <Field label="Môn dạy"><input value={profileForm.subject} onChange={(e) => setProfileForm((c) => ({ ...c, subject: e.target.value }))} maxLength={80} /></Field>
+      <Field label="Trường đang dạy"><input value={profileForm.school} onChange={(e) => setProfileForm((c) => ({ ...c, school: e.target.value }))} maxLength={140} /></Field>
+      {updateProfile.error ? <p className="error">{String(updateProfile.error)}</p> : null}
+      <div className="form-actions"><button type="submit" className="primary" disabled={updateProfile.isPending}>{updateProfile.isPending ? "Đang lưu…" : "Lưu hồ sơ"}</button><button type="button" className="secondary" onClick={() => setProfileOpen(false)}>Hủy</button></div>
+    </form> : null}
     {/* Tái cấu trúc nav (05/12): các mục quản trị cũ ở khung trái /
         sheet "Thêm" chuyển vào panel hồ sơ này — bấm thì điều hướng
         đúng section như cũ. "Khóa học" giờ là tab đầu tiên ở khung
@@ -4988,7 +5643,7 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
         })}
       </div> : <div className="search-empty compact">
         <b>Không tìm thấy kết quả nào cho “{search.data.query}”</b>
-        <span>Thử từ khóa ngắn hơn hoặc kiểm tra lại chính tả — tìm kiếm bao quát khóa học, câu hỏi, đề, ma trận, học sinh, video và nhiệm vụ trong phạm vi này.</span>
+        <span>Thử từ khóa ngắn hơn hoặc kiểm tra lại chính tả — kết quả chỉ gồm nội dung trong phạm vi tài khoản của bạn.</span>
       </div>) : <p className="teacher-panel-note">Gõ từ khóa rồi bấm Tìm — kết quả hiện ngay bên dưới, nhóm theo loại. Bấm một kết quả để mở đúng mục đó ở khung giữa.</p>}
     </div> : null}
     {quickKey === "history" ? <div className="teacher-panel-result teacher-panel-history" role="region" aria-label="Lịch sử làm việc — mở rộng trong khung phải">
@@ -5020,7 +5675,7 @@ export function App() {
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
   // query key với màn con nên mở tab ra là có dữ liệu ngay, không tải
   // trùng) — gọi không gán biến để khỏi vướng noUnusedLocals.
-  useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), enabled: teacherScope });
+  useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), enabled: Boolean(workspace.data?.isOwner) });
   useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}), enabled: teacherScope });
   // Luồng chào mừng chỉ dành cho chủ sở hữu — giáo viên ngoài không đi luồng này.
   const onboarding = useQuery({ queryKey: ["teacher-onboarding"], queryFn: () => api.getTeacherOnboarding({}), enabled: Boolean(workspace.data?.isOwner) });
@@ -5161,6 +5816,15 @@ export function App() {
   const [studentSession, setStudentSession] = useState(() => { try { return window.localStorage.getItem("ht-student-session") ?? ""; } catch { return ""; } });
   const onStudentCode = (code: string) => { setStudentCode(code); try { if (code) window.localStorage.setItem("ht-student-code", code); else window.localStorage.removeItem("ht-student-code"); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ } };
   const onStudentSession = (token: string) => { setStudentSession(token); try { if (token) window.localStorage.setItem("ht-student-session", token); else window.localStorage.removeItem("ht-student-session"); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ } };
+  // Giao diện sáng/tối theo tài khoản (Alpha 13/12): khách mặc định
+  // sáng; đã đăng nhập thì áp lựa chọn đã lưu của đúng HS/GV/admin đó;
+  // đăng xuất (mất phiên/tài khoản) tự về sáng.
+  useEffect(() => {
+    if (workspace.data?.isOwner) syncAccountTheme({ kind: "owner" });
+    else if (workspace.data?.teacher) syncAccountTheme({ kind: "teacher" });
+    else if (studentSession || studentCode) syncAccountTheme({ kind: "student", accessCode: studentCode || undefined, sessionToken: studentSession || undefined });
+    else if (workspace.data) syncAccountTheme(null);
+  }, [workspace.data, studentSession, studentCode]);
   const onStudentLogout = () => {
     // AUD-15: thu hồi phiên ở máy chủ TRƯỚC khi xóa localStorage
     // (best-effort: lỗi mạng cũng vẫn xóa localStorage và đăng xuất như thường).
@@ -5169,6 +5833,9 @@ export function App() {
       void api.studentLogout({ sessionToken: token }).catch(() => undefined);
     }
     onStudentCode(""); onStudentSession("");
+    // Đăng xuất xong URL phải về trang chủ công khai, không còn
+    // /hoc/nhiem-vu của phiên học sinh (review HS 12/12).
+    try { window.history.replaceState({}, "", "/"); } catch { /* giữ nguyên URL */ }
   };
   // AUD-40: mở/đóng chi tiết khóa học qua entry pushState riêng để nút
   // Back đi ngược đúng từng trang và F5 mở lại đúng chỗ; nút "← Quay
@@ -5176,7 +5843,12 @@ export function App() {
   const openCourseDetail = (id: number) => { setSelectedId(id); pushHistoryDetail({ kind: "course", id }); };
   const closeCourseDetail = () => { if (selectedId === null || !closeHistoryDetail({ kind: "course", id: selectedId })) setSelectedId(null); };
   const openLearnerCourse = (courseId: number, lessonId?: number) => { setLearnerLessonId(lessonId ?? null); setLearnerCourseId(courseId); pushHistoryDetail({ kind: "learner-course", id: courseId, lessonId: lessonId ?? null }); };
-  const closeLearnerCourse = () => { if (learnerCourseId === null || !closeHistoryDetail({ kind: "learner-course", id: learnerCourseId })) { setLearnerCourseId(null); setLearnerLessonId(null); } };
+  const [previewReturnCourseId, setPreviewReturnCourseId] = useState<number | null>(null);
+  const openPreviewCourse = (courseId: number) => { setPreviewReturnCourseId(courseId); openLearnerCourse(courseId); };
+  const closeLearnerCourse = () => {
+    if (previewReturnCourseId !== null) { setLearnerCourseId(null); setLearnerLessonId(null); setSelectedId(previewReturnCourseId); setPreviewReturnCourseId(null); setTeacherSection("studio"); return; }
+    if (learnerCourseId === null || !closeHistoryDetail({ kind: "learner-course", id: learnerCourseId })) { setLearnerCourseId(null); setLearnerLessonId(null); }
+  };
   const [deleteCourseId, setDeleteCourseId] = useState<number | null>(null);
   // Sao chép mã lớp trong danh sách khóa học (giáo viên ngoài thấy mã ở
   // đây dạng text — phản hồi của Alpha 10/12).
@@ -5200,7 +5872,7 @@ export function App() {
       return new URLSearchParams(hash).get("register") ?? "";
     } catch { return ""; }
   })();
-  if (registerToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicRegistrationForm token={registerToken} /></div>;
+  if (registerToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} /><PublicRegistrationForm token={registerToken} /><SiteFooter /></div>;
   // Đăng ký giáo viên ngoài: người ngoài mở ?teacher-register=1 (hoặc
   // #teacher-register) thì thấy form công khai — không cần đăng nhập,
   // không phụ thuộc trạng thái tải workspace.
@@ -5215,6 +5887,17 @@ export function App() {
   // Link "Đã đăng ký rồi? Đăng nhập giáo viên" trong form đăng ký: mở
   // ?teacher-login=1 (hoặc #teacher-login) thì vào thẳng cổng đăng nhập
   // ở tab Giáo viên, khỏi dừng ở mặt tiền rồi tự tìm nút chuyển tab.
+  const studentLogin = (() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("login") || params.get("auth") === "login") return true;
+      const hash = window.location.hash.replace(/^#\/?/, "");
+      return new URLSearchParams(hash).get("login") !== null;
+    } catch { return false; }
+  })();
+  const studentRegister = (() => {
+    try { return new URLSearchParams(window.location.search).get("auth") === "register"; } catch { return false; }
+  })();
   const teacherLogin = (() => {
     try {
       if (new URLSearchParams(window.location.search).get("teacher-login")) return true;
@@ -5226,7 +5909,7 @@ export function App() {
   // — không mặt tiền, không cổng học sinh, không workspace — và không phụ
   // thuộc trạng thái tải workspace (đặt trước mọi nhánh khác như register).
   const examToken = parseExamLinkToken();
-  if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /></div>;
+  if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><SiteFooter /></div>;
   if (workspace.isPending) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="loading full">Đang mở không gian học…</div></div>;
   if (workspace.error || !workspace.data) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><p className="error full">Không thể tải dữ liệu: {String(workspace.error)}</p></div>;
   const data = workspace.data;
@@ -5242,14 +5925,14 @@ export function App() {
       pendingOrders: data.pendingOrders,
     };
   })();
-  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /></div>;
+  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} onLibrary={() => { if (studentCode || studentSession) { window.location.assign("/hoc/thu-vien"); return true; } return false; }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><SiteFooter /></div>;
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
-  if (!data.isOwner && !data.teacher) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} initialTeacherLogin={teacherLogin} /></div>;
+  if (!data.isOwner && !data.teacher) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
   // thêm thanh báo đang xem trước kèm nút thoát.
-  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền — đúng như người ngoài nhìn thấy trang này.</span><button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront /></div>;
+  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền — nhấp đúp vào khối chữ để sửa tại chỗ; panel quản trị mặt tiền ở cuối trang.</span><button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={data.isOwner} /></div>;
   // Luồng chào mừng giáo viên mới: chỉ hiện khi máy chủ báo cần (hồ sơ chưa
   // hoàn tất và chưa có dữ liệu cũ, hoặc giáo viên mở lại chủ động từ menu
   // avatar). Giáo viên đã có khóa học / học sinh như hiện tại không bị bắt
@@ -5268,13 +5951,18 @@ export function App() {
   const teacherNavByKey = new Map(navItems.map((item) => [item.key, item]));
   const teacherBottomTabs: BottomNavItem[] = [
     { key: "matrices", label: "Đề", icon: navIcons.matrix, badge: teacherNavByKey.get("matrices")?.badge, active: teacherSection === "matrices", onSelect: () => pickTeacherSection("matrices") },
-    { key: "studio", label: "Lớp học", icon: navIcons.book, badge: teacherNavByKey.get("studio")?.badge, active: teacherSection === "studio" || teacherSection === "students", onSelect: () => pickTeacherSection("studio") },
+    { key: "studio", label: "Khóa học", icon: navIcons.book, badge: teacherNavByKey.get("studio")?.badge, active: teacherSection === "studio" || teacherSection === "students", onSelect: () => pickTeacherSection("studio") },
     { key: "teacher-videos", label: "Video", icon: navIcons.video, badge: teacherNavByKey.get("teacher-videos")?.badge, active: teacherSection === "teacher-videos", onSelect: () => pickTeacherSection("teacher-videos") },
     { key: "bank-questions", label: "Ngân hàng", icon: navIcons.questions, badge: teacherNavByKey.get("bank-questions")?.badge, active: teacherSection === "bank-lessons" || teacherSection === "bank-questions", onSelect: () => pickTeacherSection("bank-questions") },
   ];
-  // Tab "Khóa học" mở cho MỌI giáo viên (05/12) — xem ghi chú ở
-  // teacherNavItems.
-  teacherBottomTabs.unshift({ key: "sales", label: "Khóa học", icon: navIcons.storefront, badge: teacherNavByKey.get("sales")?.badge, active: teacherSection === "sales", onSelect: () => pickTeacherSection("sales") });
+  // Dịch vụ cơ bản: giáo viên tự đăng ký không có tab Khóa học/Lớp học
+  // (studio) và Bán khóa học (sales) ở bottom nav; quản trị giữ đủ.
+  if (isTeacher) {
+    const studioIndex = teacherBottomTabs.findIndex((tab) => tab.key === "studio");
+    if (studioIndex >= 0) teacherBottomTabs.splice(studioIndex, 1);
+  } else {
+    teacherBottomTabs.unshift({ key: "sales", label: "Bán khóa học", icon: navIcons.storefront, badge: teacherNavByKey.get("sales")?.badge, active: teacherSection === "sales", onSelect: () => pickTeacherSection("sales") });
+  }
   // Tái cấu trúc nav (05/12): "Lớp học" + "Học sinh" gộp thành MỘT mục
   // khung trái (key "studio", label "Lớp học") — hàng tab phụ Lớp học |
   // Học sinh ở đầu khung, nội dung mỗi tab giữ nguyên như trước khi gộp.
@@ -5282,23 +5970,25 @@ export function App() {
   // chỗ gọi pickTeacherSection("students") không đổi. "Tổng quan" và
   // "Xem trang học" đã bỏ; mục "Đề" / Video / Ngân hàng
   // render qua QuestionBank với variant riêng (xem map variant bên dưới).
-  const centerContent = teacherSection === "studio" || teacherSection === "students" ? <div className="studio-home-wrap">
+  const centerContent = isTeacher && (teacherSection === "studio" || teacherSection === "students" || teacherSection === "sales" || teacherSection === "scores") ? <section className="studio-home"><header className="studio-heading"><div><span>Dịch vụ cơ bản</span><h1>Mục này không thuộc dịch vụ cơ bản.</h1></div></header><p className="gate-note">Giáo viên tự đăng ký dùng dịch vụ cơ bản: soạn đề (gồm gửi link / mã đề), ngân hàng câu hỏi và video. Bán khóa học, mở lớp, quản lý lớp và điểm số theo lớp không thuộc dịch vụ cơ bản.</p><div className="row-actions"><button type="button" className="primary" onClick={() => pickTeacherSection("matrices")}>Vào mục Đề →</button><button type="button" className="secondary" onClick={() => pickTeacherSection("bank-questions")}>Ngân hàng câu hỏi</button><button type="button" className="secondary" onClick={() => pickTeacherSection("teacher-videos")}>Video</button></div></section>
+    : teacherSection === "studio" || teacherSection === "students" ? <div className="studio-home-wrap">
     {/* Mục 12: khi đang mở chi tiết một khóa học thì ẩn hàng tab Lớp học |
         Học sinh — trang chi tiết đã có hàng tab con riêng của nó, tránh 2
         hàng tab chồng nhau. */}
-    {selected ? null : <nav className="bank-tabs cols-2" aria-label="Chọn Lớp học hoặc Học sinh">
-      <button type="button" className={teacherSection === "studio" ? "active" : ""} aria-pressed={teacherSection === "studio"} onClick={() => pickTeacherSection("studio")}>Lớp học</button>
+    {selected ? null : <nav className="bank-tabs cols-2" aria-label="Chọn Khóa học hoặc Học sinh">
+      <button type="button" className={teacherSection === "studio" ? "active" : ""} aria-pressed={teacherSection === "studio"} onClick={() => pickTeacherSection("studio")}>Khóa học</button>
       <button type="button" className={teacherSection === "students" ? "active" : ""} aria-pressed={teacherSection === "students"} onClick={() => pickTeacherSection("students")}>Học sinh</button>
     </nav>}
     {teacherSection === "students" ? <InsightsView tab={studentTab} onTabChange={setStudentTab} focusStudentId={studentFocusId} focusSignal={studentFocusSignal} isTeacher={isTeacher} />
-    : selected ? <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openLearnerCourse(selected.id)} />
+    : selected ? <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openPreviewCourse(selected.id)} />
     : creating ? <><button className="text-button" onClick={() => setCreating(false)}>← Quay lại</button><CourseForm isTeacher={isTeacher} onDone={(id) => { setCreating(false); openCourseDetail(id); }} /></>
-    : data.courses.length === 0 ? <EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} />
-        : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} {isTeacher ? "lớp đang mở" : "khóa đang mở bán"}</span><h1>Tiếp tục biên soạn</h1></div><button className="primary" onClick={() => setCreating(true)}>{isTeacher ? "+ Lớp học mới" : "+ Khóa học mới"}</button></header><SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} /><div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (isTeacher && course.priceVnd === 0 ? "Đang mở" : "Đang mở bán") : "Bản nháp"}</span><h2>{course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? (course.priceVnd > 0 ? money.format(course.priceVnd) : course.classCode ? `Mã lớp: ${course.classCode}` : "Chưa có mã lớp") : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
+    : data.courses.length === 0 ? <><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} /><EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} /></>
+        : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
   </div>
+    : teacherSection === "scores" ? <TeacherScoresView />
     : teacherSection === "sales" ? <OrdersView paymentInstructions={data.paymentInstructions} />
-    : isBankSection(teacherSection) ? <QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions" ở lại Ngân hàng; "videos" là mục Video.
-      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : next === "questions" ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} />
+    : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions" ở lại Ngân hàng; "videos" là mục Video.
+      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : next === "questions" ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
     : teacherSection === "teachers" ? <TeachersAdminPanel />
     : teacherSection === "ai-settings" ? <AiSettingsView />
     : null;

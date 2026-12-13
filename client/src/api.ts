@@ -63,7 +63,7 @@ export const api = new Proxy(rawApi, {
 import type { ApiRequest as ShimApiRequest, ApiResponse as ShimApiResponse } from "./standalone/client-shim";
 export type { ApiRequest, ApiResponse } from "./standalone/client-shim";
 
-// ===== Link thi kiểu Azota: /thi/<token> =====
+// ===== Link thi trực tuyến: /thi/<token> =====
 // Các kiểu dưới đây SUY RA TRỰC TIẾP từ contract máy chủ
 // (server/src/actions.ts) qua ApiRequest/ApiResponse — máy chủ đổi contract
 // thì client báo lỗi biên dịch ngay thay vì lệch ngầm. Quy ước cần nhớ:
@@ -104,3 +104,15 @@ export interface ExamLinkActions {
   getExamLinkResults: (args: { linkId: number }) => Promise<{ attempts: ExamLinkAttemptRow[] }>;
 }
 
+// ===== Thư viện đề + thao tác hàng loạt kiểu Gmail (13/12/2026) =====
+// Nháp (status draft) tách khỏi Riêng tư (visibility private): duyệt
+// thành hoàn thiện không tự công khai; chỉ đề/câu hoàn thiện mới đổi
+// được công khai (địa cầu) / riêng tư (khóa). Kiểu suy ra trực tiếp từ
+// contract máy chủ như các kiểu link thi ở trên.
+export type LibraryExamSummary = ShimApiResponse<typeof api, "listExamLibrary">["exams"][number];
+export type LibraryExamDetail = NonNullable<ShimApiResponse<typeof api, "getExamLibraryItem">["exam"]>;
+export type BulkStatusAction = ShimApiRequest<typeof api, "bulkUpdateLibraryExams">["action"];
+export type BulkUpdateLibraryExamsRequest = ShimApiRequest<typeof api, "bulkUpdateLibraryExams">;
+export type BulkUpdateLibraryExamsResponse = ShimApiResponse<typeof api, "bulkUpdateLibraryExams">;
+export type BulkUpdateBankQuestionsRequest = ShimApiRequest<typeof api, "bulkUpdateBankQuestions">;
+export type BulkUpdateBankQuestionsResponse = ShimApiResponse<typeof api, "bulkUpdateBankQuestions">;

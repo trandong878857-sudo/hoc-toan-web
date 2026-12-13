@@ -70,6 +70,9 @@ export const orders = sqliteTable("orders", {
 
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
+  // Giao diện sáng/tối của admin/chủ sở hữu (migration 0056): mặc định
+  // sáng; chỉ đổi khi chính admin bấm nút, lưu theo tài khoản.
+  ownerThemeMode: text("owner_theme_mode", { enum: ["light", "dark"] }).notNull().default("light"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -160,6 +163,8 @@ export const students = sqliteTable("students", {
   pushReminderTime: text("push_reminder_time").notNull().default("19:00"),
   pushExamReminders: integer("push_exam_reminders", { mode: "boolean" }).notNull().default(true),
   pushAnnouncements: integer("push_announcements", { mode: "boolean" }).notNull().default(true),
+  // Giao diện sáng/tối riêng của học sinh (migration 0056), mặc định sáng.
+  themeMode: text("theme_mode", { enum: ["light", "dark"] }).notNull().default("light"),
   lastPushReminderDate: text("last_push_reminder_date"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -214,6 +219,18 @@ export const pushExamRemindersSent = sqliteTable("push_exam_reminders_sent", {
   examId: text("exam_id").notNull(),
   daysBefore: integer("days_before").notNull(),
   sentDate: text("sent_date").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+// Hộp thư thông báo của học sinh (migration 0054): mỗi thông báo giáo
+// viên gửi cho lớp được lưu lại để học sinh mở xem trong app bất cứ lúc
+// nào, không phụ thuộc thông báo đẩy FCM (web không nhận push). Học sinh
+// chỉ đọc thông báo của lớp mình đã vào (class_memberships approved).
+export const classAnnouncements = sqliteTable("class_announcements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -573,6 +590,7 @@ export const teacherProfiles = sqliteTable("teacher_profiles", {
 // vẫn xem lại được trong khung phải trang giáo viên.
 export const teacherWorkLog = sqliteTable("teacher_work_log", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  teacherId: integer("teacher_id").notNull().default(0),
   action: text("action").notNull(),
   detail: text("detail").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
@@ -874,6 +892,14 @@ export const libraryExams = sqliteTable("library_exams", {
   province: text("province").notNull(),
   schoolYear: text("school_year").notNull(),
   status: text("status", { enum: ["draft", "published"] }).notNull().default("draft"),
+  // Công khai / riêng tư (migration 0057, Alpha 13/12): tách khỏi Nháp.
+  // status = mức hoàn thiện (draft chưa hoàn thiện, published đã duyệt);
+  // visibility chỉ có ý nghĩa khi đã hoàn thiện — public: học sinh +
+  // giáo viên khác thấy trong thư viện; private: chỉ chủ đề/admin thấy
+  // (vẫn tạo link thi gửi học sinh được). Đề mới mặc định private, duyệt
+  // (publish) KHÔNG tự công khai; đề published có từ trước migration
+  // được chuyển public để giữ nguyên hiển thị cũ.
+  visibility: text("visibility", { enum: ["public", "private"] }).notNull().default("private"),
   ownerId: integer("owner_id").notNull().default(0),
   // Mã chia sẻ đề cho giáo viên khác (xem generatedExams.shareCode).
   shareCode: text("share_code"),
@@ -920,7 +946,7 @@ export const taskAssignments = sqliteTable("task_assignments", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-// ===== Link chia sẻ đề thi kiểu Azota =====
+// ===== Link chia sẻ đề thi trực tuyến =====
 // Giáo viên tạo một link công khai cho một đề đã sinh; học sinh mở link,
 // đăng nhập bằng email + OTP rồi làm bài có đồng hồ đếm ngược (deadline),
 // tự lưu đáp án, giám sát chuyển tab và xem kết quả theo chế độ hiển thị
@@ -1020,9 +1046,10 @@ export const examAttemptAnswers = sqliteTable("exam_attempt_answers", {
 // sinh / đề / câu hỏi / phiên giao bài / dung lượng. Tài khoản chủ sở hữu
 // (Alpha) KHÔNG nằm trong bảng này: chủ app là giáo viên số 0
 // (owner_id = 0 trên mọi hàng dữ liệu) — dữ liệu cũ mặc định thuộc về 0.
-// status chỉ dùng để chống spam/tài khoản rác: giáo viên pending vẫn dùng
-// đầy đủ tính năng như giáo viên đã duyệt (không khóa tính năng theo trạng
-// thái); suspended thì không đăng nhập được nữa. Không có bảng gói/limits.
+// status: pending = tự đăng ký nhưng chưa xác thực email bằng mã 6 số
+// (hoặc bị admin từ chối, có reject_reason) — chưa dùng được dịch vụ;
+// approved = đã xác thực email, dùng dịch vụ cơ bản; suspended = admin
+// khóa, không đăng nhập được. Không có bảng gói/limits.
 export const teachers = sqliteTable("teachers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
@@ -1035,6 +1062,8 @@ export const teachers = sqliteTable("teachers", {
   // Mật khẩu đăng nhập (migration 0048, Alpha 08/12): chỉ lưu BĂM bcrypt,
   // KHÔNG BAO GIỜ lưu chữ thường. NULL = chưa đặt mật khẩu (tài khoản cũ).
   passwordHash: text("password_hash"),
+  // Giao diện sáng/tối riêng của giáo viên (migration 0056), mặc định sáng.
+  themeMode: text("theme_mode", { enum: ["light", "dark"] }).notNull().default("light"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1094,4 +1123,32 @@ export const classMemberships = sqliteTable("class_memberships", {
   status: text("status", { enum: ["pending", "approved"] }).notNull().default("pending"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+// Nội dung mặt tiền do admin tự sửa (migration 0055, giai đoạn 1):
+// mỗi khối một hàng theo key (heroTitle, heroIntro, courseInfo,
+// introInfo, contactEmail, contactPhone, businessInfo, footerNote),
+// bật/tắt hiện-ẩn độc lập. Chưa có hàng thì action trả giá trị mặc
+// định — không cần seed. businessInfo để trống chờ chủ web điền số
+// đăng ký kinh doanh / thông báo Bộ Công Thương thật (không bịa số).
+export const siteContent = sqliteTable("site_content", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull().default(""),
+  visible: integer("visible", { mode: "boolean" }).notNull().default(true),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+// Tin tức thi cử trên mặt tiền (migration 0055): AI chỉ soạn NHÁP
+// (status pending), admin duyệt mới chuyển approved + đóng dấu
+// publishedAt. source/sourceUrl ghi rõ nguồn; không đăng tin chưa
+// kiểm chứng.
+export const siteNews = sqliteTable("site_news", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  source: text("source").notNull().default(""),
+  sourceUrl: text("source_url").notNull().default(""),
+  status: text("status", { enum: ["pending", "approved"] }).notNull().default("pending"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  publishedAt: integer("published_at", { mode: "timestamp_ms" }),
 });

@@ -7,7 +7,19 @@
   <title>Chính sách quyền riêng tư — Học Toán Online</title>
   <style>
     body { margin: 0; background: #F4F5F3; color: #1c2420; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.6; }
-    main { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; }
+    header.site, footer.site { background: #ffffff; border-bottom: 1px solid #dde3de; }
+    footer.site { border-bottom: 0; border-top: 1px solid #dde3de; margin-top: 48px; }
+    .bar { max-width: 680px; margin: 0 auto; padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; }
+    .brand { font-weight: 700; color: #0B6B4F; text-decoration: none; }
+    nav a { color: #0B6B4F; margin-left: 16px; }
+    .auth-menu { position: relative; display: inline-block; margin-left: 16px; }
+    .auth-menu summary { color: #0B6B4F; font-weight: 700; cursor: pointer; list-style: none; white-space: nowrap; }
+    .auth-menu summary::-webkit-details-marker { display: none; }
+    .auth-dropdown { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; min-width: 150px; padding: 6px; display: grid; background: #fff; border: 1px solid #dde3de; border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
+    .auth-dropdown a { margin: 0; padding: 10px 12px; border-radius: 8px; text-decoration: none; font-weight: 700; }
+    .auth-dropdown a:hover { background: #eef5f1; }
+    nav a:first-child { margin-left: 0; }
+    main { max-width: 680px; margin: 0 auto; padding: 32px 20px 16px; }
     h1 { font-size: 1.5rem; margin: 0 0 4px; }
     h2 { font-size: 1.1rem; margin: 28px 0 6px; color: #0B6B4F; }
     p, li { font-size: 0.98rem; }
@@ -15,16 +27,40 @@
     .meta { color: #5c6b64; font-size: 0.9rem; }
     a { color: #0B6B4F; }
     .back { display: inline-block; margin-top: 28px; }
+    footer.site p { margin: 4px 0; font-size: 0.9rem; color: #5c6b64; }
+    @media (max-width: 640px) {
+      .bar { flex-wrap: nowrap; gap: 8px; padding: 10px 12px; }
+      .brand { font-size: 0.82rem; white-space: nowrap; }
+      header.site nav { display: flex; gap: 10px; flex-wrap: nowrap; }
+      header.site nav a { margin-left: 0; font-size: 0.82rem; white-space: nowrap; }
+      .auth-menu { margin-left: 0; font-size: 0.82rem; }
+      .auth-dropdown { left: auto; right: 0; }
+    }
+    @media (max-width: 380px) {
+      .bar { gap: 6px; padding: 10px 8px; }
+      .brand { font-size: 0.74rem; }
+      header.site nav { gap: 7px; }
+      header.site nav a { font-size: 0.74rem; }
+      .auth-menu { font-size: 0.74rem; }
+    }
   </style>
 </head>
 <body>
+  <header class="site">
+    <div class="bar">
+      <a class="brand" href="/">∑ Học Toán Online</a>
+      <nav>
+        <details class="auth-menu"><summary>Đăng nhập/Đăng ký ▾</summary><div class="auth-dropdown"><a href="/?auth=login">Đăng nhập</a><a href="/?auth=register">Đăng ký</a></div></details>
+        <a href="/?courses=1">Khóa học</a>
+        <a href="/?library=1">Thư viện</a>
+      </nav>
+    </div>
+  </header>
   <main>
     <h1>Chính sách quyền riêng tư</h1>
-    <p class="meta">Học Toán Online — hocgihocdi.online · Cập nhật lần cuối: 10/12/2026</p>
+    <p class="meta">Học Toán Online — hocgihocdi.online · Cập nhật lần cuối: 13/12/2026</p>
 
-    <p>Ứng dụng Học Toán Online do <b>Đội ngũ Học Gì Học Đi</b> vận hành. Chính sách này
-    giải thích chúng tôi thu thập dữ liệu gì, dùng để làm gì, ai xem được, và bạn
-    xóa dữ liệu của mình bằng cách nào.</p>
+    <p>Ứng dụng Học Toán Online do <b>Đội ngũ Học Gì Học Đi</b> vận hành. Chính sách này giải thích chúng tôi thu thập dữ liệu gì, dùng để làm gì, ai xem được, và bạn xóa dữ liệu của mình bằng cách nào.</p>
 
     <h2>1. Dữ liệu chúng tôi thu thập</h2>
     <ul>
@@ -35,19 +71,22 @@
       <li><b>Kết quả học tập:</b> đáp án bạn đã nộp, điểm bài luyện và bài thi,
       tiến độ học từng bài.</li>
       <li><b>Ảnh đại diện:</b> chỉ khi bạn tự tải lên.</li>
-      <li><b>Với giáo viên:</b> thông tin lớp học, đề thi, video bài giảng do giáo
-      viên tạo hoặc tải lên; hướng dẫn thanh toán do chính giáo viên nhập
-      (chỉ giáo viên đó xem được).</li>
+      <li><b>Với giáo viên:</b> giáo viên tự đăng ký tài khoản bằng họ tên,
+      email và mật khẩu để dùng dịch vụ cơ bản. Dữ liệu của giáo viên gồm đề
+      thi, câu hỏi và video do giáo viên tạo hoặc tải lên, cùng kết quả chấm
+      tự động của các đề giáo viên đã gửi cho học sinh qua link hoặc mã đề.</li>
+      <li><b>Với học sinh:</b> học sinh tự đăng ký tài khoản miễn phí, không
+      cần chọn hay mua khóa học khi đăng ký.</li>
     </ul>
-    <p>Chúng tôi <b>không</b> thu thập thông tin thẻ ngân hàng. Việc mua khóa học
-    bằng chuyển khoản diễn ra trực tiếp giữa học sinh và giáo viên, ngoài ứng dụng;
-    ứng dụng chỉ nhận mã kích hoạt do giáo viên cấp để mở khóa.</p>
+    <p>Chúng tôi <b>không</b> thu thập thông tin thẻ ngân hàng. Việc mua khóa học bằng chuyển khoản diễn ra trực tiếp giữa học sinh và đơn vị vận hành, ngoài ứng dụng; ứng dụng chỉ nhận mã kích hoạt do đơn vị vận hành cấp để mở khóa.</p>
 
     <h2>2. Dữ liệu được dùng để làm gì</h2>
     <ul>
       <li>Đăng nhập và bảo vệ tài khoản của bạn.</li>
-      <li>Giao bài, chấm điểm, phân tích chỗ yếu và gợi ý bài luyện phù hợp.</li>
-      <li>Để giáo viên của bạn theo dõi tiến độ lớp và liên hệ khi cần.</li>
+      <li>Chấm điểm tự động các đề bạn làm qua link hoặc mã đề, phân tích chỗ
+      yếu và gợi ý bài luyện phù hợp trong khóa học ghi sẵn và Thư viện đề thi.</li>
+      <li>Để quản trị hỗ trợ bạn trong khóa học chính do quản trị quản lý, và
+      để giáo viên xem kết quả của đề do chính giáo viên đó gửi.</li>
       <li>Gửi mã đăng nhập qua email (email được gửi qua dịch vụ thư Gmail).</li>
     </ul>
     <p>Chúng tôi không bán dữ liệu của bạn và không chia sẻ dữ liệu cho bên thứ ba
@@ -55,8 +94,12 @@
 
     <h2>3. Ai xem được dữ liệu của bạn</h2>
     <ul>
-      <li>Giáo viên của bạn xem được tên, trường, điểm số và bài làm của bạn
-      trong lớp của họ.</li>
+      <li>Giáo viên tự đăng ký chỉ xem được kết quả chấm tự động của đề do
+      chính mình tạo và gửi cho học sinh qua link hoặc mã đề. Giáo viên không
+      xem được tiến độ học tập dài hạn của từng học sinh và không theo dõi học
+      sinh theo lớp trong dịch vụ cơ bản.</li>
+      <li>Quản trị xem được điểm số, bài làm và tiến độ của học sinh trong khóa
+      học chính do quản trị quản lý, để hỗ trợ học sinh và vận hành khóa học.</li>
       <li>Học sinh khác không xem được điểm số hay bài làm của bạn.</li>
       <li>Đội ngũ vận hành chỉ truy cập dữ liệu khi cần hỗ trợ kỹ thuật hoặc
       xử lý yêu cầu của bạn.</li>
@@ -67,13 +110,15 @@
     và được giữ trong thời gian bạn còn dùng ứng dụng. Khi tài khoản bị xóa,
     dữ liệu học tập gắn với tài khoản đó cũng được xóa theo (bài làm qua link thi
     chỉ còn lại dưới dạng ẩn danh, không gắn tên bạn, để không làm lệch thống kê
-    chung của lớp).</p>
+    chung của đề đó).</p>
 
     <h2>5. Xóa tài khoản và dữ liệu của bạn</h2>
-    <p>Bạn có thể tự xóa tài khoản và toàn bộ dữ liệu của mình bất cứ lúc nào,
-    ngay trong ứng dụng: mở hồ sơ của bạn rồi bấm “Xóa tài khoản” và xác nhận.
-    Tài khoản sẽ bị xóa ngay cùng dữ liệu học tập gắn với tài khoản đó.
-    Thao tác xóa không thể hoàn tác.</p>
+    <p>Bạn có thể tự xóa tài khoản của mình ngay trong ứng dụng: mở mục
+    Tài khoản, bấm “Xóa tài khoản”, đọc cảnh báo và nhập mật khẩu hiện tại
+    để xác nhận. Chỉ xóa được khi tài khoản không còn khóa học, đề thư viện
+    hay đơn chưa xử lý (khớp Điều 7.4 Điều khoản sử dụng). Khi xóa, tài khoản
+    và dữ liệu học tập gắn với tài khoản đó bị xóa ngay. Thao tác xóa không
+    thể hoàn tác.</p>
 
     <h2>6. Học sinh dưới 18 tuổi</h2>
     <p>Ứng dụng phục vụ học sinh THPT. Học sinh dưới 18 tuổi nên có sự đồng ý của
@@ -84,10 +129,66 @@
     và ghi rõ ngày cập nhật.</p>
 
     <h2>8. Liên hệ</h2>
-    <p>Đội ngũ Học Gì Học Đi — trang web
-    <a href="https://hocgihocdi.online">hocgihocdi.online</a>.</p>
+    <p>Đội ngũ Học Gì Học Đi — trang web <a href="https://hocgihocdi.online">hocgihocdi.online</a>. Email liên hệ: <a href="mailto:lienhe@hocgihocdi.online">lienhe@hocgihocdi.online</a>.</p>
 
     <a class="back" href="/">← Về trang chính</a>
   </main>
+  <footer class="site">
+    <div class="bar">
+      <div>
+        <p>© Đội ngũ Học Gì Học Đi — hocgihocdi.online</p>
+        <p>Liên hệ: <a href="mailto:lienhe@hocgihocdi.online">lienhe@hocgihocdi.online</a></p>
+        <p data-site-phone hidden></p>
+        <p data-site-business hidden></p>
+      </div>
+      <nav>
+        <a href="/terms.html">Điều khoản sử dụng</a>
+        <a href="/privacy.html">Chính sách quyền riêng tư</a>
+        <a href="/hoan-tien.html">Chính sách hoàn tiền</a>
+      </nav>
+    </div>
+  </footer>
+  <script>
+    // Đồng bộ email/SĐT/thông tin đăng ký kinh doanh từ mặt tiền động
+    // (getSiteContent) — admin sửa ở mặt tiền thì trang pháp lý đổi theo.
+    // Lỗi tải thì giữ nguyên chữ hiện tại trên trang (fallback).
+    (function () {
+      var id = "static-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      fetch("/actions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-request-id": id },
+        body: JSON.stringify({ action: "getSiteContent", args: {}, actionCallId: id })
+      }).then(function (res) { return res.json(); }).then(function (body) {
+        var blocks = body && body.data && body.data.blocks;
+        if (!Array.isArray(blocks)) return;
+        function block(key) {
+          for (var i = 0; i < blocks.length; i++) if (blocks[i].key === key) return blocks[i];
+          return null;
+        }
+        var email = block("contactEmail");
+        if (email && email.visible && email.value && email.value.trim()) {
+          var value = email.value.trim();
+          document.querySelectorAll('a[href^="mailto:"]').forEach(function (a) {
+            a.href = "mailto:" + value;
+            a.textContent = value;
+          });
+        }
+        var phone = block("contactPhone");
+        document.querySelectorAll("[data-site-phone]").forEach(function (el) {
+          if (phone && phone.visible && phone.value && phone.value.trim()) {
+            el.textContent = "Điện thoại: " + phone.value.trim();
+            el.hidden = false;
+          } else { el.hidden = true; }
+        });
+        var business = block("businessInfo");
+        document.querySelectorAll("[data-site-business]").forEach(function (el) {
+          if (business && business.visible && business.value && business.value.trim()) {
+            el.textContent = business.value.trim();
+            el.hidden = false;
+          } else { el.hidden = true; }
+        });
+      }).catch(function () { /* giữ nguyên chữ fallback trên trang */ });
+    })();
+  </script>
 </body>
 </html>

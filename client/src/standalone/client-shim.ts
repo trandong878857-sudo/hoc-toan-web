@@ -40,6 +40,12 @@ export class SpaceActionError extends Error {
     this.detail = detail;
     this.name = "SpaceActionError";
   }
+  // Không bao giờ để chuỗi kỹ thuật "SpaceActionError: action ... failed:
+  // 500 {...}" lọt ra giao diện qua String(error) — chỉ hiện thông báo
+  // tiếng Việt đã chuẩn hoá trong message.
+  override toString(): string {
+    return this.message;
+  }
 }
 
 export const PERMANENT_ACTION_STATUSES = new Set([
@@ -49,11 +55,8 @@ export const MAX_ACTION_RETRIES = 3;
 const RETRY_BASE_MS = 1_000;
 const RETRY_CAP_MS = 30_000;
 
-// Build standalone định __HATCH_SPACE_PLATFORM_VERSION__ = 28 (giống Space
-// gốc) nên READABLE_FAILURES = false: message lỗi = detail (dạng cũ).
-const READABLE_FAILURES =
-  typeof __HATCH_SPACE_PLATFORM_VERSION__ === "number" &&
-  __HATCH_SPACE_PLATFORM_VERSION__ >= 29;
+// Lỗi action luôn hiện thông báo tiếng Việt đã chuẩn hoá, không hiện
+// chuỗi kỹ thuật thô (action ... failed: 500 {...}) ra giao diện.
 
 export function shouldRetryAction(failureCount: number, error: unknown): boolean {
   if (
@@ -220,21 +223,10 @@ function actionFailureDetail(
   return `action ${name} ${failure}: ${status} ${text}`;
 }
 
-function legacyFailureMessage(body: unknown, detail: string): string {
-  const text = actionErrorText(body);
-  const code = actionErrorCode(body);
-  return code !== undefined &&
-    SHOWN_REFUSAL_CODES.has(code) &&
-    text !== undefined &&
-    text.length > 0
-    ? text
-    : detail;
-}
-
-const RETRY_MESSAGE = "Something went wrong. Please try again.";
-const BUSY_MESSAGE = "The app is busy right now. Please try again in a moment.";
+const RETRY_MESSAGE = "Đã xảy ra lỗi. Vui lòng thử lại.";
+const BUSY_MESSAGE = "Máy chủ đang bận. Vui lòng thử lại sau ít phút.";
 const OUTCOME_UNKNOWN_MESSAGE =
-  "The app could not confirm the result. Reload to check your changes before trying again.";
+  "Chưa xác nhận được kết quả. Hãy tải lại trang để kiểm tra trước khi thử lại.";
 
 const CRASH_TEXT =
   /^[A-Za-z]*(?:Error|Exception)\b|^invalid args\b|^Failed query\b|^\s*[{[]|\bat \S+:\d+:\d+/;
@@ -255,7 +247,7 @@ function actionFailureMessage(status: number, body: unknown): string {
     return text;
   }
   if (code === "shared_artifact_vm_capability_unavailable") {
-    return "This isn't available while the app is shared.";
+    return "Tính năng này hiện không khả dụng.";
   }
   if (code === "action_outcome_unknown") {
     return OUTCOME_UNKNOWN_MESSAGE;
@@ -307,11 +299,9 @@ function failedActionError(
   const issues = requestSchemaIssues(body);
   const detail = actionFailureDetail(name, failure, response.status, body);
   return new SpaceActionError(
-    !READABLE_FAILURES
-      ? legacyFailureMessage(body, detail)
-      : issues.length > 0
-        ? requestSchemaMessage(issues)
-        : actionFailureMessage(response.status, body),
+    issues.length > 0
+      ? requestSchemaMessage(issues)
+      : actionFailureMessage(response.status, body),
     response.status,
     parseRetryAfterMs(response),
     isActionRetrySafe(body),
@@ -344,10 +334,10 @@ export function createActionClient<
         actionCallId,
       }),
     });
-  const readActionData = async (response: Response, name: string) => {
+  const readActionData = async (response: Response) => {
     const body: any = await response.json();
     if (body && typeof body === "object" && "error" in body && body.error) {
-      throw new Error(`action ${name} error: ${String(body.error)}`);
+      throw new Error(actionErrorText(body) ?? RETRY_MESSAGE);
     }
     return body.data;
   };
@@ -366,17 +356,17 @@ export function createActionClient<
           const body = await readActionErrorBody(response);
           throw failedActionError(name, "failed", response, body);
         }
-        return readActionData(response, name);
+        return readActionData(response);
       };
       // Lỗi mạng / lỗi không xác định được kết quả: ở platform < 29 thì
       // ném lại lỗi gốc (không bọc SpaceActionError).
       return (args: unknown) =>
         invokeAction(args).catch((error: unknown) => {
-          if (!READABLE_FAILURES || error instanceof SpaceActionError) {
+          if (error instanceof SpaceActionError) {
             throw error;
           }
           throw new SpaceActionError(
-            OUTCOME_UNKNOWN_MESSAGE,
+            "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.",
             0,
             undefined,
             false,

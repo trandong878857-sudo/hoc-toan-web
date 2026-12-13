@@ -1,107 +1,87 @@
 import { useSyncExternalStore } from "react";
+import { api } from "./api";
 
-// Nút chuyển giao diện sáng / tối dùng chung toàn app.
+// Nút chuyển giao diện sáng / tối dùng chung toàn app (Alpha 13/12/2026).
 //
-// Nguồn sự thật là một store module-level nhỏ (giống cách Toast dùng kênh
-// module-level): mọi nút chuyển trên trang — thanh tiện ích chung ở trên
-// cùng và nút gọn trong đầu khung chat Trợ lý giáo viên — đều đọc/ghi qua
-// store này nên bấm ở đâu cũng đồng bộ ngay, không cần tải lại trang.
-//
-// Lựa chọn lưu ở localStorage của chính trình duyệt người dùng đó
-// (khóa "ht-theme"); localStorage bị chặn (tab ẩn danh / chế độ chặn lưu trữ) thì
-// vẫn giữ được trong phiên nhờ biến nhớ. Lần đầu chưa có lựa chọn thì
-// theo chế độ của thiết bị (prefers-color-scheme) và còn tiếp tục theo
-// khi thiết bị đổi chế độ — tới khi người dùng bấm nút chọn tay một lần.
-// Đây chỉ là tùy chọn hiển thị: không chạm dữ liệu, không liên quan tới
-// phạm vi dữ liệu.
+// Mặc định vào web LUÔN sáng: khách không theo chế độ thiết bị và không
+// nhớ lựa chọn cũ trong trình duyệt (khóa ht-theme cũ bị xóa). Chỉ khi đã
+// đăng nhập, lựa chọn mới lưu ở máy chủ theo đúng tài khoản HS/GV/admin;
+// đăng nhập sau App gọi syncAccountTheme để áp lại của chính người đó.
+// Đăng xuất App gọi syncAccountTheme(null) để về sáng ngay.
 export type ThemeMode = "light" | "dark";
+export type ThemeAccount =
+  | { kind: "owner" }
+  | { kind: "teacher" }
+  | { kind: "student"; accessCode?: string; sessionToken?: string };
 
-const STORAGE_KEY = "ht-theme";
-
-let current: ThemeMode | null = null;
-let initialized = false;
+let current: ThemeMode = "light";
+let account: ThemeAccount | null = null;
+let accountKey = "";
 const listeners = new Set<() => void>();
 
-function systemTheme(): ThemeMode {
-  try {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  } catch {
-    return "light";
-  }
-}
-
-function storedTheme(): ThemeMode | null {
-  try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
-    return value === "dark" || value === "light" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function resolveTheme(): ThemeMode {
-  if (current) return current;
-  // Script khởi tạo trong index.html đã đặt data-theme trước khi React
-  // chạy để tránh chớp màu — tôn trọng giá trị đó trước tiên.
-  const attr = document.documentElement.getAttribute("data-theme");
-  if (attr === "dark" || attr === "light") {
-    current = attr;
-    return attr;
-  }
-  current = storedTheme() ?? systemTheme();
-  return current;
-}
-
-function applyTheme(next: ThemeMode, persist: boolean) {
+let themeSwitchTimer = 0;
+function applyTheme(next: ThemeMode) {
   current = next;
+  document.documentElement.classList.add("theme-switching");
+  window.clearTimeout(themeSwitchTimer);
+  themeSwitchTimer = window.setTimeout(() => document.documentElement.classList.remove("theme-switching"), 300);
   document.documentElement.setAttribute("data-theme", next);
-  if (persist) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Trình duyệt chặn lưu trữ: lựa chọn vẫn giữ trong phiên hiện tại.
-    }
-  }
   for (const listener of listeners) listener();
 }
 
-function ensureInit() {
-  if (initialized) return;
-  initialized = true;
-  applyTheme(resolveTheme(), false);
-  try {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onSystemChange = (event: MediaQueryListEvent) => {
-      // Chỉ tự theo thiết bị khi người dùng chưa từng chọn tay.
-      if (!storedTheme() && !currentExplicit) applyTheme(event.matches ? "dark" : "light", false);
-    };
-    if (typeof media.addEventListener === "function") media.addEventListener("change", onSystemChange);
-  } catch {
-    // Không theo dõi được thay đổi hệ thống thì giữ chế độ hiện tại.
-  }
+function clearLegacyGuestTheme() {
+  try { window.localStorage.removeItem("ht-theme"); } catch { /* trình duyệt chặn lưu trữ */ }
 }
 
-// Người dùng đã bấm chọn tay trong phiên này chưa (kể cả khi localStorage
-// bị chặn nên storedTheme() không thấy được lựa chọn đã lưu).
-let currentExplicit = false;
+/** App gọi khi biết trạng thái đăng nhập: null = khách/đăng xuất -> sáng. */
+export function syncAccountTheme(nextAccount: ThemeAccount | null): void {
+  clearLegacyGuestTheme();
+  const key = nextAccount ? JSON.stringify(nextAccount) : "";
+  if (key === accountKey) return;
+  accountKey = key;
+  account = nextAccount;
+  // Về sáng trước khi máy chủ trả lựa chọn của tài khoản, để không lộ
+  // giao diện tối của người dùng trước trên cùng trình duyệt.
+  applyTheme("light");
+  if (!nextAccount) return;
+  const requestedKey = key;
+  void api.getMyTheme({
+    accountKind: nextAccount.kind,
+    accessCode: nextAccount.kind === "student" ? nextAccount.accessCode : undefined,
+    sessionToken: nextAccount.kind === "student" ? nextAccount.sessionToken : undefined,
+  }).then((result) => {
+    if (accountKey === requestedKey) applyTheme(result.theme);
+  }).catch(() => {
+    // Phiên hết hạn/lỗi mạng: giữ sáng mặc định, không chặn app.
+  });
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return () => { listeners.delete(listener); };
 }
 
 function getSnapshot(): ThemeMode {
-  return resolveTheme();
+  return current;
 }
 
 export function useThemeMode(): { theme: ThemeMode; toggleTheme: () => void } {
-  ensureInit();
   const theme = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const toggleTheme = () => {
-    currentExplicit = true;
-    applyTheme(theme === "dark" ? "light" : "dark", true);
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    clearLegacyGuestTheme();
+    if (!account) return; // Khách: chỉ đổi trong lần xem này, không lưu.
+    const savingAccount = account;
+    void api.updateMyTheme({
+      accountKind: savingAccount.kind,
+      accessCode: savingAccount.kind === "student" ? savingAccount.accessCode : undefined,
+      sessionToken: savingAccount.kind === "student" ? savingAccount.sessionToken : undefined,
+      theme: next,
+    }).catch(() => {
+      // Lưu lỗi thì giữ hiển thị hiện tại; lần đăng nhập sau máy chủ trả
+      // lựa chọn đã lưu gần nhất của tài khoản.
+    });
   };
   return { theme, toggleTheme };
 }

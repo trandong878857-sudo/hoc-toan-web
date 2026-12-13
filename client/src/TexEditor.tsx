@@ -168,7 +168,7 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
 
   const embeddedImages = [...value.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)];
   return <div className="tex-field">
-    <span>{label}</span>
+    <span>{label}{required ? <> <span className="required-mark" aria-hidden="true">*</span><span className="sr-only">(bắt buộc)</span></> : null}</span>
     <div className={`tex-editor${dragging ? " dragging" : ""}`}>
       <div className="tex-toolbar" role="toolbar" aria-label={`Công cụ định dạng ${label}`}>
         <button type="button" className="tex-tool tex-tool-bold" aria-label="In đậm" title="In đậm" onClick={() => wrap("**", "**", "chữ đậm")}>B</button>

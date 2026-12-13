@@ -11,7 +11,7 @@ import type { Ctx } from "./standalone/shim";
 
 function makeDb() {
   const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE library_exams (id INTEGER PRIMARY KEY, exam_type TEXT, status TEXT)`);
+  sqlite.exec(`CREATE TABLE library_exams (id INTEGER PRIMARY KEY, exam_type TEXT, status TEXT, visibility TEXT)`);
   sqlite.exec(`CREATE TABLE library_exam_questions (id INTEGER PRIMARY KEY, exam_id INTEGER, explanation_tex TEXT)`);
   sqlite.exec(`CREATE TABLE bank_questions (id INTEGER PRIMARY KEY, status TEXT, visibility TEXT)`);
   return drizzle(sqlite, { schema });
@@ -35,10 +35,11 @@ describe("getPublicLibraryStats", () => {
     const db = makeDb();
     const sqlite = (db as unknown as { $client: Database }).$client;
     sqlite.exec(`INSERT INTO library_exams VALUES
-      (1, 'Thi thử tốt nghiệp THPT', 'published'),
-      (2, 'V-ACT', 'published'),
-      (3, 'Rèn luyện theo bài', 'published'),
-      (4, 'HK1', 'draft')`);
+      (1, 'Thi thử tốt nghiệp THPT', 'published', 'public'),
+      (2, 'V-ACT', 'published', 'public'),
+      (3, 'Rèn luyện theo bài', 'published', 'public'),
+      (4, 'HK1', 'draft', 'private'),
+      (5, 'HK2', 'published', 'private')`);
     sqlite.exec(`INSERT INTO library_exam_questions VALUES
       (1, 1, 'Lời giải câu 1'), (2, 1, 'Lời giải câu 2'), (3, 1, 'Lời giải câu 3'),
       (4, 2, 'Lời giải câu 4'), (5, 2, 'Lời giải câu 5'), (6, 2, '   '),

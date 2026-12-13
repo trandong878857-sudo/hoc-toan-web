@@ -3,21 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-    <meta name="color-scheme" content="light dark" />
-    <!-- Đặt giao diện sáng/tối + họ màu ngay trước khi trang vẽ để không
-         chớp màu: ưu tiên lựa chọn người dùng đã lưu trong trình duyệt
-         này, chưa có thì theo chế độ của thiết bị (sáng/tối) và họ màu
-         mặc định "green" (Xanh lá cây — theo trang thiết kế). Nút chuyển trong app ghi cùng
-         khóa "ht-theme" / "ht-color-theme" và cùng thuộc tính
-         data-theme / data-color-theme trên <html>. -->
+    <meta name="color-scheme" content="light" />
+    <!-- Mặc định vào web luôn sáng (Alpha 13/12/2026): không theo thiết
+         bị, không nhớ lựa chọn khách cũ. Đã đăng nhập thì app áp lựa
+         chọn sáng/tối đã lưu theo đúng tài khoản từ máy chủ. Họ màu
+         mặc định "green" như cũ. -->
     <script>
       (function () {
         try {
-          var saved = window.localStorage.getItem("ht-theme");
-          var theme = saved === "dark" || saved === "light"
-            ? saved
-            : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-          document.documentElement.setAttribute("data-theme", theme);
+          window.localStorage.removeItem("ht-theme");
+          document.documentElement.setAttribute("data-theme", "light");
           var colorSaved = window.localStorage.getItem("ht-color-theme");
           var colorThemes = ["blue", "wine", "amber", "green", "violet", "minimal"];
           document.documentElement.setAttribute("data-color-theme", colorThemes.indexOf(colorSaved) >= 0 ? colorSaved : "green");
@@ -30,7 +25,7 @@
          asset và cố bundle/hash (sw.js và manifest cần URL ổn định).
          File gốc nằm trong client/public/, copy nguyên vẹn vào dist. -->
     <!-- Chữ cho trang thi trực tuyến /thi/<token> (theo trang thiết kế
-         "Thi online kiểu Azota"): Be Vietnam Pro + IBM Plex Mono, tải
+         "Thi online"): Be Vietnam Pro + IBM Plex Mono, tải
          riêng qua Google Fonts như KaTeX (xem build-standalone.mjs) —
          nếu CDN không tới được, font stack trong theme.css sẽ dùng
          system-ui / ui-monospace dự phòng. -->

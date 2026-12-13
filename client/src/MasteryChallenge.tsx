@@ -52,13 +52,50 @@ function formatLastDone(hoursSinceLast: number | null, lastAt: number | null): s
   return new Date(lastAt).toLocaleDateString("vi-VN");
 }
 
+// Alpha chốt 12/12: danh sách chủ đề tách hai nhóm rõ ràng — "Dạng thức"
+// (câu thư viện theo phần đề: Trắc nghiệm / Đúng-Sai / Trả lời ngắn) và
+// "Bài học" (Bài 1..N xếp đúng thứ tự số bài). Không trộn hai loại.
+function topicGroup(topic: string): "format" | "lesson" {
+  return topic.startsWith("Thư viện ·") ? "format" : "lesson";
+}
+function topicDisplayName(topic: string): string {
+  if (!topic.startsWith("Thư viện ·")) return topic;
+  const section = topic.slice("Thư viện ·".length).trim();
+  if (/PHẦN I/i.test(section) && !/PHẦN II/i.test(section)) return "Trắc nghiệm";
+  if (/PHẦN II/i.test(section) && !/PHẦN III/i.test(section)) return "Đúng / Sai";
+  if (/PHẦN III/i.test(section)) return "Trả lời ngắn";
+  if (/PHẦN IV/i.test(section)) return "Tự luận";
+  if (!section || /chưa rõ/i.test(section)) return "Chưa phân loại";
+  return section;
+}
+function lessonNumber(topic: string): number {
+  const match = topic.match(/Bài\s*(\d+)/i);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+const FORMAT_ORDER = ["Trắc nghiệm", "Đúng / Sai", "Trả lời ngắn", "Tự luận"];
+function groupTopics<T extends { topic: string }>(topics: T[]): { title: string; items: T[] }[] {
+  // Alpha chốt 12/12: dạng thức chưa phân loại thì dẹp khỏi giao diện.
+  const formats = topics.filter((item) => topicGroup(item.topic) === "format" && topicDisplayName(item.topic) !== "Chưa phân loại")
+    .sort((a, b) => {
+      const ai = FORMAT_ORDER.indexOf(topicDisplayName(a.topic));
+      const bi = FORMAT_ORDER.indexOf(topicDisplayName(b.topic));
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || topicDisplayName(a.topic).localeCompare(topicDisplayName(b.topic), "vi");
+    });
+  const lessons = topics.filter((item) => topicGroup(item.topic) === "lesson")
+    .sort((a, b) => lessonNumber(a.topic) - lessonNumber(b.topic) || a.topic.localeCompare(b.topic, "vi", { numeric: true }));
+  return [
+    ...(formats.length ? [{ title: "Dạng thức", items: formats }] : []),
+    ...(lessons.length ? [{ title: "Bài học", items: lessons }] : []),
+  ];
+}
+
 function MasteryTopicsTable({ topics }: { topics: MasteryTopic[] }) {
   if (!topics.length) {
     return <div className="chart-empty"><b>Chưa có dữ liệu mastery.</b><span>Em chưa làm bài nào để hệ thống tính mức vững theo chủ đề — làm vài bài rồi quay lại.</span></div>;
   }
   return <div className="spec-table-scroll"><table className="spec-table">
     <thead><tr>
-      <th className="spec-content-head">Chủ đề</th>
+      <th className="spec-content-head">Dạng thức / Bài học</th>
       <th className="spec-num">Mức vững</th>
       <th className="spec-num">Đúng (5 lần gần nhất)</th>
       <th className="spec-num">Tỉ lệ đúng*</th>
@@ -66,7 +103,9 @@ function MasteryTopicsTable({ topics }: { topics: MasteryTopic[] }) {
       <th className="spec-content-head">Trạng thái</th>
     </tr></thead>
     <tbody>
-      {topics.map((topic) => {
+      {groupTopics(topics).flatMap((group) => [
+        <tr key={group.title}><th colSpan={6} style={{ textAlign: "left", background: "rgba(11,107,79,.12)", fontSize: ".95rem" }}>{group.title}</th></tr>,
+        ...group.items.map((topic) => {
         const badge = MASTERY_BADGE[topic.level] ?? MASTERY_BADGE_FALLBACK;
         const status = !topic.sufficient
           ? "Chưa đủ dữ liệu (làm dưới 3 câu)"
@@ -78,24 +117,33 @@ function MasteryTopicsTable({ topics }: { topics: MasteryTopic[] }) {
                 ? "Ôn được rồi (qua 12 giờ)"
                 : `Chưa tới giờ ôn — mới làm ${topic.hoursSinceLast ?? 0} giờ trước`;
         return <tr key={topic.topic}>
-          <th scope="row" style={{ textAlign: "left" }}>{topic.topic}</th>
+          <th scope="row" style={{ textAlign: "left" }}>{topicDisplayName(topic.topic)}</th>
           <td className="spec-num"><span style={{ ...badge, borderRadius: 999, padding: "3px 10px", fontSize: ".78rem", fontWeight: 700, whiteSpace: "nowrap" }}>Mức {topic.level} · {topic.label}</span></td>
           <td className="spec-num">{topic.recentCorrect}/{topic.recentTotal}</td>
           <td className="spec-num">{topic.weightedRate !== null ? `${Math.round(topic.weightedRate * 100)}%` : "—"}<br /><small>{topic.correct}/{topic.total} câu</small></td>
           <td className="spec-num">{formatLastDone(topic.hoursSinceLast, topic.lastAt)}</td>
           <td>{status}</td>
         </tr>;
-      })}
+        }),
+      ])}
     </tbody>
   </table></div>;
 }
 
-function MasteryReviewPlan({ plan }: { plan: TeacherMastery["plan"] }) {
+function MasteryReviewPlan({ plan, studentView = false }: { plan: TeacherMastery["plan"]; studentView?: boolean }) {
+  // Phía học sinh: chỉ thông báo ngắn, ẩn chi tiết lấy/thiếu/ngân hàng
+  // (wording giáo viên/kỹ thuật — Alpha chỉ 12/12).
+  if (studentView) {
+    if (!plan.topics.length || plan.totalPicked === 0) {
+      return <p className="gate-note" role="status">{plan.nextEligibleAt !== null ? plan.message : "Chưa có bài ôn lại. Em luyện thêm trong Thư viện đề thi nhé."}</p>;
+    }
+    return <p className="gate-note" role="status">Bài ôn lại gồm {plan.totalPicked} câu từ các chủ đề em cần củng cố.</p>;
+  }
   return <div>
     <p className="gate-note" role="status">{plan.message}</p>
     {plan.topics.length ? <ul className="practice-class-list">
       {plan.topics.map((item) => <li key={item.topic}>
-        <b>{item.topic}</b> — lấy {item.picked}/{item.planned} câu (làm lại {item.retryCount} câu đã sai + {item.freshCount} câu mới){item.levelsUsed.length ? ` · mức ${item.levelsUsed.join(", ")}` : ""}{item.missing > 0 ? ` · THIẾU ${item.missing} câu (ngân hàng chưa đủ)` : ""}
+        <b>{topicDisplayName(item.topic)}</b> — lấy {item.picked}/{item.planned} câu (làm lại {item.retryCount} câu đã sai + {item.freshCount} câu mới){item.levelsUsed.length ? ` · mức ${item.levelsUsed.join(", ")}` : ""}{item.missing > 0 ? ` · THIẾU ${item.missing} câu (ngân hàng chưa đủ)` : ""}
       </li>)}
     </ul> : null}
     {plan.nextEligibleAt !== null && !plan.ready ? <p className="form-note">Chủ đề gần nhất đủ 12 giờ vào {new Date(plan.nextEligibleAt).toLocaleString("vi-VN")} — tới giờ đó mới tạo được bài ôn.</p> : null}
@@ -180,7 +228,7 @@ function TeacherMasteryChallenge({ studentId, studentName }: { studentId: number
           <article><span>Chủ đề đã tụt mức</span><strong>{mastery.data.topics.filter((item) => item.dropped).length}</strong></article>
         </div>
         <MasteryTopicsTable topics={mastery.data.topics} />
-        <p className="form-note" style={{ marginTop: 8 }}>* Tỉ lệ đúng có trọng số thời gian (bài mới nặng hơn bài cũ, nửa đời 14 ngày). Mức 4 Thành thạo cần đúng từ 90% trở lên trên tối thiểu 5 câu; làm sai lần gần nhất khi đang Vững trở lên thì tụt 1 mức.</p>
+        <p className="form-note" style={{ marginTop: 8 }}>* Bài làm gần đây được tính nặng hơn bài cũ. Mức 4 Thành thạo cần đúng từ 90% trở lên trên tối thiểu 5 câu; làm sai lần gần nhất khi đang Vững trở lên thì tụt 1 mức.</p>
         <h4 style={{ marginTop: 16 }}>Bài ôn gợi ý</h4>
         <MasteryReviewPlan plan={mastery.data.plan} />
         <div className="row-actions" style={{ marginTop: 8 }}>
@@ -227,9 +275,9 @@ function StudentMasteryChallenge({ accessCode, sessionToken, onOpenExam }: {
           <article><span>Chủ đề đã tụt mức</span><strong>{mastery.data.topics.filter((item) => item.dropped).length}</strong></article>
         </div>
         <MasteryTopicsTable topics={mastery.data.topics} />
-        <p className="form-note" style={{ marginTop: 8 }}>* Tỉ lệ đúng có trọng số thời gian (bài mới nặng hơn bài cũ, nửa đời 14 ngày). Mức 4 Thành thạo cần đúng từ 90% trở lên trên tối thiểu 5 câu.</p>
+        <p className="form-note" style={{ marginTop: 8 }}>* Bài làm gần đây được tính nặng hơn bài cũ. Mức 4 Thành thạo cần đúng từ 90% trở lên trên tối thiểu 5 câu.</p>
         <h4 style={{ marginTop: 16 }}>Bài ôn lại của em</h4>
-        <MasteryReviewPlan plan={mastery.data.plan} />
+        <MasteryReviewPlan plan={mastery.data.plan} studentView />
         {(() => {
           const draft = mastery.data.reviewDraft;
           if (!draft) {

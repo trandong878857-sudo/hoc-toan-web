@@ -13,7 +13,7 @@ import { formatActionError, toast } from "./Toast";
 
 type BankExam = ApiResponse<typeof api, "listQuestionBank">["exams"][number];
 
-// ===== Link thi kiểu Azota: xuất bản đề qua /thi/<token> =====
+// ===== Link thi trực tuyến: xuất bản đề qua /thi/<token> =====
 // Học sinh mở link, đăng nhập bằng email + mã OTP rồi làm bài có đồng hồ
 // đếm ngược, tự lưu và giám sát chuyển tab. Mọi học sinh đã đăng nhập đều
 // bình đẳng — không phân hạng, không phân biệt miễn phí / trả phí.

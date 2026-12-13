@@ -13,7 +13,8 @@ import { formatActionError, toast } from "./Toast";
 // Đề thi thật của trường/tỉnh qua các năm (GK1, HK1, GK2, HK2, thi tốt
 // nghiệp THPT hoặc kỳ thi khác). Giáo viên nhập đề từ file (ảnh/PDF/TeX)
 // qua đúng luồng tách câu tự động của "Nhập từ nguồn", soát bản nháp rồi
-// lưu vào thư viện; chỉ đề đã duyệt mới hiện cho học sinh. Học sinh lưu
+// lưu vào thư viện ở dạng Nháp; duyệt thành Hoàn thiện (mặc định
+// Riêng tư), chọn Công khai thì học sinh mới thấy. Học sinh lưu
 // trường + tỉnh trong hồ sơ thì thư viện mặc định hiện đề của trường đó,
 // mở rộng ra toàn tỉnh hoặc tất cả. Mỗi câu trong đề có nút đưa vào ngân
 // hàng đề dành riêng cho giáo viên.
@@ -36,6 +37,46 @@ const TYPE_LABELS: Record<QuestionType, string> = {
 };
 const LEVEL_NAMES: Record<number, string> = { 1: "Nhận biết", 2: "Thông hiểu", 3: "Vận dụng", 4: "Vận dụng cao" };
 const OPTION_LETTERS = ["A", "B", "C", "D"];
+
+// Hai trục độc lập (Alpha chốt 13/12): Trạng thái Nháp (draft, chưa
+// hoàn thiện) -> Hoàn thiện (published, đã duyệt); chỉ đề Hoàn thiện
+// mới có Hiển thị 🌐 Công khai (học sinh thấy) / 🔒 Riêng tư (học sinh
+// không tự thấy). Nháp KHÔNG phải Riêng tư — thẻ đề Nháp không hiện
+// địa cầu/ổ khóa. Duyệt xong đề ở Riêng tư cho tới khi chọn Công khai.
+type ExamVisibility = "public" | "private";
+type BulkLibraryAction = "approve" | "public" | "private" | "delete";
+type BulkLibraryFilter = {
+  examType?: string; province?: string; school?: string; schoolYear?: string;
+  search?: string; status?: "draft" | "published"; visibility?: ExamVisibility;
+};
+type BulkLibraryResult = { changed: number; skipped: number; total: number };
+
+// Đọc phòng thủ như skippedNonMath ở dưới: contract máy chủ đang thêm
+// visibility vào ExamSummary/chi tiết đề + action bulkUpdateLibraryExams
+// (agent máy chủ làm song song) — ép kiểu tại đúng một chỗ để client
+// vẫn biên dịch được trước/sau khi contract lên, runtime dùng đúng tên.
+function examVisibilityOf(exam: { status: ExamSummary["status"]; visibility?: unknown }): ExamVisibility {
+  return exam.visibility === "public" ? "public" : "private";
+}
+// Thẻ nào giáo viên quản lý được thì có ô chọn. Máy chủ chưa gửi cờ
+// theo từng đề thì mọi thẻ phía giáo viên đều chọn được và máy chủ tự
+// bỏ qua (skipped) đề không thuộc quyền quản lý; nếu máy chủ gửi
+// canManage theo đề thì giao diện tôn trọng ngay.
+function examSelectable(exam: ExamSummary): boolean {
+  return (exam as { canManage?: boolean }).canManage !== false;
+}
+function bulkUpdateLibraryExams(args: { action: BulkLibraryAction; ids?: number[]; filter?: BulkLibraryFilter }): Promise<BulkLibraryResult> {
+  const bulkApi = api as unknown as { bulkUpdateLibraryExams: (a: typeof args) => Promise<BulkLibraryResult> };
+  return bulkApi.bulkUpdateLibraryExams(args);
+}
+function ExamStatusChip({ status, visibility }: { status: ExamSummary["status"]; visibility: ExamVisibility }) {
+  if (status !== "published") {
+    return <span className="library-chip warn" title="Nháp — chưa hoàn thiện, chưa chọn Công khai/Riêng tư được">Nháp</span>;
+  }
+  return visibility === "public"
+    ? <span className="library-chip ok" title="Hoàn thiện · Công khai — học sinh xem được trong thư viện"><span aria-hidden="true">🌐</span> Công khai</span>
+    : <span className="library-chip" title="Hoàn thiện · Riêng tư — học sinh không tự thấy trong thư viện"><span aria-hidden="true">🔒</span> Riêng tư</span>;
+}
 const STATEMENT_LETTERS = ["a", "b", "c", "d"];
 
 // AUD-57 (04/12): đáp án Đúng/Sai có thể lưu kèm dấu phân cách
@@ -297,22 +338,22 @@ function QuestionFields({ value, onChange, index }: { value: QuestionShape; onCh
       <textarea aria-label={`Đề chung của câu ${index + 1}`} rows={2} value={value.sharedStemTex} onChange={(e) => set({ sharedStemTex: e.target.value })} spellCheck={false} />
     </label>
     {value.sharedStemTex.trim() ? <div className="library-preview"><span className="library-preview-label">Xem trước đề chung</span><MathText>{value.sharedStemTex}</MathText></div> : null}
-    <label className="library-field"><span>Đề bài (TeX)</span>
+    <label className="library-field"><span>Đề bài (TeX) <span className="required-mark" aria-hidden="true">*</span></span>
       <textarea aria-label={`Đề bài câu ${index + 1}`} rows={3} value={value.promptTex} onChange={(e) => set({ promptTex: e.target.value })} spellCheck={false} />
     </label>
     {value.promptTex.trim() ? <div className="library-preview"><span className="library-preview-label">Xem trước đề bài</span><MathText>{value.promptTex}</MathText></div> : null}
     {hasOptions ? <div className="library-options-edit">
-      {options.map((option, i) => <label className="library-field" key={i}><span>{value.questionType === "multiple_choice" ? `Phương án ${OPTION_LETTERS[i]}` : `Ý ${STATEMENT_LETTERS[i]}`}</span>
+      {options.map((option, i) => <label className="library-field" key={i}><span>{value.questionType === "multiple_choice" ? `Phương án ${OPTION_LETTERS[i]}` : `Ý ${STATEMENT_LETTERS[i]}`} <span className="required-mark" aria-hidden="true">*</span></span>
         <textarea aria-label={`${value.questionType === "multiple_choice" ? "Phương án" : "Ý"} ${i + 1} của câu ${index + 1}`} rows={2} value={option} onChange={(e) => setOption(i, e.target.value)} spellCheck={false} />
       </label>)}
     </div> : null}
-    {value.questionType === "multiple_choice" ? <label className="library-field"><span>Đáp án đúng</span>
+    {value.questionType === "multiple_choice" ? <label className="library-field"><span>Đáp án đúng <span className="required-mark" aria-hidden="true">*</span></span>
       <select aria-label={`Đáp án đúng của câu ${index + 1}`} value={OPTION_LETTERS.includes(value.answerTex.trim().toUpperCase()) ? value.answerTex.trim().toUpperCase() : ""} onChange={(e) => set({ answerTex: e.target.value })}>
         <option value="">— Chưa chọn —</option>
         {OPTION_LETTERS.map((letter) => <option key={letter} value={letter}>{letter}</option>)}
       </select>
     </label> : null}
-    {value.questionType === "true_false" ? <div className="library-field"><span>Đáp án Đúng/Sai từng ý</span>
+    {value.questionType === "true_false" ? <div className="library-field"><span>Đáp án Đúng/Sai từng ý <span className="required-mark" aria-hidden="true">*</span></span>
       <div className="library-tf-row" role="group" aria-label={`Chọn Đúng/Sai cho câu ${index + 1}`}>
         {[0, 1, 2, 3].map((i) => <span className="library-tf-cell" key={i}><b>{STATEMENT_LETTERS[i]})</b>
           <button type="button" className={tfChar(i) === "Đ" ? "active" : ""} aria-pressed={tfChar(i) === "Đ"} aria-label={`Ý ${STATEMENT_LETTERS[i]} là Đúng`} onClick={() => setTf(i, "Đ")}>Đúng</button>
@@ -321,7 +362,7 @@ function QuestionFields({ value, onChange, index }: { value: QuestionShape; onCh
       </div>
       {tfMissing.length ? <small className="form-note">Chưa chọn: ý {tfMissing.join(", ")} — hãy chọn Đúng hoặc Sai cho đủ cả 4 ý trước khi lưu.</small> : null}
     </div> : null}
-    {value.questionType === "short_answer" ? <label className="library-field"><span>Đáp án</span>
+    {value.questionType === "short_answer" ? <label className="library-field"><span>Đáp án <span className="required-mark" aria-hidden="true">*</span></span>
       <input aria-label={`Đáp án của câu ${index + 1}`} value={value.answerTex} onChange={(e) => set({ answerTex: e.target.value })} placeholder="Đáp số ngắn gọn để máy tự chấm" />
     </label> : null}
     <label className="library-field"><span>Lời giải / hướng dẫn chấm (TeX)</span>
@@ -389,7 +430,7 @@ function BankPushPicker({ question, lessons, loading, onDone }: { question: Libr
           {grades.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
-      <label className="library-field"><span>Bài học (theo chương)</span>
+      <label className="library-field"><span>Bài học (theo chương) <span className="required-mark" aria-hidden="true">*</span></span>
         <select aria-label="Chọn bài học cho câu vào ngân hàng" value={effectiveLesson} onChange={(e) => setLesson(e.target.value)}>
           {chapters.map(([chapter, items]) => <optgroup key={chapter} label={chapter || "Chưa xếp chương"}>{items.map((item) => <option key={item.id} value={item.title}>{item.title}</option>)}</optgroup>)}
         </select>
@@ -445,7 +486,7 @@ function formatSkippedNote(skipped: SkippedNonMath): string {
 // Panel nhập đề thi mới: thông tin đề + tải file (ảnh/PDF) hoặc dán TeX,
 // app tách câu tự động qua đúng luồng analyzeQuestionSource, giáo viên
 // soát bản nháp ngay tại đây rồi mới lưu vào thư viện (trạng thái nháp).
-function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onSaved: (id: number) => void; onClose: () => void }) {
+function LibraryImportPanel({ list, onSaved, onClose, codeOnly = false }: { list: LibraryList; onSaved: (id: number) => void; onClose: () => void; codeOnly?: boolean }) {
   const [title, setTitle] = useState("");
   const [typeChoice, setTypeChoice] = useState("GK1");
   const [customType, setCustomType] = useState("");
@@ -453,8 +494,8 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
   const [school, setSchool] = useState("");
   const [province, setProvince] = useState("");
   const [schoolYear, setSchoolYear] = useState("2026–2027");
-  const [kind, setKind] = useState<"file" | "tex">("file");
-  const [parseMode, setParseMode] = useState<"ai" | "code">("ai");
+  const [kind, setKind] = useState<"file" | "tex">(codeOnly ? "tex" : "file");
+  const [parseMode, setParseMode] = useState<"ai" | "code">(codeOnly ? "code" : "ai");
   const [files, setFiles] = useState<ImportFileItem[]>([]);
   const [texText, setTexText] = useState("");
   const [texFileInfo, setTexFileInfo] = useState<{ name: string; size: number } | null>(null);
@@ -636,7 +677,7 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
         }),
       });
     },
-    onSuccess: (result) => { toast.success("Đã lưu đề vào thư viện (bản nháp)", "Đề chưa hiện với học sinh — mở đề, soát lại câu hỏi rồi bấm “Duyệt đề” khi sẵn sàng."); onSaved(result.id); },
+    onSuccess: (result) => { toast.success("Đã lưu đề vào thư viện (Nháp)", "Đề chưa hoàn thiện và chưa hiện với học sinh — mở đề, soát lại câu hỏi rồi bấm “Duyệt đề” (thành Hoàn thiện, Riêng tư) khi sẵn sàng."); onSaved(result.id); },
     onError: (error) => toast.fromError(error, "Chưa lưu được đề vào thư viện"),
   });
 
@@ -646,7 +687,7 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
 
   return <section className="data-panel library-import">
     <div className="panel-head"><h2>Nhập đề thi mới</h2><button type="button" className="text-button" onClick={onClose}>Đóng</button></div>
-    <p className="form-note">Môn Toán (mặc định của app). Điền thông tin kỳ thi, tải file đề lên — app tách câu tự động bằng đúng luồng “Nhập từ nguồn” (Cách 1: AI qua chuỗi Gemini Web (Pro) → Gemini → Groq → OpenRouter; riêng nguồn TeX có thêm Cách 2 tách thuần code). Đề thi thử nhiều môn (V-ACT, tốt nghiệp...) giữ nguyên tất cả các câu để học sinh làm đủ đề. Mỗi câu đều ghi rõ nó thuộc mục nào để học sinh biết khi làm bài. Chỉ câu Toán (Phần 2. Toán học, mục 2.1. Logic, phân tích số liệu) mới đưa được vào ngân hàng câu hỏi — câu khác môn không có nút đưa vào ngân hàng. Đề lưu vào thư viện ở trạng thái <b>bản nháp</b>: chỉ bạn thấy, soát xong bấm Duyệt đề học sinh mới xem được. Câu hỏi <b>không</b> tự vào ngân hàng đề — vào từng đề và bấm “Đưa vào ngân hàng đề” ở từng câu Toán khi cần.</p>
+    <p className="form-note">{codeOnly ? "Dịch vụ cơ bản: nhập đề bằng nguồn TeX theo Cách 2 tách thuần code (không dùng AI); phân tích ảnh/PDF bằng AI không thuộc dịch vụ cơ bản. " : ""}Môn Toán (mặc định của app). Điền thông tin kỳ thi, tải file đề lên — app tách câu tự động bằng đúng luồng “Nhập từ nguồn” (Cách 1: AI qua chuỗi Gemini Web (Pro) → Gemini → Groq → OpenRouter; riêng nguồn TeX có thêm Cách 2 tách thuần code). Đề thi thử nhiều môn (V-ACT, tốt nghiệp...) giữ nguyên tất cả các câu để học sinh làm đủ đề. Mỗi câu đều ghi rõ nó thuộc mục nào để học sinh biết khi làm bài. Chỉ câu Toán (Phần 2. Toán học, mục 2.1. Logic, phân tích số liệu) mới đưa được vào ngân hàng câu hỏi — câu khác môn không có nút đưa vào ngân hàng. Đề lưu vào thư viện ở trạng thái <b>Nháp</b> (chưa hoàn thiện): soát xong bấm Duyệt đề để thành <b>Hoàn thiện</b> ở 🔒 Riêng tư, rồi chọn 🌐 Công khai thì học sinh mới xem được. Câu hỏi <b>không</b> tự vào ngân hàng đề — vào từng đề và bấm “Đưa vào ngân hàng đề” ở từng câu Toán khi cần.</p>
     <div className="library-meta-grid">
       <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input data-vn-ime value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Đề giữa kỳ 1 Toán 10 — THPT ABC" /></label>
       <label className="library-field"><span>Loại kỳ thi <span className="required-mark" aria-hidden="true">*</span></span>
@@ -668,7 +709,7 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
       </label>
     </div>
     <div className="status-chips" role="group" aria-label="Chọn nguồn đề">
-      <button type="button" className={kind === "file" ? "active" : ""} aria-pressed={kind === "file"} onClick={() => setKind("file")}>Tải file đề (ảnh / PDF)</button>
+      {codeOnly ? null : <button type="button" className={kind === "file" ? "active" : ""} aria-pressed={kind === "file"} onClick={() => setKind("file")}>Tải file đề (ảnh / PDF)</button>}
       <button type="button" className={kind === "tex" ? "active" : ""} aria-pressed={kind === "tex"} onClick={() => setKind("tex")}>Dán nguồn TeX</button>
     </div>
     {kind === "file" ? <div className="library-filezone">
@@ -708,10 +749,10 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
       onDrop={(e) => { const picked = pickTexFile(e.dataTransfer.files); if (!picked) return; e.preventDefault(); setDragOver(false); void loadTexFile(picked); }}
     >
       <div className="status-chips mode-toggle" role="group" aria-label="Cách xử lý nguồn TeX">
-        <button type="button" className={parseMode === "ai" ? "active" : ""} aria-pressed={parseMode === "ai"} onClick={() => setParseMode("ai")}>Cách 1 · AI tự giải &amp; phân loại</button>
+        {codeOnly ? null : <button type="button" className={parseMode === "ai" ? "active" : ""} aria-pressed={parseMode === "ai"} onClick={() => setParseMode("ai")}>Cách 1 · AI tự giải &amp; phân loại</button>}
         <button type="button" className={parseMode === "code" ? "active" : ""} aria-pressed={parseMode === "code"} onClick={() => setParseMode("code")}>Cách 2 · Tách thuần code (không AI)</button>
       </div>
-      <label className="library-field"><span>Dán nguồn TeX của đề</span>
+      <label className="library-field"><span>Dán nguồn TeX của đề <span className="required-mark" aria-hidden="true">*</span></span>
         <textarea aria-label="Nguồn TeX của đề thi" rows={8} value={texText} onChange={(e) => setTexText(e.target.value)} spellCheck={false} placeholder={"\\textbf{Câu 1.} ...\n\\choiceTwo{...}{...}{...}{...}"} />
       </label>
       <div className="row-actions">
@@ -733,7 +774,7 @@ function LibraryImportPanel({ list, onSaved, onClose }: { list: LibraryList; onS
         <QuestionFields index={index} value={draft} onChange={(next) => setDrafts((current) => current.map((item, i) => i === index ? next : item))} />
       </article>)}
       <div className="row-actions library-save-bar">
-        <button type="button" className="primary" disabled={!metaValid || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Đang lưu…" : `Lưu đề vào thư viện (${drafts.length} câu, bản nháp)`}</button>
+        <button type="button" className="primary" disabled={!metaValid || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Đang lưu…" : `Lưu đề vào thư viện (${drafts.length} câu, Nháp)`}</button>
         {!metaValid ? <span className="form-note">Điền đủ Tên đề, Loại kỳ thi và Năm học ở trên để lưu (Tỉnh/Trường không bắt buộc).</span> : null}
       </div>
       {save.error ? <p className="error">{String(save.error)}</p> : null}
@@ -781,10 +822,10 @@ function StudentSchoolCard({ list, accessCode, sessionToken }: { list: LibraryLi
     <p className="form-note">{schoolSaved ? "Thư viện đang mặc định hiện đề của trường em qua các năm — muốn đổi trường thì sửa trong Hồ sơ học tập." : "Lưu trường và tỉnh của em — thư viện sẽ mặc định hiện đề thi của trường em qua các năm, và em luôn mở rộng xem đề toàn tỉnh được. Chọn tỉnh trước, ô trường sẽ xổ danh sách trường của tỉnh đó để em chọn; trường của em chưa có trong danh sách thì cứ gõ tên trường vào."}</p>
     {schoolSaved ? null : <>
       <div className="library-meta-grid">
-        <label className="library-field"><span>Tỉnh / Thành phố</span>
+        <label className="library-field"><span>Tỉnh / Thành phố <span className="required-mark" aria-hidden="true">*</span></span>
           <ProvinceSelect list={list} value={province} onChange={changeProvince} ariaLabel="Chọn tỉnh của trường em" />
         </label>
-        <label className="library-field"><span>Trường của em</span>
+        <label className="library-field"><span>Trường của em <span className="required-mark" aria-hidden="true">*</span></span>
           <SchoolCombobox value={school} onChange={(next) => { setSchool(next); setTouched(true); }} options={schoolOptions} ariaLabel="Chọn trường của em" placeholder={province ? "Gõ để lọc trong danh sách trường của tỉnh…" : "Chọn tỉnh trước, rồi chọn trường…"} />
         </label>
       </div>
@@ -858,10 +899,23 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     await queryClient.invalidateQueries({ queryKey: ["exam-library-item", examId] });
     await queryClient.invalidateQueries({ queryKey: ["exam-library"] });
   };
+  const [visibilityConfirm, setVisibilityConfirm] = useState(false);
   const publish = useMutation({
     mutationFn: (published: boolean) => api.setExamLibraryPublished({ id: examId, published }),
-    onSuccess: async (_result, published) => { toast.success(published ? "Đã duyệt đề" : "Đã gỡ duyệt đề", published ? "Học sinh giờ xem được đề này trong thư viện." : "Đề quay về bản nháp — học sinh không thấy nữa."); await invalidate(); },
+    onSuccess: async (_result, published) => { toast.success(published ? "Đã duyệt đề — Hoàn thiện, đang 🔒 Riêng tư" : "Đã đưa đề về Nháp", published ? "Học sinh chưa thấy đề này. Bấm “🌐 Công khai” khi muốn học sinh xem đề trong thư viện." : "Đề quay về Nháp (chưa hoàn thiện) — học sinh không thấy nữa."); await invalidate(); },
     onError: (error) => toast.fromError(error, "Chưa đổi được trạng thái đề"),
+  });
+  // Chọn Công khai/Riêng tư cho riêng đề này (chỉ đề Hoàn thiện) — đi
+  // qua đúng action hàng loạt với một id để một contract duy nhất.
+  const setVisibility = useMutation({
+    mutationFn: (visibility: ExamVisibility) => bulkUpdateLibraryExams({ action: visibility, ids: [examId] }),
+    onSuccess: async (result, visibility) => {
+      setVisibilityConfirm(false);
+      if (result.changed) toast.success(visibility === "public" ? "Đã chuyển đề sang 🌐 Công khai" : "Đã chuyển đề sang 🔒 Riêng tư", visibility === "public" ? "Học sinh giờ xem được đề này trong thư viện." : "Đề vẫn Hoàn thiện nhưng học sinh không tự thấy trong thư viện nữa.");
+      else toast.info("Đề không đổi hiển thị", `Máy chủ bỏ qua ${result.skipped}/${result.total} đề — đề có thể chưa Hoàn thiện hoặc không thuộc quyền quản lý của bạn.`);
+      await invalidate();
+    },
+    onError: (error) => toast.fromError(error, "Chưa đổi được hiển thị của đề"),
   });
   const takeExam = useMutation({
     mutationFn: () => api.getOrCreateSelfServiceExamLink({ libraryExamId: examId }),
@@ -895,7 +949,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
   if (detail.isPending) return <section className="library-detail"><button type="button" className="text-button" onClick={onBack}>← Quay lại thư viện</button><div className="loading">Đang mở đề…</div></section>;
   if (detail.error) return <section className="library-detail"><button type="button" className="text-button" onClick={onBack}>← Quay lại thư viện</button><p className="error">{String(detail.error)}</p></section>;
   const data = detail.data;
-  if (!data?.exam) return <section className="library-detail"><button type="button" className="text-button" onClick={onBack}>← Quay lại thư viện</button><div className="chart-empty"><b>Không mở được đề này.</b><span>Đề có thể đang là bản nháp (chỉ giáo viên xem được) hoặc đã bị xóa.</span></div></section>;
+  if (!data?.exam) return <section className="library-detail"><button type="button" className="text-button" onClick={onBack}>← Quay lại thư viện</button><div className="chart-empty"><b>Không mở được đề này.</b><span>Đề có thể đang ở Nháp, đang Riêng tư, hoặc đã bị xóa.</span></div></section>;
   const exam = data.exam;
   const canManage = data.canManage;
   // Gom các câu liên tiếp cùng đề chung thành một nhóm — đề chung hiện
@@ -905,15 +959,18 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     <FloatingBackButton onClick={onBack}>← Quay lại thư viện</FloatingBackButton>
     <header className="library-detail-head">
       <div>
-        <div className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span>{exam.isFork ? <span className="library-chip">Bản sao</span> : null}{canManage ? <span className={`library-chip ${exam.status === "published" ? "ok" : "warn"}`}>{exam.status === "published" ? "Đã duyệt · học sinh xem được" : "Bản nháp · chỉ giáo viên thấy"}</span> : null}</div>
+        <div className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span>{exam.isFork ? <span className="library-chip">Bản sao</span> : null}{canManage ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}</div>
         <h2>{exam.title}</h2>
         <p>{[exam.school, exam.province, `${data.questions.length} câu`, data.subjects?.length ? data.subjects.join(", ") : "Môn Toán"].filter(Boolean).join(" · ")}</p>
       </div>
       {canManage ? <div className="library-detail-actions">
         {canManage ? <>
         {exam.status === "published"
-          ? <button type="button" className="secondary" disabled={publish.isPending} onClick={() => publish.mutate(false)}>Gỡ duyệt</button>
-          : <button type="button" className="primary" disabled={publish.isPending} onClick={() => publish.mutate(true)}>Duyệt đề — cho học sinh xem</button>}
+          ? <><button type="button" className="secondary" disabled={publish.isPending} onClick={() => publish.mutate(false)}>Đưa về Nháp</button>
+            {visibilityConfirm
+              ? <><span>{examVisibilityOf(exam) === "public" ? "Chuyển đề này về 🔒 Riêng tư? Học sinh sẽ không tự thấy đề trong thư viện nữa." : "Chuyển đề này sang 🌐 Công khai? Học sinh sẽ xem được đề trong thư viện."}</span><button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate(examVisibilityOf(exam) === "public" ? "private" : "public")}>{setVisibility.isPending ? "Đang chuyển…" : examVisibilityOf(exam) === "public" ? "🔒 Chuyển về Riêng tư" : "🌐 Công khai"}</button><button type="button" className="text-button" onClick={() => setVisibilityConfirm(false)}>Hủy</button></>
+              : <button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{examVisibilityOf(exam) === "public" ? "🔒 Chuyển về Riêng tư" : "🌐 Công khai cho học sinh"}</button>}</>
+          : <button type="button" className="primary" disabled={publish.isPending} onClick={() => publish.mutate(true)}>{publish.isPending ? "Đang duyệt…" : "Duyệt đề — Hoàn thiện (🔒 Riêng tư)"}</button>}
         <button type="button" className="secondary" onClick={() => { setMeta({ title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear }); setMetaEdit((value) => !value); }}>Sửa thông tin</button>
         {confirmDeleteExam
           ? <><button type="button" className="danger" disabled={removeExam.isPending} onClick={() => removeExam.mutate()}>Xóa hẳn đề này</button><button type="button" className="text-button" onClick={() => setConfirmDeleteExam(false)}>Hủy</button></>
@@ -921,6 +978,8 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         </> : null}
       </div> : null}
     </header>
+    {canManage && exam.status !== "published" ? <p className="form-note">Đề đang <b>Nháp</b> (chưa hoàn thiện). Bấm “Duyệt đề” thì đề thành <b>Hoàn thiện</b> ở 🔒 Riêng tư — học sinh vẫn chưa thấy cho tới khi bạn chọn 🌐 Công khai.</p> : null}
+    {canManage && exam.status === "published" && examVisibilityOf(exam) === "private" ? <p className="form-note">Đề đã <b>Hoàn thiện</b> nhưng đang 🔒 <b>Riêng tư</b> — học sinh chưa thấy trong thư viện. Bấm “🌐 Công khai cho học sinh” khi muốn học sinh xem.</p> : null}
     {canManage && metaEdit ? <div className="data-panel library-meta-edit">
       <div className="library-meta-grid">
         <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></label>
@@ -996,16 +1055,44 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
   </section>;
 }
 
-export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, profileCompleted, onRequireProfile, showProfileNudge, canImport = true }: { mode: "teacher" | "student"; accessCode?: string; sessionToken?: string; onEditProfile?: (options?: { editSchool?: boolean }) => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; showProfileNudge?: boolean; canImport?: boolean }) {
+export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, profileCompleted, onRequireProfile, showProfileNudge, canImport = true, codeOnlyImport = false }: { mode: "teacher" | "student"; codeOnlyImport?: boolean; accessCode?: string; sessionToken?: string; onEditProfile?: (options?: { editSchool?: boolean }) => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; showProfileNudge?: boolean; canImport?: boolean }) {
   const creds = { accessCode: accessCode || undefined, sessionToken: sessionToken || undefined };
   const [province, setProvince] = useState("");
   const [school, setSchool] = useState("");
   const [schoolYear, setSchoolYear] = useState("");
   const [examType, setExamType] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | "draft" | "published">("");
+  const [visibilityFilter, setVisibilityFilter] = useState<"" | ExamVisibility>("");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(() => { try { const detail = readHistoryDetail(); return detail?.kind === "library-exam" ? detail.id : null; } catch { return null; } });
   const [showImport, setShowImport] = useState(false);
   const [showReceive, setShowReceive] = useState(false);
+  // Chọn hàng loạt kiểu Gmail: chọn từng thẻ / tất cả trang hiện tại
+  // (gửi ids), hoặc tất cả kết quả khớp bộ lọc (gửi filter lên máy chủ,
+  // không giới hạn số lượng). Đổi bộ lọc thì bỏ chọn để số đếm luôn khớp
+  // danh sách đang nhìn thấy.
+  const [selectedExamIds, setSelectedExamIds] = useState<Set<number>>(new Set());
+  const [selectAllFiltered, setSelectAllFiltered] = useState(false);
+  const [bulkAction, setBulkAction] = useState<BulkLibraryAction | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const queryClient = useQueryClient();
+  const clearSelection = () => { setSelectedExamIds(new Set()); setSelectAllFiltered(false); setBulkAction(null); setDeleteConfirmText(""); };
+  const bulkMutation = useMutation({
+    mutationFn: (input: { action: BulkLibraryAction; ids?: number[]; filter?: BulkLibraryFilter }) => bulkUpdateLibraryExams(input),
+    onSuccess: (result, input) => {
+      const verb = input.action === "approve" ? "Đã duyệt" : input.action === "public" ? "Đã chuyển sang 🌐 Công khai" : input.action === "private" ? "Đã chuyển sang 🔒 Riêng tư" : "Đã xóa";
+      const note = input.action === "approve"
+        ? "Đề vừa duyệt ở 🔒 Riêng tư — chọn Công khai khi muốn học sinh xem."
+        : input.action === "public" ? "Học sinh giờ xem được các đề này trong thư viện (đề Nháp bị bỏ qua)."
+        : input.action === "private" ? "Các đề vẫn Hoàn thiện, học sinh không tự thấy trong thư viện nữa."
+        : "Các câu đã đưa vào ngân hàng đề (nếu có) vẫn còn trong ngân hàng.";
+      if (result.changed) toast.success(`${verb} ${result.changed}/${result.total} đề${result.skipped ? `, bỏ qua ${result.skipped} đề` : ""}`, note);
+      else toast.info(`Không có đề nào thay đổi (0/${result.total}, bỏ qua ${result.skipped} đề)`, "Đề đã ở đúng trạng thái đích, chưa Hoàn thiện (với Công khai/Riêng tư), hoặc không thuộc quyền quản lý của bạn.");
+      clearSelection();
+      void queryClient.invalidateQueries({ queryKey: ["exam-library"] });
+    },
+    onError: (error) => toast.fromError(error, "Chưa xử lý được các đề đã chọn"),
+  });
   const list = useQuery({
     queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search],
     queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined }),
@@ -1049,12 +1136,48 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     const groups: { examType: string; exams: ExamSummary[] }[] = [];
     const byType = new Map<string, ExamSummary[]>();
     for (const exam of list.data?.exams ?? []) {
+      if (mode === "teacher" && statusFilter && exam.status !== statusFilter) continue;
+      // Hiển thị chỉ tính đề Hoàn thiện: đề Nháp không khớp Công khai
+      // lẫn Riêng tư.
+      if (mode === "teacher" && visibilityFilter && !(exam.status === "published" && examVisibilityOf(exam) === visibilityFilter)) continue;
       let group = byType.get(exam.examType);
       if (!group) { group = []; byType.set(exam.examType, group); groups.push({ examType: exam.examType, exams: group }); }
       group.push(exam);
     }
     return groups;
-  }, [list.data]);
+  }, [list.data, mode, statusFilter, visibilityFilter]);
+  const visibleExams = groupedExams.flatMap((group) => group.exams);
+  const visibleExamCount = visibleExams.length;
+  const selectableExams = visibleExams.filter(examSelectable);
+  const selectionCount = selectAllFiltered ? visibleExamCount : selectedExamIds.size;
+  const allPageSelected = selectableExams.length > 0 && selectableExams.every((exam) => selectedExamIds.has(exam.id));
+  const toggleExamSelected = (exam: ExamSummary, checked: boolean) => {
+    setBulkAction(null); setDeleteConfirmText("");
+    if (selectAllFiltered) {
+      // Đang chọn tất cả kết quả lọc mà bỏ tick một thẻ: rút về chọn
+      // theo trang hiện tại trừ thẻ đó (như Gmail).
+      setSelectAllFiltered(false);
+      setSelectedExamIds(new Set(selectableExams.filter((item) => item.id !== exam.id).map((item) => item.id)));
+      return;
+    }
+    setSelectedExamIds((prev) => { const next = new Set(prev); if (checked) next.add(exam.id); else next.delete(exam.id); return next; });
+  };
+  const currentBulkFilter = (): BulkLibraryFilter => ({
+    examType: examType || undefined, province: province || undefined, school: school || undefined,
+    schoolYear: schoolYear || undefined, search: search || undefined,
+    status: statusFilter || undefined, visibility: visibilityFilter || undefined,
+  });
+  const runBulk = (action: BulkLibraryAction) => {
+    if (!selectionCount || bulkMutation.isPending) return;
+    bulkMutation.mutate(selectAllFiltered ? { action, filter: currentBulkFilter() } : { action, ids: [...selectedExamIds] });
+  };
+  const bulkConfirmText = (action: BulkLibraryAction): string => {
+    const scope = selectAllFiltered ? `${selectionCount} đề khớp bộ lọc hiện tại` : `${selectionCount} đề đã chọn`;
+    if (action === "approve") return `Duyệt ${scope} thành Hoàn thiện? Đề duyệt xong ở 🔒 Riêng tư, học sinh chưa thấy cho tới khi chọn 🌐 Công khai. Đề đã Hoàn thiện hoặc không thuộc quyền quản lý sẽ bị bỏ qua.`;
+    if (action === "public") return `Chuyển ${scope} sang 🌐 Công khai? Học sinh sẽ xem được các đề này trong thư viện. Chỉ đề Hoàn thiện mới công khai được — đề Nháp sẽ bị bỏ qua (hãy duyệt trước).`;
+    if (action === "private") return `Chuyển ${scope} sang 🔒 Riêng tư? Các đề vẫn Hoàn thiện nhưng học sinh không tự thấy trong thư viện nữa. Đề Nháp không đổi.`;
+    return `Xóa hẳn ${scope}? Hành động này không khôi phục được. Đề không thuộc quyền quản lý sẽ bị bỏ qua. Nhập đúng số ${selectionCount} vào ô bên dưới để xác nhận xóa.`;
+  };
 
   if (selectedId !== null) {
     return <ExamLibraryDetail examId={selectedId} mode={mode} accessCode={accessCode} sessionToken={sessionToken} onBack={closeDetail} profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} />;
@@ -1093,7 +1216,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
         năng đa giáo viên, không cần quyền chủ sở hữu). */}
     {mode === "teacher" ? <>{canImport ? <button type="button" className="primary" aria-expanded={showImport} onClick={() => setShowImport((value) => !value)}>{showImport ? "Đóng mục nhập đề" : "＋ Nhập đề thi mới"}</button> : null}<button type="button" className="secondary" aria-expanded={showReceive} onClick={() => setShowReceive((value) => !value)}>{showReceive ? "Đóng mục nhận đề" : "Nhận đề chia sẻ"}</button></> : null}
     </header>
-    {mode === "teacher" && canImport && showImport && data ? <LibraryImportPanel list={data} onClose={() => setShowImport(false)} onSaved={(id) => { setShowImport(false); openDetail(id); }} /> : null}
+    {mode === "teacher" && canImport && showImport && data ? <LibraryImportPanel list={data} codeOnly={codeOnlyImport} onClose={() => setShowImport(false)} onSaved={(id) => { setShowImport(false); openDetail(id); }} /> : null}
     {mode === "teacher" && showReceive ? <ReceiveSharedExamPanel onReceived={(id) => { setShowReceive(false); openDetail(id); }} /> : null}
     {/* Học sinh: dòng trạng thái mức của em ở đầu thư viện + chip nhắc nhẹ
         hoàn thiện hồ sơ (chỉ hiện khi hồ sơ chưa xong; HS free thì chỉ từ
@@ -1118,41 +1241,55 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     {mode === "student" ? <div className="library-search-top"><input aria-label="Tìm đề trong thư viện" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm đề thi… gõ tên đề hoặc tên trường" /></div> : null}
     <div className="library-filters" role="group" aria-label="Bộ lọc thư viện đề thi">
       <label className="library-field"><span>Tỉnh / Thành phố</span>
-        <select aria-label="Lọc theo tỉnh" value={province} onChange={(e) => { setProvince(e.target.value); setSchool(""); }}>
+        <select aria-label="Lọc theo tỉnh" value={province} onChange={(e) => { setProvince(e.target.value); setSchool(""); clearSelection(); }}>
           <option value="">Tất cả tỉnh</option>
           {filterProvinces.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       <label className="library-field"><span>Trường</span>
-        <select aria-label="Lọc theo trường" value={school} onChange={(e) => setSchool(e.target.value)}>
+        <select aria-label="Lọc theo trường" value={school} onChange={(e) => { setSchool(e.target.value); clearSelection(); }}>
           <option value="">Tất cả trường</option>
           {filterSchoolOptions.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       <label className="library-field"><span>Năm học</span>
-        <select aria-label="Lọc theo năm học" value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)}>
+        <select aria-label="Lọc theo năm học" value={schoolYear} onChange={(e) => { setSchoolYear(e.target.value); clearSelection(); }}>
           <option value="">Tất cả năm học</option>
           {(facets?.schoolYears ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       <label className="library-field"><span>Loại kỳ thi</span>
-        <select aria-label="Lọc theo loại kỳ thi" value={examType} onChange={(e) => setExamType(e.target.value)}>
+        <select aria-label="Lọc theo loại kỳ thi" value={examType} onChange={(e) => { setExamType(e.target.value); clearSelection(); }}>
           <option value="">Tất cả kỳ thi</option>
           {(facets?.examTypes ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
+      {mode === "teacher" ? <label className="library-field"><span>Trạng thái</span>
+        <select aria-label="Lọc theo trạng thái Nháp hay Hoàn thiện" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as "" | "draft" | "published"); clearSelection(); }}>
+          <option value="">Tất cả</option>
+          <option value="draft">Nháp</option>
+          <option value="published">Hoàn thiện</option>
+        </select>
+      </label> : null}
+      {mode === "teacher" ? <label className="library-field"><span>Hiển thị (đề Hoàn thiện)</span>
+        <select aria-label="Lọc theo công khai hay riêng tư, chỉ tính đề Hoàn thiện" value={visibilityFilter} onChange={(e) => { setVisibilityFilter(e.target.value as "" | ExamVisibility); clearSelection(); }}>
+          <option value="">Tất cả</option>
+          <option value="public">🌐 Công khai</option>
+          <option value="private">🔒 Riêng tư</option>
+        </select>
+      </label> : null}
       {mode === "teacher" ? <label className="library-field grow"><span>Tìm theo tên đề / trường</span>
-        <input aria-label="Tìm đề trong thư viện" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Gõ vài chữ của tên đề hoặc tên trường…" />
+        <input aria-label="Tìm đề trong thư viện" value={search} onChange={(e) => { setSearch(e.target.value); clearSelection(); }} placeholder="Gõ vài chữ của tên đề hoặc tên trường…" />
       </label> : null}
     </div>
     {!list.isPending && !list.error && libraryEmpty ? <p className="form-note library-empty-hint">Thư viện hiện chưa có đề nào — các ô Tỉnh / Trường ở trên vẫn chọn được bình thường, danh sách đề sẽ hiện ở đây ngay khi có đề đầu tiên{mode === "teacher" ? " được nhập và duyệt" : ""}.</p> : null}
     {list.isPending ? <div className="loading">Đang tải thư viện đề thi…</div>
       : list.error ? <p className="error">{String(list.error)}</p>
-      : !data || !data.exams.length ? (libraryEmpty
+      : !data || !data.exams.length || (mode === "teacher" && (statusFilter || visibilityFilter) && !visibleExamCount) ? (libraryEmpty && !statusFilter && !visibilityFilter
         ? <div className="chart-empty"><b>Thư viện chưa có đề nào.</b><span>{mode === "teacher"
           ? canImport
-            ? "Bấm “＋ Nhập đề thi mới” ở đầu trang, tải file đề lên — app tách câu tự động. Đề mới là bản nháp; bấm “Duyệt đề” thì học sinh mới thấy."
-            : "Bấm “Nhận đề chia sẻ” ở đầu trang rồi nhập mã 6 ký tự của đề được chia sẻ — đề về thư viện của em ngay. Muốn tự nhập đề từ file thì nhờ chủ sở hữu nhập giúp, hoặc soạn đề của riêng em ở tab Ma trận."
+            ? "Bấm “＋ Nhập đề thi mới” ở đầu trang, tải file đề lên — app tách câu tự động. Đề mới là Nháp; duyệt thành Hoàn thiện (Riêng tư), chọn Công khai thì học sinh mới thấy."
+            : "Bấm “Nhận đề chia sẻ” ở đầu trang rồi nhập mã 6 ký tự của đề được chia sẻ — đề về thư viện của thầy/cô ngay. Muốn tự nhập đề từ file thì nhờ chủ sở hữu nhập giúp, hoặc soạn đề của riêng thầy/cô ở tab Ma trận."
           : data?.mySchool ? "Trường em chưa có đề nào trong thư viện — chờ giáo viên nhập đề đầu tiên, hoặc xem trước đề của các trường khác khi thư viện có đề." : "Chờ giáo viên nhập đề đầu tiên — khi có đề, quay lại đây và lọc theo tỉnh, trường của em để xem."}</span></div>
         : <div className="chart-empty"><b>Chưa có đề nào khớp bộ lọc.</b><span>{mode === "teacher"
           ? canImport
@@ -1167,19 +1304,53 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           <span className="library-row-score">{exam.bestScore !== null ? `${exam.bestScore}/10` : "—"}</span>
         </button>)}
       </div>
-      : <div className="library-groups">
+      : <><div className="bulk-lib-select-row" role="group" aria-label="Chọn đề để xử lý hàng loạt">
+          <label className="bulk-lib-select-all">
+            <input type="checkbox" aria-label="Chọn tất cả đề trên trang hiện tại" checked={allPageSelected || selectAllFiltered}
+              ref={(el) => { if (el) el.indeterminate = !selectAllFiltered && selectedExamIds.size > 0 && !allPageSelected; }}
+              onChange={(e) => { setBulkAction(null); setDeleteConfirmText(""); if (e.target.checked) { setSelectAllFiltered(false); setSelectedExamIds(new Set(selectableExams.map((exam) => exam.id))); } else clearSelection(); }} />
+            <span>Chọn tất cả trang hiện tại ({selectableExams.length} đề)</span>
+          </label>
+          {selectAllFiltered
+            ? <span className="bulk-lib-banner" role="status">Đã chọn tất cả <b>{visibleExamCount} đề</b> khớp bộ lọc hiện tại — thao tác sẽ gửi bộ lọc lên máy chủ, không giới hạn số lượng.</span>
+            : allPageSelected
+              ? <span className="bulk-lib-banner" role="status">Đã chọn {selectedExamIds.size} đề trên trang này. <button type="button" className="text-button" onClick={() => { setSelectAllFiltered(true); setBulkAction(null); setDeleteConfirmText(""); }}>Chọn tất cả {visibleExamCount} đề khớp bộ lọc</button></span>
+              : null}
+        </div>
+        {selectionCount > 0 ? <div className="bulk-lib-toolbar" role="group" aria-label="Thao tác với các đề đã chọn">
+          <span className="bulk-lib-count" role="status">Đã chọn {selectionCount} đề{selectAllFiltered ? " (theo bộ lọc)" : ""}</span>
+          <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("approve"); setDeleteConfirmText(""); }}>Duyệt</button>
+          <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Công khai</button>
+          <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("private"); setDeleteConfirmText(""); }}>🔒 Riêng tư</button>
+          <button type="button" className="danger" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("delete"); setDeleteConfirmText(""); }}>Xóa</button>
+          <button type="button" className="text-button" disabled={bulkMutation.isPending} onClick={clearSelection}>Bỏ chọn</button>
+          {bulkAction ? <div className="bulk-lib-confirm" role="group" aria-label="Xác nhận thao tác hàng loạt">
+            <span className="bulk-lib-confirm-text">{bulkConfirmText(bulkAction)}</span>
+            {bulkAction === "delete" ? <input className="bulk-lib-delete-input" inputMode="numeric" aria-label={`Nhập số ${selectionCount} để xác nhận xóa`} placeholder={`Nhập ${selectionCount}`} value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value.replace(/[^0-9]/g, ""))} /> : null}
+            <button type="button" className={bulkAction === "delete" ? "danger" : "primary"}
+              disabled={bulkMutation.isPending || (bulkAction === "delete" && deleteConfirmText !== String(selectionCount))}
+              onClick={() => runBulk(bulkAction)}>
+              {bulkMutation.isPending ? "Đang xử lý…" : bulkAction === "approve" ? `Duyệt ${selectionCount} đề` : bulkAction === "public" ? `🌐 Công khai ${selectionCount} đề` : bulkAction === "private" ? `🔒 Riêng tư ${selectionCount} đề` : `Xóa hẳn ${selectionCount} đề`}
+            </button>
+            <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction(null); setDeleteConfirmText(""); }}>Hủy</button>
+          </div> : null}
+        </div> : null}
+      <div className="library-groups">
         {groupedExams.map((group) => <section className="library-group" key={group.examType} aria-label={`Đề loại ${group.examType}`}>
           <h3 className="library-group-head">{group.examType} ({group.exams.length})</h3>
           <div className="library-grid">
-            {group.exams.map((exam: ExamSummary) => <button type="button" className="library-card" key={exam.id} onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-              <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span>{mode === "teacher" && exam.status === "draft" ? <span className="library-chip warn">Bản nháp</span> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
+            {group.exams.map((exam: ExamSummary) => <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} key={exam.id}>
+              {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
+              <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
+              <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span>{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
               <b>{exam.title}</b>
               {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
               {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
               <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>
-            </button>)}
+              <span className="library-card-meta">{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm${exam.averageScore !== null ? ` · điểm trung bình ${exam.averageScore.toFixed(2).replace(".", ",")}/10` : ""}` : "Chưa có lượt làm"}</span>
+              </button></div>)}
           </div>
         </section>)}
-      </div>}
+      </div></>}
   </section>;
 }
