@@ -11,6 +11,15 @@ import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmPa
 import { PrintRenderer, chooseOptionColumns } from "./texprint";
 import { ExamWordBuilder, emuFitSize, tikzPlaceholderParagraph, wordImageMissingNote, type ProvidedTikzImage, type WordFormulaFormat, type WordSection } from "./docx";
 import { buildTikzFigureTex, isSafeTikzCode, tikzImageKey } from "./tikzImage";
+import { bktUpdate, DEFAULT_BKT_PARAMS } from "./adaptive/bkt";
+import { daysBetween, effectiveMastery, updateHalfLife, DEFAULT_HALF_LIFE_DAYS } from "./adaptive/forgetting";
+import { isRapidGuess, DEFAULT_EXPECTED_TIME_MS } from "./adaptive/rte";
+import { assessFrustration } from "./adaptive/frustration";
+import { buildDistractorPrompt, parseDistractorReasons, reasonForOption } from "./adaptive/distractor";
+import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocraticMessages, socraticTurnCount } from "./adaptive/socratic";
+import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
+import { assessItemHealth } from "./adaptive/itemHealth";
+import { isIrtReady } from "./adaptive/irt";
 
 // Render TikZ dang chay (theo key blob): 2 hinh giong nhau tren cung
 // trang de thi chi bien dich 1 lan, tab thu 2 cho ket qua cua tab 1.
@@ -8355,6 +8364,178 @@ async function bulkUpdateBankQuestionsImpl(
   ctx.invalidateQueries();
   return { ok: true, changed: changeIds.length, skipped: total - changeIds.length, total };
 }
+
+
+// ===== Hệ học tập thích ứng (migration 0058) =====
+// Thuật toán nằm hết trong server/src/adaptive/ (code thuần, có test
+// riêng); khối này chỉ là cầu nối DB/auth/AI cho các action adaptive*
+// ở cuối Actions. Không nhồi công thức vào actions.ts.
+
+type AdaptiveQuestionSource = "bank" | "library" | "lesson";
+
+interface AdaptiveQuestionInfo {
+  promptTex: string;
+  options: string[];
+  answerTex: string;
+  explanationTex: string;
+  grade: string;
+  lesson: string;
+  difficultyLevel: number;
+  ownerId: number;
+}
+
+/** Đọc knowledge_codes_json khoan dung: hỏng thì []. */
+function parseKnowledgeCodes(json: string | null | undefined): string[] {
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .map((item) => item.trim());
+  } catch {
+    return [];
+  }
+}
+
+/** Nạp nội dung một câu theo nguồn đa hình (bank|library|lesson). */
+async function loadAdaptiveQuestion(
+  ctx: Ctx,
+  source: AdaptiveQuestionSource,
+  questionId: number,
+): Promise<AdaptiveQuestionInfo | null> {
+  const db = ctx.db<typeof schema>();
+  if (source === "bank") {
+    const [row] = await db.select().from(schema.bankQuestions)
+      .where(eq(schema.bankQuestions.id, questionId)).limit(1);
+    if (!row) return null;
+    return {
+      promptTex: row.promptTex,
+      options: safeStringArray(row.optionsJson),
+      answerTex: row.answerTex,
+      explanationTex: row.explanationTex,
+      grade: row.grade,
+      lesson: row.lesson,
+      difficultyLevel: row.level,
+      ownerId: row.ownerId,
+    };
+  }
+  if (source === "library") {
+    const [row] = await db.select().from(schema.libraryExamQuestions)
+      .where(eq(schema.libraryExamQuestions.id, questionId)).limit(1);
+    if (!row) return null;
+    const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId })
+      .from(schema.libraryExams).where(eq(schema.libraryExams.id, row.examId)).limit(1);
+    return {
+      promptTex: row.promptTex,
+      options: safeStringArray(row.optionsJson),
+      answerTex: row.answerTex,
+      explanationTex: row.explanationTex,
+      grade: "",
+      lesson: row.notes,
+      difficultyLevel: row.level,
+      ownerId: exam?.ownerId ?? 0,
+    };
+  }
+  const [row] = await db.select().from(schema.questions)
+    .where(eq(schema.questions.id, questionId)).limit(1);
+  if (!row) return null;
+  const [lesson] = await db.select({ courseId: schema.lessons.courseId }).from(schema.lessons)
+    .where(eq(schema.lessons.id, row.lessonId)).limit(1);
+  const [course] = lesson
+    ? await db.select({ ownerId: schema.courses.ownerId, grade: schema.courses.grade }).from(schema.courses)
+      .where(eq(schema.courses.id, lesson.courseId)).limit(1)
+    : [];
+  const options = [row.optionA, row.optionB, row.optionC, row.optionD];
+  return {
+    promptTex: row.prompt,
+    options,
+    answerTex: String.fromCharCode(65 + Math.max(0, Math.min(3, row.correctIndex))),
+    explanationTex: row.explanation,
+    grade: course?.grade ?? "",
+    lesson: row.topic,
+    difficultyLevel: 2,
+    ownerId: course?.ownerId ?? 0,
+  };
+}
+
+async function getAdaptiveMeta(ctx: Ctx, source: AdaptiveQuestionSource, questionId: number) {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db.select().from(schema.questionAdaptiveMeta)
+    .where(and(
+      eq(schema.questionAdaptiveMeta.questionSource, source),
+      eq(schema.questionAdaptiveMeta.questionId, questionId),
+    )).limit(1);
+  return row ?? null;
+}
+
+/** Bảo đảm nút kiến thức tồn tại (tạo tối thiểu nếu chưa có). */
+async function ensureKnowledgeNode(ctx: Ctx, code: string, grade = "") {
+  const db = ctx.db<typeof schema>();
+  const [existing] = await db.select({ id: schema.knowledgeNodes.id }).from(schema.knowledgeNodes)
+    .where(eq(schema.knowledgeNodes.code, code)).limit(1);
+  if (!existing) {
+    await db.insert(schema.knowledgeNodes).values({ code, title: code, grade });
+  }
+}
+
+/**
+ * Cập nhật mastery một mã kiến thức sau một lượt làm thật (không phải
+ * đoán nhanh): trừ quên từ lần luyện trước -> BKT -> giãn/co nửa đời
+ * -> streak. Tạo hàng mới với tham số mặc định nếu chưa có.
+ */
+async function updateMasteryForAttempt(
+  ctx: Ctx,
+  studentId: number,
+  knowledgeCode: string,
+  correct: boolean,
+  now: Date,
+): Promise<{ code: string; pBefore: number; pAfter: number; streakCorrect: number; streakWrong: number }> {
+  const db = ctx.db<typeof schema>();
+  const [existing] = await db.select().from(schema.studentSkillMastery)
+    .where(and(
+      eq(schema.studentSkillMastery.studentId, studentId),
+      eq(schema.studentSkillMastery.knowledgeCode, knowledgeCode),
+    )).limit(1);
+  const params = existing
+    ? { pInit: existing.pInit, pTransit: existing.pTransit, pSlip: existing.pSlip, pGuess: existing.pGuess }
+    : { ...DEFAULT_BKT_PARAMS };
+  const pStored = existing ? existing.pMastery : params.pInit;
+  const halfLife = existing ? existing.halfLifeDays : DEFAULT_HALF_LIFE_DAYS;
+  const pBefore = existing?.lastPracticedAt
+    ? effectiveMastery(pStored, {
+      pBase: params.pInit,
+      daysSincePractice: daysBetween(existing.lastPracticedAt.getTime(), now.getTime()),
+      halfLifeDays: halfLife,
+    })
+    : pStored;
+  const pAfter = bktUpdate(pBefore, correct, params);
+  const streakCorrect = correct ? (existing?.streakCorrect ?? 0) + 1 : 0;
+  const streakWrong = correct ? 0 : (existing?.streakWrong ?? 0) + 1;
+  const values = {
+    pMastery: pAfter,
+    pInit: params.pInit,
+    pTransit: params.pTransit,
+    pSlip: params.pSlip,
+    pGuess: params.pGuess,
+    halfLifeDays: updateHalfLife(halfLife, correct),
+    lastPracticedAt: now,
+    streakCorrect,
+    streakWrong,
+    updatedAt: now,
+  };
+  if (existing) {
+    await db.update(schema.studentSkillMastery).set(values)
+      .where(eq(schema.studentSkillMastery.id, existing.id));
+  } else {
+    await db.insert(schema.studentSkillMastery).values({ studentId, knowledgeCode, ...values });
+  }
+  return { code: knowledgeCode, pBefore, pAfter, streakCorrect, streakWrong };
+}
+
+const adaptiveQuestionRefInput = {
+  questionSource: z.enum(["bank", "library", "lesson"]),
+  questionId: z.number().int().min(0),
+};
 
 export const Actions = {
   getMyTheme: defineAction({
@@ -17685,6 +17866,713 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           startedAt: attempt.startedAt.getTime(), submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
         };
       }) };
+    },
+  }),
+  // ===== Hệ học tập thích ứng (migration 0058) =====
+  // Thuật toán ở server/src/adaptive/; các action dưới đây chỉ nối
+  // DB/auth/AI. Học sinh xác thực bằng accessCode/sessionToken như
+  // mọi action phía học sinh; giáo viên bằng teacherToken; admin là
+  // owner (requireOwner). Không đổi contract action cũ — mobile
+  // POST /actions giữ nguyên.
+
+  adaptiveRecordAttempt: defineAction({
+    description: "Ghi một lượt làm câu cho hệ thích ứng: cập nhật mastery BKT + quên lãng, phát hiện đoán nhanh (khóa lời giải, không cộng mastery), sai thật thì trả tóm tắt công thức + 3 câu luyện dễ hơn một bậc.",
+    request: z.object({
+      ...studentCredsInput,
+      sourceType: z.enum(["quiz", "exam", "adaptive_drill", "paper_scan"]),
+      ...adaptiveQuestionRefInput,
+      knowledgeCode: z.string().trim().max(80).optional(),
+      selectedOption: z.string().trim().max(20).optional(),
+      isCorrect: z.boolean(),
+      timeSpentMs: z.number().int().min(0).max(3600000),
+      answerChanges: z.number().int().min(0).max(100).default(0),
+      hintsUsed: z.number().int().min(0).max(100).default(0),
+    }),
+    response: z.object({
+      eventId: z.number(),
+      isRapidGuess: z.boolean(),
+      lockSolution: z.boolean(),
+      masteryUpdated: z.boolean(),
+      knowledgeCodes: z.array(z.string()),
+      mastery: z.array(z.object({
+        code: z.string(), pBefore: z.number(), pAfter: z.number(),
+        streakCorrect: z.number(), streakWrong: z.number(),
+      })),
+      distractorReason: z.object({
+        option: z.string(), reason: z.string(), misconception: z.string(),
+      }).nullable(),
+      formulaSummaryTex: z.string(),
+      drill: z.array(z.object({
+        questionId: z.number(), promptTex: z.string(),
+        options: z.array(z.string()), difficultyLevel: z.number(),
+      })),
+      frustration: z.object({
+        frustrated: z.boolean(), reasons: z.array(z.string()),
+        intervention: z.enum(["none", "easier_question", "confidence_boost", "hint"]),
+      }),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const meta = args.questionId > 0
+        ? await getAdaptiveMeta(ctx, args.questionSource, args.questionId)
+        : null;
+      const metaCodes = parseKnowledgeCodes(meta?.knowledgeCodesJson);
+      const knowledgeCodes = metaCodes.length
+        ? metaCodes
+        : (args.knowledgeCode ? [args.knowledgeCode] : []);
+      const expectedTimeMs = meta?.expectedTimeMs ?? DEFAULT_EXPECTED_TIME_MS;
+      const rapid = isRapidGuess(args.timeSpentMs, expectedTimeMs);
+      const now = new Date();
+
+      const [event] = await db.insert(schema.studentAttemptEvents).values({
+        studentId: student.id,
+        sourceType: args.sourceType,
+        questionSource: args.questionSource,
+        questionId: args.questionId,
+        knowledgeCode: knowledgeCodes[0] ?? "",
+        selectedOption: args.selectedOption ?? null,
+        isCorrect: args.isCorrect,
+        timeSpentMs: args.timeSpentMs,
+        answerChanges: args.answerChanges,
+        hintsUsed: args.hintsUsed,
+        isRapidGuess: rapid,
+        createdAt: now,
+      }).returning({ id: schema.studentAttemptEvents.id });
+
+      // Đoán nhanh: không cộng mastery, khóa lời giải — học sinh phải
+      // làm lại tử tế. Chưa có mã kiến thức: chỉ ghi nhật ký.
+      const mastery: Array<{ code: string; pBefore: number; pAfter: number; streakCorrect: number; streakWrong: number }> = [];
+      if (!rapid) {
+        for (const code of knowledgeCodes) {
+          await ensureKnowledgeNode(ctx, code);
+          mastery.push(await updateMasteryForAttempt(ctx, student.id, code, args.isCorrect, now));
+        }
+      }
+
+      const streakWrong = mastery[0]?.streakWrong ?? 0;
+      const frustration = assessFrustration({
+        streakWrong,
+        timeSpentMs: args.timeSpentMs,
+        expectedTimeMs,
+        answerChanges: args.answerChanges,
+      });
+
+      const distractor = meta && !args.isCorrect
+        ? reasonForOption(parseDistractorReasons(meta.distractorReasonsJson), args.selectedOption)
+        : null;
+
+      // Sai thật (không đoán nhanh): tóm tắt công thức của mã chính +
+      // 3 câu ngân hàng cùng mã, dễ hơn một bậc, còn khỏe (health ok).
+      let formulaSummaryTex = "";
+      const drill: Array<{ questionId: number; promptTex: string; options: string[]; difficultyLevel: number }> = [];
+      if (!args.isCorrect && !rapid && knowledgeCodes.length) {
+        const primaryCode = knowledgeCodes[0] as string;
+        const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
+          .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
+        formulaSummaryTex = node?.formulaSummaryTex ?? "";
+        const targetLevel = Math.max(1, (meta?.difficultyLevel ?? 2) - 1);
+        const candidates = await db.select().from(schema.questionAdaptiveMeta)
+          .where(and(
+            eq(schema.questionAdaptiveMeta.questionSource, "bank"),
+            eq(schema.questionAdaptiveMeta.difficultyLevel, targetLevel),
+            eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
+          )).limit(300);
+        const drillIds = candidates
+          .filter((row) => row.questionId !== args.questionId
+            && parseKnowledgeCodes(row.knowledgeCodesJson).includes(primaryCode))
+          .slice(0, 3)
+          .map((row) => row.questionId);
+        if (drillIds.length) {
+          const questions = await db.select().from(schema.bankQuestions)
+            .where(inArray(schema.bankQuestions.id, drillIds));
+          const byId = new Map(questions.map((row) => [row.id, row]));
+          for (const id of drillIds) {
+            const row = byId.get(id);
+            if (!row) continue;
+            drill.push({
+              questionId: row.id,
+              promptTex: row.promptTex,
+              options: safeStringArray(row.optionsJson),
+              difficultyLevel: targetLevel,
+            });
+          }
+        }
+      }
+
+      const message = rapid
+        ? "Em trả lời nhanh bất thường nên lượt này không tính vào mức vững và lời giải đang khóa — em đọc lại đề rồi làm lại tử tế nhé."
+        : !knowledgeCodes.length
+          ? "Đã ghi lượt làm bài. Câu này chưa gắn mã kiến thức nên chưa cập nhật mức vững."
+          : args.isCorrect
+            ? "Đúng rồi — mức vững của em đã được cập nhật."
+            : "Chưa đúng — xem tóm tắt công thức và luyện thêm 3 câu dễ hơn một bậc để chắc lại nền nhé.";
+      return {
+        eventId: event?.id ?? 0,
+        isRapidGuess: rapid,
+        lockSolution: rapid,
+        masteryUpdated: mastery.length > 0,
+        knowledgeCodes,
+        mastery,
+        distractorReason: distractor
+          ? { option: distractor.option, reason: distractor.reason, misconception: distractor.misconception ?? "" }
+          : null,
+        formulaSummaryTex,
+        drill,
+        frustration,
+        message,
+      };
+    },
+  }),
+
+  adaptiveGetMastery: defineAction({
+    description: "Mức vững thích ứng của học sinh theo mã kiến thức (pMastery + pEffective đã trừ quên); truyền targetScore thì kèm dự báo dải điểm, chuyên đề ưu tiên và kế hoạch tuần. Giáo viên xem của một em bằng teacherToken + studentId.",
+    request: z.object({
+      ...studentCredsInput,
+      teacherToken: z.string().optional(),
+      studentId: z.number().int().positive().optional(),
+      targetScore: z.number().min(0).max(10).optional(),
+      targetDateMs: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      studentId: z.number(),
+      mastery: z.array(z.object({
+        knowledgeCode: z.string(), title: z.string(),
+        pMastery: z.number(), pEffective: z.number(),
+        halfLifeDays: z.number(), streakCorrect: z.number(), streakWrong: z.number(),
+        lastPracticedAt: z.number().nullable(),
+      })),
+      prediction: z.object({
+        expected: z.number(), low: z.number(), high: z.number(),
+        coverage: z.number(), topicCount: z.number(),
+        priorities: z.array(z.object({
+          code: z.string(), title: z.string(),
+          pEffective: z.number(), potentialGain: z.number(),
+        })),
+        weeklyPlan: z.object({
+          targetScore: z.number(), currentExpected: z.number(), gap: z.number(),
+          weeks: z.number(), sessionsPerWeek: z.number(),
+          focusByWeek: z.array(z.array(z.string())), note: z.string(),
+        }),
+      }).nullable(),
+    }),
+    async handler(ctx, args) {
+      let studentId: number;
+      if (args.studentId) {
+        const acting = await resolveActingTeacher(ctx, args);
+        const student = await assertStudentVisible(ctx, args.studentId, acting.teacherId);
+        studentId = student.id;
+      } else {
+        studentId = (await studentByCreds(ctx, args)).id;
+      }
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.studentSkillMastery)
+        .where(eq(schema.studentSkillMastery.studentId, studentId))
+        .orderBy(asc(schema.studentSkillMastery.knowledgeCode));
+      const codes = rows.map((row) => row.knowledgeCode);
+      const nodes = codes.length
+        ? await db.select({ code: schema.knowledgeNodes.code, title: schema.knowledgeNodes.title })
+          .from(schema.knowledgeNodes).where(inArray(schema.knowledgeNodes.code, codes))
+        : [];
+      const titleByCode = new Map(nodes.map((node) => [node.code, node.title]));
+      const nowMs = Date.now();
+      const mastery = rows.map((row) => ({
+        knowledgeCode: row.knowledgeCode,
+        title: titleByCode.get(row.knowledgeCode) ?? row.knowledgeCode,
+        pMastery: row.pMastery,
+        pEffective: row.lastPracticedAt
+          ? effectiveMastery(row.pMastery, {
+            pBase: row.pInit,
+            daysSincePractice: daysBetween(row.lastPracticedAt.getTime(), nowMs),
+            halfLifeDays: row.halfLifeDays,
+          })
+          : row.pMastery,
+        halfLifeDays: row.halfLifeDays,
+        streakCorrect: row.streakCorrect,
+        streakWrong: row.streakWrong,
+        lastPracticedAt: row.lastPracticedAt ? row.lastPracticedAt.getTime() : null,
+      }));
+      let prediction = null;
+      if (args.targetScore !== undefined) {
+        const topics = mastery.map((item) => ({
+          code: item.knowledgeCode, title: item.title, pEffective: item.pEffective,
+        }));
+        const score = predictScore(topics);
+        prediction = {
+          ...score,
+          priorities: prioritizeTopics(topics, 5),
+          weeklyPlan: buildWeeklyPlan({
+            topics,
+            targetScore: args.targetScore,
+            targetDateMs: args.targetDateMs ?? null,
+            nowMs,
+          }),
+        };
+      }
+      return { studentId, mastery, prediction };
+    },
+  }),
+
+  adaptiveSocraticTurn: defineAction({
+    description: "Một lượt hỏi ngược Socratic cho câu học sinh làm sai: tối đa 4 lượt, lượt 1-2 không giải hộ, lượt 3 gợi ý một nấc, lượt 4 chốt lời giải. Phiên lưu trong socratic_sessions.",
+    request: z.object({
+      ...studentCredsInput,
+      ...adaptiveQuestionRefInput,
+      sessionId: z.number().int().positive().optional(),
+      selectedOption: z.string().trim().max(20).optional(),
+      studentReply: z.string().trim().max(2000).optional(),
+    }),
+    response: z.object({
+      sessionId: z.number(),
+      reply: z.string(),
+      turn: z.number(),
+      maxTurns: z.number(),
+      resolved: z.boolean(),
+      canContinue: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const question = await loadAdaptiveQuestion(ctx, args.questionSource, args.questionId);
+      if (!question) throw new Error("Không tìm thấy câu hỏi cho phiên Socratic này.");
+
+      let session = null as typeof schema.socraticSessions.$inferSelect | null;
+      if (args.sessionId) {
+        const [row] = await db.select().from(schema.socraticSessions)
+          .where(eq(schema.socraticSessions.id, args.sessionId)).limit(1);
+        if (!row || row.studentId !== student.id
+          || row.questionSource !== args.questionSource || row.questionId !== args.questionId) {
+          throw new Error("Phiên Socratic không thuộc về em hoặc không khớp câu hỏi.");
+        }
+        session = row;
+      } else {
+        const now = new Date();
+        const [inserted] = await db.insert(schema.socraticSessions).values({
+          studentId: student.id,
+          questionSource: args.questionSource,
+          questionId: args.questionId,
+          selectedOption: args.selectedOption ?? null,
+          messagesJson: "[]",
+          resolved: false,
+          createdAt: now,
+          updatedAt: now,
+        }).returning();
+        session = inserted ?? null;
+      }
+      if (!session) throw new Error("Không tạo được phiên Socratic — em thử lại nhé.");
+
+      const messages = parseSocraticMessages(session.messagesJson);
+      const usedTurns = socraticTurnCount(messages);
+      if (!canContinueSocratic(messages, session.resolved)) {
+        return {
+          sessionId: session.id,
+          reply: session.resolved
+            ? "Em đã tự tìm ra chỗ sai rồi — làm thêm câu tương tự để chắc tay nhé."
+            : "Phiên hỏi ngược đã hết 4 lượt. Em xem lời giải của câu rồi luyện thêm câu dễ hơn một bậc nhé.",
+          turn: usedTurns,
+          maxTurns: MAX_SOCRATIC_TURNS,
+          resolved: session.resolved,
+          canContinue: false,
+        };
+      }
+
+      const meta = await getAdaptiveMeta(ctx, args.questionSource, args.questionId);
+      const distractor = meta
+        ? reasonForOption(parseDistractorReasons(meta.distractorReasonsJson), args.selectedOption ?? session.selectedOption)
+        : null;
+      const turn = usedTurns + 1;
+      const result = await aiComplete(ctx, {
+        prompt: buildSocraticPrompt({
+          promptTex: question.promptTex,
+          options: question.options,
+          answerTex: question.answerTex,
+          selectedOption: args.selectedOption ?? session.selectedOption,
+          distractorReason: distractor?.reason ?? null,
+          messages,
+          studentReply: args.studentReply ?? null,
+          turn,
+        }),
+        schema: z.object({
+          reply: z.string().min(1).max(3000),
+          resolved: z.boolean(),
+        }),
+        deadlineMs: 90000,
+      });
+
+      const now = new Date();
+      const nextMessages = [...messages];
+      if (args.studentReply) {
+        nextMessages.push({ role: "student" as const, text: args.studentReply, at: now.getTime() });
+      }
+      nextMessages.push({ role: "tutor" as const, text: result.reply, at: now.getTime() });
+      const resolved = result.resolved || turn >= MAX_SOCRATIC_TURNS;
+      await db.update(schema.socraticSessions).set({
+        messagesJson: JSON.stringify(nextMessages),
+        resolved,
+        selectedOption: args.selectedOption ?? session.selectedOption,
+        updatedAt: now,
+      }).where(eq(schema.socraticSessions.id, session.id));
+      return {
+        sessionId: session.id,
+        reply: result.reply,
+        turn,
+        maxTurns: MAX_SOCRATIC_TURNS,
+        resolved,
+        canContinue: canContinueSocratic(nextMessages, resolved),
+      };
+    },
+  }),
+
+  adaptiveGenerateDistractors: defineAction({
+    description: "Giáo viên/admin sinh siêu dữ liệu thích ứng cho một lô câu (mã kiến thức, mức độ, thời gian kỳ vọng, lý do từng phương án nhiễu) bằng AI, cache một lần/câu; câu đã có cache thì bỏ qua trừ khi force.",
+    request: z.object({
+      teacherToken: z.string().optional(),
+      items: z.array(z.object({ ...adaptiveQuestionRefInput })).min(1).max(10),
+      force: z.boolean().default(false),
+    }),
+    response: z.object({
+      results: z.array(z.object({
+        questionSource: z.enum(["bank", "library", "lesson"]),
+        questionId: z.number(),
+        status: z.enum(["generated", "cached", "error"]),
+        knowledgeCodes: z.array(z.string()),
+        message: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const results: Array<{
+        questionSource: AdaptiveQuestionSource; questionId: number;
+        status: "generated" | "cached" | "error";
+        knowledgeCodes: string[]; message: string;
+      }> = [];
+      for (const item of args.items) {
+        try {
+          const question = await loadAdaptiveQuestion(ctx, item.questionSource, item.questionId);
+          if (!question) throw new Error("Không tìm thấy câu hỏi.");
+          if (!acting.isOwner && question.ownerId !== acting.teacherId) {
+            throw new Error("Câu này không thuộc quyền của giáo viên đang đăng nhập (kho chung chỉ admin sinh siêu dữ liệu).");
+          }
+          const existing = await getAdaptiveMeta(ctx, item.questionSource, item.questionId);
+          const cachedCodes = parseKnowledgeCodes(existing?.knowledgeCodesJson);
+          const cachedReasons = parseDistractorReasons(existing?.distractorReasonsJson);
+          if (existing && !args.force && cachedCodes.length && cachedReasons.length) {
+            results.push({
+              questionSource: item.questionSource, questionId: item.questionId,
+              status: "cached", knowledgeCodes: cachedCodes,
+              message: "Đã có cache — không gọi AI lại.",
+            });
+            continue;
+          }
+          const generated = await aiComplete(ctx, {
+            prompt: buildDistractorPrompt(question),
+            schema: z.object({
+              knowledgeCodes: z.array(z.string().trim().min(1).max(80)).min(1).max(3),
+              difficultyLevel: z.number().int().min(1).max(4),
+              expectedTimeMs: z.number().int().min(5000).max(600000),
+              distractorReasons: z.array(z.object({
+                option: z.string().trim().min(1).max(4),
+                reason: z.string().trim().min(1).max(600),
+                misconception: z.string().trim().max(120).optional().default(""),
+              })).max(8),
+            }),
+            deadlineMs: 120000,
+          });
+          for (const code of generated.knowledgeCodes) {
+            await ensureKnowledgeNode(ctx, code, question.grade);
+          }
+          const values = {
+            knowledgeCodesJson: JSON.stringify(generated.knowledgeCodes),
+            difficultyLevel: generated.difficultyLevel,
+            expectedTimeMs: generated.expectedTimeMs,
+            distractorReasonsJson: JSON.stringify(generated.distractorReasons),
+          };
+          if (existing) {
+            await db.update(schema.questionAdaptiveMeta).set(values)
+              .where(eq(schema.questionAdaptiveMeta.id, existing.id));
+          } else {
+            await db.insert(schema.questionAdaptiveMeta).values({
+              questionSource: item.questionSource,
+              questionId: item.questionId,
+              ...values,
+            });
+          }
+          results.push({
+            questionSource: item.questionSource, questionId: item.questionId,
+            status: "generated", knowledgeCodes: generated.knowledgeCodes,
+            message: "Đã sinh và lưu cache siêu dữ liệu thích ứng.",
+          });
+        } catch (error) {
+          results.push({
+            questionSource: item.questionSource, questionId: item.questionId,
+            status: "error", knowledgeCodes: [],
+            message: error instanceof Error ? error.message : "Lỗi không rõ khi sinh siêu dữ liệu.",
+          });
+        }
+      }
+      return { results };
+    },
+  }),
+
+  adaptiveAnalyzePaperScan: defineAction({
+    description: "Phân tích ảnh bài làm trên giấy bằng Vision qua Gemini API/OpenRouter trực tiếp (không qua cầu nối Gemini Web): chấm từng câu, gắn mã kiến thức, ghi sự kiện paper_scan và cập nhật mastery.",
+    request: z.object({
+      ...studentCredsInput,
+      imageBase64: z.string().min(100).max(12000000),
+      mimeType: z.enum(["image/jpeg", "image/png"]),
+      knowledgeCodeHint: z.string().trim().max(80).optional(),
+    }),
+    response: z.object({
+      summary: z.string(),
+      questions: z.array(z.object({
+        questionText: z.string(),
+        selectedOption: z.string(),
+        correctOption: z.string(),
+        isCorrect: z.boolean(),
+        knowledgeCode: z.string(),
+        confidence: z.number(),
+        errorType: z.string(),
+        feedback: z.string(),
+      })),
+      masteryUpdated: z.number(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const scanSchema = z.object({
+        summary: z.string().max(1500),
+        questions: z.array(z.object({
+          questionText: z.string().max(2000),
+          selectedOption: z.string().max(20),
+          correctOption: z.string().max(20),
+          isCorrect: z.boolean(),
+          knowledgeCode: z.string().max(80),
+          confidence: z.number().min(0).max(1),
+          errorType: z.string().max(200),
+          feedback: z.string().max(800),
+        })).max(30),
+      });
+      const prompt = [
+        "Bạn là giáo viên Toán THPT chấm bài làm trên giấy qua ảnh chụp. Đọc từng câu trong ảnh: đề bài tóm tắt, phương án/đáp án học sinh đã chọn hoặc viết, đáp án đúng, đúng hay sai, mã kiến thức dạng \"12.1.3\" (khối.chương.bài) hoặc mã chữ ngắn ổn định, độ tin cậy 0-1, loại lỗi (rỗng nếu đúng) và nhận xét ngắn bằng tiếng Việt.",
+        args.knowledgeCodeHint ? `Gợi ý mã kiến thức của bài này: ${args.knowledgeCodeHint}.` : "",
+        "Không chép tên, lớp hay thông tin cá nhân nào nhìn thấy trong ảnh. Câu nào không đọc chắc thì hạ confidence xuống dưới 0.5 và ghi rõ trong feedback, không bịa đáp án của học sinh.",
+      ].filter(Boolean).join("\n\n");
+      const images = [{ dataBase64: args.imageBase64, mimeType: args.mimeType }];
+      const deadlineAt = Date.now() + 110000;
+      // Vision đi thẳng Gemini API -> OpenRouter (hai hãng API có hỗ
+      // trợ ảnh trong privileged). KHÔNG qua cầu nối Gemini Web:
+      // cầu nối chỉ nhận chữ và là đường không chính thức.
+      const gemini = await runGeminiChain(ctx, { prompt, schema: scanSchema, images, deadlineAt });
+      let result = gemini.kind === "success" ? gemini.data : null;
+      let openrouterNote = "";
+      if (!result) {
+        const openrouter = await runOpenRouterChain(ctx, { prompt, schema: scanSchema, images, deadlineAt });
+        if (openrouter.kind === "success") result = openrouter.data;
+        else openrouterNote = openrouter.kind === "failed" ? openrouter.error : "chưa có key OpenRouter đang bật";
+      }
+      if (!result) {
+        const geminiNote = gemini.kind === "failed" ? gemini.error : "chưa có key Gemini API đang bật";
+        throw new Error(`Chưa phân tích được ảnh bài làm: Gemini API (${geminiNote}); OpenRouter (${openrouterNote}). Tính năng này cần key Gemini API hoặc OpenRouter trong mục Cài đặt AI — cầu nối Gemini Web không nhận ảnh nên không dùng cho bài giấy.`);
+      }
+
+      const now = new Date();
+      let masteryUpdated = 0;
+      for (const question of result.questions) {
+        const code = question.knowledgeCode.trim();
+        await db.insert(schema.studentAttemptEvents).values({
+          studentId: student.id,
+          sourceType: "paper_scan",
+          questionSource: "bank",
+          questionId: 0,
+          knowledgeCode: code,
+          selectedOption: question.selectedOption || null,
+          isCorrect: question.isCorrect,
+          timeSpentMs: 0,
+          answerChanges: 0,
+          hintsUsed: 0,
+          isRapidGuess: false,
+          createdAt: now,
+        });
+        // Chỉ cập nhật mastery khi AI đủ tin cậy và có mã kiến thức.
+        if (code && question.confidence >= 0.5) {
+          await ensureKnowledgeNode(ctx, code);
+          await updateMasteryForAttempt(ctx, student.id, code, question.isCorrect, now);
+          masteryUpdated += 1;
+        }
+      }
+      return { summary: result.summary, questions: result.questions, masteryUpdated };
+    },
+  }),
+
+  adaptiveItemHealthRun: defineAction({
+    description: "Admin chạy kiểm tra sức khỏe câu hỏi theo lô nhỏ: câu đủ 30 lượt mà tương quan point-biserial <= 0 bị gắn cờ flagged trong question_adaptive_meta.",
+    request: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
+    response: z.object({
+      checked: z.number(),
+      flagged: z.number(),
+      results: z.array(z.object({
+        questionSource: z.enum(["bank", "library", "lesson"]),
+        questionId: z.number(),
+        attempts: z.number(),
+        pValue: z.number().nullable(),
+        correlation: z.number().nullable(),
+        status: z.enum(["ok", "flagged"]),
+        irtReady: z.boolean(),
+        reason: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const grouped = await db.select({
+        questionSource: schema.studentAttemptEvents.questionSource,
+        questionId: schema.studentAttemptEvents.questionId,
+        attempts: count(),
+      }).from(schema.studentAttemptEvents)
+        .groupBy(schema.studentAttemptEvents.questionSource, schema.studentAttemptEvents.questionId)
+        .orderBy(desc(count()))
+        .limit(500);
+      const candidates = grouped
+        .filter((row) => row.questionId > 0 && row.attempts >= 30)
+        .slice(0, args.limit);
+      const results: Array<{
+        questionSource: AdaptiveQuestionSource; questionId: number; attempts: number;
+        pValue: number | null; correlation: number | null;
+        status: "ok" | "flagged"; irtReady: boolean; reason: string;
+      }> = [];
+      if (!candidates.length) return { checked: 0, flagged: 0, results };
+
+      // Điểm tổng của học sinh = tỉ lệ đúng trên mọi sự kiện của em
+      // (thang 10), chỉ nạp học sinh đã làm các câu ứng viên.
+      const candidateEvents = await db.select().from(schema.studentAttemptEvents)
+        .where(or(...candidates.map((row) => and(
+          eq(schema.studentAttemptEvents.questionSource, row.questionSource),
+          eq(schema.studentAttemptEvents.questionId, row.questionId),
+        ))));
+      const studentIds = [...new Set(candidateEvents.map((row) => row.studentId))];
+      const allEvents = studentIds.length
+        ? await db.select({
+          studentId: schema.studentAttemptEvents.studentId,
+          isCorrect: schema.studentAttemptEvents.isCorrect,
+        }).from(schema.studentAttemptEvents)
+          .where(inArray(schema.studentAttemptEvents.studentId, studentIds))
+        : [];
+      const totals = new Map<number, { correct: number; total: number }>();
+      for (const row of allEvents) {
+        const entry = totals.get(row.studentId) ?? { correct: 0, total: 0 };
+        entry.total += 1;
+        if (row.isCorrect) entry.correct += 1;
+        totals.set(row.studentId, entry);
+      }
+
+      let flagged = 0;
+      for (const candidate of candidates) {
+        const samples = candidateEvents
+          .filter((row) => row.questionSource === candidate.questionSource
+            && row.questionId === candidate.questionId)
+          .map((row) => {
+            const total = totals.get(row.studentId);
+            return {
+              correct: row.isCorrect,
+              totalScore: total && total.total ? (total.correct / total.total) * 10 : 0,
+            };
+          });
+        const assessment = assessItemHealth(samples);
+        if (assessment.status === "flagged") flagged += 1;
+        const existing = await getAdaptiveMeta(ctx, candidate.questionSource, candidate.questionId);
+        if (existing) {
+          // Không tự gỡ cờ disabled do người đặt; chỉ cập nhật ok/flagged.
+          if (existing.healthStatus !== "disabled") {
+            await db.update(schema.questionAdaptiveMeta).set({
+              healthStatus: assessment.status,
+              healthReason: assessment.reason,
+            }).where(eq(schema.questionAdaptiveMeta.id, existing.id));
+          }
+        } else {
+          await db.insert(schema.questionAdaptiveMeta).values({
+            questionSource: candidate.questionSource,
+            questionId: candidate.questionId,
+            healthStatus: assessment.status,
+            healthReason: assessment.reason,
+          });
+        }
+        results.push({
+          questionSource: candidate.questionSource,
+          questionId: candidate.questionId,
+          attempts: assessment.attempts,
+          pValue: assessment.pValue,
+          correlation: assessment.correlation,
+          status: assessment.status,
+          irtReady: isIrtReady(assessment.attempts),
+          reason: assessment.reason,
+        });
+      }
+      return { checked: results.length, flagged, results };
+    },
+  }),
+
+  adaptiveExportEvents: defineAction({
+    description: "Admin xuất nhật ký lượt làm câu ẩn danh (JSONL/CSV): mã học sinh được thay bằng mã ẩn danh ngẫu nhiên trong từng lần xuất, không kèm tên/email.",
+    request: z.object({
+      format: z.enum(["jsonl", "csv"]).default("jsonl"),
+      limit: z.number().int().min(1).max(10000).default(1000),
+      sinceMs: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      format: z.enum(["jsonl", "csv"]),
+      count: z.number(),
+      anonymized: z.boolean(),
+      content: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.studentAttemptEvents)
+        .where(args.sinceMs
+          ? gte(schema.studentAttemptEvents.createdAt, new Date(args.sinceMs))
+          : undefined)
+        .orderBy(asc(schema.studentAttemptEvents.createdAt), asc(schema.studentAttemptEvents.id))
+        .limit(args.limit);
+      // Mã ẩn danh gán ngẫu nhiên trong lần xuất này (không suy ngược
+      // được student_id, không nối được giữa hai lần xuất).
+      const studentIds = [...new Set(rows.map((row) => row.studentId))];
+      const shuffled = [...studentIds].sort(() => Math.random() - 0.5);
+      const anonByStudent = new Map(shuffled.map((id, index) => [
+        id,
+        `anon-${String(index + 1).padStart(4, "0")}`,
+      ]));
+      const records = rows.map((row) => ({
+        student: anonByStudent.get(row.studentId) ?? "anon-0000",
+        sourceType: row.sourceType,
+        questionSource: row.questionSource,
+        questionId: row.questionId,
+        knowledgeCode: row.knowledgeCode,
+        selectedOption: row.selectedOption,
+        isCorrect: row.isCorrect,
+        timeSpentMs: row.timeSpentMs,
+        answerChanges: row.answerChanges,
+        hintsUsed: row.hintsUsed,
+        isRapidGuess: row.isRapidGuess,
+        createdAt: row.createdAt.getTime(),
+      }));
+      let content: string;
+      if (args.format === "jsonl") {
+        content = records.map((record) => JSON.stringify(record)).join("\n");
+      } else {
+        const header = "student,sourceType,questionSource,questionId,knowledgeCode,selectedOption,isCorrect,timeSpentMs,answerChanges,hintsUsed,isRapidGuess,createdAt";
+        const escape = (value: unknown) => {
+          const text = value === null || value === undefined ? "" : String(value);
+          return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        };
+        content = [header, ...records.map((record) => [
+          record.student, record.sourceType, record.questionSource, record.questionId,
+          record.knowledgeCode, record.selectedOption, record.isCorrect, record.timeSpentMs,
+          record.answerChanges, record.hintsUsed, record.isRapidGuess, record.createdAt,
+        ].map(escape).join(","))].join("\n");
+      }
+      return { format: args.format, count: records.length, anonymized: true, content };
     },
   }),
 } satisfies ActionsModule;

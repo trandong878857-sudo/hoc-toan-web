@@ -58,6 +58,7 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient {
   mkdirSync(join(dir, "objects"), { recursive: true });
   const db = new Database(join(dir, "index.sqlite"));
   db.exec("PRAGMA journal_mode=WAL");
+  db.exec("PRAGMA busy_timeout=5000");
   db.exec(`CREATE TABLE IF NOT EXISTS blobs (
     key TEXT PRIMARY KEY,
     content_type TEXT NOT NULL,

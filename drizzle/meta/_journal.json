@@ -400,6 +400,13 @@
    "when": 1797150529804,
    "tag": "0057_library_exam_visibility",
    "breakpoints": true
+  },
+  {
+   "idx": 57,
+   "version": "6",
+   "when": 1797177632099,
+   "tag": "0058_adaptive_core",
+   "breakpoints": true
   }
  ]
 }

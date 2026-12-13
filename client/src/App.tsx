@@ -8,6 +8,7 @@ import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./hist
 import { PublishedExams, QuestionBank, SolutionVideoLibrary, type BankTab } from "./QuestionBank";
 import { HeatMap } from "./HeatMap";
 import { MasteryChallenge } from "./MasteryChallenge";
+import { AdaptiveForecast } from "./AdaptiveForecast";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
 import { ExamLibrary, ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./ExamLibrary";
 import { FloatingBackButton } from "./FloatingBack";
@@ -3689,6 +3690,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             <section className="data-panel"><div className="panel-head"><h2>Điểm số</h2><span>{data.scores.length} bài đã chấm</span></div>{data.scores.length ? <div className="score-list">{[...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).map((scoreItem) => <article key={`${scoreItem.source}-${scoreItem.id}`}><div><b>{scoreItem.testName}</b><span>{scoreItem.source} · {new Date(`${scoreItem.takenOn}T00:00:00`).toLocaleDateString("vi-VN")}{scoreItem.weakTopic ? ` · Cần ôn: ${scoreItem.weakTopic}` : ""}</span></div><strong>{String(scoreItem.score).replace(".", ",")}/{String(scoreItem.maxScore).replace(".", ",")}</strong></article>)}</div> : <div className="chart-empty"><b>Chưa có điểm nào.</b><span>Làm một đề trong Thư viện hoặc bài luyện trong khóa học — điểm sẽ hiện tại đây ngay sau khi chấm.</span></div>}</section>
           </div>
           <MasteryChallenge mode="student" accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} />
+          <AdaptiveForecast accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} />
           {data.analyses.length ? <section className="student-analysis-section"><div className="section-intro"><span>Phân tích từ bài làm đã chụp</span><h2>Hiểu lỗi sai, biết bước tiếp theo.</h2></div>{data.analyses.map((analysis) => <AnalysisReport key={analysis.id} analysis={analysis} onOpen={onOpen} />)}</section> : null}
         </div> : section === "missions" ? <StudentMissionsSection accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onOpen={onOpen} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} onGoSection={pickSection} enrolled={enrolled} hasAttempt={data.attempts.length > 0} />
         : section === "videos" ? <SolutionVideoLibrary accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} showEmpty selectedVideoId={activeVideoId} onSelectVideo={openVideoInCenter} watchingVideo={watchingVideo} onBackToNetwork={() => setWatchingVideo(false)} watchedIds={watchedVideoIds} completedIds={completedVideoIds} onGoLibrary={() => pickSection("library")} />
