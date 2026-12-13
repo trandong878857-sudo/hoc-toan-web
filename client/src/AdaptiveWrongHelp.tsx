@@ -1,0 +1,185 @@
+import { useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, type ApiResponse } from "./api";
+import { MathText } from "./MathText";
+
+// Gợi ý thích ứng dưới một câu làm sai (migration 0058 + nối submit):
+// - đoán nhanh (RTE): khóa gợi ý, nhắc đọc lại đề làm tử tế;
+// - sai thật: lý do phương án nhiễu (nếu đã sinh distractor), tóm tắt
+//   công thức, nút Ôn nhanh 3 câu tương tự (chấm ở máy chủ) và nút
+//   Hỏi Gia sư AI Socrates tối đa 4 lượt (lượt đầu Gia sư hỏi ngược,
+//   không giải hộ ngay).
+
+export type AdaptiveInfo = NonNullable<
+  ApiResponse<typeof api, "submitQuiz">["results"][number]["adaptive"]
+>;
+
+type DrillResult = ApiResponse<typeof api, "adaptiveSubmitDrill">;
+type SocraticTurn = ApiResponse<typeof api, "adaptiveSocraticTurn">;
+
+function DrillQuestion({ drill, accessCode, sessionToken }: {
+  drill: AdaptiveInfo["drill"][number];
+  accessCode?: string;
+  sessionToken?: string;
+}) {
+  const queryClient = useQueryClient();
+  const [picked, setPicked] = useState<number | null>(null);
+  const [result, setResult] = useState<DrillResult | null>(null);
+  const startedAt = useRef(Date.now());
+  const submit = useMutation({
+    mutationFn: () => api.adaptiveSubmitDrill({
+      accessCode, sessionToken,
+      questionId: drill.questionId,
+      selectedIndex: picked ?? 0,
+      timeSpentMs: Date.now() - startedAt.current,
+    }),
+    onSuccess: (data) => {
+      setResult(data);
+      void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] });
+    },
+  });
+  return <fieldset className={`adaptive-drill-question${result ? (result.correct ? " correct" : " wrong") : ""}`}>
+    <legend><small>Mức {drill.difficultyLevel}</small></legend>
+    <MathText>{drill.promptTex}</MathText>
+    <div className="generated-options">
+      {drill.options.map((option, index) => <label key={index}>
+        <input
+          type="radio"
+          name={`drill-${drill.questionId}`}
+          checked={picked === index}
+          disabled={Boolean(result)}
+          onChange={() => setPicked(index)}
+          aria-label={`Chọn đáp án ${String.fromCharCode(65 + index)} cho câu ôn nhanh`}
+        />
+        <span><b>{String.fromCharCode(65 + index)}.</b> <MathText>{option}</MathText></span>
+      </label>)}
+    </div>
+    {result ? <div className="explanation">
+      <b>{result.correct ? "Chính xác" : `Đáp án đúng: ${result.answerTex}`}</b>
+      {result.isRapidGuess ? <p>Em trả lời nhanh bất thường nên lượt này chưa tính vào mức vững.</p> : null}
+      {result.explanationTex ? <MathText className="explanation-text">{result.explanationTex}</MathText> : null}
+    </div> : <button
+      type="button" className="secondary"
+      disabled={picked === null || submit.isPending}
+      onClick={() => submit.mutate()}
+    >{submit.isPending ? "Đang chấm…" : "Kiểm tra"}</button>}
+    {submit.error ? <p className="error">{String(submit.error)}</p> : null}
+  </fieldset>;
+}
+
+function SocraticBox({ questionSource, questionId, selectedOption, accessCode, sessionToken }: {
+  questionSource: "bank" | "library" | "lesson";
+  questionId: number;
+  selectedOption?: string;
+  accessCode?: string;
+  sessionToken?: string;
+}) {
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<{ role: "tutor" | "student"; text: string }[]>([]);
+  const [reply, setReply] = useState("");
+  const [canContinue, setCanContinue] = useState(true);
+  const [turn, setTurn] = useState(0);
+  const send = useMutation({
+    mutationFn: (studentReply?: string) => api.adaptiveSocraticTurn({
+      accessCode, sessionToken, questionSource, questionId,
+      sessionId: sessionId ?? undefined,
+      selectedOption,
+      studentReply,
+    }),
+    onSuccess: (data: SocraticTurn, studentReply) => {
+      setSessionId(data.sessionId);
+      setTurn(data.turn);
+      setCanContinue(data.canContinue);
+      setMessages((current) => [
+        ...current,
+        ...(studentReply ? [{ role: "student" as const, text: studentReply }] : []),
+        { role: "tutor" as const, text: data.reply },
+      ]);
+      setReply("");
+    },
+  });
+  if (!messages.length && !send.isPending && !send.error) {
+    return <button type="button" className="secondary" onClick={() => send.mutate(undefined)}>
+      Hỏi Gia sư AI
+    </button>;
+  }
+  return <div className="adaptive-socratic" aria-label="Gia sư AI hỏi ngược">
+    <b>Gia sư AI{turn ? ` · lượt ${turn}/4` : ""}</b>
+    {messages.map((message, index) => <div
+      key={index}
+      className={message.role === "tutor" ? "adaptive-socratic-tutor" : "adaptive-socratic-student"}
+    >
+      <span>{message.role === "tutor" ? "Gia sư" : "Em"}</span>
+      <MathText>{message.text}</MathText>
+    </div>)}
+    {send.isPending ? <p className="gate-note">Gia sư đang nghĩ…</p> : null}
+    {send.error ? <p className="error">{String(send.error)}</p> : null}
+    {canContinue && messages.length ? <form onSubmit={(event) => {
+      event.preventDefault();
+      if (reply.trim()) send.mutate(reply.trim());
+    }}>
+      <label className="field">
+        <span>Em trả lời Gia sư</span>
+        <textarea
+          value={reply} onChange={(event) => setReply(event.target.value)}
+          rows={2} maxLength={2000}
+          placeholder="Viết suy nghĩ của em: em đã làm thế nào, vướng ở đâu?"
+          aria-label="Trả lời Gia sư AI"
+        />
+      </label>
+      <button type="submit" className="primary" disabled={send.isPending || !reply.trim()}>
+        Gửi cho Gia sư
+      </button>
+    </form> : messages.length ? <p className="gate-note">
+      Phiên hỏi ngược đã kết thúc (tối đa 4 lượt) — em xem lời giải rồi ôn nhanh 3 câu tương tự nhé.
+    </p> : null}
+  </div>;
+}
+
+export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, adaptive, accessCode, sessionToken }: {
+  questionSource?: "bank" | "library" | "lesson";
+  questionId: number;
+  selectedOption?: string;
+  adaptive?: AdaptiveInfo;
+  accessCode?: string;
+  sessionToken?: string;
+}) {
+  const [drillOpen, setDrillOpen] = useState(false);
+  if (!adaptive || (!accessCode && !sessionToken)) return null;
+  if (adaptive.isRapidGuess) {
+    return <div className="adaptive-help adaptive-rapid" role="note">
+      <b>Em trả lời câu này nhanh bất thường</b>
+      <span>Lượt này chưa tính vào mức vững và gợi ý đang khóa — em đọc lại đề rồi làm lại tử tế nhé.</span>
+    </div>;
+  }
+  return <div className="adaptive-help">
+    {adaptive.distractorReason ? <div className="adaptive-distractor">
+      <b>Vì sao phương án {adaptive.distractorReason.option} dễ nhầm?</b>
+      <MathText>{adaptive.distractorReason.reason}</MathText>
+      {adaptive.distractorReason.misconception
+        ? <span>Lỗi thường gặp: {adaptive.distractorReason.misconception}</span>
+        : null}
+    </div> : null}
+    {adaptive.formulaSummaryTex ? <div className="adaptive-formula">
+      <b>Công thức cần nhớ</b>
+      <MathText>{adaptive.formulaSummaryTex}</MathText>
+    </div> : null}
+    <div className="row-actions">
+      {adaptive.drill.length ? <button
+        type="button" className="secondary" aria-expanded={drillOpen}
+        onClick={() => setDrillOpen((value) => !value)}
+      >{drillOpen ? "Đóng ôn nhanh" : `Ôn nhanh ${adaptive.drill.length} câu tương tự`}</button> : null}
+    </div>
+    {drillOpen ? <div className="adaptive-drill">
+      {adaptive.drill.map((drill) => <DrillQuestion
+        key={drill.questionId} drill={drill}
+        accessCode={accessCode} sessionToken={sessionToken}
+      />)}
+    </div> : null}
+    <SocraticBox
+      questionSource={questionSource ?? adaptive.questionSource} questionId={questionId}
+      selectedOption={selectedOption ?? adaptive.selectedOption ?? undefined}
+      accessCode={accessCode} sessionToken={sessionToken}
+    />
+  </div>;
+}

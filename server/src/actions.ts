@@ -20,6 +20,25 @@ import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocr
 import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
 import { assessItemHealth } from "./adaptive/itemHealth";
 import { isIrtReady } from "./adaptive/irt";
+import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
+
+// Thông tin thích ứng kèm kết quả từng câu (chỉ thêm trường optional —
+// mobile cũ bỏ qua, resultsJson cũ không có trường này vẫn đọc được).
+const adaptiveResultSchema = z.object({
+  questionSource: z.enum(["bank", "library", "lesson"]),
+  selectedOption: z.string().nullable(),
+  isRapidGuess: z.boolean(),
+  knowledgeCodes: z.array(z.string()),
+  distractorReason: z.object({
+    option: z.string(), reason: z.string(), misconception: z.string(),
+  }).nullable(),
+  formulaSummaryTex: z.string(),
+  drill: z.array(z.object({
+    questionId: z.number(), promptTex: z.string(),
+    options: z.array(z.string()), difficultyLevel: z.number(),
+  })),
+});
+export type AdaptiveResultInfo = z.infer<typeof adaptiveResultSchema>;
 
 // Render TikZ dang chay (theo key blob): 2 hinh giong nhau tren cung
 // trang de thi chi bien dich 1 lan, tab thu 2 cho ket qua cua tab 1.
@@ -5946,6 +5965,9 @@ interface ShareAttemptResultItem {
   maxPointsHundredths: number;
   answerTex: string;
   explanationTex: string;
+  // Thích ứng (migration 0058): chỉ có ở lượt nộp của học sinh đã đăng
+  // nhập sau đợt nối submit; lượt khách/kết quả cũ không có trường này.
+  adaptive?: AdaptiveResultInfo;
 }
 
 const shareAttemptResultSchema = z.object({
@@ -5958,6 +5980,7 @@ const shareAttemptResultSchema = z.object({
   maxPointsHundredths: z.number().optional(),
   answerTex: z.string(),
   explanationTex: z.string(),
+  adaptive: adaptiveResultSchema.optional(),
 });
 
 const shareAttemptQuestionSchema = z.object({
@@ -6107,7 +6130,7 @@ function gradeShareRow(row: ExamRowFull, order: number[], value: string): ShareA
   return { questionId: row.questionId, correct, pointsHundredths, maxPointsHundredths, answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer, explanationTex: displayExplanation };
 }
 
-async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }> {
+async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[]; adaptiveItems: AdaptiveAttemptItem[] }> {
   const db = ctx.db<typeof schema>();
   const allRows = await loadShareLinkRows(ctx, link);
   // AUD-23: chỉ chấm các câu có trong questionOrderJson của attempt (bộ
@@ -6134,7 +6157,66 @@ async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamSh
   const objectiveTotal = results.filter((item) => item.correct !== null).length;
   const scoreHundredths = objectiveTotal > 0 ? results.reduce((sum, item) => sum + item.pointsHundredths, 0) : null;
   const totalHundredths = objectiveTotal > 0 ? results.reduce((sum, item) => sum + item.maxPointsHundredths, 0) : null;
-  return { scoreHundredths, totalHundredths, results };
+  // Dữ kiện thích ứng cho finalizeExamAttempt: nguồn câu (bank/library),
+  // mã kiến thức dự phòng suy từ bài học, phương án đã chọn theo thứ tự
+  // GỐC (để tra distractor). Link thi không đo thời gian từng câu nên
+  // dùng thời gian trung bình mỗi câu đã trả lời (từ lúc bắt đầu tới
+  // lúc chốt) cho RTE — nộp cả đề trong vài giây thì vẫn bị coi đoán
+  // nhanh, làm tử tế thì trung bình luôn trên ngưỡng.
+  const isLibrary = link.libraryExamId !== null;
+  let examGrade = "";
+  const libraryBankByQuestion = new Map<number, { grade: string; lesson: string }>();
+  if (!isLibrary && link.examId !== null) {
+    const [exam] = await db.select({ grade: schema.generatedExams.grade }).from(schema.generatedExams)
+      .where(eq(schema.generatedExams.id, link.examId)).limit(1);
+    examGrade = exam?.grade ?? "";
+  }
+  if (isLibrary && rows.length) {
+    const libRows = await db.select({
+      id: schema.libraryExamQuestions.id,
+      bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+    }).from(schema.libraryExamQuestions)
+      .where(inArray(schema.libraryExamQuestions.id, rows.map((row) => row.questionId)));
+    const bankIds = libRows.map((row) => row.bankQuestionId).filter((id): id is number => id !== null);
+    if (bankIds.length) {
+      const bankRows = await db.select({
+        id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
+      }).from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, bankIds));
+      const bankById = new Map(bankRows.map((row) => [row.id, row]));
+      for (const libRow of libRows) {
+        const bank = libRow.bankQuestionId !== null ? bankById.get(libRow.bankQuestionId) : undefined;
+        if (bank) libraryBankByQuestion.set(libRow.id, { grade: bank.grade, lesson: bank.lesson });
+      }
+    }
+  }
+  const answeredCount = rows.filter((row) => (answerMap.get(row.questionId) ?? "").trim() !== "").length;
+  const elapsedMs = Math.max(0, Date.now() - attempt.startedAt.getTime());
+  const avgTimeMs = answeredCount > 0 ? Math.floor(elapsedMs / answeredCount) : 0;
+  const adaptiveItems: AdaptiveAttemptItem[] = rows.map((row, index) => {
+    const value = answerMap.get(row.questionId) ?? "";
+    const order = orders.get(row.questionId) ?? [];
+    let selectedOption: string | null = value.trim() || null;
+    if (row.questionType === "multiple_choice" && value.trim() !== "") {
+      const displayedIndex = Number(value);
+      const originalIndex = order.length ? order[displayedIndex] : displayedIndex;
+      selectedOption = originalIndex !== undefined && OPTION_LETTERS[originalIndex]
+        ? OPTION_LETTERS[originalIndex] as string
+        : null;
+    }
+    const bankInfo = libraryBankByQuestion.get(row.questionId);
+    return {
+      questionSource: isLibrary ? "library" as const : "bank" as const,
+      questionId: row.questionId,
+      isCorrect: results[index]?.correct ?? null,
+      selectedOption,
+      timeSpentMs: value.trim() === "" ? 0 : avgTimeMs,
+      fallbackKnowledgeCode: isLibrary
+        ? (bankInfo ? knowledgeCodeFromBankLesson(bankInfo.grade, bankInfo.lesson) : null)
+        : knowledgeCodeFromBankLesson(examGrade, row.lesson),
+      difficultyLevel: row.level,
+    };
+  });
+  return { scoreHundredths, totalHundredths, results, adaptiveItems };
 }
 
 // Kết quả đã chốt lưu trong resultsJson của attempt — chuẩn hoá về
@@ -6150,6 +6232,7 @@ function parseStoredShareResults(fresh: Pick<ExamAttemptRow, "resultsJson">): Sh
       maxPointsHundredths: item.maxPointsHundredths ?? 0,
       answerTex: item.answerTex ?? "",
       explanationTex: item.explanationTex ?? "",
+      ...(item.adaptive ? { adaptive: item.adaptive } : {}),
     }));
   } catch { /* resultsJson hỏng thì trả rỗng, không chặn kết quả */ }
   return [];
@@ -6182,6 +6265,25 @@ async function finalizeExamAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: Exam
     const [latest] = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.id, fresh.id)).limit(1);
     if (!latest || latest.status === "in_progress") throw new Error("Không chốt được lượt làm bài — hãy thử lại.");
     return { scoreHundredths: latest.scoreHundredths ?? null, totalHundredths: latest.totalHundredths ?? null, results: parseStoredShareResults(latest) };
+  }
+  // Thích ứng: chỉ học sinh đã đăng nhập (khách không có studentId thì
+  // không ghi mastery cho ai). Ghi SAU khi giành lượt để nộp đồng thời
+  // không nhân đôi sự kiện; lỗi thích ứng không chặn kết quả nộp bài.
+  if (fresh.studentId !== null) {
+    try {
+      const adaptiveByQuestion = await recordAdaptiveAttempts(ctx, fresh.studentId, "exam", graded.adaptiveItems);
+      if (adaptiveByQuestion.size) {
+        for (const item of graded.results) {
+          const adaptive = adaptiveByQuestion.get(item.questionId);
+          if (adaptive) item.adaptive = adaptive;
+        }
+        await db.update(schema.examAttempts)
+          .set({ resultsJson: JSON.stringify(graded.results) })
+          .where(eq(schema.examAttempts.id, fresh.id));
+      }
+    } catch {
+      // Việc nền — kết quả chấm vẫn trả bình thường.
+    }
   }
   // Ghi studentExamAnswers giống submitGeneratedExam để hồ sơ học sinh
   // vẫn tính được tỉ lệ đúng theo bài/mức — chỉ cho link đề đã tạo (có
@@ -6222,7 +6324,11 @@ function filterShareAttemptResults(attempt: ExamAttemptRow, closeAtMs: number | 
   }
   const filtered = results.map((item) => {
     const hide = !attempt.showAnswers || (attempt.hideWrongAnswers && item.correct !== true);
-    return hide ? { ...item, answerTex: "", explanationTex: "" } : item;
+    if (!hide) return item;
+    // Ẩn đáp án câu sai thì phải ẩn cả gợi ý thích ứng của câu đó
+    // (distractor/drill/công thức đều lộ hướng đáp án).
+    const { adaptive: _adaptive, ...rest } = item;
+    return { ...rest, answerTex: "", explanationTex: "" };
   });
   return { score: scoreHundredths, total: totalHundredths, results: filtered, scoreHidden: false, visibleAfter: null };
 }
@@ -8532,6 +8638,190 @@ async function updateMasteryForAttempt(
   return { code: knowledgeCode, pBefore, pAfter, streakCorrect, streakWrong };
 }
 
+// ===== Nối luồng nộp bài thật vào hệ thích ứng =====
+// submitQuiz / submitGeneratedExam / finalizeExamAttempt (link thi) đều
+// gọi recordAdaptiveAttempts sau khi chấm: ghi student_attempt_events +
+// cập nhật student_skill_mastery (BKT + quên lãng, đoán nhanh theo RTE
+// thì không cộng mastery). Thiếu question_adaptive_meta KHÔNG lỗi: mã
+// kiến thức suy từ bài học (fallbackKnowledgeCode, vd "12.9"), thời gian
+// kỳ vọng lấy mặc định, distractor để null. Mọi lỗi ở đây phải được
+// caller nuốt (try/catch) — thích ứng là việc nền, không chặn nộp bài.
+
+interface AdaptiveAttemptItem {
+  questionSource: AdaptiveQuestionSource;
+  questionId: number;
+  // null = tự luận chưa chấm máy — bỏ qua, không ghi sự kiện.
+  isCorrect: boolean | null;
+  // Phương án đã chọn theo thứ tự GỐC ("A".."D") để tra distractor;
+  // dạng khác (Đ/S, trả lời ngắn) gửi nguyên văn, thường không có
+  // distractor khớp.
+  selectedOption?: string | null;
+  // 0/thiếu = không đo được thời gian (mobile cũ, bài giấy) — RTE
+  // không kết tội đoán nhanh.
+  timeSpentMs?: number;
+  fallbackKnowledgeCode?: string | null;
+  difficultyLevel?: number;
+}
+
+/** 3 câu ôn nhanh cùng mã kiến thức, dễ hơn hoặc bằng mức câu đã sai. */
+async function findAdaptiveDrill(
+  ctx: Ctx,
+  knowledgeCode: string,
+  excludeQuestionId: number,
+  difficultyLevel: number,
+): Promise<AdaptiveResultInfo["drill"]> {
+  const db = ctx.db<typeof schema>();
+  const targetLevel = Math.max(1, difficultyLevel - 1);
+  const drill: AdaptiveResultInfo["drill"] = [];
+  const pushBankQuestion = (row: typeof schema.bankQuestions.$inferSelect, level: number) => {
+    if (drill.length >= 3 || row.id === excludeQuestionId) return;
+    if (row.questionType !== "multiple_choice" || row.status !== "approved") return;
+    const options = safeStringArray(row.optionsJson);
+    if (options.length < 2) return;
+    drill.push({ questionId: row.id, promptTex: row.promptTex, options, difficultyLevel: level });
+  };
+  // Đường chính: câu đã có meta cùng mã kiến thức, mức <= mức đích.
+  const candidates = await db.select().from(schema.questionAdaptiveMeta)
+    .where(and(
+      eq(schema.questionAdaptiveMeta.questionSource, "bank"),
+      eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
+    )).limit(500);
+  const metaIds = candidates
+    .filter((row) => row.difficultyLevel <= targetLevel
+      && parseKnowledgeCodes(row.knowledgeCodesJson).includes(knowledgeCode))
+    .sort((a, b) => a.difficultyLevel - b.difficultyLevel)
+    .slice(0, 12)
+    .map((row) => row.questionId);
+  if (metaIds.length) {
+    const questions = await db.select().from(schema.bankQuestions)
+      .where(inArray(schema.bankQuestions.id, metaIds));
+    const byId = new Map(questions.map((row) => [row.id, row]));
+    for (const id of metaIds) {
+      const row = byId.get(id);
+      if (row) pushBankQuestion(row, row.level);
+    }
+  }
+  // Dự phòng khi chưa sinh meta: câu ngân hàng cùng bài (mã "12.9" ->
+  // Lớp 12, Bài 9), mức thấp trước. Đây là đường chạy thật ngay từ đầu
+  // vì ngân hàng đã gắn grade/lesson cho từng câu.
+  if (drill.length < 3) {
+    const match = /^(10|11|12)\.(\d{1,2})$/.exec(knowledgeCode);
+    if (match) {
+      const rows = await db.select().from(schema.bankQuestions)
+        .where(and(
+          eq(schema.bankQuestions.grade, `Lớp ${match[1]}`),
+          eq(schema.bankQuestions.questionType, "multiple_choice"),
+          eq(schema.bankQuestions.status, "approved"),
+          eq(schema.bankQuestions.visibility, "public"),
+          like(schema.bankQuestions.lesson, `Bài ${Number(match[2])}%`),
+        )).limit(200);
+      rows
+        .filter((row) => lessonNumberOf(row.lesson) === Number(match[2]))
+        .sort((a, b) => a.level - b.level || a.id - b.id)
+        .forEach((row) => pushBankQuestion(row, row.level));
+    }
+  }
+  return drill;
+}
+
+/**
+ * Ghi một lô lượt làm câu của một lần nộp bài và trả thông tin thích
+ * ứng theo questionId (để gắn vào kết quả từng câu cho giao diện:
+ * sai không đoán nhanh -> lý do phương án nhiễu + công thức + ôn nhanh;
+ * đoán nhanh -> cờ isRapidGuess để giao diện khóa gợi ý).
+ */
+async function recordAdaptiveAttempts(
+  ctx: Ctx,
+  studentId: number,
+  sourceType: "quiz" | "exam" | "adaptive_drill" | "paper_scan",
+  items: AdaptiveAttemptItem[],
+): Promise<Map<number, AdaptiveResultInfo>> {
+  const db = ctx.db<typeof schema>();
+  const graded = items.filter((item) => item.isCorrect !== null);
+  const out = new Map<number, AdaptiveResultInfo>();
+  if (!graded.length) return out;
+
+  // Nạp meta theo lô theo từng nguồn; thiếu meta là bình thường.
+  const metaByKey = new Map<string, typeof schema.questionAdaptiveMeta.$inferSelect>();
+  for (const source of ["bank", "library", "lesson"] as const) {
+    const ids = [...new Set(graded.filter((i) => i.questionSource === source).map((i) => i.questionId))];
+    if (!ids.length) continue;
+    const rows = await db.select().from(schema.questionAdaptiveMeta)
+      .where(and(
+        eq(schema.questionAdaptiveMeta.questionSource, source),
+        inArray(schema.questionAdaptiveMeta.questionId, ids),
+      ));
+    for (const row of rows) metaByKey.set(`${source}:${row.questionId}`, row);
+  }
+
+  const now = new Date();
+  const prepared = graded.map((item) => {
+    const meta = metaByKey.get(`${item.questionSource}:${item.questionId}`) ?? null;
+    const metaCodes = parseKnowledgeCodes(meta?.knowledgeCodesJson);
+    const knowledgeCodes = metaCodes.length
+      ? metaCodes
+      : (item.fallbackKnowledgeCode ? [item.fallbackKnowledgeCode] : []);
+    const rapid = isRapidGuess(item.timeSpentMs ?? 0, meta?.expectedTimeMs ?? DEFAULT_EXPECTED_TIME_MS);
+    return { item, meta, knowledgeCodes, rapid };
+  });
+
+  await db.insert(schema.studentAttemptEvents).values(prepared.map(({ item, knowledgeCodes, rapid }) => ({
+    studentId,
+    sourceType,
+    questionSource: item.questionSource,
+    questionId: item.questionId,
+    knowledgeCode: knowledgeCodes[0] ?? "",
+    selectedOption: item.selectedOption ?? null,
+    isCorrect: item.isCorrect === true,
+    timeSpentMs: Math.max(0, Math.floor(item.timeSpentMs ?? 0)),
+    answerChanges: 0,
+    hintsUsed: 0,
+    isRapidGuess: rapid,
+    createdAt: now,
+  })));
+
+  // Mastery: đoán nhanh không cộng; còn lại BKT + quên lãng theo từng
+  // mã, tuần tự để nhiều câu cùng mã trong một đề nối chuỗi đúng.
+  for (const { item, knowledgeCodes, rapid } of prepared) {
+    if (rapid) continue;
+    for (const code of knowledgeCodes) {
+      await ensureKnowledgeNode(ctx, code, /^(10|11|12)\./.exec(code)?.[1] ?? "");
+      await updateMasteryForAttempt(ctx, studentId, code, item.isCorrect === true, now);
+    }
+  }
+
+  for (const { item, meta, knowledgeCodes, rapid } of prepared) {
+    const wrongReal = item.isCorrect === false && !rapid;
+    const distractor = wrongReal && meta
+      ? reasonForOption(parseDistractorReasons(meta.distractorReasonsJson), item.selectedOption)
+      : null;
+    let formulaSummaryTex = "";
+    let drill: AdaptiveResultInfo["drill"] = [];
+    if (wrongReal && knowledgeCodes.length) {
+      const primaryCode = knowledgeCodes[0] as string;
+      const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
+        .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
+      formulaSummaryTex = node?.formulaSummaryTex ?? "";
+      drill = await findAdaptiveDrill(
+        ctx, primaryCode, item.questionId,
+        meta?.difficultyLevel ?? item.difficultyLevel ?? 2,
+      );
+    }
+    out.set(item.questionId, {
+      questionSource: item.questionSource,
+      selectedOption: item.selectedOption ?? null,
+      isRapidGuess: rapid,
+      knowledgeCodes,
+      distractorReason: distractor
+        ? { option: distractor.option, reason: distractor.reason, misconception: distractor.misconception ?? "" }
+        : null,
+      formulaSummaryTex,
+      drill,
+    });
+  }
+  return out;
+}
+
 const adaptiveQuestionRefInput = {
   questionSource: z.enum(["bank", "library", "lesson"]),
   questionId: z.number().int().min(0),
@@ -9450,10 +9740,17 @@ export const Actions = {
 
   submitQuiz: defineAction({
     description: "Học sinh nộp bài luyện trắc nghiệm của một bài học và nhận điểm cùng đáp án từng câu.",
-    request: z.object({ lessonId: z.number().int().positive(), answers: z.array(z.number().int().min(-1).max(3)).max(100), accessCode: z.string().trim().min(4).max(20).optional(), sessionToken: z.string().trim().min(20).max(200).optional() }),
+    request: z.object({
+      lessonId: z.number().int().positive(),
+      answers: z.array(z.number().int().min(-1).max(3)).max(100),
+      // Thời gian từng câu (ms, cùng thứ tự answers) cho RTE — optional
+      // để mobile cũ không gửi vẫn nộp được như trước.
+      timeSpentMsPerQuestion: z.array(z.number().int().min(0).max(3600000)).max(100).optional(),
+      accessCode: z.string().trim().min(4).max(20).optional(), sessionToken: z.string().trim().min(20).max(200).optional(),
+    }),
     response: z.object({
       score: z.number(), total: z.number(), saved: z.boolean(),
-      results: z.array(z.object({ questionId: z.number(), selectedIndex: z.number(), correctIndex: z.number(), correct: z.boolean(), explanation: z.string() })),
+      results: z.array(z.object({ questionId: z.number(), selectedIndex: z.number(), correctIndex: z.number(), correct: z.boolean(), explanation: z.string(), adaptive: adaptiveResultSchema.optional() })),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -9518,6 +9815,36 @@ export const Actions = {
         } catch {
           // Phân tích lại là việc nền cho gợi ý — lỗi ở đây không được chặn
           // học sinh nhận kết quả bài nộp.
+        }
+        // Thích ứng: ghi sự kiện + mastery BKT/quên/RTE cho từng câu.
+        // Mã kiến thức dự phòng suy từ mã bài của bài học trong khóa;
+        // thiếu meta/mã vẫn ghi nhật ký, không lỗi, không chặn kết quả.
+        try {
+          const [lessonRow] = await db.select({
+            title: schema.lessons.title, summary: schema.lessons.summary, grade: schema.courses.grade,
+          }).from(schema.lessons)
+            .innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
+            .where(eq(schema.lessons.id, args.lessonId)).limit(1);
+          const fallbackCode = lessonRow
+            ? knowledgeCodeFromCourseLesson(lessonRow.title, lessonRow.summary, lessonRow.grade)
+            : null;
+          const adaptiveByQuestion = await recordAdaptiveAttempts(ctx, student.id, "quiz", rows.map((row, index) => ({
+            questionSource: "lesson" as const,
+            questionId: row.id,
+            isCorrect: results[index]?.correct ?? false,
+            selectedOption: (results[index]?.selectedIndex ?? -1) >= 0
+              ? OPTION_LETTERS[results[index]?.selectedIndex ?? 0] ?? null
+              : null,
+            timeSpentMs: args.timeSpentMsPerQuestion?.[index] ?? 0,
+            fallbackKnowledgeCode: fallbackCode,
+            difficultyLevel: 2,
+          })));
+          for (const result of results) {
+            const adaptive = adaptiveByQuestion.get(result.questionId);
+            if (adaptive) (result as { adaptive?: AdaptiveResultInfo }).adaptive = adaptive;
+          }
+        } catch {
+          // Việc nền — kết quả chấm vẫn trả bình thường.
         }
       }
       return { score, total: results.length, saved, results };
@@ -13699,8 +14026,8 @@ export const Actions = {
 
   submitGeneratedExam: defineAction({
     description: "Học sinh nộp một đề đã mở và nhận kết quả chấm theo từng câu.",
-    request: z.object({ examId: z.number().int().positive(), answers: z.array(z.object({ bankQuestionId: z.number(), value: z.string().max(8000) })).max(300), teacherToken: z.string().optional(), ...studentCredsInput }),
-    response: z.object({ objectiveScore: z.number(), objectiveTotal: z.number(), scoreHundredths: z.number(), totalHundredths: z.number(), results: z.array(z.object({ bankQuestionId: z.number(), correct: z.boolean().nullable(), pointsHundredths: z.number(), maxPointsHundredths: z.number(), answerTex: z.string(), explanationTex: z.string() })) }),
+    request: z.object({ examId: z.number().int().positive(), answers: z.array(z.object({ bankQuestionId: z.number(), value: z.string().max(8000), timeSpentMs: z.number().int().min(0).max(3600000).optional() })).max(300), teacherToken: z.string().optional(), ...studentCredsInput }),
+    response: z.object({ objectiveScore: z.number(), objectiveTotal: z.number(), scoreHundredths: z.number(), totalHundredths: z.number(), results: z.array(z.object({ bankQuestionId: z.number(), correct: z.boolean().nullable(), pointsHundredths: z.number(), maxPointsHundredths: z.number(), answerTex: z.string(), explanationTex: z.string(), adaptive: adaptiveResultSchema.optional() })) }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const [examRow] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
@@ -13712,7 +14039,7 @@ export const Actions = {
       // thuộc lớp của giáo viên sở hữu đề khi có danh tính kèm theo.
       if (!args.accessCode && !args.sessionToken) throw new Error("Hãy đăng nhập bằng mã học sinh hoặc email trước khi nộp bài — chỉ học sinh đã đăng nhập mới xem được đáp án và lời giải.");
       const submitter = await studentByCreds(ctx, args);
-      const rows = await db.select({ id: schema.bankQuestions.id, questionType: schema.bankQuestions.questionType, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex, optionsJson: schema.bankQuestions.optionsJson, optionOrderJson: schema.generatedExamQuestions.optionOrderJson }).from(schema.generatedExamQuestions).innerJoin(schema.bankQuestions, eq(schema.generatedExamQuestions.bankQuestionId, schema.bankQuestions.id)).where(eq(schema.generatedExamQuestions.examId, exam.id)).orderBy(asc(schema.generatedExamQuestions.position));
+      const rows = await db.select({ id: schema.bankQuestions.id, questionType: schema.bankQuestions.questionType, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex, optionsJson: schema.bankQuestions.optionsJson, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, level: schema.bankQuestions.level, optionOrderJson: schema.generatedExamQuestions.optionOrderJson }).from(schema.generatedExamQuestions).innerJoin(schema.bankQuestions, eq(schema.generatedExamQuestions.bankQuestionId, schema.bankQuestions.id)).where(eq(schema.generatedExamQuestions.examId, exam.id)).orderBy(asc(schema.generatedExamQuestions.position));
       const answerMap = new Map(args.answers.map((item) => [item.bankQuestionId, item.value]));
       const results = rows.map((row) => {
         const objective = row.questionType === "multiple_choice" || row.questionType === "true_false" || row.questionType === "short_answer";
@@ -13804,6 +14131,38 @@ export const Actions = {
       } catch {
         // Phân tích lại là việc nền cho gợi ý — lỗi ở đây không được chặn
         // học sinh nhận kết quả bài nộp.
+      }
+      // Thích ứng: ghi sự kiện + mastery BKT/quên/RTE cho từng câu khách
+      // quan; mã dự phòng suy từ grade/lesson ngân hàng khi chưa có meta.
+      try {
+        const timeByQuestion = new Map(args.answers.map((item) => [item.bankQuestionId, item.timeSpentMs ?? 0]));
+        const adaptiveByQuestion = await recordAdaptiveAttempts(ctx, submitter.id, "exam", rows.map((row, index) => {
+          const value = answerMap.get(row.id) ?? "";
+          const order = safeNumberArray(row.optionOrderJson);
+          let selectedOption: string | null = value.trim() || null;
+          if (row.questionType === "multiple_choice" && value.trim() !== "") {
+            const displayedIndex = Number(value);
+            const originalIndex = order.length ? order[displayedIndex] : displayedIndex;
+            selectedOption = originalIndex !== undefined && OPTION_LETTERS[originalIndex]
+              ? OPTION_LETTERS[originalIndex] as string
+              : null;
+          }
+          return {
+            questionSource: "bank" as const,
+            questionId: row.id,
+            isCorrect: results[index]?.correct ?? null,
+            selectedOption,
+            timeSpentMs: timeByQuestion.get(row.id) ?? 0,
+            fallbackKnowledgeCode: knowledgeCodeFromBankLesson(row.grade, row.lesson),
+            difficultyLevel: row.level,
+          };
+        }));
+        for (const result of results) {
+          const adaptive = adaptiveByQuestion.get(result.bankQuestionId);
+          if (adaptive) (result as { adaptive?: AdaptiveResultInfo }).adaptive = adaptive;
+        }
+      } catch {
+        // Việc nền — kết quả chấm vẫn trả bình thường.
       }
       // Thang Bộ GD: điểm = tổng điểm từng câu, tổng tối đa = tổng điểm
       // tối đa của đề (không ép về 1000). objectiveScore/objectiveTotal
@@ -17875,6 +18234,72 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   // owner (requireOwner). Không đổi contract action cũ — mobile
   // POST /actions giữ nguyên.
 
+  adaptiveSeedKnowledge: defineAction({
+    description: "Admin seed cây kiến thức Toán 10-12 (khối/chương/bài theo SGK Kết nối tri thức, mã bài dạng 12.9) và cạnh tiên quyết vào knowledge_nodes/knowledge_prerequisites. Idempotent: chạy lại không nhân đôi.",
+    request: z.object({}),
+    response: z.object({
+      nodesTotal: z.number(), nodesInserted: z.number(), nodesUpdated: z.number(),
+      edgesTotal: z.number(), edgesInserted: z.number(),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const result = await seedKnowledge(ctx.db<typeof schema>());
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  adaptiveSubmitDrill: defineAction({
+    description: "Học sinh trả lời một câu ôn nhanh (drill) từ ngân hàng: máy chủ chấm, ghi sự kiện adaptive_drill và cập nhật mastery, trả đáp án đúng + lời giải.",
+    request: z.object({
+      ...studentCredsInput,
+      questionId: z.number().int().positive(),
+      selectedIndex: z.number().int().min(0).max(7),
+      timeSpentMs: z.number().int().min(0).max(3600000).default(0),
+    }),
+    response: z.object({
+      correct: z.boolean(),
+      correctIndex: z.number(),
+      answerTex: z.string(),
+      explanationTex: z.string(),
+      isRapidGuess: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.bankQuestions)
+        .where(eq(schema.bankQuestions.id, args.questionId)).limit(1);
+      if (!row || row.questionType !== "multiple_choice" || row.status !== "approved") {
+        throw new Error("Câu ôn nhanh này không còn dùng được — em bấm ôn lại từ câu đã sai nhé.");
+      }
+      const correctIndex = correctOptionIndex(row.answerTex);
+      if (correctIndex === null) throw new Error("Câu ôn nhanh này chưa có đáp án chuẩn — em báo giáo viên kiểm tra nhé.");
+      const correct = args.selectedIndex === correctIndex;
+      let isRapidGuess = false;
+      try {
+        const adaptiveByQuestion = await recordAdaptiveAttempts(ctx, student.id, "adaptive_drill", [{
+          questionSource: "bank",
+          questionId: row.id,
+          isCorrect: correct,
+          selectedOption: OPTION_LETTERS[args.selectedIndex] ?? null,
+          timeSpentMs: args.timeSpentMs,
+          fallbackKnowledgeCode: knowledgeCodeFromBankLesson(row.grade, row.lesson),
+          difficultyLevel: row.level,
+        }]);
+        isRapidGuess = adaptiveByQuestion.get(row.id)?.isRapidGuess ?? false;
+      } catch {
+        // Việc nền — vẫn trả kết quả chấm câu ôn.
+      }
+      return {
+        correct,
+        correctIndex,
+        answerTex: OPTION_LETTERS[correctIndex] ?? row.answerTex,
+        explanationTex: row.explanationTex,
+        isRapidGuess,
+      };
+    },
+  }),
+
   adaptiveRecordAttempt: defineAction({
     description: "Ghi một lượt làm câu cho hệ thích ứng: cập nhật mastery BKT + quên lãng, phát hiện đoán nhanh (khóa lời giải, không cộng mastery), sai thật thì trả tóm tắt công thức + 3 câu luyện dễ hơn một bậc.",
     request: z.object({
@@ -18355,7 +18780,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         })).max(30),
       });
       const prompt = [
-        "Bạn là giáo viên Toán THPT chấm bài làm trên giấy qua ảnh chụp. Đọc từng câu trong ảnh: đề bài tóm tắt, phương án/đáp án học sinh đã chọn hoặc viết, đáp án đúng, đúng hay sai, mã kiến thức dạng \"12.1.3\" (khối.chương.bài) hoặc mã chữ ngắn ổn định, độ tin cậy 0-1, loại lỗi (rỗng nếu đúng) và nhận xét ngắn bằng tiếng Việt.",
+        "Bạn là giáo viên Toán THPT chấm bài làm trên giấy qua ảnh chụp. Đọc từng câu trong ảnh: đề bài tóm tắt, phương án/đáp án học sinh đã chọn hoặc viết, đáp án đúng, đúng hay sai, mã kiến thức dạng \"12.9\" (khối.số bài SGK Kết nối tri thức, vd Toán 12 Bài 9 là 12.9) hoặc mã chữ ngắn ổn định, độ tin cậy 0-1, loại lỗi (rỗng nếu đúng) và nhận xét ngắn bằng tiếng Việt.",
         args.knowledgeCodeHint ? `Gợi ý mã kiến thức của bài này: ${args.knowledgeCodeHint}.` : "",
         "Không chép tên, lớp hay thông tin cá nhân nào nhìn thấy trong ảnh. Câu nào không đọc chắc thì hạ confidence xuống dưới 0.5 và ghi rõ trong feedback, không bịa đáp án của học sinh.",
       ].filter(Boolean).join("\n\n");

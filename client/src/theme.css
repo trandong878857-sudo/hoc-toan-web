@@ -3276,3 +3276,25 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .bulk-lib-card-check { position: absolute; top: 8px; right: 8px; z-index: 2; display: inline-flex; padding: 3px; border-radius: 6px; background: var(--surface); cursor: pointer; }
 .bulk-lib-card-check input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: var(--accent); }
 .bulk-lib-selected .library-card { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* ===== Thích ứng: gợi ý câu sai, ôn nhanh, Gia sư Socrates, bài giấy ===== */
+.adaptive-help { display: grid; gap: 10px; margin-top: 12px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.adaptive-help .row-actions { margin: 0; }
+.adaptive-rapid { color: var(--danger); }
+.adaptive-rapid span { color: var(--dim); }
+.adaptive-distractor, .adaptive-formula { display: grid; gap: 4px; }
+.adaptive-distractor span { color: var(--dim); }
+.adaptive-drill { display: grid; gap: 12px; }
+.adaptive-drill-question { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 12px; min-width: 0; display: grid; gap: 8px; }
+.adaptive-drill-question.correct { border-color: var(--success); }
+.adaptive-drill-question.wrong { border-color: var(--danger); }
+.adaptive-socratic { display: grid; gap: 8px; }
+.adaptive-socratic-tutor, .adaptive-socratic-student { display: grid; gap: 2px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+.adaptive-socratic-student { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.adaptive-socratic-tutor span, .adaptive-socratic-student span { font-size: .72rem; font-weight: 850; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); }
+.paper-scan-preview { max-width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; margin-top: 12px; }
+.paper-scan-result { display: grid; gap: 10px; margin-top: 12px; }
+.paper-scan-question { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.paper-scan-question.correct { border-color: var(--success); }
+.paper-scan-question.wrong { border-color: var(--danger); }
+.paper-scan-question span { color: var(--dim); }
