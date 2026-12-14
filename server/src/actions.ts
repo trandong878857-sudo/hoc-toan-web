@@ -25,6 +25,32 @@ import {
   cutOutlineChunk, currentTermFromMilestones, filterExamsByTerm, rankExam,
   termOfExamType, type LengthLabel, type TermCode,
 } from "./adaptive/examRanking";
+import {
+  buildOutlineProgress, buildStudentRecommendationPlan, chunkCompletion,
+  paginateExams, resolveIncludePastTerms, resolveLibraryPagination,
+} from "./adaptive/recommendationPlan";
+
+// Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
+// trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
+const outlineProgressSchema = z.object({
+  completedCount: z.number(), totalCount: z.number(), attemptedCount: z.number(),
+  progress: z.number(), chunkSize: z.number(), totalChunks: z.number(),
+  nextChunkIndex: z.number(), unlockedChunkIndex: z.number(),
+  allowJumpToAdvanced: z.literal(true),
+});
+const readinessCheckSchema = z.object({
+  suggestWarmup: z.boolean(), warmupHint: z.string(), locked: z.literal(false),
+});
+const recommendationCardSchema = z.object({
+  slot: z.enum(["warmup", "level", "standard"]),
+  kind: z.enum(["warmup", "weakness", "level", "challenge", "standard", "retry", "specialized"]),
+  title: z.string(), reason: z.string(),
+  examId: z.number(), examTitle: z.string(),
+  chunkSize: z.union([z.literal(5), z.literal(10)]).nullable(),
+  questionCount: z.number(), difficultyLabel: z.string(), lengthLabel: z.string(),
+  rankScore: z.number(),
+  statusLabel: z.enum(["Đã đạt", "Nên làm lại"]).nullable(),
+});
 
 // Mốc chung dự phòng cho client cũ/mobile chưa gửi currentTerm: khớp
 // GENERIC_MILESTONES ở client/src/schoolYear.ts (nguồn mốc duy nhất —
@@ -15212,6 +15238,10 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       includePastTerms: z.boolean().optional(),
       currentTerm: z.enum(["GK1", "HK1", "GK2", "HK2"]).optional(),
       lengthFilter: z.enum(["Ngắn", "Vừa", "Chuẩn", "Đề cương"]).optional(),
+      // Phân trang: học sinh mặc định 12/trang; giáo viên/admin
+      // không bị cắt danh sách quản lý kể cả khi gửi limit.
+      limit: z.number().int().min(1).max(1000).optional(),
+      offset: z.number().int().min(0).optional(),
       accessCode: z.string().trim().max(20).optional(),
       sessionToken: z.string().trim().max(200).optional(),
       teacherToken: z.string().optional(),
@@ -15232,7 +15262,20 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         difficulty: z.number(), difficultyLabel: z.string(),
         lengthLabel: z.string(), rankScore: z.number(),
         group: z.enum(["standard", "outline", "specialized"]),
-        statusLabel: z.enum(["Đã đạt", "Nên làm lại"]).nullable() })),
+        statusLabel: z.enum(["Đã đạt", "Nên làm lại"]).nullable(),
+        // Gợi ý hôm nay/mở khóa mềm (chỉ học sinh có dữ liệu thật;
+        // giáo viên nhận mặc định false/null, không bị lọc ẩn).
+        alreadyPassed: z.boolean(), needsRetry: z.boolean(),
+        recommendedForYou: z.boolean(),
+        readinessCheck: readinessCheckSchema,
+        allowJumpToAdvanced: z.boolean(),
+        outlineProgress: outlineProgressSchema.nullable() })),
+      // Ba thẻ "Gợi ý hôm nay" của học sinh (rỗng với giáo viên),
+      // tier độ khó đích + thông tin phân trang danh sách dưới.
+      dailyRecommendations: z.array(recommendationCardSchema),
+      targetDifficultyTier: z.enum(["Dễ", "Trung bình", "Khá", "Khó"]).nullable(),
+      totalExams: z.number(), limit: z.number().nullable(),
+      offset: z.number(), hasMore: z.boolean(),
       facets: z.object({
         provinces: z.array(z.string()),
         schools: z.array(z.object({ province: z.string(), school: z.string() })),
@@ -15264,11 +15307,15 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // fallback level gốc của câu (examRanking) — meta thư viện thưa
       // nên nạp một lượt theo nguồn.
       const metaLevelByQuestion = new Map<number, number>();
+      const metaCodesByQuestion = new Map<number, string[]>();
       if (questionRows.length) {
-        const metaRows = await db.select({ questionId: schema.questionAdaptiveMeta.questionId, difficultyLevel: schema.questionAdaptiveMeta.difficultyLevel })
+        const metaRows = await db.select({ questionId: schema.questionAdaptiveMeta.questionId, difficultyLevel: schema.questionAdaptiveMeta.difficultyLevel, knowledgeCodesJson: schema.questionAdaptiveMeta.knowledgeCodesJson })
           .from(schema.questionAdaptiveMeta)
           .where(eq(schema.questionAdaptiveMeta.questionSource, "library"));
-        for (const meta of metaRows) metaLevelByQuestion.set(meta.questionId, meta.difficultyLevel);
+        for (const meta of metaRows) {
+          metaLevelByQuestion.set(meta.questionId, meta.difficultyLevel);
+          metaCodesByQuestion.set(meta.questionId, parseKnowledgeCodes(meta.knowledgeCodesJson));
+        }
       }
       const countByExam = new Map<number, number>();
       const sectionsByExam = new Map<number, string[]>();
@@ -15338,6 +15385,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // nộp đã submit có student_id của em; lượt làm qua link mở dạng
       // khách không gắn được vào hồ sơ nên không đếm.
       const attemptByExam = new Map<number, { count: number; best: number | null }>();
+      const recentSubmissionRaw: Array<{ examId: number; percent: number; submittedAt: number }> = [];
       // Tổng lượt làm + điểm trung bình mọi lượt nộp của đề (thẻ đề phía
       // giáo viên/quản trị hiện ngay, không cần mở đề). Chỉ tính lượt đã
       // nộp qua link thi gắn với đề thư viện này.
@@ -15364,7 +15412,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const libLinks = visible.length ? await db.select({ id: schema.examShareLinks.id, libraryExamId: schema.examShareLinks.libraryExamId }).from(schema.examShareLinks).where(inArray(schema.examShareLinks.libraryExamId, visible.map((row) => row.id))) : [];
         if (libLinks.length) {
           const linkExam = new Map(libLinks.map((item) => [item.id, item.libraryExamId]));
-          const attemptRows = await db.select({ linkId: schema.examAttempts.linkId, score: schema.examAttempts.scoreHundredths, total: schema.examAttempts.totalHundredths }).from(schema.examAttempts)
+          const attemptRows = await db.select({ linkId: schema.examAttempts.linkId, score: schema.examAttempts.scoreHundredths, total: schema.examAttempts.totalHundredths, submittedAt: schema.examAttempts.submittedAt }).from(schema.examAttempts)
             .where(and(eq(schema.examAttempts.studentId, viewer.student.id), inArray(schema.examAttempts.status, ["submitted", "auto_submitted"]), inArray(schema.examAttempts.linkId, [...linkExam.keys()])));
           for (const item of attemptRows) {
             const examId = linkExam.get(item.linkId);
@@ -15374,6 +15422,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
             if (item.score !== null && item.total !== null && item.total > 0) {
               const score10 = Math.round((item.score / item.total) * 1000) / 100;
               if (slot.best === null || score10 > slot.best) slot.best = score10;
+              recentSubmissionRaw.push({
+                examId,
+                percent: Math.round((item.score / item.total) * 1000) / 10,
+                submittedAt: item.submittedAt?.getTime() ?? 0,
+              });
             }
             attemptByExam.set(examId, slot);
           }
@@ -15410,7 +15463,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const termFiltered = viewer.student
         ? filterExamsByTerm(filtered, {
           currentTerm,
-          includePastTerms: args.includePastTerms,
+          includePastTerms: resolveIncludePastTerms({ isStudent: true, includePastTerms: args.includePastTerms }),
           explicitTerm: explicitTerm && explicitTerm !== currentTerm ? explicitTerm : null,
         })
         : filtered;
@@ -15484,10 +15537,158 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           ((args.lengthFilter ? a.difficulty : a.rankScore) - (args.lengthFilter ? b.difficulty : b.rankScore))
           || (a.highLevelRatio - b.highLevelRatio) || (a.questionCount - b.questionCount) || (a.id - b.id));
       }
+      // ===== Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts) =====
+      // Chỉ học sinh mới có 3 thẻ + phân trang 12; giáo viên/admin
+      // mặc định thấy đủ kỳ cũ + đề cương, không áp lọc ẩn/3 thẻ,
+      // không bị cắt danh sách quản lý.
+      const isStudentViewer = !viewer.canManage;
+      const pagination = resolveLibraryPagination({
+        isStudent: isStudentViewer, limit: args.limit, offset: args.offset,
+      });
+      let dailyRecommendations: z.infer<typeof recommendationCardSchema>[] = [];
+      let targetDifficultyTier: "Dễ" | "Trung bình" | "Khá" | "Khó" | null = null;
+      const annotationByExam = new Map<number, {
+        alreadyPassed: boolean; needsRetry: boolean; recommendedForYou: boolean;
+        readinessCheck: z.infer<typeof readinessCheckSchema>;
+        allowJumpToAdvanced: boolean;
+        outlineProgress: z.infer<typeof outlineProgressSchema> | null;
+      }>();
+      if (viewer.student) {
+        const student = viewer.student;
+        // pEffective từng mã kiến thức (đã trừ quên) + trung bình.
+        const masteryRows = await db.select().from(schema.studentSkillMastery)
+          .where(eq(schema.studentSkillMastery.studentId, student.id));
+        const nowMs = Date.now();
+        const pEffectiveByCode = new Map(masteryRows.map((row) => [row.knowledgeCode,
+          row.lastPracticedAt
+            ? effectiveMastery(row.pMastery, { pBase: row.pInit, daysSincePractice: daysBetween(row.lastPracticedAt.getTime(), nowMs), halfLifeDays: row.halfLifeDays })
+            : row.pMastery]));
+        const averagePEffective = masteryRows.length
+          ? [...pEffectiveByCode.values()].reduce((sum, value) => sum + value, 0) / masteryRows.length
+          : null;
+        // Frustration từ chuỗi sai gần nhất (như adaptiveOutlineChunk).
+        const recentEvents = await db.select().from(schema.studentAttemptEvents)
+          .where(and(eq(schema.studentAttemptEvents.studentId, student.id),
+            eq(schema.studentAttemptEvents.isRapidGuess, false)))
+          .orderBy(desc(schema.studentAttemptEvents.id)).limit(10);
+        let streakWrong = 0;
+        for (const event of recentEvents) { if (event.isCorrect) break; streakWrong += 1; }
+        const frustration = assessFrustration({
+          streakWrong, timeSpentMs: 0, expectedTimeMs: DEFAULT_EXPECTED_TIME_MS, answerChanges: 0,
+        });
+        // Tiến độ đề cương từ sự kiện câu thư viện của chính em:
+        // câu đã làm / câu đúng ở lượt gần nhất, gom theo đề.
+        const examIdByQuestion = new Map(questionRows.map((row) => [row.id, row.examId]));
+        const latestByQuestion = new Map<number, boolean>();
+        const libraryEvents = await db.select({
+          questionId: schema.studentAttemptEvents.questionId,
+          isCorrect: schema.studentAttemptEvents.isCorrect,
+          isRapidGuess: schema.studentAttemptEvents.isRapidGuess,
+        }).from(schema.studentAttemptEvents)
+          .where(and(eq(schema.studentAttemptEvents.studentId, student.id),
+            eq(schema.studentAttemptEvents.questionSource, "library")))
+          .orderBy(asc(schema.studentAttemptEvents.id));
+        for (const event of libraryEvents) {
+          if (!event.isRapidGuess && examIdByQuestion.has(event.questionId)) {
+            latestByQuestion.set(event.questionId, event.isCorrect);
+          }
+        }
+        const outlineCounts = new Map<number, { attempted: number; completed: number }>();
+        for (const [questionId, correct] of latestByQuestion) {
+          const examId = examIdByQuestion.get(questionId)!;
+          const slot = outlineCounts.get(examId) ?? { attempted: 0, completed: 0 };
+          slot.attempted += 1;
+          if (correct) slot.completed += 1;
+          outlineCounts.set(examId, slot);
+        }
+        // pEffective trung bình của từng đề theo mã kiến thức các câu.
+        const codesByExam = new Map<number, Set<string>>();
+        for (const row of questionRows) {
+          const codes = metaCodesByQuestion.get(row.id) ?? [];
+          if (!codes.length) continue;
+          const set = codesByExam.get(row.examId) ?? new Set<string>();
+          for (const code of codes) set.add(code);
+          codesByExam.set(row.examId, set);
+        }
+        const pEffectiveOfExam = (examId: number): number | null => {
+          const values = [...(codesByExam.get(examId) ?? [])]
+            .map((code) => pEffectiveByCode.get(code))
+            .filter((value): value is number => value !== undefined);
+          return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+        };
+        const profile = profileOf(student);
+        const interests = new Set(profile.examInterests);
+        const examById = new Map(exams.map((exam) => [exam.id, exam]));
+        const plan = buildStudentRecommendationPlan({
+          exams: exams.map((exam) => ({
+            id: exam.id, title: exam.title, examType: exam.examType,
+            questionCount: exam.questionCount,
+            difficulty: exam.difficulty,
+            difficultyLabel: exam.difficultyLabel as "Dễ" | "Trung bình" | "Khá" | "Khó",
+            lengthLabel: exam.lengthLabel as "Ngắn" | "Vừa" | "Chuẩn" | "Đề cương",
+            rankScore: exam.rankScore, group: exam.group,
+            bestScore: exam.bestScore, attemptCount: exam.attemptCount,
+            alreadyPassed: exam.statusLabel === "Đã đạt",
+            needsRetry: exam.statusLabel === "Nên làm lại",
+            recommendedForYou: (!profile.grade || !exam.grade || exam.grade === profile.grade)
+              && (() => {
+                const key = interestOfExamType(exam.examType);
+                return !key || interests.size === 0 || interests.has(key)
+                  || (key === "vact" && interests.has("dgnl"))
+                  || (key === "dgnl" && interests.has("vact"));
+              })(),
+            pEffective: pEffectiveOfExam(exam.id),
+            outlineProgress: exam.group === "outline"
+              ? buildOutlineProgress({
+                totalCount: exam.questionCount,
+                completedCount: outlineCounts.get(exam.id)?.completed ?? 0,
+                attemptedCount: outlineCounts.get(exam.id)?.attempted ?? 0,
+              })
+              : null,
+          })),
+          currentTerm,
+          examGoal: interests.has("vact") ? "vact" : interests.has("dgnl") ? "dgnl" : null,
+          mastery: {
+            hasData: masteryRows.length > 0,
+            averagePEffective,
+            weakestPEffective: masteryRows.length ? Math.min(...pEffectiveByCode.values()) : null,
+          },
+          frustration,
+          recentSubmissions: recentSubmissionRaw.map((item) => ({
+            examId: item.examId, percent: item.percent, submittedAt: item.submittedAt,
+            difficulty: examById.get(item.examId)?.difficulty,
+            difficultyLabel: examById.get(item.examId)?.difficultyLabel as
+              "Dễ" | "Trung bình" | "Khá" | "Khó" | undefined,
+          })),
+        });
+        dailyRecommendations = plan.dailyRecommendations;
+        targetDifficultyTier = plan.targetDifficultyTier;
+        for (const item of plan.exams) annotationByExam.set(item.examId, item);
+      }
+      const annotatedExams = exams.map(({ highLevelRatio: _highLevelRatio, ...exam }) => {
+        const annotation = annotationByExam.get(exam.id);
+        return {
+          ...exam,
+          alreadyPassed: annotation?.alreadyPassed ?? exam.statusLabel === "Đã đạt",
+          needsRetry: annotation?.needsRetry ?? exam.statusLabel === "Nên làm lại",
+          recommendedForYou: annotation?.recommendedForYou ?? false,
+          readinessCheck: annotation?.readinessCheck
+            ?? { suggestWarmup: false, warmupHint: "", locked: false as const },
+          allowJumpToAdvanced: annotation?.allowJumpToAdvanced ?? exam.group === "outline",
+          outlineProgress: annotation?.outlineProgress ?? null,
+        };
+      });
+      const paged = paginateExams(annotatedExams, pagination);
       return {
         canManage: viewer.canManage,
         currentTerm,
-        exams: exams.map(({ highLevelRatio: _highLevelRatio, ...exam }) => exam),
+        exams: paged.page,
+        dailyRecommendations,
+        targetDifficultyTier,
+        totalExams: paged.totalExams,
+        limit: pagination.limit,
+        offset: pagination.offset,
+        hasMore: paged.hasMore,
         facets: { provinces, schools, schoolYears, examTypes },
         allProvinces: VIETNAM_PROVINCES,
         catalogSchools: Object.entries(SCHOOL_CATALOG).flatMap(([catalogProvince, catalogList]) => catalogList.map((school) => ({ province: catalogProvince, school }))),
@@ -18378,6 +18579,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       requestedSize: z.number(), weightedSize: z.number(),
       completedCount: z.number(), totalCount: z.number(), progress: z.number(),
       frustratedApplied: z.boolean(), suggestedSize: z.number(),
+      // Mở khóa mềm: luôn nhảy chặng nâng cao (mức 3–4) được.
+      allowJumpToAdvanced: z.literal(true), advanced: z.boolean(),
+      outlineProgress: outlineProgressSchema,
     }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
@@ -18449,6 +18653,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         progress: chunk.progress,
         frustratedApplied: chunk.frustratedApplied,
         suggestedSize: chunk.requestedSize,
+        allowJumpToAdvanced: true as const,
+        advanced: Boolean(args.advanced),
+        outlineProgress: buildOutlineProgress({
+          totalCount: chunk.totalCount,
+          completedCount: chunk.completedCount,
+          attemptedCount: history.size,
+        }),
       };
     },
   }),
@@ -18458,6 +18669,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     request: z.object({
       ...studentCredsInput,
       libraryExamId: z.number().int().positive(),
+      chunkSize: z.union([z.literal(5), z.literal(10), z.literal(22)]).optional(),
       answers: z.array(z.object({
         questionId: z.number().int().positive(),
         // MC: chỉ số phương án dạng chuỗi; Đ/S: "Đ,S,Đ,S"; TLN: nguyên văn.
@@ -18471,6 +18683,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         questionId: z.number(), correct: z.boolean().nullable(),
         answerTex: z.string(), explanationTex: z.string(), isRapidGuess: z.boolean(),
       })),
+      // Hoàn thành chặng (≥60% hoặc làm hết) thì mở chặng kế tiếp;
+      // nhảy chặng nâng cao luôn được, không khóa cứng.
+      percent: z.number(), chunkCompleted: z.boolean(),
+      unlocksNextChunk: z.boolean(), allowJumpToAdvanced: z.literal(true),
     }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
@@ -18512,10 +18728,20 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           isRapidGuess,
         };
       });
+      const correctCount = results.filter((item) => item.correct === true).length;
+      const completion = chunkCompletion({
+        correctCount,
+        totalCount: results.length,
+        chunkSize: args.chunkSize ?? (results.length > 5 ? 10 : 5),
+      });
       return {
-        correctCount: results.filter((item) => item.correct === true).length,
+        correctCount,
         totalCount: results.length,
         results,
+        percent: completion.percent,
+        chunkCompleted: completion.completed,
+        unlocksNextChunk: completion.unlocksNextChunk,
+        allowJumpToAdvanced: true as const,
       };
     },
   }),

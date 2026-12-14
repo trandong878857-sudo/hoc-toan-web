@@ -29,6 +29,9 @@ function RankingChips({ exam }: { exam: ExamSummary }) {
     {exam.group === "specialized" ? <span className="library-chip strong">Chuyên biệt</span> : null}
     {exam.group === "outline" ? <span className="library-chip strong">Đề cương tổng hợp</span> : null}
     {exam.statusLabel ? <span className={`library-chip ${exam.statusLabel === "Đã đạt" ? "ok" : "warn"}`}>{exam.statusLabel}</span> : null}
+    {exam.recommendedForYou ? <span className="library-chip strong">Gợi ý cho em</span> : null}
+    {exam.group === "outline" && exam.outlineProgress && exam.outlineProgress.attemptedCount > 0
+      ? <span className="library-chip">Chặng {exam.outlineProgress.nextChunkIndex}/{exam.outlineProgress.totalChunks} · đã đúng {exam.outlineProgress.completedCount}/{exam.outlineProgress.totalCount} câu</span> : null}
   </>;
 }
 
@@ -908,7 +911,8 @@ function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: nu
 
 // Luyện chặng đề cương: cắt động 5/10 câu từ đề >22 câu, chấm ngay,
 // ghi mastery qua adaptiveSubmitOutlineChunk.
-function OutlineChunkPanel({ examId, accessCode, sessionToken }: { examId: number; accessCode?: string; sessionToken?: string }) {
+type ChunkIntent = { examId: number; size: 5 | 10; advanced: boolean; nonce: number };
+function OutlineChunkPanel({ examId, accessCode, sessionToken, autoChunk }: { examId: number; accessCode?: string; sessionToken?: string; autoChunk?: ChunkIntent | null }) {
   const queryClient = useQueryClient();
   const creds = { accessCode: accessCode || undefined, sessionToken: sessionToken || undefined };
   const [chunk, setChunk] = useState<ApiResponse<typeof api, "adaptiveOutlineChunk"> | null>(null);
@@ -916,7 +920,7 @@ function OutlineChunkPanel({ examId, accessCode, sessionToken }: { examId: numbe
   const [startedAt, setStartedAt] = useState(0);
   const [result, setResult] = useState<ApiResponse<typeof api, "adaptiveSubmitOutlineChunk"> | null>(null);
   const load = useMutation({
-    mutationFn: (size: 5 | 10) => api.adaptiveOutlineChunk({ ...creds, libraryExamId: examId, size }),
+    mutationFn: (input: { size: 5 | 10; advanced?: boolean }) => api.adaptiveOutlineChunk({ ...creds, libraryExamId: examId, size: input.size, advanced: input.advanced }),
     onSuccess: (data) => { setChunk(data); setAnswers({}); setResult(null); setStartedAt(Date.now()); },
     onError: (error) => toast.fromError(error, "Chưa cắt được chặng luyện"),
   });
@@ -926,6 +930,7 @@ function OutlineChunkPanel({ examId, accessCode, sessionToken }: { examId: numbe
         ? Math.floor((Date.now() - startedAt) / chunk.questions.length) : 0;
       return api.adaptiveSubmitOutlineChunk({
         ...creds, libraryExamId: examId,
+        chunkSize: (chunk?.requestedSize === 10 ? 10 : 5) as 5 | 10,
         answers: (chunk?.questions ?? []).map((question) => ({
           questionId: question.id, value: answers[question.id] ?? "", timeSpentMs: perQuestionMs,
         })),
@@ -939,13 +944,22 @@ function OutlineChunkPanel({ examId, accessCode, sessionToken }: { examId: numbe
     onError: (error) => toast.fromError(error, "Chưa nộp được chặng luyện"),
   });
   const resultById = new Map((result?.results ?? []).map((item) => [item.questionId, item]));
+  // Bấm thẻ gợi ý / nút nâng cao ở danh sách: tự cắt đúng chặng đó.
+  const autoChunkNonceRef = useRef(0);
+  useEffect(() => {
+    if (!autoChunk || autoChunk.examId !== examId || autoChunkNonceRef.current === autoChunk.nonce) return;
+    autoChunkNonceRef.current = autoChunk.nonce;
+    load.mutate({ size: autoChunk.size, advanced: autoChunk.advanced });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoChunk, examId]);
   return <div className="data-panel library-outline-chunk">
     <b>Luyện theo chặng ngắn</b>
     <p className="form-note">Đề cương dài — em luyện từng chặng, hệ thống tự bỏ câu đã đúng và ưu tiên bài em còn yếu.</p>
     <div className="row-actions">
-      <button type="button" className="primary" disabled={load.isPending} onClick={() => load.mutate(5)}>Chặng 5 câu</button>
-      <button type="button" className="secondary" disabled={load.isPending} onClick={() => load.mutate(10)}>Chặng 10 câu</button>
-      {chunk ? <span className="form-note">Tiến độ đề cương: {chunk.completedCount}/{chunk.totalCount} câu đã đúng{chunk.frustratedApplied ? " · Em đang sai liên tiếp nên chặng này hạ về 5 câu dễ để lấy lại đà" : ""}</span> : null}
+      <button type="button" className="primary" disabled={load.isPending} onClick={() => load.mutate({ size: 5 })}>Chặng 5 câu</button>
+      <button type="button" className="secondary" disabled={load.isPending} onClick={() => load.mutate({ size: 10 })}>Chặng 10 câu</button>
+      <button type="button" className="secondary" disabled={load.isPending} onClick={() => load.mutate({ size: 10, advanced: true })}>Thử chặng nâng cao</button>
+      {chunk ? <span className="form-note">Tiến độ đề cương: chặng {chunk.outlineProgress.nextChunkIndex}/{chunk.outlineProgress.totalChunks} · {chunk.completedCount}/{chunk.totalCount} câu đã đúng{chunk.advanced ? " · Chặng nâng cao (câu khó hơn)" : ""}{chunk.frustratedApplied ? " · Em đang sai liên tiếp nên chặng này hạ về 5 câu dễ để lấy lại đà" : ""}</span> : null}
     </div>
     {chunk?.questions.map((question, index) => {
       const item = resultById.get(question.id);
@@ -984,11 +998,11 @@ function OutlineChunkPanel({ examId, accessCode, sessionToken }: { examId: numbe
     })}
     {chunk && !result ? <button type="button" className="primary" disabled={submit.isPending} onClick={() => submit.mutate()}>
       {submit.isPending ? "Đang chấm…" : "Nộp chặng này"}</button> : null}
-    {result ? <p className="form-note" role="status">Em đúng {result.correctCount}/{result.totalCount} câu chặng này. Bấm Chặng 5/10 câu để luyện tiếp phần còn lại.</p> : null}
+    {result ? <p className="form-note" role="status">Em đúng {result.correctCount}/{result.totalCount} câu chặng này.{result.unlocksNextChunk ? " Em đã mở chặng tiếp theo rồi!" : ""} Bấm Chặng 5/10 câu để luyện tiếp, hoặc Thử chặng nâng cao nếu muốn câu khó hơn.</p> : null}
   </div>;
 }
 
-function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, profileCompleted, onRequireProfile }: { examId: number; mode: "teacher" | "student"; accessCode?: string; sessionToken?: string; onBack: () => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void }) {
+function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, profileCompleted, onRequireProfile, chunkIntent }: { examId: number; mode: "teacher" | "student"; accessCode?: string; sessionToken?: string; onBack: () => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; chunkIntent?: ChunkIntent | null }) {
   const queryClient = useQueryClient();
   const creds = { accessCode: accessCode || undefined, sessionToken: sessionToken || undefined };
   const detail = useQuery({ queryKey: ["exam-library-item", examId, mode, accessCode, sessionToken], queryFn: () => api.getExamLibraryItem({ id: examId, ...creds }), retry: false });
@@ -1101,7 +1115,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     {canManage ? <ExamShareCodePanel kind="library" examId={exam.id} shareCode={exam.shareCode ?? null} /> : null}
     {mode === "student" && exam.status === "published" && data.questions.length > 22
       && !/v-act|đgnl|h-sca|chuyên biệt/i.test(exam.examType)
-      ? <OutlineChunkPanel examId={examId} accessCode={accessCode} sessionToken={sessionToken} /> : null}
+      ? <OutlineChunkPanel examId={examId} accessCode={accessCode} sessionToken={sessionToken} autoChunk={chunkIntent} /> : null}
     {exam.status === "published" ? <div className="library-take-exam-bar">
       <button type="button" className="primary" disabled={takeExam.isPending} onClick={() => {
         // HS chưa đủ hồ sơ thì chưa được vào làm bài: mở form hồ sơ chặn
@@ -1174,6 +1188,13 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const [search, setSearch] = useState("");
   const [includePastTerms, setIncludePastTerms] = useState(false);
   const [lengthFilter, setLengthFilter] = useState<"" | LengthFilter>("");
+  // Học sinh xem 12 đề/lần, bấm "Xem thêm" nạp thêm 12 (máy chủ
+  // phân trang limit/offset; giáo viên không bị cắt danh sách).
+  const [pageLimitState, setPageLimitState] = useState({ key: "", limit: 12 });
+  const [chunkIntent, setChunkIntent] = useState<ChunkIntent | null>(null);
+  const [readinessExam, setReadinessExam] = useState<ExamSummary | null>(null);
+  const filterKey = [province, school, schoolYear, examType, search, includePastTerms, lengthFilter].join("\u0000");
+  const pageLimit = pageLimitState.key === filterKey ? pageLimitState.limit : 12;
   const [selectedId, setSelectedId] = useState<number | null>(() => { try { const detail = readHistoryDetail(); return detail?.kind === "library-exam" ? detail.id : null; } catch { return null; } });
   const [showImport, setShowImport] = useState(false);
   const [showReceive, setShowReceive] = useState(false);
@@ -1204,8 +1225,8 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     onError: (error) => toast.fromError(error, "Chưa xử lý được các đề đã chọn"),
   });
   const list = useQuery({
-    queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search, includePastTerms, lengthFilter],
-    queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined }),
+    queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search, includePastTerms, lengthFilter, pageLimit],
+    queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms: mode === "teacher" ? true : includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined, limit: mode === "student" ? pageLimit : undefined }),
     retry: false,
   });
   // Học sinh đã lưu trường: lần đầu thư viện tải xong thì mặc định lọc
@@ -1228,6 +1249,25 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   // ngược đúng từng trang và F5 mở lại đúng đề; nút "← Quay lại" trong
   // app vẫn hoạt động như trước (đi Back thay vì setState).
   const openDetail = (id: number) => { setSelectedId(id); pushHistoryDetail({ kind: "library-exam", id }); };
+  // Đề khó hơn sức hiện tại: hỏi nhẹ 2 lựa chọn, không khóa cứng.
+  const openExam = (exam: ExamSummary) => {
+    if (mode === "student" && exam.readinessCheck?.suggestWarmup) { setReadinessExam(exam); return; }
+    openDetail(exam.id);
+  };
+  const openRecommendation = (card: LibraryList["dailyRecommendations"][number]) => {
+    if (card.chunkSize) setChunkIntent({ examId: card.examId, size: card.chunkSize, advanced: false, nonce: Date.now() });
+    openDetail(card.examId);
+  };
+  const openAdvancedChunk = (exam: ExamSummary) => {
+    setChunkIntent({ examId: exam.id, size: 10, advanced: true, nonce: Date.now() });
+    openDetail(exam.id);
+  };
+  const startWarmup = () => {
+    const warmup = list.data?.dailyRecommendations[0];
+    setReadinessExam(null);
+    if (warmup) { openRecommendation(warmup); return; }
+    if (readinessExam) openDetail(readinessExam.id);
+  };
   const closeDetail = () => { if (selectedId === null || !closeHistoryDetail({ kind: "library-exam", id: selectedId })) setSelectedId(null); };
   useEffect(() => {
     const onPopState = () => {
@@ -1290,7 +1330,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   };
 
   if (selectedId !== null) {
-    return <ExamLibraryDetail examId={selectedId} mode={mode} accessCode={accessCode} sessionToken={sessionToken} onBack={closeDetail} profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} />;
+    return <ExamLibraryDetail examId={selectedId} mode={mode} accessCode={accessCode} sessionToken={sessionToken} onBack={closeDetail} profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} chunkIntent={chunkIntent} />;
   }
   const data = list.data;
   const facets = data?.facets;
@@ -1342,6 +1382,33 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       <button type="button" className={isMySchoolScope ? "active" : ""} aria-pressed={Boolean(isMySchoolScope)} onClick={() => { setProvince(data.myProvince); setSchool(data.mySchool); }}>Đề của trường em ({data.mySchool})</button>
       <button type="button" className={isMyProvinceScope ? "active" : ""} aria-pressed={Boolean(isMyProvinceScope)} onClick={() => { setProvince(data.myProvince); setSchool(""); }}>Đề toàn tỉnh {data.myProvince}</button>
       <button type="button" className={!province && !school ? "active" : ""} aria-pressed={!province && !school} onClick={() => { setProvince(""); setSchool(""); }}>Tất cả đề</button>
+    </div> : null}
+    {mode === "student" && data?.dailyRecommendations?.length && !search ? <section className="daily-recs" aria-label="Gợi ý hôm nay">
+      <h2>Gợi ý hôm nay</h2>
+      <div className="daily-rec-grid">
+        {data.dailyRecommendations.map((card) => <button type="button" className="daily-rec-card" key={card.slot}
+          onClick={() => openRecommendation(card)} aria-label={`${card.title}: ${card.examTitle}`}>
+          <span className="library-chip strong">{card.title}</span>
+          <b>{card.examTitle}</b>
+          <small>{card.reason}</small>
+          <span className="library-chips">
+            <span className="library-chip">{card.chunkSize ? `Chặng ${card.chunkSize} câu` : `${card.questionCount} câu`}</span>
+            <span className="library-chip">{card.difficultyLabel} · {card.lengthLabel}</span>
+            {card.statusLabel ? <span className="library-chip warn">{card.statusLabel}</span> : null}
+          </span>
+        </button>)}
+      </div>
+    </section> : null}
+    {readinessExam ? <div className="readiness-backdrop" role="presentation" onClick={() => setReadinessExam(null)}>
+      <div className="readiness-dialog" role="dialog" aria-modal="true" aria-label="Ôn nhanh trước khi làm đề"
+        onClick={(event) => event.stopPropagation()}>
+        <b>Đề này hơi khó đấy</b>
+        <p>{readinessExam.readinessCheck.warmupHint}</p>
+        <div className="row-actions">
+          <button type="button" className="primary" onClick={startWarmup}>Ôn nhanh 5 câu trước</button>
+          <button type="button" className="secondary" onClick={() => { const id = readinessExam.id; setReadinessExam(null); openDetail(id); }}>Vào làm ngay</button>
+        </div>
+      </div>
     </div> : null}
     {mode === "student" ? <div className="status-chips library-scope-chips" role="group" aria-label="Hạng đề và kỳ đã qua">
       {(["", "Ngắn", "Vừa", "Chuẩn", "Đề cương"] as const).map((label) => <button key={label || "all"} type="button"
@@ -1420,14 +1487,30 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
         ] as const).filter((section) => section.exams.length).map((section) => <section key={section.title} aria-label={section.title}>
           <h3 className="library-group-head">{section.title} ({section.exams.length})</h3>
           <div className="library-rows" role="list">
-            {section.exams.map((exam: ExamSummary, index: number) => <button type="button" className="library-row" role="listitem" key={exam.id} onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-              <span className="library-row-index">{index + 1}</span>
-              <span className="library-row-main"><b>{exam.title}</b><small>{exam.grade ? `Lớp ${exam.grade}` : "Chung"} · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"} · {exam.questionCount} câu · {exam.examType} · {exam.schoolYear}</small>{exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}<span className="library-chips"><RankingChips exam={exam} /></span></span>
-              <span className="library-row-attempts">{exam.attemptCount ? `Đã làm ${exam.attemptCount} lần` : "Chưa làm"}</span>
-              <span className="library-row-score">{exam.bestScore !== null ? `${exam.bestScore}/10` : "—"}</span>
-            </button>)}
+            {section.exams.map((exam: ExamSummary, index: number) => <div className="library-row-wrap" role="listitem" key={exam.id}>
+              <div className="library-row">
+                <span className="library-row-index">{index + 1}</span>
+                <button type="button" className="library-row-main library-row-main-btn" onClick={() => openExam(exam)} aria-label={`Mở đề ${exam.title}`}>
+                  <b>{exam.title}</b><small>{exam.grade ? `Lớp ${exam.grade}` : "Chung"} · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"} · {exam.questionCount} câu · {exam.examType} · {exam.schoolYear}</small>{exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}<span className="library-chips"><RankingChips exam={exam} /></span>
+                </button>
+                <span className="library-row-attempts">{exam.attemptCount ? `Đã làm ${exam.attemptCount} lần` : "Chưa làm"}</span>
+                <span className="library-row-score">{exam.bestScore !== null ? `${exam.bestScore}/10` : "—"}</span>
+              </div>
+              {exam.group === "outline" ? <div className="library-outline-actions">
+                <span>{exam.outlineProgress && exam.outlineProgress.attemptedCount > 0
+                  ? `Tiến độ chặng: ${exam.outlineProgress.nextChunkIndex}/${exam.outlineProgress.totalChunks} · đã đúng ${exam.outlineProgress.completedCount}/${exam.outlineProgress.totalCount} câu`
+                  : "Đề cương dài — em luyện từng chặng 5/10 câu nhé"}</span>
+                <button type="button" className="secondary" onClick={() => openAdvancedChunk(exam)}>Thử chặng nâng cao</button>
+              </div> : null}
+            </div>)}
           </div>
         </section>)}
+        {data.hasMore ? <div className="library-load-more">
+          <span>Đang hiện {data.exams.length}/{data.totalExams} đề</span>
+          <button type="button" className="secondary" disabled={list.isFetching}
+            onClick={() => setPageLimitState({ key: filterKey, limit: pageLimit + 12 })}>
+            {list.isFetching ? "Đang tải…" : "Xem thêm"}</button>
+        </div> : null}
       </>
       : <><div className="bulk-lib-select-row" role="group" aria-label="Chọn đề để xử lý hàng loạt">
           <label className="bulk-lib-select-all">

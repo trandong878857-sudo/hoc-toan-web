@@ -3163,7 +3163,7 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
   // sổ xuống đủ 34 tỉnh/thành, trường xổ theo tỉnh đã chọn (gõ để lọc,
   // trường ngoài danh sách vẫn gõ tay được) — tránh gõ sai tên tỉnh/trường
   // làm thư viện không nhận ra. Chưa tải được danh sách thì giữ ô gõ tay.
-  const libraryList = useQuery({ queryKey: ["exam-library-provinces", accessCode, sessionToken], queryFn: () => api.listExamLibrary({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }), retry: false });
+  const libraryList = useQuery({ queryKey: ["exam-library-provinces", accessCode, sessionToken], queryFn: () => api.listExamLibrary({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined, limit: 1 }), retry: false });
   const schoolOptions = useMemo(() => libraryList.data ? schoolOptionsFor(libraryList.data, province) : [], [libraryList.data, province]);
   const catalogNames = useMemo(() => libraryList.data ? catalogSchoolNames(libraryList.data) : new Set<string>(), [libraryList.data]);
   const changeProvince = (next: string) => {

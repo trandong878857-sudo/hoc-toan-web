@@ -45,7 +45,7 @@ export default function StudentMilestones({
   const hasCreds = Boolean(accessCode || sessionToken);
   const list = useQuery({
     queryKey: ["exam-library", "student", accessCode, sessionToken, "", "", "", "", ""],
-    queryFn: () => api.listExamLibrary({ ...creds }),
+    queryFn: () => api.listExamLibrary({ ...creds, examType: "Rèn luyện theo bài", includePastTerms: true, limit: 1000 }),
     enabled: hasCreds && Boolean(gradeCode && week && plan && plan.lessons.length > 0),
     retry: false,
   });
