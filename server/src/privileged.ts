@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { deflateRawSync } from "node:zlib";
 import { definePrivilegedContracts, definePrivilegedHandlers, z } from "./standalone/shim";
+import { AI_TEXT_ATTEMPT_TIMEOUT_MS, AI_VISION_ATTEMPT_TIMEOUT_MS } from "./aiRouter";
 
 // CRC32 (đa thức ZIP chuẩn) cho bộ đóng gói .docx.
 const CRC_TABLE = (() => {
@@ -640,7 +641,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, {
     // Fetch tự cắt trong ngân sách phía action cấp (trần 28 giây — xem
     // ghi chú ở contract): model chậm thì handler TRẢ VỀ lỗi timeout đã
     // phân loại thay vì để daemon giết cả action request thành 500 rỗng.
-    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? 24_000, 1_000), 300_000);
+    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? (images.length ? AI_VISION_ATTEMPT_TIMEOUT_MS : AI_TEXT_ATTEMPT_TIMEOUT_MS), 1_000), 300_000);
     const parts: Record<string, unknown>[] = [{ text: prompt }];
     for (const image of images) {
       parts.push({ inline_data: { mime_type: image.mimeType, data: image.dataBase64 } });
@@ -709,7 +710,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, {
 
   async callGroq({ apiKey, model, prompt, images, timeoutMs }) {
     // Fetch tự cắt trong ngân sách phía action cấp — xem callGemini.
-    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? 24_000, 1_000), 300_000);
+    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? (images.length ? AI_VISION_ATTEMPT_TIMEOUT_MS : AI_TEXT_ATTEMPT_TIMEOUT_MS), 1_000), 300_000);
     // Nội dung tin nhắn theo chuẩn OpenAI: chữ thuần khi không có ảnh;
     // có ảnh thì dùng mảng phần tử text + image_url (data URI).
     const content: unknown = images.length
@@ -776,7 +777,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, {
     // là hãng gây lỗi "analyzeQuestionSource failed: 500" ngày 09/11/2026:
     // model miễn phí trả lời quá chậm, fetch chờ 110 giây nên daemon giết
     // request ở 30 giây và client mất sạch lý do thật.
-    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? 24_000, 1_000), 300_000);
+    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? (images.length ? AI_VISION_ATTEMPT_TIMEOUT_MS : AI_TEXT_ATTEMPT_TIMEOUT_MS), 1_000), 300_000);
     // Nội dung tin nhắn theo chuẩn OpenAI giống callGroq: chữ thuần khi
     // không có ảnh; có ảnh thì dùng mảng phần tử text + image_url (data
     // URI). OpenRouter định tuyến yêu cầu tới hãng model bên thứ ba đang
@@ -859,7 +860,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, {
     // Fetch tự cắt trong ngân sách phía action cấp — xem callGemini.
     // Router chạy trên chính máy chủ nên thường trả lời nhanh; khi hãng
     // bên dưới quá tải thì vẫn chờ đủ ngân sách rồi mới cắt.
-    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? 24_000, 1_000), 300_000);
+    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? (images.length ? AI_VISION_ATTEMPT_TIMEOUT_MS : AI_TEXT_ATTEMPT_TIMEOUT_MS), 1_000), 300_000);
     // Nội dung tin nhắn theo chuẩn OpenAI giống callGroq/callOpenRouter:
     // chữ thuần khi không có ảnh; có ảnh thì dùng mảng phần tử text +
     // image_url (data URI). Khác với OpenRouter, response_format
@@ -1014,7 +1015,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, {
     // app cắt lượt gọi (phía action thử lại cầu nối chừng nào còn thời
     // gian, chỉ rơi xuống hãng API tiếp theo khi cầu nối không dùng
     // được).
-    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? 300_000, 1_000), 300_000);
+    const fetchTimeoutMs = Math.min(Math.max(timeoutMs ?? AI_TEXT_ATTEMPT_TIMEOUT_MS, 1_000), 300_000);
     const base = bridgeUrl.replace(/\/+$/, "");
     const timeoutError = `Cầu nối Gemini Web (Pro) phản hồi quá ${Math.round(fetchTimeoutMs / 1000)} giây nên app chủ động cắt lượt gọi (khung chat Gemini trên web trả lời chậm) — lượt gọi được chuyển sang hãng API tiếp theo.`;
     const fetchSignal = AbortSignal.timeout(fetchTimeoutMs);

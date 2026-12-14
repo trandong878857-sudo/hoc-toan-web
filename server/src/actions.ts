@@ -30,6 +30,7 @@ import {
   buildOutlineProgress, buildStudentRecommendationPlan, chunkCompletion,
   paginateExams, resolveIncludePastTerms, resolveLibraryPagination,
 } from "./adaptive/recommendationPlan";
+import { aiAttemptTimeoutMs, aiRouter, type AiProvider } from "./aiRouter";
 
 // Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
 // trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
@@ -1212,8 +1213,11 @@ function isResultTimeout(result: { status: number; error: string }): boolean {
 // có hạn chót dài (đường phân tích), và không bao giờ vượt quá thời
 // gian còn lại tới hạn chót. Không có hạn chót (trợ lý giáo viên) thì
 // mặc định 24 giây như trước.
-function attemptTimeoutMs(deadlineAt?: number): number {
-  if (!deadlineAt) return 24_000;
+function attemptTimeoutMs(deadlineAt?: number, hasImages = false): number {
+  // Không hạn chót: chữ 8 giây / vision 15 giây (aiRouter). Có hạn chót
+  // (probe 12,5s, từng lượt trong chuỗi) thì dùng phần còn lại — chuỗi
+  // đã tự đặt hạn chót từng lượt theo trần 8/15s hoặc override đường dài.
+  if (!deadlineAt) return aiAttemptTimeoutMs({ hasImages });
   return Math.min(300_000, Math.max(1_000, deadlineAt - Date.now()));
 }
 
@@ -1242,7 +1246,7 @@ function privilegedFailureAttempt(vendorLabel: string, error: unknown): GeminiAt
 async function callGeminiOnce(ctx: Ctx, apiKey: string, model: string, prompt: string, images: GeminiImage[], responseSchemaJson?: string, generation?: { maxOutputTokens?: number; temperature?: number }, deadlineAt?: number): Promise<GeminiAttempt> {
   let result: { ok: boolean; status: number; text: string; error: string };
   try {
-    result = await ctx.executePrivileged(Privileged.callGemini, { apiKey, model, prompt, images, responseSchemaJson, maxOutputTokens: generation?.maxOutputTokens, temperature: generation?.temperature, timeoutMs: attemptTimeoutMs(deadlineAt) });
+    result = await ctx.executePrivileged(Privileged.callGemini, { apiKey, model, prompt, images, responseSchemaJson, maxOutputTokens: generation?.maxOutputTokens, temperature: generation?.temperature, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) });
   } catch (error) {
     return privilegedFailureAttempt("Gemini", error);
   }
@@ -1289,20 +1293,28 @@ function parseGeminiJson(text: string): { ok: true; value: unknown } | { ok: fal
 type VendorOutcome<T> =
   | { kind: "success"; data: T }
   | { kind: "no_keys" }
+  // Mọi key của hãng đang cooldown (aiRouter): aiComplete chuyển hãng
+  // ngay, chỉ quay lại bằng safety valve (key hết hạn sớm nhất) khi
+  // không hãng nào xử lý được.
+  | { kind: "cooling"; provider: AiProvider; retryAtMs: number; error: string }
   | { kind: "failed"; error: string; fatal: boolean };
 
-// Một vòng gọi Gemini: xoay vòng qua các key đang bật cho tới khi một key
-// trả về đầu ra đúng schema.
-async function runGeminiChain<T>(ctx: Ctx, opts: {
+// Kiểu opts chung của các chuỗi hãng: attemptTimeoutMs là trần một lượt
+// gọi (mặc định chữ 8s/vision 15s; đường phân tích dài truyền 25s để
+// giữ hành vi cũ), force = safety valve bỏ qua cooldown đúng một key.
+type AiChainOpts<T> = {
   prompt: string;
   schema: z.ZodType<T>;
   images?: GeminiImage[];
   rotationOffset?: number;
-  // Hạn chót chung (epoch ms) do aiComplete cấp: vòng key không mở thêm
-  // lượt gọi khi sắp hết giờ, và mỗi lượt gọi chỉ được dùng phần thời
-  // gian còn lại — chuỗi luôn TỰ kết thúc trước trần 30 giây của daemon.
   deadlineAt?: number;
-}): Promise<VendorOutcome<T>> {
+  attemptTimeoutMs?: number;
+  force?: boolean;
+};
+
+// Một vòng gọi Gemini: xoay vòng qua các key đang bật cho tới khi một key
+// trả về đầu ra đúng schema.
+async function runGeminiChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<VendorOutcome<T>> {
   const db = ctx.db<typeof schema>();
   const keyRows = await db.select().from(schema.geminiApiKeys)
     .where(eq(schema.geminiApiKeys.enabled, true))
@@ -1311,7 +1323,21 @@ async function runGeminiChain<T>(ctx: Ctx, opts: {
   const model = await currentGeminiModel(ctx);
   const responseSchemaJson = geminiSchemaJson(opts.schema);
   const offset = keyRows.length ? (((opts.rotationOffset ?? 0) % keyRows.length) + keyRows.length) % keyRows.length : 0;
-  const ordered = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  const rotated = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  // Smart routing + cooldown (aiRouter): bỏ key đang cooldown, key từng
+  // thành công/nhanh đi trước; mọi key cooldown thì báo "cooling" để
+  // aiComplete chuyển hãng ngay (safety valve force mới thử key hết
+  // hạn sớm nhất).
+  const routed = aiRouter.orderCandidates("gemini", rotated.map((key) => ({ keyId: key.id, value: key })));
+  let ordered = routed.ordered.map((candidate) => candidate.value);
+  if (!ordered.length) {
+    if (!opts.force) {
+      const retryAtMs = routed.earliestExpiryMs ?? Date.now();
+      return { kind: "cooling", provider: "gemini", retryAtMs, error: `mọi key Gemini đang trong thời gian chờ sau lỗi gần nhất (còn khoảng ${Math.max(1, Math.ceil((retryAtMs - Date.now()) / 1000))} giây).` };
+    }
+    const valve = aiRouter.earliestExpiryCandidate("gemini", rotated.map((key) => ({ keyId: key.id, value: key })));
+    ordered = valve ? [valve.value] : [];
+  }
   let lastError = "";
   let allRateLimited = ordered.length > 0;
   let tried = 0;
@@ -1320,15 +1346,21 @@ async function runGeminiChain<T>(ctx: Ctx, opts: {
     // cắt giữa chừng (lượt bị cắt giữa chừng là thứ biến lỗi thành 500).
     if (tried > 0 && opts.deadlineAt && opts.deadlineAt - Date.now() < 3_000) { allRateLimited = false; break; }
     tried += 1;
-    const attemptDeadline = Math.min(Date.now() + 25_000, opts.deadlineAt ?? Number.POSITIVE_INFINITY);
+    const attemptStartedAt = Date.now();
+    const attemptDeadline = attemptStartedAt + aiAttemptTimeoutMs({ hasImages: (opts.images?.length ?? 0) > 0, deadlineAt: opts.deadlineAt, overrideMs: opts.attemptTimeoutMs, nowMs: attemptStartedAt });
     const attempt = await callGeminiOnce(ctx, key.keyPlain, model, opts.prompt, opts.images ?? [], responseSchemaJson, undefined, attemptDeadline);
     await recordGeminiAttempt(ctx, key, attempt);
+    if (!attempt.ok) aiRouter.recordFailure("gemini", key.id, attempt);
     if (attempt.ok) {
       const parsed = parseGeminiJson(attempt.text);
       if (parsed.ok) {
         const validated = opts.schema.safeParse(parsed.value);
-        if (validated.success) return { kind: "success", data: validated.data };
+        if (validated.success) {
+          aiRouter.recordSuccess("gemini", key.id, Date.now() - attemptStartedAt);
+          return { kind: "success", data: validated.data };
+        }
       }
+      aiRouter.recordFailure("gemini", key.id, { status: 200 });
       lastError = "Gemini trả nội dung không đúng cấu trúc yêu cầu.";
       allRateLimited = false;
       continue;
@@ -1381,6 +1413,9 @@ async function aiComplete<T>(ctx: Ctx, opts: {
   // là chốt chặn cuối, không còn cảnh lượt gọi bị bỏ dở vẫn mài tiếp ở
   // hậu trường như sự cố "failed: 500" cùng ngày.
   deadlineMs?: number;
+  // Trần một lượt gọi hãng (mặc định chữ 8s/vision 15s); đường phân
+  // tích dài truyền 25_000 để giữ nguyên ngân sách cũ.
+  attemptTimeoutMs?: number;
 }): Promise<T> {
   const progress = { attempted: [] as string[], current: "" };
   // HẠN CHÓT CHUNG cho cả năm chuỗi hãng (cơ chế HỢP TÁC, khác với
@@ -1401,39 +1436,58 @@ async function aiComplete<T>(ctx: Ctx, opts: {
   const chainDeadlineAt = Date.now() + (opts.deadlineMs ? opts.deadlineMs - 500 : 27_000);
   const chainOpts = { ...opts, deadlineAt: chainDeadlineAt };
   const work = (async (): Promise<T> => {
-    progress.current = "Gemini Web (Pro)";
-    const web = await runGeminiWebChain(ctx, chainOpts);
-    if (web.kind === "success") return web.data;
-    if (web.kind === "failed" && web.fatal) throw new Error(web.error);
-    progress.attempted.push(web.kind === "failed" ? `Gemini Web (Pro) — ${web.error}` : "Gemini Web (Pro) — chưa cấu hình cầu nối (chưa lưu Bridge URL + Secret hoặc probe chưa qua)");
-    progress.current = "Gemini";
-    const gemini = await runGeminiChain(ctx, chainOpts);
-    if (gemini.kind === "success") return gemini.data;
-    if (gemini.kind === "failed" && gemini.fatal) throw new Error(gemini.error);
-    progress.attempted.push(gemini.kind === "failed" ? `Gemini — ${gemini.error}` : "Gemini — chưa có key đang bật");
-    progress.current = "Groq";
-    const groq = await runGroqChain(ctx, chainOpts);
-    if (groq.kind === "success") return groq.data;
-    if (groq.kind === "failed" && groq.fatal) throw new Error(groq.error);
-    progress.attempted.push(groq.kind === "failed" ? `Groq — ${groq.error}` : "Groq — chưa có key đang bật");
-    progress.current = "FreeLLMAPI";
-    const freellmapi = await runFreeLLMAPIChain(ctx, chainOpts);
-    if (freellmapi.kind === "success") return freellmapi.data;
-    if (freellmapi.kind === "failed" && freellmapi.fatal) throw new Error(freellmapi.error);
-    progress.attempted.push(freellmapi.kind === "failed" ? `FreeLLMAPI — ${freellmapi.error}` : "FreeLLMAPI — chưa có key đang bật");
-    progress.current = "OpenRouter";
-    const openrouter = await runOpenRouterChain(ctx, chainOpts);
-    if (openrouter.kind === "success") return openrouter.data;
-    if (openrouter.kind === "failed" && openrouter.fatal) throw new Error(openrouter.error);
-    if (web.kind === "no_keys" && gemini.kind === "no_keys" && groq.kind === "no_keys" && freellmapi.kind === "no_keys" && openrouter.kind === "no_keys") {
+    // Thứ tự hãng giữ nguyên tuyệt đối như trước; cooldown/smart
+    // routing chỉ tác động TRONG từng hãng (aiRouter) và việc bỏ qua
+    // hãng đang cooldown để chuyển hãng kế tiếp ngay thay vì đốt ngân
+    // sách chờ một hãng vừa lỗi.
+    const providers: {
+      key: AiProvider; label: string; noKeysNote: string; noKeysPart: string;
+      run: (force: boolean) => Promise<VendorOutcome<T>>;
+    }[] = [
+      { key: "gemini-web", label: "Gemini Web (Pro)", noKeysNote: "chưa cấu hình cầu nối (chưa lưu Bridge URL + Secret hoặc probe chưa qua)", noKeysPart: "chưa cấu hình cầu nối hoặc probe chưa qua.", run: (force) => runGeminiWebChain(ctx, { ...chainOpts, force }) },
+      { key: "gemini", label: "Gemini", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGeminiChain(ctx, { ...chainOpts, force }) },
+      { key: "groq", label: "Groq", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGroqChain(ctx, { ...chainOpts, force }) },
+      { key: "freellmapi", label: "FreeLLMAPI", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runFreeLLMAPIChain(ctx, { ...chainOpts, force }) },
+      { key: "openrouter", label: "OpenRouter", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runOpenRouterChain(ctx, { ...chainOpts, force }) },
+    ];
+    const outcomes = new Map<AiProvider, VendorOutcome<T>>();
+    for (const provider of providers) {
+      progress.current = provider.label;
+      const outcome = await provider.run(false);
+      if (outcome.kind === "success") return outcome.data;
+      if (outcome.kind === "failed" && outcome.fatal) throw new Error(outcome.error);
+      outcomes.set(provider.key, outcome);
+      progress.attempted.push(outcome.kind === "no_keys"
+        ? `${provider.label} — ${provider.noKeysNote}`
+        : `${provider.label} — ${outcome.error}`);
+    }
+    if (providers.every((provider) => outcomes.get(provider.key)?.kind === "no_keys")) {
       throw new GeminiConfigError("Chưa có đường AI nào khả dụng. Hãy vào mục Cài đặt AI trong trang quản trị: cấu hình cầu nối Gemini Web (Pro) (Bridge URL + Bridge Secret, probe phải qua), hoặc thêm ít nhất một API key Gemini (miễn phí từ Google AI Studio), Groq (miễn phí từ Groq Console), FreeLLMAPI (key thống nhất lấy trong dashboard FreeLLMAPI trên máy chủ) hoặc OpenRouter (miễn phí từ openrouter.ai) rồi thử lại.");
     }
-    const webPart = web.kind === "failed" ? `Gemini Web (Pro): ${web.error}` : "Gemini Web (Pro): chưa cấu hình cầu nối hoặc probe chưa qua.";
-    const geminiPart = gemini.kind === "failed" ? `Gemini: ${gemini.error}` : "Gemini: chưa có key đang bật.";
-    const groqPart = groq.kind === "failed" ? `Groq: ${groq.error}` : "Groq: chưa có key đang bật.";
-    const freellmapiPart = freellmapi.kind === "failed" ? `FreeLLMAPI: ${freellmapi.error}` : "FreeLLMAPI: chưa có key đang bật.";
-    const openrouterPart = openrouter.kind === "failed" ? `OpenRouter: ${openrouter.error}` : "OpenRouter: chưa có key đang bật.";
-    throw new Error(`Cả năm đường AI đều chưa xử lý được lượt gọi này. ${webPart} ${geminiPart} ${groqPart} ${freellmapiPart} ${openrouterPart} Hãy thử lại sau ít phút hoặc kiểm tra cầu nối và các key trong mục Cài đặt AI.`);
+    // Safety valve: không hãng nào xử lý được mà có hãng bị bỏ qua vì
+    // cooldown → thử đúng một lượt với key hết cooldown sớm nhất của
+    // hãng hồi sớm nhất, nếu còn đủ ngân sách. Hạn mức có thể đã hồi
+    // sớm hơn đồng hồ cooldown của app; một lượt thử vẫn hơn báo lỗi.
+    const cooling = providers
+      .map((provider) => ({ provider, outcome: outcomes.get(provider.key) }))
+      .filter((item): item is { provider: typeof providers[number]; outcome: Extract<VendorOutcome<T>, { kind: "cooling" }> } => item.outcome?.kind === "cooling")
+      .sort((a, b) => a.outcome.retryAtMs - b.outcome.retryAtMs);
+    const valve = cooling[0];
+    if (valve && chainDeadlineAt - Date.now() > 3_000) {
+      progress.current = valve.provider.label;
+      const outcome = await valve.provider.run(true);
+      if (outcome.kind === "success") return outcome.data;
+      if (outcome.kind === "failed" && outcome.fatal) throw new Error(outcome.error);
+      outcomes.set(valve.provider.key, outcome);
+      progress.attempted.push(`${valve.provider.label} (thử lại key hết chờ sớm nhất) — ${outcome.kind === "no_keys" ? valve.provider.noKeysNote : outcome.error}`);
+    }
+    const parts = providers.map((provider) => {
+      const outcome = outcomes.get(provider.key);
+      return outcome && outcome.kind !== "no_keys" && outcome.kind !== "success"
+        ? `${provider.label}: ${outcome.error}`
+        : `${provider.label}: ${provider.noKeysPart}`;
+    });
+    throw new Error(`Cả năm đường AI đều chưa xử lý được lượt gọi này. ${parts.join(" ")} Hãy thử lại sau ít phút hoặc kiểm tra cầu nối và các key trong mục Cài đặt AI.`);
   })();
   if (!opts.deadlineMs) return work;
   // Đếm key Gemini đang bật TRƯỚC khi chạy: nếu app chưa lưu key Gemini
@@ -1625,7 +1679,7 @@ async function callGroqOnce(ctx: Ctx, apiKey: string, model: string, prompt: str
   try {
     // Ngân sách fetch tính TẠI THỜI ĐIỂM lượt gọi thật sự chạy (sau khi
     // qua hàng đợi điều tiết), không phải lúc xếp hàng.
-    result = await callGroqThrottled(() => ctx.executePrivileged(Privileged.callGroq, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt) }));
+    result = await callGroqThrottled(() => ctx.executePrivileged(Privileged.callGroq, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
   } catch (error) {
     return privilegedFailureAttempt("Groq", error);
   }
@@ -1660,14 +1714,7 @@ async function recordGroqAttempt(ctx: Ctx, key: GroqKeyRow, attempt: GeminiAttem
 // xoay key cùng tài khoản không qua được 429 — vòng xoay chỉ có tác dụng
 // khi các key thuộc các tài khoản Groq khác nhau; hàng đợi điều tiết mới
 // là lớp chống 429 chính.
-async function runGroqChain<T>(ctx: Ctx, opts: {
-  prompt: string;
-  schema: z.ZodType<T>;
-  images?: GeminiImage[];
-  rotationOffset?: number;
-  // Hạn chót chung do aiComplete cấp — cùng quy tắc như runGeminiChain.
-  deadlineAt?: number;
-}): Promise<VendorOutcome<T>> {
+async function runGroqChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<VendorOutcome<T>> {
   const db = ctx.db<typeof schema>();
   const keyRows = await db.select().from(schema.groqApiKeys)
     .where(eq(schema.groqApiKeys.enabled, true))
@@ -1676,22 +1723,42 @@ async function runGroqChain<T>(ctx: Ctx, opts: {
   const model = await currentGroqModel(ctx);
   const responseSchemaJson = geminiSchemaJson(opts.schema);
   const offset = keyRows.length ? (((opts.rotationOffset ?? 0) % keyRows.length) + keyRows.length) % keyRows.length : 0;
-  const ordered = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  const rotated = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  // Smart routing + cooldown (aiRouter): bỏ key đang cooldown, key từng
+  // thành công/nhanh đi trước; mọi key cooldown thì báo "cooling" để
+  // aiComplete chuyển hãng ngay (safety valve force mới thử key hết
+  // hạn sớm nhất).
+  const routed = aiRouter.orderCandidates("groq", rotated.map((key) => ({ keyId: key.id, value: key })));
+  let ordered = routed.ordered.map((candidate) => candidate.value);
+  if (!ordered.length) {
+    if (!opts.force) {
+      const retryAtMs = routed.earliestExpiryMs ?? Date.now();
+      return { kind: "cooling", provider: "groq", retryAtMs, error: `mọi key Groq đang trong thời gian chờ sau lỗi gần nhất (còn khoảng ${Math.max(1, Math.ceil((retryAtMs - Date.now()) / 1000))} giây).` };
+    }
+    const valve = aiRouter.earliestExpiryCandidate("groq", rotated.map((key) => ({ keyId: key.id, value: key })));
+    ordered = valve ? [valve.value] : [];
+  }
   let lastError = "";
   let allRateLimited = ordered.length > 0;
   let tried = 0;
   for (const key of ordered) {
     if (tried > 0 && opts.deadlineAt && opts.deadlineAt - Date.now() < 3_000) { allRateLimited = false; break; }
     tried += 1;
-    const attemptDeadline = Math.min(Date.now() + 25_000, opts.deadlineAt ?? Number.POSITIVE_INFINITY);
+    const attemptStartedAt = Date.now();
+    const attemptDeadline = attemptStartedAt + aiAttemptTimeoutMs({ hasImages: (opts.images?.length ?? 0) > 0, deadlineAt: opts.deadlineAt, overrideMs: opts.attemptTimeoutMs, nowMs: attemptStartedAt });
     const attempt = await callGroqOnce(ctx, key.keyPlain, model, opts.prompt, opts.images ?? [], responseSchemaJson, attemptDeadline);
     await recordGroqAttempt(ctx, key, attempt);
+    if (!attempt.ok) aiRouter.recordFailure("groq", key.id, attempt);
     if (attempt.ok) {
       const parsed = parseGeminiJson(attempt.text);
       if (parsed.ok) {
         const validated = opts.schema.safeParse(parsed.value);
-        if (validated.success) return { kind: "success", data: validated.data };
+        if (validated.success) {
+          aiRouter.recordSuccess("groq", key.id, Date.now() - attemptStartedAt);
+          return { kind: "success", data: validated.data };
+        }
       }
+      aiRouter.recordFailure("groq", key.id, { status: 200 });
       lastError = "Groq trả nội dung không đúng cấu trúc yêu cầu.";
       allRateLimited = false;
       continue;
@@ -1833,7 +1900,7 @@ async function callOpenRouterOnce(ctx: Ctx, apiKey: string, model: string, promp
   try {
     // Ngân sách fetch tính TẠI THỜI ĐIỂM lượt gọi thật sự chạy (sau khi
     // qua hàng đợi điều tiết), không phải lúc xếp hàng.
-    result = await callOpenRouterThrottled(() => ctx.executePrivileged(Privileged.callOpenRouter, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt) }));
+    result = await callOpenRouterThrottled(() => ctx.executePrivileged(Privileged.callOpenRouter, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
   } catch (error) {
     return privilegedFailureAttempt("OpenRouter", error);
   }
@@ -1870,14 +1937,7 @@ async function recordOpenRouterAttempt(ctx: Ctx, key: OpenRouterKeyRow, attempt:
 // gói miễn phí (theo bộ đếm của app) bị bỏ qua trong ngày đó — thử lại
 // bằng key đã hết hạn mức ngày chỉ đốt thêm lượt vô ích; mọi key đều
 // chạm trần thì báo rõ là hết hạn mức ngày của gói miễn phí.
-async function runOpenRouterChain<T>(ctx: Ctx, opts: {
-  prompt: string;
-  schema: z.ZodType<T>;
-  images?: GeminiImage[];
-  rotationOffset?: number;
-  // Hạn chót chung do aiComplete cấp — cùng quy tắc như runGeminiChain.
-  deadlineAt?: number;
-}): Promise<VendorOutcome<T>> {
+async function runOpenRouterChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<VendorOutcome<T>> {
   const db = ctx.db<typeof schema>();
   const keyRows = await db.select().from(schema.openrouterApiKeys)
     .where(eq(schema.openrouterApiKeys.enabled, true))
@@ -1891,22 +1951,42 @@ async function runOpenRouterChain<T>(ctx: Ctx, opts: {
   const model = await currentOpenRouterModel(ctx);
   const responseSchemaJson = geminiSchemaJson(opts.schema);
   const offset = usable.length ? (((opts.rotationOffset ?? 0) % usable.length) + usable.length) % usable.length : 0;
-  const ordered = [...usable.slice(offset), ...usable.slice(0, offset)];
+  const rotated = [...usable.slice(offset), ...usable.slice(0, offset)];
+  // Smart routing + cooldown (aiRouter): bỏ key đang cooldown, key từng
+  // thành công/nhanh đi trước; mọi key cooldown thì báo "cooling" để
+  // aiComplete chuyển hãng ngay (safety valve force mới thử key hết
+  // hạn sớm nhất).
+  const routed = aiRouter.orderCandidates("openrouter", rotated.map((key) => ({ keyId: key.id, value: key })));
+  let ordered = routed.ordered.map((candidate) => candidate.value);
+  if (!ordered.length) {
+    if (!opts.force) {
+      const retryAtMs = routed.earliestExpiryMs ?? Date.now();
+      return { kind: "cooling", provider: "openrouter", retryAtMs, error: `mọi key OpenRouter đang trong thời gian chờ sau lỗi gần nhất (còn khoảng ${Math.max(1, Math.ceil((retryAtMs - Date.now()) / 1000))} giây).` };
+    }
+    const valve = aiRouter.earliestExpiryCandidate("openrouter", rotated.map((key) => ({ keyId: key.id, value: key })));
+    ordered = valve ? [valve.value] : [];
+  }
   let lastError = "";
   let allRateLimited = ordered.length > 0;
   let tried = 0;
   for (const key of ordered) {
     if (tried > 0 && opts.deadlineAt && opts.deadlineAt - Date.now() < 3_000) { allRateLimited = false; break; }
     tried += 1;
-    const attemptDeadline = Math.min(Date.now() + 25_000, opts.deadlineAt ?? Number.POSITIVE_INFINITY);
+    const attemptStartedAt = Date.now();
+    const attemptDeadline = attemptStartedAt + aiAttemptTimeoutMs({ hasImages: (opts.images?.length ?? 0) > 0, deadlineAt: opts.deadlineAt, overrideMs: opts.attemptTimeoutMs, nowMs: attemptStartedAt });
     const attempt = await callOpenRouterOnce(ctx, key.keyPlain, model, opts.prompt, opts.images ?? [], responseSchemaJson, attemptDeadline);
     await recordOpenRouterAttempt(ctx, key, attempt);
+    if (!attempt.ok) aiRouter.recordFailure("openrouter", key.id, attempt);
     if (attempt.ok) {
       const parsed = parseGeminiJson(attempt.text);
       if (parsed.ok) {
         const validated = opts.schema.safeParse(parsed.value);
-        if (validated.success) return { kind: "success", data: validated.data };
+        if (validated.success) {
+          aiRouter.recordSuccess("openrouter", key.id, Date.now() - attemptStartedAt);
+          return { kind: "success", data: validated.data };
+        }
       }
+      aiRouter.recordFailure("openrouter", key.id, { status: 200 });
       lastError = "OpenRouter trả nội dung không đúng cấu trúc yêu cầu.";
       allRateLimited = false;
       continue;
@@ -2032,7 +2112,7 @@ async function callFreeLLMAPIOnce(ctx: Ctx, apiKey: string, baseUrl: string, mod
     result = await ctx.executePrivileged(Privileged.callFreeLLMAPI, {
       baseUrl, apiKey, model, prompt: fullPrompt, images,
       ...(responseSchemaJson ? { responseSchemaJson } : {}),
-      timeoutMs: attemptTimeoutMs(deadlineAt),
+      timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0),
     });
   } catch (error) {
     return privilegedFailureAttempt("FreeLLMAPI", error);
@@ -2064,14 +2144,7 @@ async function recordFreeLLMAPIAttempt(ctx: Ctx, key: FreeLLMAPIKeyRow, attempt:
 // cho tới khi một key trả về đầu ra đúng schema — cùng cấu trúc với
 // runGeminiChain (giới hạn theo hạn chót chung, timeout dừng ngay vì
 // đó là bệnh của router/hãng bên dưới chứ không phải của từng key).
-async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: {
-  prompt: string;
-  schema: z.ZodType<T>;
-  images?: GeminiImage[];
-  rotationOffset?: number;
-  // Hạn chót chung (epoch ms) do aiComplete cấp — cùng quy tắc như runGeminiChain.
-  deadlineAt?: number;
-}): Promise<VendorOutcome<T>> {
+async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<VendorOutcome<T>> {
   const db = ctx.db<typeof schema>();
   const keyRows = await db.select().from(schema.freellmapiApiKeys)
     .where(eq(schema.freellmapiApiKeys.enabled, true))
@@ -2080,7 +2153,21 @@ async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: {
   const settings = await currentFreeLLMAPISettings(ctx);
   const responseSchemaJson = geminiSchemaJson(opts.schema);
   const offset = keyRows.length ? (((opts.rotationOffset ?? 0) % keyRows.length) + keyRows.length) % keyRows.length : 0;
-  const ordered = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  const rotated = [...keyRows.slice(offset), ...keyRows.slice(0, offset)];
+  // Smart routing + cooldown (aiRouter): bỏ key đang cooldown, key từng
+  // thành công/nhanh đi trước; mọi key cooldown thì báo "cooling" để
+  // aiComplete chuyển hãng ngay (safety valve force mới thử key hết
+  // hạn sớm nhất).
+  const routed = aiRouter.orderCandidates("freellmapi", rotated.map((key) => ({ keyId: key.id, value: key })));
+  let ordered = routed.ordered.map((candidate) => candidate.value);
+  if (!ordered.length) {
+    if (!opts.force) {
+      const retryAtMs = routed.earliestExpiryMs ?? Date.now();
+      return { kind: "cooling", provider: "freellmapi", retryAtMs, error: `mọi key FreeLLMAPI đang trong thời gian chờ sau lỗi gần nhất (còn khoảng ${Math.max(1, Math.ceil((retryAtMs - Date.now()) / 1000))} giây).` };
+    }
+    const valve = aiRouter.earliestExpiryCandidate("freellmapi", rotated.map((key) => ({ keyId: key.id, value: key })));
+    ordered = valve ? [valve.value] : [];
+  }
   let lastError = "";
   let allRateLimited = ordered.length > 0;
   let tried = 0;
@@ -2089,15 +2176,21 @@ async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: {
     // cắt giữa chừng (lượt bị cắt giữa chừng là thứ biến lỗi thành 500).
     if (tried > 0 && opts.deadlineAt && opts.deadlineAt - Date.now() < 3_000) { allRateLimited = false; break; }
     tried += 1;
-    const attemptDeadline = Math.min(Date.now() + 25_000, opts.deadlineAt ?? Number.POSITIVE_INFINITY);
+    const attemptStartedAt = Date.now();
+    const attemptDeadline = attemptStartedAt + aiAttemptTimeoutMs({ hasImages: (opts.images?.length ?? 0) > 0, deadlineAt: opts.deadlineAt, overrideMs: opts.attemptTimeoutMs, nowMs: attemptStartedAt });
     const attempt = await callFreeLLMAPIOnce(ctx, key.keyPlain, settings.baseUrl, settings.model, opts.prompt, opts.images ?? [], responseSchemaJson, attemptDeadline);
     await recordFreeLLMAPIAttempt(ctx, key, attempt);
+    if (!attempt.ok) aiRouter.recordFailure("freellmapi", key.id, attempt);
     if (attempt.ok) {
       const parsed = parseGeminiJson(attempt.text);
       if (parsed.ok) {
         const validated = opts.schema.safeParse(parsed.value);
-        if (validated.success) return { kind: "success", data: validated.data };
+        if (validated.success) {
+          aiRouter.recordSuccess("freellmapi", key.id, Date.now() - attemptStartedAt);
+          return { kind: "success", data: validated.data };
+        }
       }
+      aiRouter.recordFailure("freellmapi", key.id, { status: 200 });
       lastError = "FreeLLMAPI trả nội dung không đúng cấu trúc yêu cầu.";
       allRateLimited = false;
       continue;
@@ -2284,11 +2377,11 @@ async function logGeminiWebAttempt(ctx: Ctx, input: {
 // hãng. Schema (nếu có) được nhúng thẳng vào cuối prompt giống đường
 // Groq/OpenRouter vì cầu nối chỉ chuyển câu hỏi dạng chữ vào khung
 // chat; đầu ra vẫn được kiểm chứng bằng Zod phía trên.
-async function callGeminiWebOnce(ctx: Ctx, row: GeminiWebSettingsRow, prompt: string, responseSchemaJson?: string, deadlineAt?: number): Promise<GeminiAttempt> {
+async function callGeminiWebOnce(ctx: Ctx, row: GeminiWebSettingsRow, prompt: string, responseSchemaJson?: string, deadlineAt?: number, attemptCapMs?: number): Promise<GeminiAttempt> {
   const fullPrompt = responseSchemaJson
     ? `${prompt}\n\nĐịnh dạng đầu ra bắt buộc: trả về DUY NHẤT một đối tượng JSON hợp lệ khớp đúng JSON Schema sau, không thêm bất kỳ chữ nào ngoài JSON:\n${responseSchemaJson}`
     : `${prompt}\n\nĐịnh dạng đầu ra bắt buộc: trả về DUY NHẤT một đối tượng JSON hợp lệ, không thêm bất kỳ chữ nào ngoài JSON.`;
-  const budgetMs = Math.max(1_000, Math.min(300_000, (deadlineAt ?? Number.POSITIVE_INFINITY) - Date.now()));
+  const budgetMs = aiAttemptTimeoutMs({ deadlineAt, overrideMs: attemptCapMs ?? 300_000 });
   let result: { ok: boolean; status: number; text: string; error: string };
   try {
     result = await ctx.executePrivileged(Privileged.callGeminiWebAsk, { bridgeUrl: row.bridgeUrl, secret: row.secretPlain, prompt: fullPrompt, timeoutMs: budgetMs });
@@ -2336,13 +2429,7 @@ async function recordGeminiWebCall(ctx: Ctx, row: GeminiWebSettingsRow, attempt:
 // cấu hình (đủ URL + Secret và probe đã qua); chưa cấu hình → "no_keys"
 // để aiComplete ghi rõ và đi tiếp chuỗi API như trước. Mọi lỗi của cầu
 // nối đều KHÔNG fatal — lượt gọi luôn rơi xuống Gemini API.
-async function runGeminiWebChain<T>(ctx: Ctx, opts: {
-  prompt: string;
-  schema: z.ZodType<T>;
-  images?: GeminiImage[];
-  rotationOffset?: number;
-  deadlineAt?: number;
-}): Promise<VendorOutcome<T>> {
+async function runGeminiWebChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<VendorOutcome<T>> {
   const row = await currentGeminiWebSettings(ctx);
   if (!geminiWebConfigured(row)) return { kind: "no_keys" };
   // Cầu nối chỉ chuyển câu hỏi dạng chữ vào khung chat — lượt gọi có
@@ -2351,7 +2438,18 @@ async function runGeminiWebChain<T>(ctx: Ctx, opts: {
   if (opts.images?.length) {
     return { kind: "failed", fatal: false, error: "lượt gọi này có ảnh đính kèm mà cầu nối Gemini Web (Pro) chỉ nhận câu hỏi dạng chữ, nên app bỏ qua cầu nối và chuyển sang hãng API." };
   }
+  // Cooldown (aiRouter): cầu nối vừa lỗi/timeout thì bỏ qua ngay để
+  // hãng API xử lý, trừ safety valve force của aiComplete.
+  if (!opts.force && aiRouter.isCooling("gemini-web", row.id)) {
+    const retryAtMs = aiRouter.cooldownUntilMs("gemini-web", row.id);
+    return { kind: "cooling", provider: "gemini-web", retryAtMs, error: `cầu nối đang trong thời gian chờ sau lỗi gần nhất (còn khoảng ${Math.max(1, Math.ceil((retryAtMs - Date.now()) / 1000))} giây).` };
+  }
   const responseSchemaJson = geminiSchemaJson(opts.schema);
+  // Đường dài (phân tích tài liệu, caller truyền attemptTimeoutMs
+  // 25s+) giữ ƯU TIÊN TUYỆT ĐỐI + thử lại cầu nối như trước; đường
+  // tương tác chỉ cho cầu nối đúng một lượt 8 giây rồi rơi xuống API —
+  // khung chat web chậm không còn giữ cả request tới hạn chót.
+  const longRunning = (opts.attemptTimeoutMs ?? 0) >= 25_000;
   // ƯU TIÊN TUYỆT ĐỐI cầu nối Gemini Web (Pro): cả file, trang nào
   // cũng ném vào cầu nối trước, to cỡ nào cũng ném — chỉ rơi xuống
   // hãng API tiếp theo khi cầu nối KHÔNG DÙNG ĐƯỢC (chưa cấu hình,
@@ -2365,35 +2463,42 @@ async function runGeminiWebChain<T>(ctx: Ctx, opts: {
   let attempt: GeminiAttempt | null = null;
   let lastError = "";
   for (;;) {
-    attempt = await callGeminiWebOnce(ctx, row, opts.prompt, responseSchemaJson, opts.deadlineAt);
+    const attemptStartedAt = Date.now();
+    attempt = await callGeminiWebOnce(ctx, row, opts.prompt, responseSchemaJson, opts.deadlineAt, longRunning ? 300_000 : (opts.attemptTimeoutMs ?? 8_000));
     if (attempt.ok) {
       const parsed = parseGeminiJson(attempt.text);
       if (parsed.ok) {
         const validated = opts.schema.safeParse(parsed.value);
         if (validated.success) {
+          aiRouter.recordSuccess("gemini-web", row.id, Date.now() - attemptStartedAt);
           await recordGeminiWebCall(ctx, row, attempt);
           return { kind: "success", data: validated.data };
         }
       }
+      aiRouter.recordFailure("gemini-web", row.id, { status: 200 });
       lastError = "Gemini Web (Pro) trả nội dung không đúng cấu trúc yêu cầu.";
     } else {
       const notLoggedIn = /chưa đăng nhập|chua dang nhap|not logged in|đăng nhập lại|sign in/i.test(attempt.error);
       if (attempt.status === 401 || attempt.status === 403 || notLoggedIn) {
+        aiRouter.recordFailure("gemini-web", row.id, attempt);
         await recordGeminiWebCall(ctx, row, attempt);
         return { kind: "failed", fatal: false, error: attempt.error };
       }
       if (attempt.status === 0 && /không kết nối được|không thể kết nối|ECONNREFUSED|ENOTFOUND/i.test(attempt.error)) {
+        aiRouter.recordFailure("gemini-web", row.id, attempt);
         await recordGeminiWebCall(ctx, row, attempt);
         return { kind: "failed", fatal: false, error: attempt.error };
       }
       lastError = attempt.error;
     }
+    if (!longRunning) break;
     const remainingMs = (opts.deadlineAt ?? Number.POSITIVE_INFINITY) - Date.now();
     if (remainingMs < 30_000) break;
     if (attempt && !attempt.ok && attempt.error.trim().toLowerCase() === "busy") {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
   }
+  if (attempt && !attempt.ok) aiRouter.recordFailure("gemini-web", row.id, attempt);
   if (attempt) await recordGeminiWebCall(ctx, row, attempt);
   return { kind: "failed", fatal: false, error: lastError };
 }
@@ -15069,7 +15174,7 @@ ${catalogText}${hasText ? `\n\nNội dung chữ của trang ${pageNo}:\n"""\n${p
               // thật 01/12/2026): trang nào chậm thì chỉ trang đó bị
               // đánh dấu chưa xử lý được (kèm lý do đã thử hãng nào),
               // không kéo cả file chết theo bằng lỗi gateway vô nghĩa.
-              deadlineMs: 300_000,
+              deadlineMs: 300_000, attemptTimeoutMs: 25_000,
             });
             return { pageNo, drafts: result.drafts as PageDraft[], answerKey: result.answerKey, skipped: result.skipped ?? [] };
           } catch (error) {
@@ -15159,7 +15264,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         // từng file). Hạn chót 300 giây (5 phút) để một ảnh đề dài kịp
         // trả lời qua cầu nối Gemini Web (40–90 giây/trang, có trang
         // dài vượt 120 giây) hoặc OpenRouter miễn phí (~70 giây/trang).
-        const result = await aiComplete(ctx, { prompt, schema: draftSchema, images: images.length ? images : undefined, deadlineMs: 300_000 });
+        const result = await aiComplete(ctx, { prompt, schema: draftSchema, images: images.length ? images : undefined, deadlineMs: 300_000, attemptTimeoutMs: 25_000 });
         // Đường thư viện đề (keepAllQuestions): bỏ qua skipped của model.
         if (!keepAllQuestions) skippedGeneral = (result.skipped ?? []).map((entry) => ({ number: entry.number, subject: entry.subject, preview: entry.preview }));
         return result.drafts;
@@ -19040,21 +19145,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const overlap = strong.filter((c) => weak.includes(c));
       if (overlap.length) throw new Error("Một mảng không thể vừa mạnh vừa yếu — em chọn lại giúp thầy/cô nhé.");
       const tier = classifyAcademicTier(args.recentMathScore);
-      // Nhận xét lộ trình AI: chỉ khi đã cấu hình key Gemini, lỗi thì bỏ qua.
-      let aiNote = student.intakeAiNote ?? "";
-      try {
-        const [keyRow] = await db.select({ id: schema.geminiApiKeys.id }).from(schema.geminiApiKeys)
-          .where(eq(schema.geminiApiKeys.enabled, true)).limit(1);
-        if (keyRow) {
-          const labelOf = (codes: string[]) => codes.map((c) => catalog.find((d) => d.code === c)?.label ?? c).join("; ") || "chưa chọn";
-          const ai = await aiComplete(ctx, {
-            prompt: `Viết 2-3 câu nhận xét lộ trình học Toán ngắn gọn, khích lệ, xưng "em" cho học sinh lớp ${args.grade}, điểm Toán gần nhất ${args.recentMathScore ?? "chưa rõ"} (${tier.label}), phần tự tin: ${labelOf(strong)}, phần còn yếu: ${labelOf(weak)}. Chỉ trả JSON {"note": "..."}.`,
-            schema: z.object({ note: z.string().max(600) }),
-            deadlineMs: 20_000,
-          });
-          if (ai.note.trim()) aiNote = ai.note.trim();
-        }
-      } catch { /* không chặn lưu hồ sơ */ }
+      // Nhận xét lộ trình AI chạy NỀN sau khi lưu hồ sơ (xem cuối
+      // handler): học sinh không phải chờ AI mới qua được Step 2;
+      // phản hồi này trả nhận xét cũ (nếu có), nhận xét mới ghi vào
+      // intakeAiNote khi xong và hiện ở lần tải hồ sơ kế tiếp.
+      const aiNote = student.intakeAiNote ?? "";
       await db.update(schema.students).set({
         grade: args.grade,
         recentMathScore: args.recentMathScore,
@@ -19096,6 +19191,24 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         inserted += 1;
       }
       ctx.invalidateQueries();
+      // AI note nền: fire-and-forget có catch — lỗi AI/không có key
+      // không bao giờ làm hỏng việc lưu khảo sát đã xong ở trên.
+      void (async () => {
+        const [keyRow] = await db.select({ id: schema.geminiApiKeys.id }).from(schema.geminiApiKeys)
+          .where(eq(schema.geminiApiKeys.enabled, true)).limit(1);
+        if (!keyRow) return;
+        const labelOf = (codes: string[]) => codes.map((c) => catalog.find((d) => d.code === c)?.label ?? c).join("; ") || "chưa chọn";
+        const ai = await aiComplete(ctx, {
+          prompt: `Viết 2-3 câu nhận xét lộ trình học Toán ngắn gọn, khích lệ, xưng "em" cho học sinh lớp ${args.grade}, điểm Toán gần nhất ${args.recentMathScore ?? "chưa rõ"} (${tier.label}), phần tự tin: ${labelOf(strong)}, phần còn yếu: ${labelOf(weak)}. Chỉ trả JSON {"note": "..."}.`,
+          schema: z.object({ note: z.string().max(600) }),
+          deadlineMs: 20_000,
+        });
+        if (ai.note.trim()) {
+          await db.update(schema.students).set({ intakeAiNote: ai.note.trim() })
+            .where(eq(schema.students.id, student.id));
+          ctx.invalidateQueries();
+        }
+      })().catch(() => undefined);
       const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
       return {
         ok: true, academicTier: tier.tier, academicTierLabel: tier.label,
@@ -19358,7 +19471,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
                 misconception: z.string().trim().max(120).optional().default(""),
               })).max(8),
             }),
-            deadlineMs: 120000,
+            deadlineMs: 120000, attemptTimeoutMs: 25_000,
           });
           for (const code of generated.knowledgeCodes) {
             await ensureKnowledgeNode(ctx, code, question.grade);
