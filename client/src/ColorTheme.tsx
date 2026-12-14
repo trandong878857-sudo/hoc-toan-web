@@ -68,6 +68,30 @@ function resolveColorTheme(): ColorThemeId {
   return current;
 }
 
+// Favicon logo sigma đổi màu theo họ màu + sáng/tối đang chọn: vẽ lại
+// SVG data URI từ token --accent/--surface-2 hiện hành. Icon PNG/PWA
+// tĩnh giữ bản xanh lá mặc định cho lúc cài app.
+export function updateLogoFavicon(): void {
+  try {
+    const styles = getComputedStyle(document.documentElement);
+    const accent = styles.getPropertyValue("--accent").trim() || "#0B6B4F";
+    const surface = styles.getPropertyValue("--surface-2").trim() || "#EEF2EF";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${surface}"/><text x="32" y="45" font-size="38" font-weight="800" text-anchor="middle" fill="${accent}" font-family="system-ui,sans-serif">\u2211</text></svg>`;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.type = "image/svg+xml";
+    link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = accent;
+  } catch {
+    // Không đổi được favicon thì giữ icon tĩnh, không chặn giao diện.
+  }
+}
+
 function applyColorTheme(next: ColorThemeId, persist: boolean) {
   current = next;
   document.documentElement.setAttribute("data-color-theme", next);
@@ -78,6 +102,7 @@ function applyColorTheme(next: ColorThemeId, persist: boolean) {
       // Trình duyệt chặn lưu trữ: lựa chọn vẫn giữ trong phiên hiện tại.
     }
   }
+  updateLogoFavicon();
   for (const listener of listeners) listener();
 }
 

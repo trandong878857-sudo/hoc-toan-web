@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
+import { updateLogoFavicon } from "./ColorTheme";
 
 // Nút chuyển giao diện sáng / tối dùng chung toàn app (Alpha 13/12/2026).
 //
@@ -26,6 +27,7 @@ function applyTheme(next: ThemeMode) {
   window.clearTimeout(themeSwitchTimer);
   themeSwitchTimer = window.setTimeout(() => document.documentElement.classList.remove("theme-switching"), 300);
   document.documentElement.setAttribute("data-theme", next);
+  updateLogoFavicon();
   for (const listener of listeners) listener();
 }
 

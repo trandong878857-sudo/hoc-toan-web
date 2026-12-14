@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { PageScrollbar } from "./PageScrollbar";
 import { ThemeToggle } from "./ThemeToggle";
+import { updateLogoFavicon } from "./ColorTheme";
 import { ToastProvider } from "./Toast";
 import { initPushNotificationListeners, registerStudentPushToken } from "./pushNotifications";
 import "./theme.css";
@@ -36,6 +37,7 @@ if ("serviceWorker" in navigator) {
 // ngay từ lúc mở app (kể cả khi app chưa chạy); học sinh đã đăng nhập
 // sẵn từ lần trước thì đăng ký token FCM luôn. Học sinh đăng nhập sau
 // thì StudentPortal gọi lại registerStudentPushToken khi có phiên.
+updateLogoFavicon();
 initPushNotificationListeners();
 try {
   const existingSession = window.localStorage.getItem("ht-student-session");

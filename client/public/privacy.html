@@ -6,26 +6,27 @@
   <meta name="theme-color" content="#0B6B4F" />
   <title>Chính sách quyền riêng tư — Học Toán Online</title>
   <style>
-    body { margin: 0; background: #F4F5F3; color: #1c2420; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.6; }
-    header.site, footer.site { background: #ffffff; border-bottom: 1px solid #dde3de; }
-    footer.site { border-bottom: 0; border-top: 1px solid #dde3de; margin-top: 48px; }
+    :root { --accent: var(--accent); --bg: #F4F5F3; --surface: #FFFFFF; --surface-2: #EEF2EF; --border: #DCE3DE; --text: #18211D; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.6; }
+    header.site, footer.site { background: var(--surface); border-bottom: 1px solid var(--border); }
+    footer.site { border-bottom: 0; border-top: 1px solid var(--border); margin-top: 48px; }
     .bar { max-width: 680px; margin: 0 auto; padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; }
-    .brand { font-weight: 700; color: #0B6B4F; text-decoration: none; }
-    nav a { color: #0B6B4F; margin-left: 16px; }
+    .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
+    nav a { color: var(--accent); margin-left: 16px; }
     .auth-menu { position: relative; display: inline-block; margin-left: 16px; }
-    .auth-menu summary { color: #0B6B4F; font-weight: 700; cursor: pointer; list-style: none; white-space: nowrap; }
+    .auth-menu summary { color: var(--accent); font-weight: 700; cursor: pointer; list-style: none; white-space: nowrap; }
     .auth-menu summary::-webkit-details-marker { display: none; }
-    .auth-dropdown { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; min-width: 150px; padding: 6px; display: grid; background: #fff; border: 1px solid #dde3de; border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
+    .auth-dropdown { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; min-width: 150px; padding: 6px; display: grid; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
     .auth-dropdown a { margin: 0; padding: 10px 12px; border-radius: 8px; text-decoration: none; font-weight: 700; }
-    .auth-dropdown a:hover { background: #eef5f1; }
+    .auth-dropdown a:hover { background: var(--surface-2); }
     nav a:first-child { margin-left: 0; }
     main { max-width: 680px; margin: 0 auto; padding: 32px 20px 16px; }
     h1 { font-size: 1.5rem; margin: 0 0 4px; }
-    h2 { font-size: 1.1rem; margin: 28px 0 6px; color: #0B6B4F; }
+    h2 { font-size: 1.1rem; margin: 28px 0 6px; color: var(--accent); }
     p, li { font-size: 0.98rem; }
     ul { padding-left: 20px; }
     .meta { color: #5c6b64; font-size: 0.9rem; }
-    a { color: #0B6B4F; }
+    a { color: var(--accent); }
     .back { display: inline-block; margin-top: 28px; }
     footer.site p { margin: 4px 0; font-size: 0.9rem; color: #5c6b64; }
     @media (max-width: 640px) {
@@ -44,6 +45,22 @@
       .auth-menu { font-size: 0.74rem; }
     }
   </style>
+  <script>
+    // Logo/màu trang tĩnh đổi theo họ màu đã chọn trên web (ht-color-theme).
+    (function () {
+      var palettes = {"blue": ["#1d6cb5", "#edf3fa", "#f7faff", "#dfeaf6", "#c7d7ea", "#17293f"], "wine": ["#8e2438", "#faf0ee", "#fff8f5", "#f3ded8", "#e8ccc4", "#3d1d22"], "amber": ["#cf6a08", "#fdf6e3", "#fffaf0", "#f7e7c3", "#ecd9a8", "#40300f"], "green": ["#0B6B4F", "#F4F5F3", "#FFFFFF", "#EEF2EF", "#DCE3DE", "#18211D"], "violet": ["#6d4fc4", "#f2effc", "#faf8ff", "#e4def8", "#d5cdf0", "#2b2145"], "minimal": ["#175263", "#faf6ec", "#fffdf6", "#efe8d8", "#ddd5c2", "#14323b"]};
+      try {
+        var saved = window.localStorage.getItem("ht-color-theme");
+        var p = palettes[saved] || palettes.green;
+        var r = document.documentElement.style;
+        r.setProperty("--accent", p[0]); r.setProperty("--bg", p[1]);
+        r.setProperty("--surface", p[2]); r.setProperty("--surface-2", p[3]);
+        r.setProperty("--border", p[4]); r.setProperty("--text", p[5]);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = p[0];
+      } catch (e) { /* giữ xanh lá mặc định */ }
+    })();
+  </script>
 </head>
 <body>
   <header class="site">
