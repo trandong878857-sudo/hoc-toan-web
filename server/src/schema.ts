@@ -165,6 +165,16 @@ export const students = sqliteTable("students", {
   pushAnnouncements: integer("push_announcements", { mode: "boolean" }).notNull().default(true),
   // Giao diện sáng/tối riêng của học sinh (migration 0056), mặc định sáng.
   themeMode: text("theme_mode", { enum: ["light", "dark"] }).notNull().default("light"),
+  // Khảo sát năng lực đầu vào (migration 0059, Alpha 14/12): điểm Toán
+  // gần nhất + nhãn kỳ thi, học lực suy từ điểm, mảng mạnh/yếu tự chọn
+  // (JSON mã miền trong adaptive/intake.ts), nhận xét lộ trình AI cache.
+  recentMathScore: real("recent_math_score"),
+  recentMathScoreLabel: text("recent_math_score_label").notNull().default(""),
+  academicTier: text("academic_tier").notNull().default(""),
+  strongDomainsJson: text("strong_domains_json").notNull().default("[]"),
+  weakDomainsJson: text("weak_domains_json").notNull().default("[]"),
+  intakeCompleted: integer("intake_completed", { mode: "boolean" }).notNull().default(false),
+  intakeAiNote: text("intake_ai_note").notNull().default(""),
   lastPushReminderDate: text("last_push_reminder_date"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });

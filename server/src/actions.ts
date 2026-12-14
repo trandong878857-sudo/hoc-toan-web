@@ -19,6 +19,7 @@ import { buildDistractorPrompt, parseDistractorReasons, reasonForOption } from "
 import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocraticMessages, socraticTurnCount } from "./adaptive/socratic";
 import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
 import { assessItemHealth } from "./adaptive/itemHealth";
+import { classifyAcademicTier, computeInitialMasteryPriors, intakeDomainsForGrade, shouldInsertIntakePrior, INTAKE_DOMAINS } from "./adaptive/intake";
 import { calibrateItemParams, estimateTheta, selectNextItem } from "./adaptive/irt";
 import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
 import {
@@ -5411,6 +5412,11 @@ const storedAnalysisResponse = z.object({
 const studentProfileSchema = z.object({
   grade: z.string(), latestMathScore: z.number().nullable(), province: z.string(), schoolName: z.string(),
   purpose: z.string(), examInterests: z.array(z.string()), profileCompleted: z.boolean(),
+  // Khảo sát đầu vào (migration 0059) — trường thêm, mobile cũ bỏ qua.
+  recentMathScore: z.number().nullable(), recentMathScoreLabel: z.string(),
+  academicTier: z.string(), academicTierLabel: z.string(),
+  strongDomains: z.array(z.string()), weakDomains: z.array(z.string()),
+  intakeCompleted: z.boolean(), intakeAiNote: z.string(),
 });
 
 // Hồ sơ học tập của một học sinh, đọc từ hàng students (migration 0042).
@@ -5421,11 +5427,25 @@ function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
     const parsed: unknown = JSON.parse(student.examInterests ?? "[]");
     if (Array.isArray(parsed)) interests = parsed.filter((item): item is string => typeof item === "string");
   } catch { interests = []; }
+  const parseCodes = (raw: string | null | undefined): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(raw ?? "[]");
+      return Array.isArray(parsed) ? parsed.filter((i): i is string => typeof i === "string") : [];
+    } catch { return []; }
+  };
   return {
     grade: student.grade ?? "", latestMathScore: student.latestMathScore ?? null,
     province: student.province ?? "", schoolName: student.schoolName ?? "",
     purpose: student.purpose ?? "", examInterests: interests,
     profileCompleted: student.profileCompleted ?? false,
+    recentMathScore: student.recentMathScore ?? null,
+    recentMathScoreLabel: student.recentMathScoreLabel ?? "",
+    academicTier: student.academicTier ?? "",
+    academicTierLabel: classifyAcademicTier(student.recentMathScore ?? null).label,
+    strongDomains: parseCodes(student.strongDomainsJson),
+    weakDomains: parseCodes(student.weakDomainsJson),
+    intakeCompleted: student.intakeCompleted ?? false,
+    intakeAiNote: student.intakeAiNote ?? "",
   };
 }
 
@@ -18962,6 +18982,126 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         drill,
         frustration,
         message,
+      };
+    },
+  }),
+
+
+  getStudentIntakeConfig: defineAction({
+    description: "Danh mục mảng kiến thức khảo sát đầu vào theo lớp (10/11/12) kèm hồ sơ intake hiện tại của học sinh — dùng cho Step 2 đăng ký, trang Hồ sơ và app mobile.",
+    request: z.object({ ...studentCredsInput, grade: z.enum(["10", "11", "12"]).optional() }),
+    response: z.object({
+      grade: z.string(),
+      domains: z.array(z.object({
+        code: z.string(), label: z.string(), knowledgeCodes: z.array(z.string()),
+      })),
+      domainsByGrade: z.record(z.string(), z.array(z.object({
+        code: z.string(), label: z.string(), knowledgeCodes: z.array(z.string()),
+      }))),
+      profile: studentProfileSchema,
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const grade = args.grade ?? (["10", "11", "12"].includes(student.grade) ? student.grade : "12");
+      return {
+        grade,
+        domains: intakeDomainsForGrade(grade),
+        domainsByGrade: INTAKE_DOMAINS,
+        profile: profileOf(student),
+      };
+    },
+  }),
+
+  saveStudentIntake: defineAction({
+    description: "Lưu khảo sát năng lực đầu vào Step 2: điểm Toán gần nhất, mảng mạnh/yếu theo lớp; tính học lực, chèn p_init BKT cho mã chưa có dữ liệu thật (không ghi đè mastery/lượt làm thật), nhận xét AI ngắn nếu đã có key Gemini.",
+    request: z.object({
+      ...studentCredsInput,
+      grade: z.enum(["10", "11", "12"]),
+      recentMathScore: z.number().min(0).max(10).nullable(),
+      recentMathScoreLabel: z.string().trim().max(80).default(""),
+      strongDomains: z.array(z.string().trim().max(60)).max(10).default([]),
+      weakDomains: z.array(z.string().trim().max(60)).max(10).default([]),
+      province: z.string().trim().max(120).optional(),
+      schoolName: z.string().trim().max(160).optional(),
+      purpose: z.enum(["midterm", "final", "exam", "reference"]).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(), academicTier: z.string(), academicTierLabel: z.string(),
+      baseP: z.number(), insertedPriors: z.number(), skippedPriors: z.number(),
+      intakeAiNote: z.string(), profile: studentProfileSchema,
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const catalog = intakeDomainsForGrade(args.grade);
+      const valid = new Set(catalog.map((d) => d.code));
+      const strong = [...new Set(args.strongDomains)].filter((c) => valid.has(c));
+      const weak = [...new Set(args.weakDomains)].filter((c) => valid.has(c));
+      const overlap = strong.filter((c) => weak.includes(c));
+      if (overlap.length) throw new Error("Một mảng không thể vừa mạnh vừa yếu — em chọn lại giúp thầy/cô nhé.");
+      const tier = classifyAcademicTier(args.recentMathScore);
+      // Nhận xét lộ trình AI: chỉ khi đã cấu hình key Gemini, lỗi thì bỏ qua.
+      let aiNote = student.intakeAiNote ?? "";
+      try {
+        const [keyRow] = await db.select({ id: schema.geminiApiKeys.id }).from(schema.geminiApiKeys)
+          .where(eq(schema.geminiApiKeys.enabled, true)).limit(1);
+        if (keyRow) {
+          const labelOf = (codes: string[]) => codes.map((c) => catalog.find((d) => d.code === c)?.label ?? c).join("; ") || "chưa chọn";
+          const ai = await aiComplete(ctx, {
+            prompt: `Viết 2-3 câu nhận xét lộ trình học Toán ngắn gọn, khích lệ, xưng "em" cho học sinh lớp ${args.grade}, điểm Toán gần nhất ${args.recentMathScore ?? "chưa rõ"} (${tier.label}), phần tự tin: ${labelOf(strong)}, phần còn yếu: ${labelOf(weak)}. Chỉ trả JSON {"note": "..."}.`,
+            schema: z.object({ note: z.string().max(600) }),
+            deadlineMs: 20_000,
+          });
+          if (ai.note.trim()) aiNote = ai.note.trim();
+        }
+      } catch { /* không chặn lưu hồ sơ */ }
+      await db.update(schema.students).set({
+        grade: args.grade,
+        recentMathScore: args.recentMathScore,
+        latestMathScore: args.recentMathScore ?? student.latestMathScore,
+        recentMathScoreLabel: args.recentMathScoreLabel,
+        academicTier: tier.tier,
+        strongDomainsJson: JSON.stringify(strong),
+        weakDomainsJson: JSON.stringify(weak),
+        intakeCompleted: true,
+        intakeAiNote: aiNote,
+        ...(args.province !== undefined ? { province: args.province } : {}),
+        ...(args.schoolName !== undefined ? { schoolName: args.schoolName } : {}),
+        ...(args.purpose ? { purpose: args.purpose, profileCompleted: true } : {}),
+      }).where(eq(schema.students.id, student.id));
+      // Priors BKT: chỉ chèn mã chưa có mastery và chưa làm bài thật.
+      const nodes = await db.select({ code: schema.knowledgeNodes.code, grade: schema.knowledgeNodes.grade })
+        .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.grade, args.grade));
+      const priors = computeInitialMasteryPriors({
+        grade: args.grade, recentMathScore: args.recentMathScore,
+        strongDomains: strong, weakDomains: weak, knowledgeNodes: nodes,
+      });
+      const masteryRows = await db.select({ code: schema.studentSkillMastery.knowledgeCode })
+        .from(schema.studentSkillMastery).where(eq(schema.studentSkillMastery.studentId, student.id));
+      const eventRows = await db.select({ code: schema.studentAttemptEvents.knowledgeCode })
+        .from(schema.studentAttemptEvents).where(and(
+          eq(schema.studentAttemptEvents.studentId, student.id),
+          eq(schema.studentAttemptEvents.isRapidGuess, false),
+        ));
+      const existing = new Set(masteryRows.map((r) => r.code));
+      const attempted = new Set(eventRows.map((r) => r.code).filter(Boolean));
+      let inserted = 0;
+      for (const prior of priors) {
+        if (!shouldInsertIntakePrior(prior.knowledgeCode, existing, attempted)) continue;
+        await db.insert(schema.studentSkillMastery).values({
+          studentId: student.id, knowledgeCode: prior.knowledgeCode,
+          pMastery: prior.pInit, pInit: prior.pInit,
+          streakCorrect: 0, streakWrong: 0, lastPracticedAt: null,
+        }).onConflictDoNothing();
+        inserted += 1;
+      }
+      ctx.invalidateQueries();
+      const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
+      return {
+        ok: true, academicTier: tier.tier, academicTierLabel: tier.label,
+        baseP: tier.baseP, insertedPriors: inserted,
+        skippedPriors: priors.length - inserted,
+        intakeAiNote: aiNote, profile: profileOf(updated ?? student),
       };
     },
   }),

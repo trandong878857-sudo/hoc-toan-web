@@ -3320,3 +3320,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .paper-scan-question.correct { border-color: var(--success); }
 .paper-scan-question.wrong { border-color: var(--danger); }
 .paper-scan-question span { color: var(--dim); }
+
+.intake-steps { margin: 0 0 8px; color: var(--dim); font-size: 0.92em; }
+.intake-fields .field { margin-bottom: 12px; }
+.intake-chips { margin-bottom: 0; }
