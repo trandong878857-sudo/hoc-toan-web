@@ -99,7 +99,7 @@ export interface ExamLinkActions {
   startExamAttempt: (args: { token: string; password?: string; sessionToken?: string; guestName?: string; guestClass?: string; guestToken?: string }) => Promise<ExamAttemptStart>;
   saveExamAnswer: (args: { attemptId: number; questionId: number; selectedValue: string; sessionToken?: string; guestToken?: string }) => Promise<{ ok?: boolean; finalized?: boolean }>;
   recordTabSwitch: (args: { attemptId: number; sessionToken?: string; guestToken?: string }) => Promise<{ tabSwitchCount: number; autoSubmitted: boolean }>;
-  submitExamAttempt: (args: { attemptId: number; sessionToken?: string; guestToken?: string }) => Promise<ExamAttemptResult>;
+  submitExamAttempt: (args: { attemptId: number; sessionToken?: string; guestToken?: string; questionTimesMs?: Record<string, number> }) => Promise<ExamAttemptResult>;
   getExamAttemptResult: (args: { attemptId: number; sessionToken?: string; guestToken?: string }) => Promise<ExamAttemptResult>;
   getExamLinkResults: (args: { linkId: number }) => Promise<{ attempts: ExamLinkAttemptRow[] }>;
 }
