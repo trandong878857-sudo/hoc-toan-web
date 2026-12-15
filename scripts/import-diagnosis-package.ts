@@ -31,7 +31,7 @@ function loadQuestion(source: string, id: number) {
   }
   return null;
 }
-let scanned = 0, valid = 0, updated = 0, skippedExisting = 0, skippedBenchmark = 0;
+let scanned = 0, valid = 0, updated = 0, skippedExisting = 0, skippedBenchmark = 0, skippedNoData = 0;
 const errors: Array<{ file: string; line: number; key: string; errors: string[] }> = [];
 const update = db.query(`UPDATE question_adaptive_meta
   SET distractor_reasons_json=?, formula_summary_tex=CASE WHEN ?<>'' AND (formula_summary_tex='' OR ? = 1) THEN ? ELSE formula_summary_tex END
@@ -57,10 +57,16 @@ for (const file of files) {
       errors.push({ file, line: index + 1, key, errors: [`questionType lệch: file=${record.questionType} db=${questionType}`] }); return;
     }
     const diagnoses = Array.isArray(record.diagnoses) ? record.diagnoses : [];
-    const validation = validateDiagnosisEntries({
-      questionType, entries: diagnoses,
-      options: safeOptions(question.options_json), correctAnswer: question.answer_tex,
-    });
+    // Essay: diagnoses rỗng là đúng hướng dẫn; không có formula thì không có gì để nhập.
+    if (questionType === "essay" && diagnoses.length === 0 && !String(record.formulaSummaryTex ?? "").trim()) {
+      valid += 1; skippedNoData += 1; return;
+    }
+    const validation = questionType === "essay" && diagnoses.length === 0
+      ? { ok: true, errors: [] as string[] }
+      : validateDiagnosisEntries({
+        questionType, entries: diagnoses,
+        options: safeOptions(question.options_json), correctAnswer: question.answer_tex,
+      });
     if (!validation.ok) { errors.push({ file, line: index + 1, key, errors: validation.errors }); return; }
     valid += 1;
     const meta = db.query("SELECT distractor_reasons_json,formula_summary_tex FROM question_adaptive_meta WHERE question_source=? AND question_id=?")
@@ -76,5 +82,5 @@ for (const file of files) {
   });
 }
 db.close();
-console.log(JSON.stringify({ files: files.length, scanned, valid, updated, skippedExisting, skippedBenchmark, dryRun, force, errorCount: errors.length, errors: errors.slice(0, 50) }, null, 2));
+console.log(JSON.stringify({ files: files.length, scanned, valid, updated, skippedExisting, skippedBenchmark, skippedNoData, dryRun, force, errorCount: errors.length, errors: errors.slice(0, 50) }, null, 2));
 if (errors.length) process.exitCode = 1;
