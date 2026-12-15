@@ -4976,7 +4976,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     await queryClient.invalidateQueries();
     toast.success(`Chào ${name}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa." : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản.");
   };
-  const loginTeacherPassword = useMutation({
+  const loginOwnerPassword = useMutation({ mutationFn: async () => { const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: teacherPassword }), credentials: "same-origin" }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."); return data; }, onSuccess: async () => { setTeacherPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); }, onError: (error) => { if (formatActionError(error).includes("chưa đặt mật khẩu")) { setOwnerMode(true); return; } toast.fromError(error, "Không đăng nhập được"); } }); const loginTeacherPassword = useMutation({
     mutationFn: () => api.loginTeacherWithPassword({ email: teacherEmail.trim(), password: teacherPassword }),
     onSuccess: (result) => { void completeTeacherLogin(result.sessionToken, result.teacher.name, result.teacher.status); },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
@@ -5008,7 +5008,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
   const submitPassword = (event: FormEvent) => {
     event.preventDefault();
     const email = teacherEmail.trim().toLowerCase();
-    if (email && ownerEmailQuery.data?.email && email === ownerEmailQuery.data.email) { setOwnerMode(true); return; }
+    if (email && ownerEmailQuery.data?.email && email === ownerEmailQuery.data.email.trim().toLowerCase()) { loginOwnerPassword.mutate(); return; }
     loginTeacherPassword.mutate();
   };
   const submitEmailForCode = (event: FormEvent) => {
@@ -5020,7 +5020,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
   if (ownerMode) return <OwnerPasswordLoginForm email={teacherEmail.trim()} onUseOtherEmail={() => { setOwnerMode(false); setTeacherEmail(""); setTeacherPassword(""); }} />;
   if (pendingTeacherSession) return <PasswordSetForm
     title="Đặt mật khẩu để lần sau đăng nhập nhanh hơn — không cần mở Gmail lấy mã nữa."
-    submitLabel="Đặt mật khẩu & vào trang giáo viên"
+    submitLabel="Đặt mật khẩu & vào trang giáo viên" cancelLabel="Để sau, vào trang quản lý ngay"
     onSubmit={(password) => setTeacherPasswordAfterCode.mutate(password)}
     onCancel={() => { const pending = pendingTeacherSession; setPendingTeacherSession(null); if (pending) void completeTeacherLogin(pending.token, pending.name, pending.status); }}
     busy={setTeacherPasswordAfterCode.isPending}
@@ -5044,8 +5044,8 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     <Field required label="Email đăng nhập"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
     <PasswordField label="Mật khẩu" value={teacherPassword} onChange={setTeacherPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" />
     <small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>
-    {loginTeacherPassword.error ? <p className="error">{formatActionError(loginTeacherPassword.error)}</p> : null}
-    <button className="primary" disabled={loginTeacherPassword.isPending || !teacherEmail.trim() || !teacherPassword}>{loginTeacherPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
+    {(loginTeacherPassword.error || loginOwnerPassword.error) ? <p className="error">{formatActionError(loginTeacherPassword.error ?? loginOwnerPassword.error)}</p> : null}
+    <button className="primary" disabled={loginTeacherPassword.isPending || loginOwnerPassword.isPending || !teacherEmail.trim() || !teacherPassword}>{(loginTeacherPassword.isPending || loginOwnerPassword.isPending) ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
     <div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setView("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setView("code"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { onIntentChange?.("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div>
   </form>;
 }
