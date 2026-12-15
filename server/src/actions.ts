@@ -8914,6 +8914,55 @@ async function updateMasteryForAttempt(
   } else {
     await db.insert(schema.studentSkillMastery).values({ studentId, knowledgeCode, ...values });
   }
+  if (pAfter >= 0.80) {
+    try {
+      const [currentNode] = await db.select({ id: schema.knowledgeNodes.id })
+        .from(schema.knowledgeNodes)
+        .where(eq(schema.knowledgeNodes.code, knowledgeCode))
+        .limit(1);
+      if (currentNode) {
+        const prereqs = await db.select({
+          code: schema.knowledgeNodes.code,
+          weight: schema.knowledgePrerequisites.weight,
+        })
+          .from(schema.knowledgePrerequisites)
+          .innerJoin(schema.knowledgeNodes, eq(schema.knowledgeNodes.id, schema.knowledgePrerequisites.prerequisiteNodeId))
+          .where(eq(schema.knowledgePrerequisites.nodeId, currentNode.id));
+        for (const prereq of prereqs) {
+          const floorP = Math.min(0.55, 0.35 + 0.15 * (prereq.weight ?? 1));
+          const [prereqMastery] = await db.select().from(schema.studentSkillMastery)
+            .where(and(
+              eq(schema.studentSkillMastery.studentId, studentId),
+              eq(schema.studentSkillMastery.knowledgeCode, prereq.code),
+            )).limit(1);
+          if (prereqMastery) {
+            if (prereqMastery.pMastery < floorP) {
+              await db.update(schema.studentSkillMastery)
+                .set({ pMastery: floorP, updatedAt: now })
+                .where(eq(schema.studentSkillMastery.id, prereqMastery.id));
+            }
+          } else {
+            await db.insert(schema.studentSkillMastery).values({
+              studentId,
+              knowledgeCode: prereq.code,
+              pMastery: floorP,
+              pInit: DEFAULT_BKT_PARAMS.pInit,
+              pTransit: DEFAULT_BKT_PARAMS.pTransit,
+              pSlip: DEFAULT_BKT_PARAMS.pSlip,
+              pGuess: DEFAULT_BKT_PARAMS.pGuess,
+              halfLifeDays: DEFAULT_HALF_LIFE_DAYS,
+              lastPracticedAt: null,
+              streakCorrect: 0,
+              streakWrong: 0,
+              updatedAt: now,
+            });
+          }
+        }
+      }
+    } catch {
+      // Nối tiên quyết là việc nền, không chặn cập nhật mastery chính.
+    }
+  }
   return { code: knowledgeCode, pBefore, pAfter, streakCorrect, streakWrong };
 }
 
@@ -15990,6 +16039,44 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const profile = profileOf(student);
         const interests = new Set(profile.examInterests);
         const examById = new Map(exams.map((exam) => [exam.id, exam]));
+        // Nối bảng tiên quyết: nếu học sinh có streakWrong >= 2 hoặc pMastery < 0.35 ở nút nâng cao
+        // mà nút tiên quyết trực tiếp có năng lực < 0.50, hạ nhẹ điểm hiệu dụng đi 0.12 để ưu tiên vá gốc.
+        try {
+          const weakAdvancedCodes = masteryRows
+            .filter((row) => row.streakWrong >= 2 || row.pMastery < 0.35)
+            .map((row) => row.knowledgeCode);
+          if (weakAdvancedCodes.length > 0) {
+            const allNodes = await db.select({
+              id: schema.knowledgeNodes.id,
+              code: schema.knowledgeNodes.code,
+            }).from(schema.knowledgeNodes);
+            const nodeIdByCode = new Map(allNodes.map((n) => [n.code, n.id]));
+            const codeByNodeId = new Map(allNodes.map((n) => [n.id, n.code]));
+            const weakNodeIds = weakAdvancedCodes
+              .map((code) => nodeIdByCode.get(code))
+              .filter((id): id is number => id !== undefined);
+            if (weakNodeIds.length > 0) {
+              const edges = await db.select({
+                nodeId: schema.knowledgePrerequisites.nodeId,
+                prerequisiteNodeId: schema.knowledgePrerequisites.prerequisiteNodeId,
+              })
+                .from(schema.knowledgePrerequisites)
+                .where(inArray(schema.knowledgePrerequisites.nodeId, weakNodeIds));
+              const penalizedPrereqs = new Set<string>();
+              for (const edge of edges) {
+                const prereqCode = codeByNodeId.get(edge.prerequisiteNodeId);
+                if (!prereqCode || penalizedPrereqs.has(prereqCode)) continue;
+                const prereqEff = pEffectiveByCode.get(prereqCode);
+                if (prereqEff !== undefined && prereqEff < 0.50) {
+                  pEffectiveByCode.set(prereqCode, Math.max(0, prereqEff - 0.12));
+                  penalizedPrereqs.add(prereqCode);
+                }
+              }
+            }
+          }
+        } catch {
+          // Nối tiên quyết là việc nền, không chặn gợi ý đề.
+        }
         const plan = buildStudentRecommendationPlan({
           exams: exams.map((exam) => ({
             id: exam.id, title: exam.title, examType: exam.examType,
