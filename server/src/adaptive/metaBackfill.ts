@@ -17,7 +17,7 @@ import { and, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import * as schema from "../schema";
 import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson } from "./seedKnowledge";
-import { parseDistractorReasons } from "./distractor";
+import { parseWrongDiagnoses, selectShortAnswerDiagnosisQueue } from "./wrongDiagnosis";
 
 export type MetaQuestionSource = "bank" | "library" | "lesson";
 export type MetaQuestionType = "multiple_choice" | "true_false" | "short_answer" | "essay";
@@ -157,8 +157,8 @@ export function aiEnrichPatch(
 ): MetaPatch | null {
   const patch: MetaPatch = {};
   if (enriched.distractorReasonsJson
-    && parseDistractorReasons(enriched.distractorReasonsJson).length > 0
-    && (force || parseDistractorReasons(existing.distractorReasonsJson).length === 0)
+    && parseWrongDiagnoses(enriched.distractorReasonsJson).length > 0
+    && (force || parseWrongDiagnoses(existing.distractorReasonsJson).length === 0)
     && enriched.distractorReasonsJson !== existing.distractorReasonsJson) {
     patch.distractorReasonsJson = enriched.distractorReasonsJson;
   }
@@ -423,7 +423,7 @@ export async function runAdaptiveMetaBackfill(
         const meta = effectiveMeta.get(`${question.questionSource}:${question.questionId}`)!;
         return {
           ...question,
-          needsDistractor: parseDistractorReasons(meta.distractorReasonsJson).length === 0,
+          needsDistractor: parseWrongDiagnoses(meta.distractorReasonsJson).length === 0,
           needsFormula: !meta.formulaSummaryTex?.trim(),
         };
       })
@@ -433,8 +433,15 @@ export async function runAdaptiveMetaBackfill(
         const priorityB = PRIORITY_EXAM_TYPES.has(b.examType.trim().toLocaleUpperCase("vi")) ? 0 : 1;
         return priorityA - priorityB || b.wrongCount - a.wrongCount || a.questionId - b.questionId;
       })
+      ;
+    // Vòng lặp TLN: hàng đợi riêng tối đa 8 câu/lượt chạy để không
+    // quét hàng loạt; dạng khác lấp phần còn lại của aiLimit.
+    const shortAnswerQueue = selectShortAnswerDiagnosisQueue(candidates, 8);
+    const shortAnswerKeys = new Set(shortAnswerQueue.map((c) => `${c.questionSource}:${c.questionId}`));
+    const queuedCandidates = candidates
+      .filter((c) => c.questionType !== "short_answer" || shortAnswerKeys.has(`${c.questionSource}:${c.questionId}`))
       .slice(0, aiLimit);
-    for (const candidate of candidates) {
+    for (const candidate of queuedCandidates) {
       try {
         const enriched = await options.enrich(candidate);
         if (!enriched) continue;
@@ -463,7 +470,7 @@ export async function runAdaptiveMetaBackfill(
   let remainingWithoutDistractor = 0;
   for (const question of scanned) {
     const meta = effectiveMeta.get(`${question.questionSource}:${question.questionId}`);
-    if (!meta || parseDistractorReasons(meta.distractorReasonsJson).length === 0) {
+    if (!meta || parseWrongDiagnoses(meta.distractorReasonsJson).length === 0) {
       remainingWithoutDistractor += 1;
     }
   }

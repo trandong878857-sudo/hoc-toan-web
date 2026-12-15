@@ -15,7 +15,7 @@ import { bktUpdate, DEFAULT_BKT_PARAMS } from "./adaptive/bkt";
 import { daysBetween, effectiveMastery, updateHalfLife, DEFAULT_HALF_LIFE_DAYS } from "./adaptive/forgetting";
 import { isRapidGuess, DEFAULT_EXPECTED_TIME_MS } from "./adaptive/rte";
 import { assessFrustration } from "./adaptive/frustration";
-import { buildDistractorPrompt, parseDistractorReasons, reasonForOption } from "./adaptive/distractor";
+import { parseDistractorReasons, reasonForOption } from "./adaptive/distractor";
 import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocraticMessages, socraticTurnCount } from "./adaptive/socratic";
 import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
 import { runAdaptiveItemHealth } from "./adaptive/itemHealthRun";
@@ -32,6 +32,7 @@ import {
 } from "./adaptive/recommendationPlan";
 import { aiAttemptTimeoutMs, aiRouter, type AiProvider } from "./aiRouter";
 import { runAdaptiveMetaBackfill } from "./adaptive/metaBackfill";
+import { buildDiagnosisPrompt, diagnoseWrongAnswer, validateDiagnosisEntries, type DiagnosisQuestionType } from "./adaptive/wrongDiagnosis";
 
 // Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
 // trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
@@ -76,6 +77,15 @@ const adaptiveResultSchema = z.object({
     option: z.string(), reason: z.string(), misconception: z.string(),
   }).nullable(),
   formulaSummaryTex: z.string(),
+  diagnosis: z.object({
+    questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]),
+    title: z.string(), reason: z.string(), misconception: z.string(),
+    hint: z.string(), errorCode: z.string(),
+    wrongStatements: z.array(z.object({
+      index: z.number(), letter: z.string(), submitted: z.string(),
+      expected: z.string(), reason: z.string(),
+    })),
+  }).nullable().optional(),
   drill: z.array(z.object({
     questionId: z.number(), promptTex: z.string(),
     options: z.array(z.string()), difficultyLevel: z.number(),
@@ -6380,6 +6390,8 @@ async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamSh
         ? (bankInfo ? knowledgeCodeFromBankLesson(bankInfo.grade, bankInfo.lesson) : null)
         : knowledgeCodeFromBankLesson(examGrade, row.lesson),
       difficultyLevel: row.level,
+      questionType: row.questionType,
+      correctAnswer: results[index]?.answerTex ?? row.answerTex,
     };
   });
   return { scoreHundredths, totalHundredths, results, adaptiveItems };
@@ -8651,6 +8663,7 @@ async function bulkUpdateBankQuestionsImpl(
 type AdaptiveQuestionSource = "bank" | "library" | "lesson";
 
 interface AdaptiveQuestionInfo {
+  questionType: DiagnosisQuestionType;
   promptTex: string;
   options: string[];
   answerTex: string;
@@ -8686,6 +8699,7 @@ async function loadAdaptiveQuestion(
       .where(eq(schema.bankQuestions.id, questionId)).limit(1);
     if (!row) return null;
     return {
+      questionType: row.questionType,
       promptTex: row.promptTex,
       options: safeStringArray(row.optionsJson),
       answerTex: row.answerTex,
@@ -8703,6 +8717,7 @@ async function loadAdaptiveQuestion(
     const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId })
       .from(schema.libraryExams).where(eq(schema.libraryExams.id, row.examId)).limit(1);
     return {
+      questionType: row.questionType,
       promptTex: row.promptTex,
       options: safeStringArray(row.optionsJson),
       answerTex: row.answerTex,
@@ -8724,6 +8739,7 @@ async function loadAdaptiveQuestion(
     : [];
   const options = [row.optionA, row.optionB, row.optionC, row.optionD];
   return {
+    questionType: "multiple_choice",
     promptTex: row.prompt,
     options,
     answerTex: String.fromCharCode(65 + Math.max(0, Math.min(3, row.correctIndex))),
@@ -8832,6 +8848,8 @@ interface AdaptiveAttemptItem {
   timeSpentMs?: number;
   fallbackKnowledgeCode?: string | null;
   difficultyLevel?: number;
+  questionType?: DiagnosisQuestionType;
+  correctAnswer?: string | null;
 }
 
 /** 3 câu ôn nhanh cùng mã kiến thức, dễ hơn hoặc bằng mức câu đã sai. */
@@ -8995,13 +9013,13 @@ async function recordAdaptiveAttempts(
     const distractor = wrongReal && meta
       ? reasonForOption(parseDistractorReasons(meta.distractorReasonsJson), item.selectedOption)
       : null;
-    let formulaSummaryTex = "";
+    let formulaSummaryTex = meta?.formulaSummaryTex ?? "";
     let drill: AdaptiveResultInfo["drill"] = [];
     if (wrongReal && knowledgeCodes.length) {
       const primaryCode = knowledgeCodes[0] as string;
       const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
         .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
-      formulaSummaryTex = node?.formulaSummaryTex ?? "";
+      if (!formulaSummaryTex) formulaSummaryTex = node?.formulaSummaryTex ?? "";
       drill = await findAdaptiveDrill(
         ctx, primaryCode, item.questionId,
         meta?.difficultyLevel ?? item.difficultyLevel ?? 2,
@@ -9017,6 +9035,12 @@ async function recordAdaptiveAttempts(
         ? { option: distractor.option, reason: distractor.reason, misconception: distractor.misconception ?? "" }
         : null,
       formulaSummaryTex,
+      diagnosis: wrongReal ? diagnoseWrongAnswer({
+        questionType: item.questionType ?? "multiple_choice",
+        selectedOption: item.selectedOption,
+        correctAnswer: item.correctAnswer,
+        distractorReasonsJson: meta?.distractorReasonsJson,
+      }) : null,
       drill,
     });
   }
@@ -10039,6 +10063,8 @@ export const Actions = {
             timeSpentMs: args.timeSpentMsPerQuestion?.[index] ?? 0,
             fallbackKnowledgeCode: fallbackCode,
             difficultyLevel: 2,
+            questionType: "multiple_choice" as const,
+            correctAnswer: OPTION_LETTERS[results[index]?.correctIndex ?? 0] ?? null,
           })));
           for (const result of results) {
             const adaptive = adaptiveByQuestion.get(result.questionId);
@@ -14362,6 +14388,8 @@ export const Actions = {
             timeSpentMs: timeByQuestion.get(row.id) ?? 0,
             fallbackKnowledgeCode: knowledgeCodeFromBankLesson(row.grade, row.lesson),
             difficultyLevel: row.level,
+            questionType: row.questionType,
+            correctAnswer: row.answerTex,
           };
         }));
         for (const result of results) {
@@ -18841,6 +18869,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             timeSpentMs: answer.timeSpentMs,
             fallbackKnowledgeCode: null,
             difficultyLevel: row.level,
+            questionType: row.questionType,
+            correctAnswer: result.answerTex,
           })));
       } catch { /* việc nền — vẫn trả kết quả chấm chặng */ }
       const results = graded.map(({ row, result }) => {
@@ -18923,6 +18953,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           timeSpentMs: args.timeSpentMs,
           fallbackKnowledgeCode: knowledgeCodeFromBankLesson(row.grade, row.lesson),
           difficultyLevel: row.level,
+          questionType: "multiple_choice" as const,
+          correctAnswer: OPTION_LETTERS[correctIndex] ?? row.answerTex,
         }]);
         isRapidGuess = adaptiveByQuestion.get(row.id)?.isRapidGuess ?? false;
       } catch {
@@ -19037,7 +19069,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const primaryCode = knowledgeCodes[0] as string;
         const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
           .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
-        formulaSummaryTex = node?.formulaSummaryTex ?? "";
+        if (!formulaSummaryTex) formulaSummaryTex = node?.formulaSummaryTex ?? "";
         const targetLevel = Math.max(1, (meta?.difficultyLevel ?? 2) - 1);
         const candidates = await db.select().from(schema.questionAdaptiveMeta)
           .where(and(
@@ -19461,19 +19493,29 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             continue;
           }
           const generated = await aiComplete(ctx, {
-            prompt: buildDistractorPrompt(question),
+            prompt: `${buildDiagnosisPrompt(question)}\n\n- knowledgeCodes: 1-3 mã kiến thức dạng "12.9" hoặc mã chữ ngắn ổn định.\n- difficultyLevel: 1-4.\n- expectedTimeMs: mili-giây học sinh trung bình cần.\n- formulaSummaryTex: công thức cốt lõi TeX ngắn.`,
             schema: z.object({
               knowledgeCodes: z.array(z.string().trim().min(1).max(80)).min(1).max(3),
               difficultyLevel: z.number().int().min(1).max(4),
               expectedTimeMs: z.number().int().min(5000).max(600000),
-              distractorReasons: z.array(z.object({
-                option: z.string().trim().min(1).max(4),
-                reason: z.string().trim().min(1).max(600),
-                misconception: z.string().trim().max(120).optional().default(""),
-              })).max(8),
+              diagnoses: z.array(z.object({
+                option: z.string().trim().min(1).max(80),
+                reason: z.string().trim().min(1).max(1200),
+                misconception: z.string().trim().max(160).optional().default(""),
+                hint: z.string().trim().max(600).optional().default(""),
+                errorCode: z.string().trim().max(80).optional().default(""),
+                statementIndex: z.number().int().min(0).max(3).optional(),
+                commonWrongAnswer: z.string().trim().max(80).optional().default(""),
+              })).max(12),
+              formulaSummaryTex: z.string().trim().max(2000).default(""),
             }),
             deadlineMs: 120000, attemptTimeoutMs: 25_000,
           });
+          const validation = validateDiagnosisEntries({
+            questionType: question.questionType, entries: generated.diagnoses,
+            options: question.options, correctAnswer: question.answerTex,
+          });
+          if (!validation.ok) throw new Error(`Chẩn đoán AI chưa đạt chuẩn: ${validation.errors.join("; ")}`);
           for (const code of generated.knowledgeCodes) {
             await ensureKnowledgeNode(ctx, code, question.grade);
           }
@@ -19481,7 +19523,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             knowledgeCodesJson: JSON.stringify(generated.knowledgeCodes),
             difficultyLevel: generated.difficultyLevel,
             expectedTimeMs: generated.expectedTimeMs,
-            distractorReasonsJson: JSON.stringify(generated.distractorReasons),
+            distractorReasonsJson: JSON.stringify(generated.diagnoses),
+            formulaSummaryTex: generated.formulaSummaryTex,
           };
           if (existing) {
             await db.update(schema.questionAdaptiveMeta).set(values)
@@ -19539,19 +19582,28 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           // và prompt distractor sẵn có; chỉ nhận distractor + formula,
           // không để AI ghi đè mã/mức/thời gian tầng 1 đã chuẩn hoá.
           const generated = await aiComplete(ctx, {
-            prompt: `${buildDistractorPrompt(candidate)}\n\n- formulaSummaryTex: tóm tắt công thức cốt lõi của câu này dạng TeX ngắn (1-3 dòng), rỗng nếu câu không cần công thức.`,
+            prompt: buildDiagnosisPrompt(candidate),
             schema: z.object({
-              distractorReasons: z.array(z.object({
-                option: z.string().trim().min(1).max(4),
-                reason: z.string().trim().min(1).max(600),
-                misconception: z.string().trim().max(120).optional().default(""),
-              })).max(8),
+              diagnoses: z.array(z.object({
+                option: z.string().trim().min(1).max(80),
+                reason: z.string().trim().min(1).max(1200),
+                misconception: z.string().trim().max(160).optional().default(""),
+                hint: z.string().trim().max(600).optional().default(""),
+                errorCode: z.string().trim().max(80).optional().default(""),
+                statementIndex: z.number().int().min(0).max(3).optional(),
+                commonWrongAnswer: z.string().trim().max(80).optional().default(""),
+              })).max(12),
               formulaSummaryTex: z.string().trim().max(2000).default(""),
             }),
             deadlineMs: 120000, attemptTimeoutMs: 25_000,
           });
+          const validation = validateDiagnosisEntries({
+            questionType: candidate.questionType, entries: generated.diagnoses,
+            options: candidate.options, correctAnswer: candidate.answerTex,
+          });
+          if (!validation.ok) return null;
           return {
-            distractorReasonsJson: JSON.stringify(generated.distractorReasons),
+            distractorReasonsJson: JSON.stringify(generated.diagnoses),
             formulaSummaryTex: generated.formulaSummaryTex,
           };
         },

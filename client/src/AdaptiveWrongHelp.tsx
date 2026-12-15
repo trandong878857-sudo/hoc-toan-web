@@ -162,7 +162,19 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
     </div>;
   }
   return <div className="adaptive-help">
-    {adaptive.distractorReason ? <div className="adaptive-distractor">
+    {adaptive.diagnosis ? <div className="adaptive-distractor adaptive-diagnosis">
+      <b>{adaptive.diagnosis.title}</b>
+      <MathText>{adaptive.diagnosis.reason}</MathText>
+      {adaptive.diagnosis.wrongStatements.length ? <ul>
+        {adaptive.diagnosis.wrongStatements.map((item) => <li key={item.index}>
+          <b>{item.letter})</b> em chọn {item.submitted}, đúng là {item.expected}
+        </li>)}
+      </ul> : null}
+      {adaptive.diagnosis.misconception
+        ? <span>Lỗi thường gặp: {adaptive.diagnosis.misconception}</span>
+        : null}
+      {adaptive.diagnosis.hint ? <span>Gợi ý sửa: {adaptive.diagnosis.hint}</span> : null}
+    </div> : adaptive.distractorReason ? <div className="adaptive-distractor">
       <b>Vì sao phương án {adaptive.distractorReason.option} dễ nhầm?</b>
       <MathText>{adaptive.distractorReason.reason}</MathText>
       {adaptive.distractorReason.misconception
