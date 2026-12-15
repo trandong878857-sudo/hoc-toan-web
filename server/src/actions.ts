@@ -18,9 +18,9 @@ import { assessFrustration } from "./adaptive/frustration";
 import { buildDistractorPrompt, parseDistractorReasons, reasonForOption } from "./adaptive/distractor";
 import { buildSocraticPrompt, canContinueSocratic, MAX_SOCRATIC_TURNS, parseSocraticMessages, socraticTurnCount } from "./adaptive/socratic";
 import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/predictor";
-import { assessItemHealth } from "./adaptive/itemHealth";
+import { runAdaptiveItemHealth } from "./adaptive/itemHealthRun";
 import { classifyAcademicTier, computeInitialMasteryPriors, intakeDomainsForGrade, shouldInsertIntakePrior, INTAKE_DOMAINS } from "./adaptive/intake";
-import { calibrateItemParams, estimateTheta, selectNextItem } from "./adaptive/irt";
+import { estimateTheta, selectNextItem } from "./adaptive/irt";
 import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
 import {
   cutOutlineChunk, currentTermFromMilestones, filterExamsByTerm, rankExam,
@@ -19650,113 +19650,34 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   adaptiveItemHealthRun: defineAction({
-    description: "Admin chạy kiểm tra sức khỏe câu hỏi theo lô nhỏ: câu đủ 30 lượt mà tương quan point-biserial <= 0 bị gắn cờ flagged trong question_adaptive_meta.",
+    description: "Admin chạy kiểm tra sức khỏe câu hỏi + hiệu chuẩn expected_time_ms/difficulty_level từ lượt làm thật (không đoán nhanh, có thời gian): câu đủ 30 lượt hợp lệ được trượt thời gian theo median lượt đúng và difficulty theo passRate/irt_b, kẹp ±1 bậc so với level gốc.",
     request: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
     response: z.object({
       checked: z.number(),
       flagged: z.number(),
+      calibrated: z.number(),
+      updated: z.number(),
+      dryRun: z.boolean(),
       results: z.array(z.object({
         questionSource: z.enum(["bank", "library", "lesson"]),
         questionId: z.number(),
         attempts: z.number(),
+        validAttempts: z.number(),
         pValue: z.number().nullable(),
+        passRate: z.number().nullable(),
         correlation: z.number().nullable(),
         status: z.enum(["ok", "flagged"]),
         irtReady: z.boolean(),
+        expectedTimeMs: z.number(),
+        difficultyLevel: z.number(),
+        calibrated: z.boolean(),
         reason: z.string(),
       })),
     }),
     async handler(ctx, args) {
       requireOwner(ctx);
       const db = ctx.db<typeof schema>();
-      const grouped = await db.select({
-        questionSource: schema.studentAttemptEvents.questionSource,
-        questionId: schema.studentAttemptEvents.questionId,
-        attempts: count(),
-      }).from(schema.studentAttemptEvents)
-        .groupBy(schema.studentAttemptEvents.questionSource, schema.studentAttemptEvents.questionId)
-        .orderBy(desc(count()))
-        .limit(500);
-      const candidates = grouped
-        .filter((row) => row.questionId > 0 && row.attempts >= 30)
-        .slice(0, args.limit);
-      const results: Array<{
-        questionSource: AdaptiveQuestionSource; questionId: number; attempts: number;
-        pValue: number | null; correlation: number | null;
-        status: "ok" | "flagged"; irtReady: boolean; reason: string;
-      }> = [];
-      if (!candidates.length) return { checked: 0, flagged: 0, results };
-
-      // Điểm tổng của học sinh = tỉ lệ đúng trên mọi sự kiện của em
-      // (thang 10), chỉ nạp học sinh đã làm các câu ứng viên.
-      const candidateEvents = await db.select().from(schema.studentAttemptEvents)
-        .where(or(...candidates.map((row) => and(
-          eq(schema.studentAttemptEvents.questionSource, row.questionSource),
-          eq(schema.studentAttemptEvents.questionId, row.questionId),
-        ))));
-      const studentIds = [...new Set(candidateEvents.map((row) => row.studentId))];
-      const allEvents = studentIds.length
-        ? await db.select({
-          studentId: schema.studentAttemptEvents.studentId,
-          isCorrect: schema.studentAttemptEvents.isCorrect,
-        }).from(schema.studentAttemptEvents)
-          .where(inArray(schema.studentAttemptEvents.studentId, studentIds))
-        : [];
-      const totals = new Map<number, { correct: number; total: number }>();
-      for (const row of allEvents) {
-        const entry = totals.get(row.studentId) ?? { correct: 0, total: 0 };
-        entry.total += 1;
-        if (row.isCorrect) entry.correct += 1;
-        totals.set(row.studentId, entry);
-      }
-
-      let flagged = 0;
-      for (const candidate of candidates) {
-        const samples = candidateEvents
-          .filter((row) => row.questionSource === candidate.questionSource
-            && row.questionId === candidate.questionId)
-          .map((row) => {
-            const total = totals.get(row.studentId);
-            return {
-              correct: row.isCorrect,
-              totalScore: total && total.total ? (total.correct / total.total) * 10 : 0,
-              isRapidGuess: row.isRapidGuess,
-            };
-          });
-        const assessment = assessItemHealth(samples);
-        if (assessment.status === "flagged") flagged += 1;
-        const calibrated = calibrateItemParams(samples.filter((s) => !s.isRapidGuess));
-        const existing = await getAdaptiveMeta(ctx, candidate.questionSource, candidate.questionId);
-        if (existing) {
-          // Không tự gỡ cờ disabled do người đặt; chỉ cập nhật ok/flagged.
-          if (existing.healthStatus !== "disabled") {
-            await db.update(schema.questionAdaptiveMeta).set({
-              healthStatus: assessment.status,
-              healthReason: assessment.reason,
-              ...(calibrated ? { irtA: calibrated.a, irtB: calibrated.b, irtC: calibrated.c } : {}),
-            }).where(eq(schema.questionAdaptiveMeta.id, existing.id));
-          }
-        } else {
-          await db.insert(schema.questionAdaptiveMeta).values({
-            questionSource: candidate.questionSource,
-            questionId: candidate.questionId,
-            healthStatus: assessment.status,
-            healthReason: assessment.reason,
-            ...(calibrated ? { irtA: calibrated.a, irtB: calibrated.b, irtC: calibrated.c } : {}),
-          });
-        }
-        results.push({
-          questionSource: candidate.questionSource,
-          questionId: candidate.questionId,
-          attempts: assessment.attempts,
-          pValue: assessment.pValue,
-          correlation: assessment.correlation,
-          status: assessment.status,
-          irtReady: calibrated !== null,
-          reason: assessment.reason,
-        });
-      }
-      return { checked: results.length, flagged, results };
+      return runAdaptiveItemHealth(db, { limit: args.limit });
     },
   }),
 

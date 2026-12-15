@@ -74,3 +74,68 @@ export function assessItemHealth(samples: ItemAttemptSample[]): ItemHealthAssess
         : `Tương quan ${correlation.toFixed(3)} > 0 sau ${attempts} lượt.`,
   };
 }
+
+// ===== Hiệu chuẩn expected_time_ms + difficulty_level từ lượt thật =====
+export interface CalibrationAttemptSample {
+  correct: boolean;
+  timeSpentMs: number;
+  isRapidGuess?: boolean;
+}
+export interface ItemCalibrationInput {
+  samples: CalibrationAttemptSample[];
+  currentExpectedMs: number;
+  originalLevel: number;
+  irtB?: number | null;
+}
+export interface ItemCalibration {
+  validAttempts: number;
+  correctAttempts: number;
+  passRate: number | null;
+  medianCorrectMs: number | null;
+  expectedTimeMs: number;
+  difficultyLevel: number;
+  calibrated: boolean;
+  difficultySource: "irt_b" | "pass_rate" | "unchanged";
+}
+const clamp=(v:number,lo:number,hi:number)=>Math.min(hi,Math.max(lo,v));
+export function medianMs(values:number[]):number|null{
+  const sorted=values.filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+  if(!sorted.length)return null;
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2?sorted[mid]!:((sorted[mid-1]!+sorted[mid]!)/2);
+}
+export function difficultyFromPassRate(passRate:number):number{
+  if(passRate>=0.85)return 1;
+  if(passRate>=0.60)return 2;
+  if(passRate>=0.35)return 3;
+  return 4;
+}
+export function difficultyFromIrtB(irtB:number):number{
+  if(irtB<-1.0)return 1;
+  if(irtB<0.2)return 2;
+  if(irtB<1.2)return 3;
+  return 4;
+}
+/** Chỉ dùng lượt không đoán nhanh và có thời gian > 0. Dưới 30 lượt
+ * giữ nguyên; expected chỉ trượt khi >=10 lượt đúng; difficulty dịch
+ * tối đa ±1 bậc so với level gốc. Hàm thuần, không chạm trường khác. */
+export function calibrateExpectedTimeAndDifficulty(input:ItemCalibrationInput):ItemCalibration{
+  const valid=input.samples.filter(s=>!s.isRapidGuess&&Number.isFinite(s.timeSpentMs)&&s.timeSpentMs>0);
+  const correct=valid.filter(s=>s.correct);
+  const originalLevel=clamp(Math.round(Number.isFinite(input.originalLevel)?input.originalLevel:2),1,4);
+  const currentExpectedMs=Number.isFinite(input.currentExpectedMs)&&input.currentExpectedMs>0?input.currentExpectedMs:60000;
+  const passRate=valid.length?correct.length/valid.length:null;
+  const medianCorrectMs=correct.length>=10?medianMs(correct.map(s=>s.timeSpentMs)):null;
+  if(valid.length<ITEM_HEALTH_MIN_ATTEMPTS){
+    return {validAttempts:valid.length,correctAttempts:correct.length,passRate,medianCorrectMs,expectedTimeMs:currentExpectedMs,difficultyLevel:originalLevel,calibrated:false,difficultySource:"unchanged"};
+  }
+  const expectedTimeMs=medianCorrectMs===null?currentExpectedMs:clamp(Math.round(0.5*currentExpectedMs+0.5*medianCorrectMs),20000,300000);
+  let rawDifficulty:number; let difficultySource:"irt_b"|"pass_rate";
+  if(valid.length>=200&&input.irtB!==null&&input.irtB!==undefined&&Number.isFinite(input.irtB)){
+    rawDifficulty=difficultyFromIrtB(input.irtB); difficultySource="irt_b";
+  }else{
+    rawDifficulty=difficultyFromPassRate(passRate??0); difficultySource="pass_rate";
+  }
+  const difficultyLevel=clamp(rawDifficulty,originalLevel-1,originalLevel+1);
+  return {validAttempts:valid.length,correctAttempts:correct.length,passRate,medianCorrectMs,expectedTimeMs,difficultyLevel:clamp(difficultyLevel,1,4),calibrated:true,difficultySource};
+}

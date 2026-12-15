@@ -57,3 +57,34 @@ describe("assessItemHealth", () => {
     expect(assessItemHealth(data).status).toBe("ok");
   });
 });
+
+import { calibrateExpectedTimeAndDifficulty } from "./itemHealth";
+describe("calibrateExpectedTimeAndDifficulty",()=>{
+  const mk=(n:number,correct:number,ms:number,rapid=0)=>[
+    ...Array.from({length:correct},()=>({correct:true,timeSpentMs:ms})),
+    ...Array.from({length:n-correct},()=>({correct:false,timeSpentMs:ms})),
+    ...Array.from({length:rapid},()=>({correct:true,timeSpentMs:1000,isRapidGuess:true})),
+    {correct:true,timeSpentMs:0},
+  ];
+  test("<30 lượt hợp lệ giữ nguyên, rapid/time=0 bị loại",()=>{
+    const r=calibrateExpectedTimeAndDifficulty({samples:mk(29,29,10000,20),currentExpectedMs:60000,originalLevel:3});
+    expect(r.validAttempts).toBe(29); expect(r.expectedTimeMs).toBe(60000); expect(r.difficultyLevel).toBe(3); expect(r.calibrated).toBe(false);
+  });
+  test(">=30 trượt median lượt đúng, kẹp thời gian và difficulty ±1",()=>{
+    const r=calibrateExpectedTimeAndDifficulty({samples:mk(40,38,10000),currentExpectedMs:60000,originalLevel:3});
+    expect(r.medianCorrectMs).toBe(10000); expect(r.expectedTimeMs).toBe(35000);
+    expect(r.passRate).toBeCloseTo(0.95); expect(r.difficultyLevel).toBe(2); // raw 1, gốc 3 -> chỉ xuống 2
+    const slow=calibrateExpectedTimeAndDifficulty({samples:mk(30,10,900000),currentExpectedMs:240000,originalLevel:1});
+    expect(slow.expectedTimeMs).toBe(300000); expect(slow.difficultyLevel).toBe(2); // raw 4 -> chỉ lên 2
+  });
+  test("ít hơn 10 lượt đúng thì không trượt expected",()=>{
+    const r=calibrateExpectedTimeAndDifficulty({samples:mk(30,9,10000),currentExpectedMs:60000,originalLevel:2});
+    expect(r.expectedTimeMs).toBe(60000); expect(r.difficultyLevel).toBe(3);
+  });
+  test(">=200 lượt dùng irt_b và vẫn kẹp ±1",()=>{
+    const r=calibrateExpectedTimeAndDifficulty({samples:mk(200,100,80000),currentExpectedMs:60000,originalLevel:2,irtB:1.5});
+    expect(r.difficultySource).toBe("irt_b"); expect(r.difficultyLevel).toBe(3); expect(r.expectedTimeMs).toBe(70000);
+    const easy=calibrateExpectedTimeAndDifficulty({samples:mk(200,100,80000),currentExpectedMs:60000,originalLevel:4,irtB:-1.5});
+    expect(easy.difficultyLevel).toBe(3);
+  });
+});
