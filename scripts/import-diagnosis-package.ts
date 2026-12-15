@@ -31,7 +31,7 @@ function loadQuestion(source: string, id: number) {
   }
   return null;
 }
-let scanned = 0, valid = 0, updated = 0, skippedExisting = 0;
+let scanned = 0, valid = 0, updated = 0, skippedExisting = 0, skippedBenchmark = 0;
 const errors: Array<{ file: string; line: number; key: string; errors: string[] }> = [];
 const update = db.query(`UPDATE question_adaptive_meta
   SET distractor_reasons_json=?, formula_summary_tex=CASE WHEN ?<>'' AND (formula_summary_tex='' OR ? = 1) THEN ? ELSE formula_summary_tex END
@@ -47,6 +47,7 @@ for (const file of files) {
     try { record = JSON.parse(line); } catch {
       errors.push({ file, line: index + 1, key: "?", errors: ["JSON hỏng"] }); return;
     }
+    if (record.benchmark === true && !process.argv.includes("--include-benchmark")) { skippedBenchmark += 1; return; }
     const source = String(record.questionSource ?? ""), id = Number(record.questionId);
     const key = `${source}:${id}`;
     const question = loadQuestion(source, id);
@@ -75,5 +76,5 @@ for (const file of files) {
   });
 }
 db.close();
-console.log(JSON.stringify({ files: files.length, scanned, valid, updated, skippedExisting, dryRun, force, errorCount: errors.length, errors: errors.slice(0, 50) }, null, 2));
+console.log(JSON.stringify({ files: files.length, scanned, valid, updated, skippedExisting, skippedBenchmark, dryRun, force, errorCount: errors.length, errors: errors.slice(0, 50) }, null, 2));
 if (errors.length) process.exitCode = 1;
