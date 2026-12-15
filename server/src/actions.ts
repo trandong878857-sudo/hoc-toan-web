@@ -31,6 +31,7 @@ import {
   paginateExams, resolveIncludePastTerms, resolveLibraryPagination,
 } from "./adaptive/recommendationPlan";
 import { aiAttemptTimeoutMs, aiRouter, type AiProvider } from "./aiRouter";
+import { runAdaptiveMetaBackfill } from "./adaptive/metaBackfill";
 
 // Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
 // trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
@@ -19506,6 +19507,55 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
       return { results };
+    },
+  }),
+
+  adaptiveBackfillMeta: defineAction({
+    description: "Admin quét/điền metadata thích ứng cho toàn bộ câu cũ: tầng 1 thuần quy tắc (bank/library/lesson + kỳ thi từ tiêu đề), tầng 2 AI theo lô nhỏ điền distractor/formula còn trống. Không ghi đè dữ liệu hợp lệ trừ force.",
+    request: z.object({
+      dryRun: z.boolean().default(false),
+      force: z.boolean().default(false),
+      tier1Only: z.boolean().default(false),
+      aiLimit: z.number().int().min(0).max(100).default(20),
+    }),
+    response: z.object({
+      scanned: z.number(),
+      created: z.number(),
+      updatedByRules: z.number(),
+      aiEnriched: z.number(),
+      remainingWithoutDistractor: z.number(),
+      termUpdated: z.number(),
+      dryRun: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return runAdaptiveMetaBackfill(db, {
+        dryRun: args.dryRun,
+        force: args.force,
+        aiLimit: args.tier1Only ? 0 : args.aiLimit,
+        enrich: async (candidate) => {
+          // Tầng 2 dùng đúng aiRouter/cooldown/fail-fast trong aiComplete
+          // và prompt distractor sẵn có; chỉ nhận distractor + formula,
+          // không để AI ghi đè mã/mức/thời gian tầng 1 đã chuẩn hoá.
+          const generated = await aiComplete(ctx, {
+            prompt: `${buildDistractorPrompt(candidate)}\n\n- formulaSummaryTex: tóm tắt công thức cốt lõi của câu này dạng TeX ngắn (1-3 dòng), rỗng nếu câu không cần công thức.`,
+            schema: z.object({
+              distractorReasons: z.array(z.object({
+                option: z.string().trim().min(1).max(4),
+                reason: z.string().trim().min(1).max(600),
+                misconception: z.string().trim().max(120).optional().default(""),
+              })).max(8),
+              formulaSummaryTex: z.string().trim().max(2000).default(""),
+            }),
+            deadlineMs: 120000, attemptTimeoutMs: 25_000,
+          });
+          return {
+            distractorReasonsJson: JSON.stringify(generated.distractorReasons),
+            formulaSummaryTex: generated.formulaSummaryTex,
+          };
+        },
+      });
     },
   }),
 

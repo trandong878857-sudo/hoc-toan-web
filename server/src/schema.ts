@@ -1205,6 +1205,9 @@ export const questionAdaptiveMeta = sqliteTable("question_adaptive_meta", {
   irtB: real("irt_b"),
   irtC: real("irt_c"),
   distractorReasonsJson: text("distractor_reasons_json").notNull().default("[]"),
+  // Tóm tắt công thức riêng của câu (migration 0060), AI tầng 2 điền
+  // khi trống; rỗng thì phía hiển thị dùng formula của nút kiến thức.
+  formulaSummaryTex: text("formula_summary_tex").notNull().default(""),
   expectedTimeMs: integer("expected_time_ms").notNull().default(60000),
   healthStatus: text("health_status", { enum: ["ok", "flagged", "disabled"] }).notNull().default("ok"),
   healthReason: text("health_reason").notNull().default(""),

@@ -414,6 +414,13 @@
    "when": 1797252663388,
    "tag": "0059_student_intake_assessment",
    "breakpoints": true
+  },
+  {
+   "idx": 59,
+   "version": "6",
+   "when": 1797302161690,
+   "tag": "0060_adaptive_meta_formula_summary",
+   "breakpoints": true
   }
  ]
 }
