@@ -1,7 +1,8 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { formatActionError, toast } from "./Toast";
+import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames } from "./ExamLibrary";
 
 // Khảo sát năng lực đầu vào Step 2 (Alpha 14/12/2026): điểm gần nhất +
 // mảng mạnh/yếu theo lớp. Danh mục mảng lấy từ server
@@ -49,6 +50,11 @@ export function RegisterStepper({ current }: { current: 1 | 2 }) {
   </ol>;
 }
 
+const DOMAIN_LEVELS = [
+  { id: "weak", label: "Yếu" },
+  { id: "mid", label: "Khá" },
+  { id: "strong", label: "Giỏi" },
+] as const;
 
 export function IntakeFields({ grade, domains, value, onChange }: {
   grade: string;
@@ -57,25 +63,15 @@ export function IntakeFields({ grade, domains, value, onChange }: {
   onChange: (next: IntakeValue) => void;
 }) {
   const tier = intakeTierLabel(value.scoreText);
-  const toggle = (kind: "strongDomains" | "weakDomains", code: string) => {
-    const other = kind === "strongDomains" ? "weakDomains" : "strongDomains";
-    const has = value[kind].includes(code);
+  const setDomainLevel = (code: string, level: "weak" | "mid" | "strong") => {
+    const nextWeak = value.weakDomains.filter((c) => c !== code);
+    const nextStrong = value.strongDomains.filter((c) => c !== code);
     onChange({
       ...value,
-      [kind]: has ? value[kind].filter((c) => c !== code) : [...value[kind], code],
-      [other]: value[other].filter((c) => c !== code),
+      weakDomains: level === "weak" ? [...nextWeak, code] : nextWeak,
+      strongDomains: level === "strong" ? [...nextStrong, code] : nextStrong,
     });
   };
-  const chips = (kind: "strongDomains" | "weakDomains") => (
-    <div className="status-chips intake-chips">
-      {domains.map((domain) => (
-        <button key={domain.code} type="button"
-          className={value[kind].includes(domain.code) ? "active" : ""}
-          aria-pressed={value[kind].includes(domain.code)}
-          onClick={() => toggle(kind, domain.code)}>{domain.label}</button>
-      ))}
-    </div>
-  );
   return <div className="intake-fields">
     <div className="field">
       <span>Điểm kiểm tra / thi Toán gần nhất (0–10)</span>
@@ -95,13 +91,31 @@ export function IntakeFields({ grade, domains, value, onChange }: {
         ))}
       </div>
     </div>
-    {grade && domains.length ? <>
-      <div className="field"><span>Phần em thấy tự tin / mạnh</span>{chips("strongDomains")}</div>
-      <div className="field"><span>Phần em thấy còn yếu / hay sai</span>{chips("weakDomains")}</div>
-    </> : <p className="form-note">Chọn khối lớp để hiện các mảng kiến thức của lớp em.</p>}
+    {grade && domains.length ? <div className="field">
+      <span>Đánh giá mảng kiến thức lớp {grade}</span>
+      <div className="intake-domain-list">
+        {domains.map((domain) => {
+          const level = value.weakDomains.includes(domain.code)
+            ? "weak"
+            : value.strongDomains.includes(domain.code)
+              ? "strong"
+              : "mid";
+          return <div key={domain.code} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap", padding: "0.35rem 0" }}>
+            <span>{domain.label}</span>
+            <div className="status-chips intake-chips" role="group" aria-label={domain.label}>
+              {DOMAIN_LEVELS.map((opt) => (
+                <button key={opt.id} type="button"
+                  className={level === opt.id ? "active" : ""}
+                  aria-pressed={level === opt.id}
+                  onClick={() => setDomainLevel(domain.code, opt.id)}>{opt.label}</button>
+              ))}
+            </div>
+          </div>;
+        })}
+      </div>
+    </div> : <p className="form-note">Chọn khối lớp để hiện các mảng kiến thức của lớp em.</p>}
   </div>;
 }
-
 
 /** Mục đích học tập (bắt buộc) + Kỳ thi hướng tới (lớp 12, chọn nhiều).
  *  Dùng chung Bước 2 đăng ký và màn sửa hồ sơ — cùng lựa chọn, cùng enum
@@ -157,18 +171,39 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
     queryFn: () => api.getStudentIntakeConfig({ sessionToken, grade }),
     retry: false,
   });
+  const libraryList = useQuery({
+    queryKey: ["exam-library-provinces", undefined, sessionToken],
+    queryFn: () => api.listExamLibrary({ sessionToken: sessionToken || undefined, limit: 1 }),
+    retry: false,
+  });
   const [value, setValue] = useState<IntakeValue>(emptyIntakeValue);
-  const [purpose, setPurpose] = useState("");
+  const [selectedProvince, setSelectedProvince] = useState(province);
+  const [selectedSchool, setSelectedSchool] = useState(schoolName);
+  const [purpose, setPurpose] = useState("exam");
   const [examInterests, setExamInterests] = useState<string[]>([]);
   const [formError, setFormError] = useState("");
+  const schoolOptions = useMemo(
+    () => (libraryList.data ? schoolOptionsFor(libraryList.data, selectedProvince) : []),
+    [libraryList.data, selectedProvince],
+  );
+  const catalogNames = useMemo(
+    () => (libraryList.data ? catalogSchoolNames(libraryList.data) : new Set<string>()),
+    [libraryList.data],
+  );
+  const changeProvince = (next: string) => {
+    setSelectedProvince(next);
+    if (selectedSchool && catalogNames.has(selectedSchool) && libraryList.data && !schoolOptionsFor(libraryList.data, next).includes(selectedSchool)) {
+      setSelectedSchool("");
+    }
+  };
   const save = useMutation({
     mutationFn: () => api.saveStudentIntake({
       sessionToken, grade,
       recentMathScore: parseIntakeScore(value.scoreText),
       recentMathScoreLabel: value.scoreLabel,
       strongDomains: value.strongDomains, weakDomains: value.weakDomains,
-      province: province.trim() || undefined,
-      schoolName: schoolName.trim() || undefined,
+      province: selectedProvince.trim() || undefined,
+      schoolName: selectedSchool.trim() || undefined,
       purpose: purpose as "exam" | "reference",
       examInterests: (grade === "12" ? examInterests : []) as ("tn" | "vact" | "dgnl")[],
     }),
@@ -182,17 +217,28 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
   return <div className="intake-step2">
     <RegisterStepper current={2} />
     <p className="gate-note">Cho thầy/cô biết điểm gần nhất, phần mạnh/yếu và mục đích học của em để xếp đề đúng trình độ. Khoảng 1 phút.</p>
+    <p className="form-note">Khối lớp: <strong>Lớp {grade}</strong></p>
     {config.isPending ? <p className="form-note">Đang tải mảng kiến thức lớp {grade}…</p>
       : config.error ? <p className="error">{formatActionError(config.error)}</p>
       : <><IntakeFields grade={grade} domains={config.data?.domains ?? []} value={value} onChange={setValue} />
         <PurposeExamFields grade={grade} purpose={purpose} onPurpose={(next) => { setPurpose(next); setFormError(""); }} examInterests={examInterests} onExamInterests={setExamInterests} radioName="intake-purpose" /></>}
+    <details className="field">
+      <summary>Thông tin trường lớp (không bắt buộc — có thể bổ sung sau)</summary>
+      <div className="field">
+        <span>Tỉnh / Thành phố</span>
+        {libraryList.data ? <ProvinceSelect list={libraryList.data} value={selectedProvince} onChange={changeProvince} ariaLabel="Chọn tỉnh / thành phố" /> : <input value={selectedProvince} onChange={(e) => setSelectedProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" />}
+      </div>
+      <div className="field">
+        <span>Trường học</span>
+        {libraryList.data ? <SchoolCombobox value={selectedSchool} onChange={setSelectedSchool} options={schoolOptions} ariaLabel="Chọn trường đang học" placeholder={selectedProvince ? "Gõ để lọc trong danh sách trường của tỉnh…" : "Chọn tỉnh trước, rồi chọn trường…"} /> : <input value={selectedSchool} onChange={(e) => setSelectedSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" />}
+      </div>
+    </details>
     {formError ? <p className="error">{formError}</p> : null}
     <button type="button" className="primary" disabled={save.isPending} onClick={() => { if (!purpose) { setFormError("Em chọn mục đích học tập giúp thầy/cô nhé."); return; } save.mutate(); }}>
       {save.isPending ? "Đang tạo lộ trình…" : "Hoàn tất & tạo lộ trình"}
     </button>
     <div className="row-actions auth-switch-row">
-      <button type="button" className="text-button" disabled={save.isPending} onClick={onDone}>Bỏ qua, làm sau</button>
+      <button type="button" className="text-button" disabled={save.isPending} onClick={onDone}>Để sau, vào học ngay</button>
     </div>
   </div>;
 }
-
