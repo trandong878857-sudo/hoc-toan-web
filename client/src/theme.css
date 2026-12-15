@@ -377,9 +377,46 @@ p { color: var(--dim); line-height: 1.55; }
 .payment-settings .secondary { margin-top: 12px; }
 
 /* ===== Cài đặt AI (Gemini) ===== */
-.ai-settings { display: grid; gap: 20px; align-content: start; }
+/* Cài đặt AI tối giản: công tắc chuỗi ở trên, cấu hình từng hãng thu
+   vào mục mở rộng — mở trang chỉ thấy chuỗi + 5 dòng hãng. */
+.ai-settings { display: grid; gap: 12px; align-content: start; }
+.ai-settings .studio-heading { margin: 8px 0 4px; gap: 6px; }
+.ai-settings .studio-heading h1 { font-size: clamp(1.9rem, 6vw, 2.8rem); }
+.ai-settings .studio-heading p { margin: 6px 0 0; color: var(--dim); line-height: 1.5; }
+.ai-details { padding: 0; overflow: hidden; }
+.ai-details-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; cursor: pointer; list-style: none; min-height: 52px; }
+.ai-details-summary::-webkit-details-marker { display: none; }
+.ai-details-summary::after { content: "›"; flex: none; color: var(--dim); font-size: 1.3rem; line-height: 1; transition: transform .18s ease; }
+.ai-details[open ] > .ai-details-summary::after { transform: rotate(90deg); }
+.ai-details-summary:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.ai-details-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ai-details-title { font-weight: 800; font-size: 1rem; }
+.ai-details-status { margin-left: auto; color: var(--dim); font-size: .78rem; text-align: right; overflow-wrap: anywhere; }
+.ai-details-body { display: grid; gap: 10px; padding: 4px 16px 16px; border-top: 1px solid var(--border); }
+.ai-subhead { margin: 10px 0 0; font-size: .9rem; color: var(--accent); }
+.ai-attempt-details > summary { cursor: pointer; font-weight: 750; font-size: .88rem; padding: 6px 0; }
+.ai-attempt-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (max-width: 560px) {
+  .ai-provider-row { flex-wrap: wrap; }
+  .ai-provider-switch { margin-left: 40px; }
+  .ai-details-status { display: none; }
+}
 .ai-panel { display: grid; gap: 10px; }
 .ai-panel .form-note { margin: 0; }
+.ai-provider-list { display: grid; gap: 8px; }
+.ai-provider-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.ai-provider-row.disabled { opacity: .68; }
+.ai-provider-order { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 850; }
+.ai-provider-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ai-provider-main b { font-size: .98rem; }
+.ai-provider-main p { margin: 0; color: var(--dim); font-size: .8rem; line-height: 1.4; }
+.ai-provider-switch { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .85rem; font-weight: 750; cursor: pointer; padding: 6px 2px; min-height: 40px; }
+.ai-provider-switch:disabled { opacity: .55; cursor: wait; }
+.ai-provider-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 999px; }
+.ai-switch-track { position: relative; flex: none; width: 46px; height: 26px; border-radius: 999px; background: color-mix(in srgb, var(--dim) 45%, transparent); transition: background .18s ease; }
+.ai-switch-thumb { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 999px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .3); transition: transform .18s ease; }
+.ai-provider-switch.on .ai-switch-track { background: var(--accent); }
+.ai-provider-switch.on .ai-switch-thumb { transform: translateX(20px); }
 .ai-model-options { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .ai-model-option { display: grid; gap: 3px; text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; }
 .ai-model-option b { font-size: 1rem; }
@@ -406,6 +443,15 @@ p { color: var(--dim); line-height: 1.55; }
 .ai-attempt-list { display: grid; gap: 8px; }
 .ai-attempt-list h4 { margin: 4px 0 0; font-size: .85rem; }
 .ai-attempt-row { border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 12px; display: grid; gap: 4px; background: var(--bg); }
+/* Nút thùng rác xóa từng mục trong Cài đặt AI: vùng bấm 40px cho màn
+   hẹp, nằm cuối dòng lịch sử thử / cuối hàng nút của key đã lưu. */
+.ai-trash-button { margin-left: auto; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--dim); font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer; }
+.ai-trash-button svg { width: 18px; height: 18px; flex: none; }
+.ai-trash-button:hover { color: #b02a2a; border-color: #b02a2a66; background: #b02a2a0d; }
+.ai-trash-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-trash-button:disabled { opacity: .55; cursor: wait; }
+.row-actions .ai-trash-button { margin-left: 0; }
+:root[data-theme="dark"] .ai-trash-button:hover { color: #ff9c9c; border-color: #ff9c9c66; background: #ff9c9c14; }
 :root[data-theme="dark"] .ai-key-status.tone-ok { color: #5fd39a; }
 :root[data-theme="dark"] .ai-key-status.tone-warn { color: #e8bc55; }
 :root[data-theme="dark"] .ai-key-status.tone-bad, :root[data-theme="dark"] .ai-key-error { color: #ff9c9c; }
@@ -1617,7 +1663,7 @@ button.answer-row:hover { border-color: var(--success); }
 .muse-profile-name { font-size: 1.32rem; font-weight: 800; line-height: 1.2; margin-top: 4px; }
 .muse-profile-status { display: inline-flex; align-items: center; gap: 7px; color: var(--dim); font-size: .92rem; font-weight: 600; }
 .muse-profile-status i { width: 9px; height: 9px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent); flex: none; }
-.muse-pillbar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; background: var(--surface-2); border-radius: 999px; padding: 5px; margin-top: 4px; }
+.muse-pillbar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; background: var(--surface-2); border-radius: 999px; padding: 5px; margin-top: 4px; }
 .muse-pillbar > button { border: 0; background: transparent; border-radius: 999px; min-height: 42px; display: grid; place-items: center; color: var(--dim); padding: 0; }
 .muse-pillbar > button:hover { color: var(--text); }
 .muse-pillbar > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -2926,12 +2972,18 @@ lần trước câu đầu nhóm, viền trái xanh để phân biệt với đ�
 /* ===== Mục 9 — nhãn chữ dưới icon trong thanh pill khung phải HS =====
    Nút pill thành 2 hàng (icon trên, nhãn dưới) để khớp khung phải GV;
    cao hơn một chút cho nhãn đọc được, nhãn dùng font nhỏ đậm. */
-.muse-pillbar > button { display: grid; place-items: center; align-content: center; gap: 2px; min-height: 52px; padding: 6px 2px; }
+/* Icon cố định hàng 20px + căn từ trên: nhãn 1 hay 2 dòng thì icon vẫn thẳng hàng, tab cao bằng nhau. */
+.muse-pillbar > button { display: grid; place-items: center; align-content: start; grid-template-rows: 20px auto; gap: 3px; min-height: 56px; padding: 7px 2px 6px; }
+.muse-pillbar > button > svg { display: block; }
 /* Thanh lọc khung phải (review HS 12/12): nhãn dài như "Lịch sử làm
    bài" phải xuống dòng trong nút, không cắt/chồng lên khung hồ sơ. */
-.muse-pillbar { grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 100%; }
+/* Học sinh có 4 tab (Điểm số/Lịch sử/Video đã lưu/Giao diện) chia đều 4 cột;
+   giáo viên 3 tab — rule 3 cột phải thắng rule chung phía trên (trước đây
+   rule 5 cột ở cuối file đè mất, cả hai phía đều lệch — Alpha 15/12). */
+.muse-pillbar { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 100%; }
+.muse-pillbar.teacher-pillbar-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .muse-pillbar > button { min-width: 0; }
-.muse-pill-label { display: block; font-size: .6rem; font-weight: 700; line-height: 1.15; text-align: center; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.muse-pill-label { display: block; font-size: .6rem; font-weight: 700; line-height: 1.15; text-align: center; white-space: normal; overflow-wrap: break-word; max-width: 100%; }
 .student-rail-right { overflow-x: hidden; }
 
 /* ===== Mục 6 — bảng giao nhiệm vụ (AssignTaskSheet) =====
@@ -3321,6 +3373,17 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .paper-scan-question.wrong { border-color: var(--danger); }
 .paper-scan-question span { color: var(--dim); }
 
-.intake-steps { margin: 0 0 8px; color: var(--dim); font-size: 0.92em; }
+/* Thanh bước đăng ký học sinh (1 Tài khoản → 2 Khảo sát năng lực):
+   vòng số nối bằng thanh tiến trình, bước hiện tại nổi bật màu nhấn. */
+.register-stepper { display: flex; align-items: flex-start; gap: 10px; margin: 2px 0 14px; padding: 0; list-style: none; }
+.register-stepper-step { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; text-align: center; }
+.register-stepper-dot { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--border); background: var(--surface); color: var(--dim); font-size: 1rem; font-weight: 800; line-height: 1; }
+.register-stepper-label { font-size: 0.95em; line-height: 1.25; font-weight: 600; color: var(--dim); }
+.register-stepper-step.is-current .register-stepper-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 20%, transparent); }
+.register-stepper-step.is-current .register-stepper-label { color: var(--accent); font-weight: 800; }
+.register-stepper-step.is-done .register-stepper-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.register-stepper-step.is-done .register-stepper-label { color: var(--text); font-weight: 700; }
+.register-stepper-line { flex: 1 1 auto; min-width: 28px; height: 4px; margin-top: 15px; border-radius: 999px; background: var(--border); }
+.register-stepper-line.is-done { background: var(--accent); }
 .intake-fields .field { margin-bottom: 12px; }
 .intake-chips { margin-bottom: 0; }

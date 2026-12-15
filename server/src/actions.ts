@@ -30,7 +30,7 @@ import {
   buildOutlineProgress, buildStudentRecommendationPlan, chunkCompletion,
   paginateExams, resolveIncludePastTerms, resolveLibraryPagination,
 } from "./adaptive/recommendationPlan";
-import { aiAttemptTimeoutMs, aiRouter, type AiProvider } from "./aiRouter";
+import { aiAttemptTimeoutMs, aiRouter, filterEnabledAiProviders, type AiProvider, type AiProviderEnabledMap } from "./aiRouter";
 import { runAdaptiveMetaBackfill } from "./adaptive/metaBackfill";
 import { buildDiagnosisPrompt, diagnoseWrongAnswer, validateDiagnosisEntries, type DiagnosisQuestionType } from "./adaptive/wrongDiagnosis";
 
@@ -1137,6 +1137,27 @@ function geminiToday(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Saigon" });
 }
 
+// Trạng thái bật/tắt từng hãng AI (migration 0061): đọc cột enabled của
+// 5 bảng settings; chưa có dòng settings = bật (giữ hành vi cũ). Router
+// (aiComplete) dùng map này để bỏ qua hẳn hãng đang tắt.
+async function aiProviderEnabledMap(ctx: Ctx): Promise<Record<AiProvider, boolean>> {
+  const db = ctx.db<typeof schema>();
+  const [geminiWeb, gemini, groq, freellmapi, openrouter] = await Promise.all([
+    db.select({ enabled: schema.geminiWebSettings.enabled }).from(schema.geminiWebSettings).where(eq(schema.geminiWebSettings.id, 1)).limit(1),
+    db.select({ enabled: schema.geminiSettings.enabled }).from(schema.geminiSettings).where(eq(schema.geminiSettings.id, 1)).limit(1),
+    db.select({ enabled: schema.groqSettings.enabled }).from(schema.groqSettings).where(eq(schema.groqSettings.id, 1)).limit(1),
+    db.select({ enabled: schema.freellmapiSettings.enabled }).from(schema.freellmapiSettings).where(eq(schema.freellmapiSettings.id, 1)).limit(1),
+    db.select({ enabled: schema.openrouterSettings.enabled }).from(schema.openrouterSettings).where(eq(schema.openrouterSettings.id, 1)).limit(1),
+  ]);
+  return {
+    "gemini-web": geminiWeb[0]?.enabled ?? true,
+    gemini: gemini[0]?.enabled ?? true,
+    groq: groq[0]?.enabled ?? true,
+    freellmapi: freellmapi[0]?.enabled ?? true,
+    openrouter: openrouter[0]?.enabled ?? true,
+  };
+}
+
 async function currentGeminiModel(ctx: Ctx): Promise<string> {
   const db = ctx.db<typeof schema>();
   const [row] = await db.select().from(schema.geminiSettings).where(eq(schema.geminiSettings.id, 1)).limit(1);
@@ -1304,6 +1325,9 @@ function parseGeminiJson(text: string): { ok: true; value: unknown } | { ok: fal
 type VendorOutcome<T> =
   | { kind: "success"; data: T }
   | { kind: "no_keys" }
+  // Hãng đang bị chủ sở hữu tắt trong Cài đặt AI: router bỏ qua hoàn
+  // toàn (không gọi, không chờ), chuyển thẳng sang hãng kế tiếp.
+  | { kind: "disabled" }
   // Mọi key của hãng đang cooldown (aiRouter): aiComplete chuyển hãng
   // ngay, chỉ quay lại bằng safety valve (key hết hạn sớm nhất) khi
   // không hãng nào xử lý được.
@@ -1321,6 +1345,10 @@ type AiChainOpts<T> = {
   deadlineAt?: number;
   attemptTimeoutMs?: number;
   force?: boolean;
+  // Model chỉ định riêng cho lượt này (vision): FreeLLMAPI dùng chain
+  // vision riêng, OpenRouter dùng model VL — không dùng model mặc định
+  // của lượt chữ.
+  modelOverride?: string;
 };
 
 // Một vòng gọi Gemini: xoay vòng qua các key đang bật cho tới khi một key
@@ -1451,18 +1479,44 @@ async function aiComplete<T>(ctx: Ctx, opts: {
     // routing chỉ tác động TRONG từng hãng (aiRouter) và việc bỏ qua
     // hãng đang cooldown để chuyển hãng kế tiếp ngay thay vì đốt ngân
     // sách chờ một hãng vừa lỗi.
-    const providers: {
-      key: AiProvider; label: string; noKeysNote: string; noKeysPart: string;
+    // Lượt CÓ ẢNH chỉ đi nhóm vision: Gemini API → FreeLLMAPI chain
+    // vision riêng (không dùng auto dùng chung) → OpenRouter VL. Bỏ qua
+    // hẳn Gemini Web (chỉ nhận chữ) và Groq (model text-only); hết
+    // đường vision thì báo lỗi rõ, không tụt xuống model text-only.
+    const hasImages = (opts.images?.length ?? 0) > 0;
+    const allProviders: {
+      key: AiProvider; label: string; vision: boolean; noKeysNote: string; noKeysPart: string;
       run: (force: boolean) => Promise<VendorOutcome<T>>;
     }[] = [
-      { key: "gemini-web", label: "Gemini Web (Pro)", noKeysNote: "chưa cấu hình cầu nối (chưa lưu Bridge URL + Secret hoặc probe chưa qua)", noKeysPart: "chưa cấu hình cầu nối hoặc probe chưa qua.", run: (force) => runGeminiWebChain(ctx, { ...chainOpts, force }) },
-      { key: "gemini", label: "Gemini", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGeminiChain(ctx, { ...chainOpts, force }) },
-      { key: "groq", label: "Groq", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGroqChain(ctx, { ...chainOpts, force }) },
-      { key: "freellmapi", label: "FreeLLMAPI", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runFreeLLMAPIChain(ctx, { ...chainOpts, force }) },
-      { key: "openrouter", label: "OpenRouter", noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runOpenRouterChain(ctx, { ...chainOpts, force }) },
+      { key: "gemini-web", label: "Gemini Web (Pro)", vision: false, noKeysNote: "chưa cấu hình cầu nối (chưa lưu Bridge URL + Secret hoặc probe chưa qua)", noKeysPart: "chưa cấu hình cầu nối hoặc probe chưa qua.", run: (force) => runGeminiWebChain(ctx, { ...chainOpts, force }) },
+      { key: "gemini", label: "Gemini", vision: true, noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGeminiChain(ctx, { ...chainOpts, force }) },
+      { key: "groq", label: "Groq", vision: false, noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: (force) => runGroqChain(ctx, { ...chainOpts, force }) },
+      { key: "freellmapi", label: "FreeLLMAPI", vision: true, noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: async (force) => {
+        if (!hasImages) return runFreeLLMAPIChain(ctx, { ...chainOpts, force });
+        const settings = await currentFreeLLMAPISettings(ctx);
+        return runFreeLLMAPIChain(ctx, { ...chainOpts, force, modelOverride: settings.visionModel });
+      } },
+      { key: "openrouter", label: "OpenRouter", vision: true, noKeysNote: "chưa có key đang bật", noKeysPart: "chưa có key đang bật.", run: async (force) => {
+        if (!hasImages) return runOpenRouterChain(ctx, { ...chainOpts, force });
+        const current = await currentOpenRouterModel(ctx);
+        const visionModel = OPENROUTER_MODELS.some((item) => item.id === current) ? current : DEFAULT_OPENROUTER_MODEL;
+        return runOpenRouterChain(ctx, { ...chainOpts, force, modelOverride: visionModel });
+      } },
     ];
+    const providers = hasImages ? allProviders.filter((provider) => provider.vision) : allProviders;
     const outcomes = new Map<AiProvider, VendorOutcome<T>>();
+    // Công tắc bật/tắt từng hãng: hãng đang tắt bị bỏ qua hoàn toàn
+    // (không gọi, không chờ), vẫn ghi vào tiến trình/lỗi để giáo viên
+    // thấy lượt gọi đã qua hãng nào. Safety valve ở dưới chỉ xét hãng
+    // đang cooldown nên không bao giờ gọi lại hãng đã tắt.
+    const providerEnabled: AiProviderEnabledMap = await aiProviderEnabledMap(ctx);
+    const enabledProviders = new Set(filterEnabledAiProviders(providers, providerEnabled).map((provider) => provider.key));
     for (const provider of providers) {
+      if (!enabledProviders.has(provider.key)) {
+        outcomes.set(provider.key, { kind: "disabled" });
+        progress.attempted.push(`${provider.label} — đang tắt trong Cài đặt AI`);
+        continue;
+      }
       progress.current = provider.label;
       const outcome = await provider.run(false);
       if (outcome.kind === "success") return outcome.data;
@@ -1470,10 +1524,22 @@ async function aiComplete<T>(ctx: Ctx, opts: {
       outcomes.set(provider.key, outcome);
       progress.attempted.push(outcome.kind === "no_keys"
         ? `${provider.label} — ${provider.noKeysNote}`
-        : `${provider.label} — ${outcome.error}`);
+        : outcome.kind === "disabled"
+          ? `${provider.label} — đang tắt trong Cài đặt AI`
+          : `${provider.label} — ${outcome.error}`);
     }
-    if (providers.every((provider) => outcomes.get(provider.key)?.kind === "no_keys")) {
-      throw new GeminiConfigError("Chưa có đường AI nào khả dụng. Hãy vào mục Cài đặt AI trong trang quản trị: cấu hình cầu nối Gemini Web (Pro) (Bridge URL + Bridge Secret, probe phải qua), hoặc thêm ít nhất một API key Gemini (miễn phí từ Google AI Studio), Groq (miễn phí từ Groq Console), FreeLLMAPI (key thống nhất lấy trong dashboard FreeLLMAPI trên máy chủ) hoặc OpenRouter (miễn phí từ openrouter.ai) rồi thử lại.");
+    if (providers.every((provider) => outcomes.get(provider.key)?.kind === "disabled")) {
+      throw new GeminiConfigError(hasImages
+        ? "Cả ba hãng vision (Gemini API, FreeLLMAPI, OpenRouter) đang tắt trong Cài đặt AI nên lượt có ảnh không đi đường nào — app không chuyển lượt ảnh sang model chỉ đọc chữ. Hãy vào mục Cài đặt AI, bật lại ít nhất một hãng vision rồi thử lại."
+        : "Cả năm hãng AI đang tắt trong Cài đặt AI nên lượt gọi không đi đường nào. Hãy vào mục Cài đặt AI, bật lại ít nhất một hãng rồi thử lại.");
+    }
+    if (providers.every((provider) => {
+      const kind = outcomes.get(provider.key)?.kind;
+      return kind === "no_keys" || kind === "disabled";
+    })) {
+      throw new GeminiConfigError(hasImages
+        ? "Chưa có đường vision nào khả dụng cho lượt có ảnh. Lượt ảnh chỉ đi Gemini API → FreeLLMAPI chain vision riêng → OpenRouter VL, không đi Groq hay model chỉ đọc chữ. Hãy vào mục Cài đặt AI: bật lại hãng vision đang tắt (nếu có), thêm key Gemini/OpenRouter, hoặc thêm key thống nhất FreeLLMAPI và tạo chain vision trong dashboard FreeLLMAPI rồi thử lại."
+        : "Chưa có đường AI nào khả dụng. Hãy vào mục Cài đặt AI trong trang quản trị: bật lại hãng đang tắt (nếu có), cấu hình cầu nối Gemini Web (Pro) (Bridge URL + Bridge Secret, probe phải qua), hoặc thêm ít nhất một API key Gemini (miễn phí từ Google AI Studio), Groq (miễn phí từ Groq Console), FreeLLMAPI (key thống nhất lấy trong dashboard FreeLLMAPI trên máy chủ) hoặc OpenRouter (miễn phí từ openrouter.ai) rồi thử lại.");
     }
     // Safety valve: không hãng nào xử lý được mà có hãng bị bỏ qua vì
     // cooldown → thử đúng một lượt với key hết cooldown sớm nhất của
@@ -1490,15 +1556,18 @@ async function aiComplete<T>(ctx: Ctx, opts: {
       if (outcome.kind === "success") return outcome.data;
       if (outcome.kind === "failed" && outcome.fatal) throw new Error(outcome.error);
       outcomes.set(valve.provider.key, outcome);
-      progress.attempted.push(`${valve.provider.label} (thử lại key hết chờ sớm nhất) — ${outcome.kind === "no_keys" ? valve.provider.noKeysNote : outcome.error}`);
+      progress.attempted.push(`${valve.provider.label} (thử lại key hết chờ sớm nhất) — ${outcome.kind === "no_keys" ? valve.provider.noKeysNote : outcome.kind === "disabled" ? "đang tắt trong Cài đặt AI" : outcome.error}`);
     }
     const parts = providers.map((provider) => {
       const outcome = outcomes.get(provider.key);
+      if (outcome?.kind === "disabled") return `${provider.label}: đang tắt trong Cài đặt AI.`;
       return outcome && outcome.kind !== "no_keys" && outcome.kind !== "success"
         ? `${provider.label}: ${outcome.error}`
         : `${provider.label}: ${provider.noKeysPart}`;
     });
-    throw new Error(`Cả năm đường AI đều chưa xử lý được lượt gọi này. ${parts.join(" ")} Hãy thử lại sau ít phút hoặc kiểm tra cầu nối và các key trong mục Cài đặt AI.`);
+    throw new Error(hasImages
+      ? `Cả ba đường vision đều chưa xử lý được lượt có ảnh này (app không chuyển lượt ảnh sang model chỉ đọc chữ). ${parts.join(" ")} Hãy thử lại sau ít phút hoặc kiểm tra các key/chain vision trong mục Cài đặt AI.`
+      : `Cả năm đường AI đều chưa xử lý được lượt gọi này. ${parts.join(" ")} Hãy thử lại sau ít phút hoặc kiểm tra cầu nối và các key trong mục Cài đặt AI.`);
   })();
   if (!opts.deadlineMs) return work;
   // Đếm key Gemini đang bật TRƯỚC khi chạy: nếu app chưa lưu key Gemini
@@ -1959,7 +2028,7 @@ async function runOpenRouterChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<Ve
   if (!usable.length) {
     return { kind: "failed", fatal: false, error: `Tất cả API key OpenRouter đang bật đều đã chạm trần ${OPENROUTER_FREE_DAILY_LIMIT} lượt/ngày của gói miễn phí (theo bộ đếm của app). Hạn mức hồi vào ngày mai; muốn nâng trần lên 1.000 lượt/ngày phải mua credit một lần trong OpenRouter — app không tự làm việc đó.` };
   }
-  const model = await currentOpenRouterModel(ctx);
+  const model = opts.modelOverride ?? await currentOpenRouterModel(ctx);
   const responseSchemaJson = geminiSchemaJson(opts.schema);
   const offset = usable.length ? (((opts.rotationOffset ?? 0) % usable.length) + usable.length) % usable.length : 0;
   const rotated = [...usable.slice(offset), ...usable.slice(0, offset)];
@@ -2098,12 +2167,26 @@ function normalizeFreeLLMAPIUrl(raw: string): string | null {
   return value;
 }
 
-function normalizeFreeLLMAPISettings(row: { model?: string | null; baseUrl?: string | null } | undefined): { model: string; baseUrl: string } {
+const DEFAULT_FREELLMAPI_VISION_MODEL = "auto:vision";
+
+function normalizeFreeLLMAPISettings(row: { model?: string | null; baseUrl?: string | null; visionModel?: string | null } | undefined): { model: string; baseUrl: string; visionModel: string } {
   const model = typeof row?.model === "string" && row.model.trim() && row.model.trim().length <= 160 ? row.model.trim() : DEFAULT_FREELLMAPI_MODEL;
-  return { model, baseUrl: normalizeFreeLLMAPIUrl(row?.baseUrl ?? "") ?? DEFAULT_FREELLMAPI_BASE_URL };
+  const visionRaw = typeof row?.visionModel === "string" ? row.visionModel.trim() : "";
+  const visionModel = visionRaw && visionRaw.length <= 160 && !isSharedFreeLLMAPIChain(visionRaw)
+    ? visionRaw
+    : DEFAULT_FREELLMAPI_VISION_MODEL;
+  return { model, baseUrl: normalizeFreeLLMAPIUrl(row?.baseUrl ?? "") ?? DEFAULT_FREELLMAPI_BASE_URL, visionModel };
 }
 
-async function currentFreeLLMAPISettings(ctx: Ctx): Promise<{ model: string; baseUrl: string }> {
+// Chain dùng chung chữ/ảnh của FreeLLMAPI — lượt ảnh không được dùng
+// các model này; chỉ nhận chain đặt tên riêng (auto:<tên>) hoặc một
+// model vision cụ thể.
+function isSharedFreeLLMAPIChain(model: string): boolean {
+  const value = model.trim().toLowerCase();
+  return ["auto", "fusion", "auto:smart", "auto:fast", "auto:cheap", "auto:budget", "auto:intelligence", "auto:speed", "auto:reliable", "auto:balanced", "auto:active", "auto:default"].includes(value);
+}
+
+async function currentFreeLLMAPISettings(ctx: Ctx): Promise<{ model: string; baseUrl: string; visionModel: string }> {
   const db = ctx.db<typeof schema>();
   const rows = await db.select().from(schema.freellmapiSettings).where(eq(schema.freellmapiSettings.id, 1)).limit(1);
   return normalizeFreeLLMAPISettings(rows[0]);
@@ -2189,7 +2272,7 @@ async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<Ve
     tried += 1;
     const attemptStartedAt = Date.now();
     const attemptDeadline = attemptStartedAt + aiAttemptTimeoutMs({ hasImages: (opts.images?.length ?? 0) > 0, deadlineAt: opts.deadlineAt, overrideMs: opts.attemptTimeoutMs, nowMs: attemptStartedAt });
-    const attempt = await callFreeLLMAPIOnce(ctx, key.keyPlain, settings.baseUrl, settings.model, opts.prompt, opts.images ?? [], responseSchemaJson, attemptDeadline);
+    const attempt = await callFreeLLMAPIOnce(ctx, key.keyPlain, settings.baseUrl, opts.modelOverride ?? settings.model, opts.prompt, opts.images ?? [], responseSchemaJson, attemptDeadline);
     await recordFreeLLMAPIAttempt(ctx, key, attempt);
     if (!attempt.ok) aiRouter.recordFailure("freellmapi", key.id, attempt);
     if (attempt.ok) {
@@ -2206,7 +2289,16 @@ async function runFreeLLMAPIChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<Ve
       allRateLimited = false;
       continue;
     }
-    if (attempt.fatal) return { kind: "failed", fatal: true, error: `FreeLLMAPI từ chối yêu cầu (HTTP 400): ${attempt.error}` };
+    if (attempt.fatal) {
+      // Lượt vision chỉ định chain/model riêng: 400 thường là chain
+      // vision chưa tạo trong dashboard hoặc model vision không có —
+      // lỗi riêng của đường FreeLLMAPI, phải rơi xuống OpenRouter VL
+      // chứ không dừng cả chuỗi.
+      if (opts.modelOverride) {
+        return { kind: "failed", fatal: false, error: `FreeLLMAPI từ chối lượt vision với model/chain “${opts.modelOverride}” (HTTP 400): ${attempt.error} Hãy tạo chain vision (chỉ gồm model đọc được ảnh) trong dashboard FreeLLMAPI hoặc đổi model vision trong Cài đặt AI.` };
+      }
+      return { kind: "failed", fatal: true, error: `FreeLLMAPI từ chối yêu cầu (HTTP 400): ${attempt.error}` };
+    }
     // Timeout là bệnh của router/hãng bên dưới lúc đó, không phải của
     // từng key: thử key khác cũng gặp đúng router đang chậm và chỉ đốt
     // nốt ngân sách của request — dừng vòng key ngay, chuyển hãng khác.
@@ -10531,6 +10623,16 @@ export const Actions = {
     description: "Đọc cấu hình AI của giáo viên: cấu hình cầu nối Gemini Web (Pro) ở dạng che (đầu chuỗi), model đang chọn và danh sách API key ở dạng che kèm trạng thái/lượt gọi hôm nay cho cả Gemini (chính), Groq (dự phòng), FreeLLMAPI (router tự host, trước OpenRouter) và OpenRouter (dự phòng cuối, chỉ model miễn phí).",
     request: z.object({}),
     response: z.object({
+      // Công tắc bật/tắt từng hãng trong chuỗi AI (thứ tự cố định
+      // 1 Gemini Web → 2 Gemini API → 3 Groq → 4 FreeLLMAPI →
+      // 5 OpenRouter); hãng tắt bị router bỏ qua hoàn toàn.
+      providerEnabled: z.object({
+        geminiWeb: z.boolean(),
+        gemini: z.boolean(),
+        groq: z.boolean(),
+        freellmapi: z.boolean(),
+        openrouter: z.boolean(),
+      }),
       model: z.string(),
       models: z.array(z.object({ id: z.string(), label: z.string() })),
       keys: z.array(z.object({
@@ -10587,6 +10689,7 @@ export const Actions = {
       // "fusion" hoặc model tự nhập; freellmapiBaseUrl là địa chỉ đầu
       // API của router trên máy chủ.
       freellmapiModel: z.string(),
+      freellmapiVisionModel: z.string(),
       freellmapiModels: z.array(z.object({ id: z.string(), label: z.string() })),
       freellmapiBaseUrl: z.string(),
       freellmapiKeys: z.array(z.object({
@@ -10640,7 +10743,15 @@ export const Actions = {
       const freellmapiSettingsRow = await currentFreeLLMAPISettings(ctx);
       const geminiWebRow = await currentGeminiWebSettings(ctx);
       const geminiWebAttemptRows = await db.select().from(schema.geminiWebAttempts).orderBy(desc(schema.geminiWebAttempts.id)).limit(8);
+      const providerEnabled = await aiProviderEnabledMap(ctx);
       return {
+        providerEnabled: {
+          geminiWeb: providerEnabled["gemini-web"],
+          gemini: providerEnabled.gemini,
+          groq: providerEnabled.groq,
+          freellmapi: providerEnabled.freellmapi,
+          openrouter: providerEnabled.openrouter,
+        },
         model: await currentGeminiModel(ctx),
         models: GEMINI_MODELS.map((item) => ({ id: item.id, label: item.label })),
         keys: rows.map((row) => ({
@@ -10684,6 +10795,7 @@ export const Actions = {
           createdAt: row.createdAt.toISOString(),
         })),
         freellmapiModel: freellmapiSettingsRow.model,
+        freellmapiVisionModel: freellmapiSettingsRow.visionModel,
         freellmapiModels: FREELLMAPI_MODELS.map((item) => ({ id: item.id, label: item.label })),
         freellmapiBaseUrl: freellmapiSettingsRow.baseUrl,
         freellmapiKeys: freellmapiRows.map((row) => ({
@@ -10716,6 +10828,102 @@ export const Actions = {
           createdAt: row.createdAt.toISOString(),
         })),
       };
+    },
+  }),
+
+  setAiProviderEnabled: defineAction({
+    description: "Bật/tắt một hãng AI trong chuỗi dự phòng (Gemini Web (Pro) → Gemini API → Groq → FreeLLMAPI → OpenRouter): hãng đang tắt bị router bỏ qua hoàn toàn và lượt gọi chuyển sang hãng kế tiếp đang bật, thứ tự chuỗi không đổi. Chỉ chủ sở hữu.",
+    request: z.object({
+      provider: z.enum(["gemini-web", "gemini", "groq", "freellmapi", "openrouter"]),
+      enabled: z.boolean(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      provider: z.enum(["gemini-web", "gemini", "groq", "freellmapi", "openrouter"]),
+      enabled: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      const labels: Record<AiProvider, string> = {
+        "gemini-web": "Gemini Web (Pro)",
+        gemini: "Gemini API",
+        groq: "Groq",
+        freellmapi: "FreeLLMAPI",
+        openrouter: "OpenRouter",
+      };
+      // Upsert vào bảng settings của đúng hãng, giữ nguyên model/cấu
+      // hình đã lưu; chưa có dòng thì tạo với mặc định + trạng thái mới.
+      if (args.provider === "gemini-web") {
+        const [existing] = await db.select({ id: schema.geminiWebSettings.id }).from(schema.geminiWebSettings).where(eq(schema.geminiWebSettings.id, 1)).limit(1);
+        if (existing) await db.update(schema.geminiWebSettings).set({ enabled: args.enabled, updatedAt: now }).where(eq(schema.geminiWebSettings.id, 1));
+        else await db.insert(schema.geminiWebSettings).values({ id: 1, enabled: args.enabled, updatedAt: now });
+      } else if (args.provider === "gemini") {
+        const [existing] = await db.select({ id: schema.geminiSettings.id }).from(schema.geminiSettings).where(eq(schema.geminiSettings.id, 1)).limit(1);
+        if (existing) await db.update(schema.geminiSettings).set({ enabled: args.enabled, updatedAt: now }).where(eq(schema.geminiSettings.id, 1));
+        else await db.insert(schema.geminiSettings).values({ id: 1, enabled: args.enabled, updatedAt: now });
+      } else if (args.provider === "groq") {
+        const [existing] = await db.select({ id: schema.groqSettings.id }).from(schema.groqSettings).where(eq(schema.groqSettings.id, 1)).limit(1);
+        if (existing) await db.update(schema.groqSettings).set({ enabled: args.enabled, updatedAt: now }).where(eq(schema.groqSettings.id, 1));
+        else await db.insert(schema.groqSettings).values({ id: 1, enabled: args.enabled, updatedAt: now });
+      } else if (args.provider === "freellmapi") {
+        const [existing] = await db.select({ id: schema.freellmapiSettings.id }).from(schema.freellmapiSettings).where(eq(schema.freellmapiSettings.id, 1)).limit(1);
+        if (existing) await db.update(schema.freellmapiSettings).set({ enabled: args.enabled, updatedAt: now }).where(eq(schema.freellmapiSettings.id, 1));
+        else await db.insert(schema.freellmapiSettings).values({ id: 1, enabled: args.enabled, updatedAt: now });
+      } else {
+        const [existing] = await db.select({ id: schema.openrouterSettings.id }).from(schema.openrouterSettings).where(eq(schema.openrouterSettings.id, 1)).limit(1);
+        if (existing) await db.update(schema.openrouterSettings).set({ enabled: args.enabled, updatedAt: now }).where(eq(schema.openrouterSettings.id, 1));
+        else await db.insert(schema.openrouterSettings).values({ id: 1, enabled: args.enabled, updatedAt: now });
+      }
+      await logTeacherWork(ctx, args.enabled ? "Bật hãng AI" : "Tắt hãng AI", `${labels[args.provider]} ${args.enabled ? "đã bật lại trong" : "đã tắt khỏi"} chuỗi AI.`);
+      ctx.invalidateQueries();
+      return { ok: true, provider: args.provider, enabled: args.enabled };
+    },
+  }),
+
+  deleteAiAttempt: defineAction({
+    description: "Xóa một dòng lịch sử thử/thêm key của một hãng AI (Gemini Web (Pro), Gemini API, Groq, FreeLLMAPI hoặc OpenRouter) khỏi danh sách các lần thử gần đây trong Cài đặt AI. Chỉ xóa đúng dòng lịch sử đó, không đụng key đã lưu. Chỉ chủ sở hữu.",
+    request: z.object({
+      provider: z.enum(["gemini-web", "gemini", "groq", "freellmapi", "openrouter"]),
+      id: z.number().int().positive(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      provider: z.enum(["gemini-web", "gemini", "groq", "freellmapi", "openrouter"]),
+      id: z.number(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const labels: Record<AiProvider, string> = {
+        "gemini-web": "Gemini Web (Pro)",
+        gemini: "Gemini API",
+        groq: "Groq",
+        freellmapi: "FreeLLMAPI",
+        openrouter: "OpenRouter",
+      };
+      let deleted = false;
+      if (args.provider === "gemini-web") {
+        const [row] = await db.select({ id: schema.geminiWebAttempts.id }).from(schema.geminiWebAttempts).where(eq(schema.geminiWebAttempts.id, args.id)).limit(1);
+        if (row) { await db.delete(schema.geminiWebAttempts).where(eq(schema.geminiWebAttempts.id, args.id)); deleted = true; }
+      } else if (args.provider === "gemini") {
+        const [row] = await db.select({ id: schema.geminiKeyAttempts.id }).from(schema.geminiKeyAttempts).where(eq(schema.geminiKeyAttempts.id, args.id)).limit(1);
+        if (row) { await db.delete(schema.geminiKeyAttempts).where(eq(schema.geminiKeyAttempts.id, args.id)); deleted = true; }
+      } else if (args.provider === "groq") {
+        const [row] = await db.select({ id: schema.groqKeyAttempts.id }).from(schema.groqKeyAttempts).where(eq(schema.groqKeyAttempts.id, args.id)).limit(1);
+        if (row) { await db.delete(schema.groqKeyAttempts).where(eq(schema.groqKeyAttempts.id, args.id)); deleted = true; }
+      } else if (args.provider === "freellmapi") {
+        const [row] = await db.select({ id: schema.freellmapiKeyAttempts.id }).from(schema.freellmapiKeyAttempts).where(eq(schema.freellmapiKeyAttempts.id, args.id)).limit(1);
+        if (row) { await db.delete(schema.freellmapiKeyAttempts).where(eq(schema.freellmapiKeyAttempts.id, args.id)); deleted = true; }
+      } else {
+        const [row] = await db.select({ id: schema.openrouterKeyAttempts.id }).from(schema.openrouterKeyAttempts).where(eq(schema.openrouterKeyAttempts.id, args.id)).limit(1);
+        if (row) { await db.delete(schema.openrouterKeyAttempts).where(eq(schema.openrouterKeyAttempts.id, args.id)); deleted = true; }
+      }
+      if (!deleted) throw new Error("Không tìm thấy dòng lịch sử thử này.");
+      await logTeacherWork(ctx, "Xóa dòng lịch sử thử AI", `Đã xóa một dòng lịch sử thử của ${labels[args.provider]}.`);
+      ctx.invalidateQueries();
+      return { ok: true, provider: args.provider, id: args.id };
     },
   }),
 
@@ -11226,20 +11434,28 @@ export const Actions = {
 
   setFreeLLMAPISettings: defineAction({
     description: "Chọn model FreeLLMAPI (auto/fusion hoặc model tự nhập) và địa chỉ đầu API của router cho các lượt gọi qua FreeLLMAPI: mặc định http://freellmapi:3001/v1 khi app chạy trong Docker (tên dịch vụ trong mạng nội bộ), đổi thành http://127.0.0.1:3001/v1 khi chạy app trực tiếp trên máy chủ.",
-    request: z.object({ model: z.string().trim().min(1).max(160), baseUrl: z.string().trim().min(10).max(500) }),
-    response: z.object({ ok: z.boolean(), model: z.string(), baseUrl: z.string() }),
+    request: z.object({
+      model: z.string().trim().min(1).max(160),
+      baseUrl: z.string().trim().min(10).max(500),
+      visionModel: z.string().trim().min(1).max(160).optional(),
+    }),
+    response: z.object({ ok: z.boolean(), model: z.string(), baseUrl: z.string(), visionModel: z.string() }),
     async handler(ctx, args) {
       requireOwner(ctx);
       const model = args.model.trim();
       const baseUrl = normalizeFreeLLMAPIUrl(args.baseUrl);
       if (!baseUrl) throw new Error("Địa chỉ router FreeLLMAPI phải bắt đầu bằng http:// hoặc https:// — mặc định là http://freellmapi:3001/v1 khi app chạy trong Docker, hoặc http://127.0.0.1:3001/v1 khi chạy app trực tiếp trên máy chủ.");
       const db = ctx.db<typeof schema>();
-      const [existing] = await db.select({ id: schema.freellmapiSettings.id }).from(schema.freellmapiSettings).where(eq(schema.freellmapiSettings.id, 1)).limit(1);
-      if (existing) await db.update(schema.freellmapiSettings).set({ model, baseUrl, updatedAt: new Date() }).where(eq(schema.freellmapiSettings.id, 1));
-      else await db.insert(schema.freellmapiSettings).values({ id: 1, model, baseUrl, updatedAt: new Date() });
-      await logTeacherWork(ctx, "Đổi cài đặt FreeLLMAPI", `Model FreeLLMAPI đang dùng: ${model} — router: ${baseUrl}.`);
+      const [existing] = await db.select().from(schema.freellmapiSettings).where(eq(schema.freellmapiSettings.id, 1)).limit(1);
+      const visionModel = (args.visionModel?.trim() || existing?.visionModel || DEFAULT_FREELLMAPI_VISION_MODEL).trim();
+      if (isSharedFreeLLMAPIChain(visionModel)) {
+        throw new Error("Model vision của FreeLLMAPI không được dùng chain dùng chung (auto/fusion/auto:smart…). Hãy tạo chain đặt tên riêng chỉ gồm model đọc được ảnh trong dashboard FreeLLMAPI (ví dụ chain “vision” rồi nhập auto:vision), hoặc nhập một model vision cụ thể.");
+      }
+      if (existing) await db.update(schema.freellmapiSettings).set({ model, baseUrl, visionModel, updatedAt: new Date() }).where(eq(schema.freellmapiSettings.id, 1));
+      else await db.insert(schema.freellmapiSettings).values({ id: 1, model, baseUrl, visionModel, updatedAt: new Date() });
+      await logTeacherWork(ctx, "Đổi cài đặt FreeLLMAPI", `Model FreeLLMAPI đang dùng: ${model} — vision: ${visionModel} — router: ${baseUrl}.`);
       ctx.invalidateQueries();
-      return { ok: true, model, baseUrl };
+      return { ok: true, model, baseUrl, visionModel };
     },
   }),
 
@@ -19162,6 +19378,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       province: z.string().trim().max(120).optional(),
       schoolName: z.string().trim().max(160).optional(),
       purpose: z.enum(["midterm", "final", "exam", "reference"]).optional(),
+      examInterests: z.array(z.enum(["tn", "vact", "dgnl"])).max(3).optional(),
     }),
     response: z.object({
       ok: z.boolean(), academicTier: z.string(), academicTierLabel: z.string(),
@@ -19196,6 +19413,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args.province !== undefined ? { province: args.province } : {}),
         ...(args.schoolName !== undefined ? { schoolName: args.schoolName } : {}),
         ...(args.purpose ? { purpose: args.purpose, profileCompleted: true } : {}),
+        // Kỳ thi hướng tới chỉ giữ khi lớp 12, như saveStudentProfile.
+        ...(args.examInterests !== undefined ? { examInterests: JSON.stringify(args.grade === "12" ? [...new Set(args.examInterests)] : []) } : {}),
       }).where(eq(schema.students.id, student.id));
       // Priors BKT: chỉ chèn mã chưa có mastery và chưa làm bài thật.
       const nodes = await db.select({ code: schema.knowledgeNodes.code, grade: schema.knowledgeNodes.grade })

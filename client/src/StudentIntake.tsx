@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { formatActionError, toast } from "./Toast";
@@ -27,6 +27,28 @@ export function intakeTierLabel(scoreText: string): string {
 }
 
 const SCORE_LABELS = ["Thi HK1", "Thi HK2 lớp trước", "Kiểm tra gần nhất"];
+/** Thanh bước đăng ký học sinh: 1 Tài khoản → 2 Khảo sát năng lực.
+ *  Bước xong: vòng tô đầy + ✓. Bước hiện tại: vòng + nhãn màu nhấn, có quầng.
+ *  Bước chưa tới: xám mờ. Nhìn một cái biết đang ở bước nào (Alpha 15/12). */
+export function RegisterStepper({ current }: { current: 1 | 2 }) {
+  const steps = [
+    { no: 1, label: "Tài khoản" },
+    { no: 2, label: "Khảo sát năng lực" },
+  ] as const;
+  return <ol className="register-stepper" aria-label={`Bước ${current} trên 2`}>
+    {steps.map((step, index) => {
+      const state = step.no < current ? "done" : step.no === current ? "current" : "todo";
+      return <Fragment key={step.no}>
+        {index > 0 ? <li key={`line-${step.no}`} className={`register-stepper-line${current > 1 ? " is-done" : ""}`} aria-hidden="true" /> : null}
+        <li key={step.no} className={`register-stepper-step is-${state}`} aria-current={state === "current" ? "step" : undefined}>
+          <span className="register-stepper-dot" aria-hidden="true">{state === "done" ? "✓" : step.no}</span>
+          <span className="register-stepper-label">{step.label}</span>
+        </li>
+      </Fragment>;
+    })}
+  </ol>;
+}
+
 
 export function IntakeFields({ grade, domains, value, onChange }: {
   grade: string;
@@ -80,6 +102,40 @@ export function IntakeFields({ grade, domains, value, onChange }: {
   </div>;
 }
 
+
+/** Mục đích học tập (bắt buộc) + Kỳ thi hướng tới (lớp 12, chọn nhiều).
+ *  Dùng chung Bước 2 đăng ký và màn sửa hồ sơ — cùng lựa chọn, cùng enum
+ *  purpose/examInterests như hồ sơ học sinh (Alpha 15/12). */
+export function PurposeExamFields({ grade, purpose, onPurpose, examInterests, onExamInterests, radioName }: {
+  grade: string;
+  purpose: string;
+  onPurpose: (next: string) => void;
+  examInterests: string[];
+  onExamInterests: (next: string[]) => void;
+  radioName: string;
+}) {
+  const toggleInterest = (value: string) => onExamInterests(
+    examInterests.includes(value) ? examInterests.filter((item) => item !== value) : [...examInterests, value]);
+  return <>
+    <div className="field">
+      <span>Mục đích học tập <span className="required-mark" aria-hidden="true">*</span></span>
+      <div className="profile-choice-group" role="radiogroup" aria-label="Mục đích học tập">
+        <label><input type="radio" name={radioName} value="exam" checked={purpose === "exam" || purpose === "midterm" || purpose === "final"} onChange={() => onPurpose("exam")} /> Ôn tập kiểm tra</label>
+        <label><input type="radio" name={radioName} value="reference" checked={purpose === "reference"} onChange={() => onPurpose("reference")} /> Tham khảo tài liệu</label>
+      </div>
+    </div>
+    {grade === "12" ? <div className="field">
+      <span>Kỳ thi em đang hướng tới</span>
+      <small className="gate-note">Chọn một hoặc nhiều kỳ thi — thư viện sẽ ưu tiên đề của kỳ thi đó.</small>
+      <div className="profile-choice-group">
+        <label><input type="checkbox" checked={examInterests.includes("tn")} onChange={() => toggleInterest("tn")} /> Tốt nghiệp THPT</label>
+        <label><input type="checkbox" checked={examInterests.includes("vact")} onChange={() => toggleInterest("vact")} /> V-ACT</label>
+        <label><input type="checkbox" checked={examInterests.includes("dgnl")} onChange={() => toggleInterest("dgnl")} /> Đánh giá năng lực (ĐGNL)</label>
+      </div>
+    </div> : null}
+  </>;
+}
+
 export function parseIntakeScore(scoreText: string): number | null {
   const raw = scoreText.trim().replace(",", ".");
   if (!raw) return null;
@@ -102,6 +158,9 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
     retry: false,
   });
   const [value, setValue] = useState<IntakeValue>(emptyIntakeValue);
+  const [purpose, setPurpose] = useState("");
+  const [examInterests, setExamInterests] = useState<string[]>([]);
+  const [formError, setFormError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveStudentIntake({
       sessionToken, grade,
@@ -110,7 +169,8 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
       strongDomains: value.strongDomains, weakDomains: value.weakDomains,
       province: province.trim() || undefined,
       schoolName: schoolName.trim() || undefined,
-      purpose: "exam",
+      purpose: purpose as "exam" | "reference",
+      examInterests: (grade === "12" ? examInterests : []) as ("tn" | "vact" | "dgnl")[],
     }),
     onSuccess: (result) => {
       toast.success("Đã tạo lộ trình cho em",
@@ -120,12 +180,14 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
     onError: (error) => toast.fromError(error, "Chưa lưu được khảo sát"),
   });
   return <div className="intake-step2">
-    <p className="intake-steps" aria-label="Bước 2 trên 2">Bước 1/2 ✓ Tài khoản · <strong>Bước 2/2 Khảo sát năng lực</strong></p>
-    <p className="gate-note">Cho thầy/cô biết điểm gần nhất và phần em mạnh/yếu để hệ thống xếp đề đúng trình độ ngay từ đầu. Mất khoảng 30 giây.</p>
+    <RegisterStepper current={2} />
+    <p className="gate-note">Cho thầy/cô biết điểm gần nhất, phần mạnh/yếu và mục đích học của em để xếp đề đúng trình độ. Khoảng 1 phút.</p>
     {config.isPending ? <p className="form-note">Đang tải mảng kiến thức lớp {grade}…</p>
       : config.error ? <p className="error">{formatActionError(config.error)}</p>
-      : <IntakeFields grade={grade} domains={config.data?.domains ?? []} value={value} onChange={setValue} />}
-    <button type="button" className="primary" disabled={save.isPending} onClick={() => save.mutate()}>
+      : <><IntakeFields grade={grade} domains={config.data?.domains ?? []} value={value} onChange={setValue} />
+        <PurposeExamFields grade={grade} purpose={purpose} onPurpose={(next) => { setPurpose(next); setFormError(""); }} examInterests={examInterests} onExamInterests={setExamInterests} radioName="intake-purpose" /></>}
+    {formError ? <p className="error">{formError}</p> : null}
+    <button type="button" className="primary" disabled={save.isPending} onClick={() => { if (!purpose) { setFormError("Em chọn mục đích học tập giúp thầy/cô nhé."); return; } save.mutate(); }}>
       {save.isPending ? "Đang tạo lộ trình…" : "Hoàn tất & tạo lộ trình"}
     </button>
     <div className="row-actions auth-switch-row">

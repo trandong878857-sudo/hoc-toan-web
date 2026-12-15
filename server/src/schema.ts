@@ -689,6 +689,9 @@ export const geminiKeyAttempts = sqliteTable("gemini_key_attempts", {
 export const geminiSettings = sqliteTable("gemini_settings", {
   id: integer("id").primaryKey(),
   model: text("model").notNull().default("gemini-flash-latest"),
+  // Bật/tắt cả hãng trong chuỗi AI (migration 0061): tắt thì router bỏ
+  // qua hãng này và chuyển sang hãng kế tiếp; mặc định bật.
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -736,6 +739,7 @@ export const groqKeyAttempts = sqliteTable("groq_key_attempts", {
 export const groqSettings = sqliteTable("groq_settings", {
   id: integer("id").primaryKey(),
   model: text("model").notNull().default("gpt-oss-120b"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -785,6 +789,7 @@ export const openrouterKeyAttempts = sqliteTable("openrouter_key_attempts", {
 export const openrouterSettings = sqliteTable("openrouter_settings", {
   id: integer("id").primaryKey(),
   model: text("model").notNull().default("nvidia/nemotron-3.5-super-vl:free"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -831,6 +836,12 @@ export const freellmapiSettings = sqliteTable("freellmapi_settings", {
   // tiếp trên máy chủ (không qua Docker) thì đổi thành
   // http://127.0.0.1:3001/v1 trong Cài đặt AI.
   baseUrl: text("base_url").notNull().default("http://freellmapi:3001/v1"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  // Model/chain vision RIÊNG cho lượt gọi có ảnh (migration 0061): mặc
+  // định chain đặt tên "vision" trong dashboard FreeLLMAPI (chỉ gồm
+  // model đọc được ảnh); lượt ảnh không bao giờ dùng model auto/fusion
+  // dùng chung chain chữ/ảnh.
+  visionModel: text("vision_model").notNull().default("auto:vision"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -855,6 +866,7 @@ export const geminiWebSettings = sqliteTable("gemini_web_settings", {
   bridgeUrl: text("bridge_url").notNull().default(""),
   secretPlain: text("secret_plain").notNull().default(""),
   probeOk: integer("probe_ok", { mode: "boolean" }).notNull().default(false),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   status: text("status", { enum: ["unknown", "ok", "not_logged_in", "error"] }).notNull().default("unknown"),
   lastError: text("last_error").notNull().default(""),
   callsToday: integer("calls_today").notNull().default(0),

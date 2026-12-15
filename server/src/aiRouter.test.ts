@@ -2,9 +2,11 @@
 // bun test server/src/aiRouter.test.ts
 import { describe, expect, test } from "bun:test";
 import {
+  AI_PROVIDER_ORDER,
   AiRouter,
   aiAttemptTimeoutMs,
   aiCooldownMsForFailure,
+  filterEnabledAiProviders,
 } from "./aiRouter";
 
 const NOW = 1_000_000;
@@ -22,6 +24,28 @@ describe("aiCooldownMsForFailure", () => {
     expect(aiCooldownMsForFailure({ status: 0 })).toBe(30_000);
     expect(aiCooldownMsForFailure({ status: 503 })).toBe(30_000);
     expect(aiCooldownMsForFailure({ status: 400 })).toBe(0);
+  });
+});
+
+describe("filterEnabledAiProviders (công tắc bật/tắt từng hãng)", () => {
+  const providers = AI_PROVIDER_ORDER.map((key) => ({ key }));
+  test("mặc định/thiếu khóa = bật hết, giữ nguyên thứ tự", () => {
+    expect(filterEnabledAiProviders(providers, {}).map((p) => p.key))
+      .toEqual([...AI_PROVIDER_ORDER]);
+  });
+  test("tắt hãng giữa chuỗi thì bỏ qua, hãng sau vẫn giữ thứ tự", () => {
+    expect(filterEnabledAiProviders(providers, { groq: false }).map((p) => p.key))
+      .toEqual(["gemini-web", "gemini", "freellmapi", "openrouter"]);
+  });
+  test("tắt hãng đầu chuỗi thì bắt đầu từ hãng kế tiếp đang bật", () => {
+    expect(filterEnabledAiProviders(providers, { "gemini-web": false })[0]?.key)
+      .toBe("gemini");
+  });
+  test("tắt hết thì danh sách rỗng", () => {
+    expect(filterEnabledAiProviders(providers, {
+      "gemini-web": false, gemini: false, groq: false,
+      freellmapi: false, openrouter: false,
+    })).toEqual([]);
   });
 });
 

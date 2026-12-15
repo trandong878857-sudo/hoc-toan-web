@@ -31,6 +31,19 @@ export const AI_PROVIDER_ORDER = [
 ] as const;
 export type AiProvider = (typeof AI_PROVIDER_ORDER)[number];
 
+// Trạng thái bật/tắt từng hãng do chủ sở hữu chọn trong Cài đặt AI.
+// Thiếu khóa = bật (cài đặt cũ chưa có dòng settings vẫn chạy như trước).
+export type AiProviderEnabledMap = Partial<Record<AiProvider, boolean>>;
+
+// Lọc danh sách hãng theo công tắc bật/tắt, giữ nguyên thứ tự chuỗi:
+// hãng đang tắt bị loại hoàn toàn khỏi lượt gọi.
+export function filterEnabledAiProviders<T extends { key: AiProvider }>(
+  providers: readonly T[],
+  enabled: AiProviderEnabledMap,
+): T[] {
+  return providers.filter((provider) => enabled[provider.key] !== false);
+}
+
 export const AI_COOLDOWN_RATE_LIMIT_MS = 60_000;
 export const AI_COOLDOWN_AUTH_MS = 10 * 60_000;
 export const AI_COOLDOWN_TRANSIENT_MS = 30_000;

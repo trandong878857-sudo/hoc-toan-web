@@ -421,6 +421,13 @@
    "when": 1797302161690,
    "tag": "0060_adaptive_meta_formula_summary",
    "breakpoints": true
+  },
+  {
+   "idx": 60,
+   "version": "6",
+   "when": 1797310502658,
+   "tag": "0061_ai_provider_toggles",
+   "breakpoints": true
   }
  ]
 }

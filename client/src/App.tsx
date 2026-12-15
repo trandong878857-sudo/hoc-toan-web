@@ -11,7 +11,7 @@ import { MasteryChallenge } from "./MasteryChallenge";
 import { AdaptiveForecast } from "./AdaptiveForecast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 import { PaperScanPanel } from "./PaperScanPanel";
-import { IntakeFields, StudentIntakeStep2, parseIntakeScore, type IntakeValue } from "./StudentIntake";
+import { IntakeFields, PurposeExamFields, RegisterStepper, StudentIntakeStep2, parseIntakeScore, type IntakeValue } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
 import { ExamLibrary, ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./ExamLibrary";
 import { FloatingBackButton } from "./FloatingBack";
@@ -2521,7 +2521,7 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
   const worstClass = classTaskStats.length ? classTaskStats[classTaskStats.length - 1] : undefined;
   const todayStr = new Date().toISOString().slice(0, 10);
   return <section className="insights">
-    <header className="studio-heading"><div><span>{allStudents.length} học sinh</span><h1>Học sinh</h1><p>Thêm học sinh, giao nhiệm vụ, xem hồ sơ và việc học của từng em.</p></div><div className="row-actions"><button type="button" className="primary" onClick={() => setAssignSheet({})}>+ Giao nhiệm vụ</button><button type="button" className="secondary" onClick={() => onTabChange("add")}>+ Thêm học sinh</button></div></header>
+    <header className="studio-heading"><div><span>Chỉ bạn thấy mục này</span><h1>Cài đặt AI</h1><p>Chuỗi gọi: <b>1 Gemini Web → 2 Gemini API → 3 Groq → 4 FreeLLMAPI → 5 OpenRouter</b>. Lượt có ảnh chỉ đi <b>Gemini API → FreeLLMAPI vision → OpenRouter VL</b>.</p></div></header>
     <div className="student-tabs" role="tablist" aria-label="Các lựa chọn trong thẻ Học sinh">
       <button type="button" role="tab" aria-selected={tab === "tasks"} className={`student-tab${tab === "tasks" ? " active" : ""}`} onClick={() => onTabChange("tasks")}>Nhiệm vụ đã giao{pendingTaskCount ? <span className="student-tab-badge">{pendingTaskCount} chưa xong</span> : null}</button>
       <button type="button" role="tab" aria-selected={tab === "find"} className={`student-tab${tab === "find" ? " active" : ""}`} onClick={() => onTabChange("find")}>Tìm &amp; chọn học sinh</button>
@@ -2870,9 +2870,9 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
   const [examToOpen, setExamToOpen] = useState<number | null>(null);
   const requestOpenExam = (examId: number) => {
     setExamToOpen(examId);
-    // Đề luyện mở ở cuối tab (mục "Đề luyện đang mở") — cuộn tới đó để em
-    // thấy đề ngay, không phải tự tìm.
-    setTimeout(() => { try { document.querySelector(".published-exams")?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch { /* bỏ qua */ } }, 60);
+    // ExamPlayer mở ở cuối tab Nhiệm vụ — cuộn tới đó để em thấy đề ngay,
+    // không phải tự tìm.
+    setTimeout(() => { try { document.querySelector(".exam-player")?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch { /* bỏ qua */ } }, 300);
   };
   if (missions.isPending) return <section className="missions"><div className="loading">Đang tải nhiệm vụ…</div></section>;
   if (missions.error || !missions.data) return null;
@@ -2921,7 +2921,8 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
         {task.status === "completed" ? <span className="task-state done">Đã hoàn thành</span> : <>
           {task.kind === "video" ? <span className="task-hint">Xem video ở mục “Kho video” — xem đủ 80% thời lượng thì hệ thống tự ghi nhận hoàn thành, không cần bấm nút đánh dấu.</span> : null}
           {task.kind === "lesson_quiz" && task.courseId && task.lessonId ? <button type="button" className="primary" onClick={() => onOpen(task.courseId ?? 0, task.lessonId ?? undefined)}>Mở bài luyện</button> : null}
-          {task.kind === "exam" ? <span className="task-hint">Làm đề ở mục “Đề luyện đang mở” bên dưới — nộp bài xong nhiệm vụ tự hoàn thành.</span> : null}
+          {task.kind === "exam" && task.examId !== null && task.examPublished ? <><button type="button" className="primary" onClick={() => requestOpenExam(task.examId ?? 0)}>Làm đề</button><span className="task-hint">Nộp bài xong nhiệm vụ tự hoàn thành.</span></> : null}
+          {task.kind === "exam" && task.examId !== null && !task.examPublished ? <span className="task-hint">Đề này thầy chưa mở cho học sinh — em hỏi thầy để được mở đề nhé.</span> : null}
           {task.kind === "custom" ? <button type="button" className="primary" disabled={complete.isPending} onClick={() => complete.mutate(task.assignmentId)}>Đánh dấu đã làm xong</button> : null}
           {task.kind === "lesson_quiz" ? <span className="task-hint">Nộp bài luyện xong, nhiệm vụ tự hoàn thành.</span> : null}
         </>}
@@ -2929,10 +2930,11 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
     </article>; })}</div> : <div className="chart-empty next-step-empty"><b>Bắt đầu từ đây.</b><span>Giáo viên chưa giao nhiệm vụ nào — em mở Thư viện đề, làm 1 đề đúng khối của mình để bắt đầu lộ trình. Làm xong, hệ thống sẽ biết em yếu bài nào và gợi ý đề luyện riêng cho em.</span><button type="button" className="primary" onClick={() => onGoSection("library")}>Mở Thư viện đề →</button></div>}
     {complete.error ? <p className="error">{String(complete.error)}</p> : null}
     {data.videoProgress.length ? <div className="self-video-progress"><h3>Video em đã xem</h3>{data.videoProgress.map((item) => <div key={item.videoId}><b>{item.completed ? "✓ " : ""}{item.title}</b><small>Mở xem {item.watchCount} lần · gần nhất {formatDateTime(item.lastWatchedAt)} · {item.completed ? "Đã xem xong" : "Chưa xem đủ 80%"}</small></div>)}</div> : null}
-    {/* Đề đã tạo đang mở (đề tạo từ ma trận + đề luyện gợi ý của giáo viên):
-        không còn tab "Đề đã mở" riêng — làm đề ở ngay đây, trong tab Nhiệm
-        vụ, để học sinh đã vào lớp vẫn làm được đề được giao. */}
-    <PublishedExams accessCode={accessCode} sessionToken={sessionToken} showEmpty profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} requestOpenExamId={examToOpen} onOpenExam={(id) => { if (id === null) setExamToOpen(null); }} />
+    {/* Alpha 15/12: bỏ danh sách "Đề luyện đang mở" khỏi màn học sinh
+        (lệch khối, thừa — luyện tự do vào Thư viện, việc giao ở Nhiệm vụ).
+        PublishedExams hideList chỉ còn giữ ExamPlayer để thẻ "Làm tiếp" và
+        nút "Làm đề" trong danh sách nhiệm vụ mở thẳng đề được giao. */}
+    <PublishedExams accessCode={accessCode} sessionToken={sessionToken} hideList profileCompleted={profileCompleted} onRequireProfile={onRequireProfile} requestOpenExamId={examToOpen} onOpenExam={(id) => { if (id === null) setExamToOpen(null); }} />
   </section>;
 }
 
@@ -3184,7 +3186,6 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
     setProvince(next);
     if (school && catalogNames.has(school) && libraryList.data && !schoolOptionsFor(libraryList.data, next).includes(school)) setSchool("");
   };
-  const toggleInterest = (value: string) => setInterests((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
   const save = useMutation({
     mutationFn: () => {
       const raw = scoreText.trim().replace(",", ".");
@@ -3239,15 +3240,7 @@ function StudentProfileForm({ profile, accessCode, sessionToken, mode, initialEd
           <IntakeFields grade={grade} domains={intakeConfig.data?.domains ?? []} value={intake} onChange={setIntake} />
           {profile.intakeAiNote ? <small className="gate-note">{profile.intakeAiNote}</small> : null}
         </div>
-        <Field label={<>Mục đích học tập <span className="required-mark" aria-hidden="true">*</span></>}><div className="profile-choice-group" role="radiogroup" aria-label="Mục đích học tập">
-          <label><input type="radio" name="profile-purpose" value="exam" checked={purpose === "exam" || purpose === "midterm" || purpose === "final"} onChange={() => setPurpose("exam")} /> Ôn tập kiểm tra</label>
-          <label><input type="radio" name="profile-purpose" value="reference" checked={purpose === "reference"} onChange={() => setPurpose("reference")} /> Tham khảo tài liệu</label>
-        </div></Field>
-        {grade === "12" ? <Field label="Kỳ thi em đang hướng tới" hint="Chọn một hoặc nhiều kỳ thi — thư viện sẽ ưu tiên đề của kỳ thi đó."><div className="profile-choice-group">
-          <label><input type="checkbox" checked={interests.includes("tn")} onChange={() => toggleInterest("tn")} /> Tốt nghiệp THPT</label>
-          <label><input type="checkbox" checked={interests.includes("vact")} onChange={() => toggleInterest("vact")} /> V-ACT</label>
-          <label><input type="checkbox" checked={interests.includes("dgnl")} onChange={() => toggleInterest("dgnl")} /> Đánh giá năng lực (ĐGNL)</label>
-        </div></Field> : null}
+        <PurposeExamFields grade={grade} purpose={purpose} onPurpose={setPurpose} examInterests={interests} onExamInterests={setInterests} radioName="profile-purpose" />
       </div>
       {formError ? <p className="error">{formError}</p> : null}
       {save.error ? <p className="error">{formatActionError(save.error)}</p> : null}
@@ -3591,7 +3584,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
     onCancel={() => { const token = pendingStudentSession; setPendingStudentSession(null); if (!token) return; toast.success("Đăng nhập thành công", "Chào em — chúc em học tốt."); onSession(token); void api.logStudentLogin({ sessionToken: token, method: "email_code", device: collectDeviceInfo() }).catch(() => undefined); }}
     busy={setStudentPasswordAfterCode.isPending}
-  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><p className="intake-steps" aria-label="Bước 1 trên 2"><strong>Bước 1/2 Tài khoản</strong> · Bước 2/2 Khảo sát năng lực</p><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><TermsConsent />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
+  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><RegisterStepper current={1} /><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><TermsConsent />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} inputMode="numeric" autoComplete="one-time-code" placeholder="Nhập mã 6 số trong email" /></Field>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
   const dashboard = sessionToken ? sessionDashboard : codeDashboard;
   if (dashboard.isPending) return <div className="loading full">Đang mở hồ sơ học tập…</div>;
   if (dashboard.error || !dashboard.data) return <section className="student-gate"><div><h1>Không mở được hồ sơ</h1><p>{formatActionError(dashboard.error)}</p><button className="secondary" onClick={onLogout}>Đăng nhập lại</button></div></section>;
@@ -3612,7 +3605,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   // Tổng quan + Vào lớp. "Luyện đúng chỗ yếu", "Đề đã mở" và "Kết quả &
   // ôn tập" đã bỏ — phân tích yếu nằm ở phía giáo viên (đề luyện gợi ý),
   // kết quả gộp vào hàng đề ngang ở thư viện; đề đã tạo đang mở vẫn làm
-  // được trong tab Nhiệm vụ (mục "Đề luyện đang mở" ở cuối tab đó).
+  // được trong tab Nhiệm vụ (nút Làm đề mở ExamPlayer ở cuối tab đó).
   const navItems: StudentNavItem[] = enrolled ? [
     { key: "missions", label: "Nhiệm vụ của em", hint: "Việc giáo viên giao", badge: pendingTasks.length ? `${pendingTasks.length} đang chờ` : undefined, icon: navIcons.missions },
     { key: "overview", label: "Tổng quan", hint: "Điểm & tiến bộ", badge: data.weakTopics.length ? `${data.weakTopics.length} cần ôn` : undefined, icon: navIcons.overview, subs: [
@@ -3840,6 +3833,17 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
 // lưu, app chỉ hiện dạng che của key/secret; bản đầy đủ không bao giờ
 // quay lại phía trình duyệt.
 type GeminiSettingsData = ApiResponse<typeof api, "getGeminiSettings">;
+
+// Thứ tự cố định của chuỗi AI + công tắc bật/tắt từng hãng: tắt hãng
+// nào thì router bỏ qua hãng đó, chuyển sang hãng kế tiếp đang bật.
+const AI_PROVIDERS = [
+  { key: "gemini-web", field: "geminiWeb", order: 1, label: "Gemini Web (Pro)", note: "Qua cầu nối trên máy của bạn" },
+  { key: "gemini", field: "gemini", order: 2, label: "Gemini API", note: "Key Google AI Studio" },
+  { key: "groq", field: "groq", order: 3, label: "Groq", note: "Dự phòng, gói miễn phí" },
+  { key: "freellmapi", field: "freellmapi", order: 4, label: "FreeLLMAPI", note: "Router tự host trên máy chủ" },
+  { key: "openrouter", field: "openrouter", order: 5, label: "OpenRouter", note: "Dự phòng cuối, chỉ model :free" },
+] as const;
+type AiProviderKey = (typeof AI_PROVIDERS)[number]["key"];
 type GeminiKeyRow = GeminiSettingsData["keys"][number];
 
 const geminiStatusMeta: Record<GeminiKeyRow["status"], { label: string; tone: string }> = {
@@ -3849,6 +3853,12 @@ const geminiStatusMeta: Record<GeminiKeyRow["status"], { label: string; tone: st
   error: { label: "Lỗi gần nhất", tone: "bad" },
   unknown: { label: "Chưa kiểm tra", tone: "muted" },
 };
+
+// Biểu tượng thùng rác dùng cho nút xóa trong Cài đặt AI (dòng lịch sử
+// thử + key đã lưu) — vẽ bằng SVG nét mảnh, theo màu chữ hiện tại.
+function TrashIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16" /><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" /><path d="M10 11v6" /><path d="M14 11v6" /></svg>;
+}
 
 function AiSettingsView() {
   const queryClient = useQueryClient();
@@ -3860,6 +3870,62 @@ function AiSettingsView() {
   // — hiện thẳng dưới form để giáo viên thấy ngay, không chỉ qua toast.
   const [addKeyNotice, setAddKeyNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const invalidate = () => { void queryClient.invalidateQueries({ queryKey: ["gemini-settings"] }); };
+  // Công tắc bật/tắt từng hãng: đổi trạng thái ngay trên giao diện
+  // (optimistic), lưu phía máy chủ, lỗi thì trả công tắc về như cũ.
+  const toggleProvider = useMutation({
+    mutationFn: (input: { provider: AiProviderKey; enabled: boolean }) => api.setAiProviderEnabled(input),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: ["gemini-settings"] });
+      const previous = queryClient.getQueryData<GeminiSettingsData>(["gemini-settings"]);
+      const field = AI_PROVIDERS.find((provider) => provider.key === input.provider)?.field;
+      if (previous && field) {
+        queryClient.setQueryData<GeminiSettingsData>(["gemini-settings"], {
+          ...previous,
+          providerEnabled: { ...previous.providerEnabled, [field]: input.enabled },
+        });
+      }
+      return { previous };
+    },
+    onSuccess: (result) => {
+      invalidate();
+      const label = AI_PROVIDERS.find((provider) => provider.key === result.provider)?.label ?? result.provider;
+      toast.success(
+        result.enabled ? `Đã bật ${label}` : `Đã tắt ${label}`,
+        result.enabled
+          ? `${label} sẽ tham gia chuỗi AI theo đúng thứ tự.`
+          : `Router sẽ bỏ qua ${label} và chuyển sang hãng kế tiếp đang bật.`,
+      );
+    },
+    onError: (error, _input, context) => {
+      if (context?.previous) queryClient.setQueryData(["gemini-settings"], context.previous);
+      toast.fromError(error, "Không đổi được trạng thái hãng AI");
+    },
+  });
+  // Thùng rác ở từng dòng lịch sử thử: xóa ngay dòng đó (chỉ là nhật ký
+  // lần thử — dòng thất bại thì key chưa từng được lưu). Giao diện bỏ
+  // dòng ngay (optimistic), máy chủ lỗi thì khôi phục như cũ.
+  const removeAttempt = useMutation({
+    mutationFn: (input: { provider: AiProviderKey; id: number }) => api.deleteAiAttempt(input),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: ["gemini-settings"] });
+      const previous = queryClient.getQueryData<GeminiSettingsData>(["gemini-settings"]);
+      if (previous) {
+        const without = <T extends { id: number }>(rows: T[]) => rows.filter((attempt) => attempt.id !== input.id);
+        queryClient.setQueryData<GeminiSettingsData>(["gemini-settings"],
+          input.provider === "gemini-web" ? { ...previous, geminiWebRecentAttempts: without(previous.geminiWebRecentAttempts) }
+          : input.provider === "gemini" ? { ...previous, recentAttempts: without(previous.recentAttempts) }
+          : input.provider === "groq" ? { ...previous, groqRecentAttempts: without(previous.groqRecentAttempts) }
+          : input.provider === "freellmapi" ? { ...previous, freellmapiRecentAttempts: without(previous.freellmapiRecentAttempts) }
+          : { ...previous, openrouterRecentAttempts: without(previous.openrouterRecentAttempts) });
+      }
+      return { previous };
+    },
+    onSuccess: () => { invalidate(); toast.success("Đã xóa dòng lịch sử thử", "Dòng đó đã bị gỡ khỏi danh sách các lần thử gần đây."); },
+    onError: (error, _input, context) => {
+      if (context?.previous) queryClient.setQueryData(["gemini-settings"], context.previous);
+      toast.fromError(error, "Không xóa được dòng lịch sử thử");
+    },
+  });
   const addKey = useMutation({
     mutationFn: () => api.addGeminiKey({ label: label.trim(), apiKey: apiKeyInput.trim() }),
     onSuccess: (result) => {
@@ -3987,6 +4053,8 @@ function AiSettingsView() {
   const [deleteFlKeyId, setDeleteFlKeyId] = useState<number | null>(null);
   const [addFlKeyNotice, setAddFlKeyNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [flCustomModel, setFlCustomModel] = useState("");
+  const [flVisionModelInput, setFlVisionModelInput] = useState<string | null>(null);
+  const flVisionModel = flVisionModelInput ?? settings.data?.freellmapiVisionModel ?? "auto:vision";
   const [flBaseUrlInput, setFlBaseUrlInput] = useState<string | null>(null);
   const flBaseUrl = flBaseUrlInput ?? settings.data?.freellmapiBaseUrl ?? "";
   const addFlKey = useMutation({
@@ -4020,8 +4088,12 @@ function AiSettingsView() {
     onError: (error) => toast.fromError(error, "Không kiểm tra được key FreeLLMAPI"),
   });
   const saveFlSettings = useMutation({
-    mutationFn: (model: string) => api.setFreeLLMAPISettings({ model, baseUrl: flBaseUrl.trim() }),
-    onSuccess: (result) => { invalidate(); setFlCustomModel(""); setFlBaseUrlInput(null); toast.success("Đã đổi cài đặt FreeLLMAPI", `Các lượt gọi qua FreeLLMAPI từ giờ dùng model ${result.model} qua router ${result.baseUrl}.`); },
+    mutationFn: (input: { model: string; visionModel?: string }) => api.setFreeLLMAPISettings({
+      model: input.model,
+      baseUrl: flBaseUrl.trim(),
+      visionModel: (input.visionModel ?? flVisionModel).trim(),
+    }),
+    onSuccess: (result) => { invalidate(); setFlCustomModel(""); setFlBaseUrlInput(null); setFlVisionModelInput(null); toast.success("Đã đổi cài đặt FreeLLMAPI", `Lượt chữ dùng ${result.model} · lượt ảnh dùng ${result.visionModel}.`); },
     onError: (error) => toast.fromError(error, "Không đổi được cài đặt FreeLLMAPI"),
   });
 
@@ -4065,9 +4137,42 @@ function AiSettingsView() {
     <header className="studio-heading"><div><span>Chỉ bạn thấy mục này · học sinh không truy cập được</span><h1>Cài đặt AI</h1><p>Trợ lý giáo viên và <b>Cách 1 (Nhập từ nguồn)</b> gọi theo thứ tự: <b>1) Gemini Web (Pro)</b> qua cầu nối → <b>2) Gemini API</b> → <b>3) Groq</b> → <b>4) FreeLLMAPI</b> → <b>5) OpenRouter</b> (chỉ model “:free”). Đường nào lỗi, hết lượt (429) hoặc chưa có key thì tự rơi xuống đường sau; chưa cấu hình cầu nối thì bắt đầu thẳng từ Gemini API.</p><p>App <b>xoay vòng các key đang bật</b> của mỗi hãng: gặp 429 thì tự chuyển sang key kế tiếp. PDF nhiều trang: mỗi trang một lượt gọi, ráp lại theo thứ tự. Cách 2 tách thuần code, không gọi API nên không dùng key nào.</p></div></header>
 
     <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Gemini Web (Pro) — cầu nối trên máy của bạn</h3><span>Đầu chuỗi AI · trước Gemini API · {data ? (data.geminiWeb.configured ? "Đã cấu hình, probe đã qua" : data.geminiWeb.hasConfig ? "Đã lưu nhưng probe chưa qua" : "Chưa cấu hình") : "Đang tải…"}</span></div>
-      <p className="form-note">Đường này dùng <b>gói Gemini Pro trên tài khoản Google của bạn</b> qua khung chat gemini.google.com — không qua API. Một chương trình <b>cầu nối (bridge)</b> riêng chạy trên máy của bạn (file <code>gemini-web-bridge.mjs</code>, dùng Playwright + Chromium với profile đã đăng nhập sẵn tài khoản Google có gói Pro): app chỉ gửi câu hỏi tới cầu nối qua HTTP, cầu nối mở đoạn chat mới, gõ câu hỏi, chờ trả lời xong rồi trả text về. <b>App không chạy trình duyệt và không giữ cookie Google của bạn</b> — đăng nhập Google chỉ nằm trong profile Chromium trên máy bạn. Cầu nối chỉ nhận câu hỏi <b>dạng chữ</b>: lượt gọi có ảnh đính kèm (phân tích ảnh/PDF ở Cách 1) tự bỏ qua cầu nối và đi thẳng xuống các hãng API như trước.</p>
-      <p className="form-note"><b>Cần biết rõ:</b> tự động hóa khung chat web là cách dùng <b>không chính thức</b> — Google có thể phát hiện và hạn chế/khóa tài khoản Google (bạn đã chọn cách này ngày 17/11/2026 sau khi được báo rủi ro). Cầu nối cũng chậm hơn API: mỗi lượt gọi tối đa <b>5 phút</b>, quá hạn app tự cắt và chuyển sang Gemini API, không dừng cả luồng.</p>
+      <div className="panel-head"><h3>Bật/tắt từng hãng AI</h3><span>Tắt hãng nào thì lượt gọi bỏ qua hãng đó, qua hãng kế tiếp đang bật</span></div>
+      <div className="ai-provider-list">
+        {AI_PROVIDERS.map((provider, index) => {
+          const enabled = data?.providerEnabled[provider.field] ?? true;
+          const next = AI_PROVIDERS.slice(index + 1).find((item) => data?.providerEnabled[item.field] ?? true);
+          return <div key={provider.key} className={`ai-provider-row${enabled ? "" : " disabled"}`}>
+            <span className="ai-provider-order" aria-hidden="true">{provider.order}</span>
+            <div className="ai-provider-main">
+              <b>{provider.label}</b>
+              <p>{enabled ? provider.note : next ? `Đang tắt — bỏ qua, chuyển tới ${next.order}) ${next.label}` : "Đang tắt — phía sau không còn hãng nào đang bật"}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enabled}
+              aria-label={`${enabled ? "Tắt" : "Bật"} ${provider.label}`}
+              className={`ai-provider-switch${enabled ? " on" : ""}`}
+              disabled={!data || toggleProvider.isPending}
+              onClick={() => toggleProvider.mutate({ provider: provider.key, enabled: !enabled })}
+            >
+              <span className="ai-switch-track" aria-hidden="true"><span className="ai-switch-thumb" /></span>
+              <span>{enabled ? "Đang bật" : "Đang tắt"}</span>
+            </button>
+          </div>;
+        })}
+      </div>
+      {data && AI_PROVIDERS.every((provider) => !data.providerEnabled[provider.field])
+        ? <p className="ai-add-notice bad" role="alert">Cả năm hãng đang tắt — mọi lượt gọi AI sẽ báo lỗi ngay. Hãy bật lại ít nhất một hãng.</p>
+        : null}
+    </div>
+
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">1) Gemini Web (Pro) — cầu nối</span><span className="ai-details-status">{data ? (data.geminiWeb.configured ? "Sẵn sàng" : data.geminiWeb.hasConfig ? "Probe chưa qua" : "Chưa cấu hình") : "Đang tải…"}</span></summary>
+      <div className="ai-details-body">
+      <p className="form-note">Dùng gói Gemini Pro qua cầu nối trên máy của bạn. App không giữ cookie Google; lượt có ảnh không qua cầu nối.</p>
+      <p className="form-note"><b>Lưu ý:</b> tự động hóa chat web là cách không chính thức, Google có thể hạn chế tài khoản. Cầu nối lỗi thì app tự chuyển hãng sau.</p>
       {data?.geminiWeb.hasConfig ? <div className="ai-key-list"><article className={`ai-key-row${data.geminiWeb.configured ? "" : " disabled"}`}>
         <div className="ai-key-main">
           <b>{data.geminiWeb.bridgeUrl}</b>
@@ -4079,8 +4184,8 @@ function AiSettingsView() {
         <div className="row-actions">
           <button type="button" className="secondary" disabled={probeWebBridge.isPending} onClick={() => { setWebNotice(null); probeWebBridge.mutate(); }}>{probeWebBridge.isPending ? "Đang kiểm tra…" : "Kiểm tra lại cầu nối"}</button>
           {deleteWebConfirm
-            ? <><button type="button" className="danger" disabled={removeWebBridge.isPending} onClick={() => removeWebBridge.mutate()}>Xóa hẳn cấu hình này</button><button type="button" className="text-button" onClick={() => setDeleteWebConfirm(false)}>Hủy</button></>
-            : <button type="button" className="text-button muted" onClick={() => setDeleteWebConfirm(true)}>Xóa cấu hình</button>}
+            ? <><button type="button" className="danger" disabled={removeWebBridge.isPending} onClick={() => removeWebBridge.mutate()}>Xóa hẳn cấu hình cầu nối</button><button type="button" className="text-button" onClick={() => setDeleteWebConfirm(false)}>Hủy</button></>
+            : <button type="button" className="ai-trash-button" aria-label="Xóa cấu hình cầu nối Gemini Web" title="Xóa cấu hình cầu nối" onClick={() => setDeleteWebConfirm(true)}><TrashIcon /><span>Xóa cấu hình</span></button>}
         </div>
       </article></div> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (webUrl.trim().length >= 8 && webSecretInput.trim().length >= 4) { setWebNotice(null); saveWebBridge.mutate(); } }}>
@@ -4089,9 +4194,9 @@ function AiSettingsView() {
         <button type="submit" className="primary" disabled={saveWebBridge.isPending || webUrl.trim().length < 8 || webSecretInput.trim().length < 4}>{saveWebBridge.isPending ? "Đang kiểm tra cầu nối…" : "Kiểm tra & lưu cầu nối"}</button>
       </form>
       {webNotice ? <p className={webNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={webNotice.ok ? "status" : "alert"}>{webNotice.message}</p> : null}
-      <p className="form-note">Khi bấm “Kiểm tra &amp; lưu cầu nối”, app gọi thử <b>GET /health</b> tới Bridge URL trước: cầu nối phải đang chạy <b>và</b> tài khoản Google trên cầu nối đang đăng nhập thì cấu hình mới được lưu — chưa đạt thì không lưu gì và lý do hiện ngay dưới form, đồng thời được ghi vào mục “Các lần thử cầu nối gần đây” bên dưới. Bridge Secret lưu ở phía máy chủ và chỉ hiện dạng che sau khi lưu, giống hệt các API key. Nếu cầu nối văng đăng nhập giữa chừng, app tự hạ trạng thái và bỏ qua cầu nối ở các lượt sau cho tới khi bạn đăng nhập lại trên máy mình rồi bấm “Kiểm tra lại cầu nối”.</p>
-      {data?.geminiWebRecentAttempts.length ? <div className="ai-attempt-list">
-        <h4>Các lần thử cầu nối gần đây</h4>
+      <p className="form-note">Chỉ lưu khi cầu nối đang chạy và đã đăng nhập Google. Secret chỉ hiện dạng che.</p>
+      {data?.geminiWebRecentAttempts.length ? <details className="ai-attempt-list ai-attempt-details">
+        <summary>Các lần thử cầu nối gần đây ({data.geminiWebRecentAttempts.length})</summary>
         {data.geminiWebRecentAttempts.map((attempt) => {
           const outcomeMeta = {
             ok: { label: "Qua kiểm tra / gọi thành công", tone: "ok" },
@@ -4106,16 +4211,20 @@ function AiSettingsView() {
               <code>{attempt.maskedSecret}</code>
               <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
               <span className="ai-key-meta">{attempt.source === "save" ? "Lưu cấu hình" : attempt.source === "probe" ? "Kiểm tra lại" : "Lượt gọi AI"} · {formatDateTime(attempt.createdAt)}</span>
+              <button type="button" className="ai-trash-button" aria-label="Xóa dòng lịch sử thử này" title="Xóa dòng lịch sử thử này" disabled={removeAttempt.isPending} onClick={() => removeAttempt.mutate({ provider: "gemini-web", id: attempt.id })}><TrashIcon /></button>
             </div>
             <p className="ai-key-meta">{attempt.message}</p>
           </article>;
         })}
-      </div> : null}
+      </details> : null}
       {!data?.geminiWeb.hasConfig && !settings.isPending ? <div className="inline-empty"><b>Chưa cấu hình cầu nối.</b><span>Chuỗi AI đang bắt đầu từ Gemini API như trước. Muốn dùng Gemini Web (Pro): chạy chương trình cầu nối trên máy của bạn (đăng nhập sẵn tài khoản Google có gói Pro), rồi nhập Bridge URL + Bridge Secret ở form trên và bấm “Kiểm tra &amp; lưu cầu nối”.</span></div> : null}
-    </div>
+      </div>
+    </details>
 
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Model Gemini đang dùng</h3><span>Google Gemini API · gói miễn phí · áp dụng cho mọi lượt gọi Gemini</span></div>
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">2) Gemini API — model + key</span><span className="ai-details-status">{data ? `${data.model} · ${data.keys.filter((key) => key.enabled).length}/${data.keys.length} key bật` : "Đang tải…"}</span></summary>
+      <div className="ai-details-body">
+      <h4 className="ai-subhead">Model</h4>
       <div className="ai-model-options" role="radiogroup" aria-label="Chọn model Gemini">
         {(data?.models ?? []).map((model) => {
           const active = (data?.model ?? "gemini-flash-latest") === model.id;
@@ -4126,21 +4235,18 @@ function AiSettingsView() {
           </button>;
         })}
       </div>
-      <p className="form-note">Cả hai model đều thuộc gói miễn phí của Gemini API và luôn trỏ tới bản mới nhất của dòng tương ứng. Flash là mặc định; Flash-Lite có hạn mức miễn phí rộng nhất nhưng chất lượng thấp hơn ở câu khó.</p>
-    </div>
-
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>API key Gemini của bạn</h3><span>Google Gemini API · gói miễn phí · {data ? `${data.keys.filter((key) => key.enabled).length}/${data.keys.length} key đang bật` : "Đang tải…"}</span></div>
-      <p className="form-note">Lấy key miễn phí tại <b>Google AI Studio</b> (mục API keys) rồi dán vào đây — đừng gửi key qua khung chat. <b>Lưu ý quan trọng:</b> hạn mức miễn phí tính theo <b>project Google Cloud</b>, không tính theo key — nhiều key trong cùng một project <b>không</b> cộng dồn hạn mức. Muốn nhân hạn mức thật sự, mỗi key phải thuộc một project khác nhau. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký. Số lượt gọi hôm nay do app tự đếm các lượt nó đã gọi — hạn mức thật của Google xem trong AI Studio của bạn.</p>
+      <p className="form-note">Flash mặc định; Flash-Lite hạn mức thoáng hơn.</p>
+      <h4 className="ai-subhead">API key</h4>
+      <p className="form-note">Lấy key ở <b>Google AI Studio</b>. Hạn mức tính theo project, không theo key. Key chỉ hiện dạng che, đừng gửi qua chat.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (apiKeyInput.trim().length >= 20) { setAddKeyNotice(null); addKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key project 1)"><input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Key project 1" maxLength={80} autoComplete="off" /></Field>
         <Field required label="API key Gemini"><input type="password" value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} placeholder="Dán API key (AIza…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addKey.isPending || apiKeyInput.trim().length < 20}>{addKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key"}</button>
       </form>
       {addKeyNotice ? <p className={addKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addKeyNotice.ok ? "status" : "alert"}>{addKeyNotice.message}</p> : null}
-      <p className="form-note">Khi bấm “Kiểm tra &amp; thêm key”, app gọi thử một lượt Gemini tối thiểu bằng key đó: key sai sẽ bị từ chối và không lưu; key hợp lệ nhưng đang hết lượt vẫn được lưu với trạng thái “Đang hết lượt”. Nếu không thêm được, lý do cụ thể hiện ngay dưới form và được lưu lại trong mục “Các lần thử gần đây” bên dưới (chỉ lưu dạng che của key).</p>
-      {data?.recentAttempts.length ? <div className="ai-attempt-list">
-        <h4>Các lần thử gần đây</h4>
+      <p className="form-note">Key sai không lưu; key hết lượt (429) vẫn lưu.</p>
+      {data?.recentAttempts.length ? <details className="ai-attempt-list ai-attempt-details">
+        <summary>Các lần thử gần đây ({data.recentAttempts.length})</summary>
         {data.recentAttempts.map((attempt) => {
           const outcomeMeta = {
             ok: { label: "Qua kiểm tra", tone: "ok" },
@@ -4156,11 +4262,12 @@ function AiSettingsView() {
               <code>{attempt.maskedKey}</code>
               <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
               <span className="ai-key-meta">{attempt.source === "add" ? "Thêm key" : "Kiểm tra lại"} · {formatDateTime(attempt.createdAt)}{attempt.httpStatus ? ` · HTTP ${attempt.httpStatus}` : ""} · model {attempt.model}</span>
+              <button type="button" className="ai-trash-button" aria-label="Xóa dòng lịch sử thử này" title="Xóa dòng lịch sử thử này" disabled={removeAttempt.isPending} onClick={() => removeAttempt.mutate({ provider: "gemini", id: attempt.id })}><TrashIcon /></button>
             </div>
             <p className="ai-key-meta">{attempt.message}</p>
           </article>;
         })}
-      </div> : null}
+      </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
         : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
         : !data?.keys.length ? <div className="inline-empty"><b>Chưa có API key nào.</b><span>Thêm ít nhất một key để Trợ lý giáo viên và Cách 1 (Nhập từ nguồn) hoạt động. Trong lúc chưa có key, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
@@ -4178,15 +4285,18 @@ function AiSettingsView() {
               <button type="button" className="secondary" disabled={testKey.isPending} onClick={() => testKey.mutate(key.id)}>Kiểm tra</button>
               <button type="button" className="secondary" disabled={toggleKey.isPending} onClick={() => toggleKey.mutate({ id: key.id, enabled: !key.enabled })}>{key.enabled ? "Tắt key" : "Bật key"}</button>
               {deleteKeyId === key.id
-                ? <><button type="button" className="danger" disabled={removeKey.isPending} onClick={() => removeKey.mutate(key.id)}>Xóa hẳn key này</button><button type="button" className="text-button" onClick={() => setDeleteKeyId(null)}>Hủy</button></>
-                : <button type="button" className="text-button muted" onClick={() => setDeleteKeyId(key.id)}>Xóa</button>}
+                ? <><button type="button" className="danger" disabled={removeKey.isPending} onClick={() => removeKey.mutate(key.id)}>Xóa hẳn key “{key.label || key.maskedKey}”</button><button type="button" className="text-button" onClick={() => setDeleteKeyId(null)}>Hủy</button></>
+                : <button type="button" className="ai-trash-button" aria-label={`Xóa key ${key.label || key.maskedKey}`} title="Xóa key này" onClick={() => setDeleteKeyId(key.id)}><TrashIcon /><span>Xóa</span></button>}
             </div>
           </article>;
         })}</div>}
-    </div>
+      </div>
+    </details>
 
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Model Groq dự phòng</h3><span>Groq API · gói miễn phí · áp dụng cho mọi lượt gọi Groq</span></div>
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">3) Groq — model + key</span><span className="ai-details-status">{data ? `${data.groqModel} · ${data.groqKeys.filter((key) => key.enabled).length}/${data.groqKeys.length} key bật` : "Đang tải…"}</span></summary>
+      <div className="ai-details-body">
+      <h4 className="ai-subhead">Model</h4>
       <div className="ai-model-options" role="radiogroup" aria-label="Chọn model Groq">
         {(data?.groqModels ?? []).map((model) => {
           const active = (data?.groqModel ?? "gpt-oss-120b") === model.id;
@@ -4198,20 +4308,17 @@ function AiSettingsView() {
         })}
       </div>
       <p className="form-note">Cả hai model đều thuộc gói miễn phí của Groq. GPT-OSS 120B là mặc định; Qwen 3.8 27B là lựa chọn thứ hai khi bạn muốn đổi model dự phòng.</p>
-    </div>
-
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>API key Groq của bạn (dự phòng)</h3><span>Groq API · gói miễn phí · {data ? `${data.groqKeys.filter((key) => key.enabled).length}/${data.groqKeys.length} key đang bật` : "Đang tải…"}</span></div>
-      <p className="form-note">Lấy key miễn phí tại <b>Groq Console</b> (mục API Keys) — tạo tài khoản là có key, không cần thẻ — rồi dán vào đây; đừng gửi key qua khung chat. Chỉ cần <b>một key Groq</b> là đường dự phòng đã chạy: khi chưa có key Gemini, hoặc Gemini quá tải/hết lượt, app dùng Groq ngay. <b>Lưu ý:</b> hạn mức miễn phí của Groq (30 lượt/phút, 1.000 lượt/ngày, 200.000 token/ngày với GPT-OSS 120B) tính theo <b>tài khoản</b> — nhiều key cùng một tài khoản <b>không</b> cộng dồn hạn mức; muốn nhân hạn mức, mỗi key phải thuộc một tài khoản Groq khác nhau. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký. Số lượt gọi hôm nay do app tự đếm — hạn mức thật xem trong Groq Console của bạn.</p>
+      <h4 className="ai-subhead">API key</h4>
+      <p className="form-note">Lấy key ở <b>Groq Console</b>, không cần thẻ. Hạn mức tính theo tài khoản. Key chỉ hiện dạng che.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (groqApiKeyInput.trim().length >= 20) { setAddGroqKeyNotice(null); addGroqKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key Groq chính)"><input value={groqLabel} onChange={(event) => setGroqLabel(event.target.value)} placeholder="Key Groq chính" maxLength={80} autoComplete="off" /></Field>
         <Field required label="API key Groq"><input type="password" value={groqApiKeyInput} onChange={(event) => setGroqApiKeyInput(event.target.value)} placeholder="Dán API key (gsk_…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addGroqKey.isPending || groqApiKeyInput.trim().length < 20}>{addGroqKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key Groq"}</button>
       </form>
       {addGroqKeyNotice ? <p className={addGroqKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addGroqKeyNotice.ok ? "status" : "alert"}>{addGroqKeyNotice.message}</p> : null}
-      <p className="form-note">Khi bấm “Kiểm tra &amp; thêm key Groq”, app gọi thử một lượt Groq tối thiểu bằng key đó: key sai sẽ bị từ chối và không lưu; key hợp lệ nhưng đang hết lượt vẫn được lưu với trạng thái “Đang hết lượt”. Nếu không thêm được, lý do cụ thể hiện ngay dưới form và được lưu lại trong mục “Các lần thử Groq gần đây” bên dưới (chỉ lưu dạng che của key).</p>
-      {data?.groqRecentAttempts.length ? <div className="ai-attempt-list">
-        <h4>Các lần thử Groq gần đây</h4>
+      <p className="form-note">Key sai không lưu; key hết lượt (429) vẫn lưu.</p>
+      {data?.groqRecentAttempts.length ? <details className="ai-attempt-list ai-attempt-details">
+        <summary>Các lần thử Groq gần đây ({data.groqRecentAttempts.length})</summary>
         {data.groqRecentAttempts.map((attempt) => {
           const outcomeMeta = {
             ok: { label: "Qua kiểm tra", tone: "ok" },
@@ -4227,11 +4334,12 @@ function AiSettingsView() {
               <code>{attempt.maskedKey}</code>
               <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
               <span className="ai-key-meta">{attempt.source === "add" ? "Thêm key" : "Kiểm tra lại"} · {formatDateTime(attempt.createdAt)}{attempt.httpStatus ? ` · HTTP ${attempt.httpStatus}` : ""} · model {attempt.model}</span>
+              <button type="button" className="ai-trash-button" aria-label="Xóa dòng lịch sử thử này" title="Xóa dòng lịch sử thử này" disabled={removeAttempt.isPending} onClick={() => removeAttempt.mutate({ provider: "groq", id: attempt.id })}><TrashIcon /></button>
             </div>
             <p className="ai-key-meta">{attempt.message}</p>
           </article>;
         })}
-      </div> : null}
+      </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
         : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
         : !data?.groqKeys.length ? <div className="inline-empty"><b>Chưa có API key Groq nào.</b><span>Thêm một key Groq để app có đường dự phòng khi Gemini quá tải hoặc hết lượt — và để chạy ngay bằng Groq trong lúc bạn chưa có key Gemini. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
@@ -4249,96 +4357,22 @@ function AiSettingsView() {
               <button type="button" className="secondary" disabled={testGroqKey.isPending} onClick={() => testGroqKey.mutate(key.id)}>Kiểm tra</button>
               <button type="button" className="secondary" disabled={toggleGroqKey.isPending} onClick={() => toggleGroqKey.mutate({ id: key.id, enabled: !key.enabled })}>{key.enabled ? "Tắt key" : "Bật key"}</button>
               {deleteGroqKeyId === key.id
-                ? <><button type="button" className="danger" disabled={removeGroqKey.isPending} onClick={() => removeGroqKey.mutate(key.id)}>Xóa hẳn key này</button><button type="button" className="text-button" onClick={() => setDeleteGroqKeyId(null)}>Hủy</button></>
-                : <button type="button" className="text-button muted" onClick={() => setDeleteGroqKeyId(key.id)}>Xóa</button>}
+                ? <><button type="button" className="danger" disabled={removeGroqKey.isPending} onClick={() => removeGroqKey.mutate(key.id)}>Xóa hẳn key “{key.label || key.maskedKey}”</button><button type="button" className="text-button" onClick={() => setDeleteGroqKeyId(null)}>Hủy</button></>
+                : <button type="button" className="ai-trash-button" aria-label={`Xóa key Groq ${key.label || key.maskedKey}`} title="Xóa key này" onClick={() => setDeleteGroqKeyId(key.id)}><TrashIcon /><span>Xóa</span></button>}
             </div>
           </article>;
         })}</div>}
-    </div>
-
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Model OpenRouter dự phòng (cuối)</h3><span>OpenRouter API · gói miễn phí · áp dụng cho mọi lượt gọi OpenRouter</span></div>
-      <div className="ai-model-options" role="radiogroup" aria-label="Chọn model OpenRouter">
-        {(data?.openrouterModels ?? []).map((model) => {
-          const active = (data?.openrouterModel ?? "nvidia/nemotron-3.5-super-vl:free") === model.id;
-          return <button key={model.id} type="button" role="radio" aria-checked={active} className={`ai-model-option${active ? " active" : ""}`} disabled={saveOrModel.isPending || active} onClick={() => saveOrModel.mutate(model.id)}>
-            <b>{model.id.split("/").pop()?.replace(":free", "") ?? model.id}</b>
-            <span>{model.label}</span>
-            {active ? <em>Đang dùng</em> : null}
-          </button>;
-        })}
       </div>
-      {data?.openrouterModel && !(data?.openrouterModels ?? []).some((model) => model.id === data.openrouterModel) ? <p className="form-note">Model đang dùng: <code>{data.openrouterModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
-      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orCustomModel.trim().endsWith(":free")) saveOrModel.mutate(orCustomModel.trim()); }}>
-        <Field required label="Hoặc tự nhập model “:free” khác"><input value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
-        <button type="submit" className="secondary" disabled={saveOrModel.isPending || !orCustomModel.trim().endsWith(":free")}>Dùng model này</button>
-      </form>
-      <p className="form-note">Cả ba model có sẵn đều thuộc gói miễn phí của OpenRouter (0đ/token) và đã được kiểm chứng còn miễn phí, đọc được ảnh trang đề. Danh sách model miễn phí của OpenRouter thay đổi nhanh — khi một model hết miễn phí, hãy tra danh sách model “:free” hiện hành trên openrouter.ai (mục Models) rồi tự nhập model id mới vào ô trên; app chỉ chấp nhận model kết thúc bằng <b>:free</b> nên không bao giờ phát sinh phí.</p>
-    </div>
+    </details>
 
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>API key OpenRouter của bạn (dự phòng cuối)</h3><span>OpenRouter API · gói miễn phí · {data ? `${data.openrouterKeys.filter((key) => key.enabled).length}/${data.openrouterKeys.length} key đang bật` : "Đang tải…"}</span></div>
-      <p className="form-note">Lấy key miễn phí tại <b>openrouter.ai</b> (mục API Keys) — tạo tài khoản là có key, không cần thẻ, key bắt đầu bằng <b>sk-or-v1-…</b> — rồi dán vào đây; đừng gửi key qua khung chat. OpenRouter là đường dự phòng <b>cuối cùng</b>: app chỉ gọi tới khi Gemini và Groq đều quá tải/hết lượt hoặc chưa có key. <b>Lưu ý:</b> gói miễn phí của OpenRouter giới hạn khoảng <b>20 lượt/phút và 50 lượt/ngày</b> cho model miễn phí — app tự xếp hàng các lượt gọi OpenRouter lần lượt và bỏ qua key đã chạm trần 50 lượt/ngày (theo bộ đếm của app) để không đốt hết hạn mức vào các lần thử lại. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký. Số lượt gọi hôm nay do app tự đếm — hạn mức thật xem trên openrouter.ai của bạn.</p>
-      <p className="form-note"><b>Minh bạch:</b> OpenRouter là cổng trung gian — yêu cầu được chuyển tới các hãng model bên thứ ba đang host model miễn phí bạn chọn, và một số host của gói miễn phí có thể dùng nội dung prompt để huấn luyện. App chỉ gửi dữ liệu tổng hợp và tài liệu giảng dạy (không tên/email/điểm học sinh) nên vẫn trong giới hạn an toàn, nhưng bạn nên biết rõ điều này trước khi thêm key.</p>
-      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orApiKeyInput.trim().length >= 20) { setAddOrKeyNotice(null); addOrKey.mutate(); } }}>
-        <Field label="Tên gợi nhớ cho key (ví dụ: Key OpenRouter chính)"><input value={orLabel} onChange={(event) => setOrLabel(event.target.value)} placeholder="Key OpenRouter chính" maxLength={80} autoComplete="off" /></Field>
-        <Field required label="API key OpenRouter"><input type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
-        <button type="submit" className="primary" disabled={addOrKey.isPending || orApiKeyInput.trim().length < 20}>{addOrKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key OpenRouter"}</button>
-      </form>
-      {addOrKeyNotice ? <p className={addOrKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addOrKeyNotice.ok ? "status" : "alert"}>{addOrKeyNotice.message}</p> : null}
-      <p className="form-note">Khi bấm “Kiểm tra &amp; thêm key OpenRouter”, app gọi thử một lượt OpenRouter tối thiểu bằng key đó: key sai sẽ bị từ chối và không lưu; key hợp lệ nhưng đang hết lượt vẫn được lưu với trạng thái “Đang hết lượt”. Nếu không thêm được, lý do cụ thể hiện ngay dưới form và được lưu lại trong mục “Các lần thử OpenRouter gần đây” bên dưới (chỉ lưu dạng che của key).</p>
-      {data?.openrouterRecentAttempts.length ? <div className="ai-attempt-list">
-        <h4>Các lần thử OpenRouter gần đây</h4>
-        {data.openrouterRecentAttempts.map((attempt) => {
-          const outcomeMeta = {
-            ok: { label: "Qua kiểm tra", tone: "ok" },
-            rate_limited: { label: "Hết lượt (429)", tone: "warn" },
-            invalid: { label: "OpenRouter từ chối key", tone: "bad" },
-            privileged_unavailable: { label: "Không gọi được OpenRouter từ cách mở này", tone: "bad" },
-            timeout: { label: "OpenRouter phản hồi quá 30 giây", tone: "warn" },
-            error: { label: "Chưa kiểm chứng được", tone: "bad" },
-          }[attempt.outcome];
-          return <article key={attempt.id} className="ai-attempt-row">
-            <div className="ai-key-main">
-              <b>{attempt.label || "Key không tên"}</b>
-              <code>{attempt.maskedKey}</code>
-              <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
-              <span className="ai-key-meta">{attempt.source === "add" ? "Thêm key" : "Kiểm tra lại"} · {formatDateTime(attempt.createdAt)}{attempt.httpStatus ? ` · HTTP ${attempt.httpStatus}` : ""} · model {attempt.model}</span>
-            </div>
-            <p className="ai-key-meta">{attempt.message}</p>
-          </article>;
-        })}
-      </div> : null}
-      {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
-        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
-        : !data?.openrouterKeys.length ? <div className="inline-empty"><b>Chưa có API key OpenRouter nào.</b><span>Thêm một key OpenRouter để app còn một đường dự phòng cuối khi cả Gemini lẫn Groq đều quá tải hoặc hết lượt. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
-        : <div className="ai-key-list">{data.openrouterKeys.map((key) => {
-          const meta = geminiStatusMeta[key.status];
-          return <article key={key.id} className={`ai-key-row${key.enabled ? "" : " disabled"}`}>
-            <div className="ai-key-main">
-              <b>{key.label || "Key không tên"}</b>
-              <code>{key.maskedKey}</code>
-              <span className={`ai-key-status tone-${meta.tone}`}>{key.enabled ? meta.label : "Đã tắt"}</span>
-            </div>
-            <p className="ai-key-meta">Hôm nay đã gọi {key.callsToday}/50 lượt gói miễn phí (app tự đếm){key.lastUsedAt ? ` · dùng gần nhất ${formatDateTime(key.lastUsedAt)}` : " · chưa dùng lần nào"}</p>
-            {key.lastError && key.status !== "ok" ? <p className="ai-key-error">Lỗi gần nhất: {key.lastError}</p> : null}
-            <div className="row-actions">
-              <button type="button" className="secondary" disabled={testOrKey.isPending} onClick={() => testOrKey.mutate(key.id)}>Kiểm tra</button>
-              <button type="button" className="secondary" disabled={toggleOrKey.isPending} onClick={() => toggleOrKey.mutate({ id: key.id, enabled: !key.enabled })}>{key.enabled ? "Tắt key" : "Bật key"}</button>
-              {deleteOrKeyId === key.id
-                ? <><button type="button" className="danger" disabled={removeOrKey.isPending} onClick={() => removeOrKey.mutate(key.id)}>Xóa hẳn key này</button><button type="button" className="text-button" onClick={() => setDeleteOrKeyId(null)}>Hủy</button></>
-                : <button type="button" className="text-button muted" onClick={() => setDeleteOrKeyId(key.id)}>Xóa</button>}
-            </div>
-          </article>;
-        })}</div>}
-    </div>
-
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Model FreeLLMAPI (trước OpenRouter)</h3><span>Router tự host trên máy chủ · {data ? `đang dùng ${data.freellmapiModel}` : "Đang tải…"}</span></div>
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">4) FreeLLMAPI — model + key thống nhất</span><span className="ai-details-status">{data ? `${data.freellmapiModel} · vision ${data.freellmapiVisionModel} · ${data.freellmapiKeys.filter((key) => key.enabled).length}/${data.freellmapiKeys.length} key bật` : "Đang tải…"}</span></summary>
+      <div className="ai-details-body">
+      <h4 className="ai-subhead">Model</h4>
       <div className="ai-model-options" role="radiogroup" aria-label="Chọn model FreeLLMAPI">
         {(data?.freellmapiModels ?? []).map((model) => {
           const active = (data?.freellmapiModel ?? "auto") === model.id;
-          return <button key={model.id} type="button" role="radio" aria-checked={active} className={`ai-model-option${active ? " active" : ""}`} disabled={saveFlSettings.isPending || active} onClick={() => saveFlSettings.mutate(model.id)}>
+          return <button key={model.id} type="button" role="radio" aria-checked={active} className={`ai-model-option${active ? " active" : ""}`} disabled={saveFlSettings.isPending || active} onClick={() => saveFlSettings.mutate({ model: model.id })}>
             <b>{model.id === "auto" ? "Auto" : model.id === "fusion" ? "Fusion" : model.id}</b>
             <span>{model.label}</span>
             {active ? <em>Đang dùng</em> : null}
@@ -4346,30 +4380,32 @@ function AiSettingsView() {
         })}
       </div>
       {data?.freellmapiModel && !(data?.freellmapiModels ?? []).some((model) => model.id === data.freellmapiModel) ? <p className="form-note">Model đang dùng: <code>{data.freellmapiModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
-      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flCustomModel.trim()) saveFlSettings.mutate(flCustomModel.trim()); }}>
+      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flCustomModel.trim()) saveFlSettings.mutate({ model: flCustomModel.trim() }); }}>
         <Field required label="Hoặc tự nhập model khác của router"><input value={flCustomModel} onChange={(event) => setFlCustomModel(event.target.value)} placeholder="Ví dụ: openai/gpt-oss-120b:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flCustomModel.trim()}>Dùng model này</button>
       </form>
-      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flBaseUrl.trim()) saveFlSettings.mutate(data?.freellmapiModel ?? "auto"); }}>
+      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flVisionModel.trim()) saveFlSettings.mutate({ model: data?.freellmapiModel ?? "auto", visionModel: flVisionModel.trim() }); }}>
+        <Field required label="Model vision cho lượt ảnh (không dùng auto)"><input value={flVisionModel} onChange={(event) => setFlVisionModelInput(event.target.value)} placeholder="auto:vision" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <p className="form-note">Tạo chain tên <b>vision</b> trong dashboard FreeLLMAPI, chỉ gồm model đọc được ảnh, rồi để <code>auto:vision</code> ở đây — hoặc nhập một model vision cụ thể.</p>
+        <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flVisionModel.trim()}>Lưu model vision</button>
+      </form>
+      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flBaseUrl.trim()) saveFlSettings.mutate({ model: data?.freellmapiModel ?? "auto" }); }}>
         <Field required label="Địa chỉ router FreeLLMAPI"><input value={flBaseUrl} onChange={(event) => setFlBaseUrlInput(event.target.value)} placeholder="http://freellmapi:3001/v1" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flBaseUrl.trim()}>Lưu địa chỉ router</button>
       </form>
-      <p className="form-note">FreeLLMAPI là router tự host trên chính máy chủ này (container <code>freellmapi</code>, cổng 3001, chỉ nghe nội bộ) — app gọi router bằng tên dịch vụ <code>http://freellmapi:3001/v1</code> khi chạy trong Docker (chạy app trực tiếp trên máy chủ thì đổi thành <code>http://127.0.0.1:3001/v1</code>). Model <b>auto</b> để router tự chọn model tốt nhất trong kho key của bạn; <b>fusion</b> để nhiều model trả lời song song rồi có giám khảo chấm. Muốn gom thêm hãng nào (Cerebras, Mistral…) thì thêm key hãng đó trong <b>dashboard FreeLLMAPI</b> — app không cần sửa gì.</p>
-    </div>
-
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Key thống nhất FreeLLMAPI của bạn (trước OpenRouter)</h3><span>FreeLLMAPI · router tự host · {data ? `${data.freellmapiKeys.filter((key) => key.enabled).length}/${data.freellmapiKeys.length} key đang bật` : "Đang tải…"}</span></div>
-      <p className="form-note">Lấy key thống nhất trong <b>dashboard FreeLLMAPI</b> trên máy chủ (mở trang quản trị của router, mục API Keys) — key bắt đầu bằng <b>freellmapi-…</b> — rồi dán vào đây; đừng gửi key qua khung chat. Đây là <b>một key duy nhất cho cả router</b>: các key của từng hãng (Gemini, Groq, Cerebras, Mistral, OpenRouter…) thì thêm <b>trong dashboard FreeLLMAPI</b>, không dán vào đây. FreeLLMAPI là đường <b>trước OpenRouter</b>: app chỉ gọi tới khi Gemini và Groq đều quá tải/hết lượt hoặc chưa có key. Khi chưa có key thống nhất nào, hoặc router đang tắt, chuỗi bỏ qua FreeLLMAPI và rơi xuống OpenRouter như cũ. Key lưu ở phía máy chủ; sau khi lưu app chỉ hiện dạng che (đầu…cuối key), không hiện lại key đầy đủ và không ghi key vào nhật ký.</p>
-      <p className="form-note"><b>Minh bạch:</b> FreeLLMAPI là cổng trung gian tự host — yêu cầu được chuyển tới các hãng model mà bạn đã gắn key trong dashboard FreeLLMAPI, và một số host của gói miễn phí có thể dùng nội dung prompt để huấn luyện. App chỉ gửi dữ liệu tổng hợp và tài liệu giảng dạy (không tên/email/điểm học sinh) nên vẫn trong giới hạn an toàn, nhưng bạn nên biết rõ điều này trước khi thêm key.</p>
+      <p className="form-note">Model <b>auto/fusion</b> cho lượt chữ. Lượt ảnh dùng model vision riêng ở trên, không dùng auto.</p>
+      <h4 className="ai-subhead">Key thống nhất</h4>
+      <p className="form-note">Lấy key thống nhất trong <b>dashboard FreeLLMAPI</b>. Key từng hãng thêm trong dashboard đó. Key chỉ hiện dạng che.</p>
+      <p className="form-note"><b>Minh bạch:</b> FreeLLMAPI chuyển yêu cầu tới hãng bạn đã gắn key; một số host miễn phí có thể dùng prompt để huấn luyện.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flApiKeyInput.trim().length >= 20) { setAddFlKeyNotice(null); addFlKey.mutate(); } }}>
         <Field label="Tên gợi nhớ cho key (ví dụ: Key FreeLLMAPI chính)"><input value={flLabel} onChange={(event) => setFlLabel(event.target.value)} placeholder="Key FreeLLMAPI chính" maxLength={80} autoComplete="off" /></Field>
         <Field required label="Key thống nhất FreeLLMAPI"><input type="password" value={flApiKeyInput} onChange={(event) => setFlApiKeyInput(event.target.value)} placeholder="Dán key (freellmapi-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addFlKey.isPending || flApiKeyInput.trim().length < 20}>{addFlKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key FreeLLMAPI"}</button>
       </form>
       {addFlKeyNotice ? <p className={addFlKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addFlKeyNotice.ok ? "status" : "alert"}>{addFlKeyNotice.message}</p> : null}
-      <p className="form-note">Khi bấm “Kiểm tra &amp; thêm key FreeLLMAPI”, app gọi thử GET /models tới router bằng key đó (không tốn lượt gọi AI của hãng bên dưới): key sai sẽ bị từ chối và không lưu; key hợp lệ nhưng đang hết lượt vẫn được lưu với trạng thái “Đang hết lượt”. Nếu không thêm được, lý do cụ thể hiện ngay dưới form và được lưu lại trong mục “Các lần thử FreeLLMAPI gần đây” bên dưới (chỉ lưu dạng che của key).</p>
-      {data?.freellmapiRecentAttempts.length ? <div className="ai-attempt-list">
-        <h4>Các lần thử FreeLLMAPI gần đây</h4>
+      <p className="form-note">Kiểm tra bằng GET /models, không tốn lượt AI. Key sai không lưu; hết lượt vẫn lưu.</p>
+      {data?.freellmapiRecentAttempts.length ? <details className="ai-attempt-list ai-attempt-details">
+        <summary>Các lần thử FreeLLMAPI gần đây ({data.freellmapiRecentAttempts.length})</summary>
         {data.freellmapiRecentAttempts.map((attempt) => {
           const outcomeMeta = {
             ok: { label: "Qua kiểm tra", tone: "ok" },
@@ -4385,11 +4421,12 @@ function AiSettingsView() {
               <code>{attempt.maskedKey}</code>
               <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
               <span className="ai-key-meta">{attempt.source === "add" ? "Thêm key" : "Kiểm tra lại"} · {formatDateTime(attempt.createdAt)}{attempt.httpStatus ? ` · HTTP ${attempt.httpStatus}` : ""} · model {attempt.model}</span>
+              <button type="button" className="ai-trash-button" aria-label="Xóa dòng lịch sử thử này" title="Xóa dòng lịch sử thử này" disabled={removeAttempt.isPending} onClick={() => removeAttempt.mutate({ provider: "freellmapi", id: attempt.id })}><TrashIcon /></button>
             </div>
             <p className="ai-key-meta">{attempt.message}</p>
           </article>;
         })}
-      </div> : null}
+      </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
         : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
         : !data?.freellmapiKeys.length ? <div className="inline-empty"><b>Chưa có key thống nhất FreeLLMAPI nào.</b><span>Thêm một key thống nhất để app còn dùng được router gom key miễn phí của nhiều hãng. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường và chuỗi AI vẫn rơi xuống OpenRouter như cũ.</span></div>
@@ -4407,18 +4444,100 @@ function AiSettingsView() {
               <button type="button" className="secondary" disabled={testFlKey.isPending} onClick={() => testFlKey.mutate(key.id)}>Kiểm tra</button>
               <button type="button" className="secondary" disabled={toggleFlKey.isPending} onClick={() => toggleFlKey.mutate({ id: key.id, enabled: !key.enabled })}>{key.enabled ? "Tắt key" : "Bật key"}</button>
               {deleteFlKeyId === key.id
-                ? <><button type="button" className="danger" disabled={removeFlKey.isPending} onClick={() => removeFlKey.mutate(key.id)}>Xóa hẳn key này</button><button type="button" className="text-button" onClick={() => setDeleteFlKeyId(null)}>Hủy</button></>
-                : <button type="button" className="text-button muted" onClick={() => setDeleteFlKeyId(key.id)}>Xóa</button>}
+                ? <><button type="button" className="danger" disabled={removeFlKey.isPending} onClick={() => removeFlKey.mutate(key.id)}>Xóa hẳn key “{key.label || key.maskedKey}”</button><button type="button" className="text-button" onClick={() => setDeleteFlKeyId(null)}>Hủy</button></>
+                : <button type="button" className="ai-trash-button" aria-label={`Xóa key FreeLLMAPI ${key.label || key.maskedKey}`} title="Xóa key này" onClick={() => setDeleteFlKeyId(key.id)}><TrashIcon /><span>Xóa</span></button>}
             </div>
           </article>;
         })}</div>}
-    </div>
+      </div>
+    </details>
 
-    <div className="data-panel ai-panel">
-      <div className="panel-head"><h3>Dữ liệu nào được gửi sang hãng AI?</h3></div>
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">5) OpenRouter — model + key</span><span className="ai-details-status">{data ? `${data.openrouterModel} · ${data.openrouterKeys.filter((key) => key.enabled).length}/${data.openrouterKeys.length} key bật` : "Đang tải…"}</span></summary>
+      <div className="ai-details-body">
+      <h4 className="ai-subhead">Model</h4>
+      <div className="ai-model-options" role="radiogroup" aria-label="Chọn model OpenRouter">
+        {(data?.openrouterModels ?? []).map((model) => {
+          const active = (data?.openrouterModel ?? "nvidia/nemotron-3.5-super-vl:free") === model.id;
+          return <button key={model.id} type="button" role="radio" aria-checked={active} className={`ai-model-option${active ? " active" : ""}`} disabled={saveOrModel.isPending || active} onClick={() => saveOrModel.mutate(model.id)}>
+            <b>{model.id.split("/").pop()?.replace(":free", "") ?? model.id}</b>
+            <span>{model.label}</span>
+            {active ? <em>Đang dùng</em> : null}
+          </button>;
+        })}
+      </div>
+      {data?.openrouterModel && !(data?.openrouterModels ?? []).some((model) => model.id === data.openrouterModel) ? <p className="form-note">Model đang dùng: <code>{data.openrouterModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
+      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orCustomModel.trim().endsWith(":free")) saveOrModel.mutate(orCustomModel.trim()); }}>
+        <Field required label="Hoặc tự nhập model “:free” khác"><input value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <button type="submit" className="secondary" disabled={saveOrModel.isPending || !orCustomModel.trim().endsWith(":free")}>Dùng model này</button>
+      </form>
+      <p className="form-note">Model có sẵn đều miễn phí và đọc được ảnh. Model tự nhập phải kết thúc <b>:free</b>.</p>
+      <h4 className="ai-subhead">API key</h4>
+      <p className="form-note">Lấy key ở <b>openrouter.ai</b>. Gói miễn phí khoảng 20 lượt/phút, 50 lượt/ngày. Key chỉ hiện dạng che.</p>
+      <p className="form-note"><b>Minh bạch:</b> OpenRouter chuyển yêu cầu tới hãng bên thứ ba; một số host miễn phí có thể dùng prompt để huấn luyện.</p>
+      <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orApiKeyInput.trim().length >= 20) { setAddOrKeyNotice(null); addOrKey.mutate(); } }}>
+        <Field label="Tên gợi nhớ cho key (ví dụ: Key OpenRouter chính)"><input value={orLabel} onChange={(event) => setOrLabel(event.target.value)} placeholder="Key OpenRouter chính" maxLength={80} autoComplete="off" /></Field>
+        <Field required label="API key OpenRouter"><input type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <button type="submit" className="primary" disabled={addOrKey.isPending || orApiKeyInput.trim().length < 20}>{addOrKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key OpenRouter"}</button>
+      </form>
+      {addOrKeyNotice ? <p className={addOrKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addOrKeyNotice.ok ? "status" : "alert"}>{addOrKeyNotice.message}</p> : null}
+      <p className="form-note">Key sai không lưu; key hết lượt (429) vẫn lưu.</p>
+      {data?.openrouterRecentAttempts.length ? <details className="ai-attempt-list ai-attempt-details">
+        <summary>Các lần thử OpenRouter gần đây ({data.openrouterRecentAttempts.length})</summary>
+        {data.openrouterRecentAttempts.map((attempt) => {
+          const outcomeMeta = {
+            ok: { label: "Qua kiểm tra", tone: "ok" },
+            rate_limited: { label: "Hết lượt (429)", tone: "warn" },
+            invalid: { label: "OpenRouter từ chối key", tone: "bad" },
+            privileged_unavailable: { label: "Không gọi được OpenRouter từ cách mở này", tone: "bad" },
+            timeout: { label: "OpenRouter phản hồi quá 30 giây", tone: "warn" },
+            error: { label: "Chưa kiểm chứng được", tone: "bad" },
+          }[attempt.outcome];
+          return <article key={attempt.id} className="ai-attempt-row">
+            <div className="ai-key-main">
+              <b>{attempt.label || "Key không tên"}</b>
+              <code>{attempt.maskedKey}</code>
+              <span className={`ai-key-status tone-${outcomeMeta.tone}`}>{outcomeMeta.label}</span>
+              <span className="ai-key-meta">{attempt.source === "add" ? "Thêm key" : "Kiểm tra lại"} · {formatDateTime(attempt.createdAt)}{attempt.httpStatus ? ` · HTTP ${attempt.httpStatus}` : ""} · model {attempt.model}</span>
+              <button type="button" className="ai-trash-button" aria-label="Xóa dòng lịch sử thử này" title="Xóa dòng lịch sử thử này" disabled={removeAttempt.isPending} onClick={() => removeAttempt.mutate({ provider: "openrouter", id: attempt.id })}><TrashIcon /></button>
+            </div>
+            <p className="ai-key-meta">{attempt.message}</p>
+          </article>;
+        })}
+      </details> : null}
+      {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
+        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
+        : !data?.openrouterKeys.length ? <div className="inline-empty"><b>Chưa có API key OpenRouter nào.</b><span>Thêm một key OpenRouter để app còn một đường dự phòng cuối khi cả Gemini lẫn Groq đều quá tải hoặc hết lượt. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
+        : <div className="ai-key-list">{data.openrouterKeys.map((key) => {
+          const meta = geminiStatusMeta[key.status];
+          return <article key={key.id} className={`ai-key-row${key.enabled ? "" : " disabled"}`}>
+            <div className="ai-key-main">
+              <b>{key.label || "Key không tên"}</b>
+              <code>{key.maskedKey}</code>
+              <span className={`ai-key-status tone-${meta.tone}`}>{key.enabled ? meta.label : "Đã tắt"}</span>
+            </div>
+            <p className="ai-key-meta">Hôm nay đã gọi {key.callsToday}/50 lượt gói miễn phí (app tự đếm){key.lastUsedAt ? ` · dùng gần nhất ${formatDateTime(key.lastUsedAt)}` : " · chưa dùng lần nào"}</p>
+            {key.lastError && key.status !== "ok" ? <p className="ai-key-error">Lỗi gần nhất: {key.lastError}</p> : null}
+            <div className="row-actions">
+              <button type="button" className="secondary" disabled={testOrKey.isPending} onClick={() => testOrKey.mutate(key.id)}>Kiểm tra</button>
+              <button type="button" className="secondary" disabled={toggleOrKey.isPending} onClick={() => toggleOrKey.mutate({ id: key.id, enabled: !key.enabled })}>{key.enabled ? "Tắt key" : "Bật key"}</button>
+              {deleteOrKeyId === key.id
+                ? <><button type="button" className="danger" disabled={removeOrKey.isPending} onClick={() => removeOrKey.mutate(key.id)}>Xóa hẳn key “{key.label || key.maskedKey}”</button><button type="button" className="text-button" onClick={() => setDeleteOrKeyId(null)}>Hủy</button></>
+                : <button type="button" className="ai-trash-button" aria-label={`Xóa key OpenRouter ${key.label || key.maskedKey}`} title="Xóa key này" onClick={() => setDeleteOrKeyId(key.id)}><TrashIcon /><span>Xóa</span></button>}
+            </div>
+          </article>;
+        })}</div>}
+      </div>
+    </details>
+
+    <details className="data-panel ai-panel ai-details">
+      <summary className="ai-details-summary"><span className="ai-details-title">Dữ liệu gửi sang AI</span><span className="ai-details-status"></span></summary>
+      <div className="ai-details-body">
       <p className="form-note">Chỉ nội dung công việc bạn yêu cầu — <b>tên, email và điểm của từng học sinh không được gửi</b>.</p>
       <details className="bank-help"><summary>Quy tắc gửi dữ liệu chi tiết</summary><p className="form-note">Dù chạy bằng <b>Gemini Web (Pro)</b>, <b>Google Gemini API</b>, <b>Groq API</b>, <b>FreeLLMAPI</b> hay <b>OpenRouter API</b> (đều gói miễn phí), quy tắc gửi dữ liệu là như nhau: chỉ nội dung công việc bạn yêu cầu — câu hỏi trong ảnh/PDF/nguồn TeX ở Cách 1, và số liệu tổng hợp của lớp (số câu, mảng yếu theo chủ đề) cho Trợ lý. <b>Tên, email và điểm của từng học sinh không được gửi</b> — trừ khi bạn nêu đích danh một em trong khung chat Trợ lý và bấm xác nhận. OpenRouter và FreeLLMAPI là cổng trung gian chuyển yêu cầu tới hãng model bên thứ ba, và một số host gói miễn phí có thể dùng prompt để huấn luyện — app chỉ gửi dữ liệu tổng hợp và tài liệu giảng dạy nên vẫn trong giới hạn an toàn. Hãy coi nội dung gửi đi là tài liệu giảng dạy, không đưa dữ liệu cá nhân nhạy cảm vào nguồn nhập.</p></details>
-    </div>
+      </div>
+    </details>
+
   </section>;
 }
 
