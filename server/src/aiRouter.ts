@@ -48,7 +48,7 @@ export const AI_COOLDOWN_RATE_LIMIT_MS = 60_000;
 export const AI_COOLDOWN_AUTH_MS = 10 * 60_000;
 export const AI_COOLDOWN_TRANSIENT_MS = 30_000;
 export const AI_TEXT_ATTEMPT_TIMEOUT_MS = 8_000;
-export const AI_VISION_ATTEMPT_TIMEOUT_MS = 15_000;
+export const AI_VISION_ATTEMPT_TIMEOUT_MS = 25_000;
 
 export type AiFailureLike = {
   status: number;
