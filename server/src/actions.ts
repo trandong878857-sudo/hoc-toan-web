@@ -17874,7 +17874,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   getOrCreateSelfServiceExamLink: defineAction({
-    description: "Lấy (hoặc tạo nếu chưa có) link làm bài tự phục vụ cho một đề trong thư viện đã duyệt: người xem bấm 'Làm bài thi này' ở trang chi tiết đề thì vào làm ngay qua /thi/<token> mà không cần giáo viên tạo link trước. Link dùng chung cho mọi người xem đề: mở, không mật khẩu, không giới hạn thời gian, 90 phút, xáo câu + xáo phương án, giám sát chuyển tab, hiện điểm + đáp án ngay.",
+    description: "Lấy (hoặc tạo nếu chưa có) link làm bài tự phục vụ cho một đề trong thư viện đã duyệt: người xem bấm 'Làm bài thi này' ở trang chi tiết đề thì vào làm ngay qua /thi/<token> mà không cần giáo viên tạo link trước. Link dùng chung cho mọi người xem đề: mở, không mật khẩu, không giới hạn thời gian, 90 phút (đề V-ACT tính 1,25 phút/câu theo số câu thật, vd 120 câu = 150 phút), xáo câu + xáo phương án, giám sát chuyển tab, hiện điểm + đáp án ngay.",
     request: z.object({ libraryExamId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ linkId: z.number(), token: z.string() }),
     async handler(ctx, args) {
@@ -17898,6 +17898,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       } else if (exam.visibility !== "public") {
         throw new Error("Đề này đang ở chế độ riêng tư nên chưa làm bài trực tiếp được. Hãy chờ giáo viên gửi link thi.");
       }
+      // V-ACT thật: 150 phút / 120 câu = 1,25 phút/câu. Đề V-ACT trong
+      // thư viện có đề chỉ gồm một phần (80–90 câu) nên tính theo số câu
+      // thật, làm tròn phút; các đề còn lại giữ 90 phút.
+      const questionRows = await db.select({ id: schema.libraryExamQuestions.id }).from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.examId, exam.id));
+      const durationMinutes = exam.examType === "V-ACT" ? Math.max(1, Math.round(questionRows.length * 1.25)) : 90;
       // Tìm link tự phục vụ đã có cho đề này để dùng chung — tránh tạo
       // một link mới mỗi lần bấm nút (kết quả làm bài dồn về một link).
       const [existing] = await db.select().from(schema.examShareLinks).where(and(
@@ -17908,7 +17913,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         isNull(schema.examShareLinks.passwordHash),
         isNull(schema.examShareLinks.openAt),
         isNull(schema.examShareLinks.closeAt),
-        eq(schema.examShareLinks.durationMinutes, 90),
+        eq(schema.examShareLinks.durationMinutes, durationMinutes),
         eq(schema.examShareLinks.shuffleQuestions, true),
         eq(schema.examShareLinks.shuffleOptions, true),
         eq(schema.examShareLinks.monitorTabSwitch, true),
@@ -17924,7 +17929,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         shuffleQuestions: true, shuffleOptions: true,
         monitorTabSwitch: true, maxTabSwitches: null,
         openAt: null, closeAt: null,
-        durationMinutes: 90,
+        durationMinutes,
         passwordHash: null, resultVisibility: "immediate",
         showAnswers: true, hideWrongAnswers: false,
         accessMode: "open",
