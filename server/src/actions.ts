@@ -675,8 +675,8 @@ function normalizeAnswer(value: string) {
   // U+2212 ("−3" = "-3") và gỡ HẾT dấu "$" thừa ("$$3$$" = "3", trước
   // đây chỉ gỡ một dấu mỗi đầu nên "$$3$$" còn "$3$").
   const compact = value.trim().replace(/\s+/g, "").replace(/−/g, "-").replace(/^\+(?=[\d.])/, "").replace(/^\$+|\$+$/g, "").toLocaleLowerCase("vi");
-  if (/^-?\d{1,3}([,.]\d{3})+$/.test(compact)) return compact.replace(/[,.]/g, "");
-  return compact.replace(/,/g, ".");
+  if (/^-?[1-9]\d{0,2}(\.\d{3}){2,}$/.test(compact) || /^-?[1-9]\d{0,2}(,\d{3}){2,}$/.test(compact) || /^-?[1-9]\d{0,2}[,.]000$/.test(compact)) return compact.replace(/[,.]/g, "");
+  return compact.replace(/,/g, ".").replace(/^(-?)\.(?=\d)/, (_m: string, s: string) => `${s}0.`);
 }
 
 // Đáp án trắc nghiệm 4 phương án được lưu bằng chữ cái A–D (vị trí gốc trước
