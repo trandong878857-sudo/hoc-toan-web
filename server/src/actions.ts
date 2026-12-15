@@ -6398,7 +6398,7 @@ function gradeShareRow(row: ExamRowFull, order: number[], value: string): ShareA
   return { questionId: row.questionId, correct, pointsHundredths, maxPointsHundredths, answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer, explanationTex: displayExplanation };
 }
 
-async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[]; adaptiveItems: AdaptiveAttemptItem[] }> {
+async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow, questionTimesMs?: Record<string, number>): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[]; adaptiveItems: AdaptiveAttemptItem[] }> {
   const db = ctx.db<typeof schema>();
   const allRows = await loadShareLinkRows(ctx, link);
   // AUD-23: chỉ chấm các câu có trong questionOrderJson của attempt (bộ
@@ -6477,7 +6477,7 @@ async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamSh
       questionId: row.questionId,
       isCorrect: results[index]?.correct ?? null,
       selectedOption,
-      timeSpentMs: value.trim() === "" ? 0 : avgTimeMs,
+      timeSpentMs: value.trim() === "" ? 0 : (() => { const rawMs = questionTimesMs?.[String(row.questionId)]; return typeof rawMs === "number" && Number.isFinite(rawMs) && rawMs > 0 ? Math.min(600_000, Math.max(1, Math.round(rawMs))) : avgTimeMs; })(),
       fallbackKnowledgeCode: isLibrary
         ? (bankInfo ? knowledgeCodeFromBankLesson(bankInfo.grade, bankInfo.lesson) : null)
         : knowledgeCodeFromBankLesson(examGrade, row.lesson),
@@ -6512,14 +6512,14 @@ function parseStoredShareResults(fresh: Pick<ExamAttemptRow, "resultsJson">): Sh
 // Đã chốt rồi thì trả lại kết quả đã lưu (không chấm lại, không ghi trùng
 // studentExamAnswers). Ghi studentExamAnswers giống submitGeneratedExam để
 // hồ sơ học sinh vẫn tính được tỉ lệ đúng theo bài/mức.
-async function finalizeExamAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow, status: "submitted" | "auto_submitted"): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }> {
+async function finalizeExamAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow, status: "submitted" | "auto_submitted", questionTimesMs?: Record<string, number>): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }> {
   const db = ctx.db<typeof schema>();
   const [fresh] = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.id, attempt.id)).limit(1);
   if (!fresh) throw new Error("Không tìm thấy lượt làm bài.");
   if (fresh.status !== "in_progress") {
     return { scoreHundredths: fresh.scoreHundredths ?? null, totalHundredths: fresh.totalHundredths ?? null, results: parseStoredShareResults(fresh) };
   }
-  const graded = await gradeShareAttempt(ctx, fresh, link);
+  const graded = await gradeShareAttempt(ctx, fresh, link, questionTimesMs);
   // AUD-46: update CÓ ĐIỀU KIỆN theo status='in_progress' + kiểm tra số
   // dòng bị ảnh hưởng — hai lần nộp đồng thời chỉ một lần "giành" được
   // lượt làm; lần thua đọc lại kết quả đã chốt thay vì ghi trùng
@@ -18657,7 +18657,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
 
   submitExamAttempt: defineAction({
     description: "Học sinh nộp lượt làm bài qua link chia sẻ và nhận điểm + kết quả từng câu đã lọc theo chế độ hiển thị của lượt làm bài.",
-    request: z.object({ attemptId: z.number().int().positive(), sessionToken: z.string().trim().min(20).max(200).optional(), guestToken: z.string().trim().min(20).max(200).optional() }),
+    request: z.object({ attemptId: z.number().int().positive(), sessionToken: z.string().trim().min(20).max(200).optional(), guestToken: z.string().trim().min(20).max(200).optional(), questionTimesMs: z.record(z.string(), z.number()).optional() }),
     response: z.object({
       submitted: z.boolean(), autoSubmitted: z.boolean(),
       score: z.number().nullable(), total: z.number().nullable(),
@@ -18675,10 +18675,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         return respond(graded, attempt.status === "submitted", attempt.status === "auto_submitted");
       }
       if (Date.now() >= attempt.deadlineAt.getTime()) {
-        const graded = await finalizeExamAttempt(ctx, attempt, link, "auto_submitted");
+        const graded = await finalizeExamAttempt(ctx, attempt, link, "auto_submitted", args.questionTimesMs);
         return respond(graded, false, true);
       }
-      const graded = await finalizeExamAttempt(ctx, attempt, link, "submitted");
+      const graded = await finalizeExamAttempt(ctx, attempt, link, "submitted", args.questionTimesMs);
       return respond(graded, true, false);
     },
   }),
