@@ -21,7 +21,7 @@ import { buildWeeklyPlan, predictScore, prioritizeTopics } from "./adaptive/pred
 import { runAdaptiveItemHealth } from "./adaptive/itemHealthRun";
 import { classifyAcademicTier, computeInitialMasteryPriors, intakeDomainsForGrade, shouldInsertIntakePrior, INTAKE_DOMAINS } from "./adaptive/intake";
 import { estimateTheta, selectNextItem } from "./adaptive/irt";
-import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
+import { isMathKnowledgeCode, knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson, seedKnowledge } from "./adaptive/seedKnowledge";
 import {
   cutOutlineChunk, currentTermFromMilestones, filterExamsByTerm, rankExam,
   termOfExamType, type LengthLabel, type TermCode,
@@ -9094,7 +9094,7 @@ async function recordAdaptiveAttempts(
   // mã, tuần tự để nhiều câu cùng mã trong một đề nối chuỗi đúng.
   for (const { item, knowledgeCodes, rapid } of prepared) {
     if (rapid) continue;
-    for (const code of knowledgeCodes) {
+    for (const code of knowledgeCodes.filter(isMathKnowledgeCode)) {
       await ensureKnowledgeNode(ctx, code, /^(10|11|12)\./.exec(code)?.[1] ?? "");
       await updateMasteryForAttempt(ctx, studentId, code, item.isCorrect === true, now);
     }
@@ -15926,8 +15926,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       if (viewer.student) {
         const student = viewer.student;
         // pEffective từng mã kiến thức (đã trừ quên) + trung bình.
-        const masteryRows = await db.select().from(schema.studentSkillMastery)
-          .where(eq(schema.studentSkillMastery.studentId, student.id));
+        const masteryRows = (await db.select().from(schema.studentSkillMastery)
+          .where(eq(schema.studentSkillMastery.studentId, student.id)))
+          .filter((row) => isMathKnowledgeCode(row.knowledgeCode));
         const nowMs = Date.now();
         const pEffectiveByCode = new Map(masteryRows.map((row) => [row.knowledgeCode,
           row.lastPracticedAt
@@ -18983,8 +18984,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         for (const event of events) if (!event.isRapidGuess) history.set(event.questionId, event.isCorrect);
       }
       // pEffective theo mã kiến thức (đã trừ quên) để ưu tiên bài yếu.
-      const masteryRows = await db.select().from(schema.studentSkillMastery)
-        .where(eq(schema.studentSkillMastery.studentId, student.id));
+      const masteryRows = (await db.select().from(schema.studentSkillMastery)
+        .where(eq(schema.studentSkillMastery.studentId, student.id)))
+        .filter((row) => isMathKnowledgeCode(row.knowledgeCode));
       const nowMs = Date.now();
       const pEffectiveByCode = new Map(masteryRows.map((row) => [row.knowledgeCode,
         row.lastPracticedAt
@@ -19124,7 +19126,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   adaptiveSeedKnowledge: defineAction({
-    description: "Admin seed cây kiến thức Toán 10-12 (khối/chương/bài theo SGK Kết nối tri thức, mã bài dạng 12.9) và cạnh tiên quyết vào knowledge_nodes/knowledge_prerequisites. Idempotent: chạy lại không nhân đôi.",
+    description: "Admin seed cây kiến thức Toán 10-12 + nhánh V-ACT riêng (khối/chương/bài theo SGK Kết nối tri thức, mã bài dạng 12.9) và cạnh tiên quyết vào knowledge_nodes/knowledge_prerequisites. Idempotent: chạy lại không nhân đôi.",
     request: z.object({}),
     response: z.object({
       nodesTotal: z.number(), nodesInserted: z.number(), nodesUpdated: z.number(),
@@ -19264,7 +19266,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       // làm lại tử tế. Chưa có mã kiến thức: chỉ ghi nhật ký.
       const mastery: Array<{ code: string; pBefore: number; pAfter: number; streakCorrect: number; streakWrong: number }> = [];
       if (!rapid) {
-        for (const code of knowledgeCodes) {
+        for (const code of knowledgeCodes.filter(isMathKnowledgeCode)) {
           await ensureKnowledgeNode(ctx, code);
           mastery.push(await updateMasteryForAttempt(ctx, student.id, code, args.isCorrect, now));
         }
@@ -19517,9 +19519,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         studentId = (await studentByCreds(ctx, args)).id;
       }
       const db = ctx.db<typeof schema>();
-      const rows = await db.select().from(schema.studentSkillMastery)
+      const rows = (await db.select().from(schema.studentSkillMastery)
         .where(eq(schema.studentSkillMastery.studentId, studentId))
-        .orderBy(asc(schema.studentSkillMastery.knowledgeCode));
+        .orderBy(asc(schema.studentSkillMastery.knowledgeCode)))
+        .filter((row) => isMathKnowledgeCode(row.knowledgeCode));
       const codes = rows.map((row) => row.knowledgeCode);
       const nodes = codes.length
         ? await db.select({ code: schema.knowledgeNodes.code, title: schema.knowledgeNodes.title })

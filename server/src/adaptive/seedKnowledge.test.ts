@@ -10,6 +10,8 @@ import {
   knowledgeCodeFromBankLesson,
   knowledgeCodeFromCourseLesson,
   knowledgeSeedEdges,
+  isMathKnowledgeCode,
+  isVactKnowledgeCode,
   knowledgeSeedNodes,
   seedKnowledge,
 } from "./seedKnowledge";
@@ -28,8 +30,13 @@ describe("seedKnowledge", () => {
     const nodes = knowledgeSeedNodes();
     const codes = new Set(nodes.map((node) => node.code));
     expect(codes.size).toBe(nodes.length);
-    // 3 khối + (9+9+6) chương + (27+33+19) bài = 106 nút.
-    expect(nodes.length).toBe(106);
+    // 106 nút Toán + 17 nút nhánh V-ACT riêng.
+    expect(nodes.length).toBe(123);
+    expect(codes.has("VACT.LANG.VI")).toBe(true);
+    expect(codes.has("VACT.SCIENCE.MODEL")).toBe(true);
+    expect(isMathKnowledgeCode("12.9")).toBe(true);
+    expect(isMathKnowledgeCode("VACT.DATA.TABLE")).toBe(false);
+    expect(isVactKnowledgeCode("VACT.LOGIC.PROP")).toBe(true);
     expect(codes.has("12.9")).toBe(true);
     expect(codes.has("10.27")).toBe(true);
     expect(codes.has("11.33")).toBe(true);

@@ -1,4 +1,4 @@
-// Seed cây kiến thức Toán 10–12 (SGK Kết nối tri thức) cho hệ thích ứng.
+// Seed cây kiến thức Toán 10–12 (SGK Kết nối tri thức) + nhánh V-ACT riêng.
 //
 // Mã kiến thức dùng đúng mã bài sẵn có của app: "12.9" = Toán 12 Bài 9
 // (khớp client/src/schoolYear.ts và summary "Mã bài 12.9" của khóa học),
@@ -83,6 +83,38 @@ const CROSS_PREREQUISITES: KnowledgeSeedEdge[] = [
   { nodeCode: "12.18", prerequisiteCode: "11.30", weight: 1 },
 ];
 
+
+/** Mã Toán 10–12 mới tính mastery/Gợi ý Toán; mã VACT chỉ gắn thẻ/thống kê. */
+export function isMathKnowledgeCode(code: string): boolean {
+  return /^(10|11|12)(\.|$)/.test(code);
+}
+export function isVactKnowledgeCode(code: string): boolean {
+  return code === "VACT" || code.startsWith("VACT.");
+}
+
+// Nhánh ĐGNL/V-ACT tách khỏi lộ trình Toán: ngôn ngữ, logic, phân tích
+// số liệu, suy luận khoa học. Câu Toán V-ACT gắn mã Toán 10–12 làm mã
+// chính và có thể kèm VACT.MATH làm mã phụ để thống kê phần thi.
+const VACT_NODES: KnowledgeSeedNode[] = [
+  ["VACT","Đánh giá năng lực V-ACT",null,"V-ACT",1],
+  ["VACT.LANG","Sử dụng ngôn ngữ","VACT","Sử dụng ngôn ngữ",2],
+  ["VACT.LANG.VI","Tiếng Việt: đọc hiểu, từ vựng và ngữ pháp","VACT.LANG","Sử dụng ngôn ngữ",1],
+  ["VACT.LANG.EN","Tiếng Anh: đọc hiểu, từ vựng và ngữ pháp","VACT.LANG","Sử dụng ngôn ngữ",2],
+  ["VACT.LOGIC","Tư duy logic","VACT","Tư duy logic",3],
+  ["VACT.LOGIC.PROP","Suy luận mệnh đề và điều kiện","VACT.LOGIC","Tư duy logic",1],
+  ["VACT.LOGIC.COUNT","Đếm, sắp xếp và tổ hợp ứng dụng","VACT.LOGIC","Tư duy logic",2],
+  ["VACT.LOGIC.SEQUENCE","Dãy, quy luật và suy luận mẫu","VACT.LOGIC","Tư duy logic",3],
+  ["VACT.DATA","Phân tích số liệu","VACT","Phân tích số liệu",4],
+  ["VACT.DATA.TABLE","Đọc bảng, biểu đồ và dữ kiện","VACT.DATA","Phân tích số liệu",1],
+  ["VACT.DATA.RATIO","Tỉ lệ, phần trăm và trung bình ứng dụng","VACT.DATA","Phân tích số liệu",2],
+  ["VACT.DATA.STATS","Thống kê và xác suất ứng dụng","VACT.DATA","Phân tích số liệu",3],
+  ["VACT.SCIENCE","Suy luận khoa học","VACT","Suy luận khoa học",5],
+  ["VACT.SCIENCE.DATA","Đọc và xử lí dữ kiện khoa học","VACT.SCIENCE","Suy luận khoa học",1],
+  ["VACT.SCIENCE.EXPERIMENT","Biến, thí nghiệm và quan hệ nhân quả","VACT.SCIENCE","Suy luận khoa học",2],
+  ["VACT.SCIENCE.MODEL","Mô hình hoá và giải quyết vấn đề khoa học","VACT.SCIENCE","Suy luận khoa học",3],
+  ["VACT.MATH","Toán học V-ACT (mã phụ, mã chính là Toán 10–12)","VACT","Toán học V-ACT",6],
+].map(([code,title,parentCode,chapter,position])=>({code:String(code),title:String(title),grade:"V-ACT",chapter:String(chapter),parentCode:parentCode?String(parentCode):null,position:Number(position),formulaSummaryTex:""}));
+
 /** Toàn bộ nút seed: 3 khối + chương + bài (mã bài "12.9"). */
 export function knowledgeSeedNodes(): KnowledgeSeedNode[] {
   const nodes: KnowledgeSeedNode[] = [];
@@ -122,6 +154,7 @@ export function knowledgeSeedNodes(): KnowledgeSeedNode[] {
       }
     }
   }
+  nodes.push(...VACT_NODES);
   return nodes;
 }
 
