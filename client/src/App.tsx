@@ -2886,12 +2886,12 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
     {!enrolled ? <section className="data-panel next-step-empty" aria-label="Hướng dẫn bắt đầu cho học sinh chưa vào lớp">
       <b>Em chưa vào lớp nào — 3 việc làm tiếp theo:</b>
       <ol className="practice-class-list">
-        <li><b>Hỏi giáo viên để lấy mã lớp</b> (6 ký tự, ví dụ K7M2QX) hoặc mã học sinh, rồi nhập mã lớp ở ô bên dưới để xin vào lớp.</li>
+        <li><b>Hỏi giáo viên để lấy mã lớp</b> (6 ký tự, ví dụ K7M2QX) hoặc mã học sinh, rồi nhập mã ở mục <b>Nhập mã vào lớp</b> để xin vào lớp.</li>
         <li><b>Trong lúc chờ, luyện đề trong Thư viện đề thi</b> — bài làm được chấm ngay và tính vào điểm/lịch sử của em.</li>
         <li><b>Xem Tổng quan</b> để biết điểm, nội dung cần củng cố và kế hoạch ôn của em.</li>
       </ol>
       <div className="row-actions"><button type="button" className="primary" onClick={() => onGoSection("library")}>Luyện đề trong Thư viện →</button><button type="button" className="secondary" onClick={() => onGoSection("overview")}>Xem Tổng quan</button></div>
-      <JoinClassBox accessCode={accessCode} sessionToken={sessionToken} />
+      {/* Alpha 15/12: bỏ form nhập mã lớp khỏi tab Nhiệm vụ — đã có tab riêng "Nhập mã vào lớp". */}
     </section> : null}
     <section className="data-panel" aria-label="Checklist bắt đầu">
       <div className="panel-head"><h2>Checklist bắt đầu</h2><span>{[enrolled, Boolean(profileCompleted), hasAttempt, data.videoProgress.length > 0].filter(Boolean).length}/4 việc xong</span></div>
@@ -2927,7 +2927,7 @@ function StudentMissionsSection({ accessCode, sessionToken, onOpen, profileCompl
           {task.kind === "lesson_quiz" ? <span className="task-hint">Nộp bài luyện xong, nhiệm vụ tự hoàn thành.</span> : null}
         </>}
       </div>
-    </article>; })}</div> : <div className="chart-empty next-step-empty"><b>Bắt đầu từ đây.</b><span>Giáo viên chưa giao nhiệm vụ nào — em mở Thư viện đề, làm 1 đề đúng khối của mình để bắt đầu lộ trình. Làm xong, hệ thống sẽ biết em yếu bài nào và gợi ý đề luyện riêng cho em.</span><button type="button" className="primary" onClick={() => onGoSection("library")}>Mở Thư viện đề →</button></div>}
+    </article>; })}</div> : null}
     {complete.error ? <p className="error">{String(complete.error)}</p> : null}
     {data.videoProgress.length ? <div className="self-video-progress"><h3>Video em đã xem</h3>{data.videoProgress.map((item) => <div key={item.videoId}><b>{item.completed ? "✓ " : ""}{item.title}</b><small>Mở xem {item.watchCount} lần · gần nhất {formatDateTime(item.lastWatchedAt)} · {item.completed ? "Đã xem xong" : "Chưa xem đủ 80%"}</small></div>)}</div> : null}
     {/* Alpha 15/12: bỏ danh sách "Đề luyện đang mở" khỏi màn học sinh
