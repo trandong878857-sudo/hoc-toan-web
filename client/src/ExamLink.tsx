@@ -58,7 +58,7 @@ const fmtRemaining = (totalSeconds: number): string => {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}` : `${minutes}:${String(secs).padStart(2, "0")}`;
 };
 
-// savedAnswers máy chủ trả có thể là bản đồ {questionId: value} hoặc
+const examDraftStorageKey = (attemptId: number) => `ht-exam-draft:${attemptId}`; interface ExamDraftPayload { answers: Record<number, string>; unsyncedIds: number[]; } const loadExamDraft = (attemptId: number): ExamDraftPayload | null => { try { const raw = window.localStorage.getItem(examDraftStorageKey(attemptId)); if (!raw) return null; const parsed = JSON.parse(raw) as { answers?: Record<string, unknown>; unsyncedIds?: unknown }; const answers: Record<number, string> = {}; if (parsed && typeof parsed.answers === "object" && parsed.answers !== null) { for (const [k, v] of Object.entries(parsed.answers)) { const id = Number(k); if (Number.isInteger(id) && id > 0 && typeof v === "string") answers[id] = v; } } const unsyncedIds = Array.isArray(parsed?.unsyncedIds) ? [...new Set(parsed.unsyncedIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))] : []; return { answers, unsyncedIds }; } catch { return null; } }; const saveExamDraft = (attemptId: number, payload: ExamDraftPayload): void => { try { window.localStorage.setItem(examDraftStorageKey(attemptId), JSON.stringify(payload)); } catch { /* bỏ qua */ } }; const clearExamDraft = (attemptId: number): void => { try { window.localStorage.removeItem(examDraftStorageKey(attemptId)); } catch { /* bỏ qua */ } }; // savedAnswers máy chủ trả có thể là bản đồ {questionId: value} hoặc
 // mảng [{questionId, value}] — chuẩn hoá về bản đồ để dùng chung.
 const normalizeSavedAnswers = (saved: unknown): Record<number, string> => {
   const out: Record<number, string> = {};
@@ -372,7 +372,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const SAVE_RETRY_DELAYS_MS = [1000, 2000, 4000];
   const saveRetryTimersRef = useRef(new Map<number, { timer: number; value: string; retriesLeft: number }>());
   const saveEpochRef = useRef(new Map<number, number>());
-  const failedSavesRef = useRef(new Set<number>());
+  const failedSavesRef = useRef(new Set<number>()); const unsyncedIdsRef = useRef(new Set<number>()); const questionTimesRef = useRef<Record<string, number>>({}); const activeQuestionIdRef = useRef<number | null>(null);
 
   // Gọi saveExamAnswer ngay cho một câu và theo dõi promise trong
   // pendingSavesRef — dùng chung cho timer debounce lẫn flush khi nộp.
@@ -389,7 +389,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         if (!isCurrent()) return;
         if (res.finalized) void refreshResult(currentAttempt.attemptId);
         else setSaveState("saved");
-        if (failedSavesRef.current.delete(questionId) && failedSavesRef.current.size === 0) setUnsavedWarning(null);
+        if (answersRef.current[questionId] === value) { unsyncedIdsRef.current.delete(questionId); saveExamDraft(currentAttempt.attemptId, { answers: answersRef.current, unsyncedIds: [...unsyncedIdsRef.current] }); } if (failedSavesRef.current.delete(questionId) && failedSavesRef.current.size === 0) setUnsavedWarning(null);
       })
       .catch(() => {
         if (!isCurrent()) return;
@@ -520,14 +520,14 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       // Lấy mốc hiện tại ngay khi bắt đầu — `now` khởi tạo từ lúc mở
       // trang nên lần vẽ đầu sẽ tính thừa cả thời gian chờ đăng nhập.
       setNow(Date.now());
-      setAttempt({ attemptId: data.attemptId, deadlineAt: data.deadlineAt, questions: data.questions, tabSwitchCount: data.tabSwitchCount, resumed: data.resumed });
+      const nextAttempt: ActiveAttempt = { attemptId: data.attemptId, deadlineAt: data.deadlineAt, questions: data.questions, tabSwitchCount: data.tabSwitchCount, resumed: data.resumed }; attemptRef.current = nextAttempt; questionTimesRef.current = {}; activeQuestionIdRef.current = data.questions[0]?.questionId ?? null; setAttempt(nextAttempt);
       setTabSwitches(data.tabSwitchCount);
       setTabWarning(false);
-      setAnswers(normalizeSavedAnswers(data.savedAnswers));
+      const serverAnswers = normalizeSavedAnswers(data.savedAnswers); const draft = loadExamDraft(data.attemptId); const mergedAnswers: Record<number, string> = { ...serverAnswers }; const toSync: Array<{ questionId: number; value: string }> = []; const nextUnsynced = new Set<number>(); if (draft) { for (const qId of draft.unsyncedIds) { if (Object.prototype.hasOwnProperty.call(draft.answers, qId)) { const localVal = draft.answers[qId] ?? ""; mergedAnswers[qId] = localVal; nextUnsynced.add(qId); toSync.push({ questionId: qId, value: localVal }); } } } unsyncedIdsRef.current = nextUnsynced; answersRef.current = mergedAnswers; setAnswers(mergedAnswers); if (toSync.length > 0) { for (const item of toSync) { void doSaveAnswer(item.questionId, item.value); } }
       setCurrentIndex(0);
       setPaletteOpen(paletteDefaultOpen());
       questionRefs.current = [];
-      setSaveState("idle");
+      setSaveState(toSync.length > 0 ? "saving" : "idle");
       if (data.resumed) toast.info("Đã khôi phục bài làm", "Bài làm trước đó của em đã được tải lại — tiếp tục làm bài nhé.");
     },
     onError: (error) => {
@@ -600,9 +600,9 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       }
       for (const entry of saveRetryTimersRef.current.values()) window.clearTimeout(entry.timer);
       saveRetryTimersRef.current.clear();
-      return api.submitExamAttempt({ attemptId: attemptRef.current!.attemptId, ...attemptAccess() });
+      return api.submitExamAttempt({ attemptId: attemptRef.current!.attemptId, ...attemptAccess(), questionTimesMs: { ...questionTimesRef.current } });
     },
-    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) rememberSubmittedAttemptId(attemptRef.current.attemptId); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
+    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) { rememberSubmittedAttemptId(attemptRef.current.attemptId); clearExamDraft(attemptRef.current.attemptId); } unsyncedIdsRef.current.clear(); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
     onError: (error) => {
       autoSubmittedRef.current = false;
       const message = error instanceof Error ? error.message : String(error);
@@ -622,7 +622,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [attempt, result]);
-  const remainingSec = attempt ? Math.max(0, Math.floor((attempt.deadlineAt - now) / 1000)) : 0;
+  useEffect(() => { if (!attempt || result) return; const timer = window.setInterval(() => { if (document.visibilityState !== "visible") return; const qId = activeQuestionIdRef.current; if (qId === null) return; const key = String(qId); questionTimesRef.current[key] = (questionTimesRef.current[key] ?? 0) + 1000; }, 1000); return () => window.clearInterval(timer); }, [attempt, result]); const remainingSec = attempt ? Math.max(0, Math.floor((attempt.deadlineAt - now) / 1000)) : 0;
 
   // Hết giờ → tự nộp đúng một lần. Hết giờ thì nộp cưỡng bức (force):
   // không chờ học sinh xác nhận, nhưng báo rõ nếu có đáp án chưa lưu được.
@@ -681,7 +681,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
 
   // Tự lưu: mỗi lần đổi đáp án thì debounce ~800 ms rồi gọi saveExamAnswer.
   const saveAnswer = (questionId: number, value: string) => {
-    setAnswers((current) => ({ ...current, [questionId]: value }));
+    activeQuestionIdRef.current = questionId; const nextAnswers = { ...answersRef.current, [questionId]: value }; answersRef.current = nextAnswers; setAnswers(nextAnswers); unsyncedIdsRef.current.add(questionId); if (attemptRef.current) { saveExamDraft(attemptRef.current.attemptId, { answers: nextAnswers, unsyncedIds: [...unsyncedIdsRef.current] }); }
     setSaveState("saving");
     const prev = saveTimersRef.current.get(questionId);
     if (prev) window.clearTimeout(prev.timer);
@@ -945,7 +945,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         const showStem = Boolean(group && (singleQuestionMode || group.start === index));
         return <Fragment key={question.questionId}>
         {showStem && group ? <SharedStemBlock stem={group.stem} start={group.start + 1} end={group.end + 1} /> : null}
-        <fieldset className="generated-question" ref={(el) => { questionRefs.current[index] = el; }}>
+        <fieldset className="generated-question" ref={(el) => { questionRefs.current[index] = el; }} onFocus={() => { activeQuestionIdRef.current = question.questionId; }} onPointerDown={() => { activeQuestionIdRef.current = question.questionId; }}>
           <legend><span>Câu {index + 1}</span><small>{TYPE_LABELS[question.questionType]} · Mức {question.level}</small></legend>
           <MathText>{question.promptTex}</MathText>
           {question.questionType === "true_false" && question.options.length === 4 ? <div className="tf-picks">{question.options.map((statement, statementIndex) => { const letter = STATEMENT_LETTERS[statementIndex] ?? ""; const pick = tfPicks[statementIndex] ?? ""; return <div className="tf-pick-row" key={statementIndex}><span className="tf-pick-statement"><b>{letter})</b> <MathText>{statement}</MathText></span><div className="tf-toggle"><button type="button" className={pick === "Đ" ? "active-true" : ""} aria-pressed={pick === "Đ"} aria-label={`Câu ${index + 1} ý ${letter}: Đúng`} onClick={() => setTfPick(question.questionId, statementIndex, "Đ")}>Đúng</button><button type="button" className={pick === "S" ? "active-false" : ""} aria-pressed={pick === "S"} aria-label={`Câu ${index + 1} ý ${letter}: Sai`} onClick={() => setTfPick(question.questionId, statementIndex, "S")}>Sai</button></div></div>; })}</div>
