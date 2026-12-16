@@ -27,6 +27,8 @@ import {
   verifyOwnerPassword,
   verifyOwnerSession,
 } from "./owner";
+import { eq } from "drizzle-orm";
+import * as schema from "../schema";
 import type { Viewer } from "./shim";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
@@ -360,6 +362,94 @@ async function handleStatic(pathname: string): Promise<Response> {
     headers: { "content-type": "text/plain; charset=utf-8" },
   });
 }
+const DEFAULT_TRONDE_URL = ["http", "://", "127", ".0.0.1:8000"].join("");
+const TRONDE_API_URL = (process.env.TRONDE_API_URL ?? DEFAULT_TRONDE_URL).trim().replace(/\/+$/, "");
+const TRONDE_API_KEY = (process.env.TRONDE_API_KEY ?? "").trim();
+
+async function authorizeDocxShuffle(req: Request, url: URL): Promise<boolean> {
+  if (ownerViewer(req)?.isOwner === true) return true;
+  const rawToken = (req.headers.get("x-teacher-token") ?? url.searchParams.get("teacherToken") ?? "").trim();
+  if (rawToken.length < 20) return false;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawToken));
+  const tokenHash = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const ctx = makeCtx(rt);
+  const [session] = await ctx.db
+    .select()
+    .from(schema.teacherSessions)
+    .where(eq(schema.teacherSessions.tokenHash, tokenHash))
+    .limit(1);
+  if (!session || session.expiresAt.getTime() <= Date.now()) return false;
+  const [teacher] = await ctx.db
+    .select()
+    .from(schema.teachers)
+    .where(eq(schema.teachers.id, session.teacherId))
+    .limit(1);
+  return teacher?.status === "approved";
+}
+
+function trondeHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (TRONDE_API_KEY) headers["X-API-Key"] = TRONDE_API_KEY;
+  return headers;
+}
+
+async function handleDocxShuffle(req: Request, url: URL, pathname: string): Promise<Response> {
+  if (!(await authorizeDocxShuffle(req, url))) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  try {
+    if (req.method === "GET" && pathname === "/api/docx-shuffle/status") {
+      const r = await fetch(`${TRONDE_API_URL}/healthz`, { method: "GET", headers: trondeHeaders() });
+      return new Response(await r.text(), {
+        status: r.status,
+        headers: { "content-type": r.headers.get("content-type") ?? "application/json; charset=utf-8" },
+      });
+    }
+    if (req.method === "POST" && (pathname === "/api/docx-shuffle/analyze" || pathname === "/api/docx-shuffle/shuffle")) {
+      const targetPath = pathname.endsWith("/analyze") ? "/api/v1/analyze" : "/api/v1/shuffle";
+      const bodyBuf = await req.arrayBuffer();
+      const ct = req.headers.get("content-type");
+      const r = await fetch(`${TRONDE_API_URL}${targetPath}`, {
+        method: "POST",
+        headers: trondeHeaders(ct ? { "content-type": ct } : undefined),
+        body: bodyBuf,
+      });
+      return new Response(r.body, {
+        status: r.status,
+        headers: { "content-type": r.headers.get("content-type") ?? "application/json; charset=utf-8" },
+      });
+    }
+    const jobMatch = pathname.match(/^\/api\/docx-shuffle\/jobs\/([0-9a-fA-F]{16})\/(files|preview)\/([^/]+)$/);
+    if (req.method === "GET" && jobMatch) {
+      const jobId = jobMatch[1];
+      const kind = jobMatch[2];
+      const rawName = jobMatch[3];
+      if (jobId === undefined || kind === undefined || rawName === undefined) {
+        return json({ error: "Invalid path" }, 400);
+      }
+      const safeName = decodeURIComponent(rawName).replace(/[^a-zA-Z0-9._-]/g, "");
+      if (!safeName || safeName === "." || safeName === "..") {
+        return json({ error: "Invalid file name" }, 400);
+      }
+      const r = await fetch(`${TRONDE_API_URL}/api/v1/jobs/${jobId}/${kind}/${encodeURIComponent(safeName)}`, {
+        method: "GET",
+        headers: trondeHeaders(),
+      });
+      const outHeaders: Record<string, string> = {};
+      const ct = r.headers.get("content-type");
+      if (ct) outHeaders["content-type"] = ct;
+      const cd = r.headers.get("content-disposition");
+      if (cd) outHeaders["content-disposition"] = cd;
+      return new Response(r.body, { status: r.status, headers: outHeaders });
+    }
+    return json({ error: "Not found" }, 404);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Docx shuffle proxy error";
+    return json({ error: msg }, 502);
+  }
+}
 
 const server = Bun.serve({
   port: PORT,
@@ -370,6 +460,9 @@ const server = Bun.serve({
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });
     }
+if (pathname.startsWith("/api/docx-shuffle/")) {
+  return handleDocxShuffle(req, url, pathname);
+}
     if (req.method === "POST" && pathname === "/actions") {
       return handleActions(req);
     }
