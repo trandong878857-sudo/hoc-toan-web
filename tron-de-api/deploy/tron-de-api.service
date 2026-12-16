@@ -1,0 +1,31 @@
+[Unit]
+Description=Tron De Trac Nghiem API (docx shuffle service)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tronde
+Group=tronde
+WorkingDirectory=/opt/tron-de-api
+Environment="TRONDE_HOST=0.0.0.0"
+Environment="TRONDE_PORT=8000"
+Environment="TRONDE_WORKERS=2"
+Environment="TRONDE_DATA_DIR=/var/lib/tron-de-api"
+EnvironmentFile=-/etc/tron-de-api.env
+ExecStart=/opt/tron-de-api/.venv/bin/uvicorn app.main:app --host ${TRONDE_HOST} --port ${TRONDE_PORT} --workers ${TRONDE_WORKERS} --proxy-headers --forwarded-allow-ips=*
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGINT
+
+# Bảo mật
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tron-de-api
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
