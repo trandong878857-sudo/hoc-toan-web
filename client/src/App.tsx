@@ -25,6 +25,7 @@ import { QrCodeImage } from "./QrCode";
 import { registerStudentPushToken } from "./pushNotifications";
 import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_MESSAGE } from "./videoUpload";
 import { BASIC_CLASS_PRESETS, bankGradeForClass, ClassSelect, isExamPrepClass, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
+import { DocxShufflePanel } from "./DocxShufflePanel";
 import { MathText } from "./MathText";
 import { ColorThemePicker } from "./ColorTheme";
 import { syncAccountTheme, ThemeToggle } from "./ThemeToggle";
@@ -58,7 +59,7 @@ type PhotoAnalysis = ApiResponse<typeof api, "analyzeWorksheetPhoto">["analysis"
 // khỏi đụng StudentSection "videos" của HS); "bank-import",
 // "bank-consistency", "bank-videos", "library" cũng chỉ còn trong
 // legacyTeacherSection.
-type TeacherSection = "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales" | "scores";
+type TeacherSection ="docx-shuffle" |  "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales" | "scores";
 
 const bankTabForSection = (section: TeacherSection): BankTab | null => {
   switch (section) {
@@ -90,6 +91,7 @@ const TEACHER_SECTION_PATHS: Partial<Record<TeacherSection, string>> = {
   "teacher-videos": "/video",
   sales: "/ban-khoa-hoc",
   scores: "/diem-so",
+"docx-shuffle": "/tron-de",
 };
 const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/": "matrices",
@@ -103,8 +105,9 @@ const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/lop-hoc/hoc-sinh": "students",
   "/ban-khoa-hoc": "sales",
   "/diem-so": "scores",
+  "/tron-de": "docx-shuffle",
 };
-const TEACHER_SECTIONS: TeacherSection[] = ["studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales", "scores"];
+const TEACHER_SECTIONS: TeacherSection[] = ["docx-shuffle", "studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales", "scores"];
 // Đợt 2 (05/12): "overview" và "catalog" đã bỏ khỏi phía giáo viên —
 // mục cũ còn lưu trong history.state / localStorage thì rơi về
 // "matrices" (mục mặc định mới) thay vì bị bỏ qua.
@@ -5373,6 +5376,7 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
   // tab Học sinh.
   const items: TeacherNavItem[] = [
     { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
+  { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
     { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
     { key: "teacher-videos", label: "Video", hint: "Kho video bài học · bài giải", icon: navIcons.video },
     { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal} câu` : undefined, icon: navIcons.questions },
@@ -6112,6 +6116,7 @@ export function App() {
   const teacherNavByKey = new Map(navItems.map((item) => [item.key, item]));
   const teacherBottomTabs: BottomNavItem[] = [
     { key: "matrices", label: "Đề", icon: navIcons.matrix, badge: teacherNavByKey.get("matrices")?.badge, active: teacherSection === "matrices", onSelect: () => pickTeacherSection("matrices") },
+    { key: "docx-shuffle", label: "Trộn Word", icon: navIcons.library, active: teacherSection === "docx-shuffle", onSelect: () => pickTeacherSection("docx-shuffle") },
     { key: "studio", label: "Khóa học", icon: navIcons.book, badge: teacherNavByKey.get("studio")?.badge, active: teacherSection === "studio" || teacherSection === "students", onSelect: () => pickTeacherSection("studio") },
     { key: "teacher-videos", label: "Video", icon: navIcons.video, badge: teacherNavByKey.get("teacher-videos")?.badge, active: teacherSection === "teacher-videos", onSelect: () => pickTeacherSection("teacher-videos") },
     { key: "bank-questions", label: "Ngân hàng", icon: navIcons.questions, badge: teacherNavByKey.get("bank-questions")?.badge, active: teacherSection === "bank-lessons" || teacherSection === "bank-questions", onSelect: () => pickTeacherSection("bank-questions") },
@@ -6146,6 +6151,7 @@ export function App() {
     : data.courses.length === 0 ? <><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} /><EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} /></>
         : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
   </div>
+    : teacherSection === "docx-shuffle" ? <DocxShufflePanel />
     : teacherSection === "scores" ? <TeacherScoresView />
     : teacherSection === "sales" ? <OrdersView paymentInstructions={data.paymentInstructions} />
     : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions" ở lại Ngân hàng; "videos" là mục Video.
