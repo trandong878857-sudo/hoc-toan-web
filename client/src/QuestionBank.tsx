@@ -2127,7 +2127,7 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
     // MathType thật chuyển toàn bộ thành đối tượng MathType (đường
     // xuất chính từ 05/11/2026); "omml" = phương trình gốc của Word
     // (nút “Word (Equation)”, mở/sửa ngay trong Word).
-    mutationFn: async (vars: { includeAnswers: boolean; format: "tex" | "omml" }) => {
+    mutationFn: async (vars: { includeAnswers: boolean; format: "mathtype" | "tex" | "omml" }) => {
       const first = await api.exportExamWord({ id: exam.id, includeAnswers: vars.includeAnswers, format: vars.format });
       if (!first.pendingTikz.length) return { result: first, tikzMissing: 0 };
       let rendered: Awaited<ReturnType<typeof renderTikzFiguresPng>> = [];
@@ -2144,7 +2144,7 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
       } else if (result.format === "tex") {
         notes.push(`File chứa ${result.texCount} công thức ở dạng mã TeX $...$ — CHƯA phải bản gửi học sinh. Mở file bằng Word rồi chạy macro Toggle TeX một lần (macro quét từng đoạn $...$ và gọi lệnh Toggle TeX của MathType) để chuyển toàn bộ thành đối tượng MathType thật, sau đó kiểm tra còn 0 dấu $ sót lại rồi mới gửi.`);
       } else {
-        notes.push(`${result.mathtypeCount} công thức là đối tượng MathType (Equation.DSMT6) — nhấp đúp vào công thức trong Word để sửa bằng MathType.`);
+        notes.push(`${result.mathtypeCount} công thức là đối tượng MathType thật (Equation.DSMT4) — mở trực tiếp trong Microsoft Word hoặc LibreOffice, nhấp đúp vào công thức để sửa ngay bằng MathType mà không cần chạy macro Toggle TeX.`);
       }
       if (result.tikzRenderedCount) notes.push(`${result.tikzRenderedCount} hình TikZ đã vẽ thành ảnh thật trong file.`);
       if (result.ommlFallbackCount) notes.push(`${result.ommlFallbackCount} công thức không tạo được ảnh xem trước nên tạm để dạng Equation của Word (vẫn đọc và sửa được trong Word) — xuất lại thường sẽ hết.`);
@@ -2166,7 +2166,34 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
     onSuccess: async () => { setConfirmDelete(false); await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); await queryClient.invalidateQueries({ queryKey: ["published-exams"] }); toast.success(`Đã xóa đề mã ${exam.versionCode}`, "Đề, các câu đã sinh của đề và bảng đáp án của nó đã bị xóa. Ngân hàng câu hỏi gốc và các đề khác không bị ảnh hưởng."); },
     onError: (error) => { setConfirmDelete(false); toast.fromError(error, `Không xóa được đề mã ${exam.versionCode}`); },
   });
-  const busy = exportTex.isPending || exportPdf.isPending || exportWord.isPending;
+  const sendToDedicatedShuffler = useMutation({
+    mutationFn: () => api.exportExamTex({ id: exam.id, includeAnswers: true }),
+    onSuccess: (result) => {
+      reportExcluded(result.excluded);
+      try {
+        window.sessionStorage.setItem(
+          "ht-prefill-shuffle-tex",
+          JSON.stringify({
+            fileName: result.filename,
+            texSource: result.tex,
+            customTitle: exam.title,
+            examCodePrefix: "201",
+          }),
+        );
+        window.localStorage.setItem("ht-teacher-section", "docx-shuffle");
+        window.history.pushState({ section: "docx-shuffle" }, "", "/tron-de");
+        window.dispatchEvent(new PopStateEvent("popstate", { state: { section: "docx-shuffle" } }));
+      } catch {
+        window.location.assign("/tron-de");
+      }
+      toast.success(
+        "Đã chuyển đề gốc sang Máy trộn (.zip)",
+        `Đề “${exam.title}” đã nạp sẵn sang chế độ trộn LaTeX/Word MathType — kiểm tra đáp án rồi xuất gói .zip tới 50 mã đề.`,
+      );
+    },
+    onError: (error) => toast.fromError(error, "Không chuyển được đề sang Máy trộn"),
+  });
+  const busy = exportTex.isPending || exportPdf.isPending || exportWord.isPending || sendToDedicatedShuffler.isPending;
   return <article id={`exam-card-${exam.id}`} className={highlighted ? "exam-card-highlight" : undefined}>
     <div><div className="exam-card-flags"><span className={exam.published ? "published-dot" : "draft-dot"}>{exam.published ? "Đang mở cho học sinh" : "Bản nháp"}</span><ExamLineageBadge exam={exam} onJumpToRoot={onJumpToRoot} /></div><h3>{exam.title}</h3><p>{exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu · Mã {exam.versionCode}</p></div>
     <div className="exam-actions">
@@ -2174,14 +2201,17 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
       <button className="secondary" onClick={() => publish.mutate(!exam.published)}>{exam.published ? "Đóng đề" : "Mở cho học sinh"}</button>
       <button className="secondary" onClick={() => setShowShareLinks((value) => !value)} aria-expanded={showShareLinks}>{showShareLinks ? "Ẩn link thi" : "Xuất bản link thi"}</button>
       <button className="secondary" onClick={() => setShowShareCode((value) => !value)} aria-expanded={showShareCode}>{showShareCode ? "Ẩn chia sẻ đề" : "Chia sẻ đề"}</button>
-      <button className="secondary" onClick={() => setShowShuffle((value) => !value)} aria-expanded={showShuffle}>Trộn mã đề</button>
+      <button className="secondary" onClick={() => setShowShuffle((value) => !value)} aria-expanded={showShuffle} title="Tạo các mã đề thi online trong CSDL (giữ phân tầng mức độ 1–2 / 3–4 để giao link thi & chấm điểm BKT/IRT)">Trộn thi online</button>
+      <button className="secondary" disabled={busy} onClick={() => sendToDedicatedShuffler.mutate()} title="Đưa đề gốc sang Máy trộn chuyên dụng (/tron-de) để xuất 1 gói .zip tới 50 mã đề giấy (.tex + Word MathType + Bảng đáp án + CSV) không làm phình danh sách đề online">{sendToDedicatedShuffler.isPending ? "Đang chuyển…" : "Trộn in giấy (.zip)"}</button>
       <button className="secondary" disabled={busy} onClick={() => exportPdf.mutate(false)}>{exportPdf.isPending ? "Đang tạo PDF…" : "Tải PDF"}</button>
-      <button className="secondary" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "tex" })} title="File Word với công thức ở dạng mã TeX $...$ — mở bằng Word rồi chạy macro Toggle TeX một lần để MathType chuyển toàn bộ thành đối tượng MathType thật">{exportWord.isPending ? "Đang tạo Word…" : "Word (TeX + Toggle TeX)"}</button>
+      <button className="secondary" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "mathtype" })} title="Xuất file Word với công thức chuẩn đối tượng MathType (Equation.DSMT4) — mở sắc nét trong cả Microsoft Word lẫn LibreOffice, nhấp đúp sửa ngay bằng MathType không cần macro">{exportWord.isPending ? "Đang tạo Word…" : "Word (MathType)"}</button>
       <button className="secondary" disabled={busy} onClick={() => exportTex.mutate(false)}>Tải .tex</button>
       <button className="text-button" disabled={busy} onClick={() => exportPdf.mutate(true)}>PDF kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "tex" })} title="Như “Word (TeX + Toggle TeX)” nhưng kèm đáp án và lời giải">Word (TeX + Toggle TeX) kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "omml" })} title="File Word với công thức là phương trình gốc của Word (Equation) — mở/sửa ngay trong Word, hoặc dùng MathType → Convert Equations để đổi cả loạt sang đối tượng MathType">Word (Equation)</button>
+      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "mathtype" })} title="Xuất file Word chuẩn đối tượng MathType (Equation.DSMT4) kèm đáp án và lời giải chi tiết">Word (MathType) kèm đáp án</button>
+      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "omml" })} title="File Word với công thức là phương trình gốc của Word (Equation)">Word (Equation)</button>
       <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "omml" })} title="Như “Word (Equation)” nhưng kèm đáp án và lời giải">Word (Equation) kèm đáp án</button>
+      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "tex" })} title="File Word với công thức ở dạng mã TeX $...$ dành cho macro Toggle TeX">Word (TeX + Toggle TeX)</button>
+      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "tex" })} title="Như “Word (TeX + Toggle TeX)” nhưng kèm đáp án và lời giải">Word (TeX + Toggle TeX) kèm đáp án</button>
       <button className="text-button" disabled={busy} onClick={() => exportTex.mutate(true)}>TeX kèm đáp án</button>
       <button className="text-button" onClick={() => setShowKey((value) => !value)} aria-expanded={showKey}>{showKey ? "Ẩn đáp án" : "Bảng đáp án"}</button>
       <button className="text-button danger-text" onClick={() => setConfirmDelete(true)} aria-label={`Xóa đề mã ${exam.versionCode}`}>Xóa đề</button>
