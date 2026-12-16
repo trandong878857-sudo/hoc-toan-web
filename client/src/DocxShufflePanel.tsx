@@ -14,6 +14,25 @@ interface CreditPackage {
   amountVnd: number;
 }
 
+interface MathtypeServiceStatus {
+  ok?: boolean;
+  engine?: string;
+  libreofficeAvailable?: boolean;
+  mathtypeFontsInstalled?: boolean;
+}
+
+interface MathtypeConvertResponse {
+  ok: boolean;
+  filename: string;
+  docxBase64: string;
+  existingMathtypeCount: number;
+  convertedOmmlCount: number;
+  convertedTexCount: number;
+  upgradedLegacyOleCount: number;
+  totalMathtypeCount: number;
+  failedCount: number;
+}
+
 interface AnalyzeQuestion {
   index: number;
   stem: string;
@@ -304,6 +323,62 @@ const FALLBACK_PACKAGES: CreditPackage[] = [
 
 export function DocxShufflePanel() {
   const docxInputRef = useRef<HTMLInputElement | null>(null);
+  const mtFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mtStatus, setMtStatus] = useState<MathtypeServiceStatus | null>(null);
+  const [mtConverting, setMtConverting] = useState<boolean>(false);
+  const [mtLastStats, setMtLastStats] = useState<MathtypeConvertResponse | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await fetch("/api/mathtype/status", { headers: authHeaders() });
+        if (r.ok) setMtStatus((await r.json()) as MathtypeServiceStatus);
+      } catch {
+        // optional probe
+      }
+    })();
+  }, []);
+
+  const handleConvertBlobToMathtype = useCallback(async (fileBlob: Blob, filename: string) => {
+    setMtConverting(true);
+    try {
+      const form = new FormData();
+      form.append("file", fileBlob, filename);
+      const res = await fetch("/api/mathtype/convert-docx", {
+        method: "POST",
+        headers: authHeaders(),
+        body: form,
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as MathtypeConvertResponse;
+      setMtLastStats(data);
+      const bin = atob(data.docxBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = data.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      toast.success(
+        "Đã xuất Word chuẩn MathType",
+        `Tổng ${data.totalMathtypeCount} công thức Equation.DSMT4 (${data.convertedOmmlCount} Word Equation + ${data.convertedTexCount} TeX).`,
+      );
+    } catch (err) {
+      toast.fromError(err, "Không chuyển đổi được sang MathType");
+    } finally {
+      setMtConverting(false);
+    }
+  }, []);
   const texInputRef = useRef<HTMLInputElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const pendingDownloadUrlRef = useRef<string | null>(null);
@@ -555,6 +630,31 @@ export function DocxShufflePanel() {
     setTexFileName(chosen.name);
     await runAnalyzeTex(text, chosen.name);
   };
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem("ht-prefill-shuffle-tex");
+      if (!raw) return;
+      window.sessionStorage.removeItem("ht-prefill-shuffle-tex");
+      const parsed = JSON.parse(raw) as {
+        fileName?: string;
+        texSource?: string;
+        customTitle?: string;
+        examCodePrefix?: string;
+      };
+      if (parsed.texSource && parsed.texSource.trim()) {
+        const fName = parsed.fileName || "de-ma-tran.tex";
+        setSourceMode("tex");
+        setTexSource(parsed.texSource);
+        setTexFileName(fName);
+        if (parsed.customTitle) setCustomTitle(parsed.customTitle);
+        if (parsed.examCodePrefix) setExamCodePrefix(parsed.examCodePrefix);
+        void runAnalyzeTex(parsed.texSource, fName);
+      }
+    } catch {
+      // ignore invalid session payload
+    }
+  }, [runAnalyzeTex]);
 
   const missingAnswerCount = useMemo(() => {
     if (!analysis) return 0;
@@ -1182,9 +1282,59 @@ export function DocxShufflePanel() {
           📄 Trộn file Word (.docx) — Giữ 100% MathType & Hình
         </button>
         <button type="button" className={sourceMode === "tex" ? "active" : ""} onClick={() => switchSourceMode("tex")}>
-          ∑ Trộn file LaTeX (.tex) — ex_test & Tự do (Xuất .tex + .docx)
+          ∑ Trộn file LaTeX (.tex) — ex_test & Ma trận (Xuất .tex + Word MathType)
         </button>
       </nav>
+
+      {/* HỘP CHUYỂN ĐỔI NHANH WORD EQUATION / TEX -> MATHTYPE EQUATION.DSMT4 */}
+      <div style={CARD_STYLE}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>Chuẩn hoá công thức sang Word MathType (.docx)</h2>
+          <span
+            style={{
+              fontSize: 12,
+              padding: "3px 10px",
+              borderRadius: 999,
+              border: "1px solid var(--border)",
+              background: "var(--surface-2)",
+              color: mtStatus?.ok ? "var(--success)" : "var(--dim)",
+            }}
+          >
+            {mtStatus?.ok
+              ? `MathType ${mtStatus.engine ?? "Equation.DSMT4"}${mtStatus.libreofficeAvailable ? " · LibreOffice sẵn sàng" : ""}`
+              : "Bộ chuyển Equation.DSMT4"}
+          </span>
+        </div>
+        <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--dim)" }}>
+          Chuyển toàn bộ công thức <b>Word Equation (OMML)</b> và mã <b>TeX ($...$, \[...\])</b> trong bất kỳ tệp <code>.docx</code> nào sang đối tượng <b>MathType thật (Equation.DSMT4)</b> hiển thị sắc nét trên Word &amp; LibreOffice, nhấp đúp sửa ngay không cần Toggle TeX.
+        </p>
+        <input
+          ref={mtFileInputRef}
+          type="file"
+          accept=".docx"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            e.target.value = "";
+            if (f) void handleConvertBlobToMathtype(f, f.name);
+          }}
+        />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button type="button" className="primary" disabled={mtConverting} onClick={() => mtFileInputRef.current?.click()}>
+            {mtConverting ? "Đang chuyển sang MathType…" : "Chọn tệp .docx để chuyển sang MathType"}
+          </button>
+          {docxFile ? (
+            <button type="button" className="secondary" disabled={mtConverting} onClick={() => void handleConvertBlobToMathtype(docxFile, docxFile.name)}>
+              Chuyển tệp đang nạp ({docxFile.name}) sang MathType
+            </button>
+          ) : null}
+          {mtLastStats ? (
+            <span style={{ fontSize: 12, color: "var(--dim)" }}>
+              Lần gần nhất: <b>{mtLastStats.totalMathtypeCount}</b> công thức MathType ({mtLastStats.convertedOmmlCount} Equation, {mtLastStats.convertedTexCount} TeX).
+            </span>
+          ) : null}
+        </div>
+      </div>
 
       {/* BƯỚC 1: TẢI ĐỀ & TIỀN XỬ LÝ */}
       <div style={CARD_STYLE}>
