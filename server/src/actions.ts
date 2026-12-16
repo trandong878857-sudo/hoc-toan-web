@@ -1,4 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
+import { canonicalEmailForFreeGrant, getOrInitTeacherShuffleWallet, tryFulfillSepayShuffleOrder } from "./shuffleService";
 import { Privileged } from "../.generated/privileged.contract";
 import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
 import { extractOrderCodeFromSepayPayload, loadSepayWebhookSecret, parseSepayWebhookPayload, SEPAY_WEBHOOK_PATH, verifySepaySignature } from "./sepay";
@@ -12888,7 +12889,17 @@ export const Actions = {
         if (existing.status === "suspended") throw new Error("Tài khoản giáo viên với email này đã bị khóa. Hãy liên hệ quản trị viên.");
         throw new Error("Email này đã đăng ký làm giáo viên. Hãy đăng nhập bằng mật khẩu hoặc mã gửi về email.");
       }
-      const [teacher] = await db.insert(schema.teachers).values({
+  
+      if (email.endsWith("@gmail.com") || email.endsWith("@googlemail.com")) {
+        const canonical = canonicalEmailForFreeGrant(email);
+        const allTeacherEmails = await db.select({ email: schema.teachers.email }).from(schema.teachers);
+        if (allTeacherEmails.some((row) => canonicalEmailForFreeGrant(row.email) === canonical)) {
+          throw new Error("Hộp thư Gmail gốc này đã được đăng ký tài khoản giáo viên trước đó. Hãy đăng nhập bằng email gốc của bạn.");
+        }
+     
+     
+  }  
+  const [teacher] = await db.insert(schema.teachers).values({
         name: args.name.trim(), email, passwordHash: await hashLinkPassword(args.password), phone: args.phone.trim(), subject: args.subject.trim(), school: args.school.trim(), status: "pending",
       }).returning();
       if (!teacher) throw new Error("Không thể tạo tài khoản giáo viên. Hãy thử lại.");
@@ -12946,6 +12957,7 @@ export const Actions = {
         status = "approved";
         await db.update(schema.teachers).set({ status, rejectReason: "", updatedAt: new Date() }).where(eq(schema.teachers.id, teacher.id));
       }
+      getOrInitTeacherShuffleWallet(db, { teacherId: teacher.id, email: teacher.email });
       const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
       const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
       const tokenHash = await sha256Hex(sessionToken);
@@ -20181,6 +20193,24 @@ export async function handleSepayWebhook(
   }
   const [order] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
   if (!order) {
+      const ownerBankForShuffle = await getBankSettingsRow(ctx, 0);
+const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
+  orderCode,
+  txId,
+  transferAmount: payload.transferAmount,
+  incomingAccountNumber: payload.accountNumber,
+  ownerBankAccountNumber: ownerBankForShuffle?.bankAccountNumber ?? "",
+});
+      if (shuffleFulfill.matched && shuffleFulfill.logStatus) {
+        await updateSepayLog(ctx, txId, {
+          status: shuffleFulfill.logStatus,
+          note: shuffleFulfill.note ?? "",
+        });
+        return {
+          status: 200,
+          body: { success: true, message: shuffleFulfill.message ?? shuffleFulfill.logStatus },
+        };
+      }
     await updateSepayLog(ctx, txId, { status: "no_match", note: `Không có đơn nào mang mã ${orderCode}.` });
     return { status: 200, body: { success: true, message: "no_match" } };
   }
