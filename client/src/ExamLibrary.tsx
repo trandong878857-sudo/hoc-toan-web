@@ -210,6 +210,12 @@ const foldVi = (text: string) => text.toLocaleLowerCase("vi").normalize("NFD").r
 // Danh sách trường để chọn cho một tỉnh: danh mục nạp sẵn của tỉnh đó
 // trước, rồi các trường đã có đề trong thư viện (cùng tỉnh) chưa có
 // trong danh mục. Tỉnh trống (chưa chọn) thì chỉ lấy gợi ý thư viện.
+const IS_TOUCH_MOBILE_PICKER =
+  typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const TEX_INPUT_ACCEPT = IS_TOUCH_MOBILE_PICKER ? undefined : ".tex,.txt";
+
 export function schoolOptionsFor(list: LibraryList, province: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -785,7 +791,7 @@ function LibraryImportPanel({ list, onSaved, onClose, codeOnly = false }: { list
         <button type="button" className="secondary" onClick={() => texFileInputRef.current?.click()}>Chọn file .tex / .txt…</button>
         {texFileInfo ? <span className="form-note">Đã nạp: <b>{texFileInfo.name}</b> · {formatFileSize(texFileInfo.size)} — nội dung đã điền vào ô bên trên (thay nội dung cũ).</span> : <span className="form-note">Hoặc kéo thả file .tex/.txt vào đây, dán bằng Ctrl+V, hoặc chọn từ máy (UTF-8, tối đa 5 MB) để nạp vào ô trên.</span>}
       </div>
-      <input ref={texFileInputRef} type="file" accept=".tex,.txt,text/plain" className="tex-file-input" aria-label="Chọn file .tex để nạp vào ô nguồn TeX" onChange={(e) => { const picked = e.target.files?.[0] ?? null; e.target.value = ""; void loadTexFile(picked); }} />
+      <input ref={texFileInputRef} type="file" accept={TEX_INPUT_ACCEPT} className="tex-file-input" aria-label="Chọn file .tex để nạp vào ô nguồn TeX" onChange={(e) => { const picked = e.target.files?.[0] ?? null; e.target.value = ""; void loadTexFile(picked); }} />
       <div className="row-actions">
         <button type="button" className="primary" disabled={analyzing} onClick={() => void runAnalyzeTex()}>{analyzing ? "Đang tách câu…" : "Tách câu & soạn bản nháp"}</button>
       </div>

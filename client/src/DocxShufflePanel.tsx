@@ -7,6 +7,12 @@ import { toast } from "./Toast";
 type SourceMode = "docx" | "tex";
 type PreviewTab = "summary" | "exam-view" | "key-pdf";
 
+const IS_TOUCH_MOBILE_PICKER =
+  typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const TEX_INPUT_ACCEPT = IS_TOUCH_MOBILE_PICKER ? undefined : ".tex,.txt";
+
 interface CreditPackage {
   id: string;
   label: string;
@@ -625,6 +631,19 @@ export function DocxShufflePanel() {
 
   const handleSelectTexFile = async (chosen: File | null) => {
     if (!chosen) return;
+    const lower = chosen.name.toLocaleLowerCase("vi");
+    if (lower.endsWith(".docx")) {
+      toast.error("Đang ở chế độ LaTeX (.tex)", `"${chosen.name}" là tệp Word (.docx) — hãy chuyển sang chế độ Đề Word (.docx) ở trên.`);
+      return;
+    }
+    if (!lower.endsWith(".tex") && !lower.endsWith(".txt")) {
+      toast.error("Tệp không đúng định dạng", `"${chosen.name}" — chỉ nhận tệp đề LaTeX (.tex) hoặc văn bản (.txt).`);
+      return;
+    }
+    if (chosen.size > 10 * 1024 * 1024) {
+      toast.error("Tệp quá lớn", `"${chosen.name}" vượt quá giới hạn 10 MB.`);
+      return;
+    }
     const text = await chosen.text();
     setTexSource(text);
     setTexFileName(chosen.name);
@@ -1311,7 +1330,7 @@ export function DocxShufflePanel() {
         <input
           ref={mtFileInputRef}
           type="file"
-          accept=".docx"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0] ?? null;
@@ -1395,7 +1414,7 @@ export function DocxShufflePanel() {
         <input
           ref={texInputRef}
           type="file"
-          accept=".tex,text/plain"
+          accept={TEX_INPUT_ACCEPT}
           style={{ display: "none" }}
           onChange={(e) => {
             void handleSelectTexFile(e.target.files?.[0] ?? null);

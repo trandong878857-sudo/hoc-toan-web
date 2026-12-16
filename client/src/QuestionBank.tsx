@@ -332,6 +332,12 @@ function TfAnswerRows({ options, answerTex, onPick }: { options: string[]; answe
 // Đáp án trả lời ngắn hiện trong 4 ô — mỗi ô một ký tự — như phiếu trả lời
 // Phần III (trả lời ngắn) của Bộ: đáp số tối đa 4 ký tự kể cả dấu trừ và
 // dấu phẩy thập phân. Có onChange thì kèm ô nhập kết quả ngay phía dưới.
+const IS_TOUCH_MOBILE_PICKER =
+  typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const TEX_INPUT_ACCEPT = IS_TOUCH_MOBILE_PICKER ? undefined : ".tex,.txt";
+
 export function ShortAnswerBoxes({ value, onChange, disabled, ariaLabel }: { value: string; onChange?: (value: string) => void; disabled?: boolean; ariaLabel: string }) {
   const chars = value.replace(/\$/g, "").replace(/\s+/g, "").split("").slice(0, 4);
   // Bấm vào 4 ô cũng mở bàn phím: 4 ô chỉ là hình hiển thị, ô nhập thật
@@ -1275,7 +1281,17 @@ function ImportQuestions({ lessons, onDraft, isTeacher = false }: { lessons: Ban
     }));
   };
   const chooseTexFile = (event: ChangeEvent<HTMLInputElement>) => {
-    setTexFile(event.target.files?.[0] ?? null);
+    const picked = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    if (!picked) { setTexFile(null); return; }
+    const lower = picked.name.toLocaleLowerCase("vi");
+    if (!lower.endsWith(".tex") && !lower.endsWith(".txt")) {
+      setFileError(`"${picked.name}" — chỉ nhận tệp .tex hoặc .txt.`);
+      setTexFile(null);
+      return;
+    }
+    setFileError("");
+    setTexFile(picked);
   };
   const switchKind = (next: "image" | "pdf" | "tex") => { setKind(next); setFileError(""); setAnalyzeError(""); };
   const runAnalyze = async (only?: DriveItem[]) => {
@@ -1423,7 +1439,7 @@ function ImportQuestions({ lessons, onDraft, isTeacher = false }: { lessons: Ban
           <pre className="code-sample">{TEX_CODE_SAMPLE}</pre>
           <p>Với bài mẫu: Câu 1 lấy đáp án B từ phương án bọc đậm, Câu 2 lấy đáp án D từ dòng “Đáp án:”, Câu 3 lấy đáp án A từ bảng đáp án cuối đề, Câu 4 lấy đáp án C và mức 1 (thẻ NB) từ lời giải có mẫu “Chọn C.” với phương án trong môi trường tasks, Câu 5 là câu Đúng/Sai với đáp án Đ–Đ–S–Đ và mức 3 (ý khó nhất gắn thẻ VDT), Câu 6 là câu trả lời ngắn với đáp án <code className="tex-code">$0$</code> lấy từ dòng “Đáp án:” ngay sau đề, mức 2 từ thẻ (TH) và lời giải chép nguyên từ nguồn.</p>
         </div> : null}
-        <label><span>Dán nguồn TeX — một câu hay cả đề nhiều câu đều được</span><textarea rows={9} value={texText} onChange={(e) => setTexText(e.target.value)} placeholder={"\\textbf{Câu 1.} Cho hàm số $y=x^2-2x+3$...\n\\choiceTwo{...}{...}{...}{...}\n\n\\textbf{Câu 2.} ..."} spellCheck={false} /></label><label><span>…hoặc chọn file .tex</span><input type="file" accept=".tex,text/plain" onChange={chooseTexFile} /></label>
+        <label><span>Dán nguồn TeX — một câu hay cả đề nhiều câu đều được</span><textarea rows={9} value={texText} onChange={(e) => setTexText(e.target.value)} placeholder={"\\textbf{Câu 1.} Cho hàm số $y=x^2-2x+3$...\n\\choiceTwo{...}{...}{...}{...}\n\n\\textbf{Câu 2.} ..."} spellCheck={false} /></label><label><span>…hoặc chọn file .tex</span><input type="file" accept={TEX_INPUT_ACCEPT} onChange={chooseTexFile} /></label>
         <p className="form-note"><b>Về hình vẽ TikZ &amp; gói TeX:</b> khi dán TeX vào đây, hình <code>tikzpicture</code> được <b>vẽ lại ngay trong phần xem trước</b> của bản nháp nên bạn thấy hình luôn, không cần cài TeX trên máy đang dùng. Đúng là TeX chỉ biên dịch ra hình khi máy biên dịch có sẵn bộ LaTeX (TeX Live/MiKTeX) và các gói liên quan — hình trong đề thường cần gói <code>tikz</code> cùng thư viện <code>calc</code>/<code>arrows.meta</code>; app giữ nguyên mã TikZ gốc trong câu hỏi, và file .tex xuất từ app đã tự thêm sẵn các gói đó ở đầu file cho bạn. <b>Về gói tasks &amp; enumitem:</b> file .tex xuất từ app khai báo ở đầu file (preamble) gói <code>tasks</code> kèm nguyên khối <code>\settasks{"{…}"}</code> (nhãn <b>A. B. C. D.</b> cho môi trường <code>tasks</code>) và gói <code>enumitem</code> (để dùng <code>enumerate</code> với nhãn tuỳ biến cho câu hỏi và 4 ý Đúng/Sai). Cả hai đều là gói chuẩn lâu đời, có sẵn trong TeX Live/MiKTeX đầy đủ. Xung đột gói trong LaTeX gần như chỉ xảy ra khi một gói bị nạp hai lần với tuỳ chọn khác nhau, hoặc nạp chung gói <code>enumerate</code> cũ với <code>enumitem</code> — app quản lý preamble ở đúng một chỗ, mỗi gói chỉ nạp một lần và không dùng gói <code>enumerate</code> cũ, nên không phát sinh các xung đột đó. Sau này chuyển máy chủ vẫn chạy ổn định: bản PDF trong app dựng bằng HTML nên không phụ thuộc LaTeX; nếu biên dịch file .tex ở ngoài, máy biên dịch chỉ cần một bản TeX Live/MiKTeX chuẩn có đủ <code>tasks</code>, <code>enumitem</code>, <code>tikz</code> — cài một lần, không cấu hình gì thêm, phía người dùng app không phải cài đặt gì.</p>
       </> : null}
       {texFile && kind === "tex" ? <p className="form-note">Đã chọn file TeX: <b>{texFile.name}</b></p> : null}
