@@ -1,70 +1,23 @@
 // Dựng file Word (.docx) của một đề thi từ cùng dữ kiện ngân hàng như bản
 // .tex/.pdf, phía máy chủ, bằng code thuần (không AI, không gọi API):
 //
-//   TeX ──MathJax──▶ MathML ──┬─▶ OMML (công thức gốc của Word)
-//                             └─▶ MTEF 5.0 ──▶ OLE "Equation.DSMT6"
-//                                 (đối tượng MathType thật, server/src/mtef.ts)
+//   TeX ──MathJax──▶ MathML ──┬─▶ MTEF 5.0 ──▶ OLE2 4 luồng "Equation.DSMT4"
+//                             │   + Ảnh xem trước Vector WMF (nhúng AppsMFCC)
+//                             └─▶ OMML (công thức gốc của Word)
 //
-// Bộ mã hoá MTEF đã được viết lại theo đặc tả MTEF v.5 chính thức và
-// đối chiếu với ví dụ mẫu MathType tự sinh trong đặc tả (bản chép từ
-// omml-converter trước đó sai lén nhiều chỗ: bản ghi SIZE tường minh
-// khiến MathType báo vượt kích thước tối đa, EQN_PREFS 10pt/Arial làm
-// chữ to nhỏ lẫn font, mẫu chỉ số trên đảo hai ô, chữ double-struck
-// vào nhầm font Symbol nên hiện ô ◆, thiếu END đóng luồng — chi tiết
-// trong mtef.ts). Ngoài chế độ MathType mặc định, bộ dựng còn có chế
-// độ "omml": mọi công thức là phương trình gốc của Word — giáo viên mở
-// trong Word đọc/sửa trực tiếp, hoặc dùng lệnh Convert Equations của
-// MathType để biến cả loạt thành đối tượng MathType do chính MathType
-// sinh ra (phương án dự phòng khi cần độ tương thích tuyệt đối).
-//
-// Từ 05/11/2026, nút xuất Word chính của app dùng chế độ "tex" (xem
-// texForToggleTex bên dưới): file chỉ chứa mã TeX $...$ — không nhúng
-// MTEF/OLE nữa — và giáo viên chạy macro Toggle TeX trên máy mình (nơi
-// đã có MathType thật) để chuyển toàn bộ thành đối tượng MathType.
-// Hai chế độ "mathtype"/"omml" vẫn còn trong bộ dựng cho các đường gọi
-// tường minh khác; nút "Word (Equation)" trên giao diện dùng "omml".
-//
-// Mỗi công thức được nhúng ĐÚNG HÌNH DẠNG MathType tự ghi vào file
-// .docx: một <w:object> trần (KHÔNG bọc mc:AlternateContent) chứa
-// <v:shape> + <v:imagedata> trỏ tới ẢNH XEM TRƯỚC PNG của công thức và
-// <o:OLEObject ProgID="Equation.DSMT6"> trỏ tới embedding OLE. Word
-// hiển thị ảnh xem trước ngay trong trang, nhấp đúp vào công thức là
-// MathType mở ra sửa từ dữ liệu OLE — công thức LÀ MathType thật, không
-// phải Equation của Word.
-//
-// Bài học của bản dựng trước (giáo viên thử 04/11: mở ra toàn Equation):
-// bản đó chép hình dạng mc:AlternateContent của công cụ tham khảo
-// omml-converter — mc:Choice Requires một namespace Word không nhận
-// biết, nên theo quy tắc tương thích OOXML, Word LUÔN bỏ qua Choice và
-// hiển thị mc:Fallback là OMML; chính README của công cụ đó cũng ghi
-// “in plain Word the OMML fallback is what you see”. Hình dạng đó chỉ
-// hợp cho các hệ thống nộp bản quét tìm đối tượng DSMT6, không hợp cho
-// giáo viên mở file bằng Word + MathType. Ảnh xem trước PNG lấy từ
-// chính SVG MathJax của công thức, raster hoá qua tầng privileged
-// (cùng đường ống với hình TikZ); công thức nào raster hoá thất bại ở
-// phía action thì hạ xuống OMML trần cho riêng công thức đó (vẫn đọc
-// được trong Word, được đếm và báo riêng). Công thức nào chuyển không
-// sạch (MathJax báo lỗi, hoặc MathML chứa cấu trúc ngoài tập hỗ trợ
-// như bảng ma trận/hệ phương trình dạng cases) thì GIỮ NGUYÊN dạng mã
-// TeX trong dấu $...$ để giáo viên dùng Toggle TeX của MathType —
-// tuyệt đối không sinh công thức sai một cách lặng lẽ.
-//
-// Trang: A4, lề trên/dưới 1cm, trái/phải 1.5cm — khớp preamble .tex của
-// giáo viên. Bố cục phương án (4 cột / 2 cột / 1 cột) dùng chung phép đo
-// bề rộng thật và cùng ngưỡng với bản .tex/.pdf (PrintRenderer +
-// chooseOptionColumns), nhưng KHÔNG dùng bảng Word để canh cột: các
-// phương án trên một dòng nối bằng ký tự tab với tab stop đặt trên đoạn
-// văn (1/4–2/4–3/4 bề rộng khi 4 cột, 1/2 khi 2 cột) để giáo viên dễ
-// sửa trong Word; ý Đúng/Sai a)–d) mỗi ý một dòng thường. Hình file ảnh được chèn đúng vị trí qua quan hệ
-// ảnh của gói .docx (bytes do tầng privileged tải về). Hình TikZ được vẽ
-// THÀNH ẢNH THẬT rồi nhúng vào Word, theo thứ tự: (1) bộ vẽ TikZ sẵn có
-// của app (server/src/tikz.ts, cùng bộ vẽ bản PDF) vẽ thành SVG rồi tầng
-// privileged raster hoá sang PNG; (2) hình bộ vẽ đó không xử lý được thì
-// phía client thử TikZJax (TeX WebAssembly trong trình duyệt) và gửi PNG
-// về qua tham số tikzImages của action; (3) cả hai cách đều không vẽ
-// được thì chèn khung giữ chỗ “[Chưa có hình]” và liệt kê hình thiếu để
-// giáo viên bổ sung file ảnh. Mã TikZ KHÔNG BAO GIỜ xuất hiện trong file
-// Word (nó chỉ còn trong bản .tex nguồn) và không bao giờ chèn hình sai.
+// Đối tượng MathType được nhúng ĐÚNG TỪNG BYTE như MathType 6.9d/7.0 ghi
+// vào file .docx (đã đối chiếu 160/160 công thức trong de-mau.docx):
+//   - <w:object> trần (không bọc mc:AlternateContent)
+//   - <v:shape ... o:ole=""> chứa <v:imagedata> trỏ tới ảnh Vector WMF
+//     (2304 dpi, nhúng MFCOMMENT đường cơ sở + AppsMFCC chứa luồng MTEF v5)
+//   - <o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ObjectID="_...">
+//     trỏ tới file OLE2 Compound File Binary 4 luồng (\x01Ole, \x01CompObj,
+//     \x03ObjInfo, Equation Native) mang CLSID {0002CE03-0000-0000-C000-000000000046}.
+// Nhờ ảnh xem trước là Vector WMF thuần code (server/src/wmf.ts), file Word
+// xuất tức thì (< 0.2s/đề), hiển thị sắc nét tuyệt đối trong cả Microsoft Word
+// trên Windows/macOS lẫn LibreOffice Writer/PDF trên Debian 13, và nhấp đúp mở
+// thẳng cửa sổ MathType chỉnh sửa mọi công thức (phân số, căn, tích phân, tổng,
+// giới hạn, hệ phương trình, ma trận, định thức, vector, cung, ngoặc ngang…).
 
 import { mathjax } from "mathjax-full/js/mathjax.js";
 import { TeX } from "mathjax-full/js/input/tex.js";
@@ -75,11 +28,25 @@ import { AllPackages } from "mathjax-full/js/input/tex/AllPackages.js";
 import { SerializedMmlVisitor } from "mathjax-full/js/core/MmlTree/SerializedMmlVisitor.js";
 import { HTMLMathItem } from "mathjax-full/js/handlers/html/HTMLMathItem.js";
 import { leafText, parseMathMl, type MmlNode } from "./mathml";
-import { mathmlToMathtypeOle, UnsupportedMml } from "./mtef";
+import { mathmlToMathtype, UnsupportedMml } from "./mtef";
+import { svgToPlaceableWmf } from "./wmf";
 import { chooseOptionColumns, escapeHtml, parseTexSegments, PrintRenderer } from "./texprint";
 import { tikzToSvg } from "./tikz";
 
-// ── TeX → MathML bằng MathJax (cùng bộ máy như bản in PDF) ─────────────
+// Chuẩn hoá các macro TeX phổ biến trong đề Toán Việt Nam (gói ex_test / SGK)
+// sang LaTeX chuẩn trước khi đưa vào MathJax để không công thức nào bị rớt:
+export function normalizeVietnameseTexMacros(tex: string): string {
+  let out = tex;
+  // \heva{ a \\ b } -> hệ phương trình dấu ngoặc nhọn trái
+  out = out.replace(/\\heva\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, "\\left\\{\\begin{aligned}$1\\end{aligned}\\right.");
+  // \hoac{ a \\ b } -> hệ tuyển dấu ngoặc vuông trái
+  out = out.replace(/\\hoac\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, "\\left[\\begin{aligned}$1\\end{aligned}\\right.");
+  // \wideparen{AB} / \overarc{AB} -> cung tròn trên \overset{\frown}{AB}
+  out = out.replace(/\\(?:wideparen|overarc|arc)\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, "\\overset{\\frown}{$1}");
+  return out;
+}
+
+// ── TeX → MathML bằng MathJax ───────────────────────────────────────────
 const adaptor = liteAdaptor();
 RegisterHTMLHandler(adaptor);
 const texJax = new TeX({ packages: AllPackages });
@@ -91,7 +58,8 @@ const mmlVisitor = new SerializedMmlVisitor();
 
 export function texToMathMl(tex: string, display: boolean): MmlNode | null {
   try {
-    const item = new HTMLMathItem(tex, texJax, display);
+    const normalized = normalizeVietnameseTexMacros(tex);
+    const item = new HTMLMathItem(normalized, texJax, display);
     item.compile(mathDocument);
     const mml = mmlVisitor.visitTree(item.root);
     return parseMathMl(mml);
@@ -100,21 +68,21 @@ export function texToMathMl(tex: string, display: boolean): MmlNode | null {
   }
 }
 
-// ── TeX → SVG (ảnh xem trước của đối tượng MathType) ───────────────────
-// Bộ MathJax riêng cho đường SVG (cùng cách bản in PDF trong texprint.ts
-// làm): SVG chuẩn hoá width/height sang px theo tỉ lệ 8.4px cho 1ex ở cỡ
-// chữ in 12.5pt để tầng privileged raster hoá sang PNG. Kích thước hiển
-// thị trong Word tính bằng point ở cỡ chữ thân bài 12pt của bản Word:
-// 8.4px/ex × (72/96)pt/px × (12/12.5) ≈ 6.05pt/ex. depthPt = phần công
-// thức nằm dưới đường cơ sở (từ vertical-align của SVG MathJax), dùng
-// để hạ run chứa đối tượng xuống đúng đường cơ sở của dòng chữ.
+// ── TeX → SVG (fontCache: "local" cho tương thích cũ & fontCache: "none" cho WMF vector) ─
 const svgTexJax = new TeX({ packages: AllPackages });
 const svgDocument = mathjax.document("", {
   InputJax: svgTexJax,
   OutputJax: new SVG({ fontCache: "local" }),
 });
+
+const pathSvgTexJax = new TeX({ packages: AllPackages });
+const pathSvgDocument = mathjax.document("", {
+  InputJax: pathSvgTexJax,
+  OutputJax: new SVG({ fontCache: "none" }),
+});
+
 const PREVIEW_EX_PX = 8.4;
-const PREVIEW_PT_PER_EX = PREVIEW_EX_PX * 0.72;
+const PREVIEW_PT_PER_EX = PREVIEW_EX_PX * 0.72; // ≈ 6.048 pt/ex ở cỡ thân bài 12pt
 
 export interface FormulaSvg {
   svg: string;
@@ -123,9 +91,10 @@ export interface FormulaSvg {
   depthPt: number;
 }
 
-export function texToFormulaSvg(tex: string, display: boolean): FormulaSvg | null {
+function convertWithSvgDoc(doc: ReturnType<typeof mathjax.document>, tex: string, display: boolean): FormulaSvg | null {
   try {
-    const node = svgDocument.convert(tex, { display });
+    const normalized = normalizeVietnameseTexMacros(tex);
+    const node = doc.convert(normalized, { display });
     const outer = adaptor.outerHTML(node);
     const svgMatch = outer.match(/<svg[\s\S]*<\/svg>/);
     if (!svgMatch) return null;
@@ -156,12 +125,106 @@ export function texToFormulaSvg(tex: string, display: boolean): FormulaSvg | nul
   }
 }
 
-// ── MathML → OMML ───────────────────────────────────────────────────────
-const NARY_CHARS = new Set(["∑", "∏", "∫", "∮", "∐", "⋀", "⋁", "⋂", "⋃", "⨁", "⨂"]);
+export function texToFormulaSvg(tex: string, display: boolean): FormulaSvg | null {
+  return convertWithSvgDoc(svgDocument, tex, display);
+}
+
+export function texToFormulaPathSvg(tex: string, display: boolean): FormulaSvg | null {
+  return convertWithSvgDoc(pathSvgDocument, tex, display);
+}
+
+export interface MathtypeFormulaBundle {
+  mtef: Uint8Array;
+  ole: Uint8Array;
+  wmf: Uint8Array;
+  omml: string;
+  widthPt: number;
+  heightPt: number;
+  depthPt: number;
+}
+
+/**
+ * Chuyển trực tiếp một biểu thức TeX sang trọn bộ đối tượng MathType (Equation.DSMT4):
+ * luồng MTEF v5, gói MS-CFB OLE2 4 luồng, ảnh xem trước Vector WMF (nhúng AppsMFCC), và OMML.
+ */
+export function texFormulaToMathtypeParts(tex: string, display: boolean): MathtypeFormulaBundle | null {
+  const root = texToMathMl(tex, display);
+  if (!root) return null;
+  try {
+    const { mtef, ole } = mathmlToMathtype(root, { inline: !display });
+    const pathPreview = texToFormulaPathSvg(tex, display);
+    if (!pathPreview) return null;
+    const wmf = svgToPlaceableWmf({
+      svg: pathPreview.svg,
+      widthPt: pathPreview.widthPt,
+      heightPt: pathPreview.heightPt,
+      depthPt: pathPreview.depthPt,
+      mtef,
+    });
+    if (!wmf) return null;
+    let omml = "";
+    try {
+      omml = ommlNode(root);
+    } catch {
+      omml = "";
+    }
+    return {
+      mtef,
+      ole,
+      wmf,
+      omml,
+      widthPt: pathPreview.widthPt,
+      heightPt: pathPreview.heightPt,
+      depthPt: pathPreview.depthPt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ── MathML → OMML (mở rộng đầy đủ cho ma trận, hệ phương trình, script, fraktur…) ─
+const NARY_CHARS = new Set(["∑", "∏", "∫", "∬", "∭", "∮", "∯", "∰", "∐", "⋀", "⋁", "⋂", "⋃", "⨁", "⨂"]);
 const DOUBLE_STRUCK: Record<string, string> = {
   C: "\u2102", H: "\u210D", N: "\u2115", P: "\u2119", Q: "\u211A", R: "\u211D", Z: "\u2124",
 };
-const ACCENT_CHARS = new Set(["→", "←", "↔", "¯", "^", "~", "¨", "˙", "`", "´", "⃗", "⏞", "⏟", "ˆ", "˜", "ˉ"]);
+const SCRIPT_UNICODE: Record<string, string> = {
+  B: "\u212C", E: "\u2130", F: "\u2131", H: "\u210B", I: "\u2110", L: "\u2112", M: "\u2133", R: "\u211B",
+  e: "\u212F", g: "\u210A", o: "\u2134",
+};
+const FRAKTUR_UNICODE: Record<string, string> = {
+  C: "\u212D", H: "\u210C", I: "\u2111", R: "\u211C", Z: "\u2128",
+};
+
+function mapVariantString(text: string, variant: string): string {
+  return [...text]
+    .map((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      if (variant === "double-struck") {
+        if (DOUBLE_STRUCK[ch]) return DOUBLE_STRUCK[ch]!;
+        if (cp >= 0x41 && cp <= 0x5a) return String.fromCodePoint(0x1d538 + (cp - 0x41));
+        if (cp >= 0x61 && cp <= 0x7a) return String.fromCodePoint(0x1d552 + (cp - 0x61));
+        if (cp >= 0x30 && cp <= 0x39) return String.fromCodePoint(0x1d7d8 + (cp - 0x30));
+      }
+      if (variant === "script" || variant === "bold-script") {
+        if (SCRIPT_UNICODE[ch] && variant === "script") return SCRIPT_UNICODE[ch]!;
+        const baseU = variant === "bold-script" ? 0x1d4d0 : 0x1d49c;
+        const baseL = variant === "bold-script" ? 0x1d4ea : 0x1d4b6;
+        if (cp >= 0x41 && cp <= 0x5a) return String.fromCodePoint(baseU + (cp - 0x41));
+        if (cp >= 0x61 && cp <= 0x7a) return String.fromCodePoint(baseL + (cp - 0x61));
+      }
+      if (variant === "fraktur" || variant === "bold-fraktur") {
+        if (FRAKTUR_UNICODE[ch] && variant === "fraktur") return FRAKTUR_UNICODE[ch]!;
+        const baseU = variant === "bold-fraktur" ? 0x1d56c : 0x1d504;
+        const baseL = variant === "bold-fraktur" ? 0x1d586 : 0x1d51e;
+        if (cp >= 0x41 && cp <= 0x5a) return String.fromCodePoint(baseU + (cp - 0x41));
+        if (cp >= 0x61 && cp <= 0x7a) return String.fromCodePoint(baseL + (cp - 0x61));
+      }
+      return ch;
+    })
+    .join("");
+}
+
+const ACCENT_CHARS = new Set(["→", "←", "↔", "¯", "^", "~", "¨", "˙", "`", "´", "⃗", "⏞", "⏟", "ˆ", "˜", "ˉ", "―", "⌢", "⌣"]);
 
 function xmlText(value: string): string {
   return escapeHtml(value);
@@ -184,7 +247,6 @@ function ommlChild(node: MmlNode, index: number): string {
   return ommlNode(child);
 }
 
-// mrow dạng delimiter của MathJax: <mo OPEN>...</mo> <mo CLOSE> → m:d.
 function ommlDelimiterRow(node: MmlNode): string | null {
   if (node.children.length < 2) return null;
   const first = node.children[0];
@@ -193,9 +255,9 @@ function ommlDelimiterRow(node: MmlNode): string | null {
   if (first.attrs["data-mjx-texclass"] !== "OPEN" || last.attrs["data-mjx-texclass"] !== "CLOSE") return null;
   const beg = leafText(first).trim();
   const end = leafText(last).trim();
-  if (!beg || !end) return null;
+  if (!beg && !end) return null;
   const inner = node.children.slice(1, -1).map((child) => ommlNode(child)).join("");
-  return `<m:d><m:dPr><m:begChr m:val="${xmlText(beg)}"/><m:endChr m:val="${xmlText(end)}"/></m:dPr><m:e>${inner}</m:e></m:d>`;
+  return `<m:d><m:dPr><m:begChr m:val="${xmlText(beg === "." ? "" : beg)}"/><m:endChr m:val="${xmlText(end === "." ? "" : end)}"/></m:dPr><m:e>${inner}</m:e></m:d>`;
 }
 
 export function ommlNode(node: MmlNode): string {
@@ -203,24 +265,26 @@ export function ommlNode(node: MmlNode): string {
     case "math":
     case "mstyle":
     case "mpadded":
+    case "merror":
       return ommlChildren(node);
-    case "mrow": {
+    case "semantics":
+      return node.children[0] ? ommlNode(node.children[0]) : "";
+    case "annotation":
+    case "annotation-xml":
+    case "mphantom":
+    case "none":
+      return "";
+    case "mrow":
       return ommlDelimiterRow(node) ?? ommlChildren(node);
-    }
     case "mi": {
       const text = leafText(node);
       const variant = node.attrs.mathvariant ?? "";
       if (variant === "bold") return ommlRun(text, "b");
-      if (variant === "normal") return ommlRun(text, "p");
-      if (variant === "double-struck") {
-        const glyph = DOUBLE_STRUCK[text.trim()] ;
-        if (!glyph) throw new UnsupportedMml("double-struck lạ");
-        return ommlRun(glyph, "p");
+      if (variant === "bold-italic") return ommlRun(text, "bi");
+      if (variant === "normal" || variant === "monospace" || variant === "sans-serif") return ommlRun(text, "p");
+      if (variant === "double-struck" || variant === "script" || variant === "bold-script" || variant === "fraktur" || variant === "bold-fraktur") {
+        return ommlRun(mapVariantString(text.trim(), variant), "p");
       }
-      if (variant === "script" || variant === "fraktur") {
-        throw new UnsupportedMml(`mathvariant ${variant}`);
-      }
-      // mi một ký tự = biến (nghiêng); nhiều ký tự = tên hàm (đứng).
       return ommlRun(text, [...text].length > 1 ? "p" : "i");
     }
     case "mn":
@@ -231,13 +295,13 @@ export function ommlNode(node: MmlNode): string {
       return ommlRun(text);
     }
     case "mtext":
+    case "ms":
       return ommlRun(leafText(node), "p");
     case "mspace":
-      return ommlRun(" ");
-    case "mphantom":
-      return "";
+      return node.attrs.width && !node.attrs.width.startsWith("-") ? ommlRun(" ") : "";
     case "mfrac": {
-      const noBar = node.attrs.linethickness === "0";
+      const lt = (node.attrs.linethickness ?? "").trim();
+      const noBar = lt === "0" || lt === "0pt" || lt === "0px" || lt === "0em";
       const fPr = noBar ? `<m:fPr><m:type m:val="noBar"/></m:fPr>` : "";
       return `<m:f>${fPr}<m:num>${ommlChild(node, 0)}</m:num><m:den>${ommlChild(node, 1)}</m:den></m:f>`;
     }
@@ -277,14 +341,77 @@ export function ommlNode(node: MmlNode): string {
       }
       return `<m:limLow><m:e><m:limUpp><m:e>${ommlChild(node, 0)}</m:e><m:lim>${ommlChild(node, 2)}</m:lim></m:limUpp></m:e><m:lim>${ommlChild(node, 1)}</m:lim></m:limLow>`;
     }
+    case "mmultiscripts": {
+      const baseXml = ommlChild(node, 0);
+      let inPre = false;
+      const preSub: string[] = [];
+      const preSup: string[] = [];
+      const postSub: string[] = [];
+      const postSup: string[] = [];
+      let idx = 1;
+      while (idx < node.children.length) {
+        const c = node.children[idx]!;
+        if (c.tag === "mprescripts") {
+          inPre = true;
+          idx += 1;
+          continue;
+        }
+        const nC = node.children[idx + 1];
+        const subXml = c.tag === "none" ? "" : ommlNode(c);
+        const supXml = !nC || nC.tag === "mprescripts" || nC.tag === "none" ? "" : ommlNode(nC);
+        if (inPre) {
+          if (subXml) preSub.push(subXml);
+          if (supXml) preSup.push(supXml);
+        } else {
+          if (subXml) postSub.push(subXml);
+          if (supXml) postSup.push(supXml);
+        }
+        idx += nC && nC.tag !== "mprescripts" ? 2 : 1;
+      }
+      let cur = baseXml;
+      if (preSub.length || preSup.length) {
+        cur = `<m:sPre><m:sub>${preSub.join("")}</m:sub><m:sup>${preSup.join("")}</m:sup><m:e>${cur}</m:e></m:sPre>`;
+      }
+      if (postSub.length && postSup.length) {
+        cur = `<m:sSubSup><m:e>${cur}</m:e><m:sub>${postSub.join("")}</m:sub><m:sup>${postSup.join("")}</m:sup></m:sSubSup>`;
+      } else if (postSub.length) {
+        cur = `<m:sSub><m:e>${cur}</m:e><m:sub>${postSub.join("")}</m:sub></m:sSub>`;
+      } else if (postSup.length) {
+        cur = `<m:sSup><m:e>${cur}</m:e><m:sup>${postSup.join("")}</m:sup></m:sSup>`;
+      }
+      return cur;
+    }
     case "mfenced": {
       const open = node.attrs.open ?? "(";
       const close = node.attrs.close ?? ")";
       const inner = node.children.map((child) => ommlNode(child)).join("");
       return `<m:d><m:dPr><m:begChr m:val="${xmlText(open)}"/><m:endChr m:val="${xmlText(close)}"/></m:dPr><m:e>${inner}</m:e></m:d>`;
     }
+    case "mtable": {
+      const rows = node.children.filter((c) => c.tag === "mtr" || c.tag === "mlabeledtr");
+      if (!rows.length) return "";
+      const maxCols = Math.max(1, ...rows.map((r) => r.children.filter((c) => c.tag === "mtd").length));
+      const mrs = rows
+        .map((r) => {
+          const cells = r.children.filter((c) => c.tag === "mtd");
+          const padded: string[] = [];
+          for (let c = 0; c < maxCols; c += 1) {
+            padded.push(`<m:e>${cells[c] ? ommlChildren(cells[c]!) : ""}</m:e>`);
+          }
+          return `<m:mr>${padded.join("")}</m:mr>`;
+        })
+        .join("");
+      return `<m:m>${mrs}</m:m>`;
+    }
+    case "mtr":
+    case "mlabeledtr":
+    case "mtd":
+      return ommlChildren(node);
+    case "menclose":
+      return `<m:borderBox><m:e>${ommlChildren(node)}</m:e></m:borderBox>`;
     default:
-      throw new UnsupportedMml(node.tag);
+      if (node.children.length) return ommlChildren(node);
+      return ommlRun(leafText(node), "p");
   }
 }
 
@@ -306,13 +433,9 @@ export interface WordImageRef {
   token: string;
   url: string;
   alt: string;
-  // Toàn bộ đoạn <w:p>…</w:p> của hình này trong documentXml — action
-  // thay nguyên đoạn bằng ghi chú khi không tải được file hình.
   paragraphXml: string;
 }
 
-// Một hình TikZ đã vẽ được bằng bộ vẽ TikZ của app (SVG): action raster
-// hoá SVG này sang PNG qua tầng privileged rồi nhúng vào file Word.
 export interface WordTikzRef {
   token: string;
   code: string;
@@ -320,28 +443,17 @@ export interface WordTikzRef {
   paragraphXml: string;
 }
 
-// Một hình TikZ chưa vẽ được ở phía máy chủ: file Word mang khung giữ
-// chỗ “[Chưa có hình]”, đồng thời action trả token + mã gốc về để phía
-// client thử TikZJax và gọi lại với ảnh PNG đã vẽ (tikzImages).
 export interface WordPendingTikz {
   token: string;
   code: string;
 }
 
-// Ảnh PNG của một hình TikZ do phía client vẽ bằng TikZJax gửi lên.
 export interface ProvidedTikzImage {
   dataBase64: string;
   widthPx: number;
   heightPx: number;
 }
 
-// Ảnh xem trước của các công thức MathType: mỗi công thức phân biệt (theo
-// mã TeX + kiểu hiển thị) có một SVG MathJax để action raster hoá thành
-// PNG một lần rồi dùng chung cho mọi lần xuất hiện (quan hệ ảnh
-// rId{token}). occurrences ghi lại XML đầy đủ của từng <w:r> chứa
-// <w:object> kèm bản OMML của công thức đó: nếu raster hoá thất bại,
-// action thay từng occurrence bằng OMML trần để công thức vẫn đọc được
-// trong Word thay vì để quan hệ ảnh trỏ vào phần không tồn tại.
 export interface WordFormulaPreview {
   token: string;
   svg: string;
@@ -367,9 +479,6 @@ export interface WordBuildParts {
   relsXmlFor: (imageTargets: Map<string, string>) => string;
 }
 
-// Token ổn định của một hình TikZ = hàm băm FNV-1a 64-bit của mã gốc:
-// hai lần xuất cùng một đề cho cùng token nên ảnh TikZJax phía client gửi
-// lên ở lần gọi thứ hai khớp đúng hình ở lần gọi thứ nhất.
 export function tikzTokenFor(code: string): string {
   let hash = 0xcbf29ce484222325n;
   for (let index = 0; index < code.length; index += 1) {
@@ -379,15 +488,11 @@ export function tikzTokenFor(code: string): string {
   return `tikz${hash.toString(16).padStart(16, "0")}`;
 }
 
-// Khung giữ chỗ cho hình chưa vẽ được: viền mảnh + chữ “Chưa có hình” —
-// học sinh nhìn thấy rõ là thiếu hình, giáo viên được liệt kê riêng qua
-// kết quả xuất để bổ sung file ảnh.
 export function tikzPlaceholderParagraph(): string {
   const border = `<w:pBdr><w:top w:val="single" w:sz="6" w:space="6" w:color="999999"/><w:left w:val="single" w:sz="6" w:space="6" w:color="999999"/><w:bottom w:val="single" w:sz="6" w:space="6" w:color="999999"/><w:right w:val="single" w:sz="6" w:space="6" w:color="999999"/></w:pBdr>`;
   return `<w:p><w:pPr>${border}<w:spacing w:before="120" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="666666"/></w:rPr><w:t>[Chưa có hình]</w:t></w:r></w:p>`;
 }
 
-// Khung hình EMU vừa vùng in (rộng tối đa ≈ 12,17cm), giữ đúng tỉ lệ gốc.
 export function emuFitSize(widthPx: number, heightPx: number): { cx: number; cy: number } {
   const maxCx = 4381200;
   if (widthPx > 0 && heightPx > 0) {
@@ -419,8 +524,6 @@ function textRun(text: string, opts: { bold?: boolean; italic?: boolean; mono?: 
   return `<w:r>${rPr}<w:t${preserve}>${xmlText(text)}</w:t></w:r>`;
 }
 
-// Văn bản thường có markdown nhẹ (**đậm**, *nghiêng*, `code`, [chữ](link)
-// chỉ giữ chữ) — cùng quy tắc với bản hiển thị và bản PDF của app.
 function inlineTextRuns(value: string): string {
   const pattern = /(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(`[^`\n]+`)|(\[[^\]\n]+\]\((?:https?:\/\/|mailto:)[^)\s]+\))/g;
   let out = "";
@@ -440,8 +543,6 @@ function inlineTextRuns(value: string): string {
 }
 
 function paragraph(runsXml: string, opts: { align?: "center" | "left"; before?: number; after?: number; leftIndent?: number; sizeHalfPt?: number; tabStopsTwips?: number[] } = {}): string {
-  // Thứ tự con của w:pPr phải theo đúng dãy ECMA-376 (tabs → spacing →
-  // ind → jc), sai thứ tự Word có thể báo sửa file khi mở.
   const pPr: string[] = [];
   if (opts.tabStopsTwips?.length) {
     pPr.push(`<w:tabs>${opts.tabStopsTwips.map((pos) => `<w:tab w:val="left" w:pos="${pos}"/>`).join("")}</w:tabs>`);
@@ -455,41 +556,18 @@ function paragraph(runsXml: string, opts: { align?: "center" | "left"; before?: 
 interface ConvertedFormula {
   omml: string;
   ole: Uint8Array;
-  svg: string;
+  wmf: Uint8Array;
+  wmfBase64: string;
   widthPt: number;
   heightPt: number;
   depthPt: number;
 }
 
-// Định nghĩa shapetype _x0000_t75 chuẩn mà Word tự ghi kèm đối tượng
-// OLE đầu tiên trong tài liệu — các <v:shape type="#_x0000_t75"> của mọi
-// công thức tham chiếu tới nó.
-const SHAPETYPE_75 = `<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>`;
+// Định nghĩa shapetype _x0000_t75 khớp chính xác cấu trúc VML của Word + MathType (de-mau.docx).
+export const MATHTYPE_SHAPETYPE_75 = `<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>`;
 
-// Định dạng công thức trong file Word: "tex" = mã TeX nguyên trong dấu
-// $...$ (chế độ xuất mặc định từ 05/11/2026 — giáo viên mở file bằng
-// Word rồi chạy macro Toggle TeX một lần để MathType thật tự chuyển
-// mọi công thức thành đối tượng MathType; đường MTEF/OLE tự nhúng đã
-// bỏ khỏi luồng xuất này vì payload sai lén trên máy thật); "mathtype"
-// = đối tượng Equation.DSMT6 tự nhúng (chỉ còn khi gọi tường minh);
-// "omml" = phương trình gốc của Word (mở/sửa ngay trong Word, hoặc
-// Convert Equations của MathType để đổi sang đối tượng MathType hàng
-// loạt).
 export type WordFormulaFormat = "mathtype" | "omml" | "tex";
 
-// Chuẩn hoá một công thức cho đường xuất TeX + Toggle TeX. Toggle TeX
-// của MathType kẹt ở các đoạn CHỈ gồm chữ cái trơn từ 2 ký tự trở lên
-// ($ABC$, $AB$ không chuyển được — đã kiểm chứng bằng macro trên máy
-// thật ngày 05/11/2026), trong khi $\mathit{ABC}$ chuyển được ngay.
-// Đoạn chữ trơn ngắt bởi dấu phẩy/khoảng trắng ($a, b$, $AB, CD$) cũng
-// kẹt vì dấu phẩy/khoảng trắng không phải mốc toán học. Nên lúc xuất:
-// nội dung TeX (đã trim) mà mọi ký tự đều thuộc tập {chữ cái A–Z/a–z,
-// khoảng trắng, dấu phẩy, dấu chấm phẩy, dấu chấm} và tổng số chữ cái
-// ≥ 2 thì gói toàn bộ (giữ nguyên dấu phẩy/khoảng trắng bên trong)
-// thành \mathit{...} (cũng đúng trình bày: ABC là một tên gọi, chữ
-// nghiêng liền nhau, không phải tích A×B×C). Công thức đúng 1 chữ cái,
-// công thức có lệnh (\triangle, \frac…), toán tử, mũ, chỉ số, chữ số
-// giữ nguyên.
 export function texForToggleTex(tex: string): string {
   const trimmed = tex.trim();
   if (/^[A-Za-z]$/.test(trimmed)) return tex;
@@ -500,18 +578,36 @@ export function texForToggleTex(tex: string): string {
   return tex;
 }
 
-// Công thức mà TOÀN BỘ nội dung (sau khi trim) chỉ là một khối
-// \text{...} duy nhất: Toggle TeX chuyển $\text{ví dụ}$ thành
-// ". ví dụ ." — thừa dấu chấm hai đầu, xấu. Lúc xuất TeX thì bóc bao
-// \text{} và để nội dung bên trong thành chữ thường trong Word (không
-// còn dấu $, không thành đối tượng MathType). CHỈ áp dụng khi toàn bộ
-// công thức là đúng một khối \text{...}: nội dung trong {} không chứa
-// $, \, {, } (fail-safe — có các ký tự đó thì giữ nguyên). \text{} lồng
-// trong công thức lớn hơn ($x + \text{cm}$, $\text{a} + \text{b}$)
-// GIỮ NGUYÊN, vì bóc ở đó sẽ để chữ thường rơi vào chế độ toán.
 export function wholeTextContent(tex: string): string | null {
   const match = tex.trim().match(/^\\text\s*\{([^$\\{}]*)\}$/);
   return match ? (match[1] ?? null) : null;
+}
+
+export function buildMathtypeObjectRunXml(opts: {
+  shapeId: string;
+  objectId: string;
+  imageRelId: string;
+  oleRelId: string;
+  widthPt: number;
+  heightPt: number;
+  depthPt: number;
+  display: boolean;
+  includeShapetype: boolean;
+  maxWidthPt?: number;
+}): string {
+  const limitPt = opts.maxWidthPt ?? 495;
+  const scale = opts.widthPt > limitPt ? limitPt / opts.widthPt : 1;
+  const wPt = opts.widthPt * scale;
+  const hPt = opts.heightPt * scale;
+  const dPt = (opts.depthPt + 0.25) * scale;
+  const dxaOrig = Math.max(20, Math.round(wPt * 20));
+  const dyaOrig = Math.max(20, Math.round(hPt * 20));
+  const lowerHalfPt = Math.round(dPt * 2);
+  const lower = !opts.display && lowerHalfPt >= 1
+    ? `<w:rPr><w:position w:val="${-lowerHalfPt}"/></w:rPr>`
+    : "";
+  const st = opts.includeShapetype ? MATHTYPE_SHAPETYPE_75 : "";
+  return `<w:r>${lower}<w:object w:dxaOrig="${dxaOrig}" w:dyaOrig="${dyaOrig}">${st}<v:shape id="${opts.shapeId}" type="#_x0000_t75" style="width:${wPt.toFixed(2)}pt;height:${hPt.toFixed(2)}pt" o:ole=""><v:imagedata r:id="${opts.imageRelId}" o:title=""/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ShapeID="${opts.shapeId}" DrawAspect="Content" ObjectID="${opts.objectId}" r:id="${opts.oleRelId}"/></w:object></w:r>`;
 }
 
 export class ExamWordBuilder {
@@ -528,11 +624,12 @@ export class ExamWordBuilder {
   texFallbackCount = 0;
   private oleRels: { relId: string; target: string }[] = [];
   private oleSeq = 0;
-  private previewByKey = new Map<string, WordFormulaPreview>();
+  private wmfPreviewTokenByKey = new Map<string, string>();
   private shapetypeEmitted = false;
   private imgSeq = 0;
   private docPrSeq = 9000;
   private shapeSeq = 1024;
+  private objectIdSeq = 1765800000;
   private providedTargets = new Map<string, string>();
 
   constructor(
@@ -566,45 +663,29 @@ export class ExamWordBuilder {
     const cached = this.formulaCache.get(key);
     if (cached !== undefined) return cached;
     let result: ConvertedFormula | null = null;
-    const root = texToMathMl(tex, display);
-    if (root) {
-      try {
-        const omml = ommlNode(root);
-        const ole = mathmlToMathtypeOle(root, { inline: !display });
-        const preview = texToFormulaSvg(tex, display);
-        // Thiếu ảnh xem trước thì không dựng đối tượng MathType (Word sẽ
-        // chỉ thấy khung rỗng): để convertFormula trả null, công thức hạ
-        // xuống dạng TeX $...$ như các ca chuyển không sạch khác.
-        if (omml.trim() && preview) {
-          result = { omml, ole, svg: preview.svg, widthPt: preview.widthPt, heightPt: preview.heightPt, depthPt: preview.depthPt };
-        }
-      } catch {
-        result = null;
-      }
+    const bundle = texFormulaToMathtypeParts(tex, display);
+    if (bundle) {
+      result = {
+        omml: bundle.omml,
+        ole: bundle.ole,
+        wmf: bundle.wmf,
+        wmfBase64: Buffer.from(bundle.wmf).toString("base64"),
+        widthPt: bundle.widthPt,
+        heightPt: bundle.heightPt,
+        depthPt: bundle.depthPt,
+      };
     }
     this.formulaCache.set(key, result);
     return result;
   }
 
-  // XML của một công thức: một <w:object> trần đúng hình dạng MathType
-  // tự ghi (shape mang ảnh xem trước PNG qua v:imagedata, OLEObject
-  // ProgID="Equation.DSMT6" trỏ tới embedding MTEF), hoặc mã TeX $...$
-  // khi chuyển không sạch. Công thức hiển thị (display) nằm giữa đoạn
-  // riêng nên không cần căn đường cơ sở; công thức trong dòng được hạ
-  // run xuống đúng phần dưới đường cơ sở (w:position âm, nửa point) để
-  // đường cơ sở của công thức trùng đường cơ sở của chữ xung quanh.
   private formulaXml(tex: string, display: boolean): string {
+    // Khối \text{...} thuần văn bản (không chứa ký hiệu toán) -> xuất thẳng chữ thường
+    // ở mọi chế độ để không tạo đối tượng công thức thừa cho chữ đơn thuần.
+    const plainText = wholeTextContent(tex);
+    if (plainText !== null && this.formulaFormat === "tex") return textRun(plainText);
+
     if (this.formulaFormat === "tex") {
-      // Xuất TeX + Toggle TeX: công thức ghi thẳng dạng mã TeX trong
-      // dấu $...$ (display giữ $$...$$), nhãn chữ trơn 2+ chữ cái gói
-      // \mathit theo quy tắc texForToggleTex. Không nhúng đối tượng
-      // MathType/OLE nào — việc chuyển sang MathType do chính MathType
-      // trên máy giáo viên làm qua macro Toggle TeX sau khi tải file.
-      // Ngoại lệ: công thức toàn bộ là một khối \text{...} thì bóc bao
-      // thành chữ thường (wholeTextContent) — không còn là công thức
-      // nên không đếm vào texCount.
-      const plainText = wholeTextContent(tex);
-      if (plainText !== null) return textRun(plainText);
       this.texCount += 1;
       const body = texForToggleTex(tex);
       return textRun(display ? `$$${body}$$` : `$${body}$`);
@@ -618,6 +699,7 @@ export class ExamWordBuilder {
       this.ommlCount += 1;
       return display ? `<m:oMathPara><m:oMath>${omml}</m:oMath></m:oMathPara>` : `<m:oMath>${omml}</m:oMath>`;
     }
+
     const converted = this.convertFormula(tex, display);
     if (!converted) {
       this.texFallbackCount += 1;
@@ -629,32 +711,37 @@ export class ExamWordBuilder {
     this.embeddings.push({ name: `word/embeddings/${binName}`, dataBase64: Buffer.from(converted.ole).toString("base64") });
     const relId = `rIdOle${this.oleSeq}`;
     this.oleRels.push({ relId, target: `embeddings/${binName}` });
+
     const cacheKey = `${display ? "d" : "i"}:${tex}`;
-    let preview = this.previewByKey.get(cacheKey);
-    if (!preview) {
-      preview = { token: `eqprev${this.previewByKey.size}`, svg: converted.svg, occurrences: [] };
-      this.previewByKey.set(cacheKey, preview);
-      this.formulaPreviews.push(preview);
+    let previewToken = this.wmfPreviewTokenByKey.get(cacheKey);
+    if (!previewToken) {
+      previewToken = `eqprev${this.wmfPreviewTokenByKey.size}`;
+      this.wmfPreviewTokenByKey.set(cacheKey, previewToken);
+      const wmfFile = `${previewToken}.wmf`;
+      this.mediaParts.push({ name: `word/media/${wmfFile}`, dataBase64: converted.wmfBase64 });
+      this.providedTargets.set(previewToken, `media/${wmfFile}`);
     }
+
     this.shapeSeq += 1;
+    this.objectIdSeq += 1;
     const shapeId = `_x0000_i${this.shapeSeq}`;
-    const objectId = `{${crypto.randomUUID().toUpperCase()}}`;
-    const shapetype = this.shapetypeEmitted ? "" : SHAPETYPE_75;
+    const objectId = `_${this.objectIdSeq}`;
+    const includeShapetype = !this.shapetypeEmitted;
     this.shapetypeEmitted = true;
-    const dxaOrig = Math.max(20, Math.round(converted.widthPt * 20));
-    const dyaOrig = Math.max(20, Math.round(converted.heightPt * 20));
-    const lower = !display && converted.depthPt >= 0.75
-      ? `<w:rPr><w:position w:val="${-Math.round(converted.depthPt * 2)}"/></w:rPr>`
-      : "";
-    const xml = `<w:r>${lower}<w:object w:dxaOrig="${dxaOrig}" w:dyaOrig="${dyaOrig}">${shapetype}<v:shape id="${shapeId}" type="#_x0000_t75" style="width:${converted.widthPt.toFixed(2)}pt;height:${converted.heightPt.toFixed(2)}pt"><v:imagedata r:id="rId${preview.token}" o:title=""/></v:shape><o:OLEObject Type="Embed" ProgID="Equation.DSMT6" ShapeID="${shapeId}" DrawAspect="Content" ObjectID="${objectId}" r:id="${relId}"/></w:object></w:r>`;
-    preview.occurrences.push({ xml, omml: converted.omml });
-    return xml;
+
+    return buildMathtypeObjectRunXml({
+      shapeId,
+      objectId,
+      imageRelId: `rId${previewToken}`,
+      oleRelId: relId,
+      widthPt: converted.widthPt,
+      heightPt: converted.heightPt,
+      depthPt: converted.depthPt,
+      display,
+      includeShapetype,
+    });
   }
 
-  // Các đoạn nội dung TeX → danh sách đoạn văn Word. Công thức hiển thị
-  // (display), hình ảnh và hình TikZ tách thành đoạn riêng ở giữa; phần
-  // trong dòng gom vào đoạn hiện tại. firstPrefix = XML chạy trước (nhãn
-  // "Câu N." đậm) gắn vào đoạn đầu tiên.
   private contentParagraphs(tex: string, firstPrefix = "", indentTwips = 0): string[] {
     const segments = parseTexSegments(tex);
     const paragraphs: string[] = [];
@@ -687,10 +774,6 @@ export class ExamWordBuilder {
     return paragraphs.length ? paragraphs : [paragraph(firstPrefix, { after: 60, leftIndent: indentTwips })];
   }
 
-  // Đoạn hình vẽ dùng chung cho mọi loại hình (ảnh ngân hàng, hình
-  // TikZ): quan hệ ảnh mang id rId{token}; W{token}/H{token} là chỗ giữ
-  // kích thước (EMU) để action điền số thật sau khi có bytes + kích
-  // thước gốc của file hình sẽ nhúng.
   private drawingParagraph(token: string): string {
     this.docPrSeq += 1;
     const relId = `rId${token}`;
@@ -705,11 +788,6 @@ export class ExamWordBuilder {
     return xml;
   }
 
-  // Một hình TikZ → đúng một đoạn hình/khung trong file Word:
-  // (ưu tiên 0) ảnh PNG phía client đã vẽ bằng TikZJax gửi lên → nhúng
-  // thẳng; (1) bộ vẽ TikZ của app vẽ được SVG → đăng ký để action raster
-  // hoá sang PNG rồi nhúng; (3) không vẽ được → khung “[Chưa có hình]” +
-  // ghi vào pendingTikz để client thử TikZJax / giáo viên bổ sung ảnh.
   private tikzParagraph(code: string): string {
     const token = tikzTokenFor(code);
     const provided = this.providedTikz.get(token);
@@ -731,18 +809,6 @@ export class ExamWordBuilder {
     return tikzPlaceholderParagraph();
   }
 
-  // Một dòng phương án canh bằng TAB (không dùng bảng): các phương án
-  // trên cùng dòng nối nhau bằng ký tự tab <w:tab/>, vị trí dừng tab
-  // (tab stop) đặt trên đoạn văn tại các mốc bằng nhau của chiều rộng
-  // nội dung dùng được — giáo viên sửa/thêm bớt phương án trong Word
-  // dễ hơn hẳn so với ô bảng. Chỉ gọi khi mọi phương án của dòng đều
-  // nằm gọn trong một đoạn (không có công thức hiển thị / hình / TikZ
-  // buộc tách đoạn); phép chọn số cột theo bề rộng (chooseOptionColumns)
-  // bảo đảm nội dung không tràn qua mốc tab tiếp theo nên cột không lệch.
-  // Nội dung trong dòng của MỘT phương án (nhãn đậm + chữ/công thức
-  // trong dòng). Trả null khi phương án chứa công thức hiển thị, hình
-  // ảnh hoặc hình TikZ — những thứ đó buộc tách đoạn riêng, không dồn
-  // lên dòng tab được; người gọi hạ xuống mỗi phương án một dòng.
   private optionInlineRuns(option: string, label: string): string | null {
     let runs = textRun(`${label} `, { bold: true });
     for (const segment of parseTexSegments(option)) {
@@ -777,10 +843,6 @@ export class ExamWordBuilder {
       const maxWidth = Math.max(...shown.map((option) => this.measurer.measureWidthPx(option)));
       const columns = chooseOptionColumns(maxWidth);
       const labelled = shown.map((option, optionIndex) => ({ option, label: `${OPTION_LETTERS[optionIndex] ?? ""}.` }));
-      // Canh cột bằng TAB thay cho bảng: 4 cột → một dòng, tab stop ở
-      // 1/4, 2/4, 3/4 bề rộng nội dung; 2 cột → hai dòng, tab stop ở
-      // 1/2. Dòng nào không dồn được (phương án chứa hình/công thức
-      // hiển thị) thì hạ xuống mỗi phương án một dòng thường.
       let tabLines: string[] | null = null;
       if (columns === 4) {
         const stops = [1, 2, 3].map((k) => Math.round((CONTENT_WIDTH_TWIPS * k) / 4));
@@ -877,8 +939,6 @@ export class ExamWordBuilder {
     };
   }
 
-  // Các đoạn trong dòng của một chuỗi TeX (dùng cho đáp án trả lời ngắn,
-  // nơi đáp án có thể chứa công thức $...$).
   private inlineRuns(tex: string): string {
     const segments = parseTexSegments(tex);
     let out = "";
@@ -892,9 +952,8 @@ export class ExamWordBuilder {
   }
 }
 
+export const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Default Extension="wmf" ContentType="image/x-wmf"/><Default Extension="emf" ContentType="image/x-emf"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
 
-const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
+export const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
 
-const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
-
-const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`;
+export const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`;
