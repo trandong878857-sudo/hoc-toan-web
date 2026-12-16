@@ -1,5 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
-import { canonicalEmailForFreeGrant, getOrInitTeacherShuffleWallet, tryFulfillSepayShuffleOrder } from "./shuffleService";
+import { canonicalEmailForFreeGrant, getOrInitTeacherShuffleWallet, getShuffleBillingSettings, tryFulfillSepayShuffleOrder } from "./shuffleService";
 import { Privileged } from "../.generated/privileged.contract";
 import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
 import { extractOrderCodeFromSepayPayload, loadSepayWebhookSecret, parseSepayWebhookPayload, SEPAY_WEBHOOK_PATH, verifySepaySignature } from "./sepay";
@@ -10274,7 +10274,7 @@ export const Actions = {
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "paid")))
         .orderBy(desc(schema.orders.createdAt)).limit(5);
       const paidMine = paidRows.find((row) => normalizeEmail(row.learnerEmail) === learnerEmail && row.activationCodeId);
-      if (paidMine) return orderCheckoutResponse(ctx, course, paidMine);
+      if (paidMine) return orderCheckoutResponse(ctx, course, paidMine);      if (!getShuffleBillingSettings(db).courseSalesEnabled) throw new Error("Hệ thống đang tạm dừng nhận đơn đăng ký mua khóa học mới. Em vui lòng quay lại sau hoặc liên hệ giáo viên nhé.");
       // Một đơn chờ cho mỗi (khóa, email): đơn chờ cũ còn hạn thì dùng
       // lại (cùng mã đơn + mã QR), không tạo đơn mới.
       const pendings = await db.select().from(schema.orders)
@@ -10331,7 +10331,7 @@ export const Actions = {
         bankName: row?.bankName ?? "", bankBin: row?.bankBin ?? "",
         accountNumber: row?.bankAccountNumber ?? "", accountHolder: row?.bankAccountHolder ?? "",
         paymentInstructions: row?.paymentInstructions ?? "",
-        sepayConfigured: Boolean(loadSepayWebhookSecret()),
+        sepayConfigured: Boolean(loadSepayWebhookSecret()) && getShuffleBillingSettings(ctx.db<typeof schema>()).sepayAutoEnabled,
         webhookUrl: `${siteUrl}${SEPAY_WEBHOOK_PATH}`,
         banks: VIETQR_BANKS.map((b) => ({ bin: b.bin, name: b.name })),
       };
@@ -20191,7 +20191,7 @@ export async function handleSepayWebhook(
     await updateSepayLog(ctx, txId, { status: "no_match", note: "Không tìm thấy mã đơn trong nội dung chuyển khoản." });
     return { status: 200, body: { success: true, message: "no_match" } };
   }
-  const [order] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+  if (!getShuffleBillingSettings(db).sepayAutoEnabled) {    await updateSepayLog(ctx, txId, {      status: "paused_manual",      note: `Admin đang tắt tự động duyệt SePay (mã đơn ${orderCode}) — chờ xác nhận thủ công.`,    });    return { status: 200, body: { success: true, message: "paused_manual" } };  }  const [order] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
   if (!order) {
       const ownerBankForShuffle = await getBankSettingsRow(ctx, 0);
 const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
