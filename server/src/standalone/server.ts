@@ -33,6 +33,7 @@ import {
   verifyOwnerSession,
 } from "./owner";
 import type { Viewer } from "./shim";
+import { handleMathtypeApi } from "./mathtypeApi";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
 const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
@@ -1020,6 +1021,9 @@ const server = Bun.serve({
     }
     if (pathname.startsWith("/api/docx-shuffle/")) {
       return handleDocxShuffle(req, url, pathname);
+    }
+    if (pathname.startsWith("/api/mathtype/")) {
+      return handleMathtypeApi(req, url, pathname, async (r, u) => (await authorizeDocxShuffle(r, u)).ok);
     }
     if (req.method === "POST" && pathname === "/actions") {
       return handleActions(req);
