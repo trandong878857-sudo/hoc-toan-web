@@ -326,4 +326,27 @@ Câu 1. Tính $5^2$.
     expect(res.parts[1]?.questions[0]?.answer).toBe("25");
     expect(normalizeVietnameseTexForPreview("\\hoac{x=1 \\\\ x=2}")).toContain("\\left[\\begin{aligned}");
   });
+
+  test("shuffleParts: [] giữ nguyên thứ tự gốc khi bỏ chọn tất cả các phần", () => {
+    const shuffled = shuffleTexExam({
+      texSource: SAMPLE_EX_TEST,
+      fileName: "de-ex-test.tex",
+      numVersions: 1,
+      seed: 2026,
+      shuffleParts: [],
+    });
+    const ver = shuffled.results[0];
+    expect(ver?.parts[0]?.questions.map((q) => q.answer)).toEqual(["B", "A"]);
+    expect(ver?.parts[0]?.questions[0]?.perm).toEqual([0, 1, 2, 3]);
+    expect(ver?.parts[1]?.questions[0]?.perm).toEqual([0, 1, 2, 3]);
+  });
+
+  test("updateShuffleBillingSettings lưu và đọc đúng sepayAutoEnabled, courseSalesEnabled và paidMaxVersions", () => {
+    const db = makeTestDb();
+    updateShuffleBillingSettings(db, { sepayAutoEnabled: false, courseSalesEnabled: false, paidMaxVersions: 30 });
+    const settings = getShuffleBillingSettings(db);
+    expect(settings.sepayAutoEnabled).toBe(false);
+    expect(settings.courseSalesEnabled).toBe(false);
+    expect(settings.paidMaxVersions).toBe(30);
+  });
 });
