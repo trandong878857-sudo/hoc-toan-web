@@ -1148,7 +1148,7 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
   const jobDir = join(TEX_JOBS_DIR, jobId);
   mkdirSync(jobDir, { recursive: true });
 
-  const onlySet = opts.shuffleParts && opts.shuffleParts.length > 0 ? new Set(opts.shuffleParts) : null;
+  const onlySet = Array.isArray(opts.shuffleParts) ? new Set(opts.shuffleParts) : null;
   const partNumByKey: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
   const stripMarks = opts.stripMarks !== false;
   const encoder = new TextEncoder();
