@@ -1,0 +1,2338 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { getTeacherToken } from "./api";
+import { MathText } from "./MathText";
+import { QrCodeImage } from "./QrCode";
+import { toast } from "./Toast";
+
+type SourceMode = "docx" | "tex";
+type PreviewTab = "summary" | "exam-view" | "key-pdf";
+
+interface CreditPackage {
+  id: string;
+  label: string;
+  credits: number;
+  amountVnd: number;
+}
+
+interface MathtypeServiceStatus {
+  ok?: boolean;
+  engine?: string;
+  libreofficeAvailable?: boolean;
+  mathtypeFontsInstalled?: boolean;
+}
+
+interface MathtypeConvertResponse {
+  ok: boolean;
+  filename: string;
+  docxBase64: string;
+  existingMathtypeCount: number;
+  convertedOmmlCount: number;
+  convertedTexCount: number;
+  upgradedLegacyOleCount: number;
+  totalMathtypeCount: number;
+  failedCount: number;
+}
+
+interface AnalyzeQuestion {
+  index: number;
+  stem: string;
+  formula_count?: number;
+  image_count?: number;
+  table_count?: number;
+  options: string[];
+  statements: string[];
+  answer: string | null;
+}
+
+interface AnalyzePart {
+  part: string;
+  kind: string;
+  title?: string;
+  count: number;
+  detected_answers?: number;
+  questions: AnalyzeQuestion[];
+}
+
+interface AnalyzeResponse {
+  source: string;
+  size: number;
+  source_format?: "docx" | "tex";
+  detected_exam_code?: string | null;
+  total_questions: number;
+  total_formulas?: number;
+  total_images?: number;
+  warnings?: string[];
+  parts: AnalyzePart[];
+}
+
+interface ShuffleQuestionReport {
+  index: number;
+  orig_index: number;
+  stem?: string;
+  answer: string;
+  answer_original: string;
+  perm: number[];
+  options: string[];
+  statements?: string[];
+}
+
+interface ShufflePartReport {
+  part: string;
+  kind: string;
+  title?: string;
+  count: number;
+  questions: ShuffleQuestionReport[];
+}
+
+interface ShuffleVersionResult {
+  exam_code: string | null;
+  seed: number;
+  total_questions: number;
+  files: {
+    exam?: string;
+    answer_key?: string | null;
+    exam_tex?: string;
+    exam_docx?: string;
+    answer_key_tex?: string;
+    answer_key_docx?: string;
+    mapping_csv: string;
+    exam_pdf_preview?: string | null;
+    answer_key_pdf_preview?: string | null;
+  };
+  parts: ShufflePartReport[];
+}
+
+interface ShuffleResponse {
+  job_id: string;
+  source_format?: "docx" | "tex";
+  status: string;
+  seed: number;
+  count: number;
+  unlocked?: boolean;
+  creditsRemaining?: number;
+  pdf_preview_available?: boolean;
+  zip: string | null;
+  results: ShuffleVersionResult[];
+}
+
+interface ActiveOrder {
+  orderCode: string;
+  packageId: string;
+  packageLabel: string;
+  credits: number;
+  amountVnd: number;
+  qrPayload: string | null;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  sepayConfigured: boolean;
+}
+
+interface AdminOverview {
+  settings: {
+    billingEnabled: boolean;
+    freeCreditsOnSignup: number;
+    freeMaxVersions: number;
+    paidMaxVersions: number;
+    maxFreeAccountsPerIp30d: number;
+    packages: CreditPackage[];
+  };
+  bank: {
+    bankName: string;
+    bankBin: string;
+    bankAccountNumber: string;
+    bankAccountHolder: string;
+    sepayConfigured: boolean;
+  };
+  orders: {
+    id: number;
+    orderCode: string;
+    teacherEmail: string;
+    credits: number;
+    amountVnd: number;
+    status: string;
+    paidVia: string | null;
+    createdAt: number;
+  }[];
+  teachers: {
+    id: number;
+    name: string;
+    email: string;
+    status: string;
+    credits: number;
+    totalPurchased: number;
+  }[];
+}
+
+const MCQ_LETTERS = ["A", "B", "C", "D"] as const;
+const SUB_LABELS = ["a)", "b)", "c)", "d)"] as const;
+const PART_NUM_BY_KEY: Record<string, string> = { I: "1", II: "2", III: "3", IV: "4" };
+
+const SAMPLE_TEX_DEMO = String.raw`\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{vietnam}
+\usepackage{ex_test}
+% Mã đề: 305
+\begin{document}
+\section*{PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.}
+\begin{ex}
+Cho hàm số $y = x^3 - 3x + 2$. Giá trị cực đại của hàm số bằng
+\choice
+  {$0$}
+  {\True $4$}
+  {$2$}
+  {$-2$}
+\end{ex}
+
+\begin{ex}
+Trong không gian $Oxyz$, mặt phẳng $(P): 2x - y + 3z - 1 = 0$ có một vectơ pháp tuyến là
+\choice
+  {$(2; 1; 3)$}
+  {$(2; -1; -1)$}
+  {\True $(2; -1; 3)$}
+  {$(-2; -1; 3)$}
+\end{ex}
+
+\section*{PHẦN II. Câu trắc nghiệm đúng sai.}
+\begin{ex}
+Cho hàm số $f(x) = x^2 - 4x + 3$. Xét tính đúng sai của các mệnh đề sau:
+\choiceTF
+  {\True $f(0) = 3$}
+  {Hàm số đồng biến trên khoảng $(0; 3)$}
+  {Giá trị nhỏ nhất của $f(x)$ trên $\mathbb{R}$ bằng $1$}
+  {\True Đồ thị hàm số cắt trục hoành tại hai điểm phân biệt}
+\end{ex}
+
+\section*{PHẦN III. Câu trắc nghiệm trả lời ngắn.}
+\begin{ex}
+Tìm nghiệm của phương trình $4x + 1 = 0$ (viết dưới dạng số thập phân).
+\shortans{$-0{,}25$}
+\end{ex}
+\end{document}`;
+
+function getDeviceFingerprint(): string {
+  try {
+    let fp = window.localStorage.getItem("ht-shuffle-dfp");
+    if (!fp) {
+      const bytes = crypto.getRandomValues(new Uint8Array(12));
+      fp = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      window.localStorage.setItem("ht-shuffle-dfp", fp);
+    }
+    return fp;
+  } catch {
+    return "";
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const token = (getTeacherToken() ?? "").trim();
+  if (token) headers["x-teacher-token"] = token;
+  const fp = getDeviceFingerprint();
+  if (fp) headers["x-device-fp"] = fp;
+  return headers;
+}
+
+function appendAuthQuery(rawUrl: string): string {
+  const token = (getTeacherToken() ?? "").trim();
+  if (!token) return rawUrl;
+  const sep = rawUrl.includes("?") ? "&" : "?";
+  return `${rawUrl}${sep}teacherToken=${encodeURIComponent(token)}`;
+}
+
+function buildDocxProxyUrl(jobId: string, mode: "files" | "preview", rawPathOrName: string): string {
+  const segs = rawPathOrName.split("/");
+  const fileName = segs[segs.length - 1] || rawPathOrName;
+  return appendAuthQuery(`/api/docx-shuffle/jobs/${encodeURIComponent(jobId)}/${mode}/${encodeURIComponent(fileName)}`);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1048576).toFixed(2)} MB`;
+}
+
+function formatVnd(amount: number): string {
+  return `${amount.toLocaleString("vi-VN")}đ`;
+}
+
+function partKindLabel(kind: string): string {
+  if (kind === "mcq") return "Trắc nghiệm 4 phương án";
+  if (kind === "truefalse") return "Trắc nghiệm Đúng / Sai";
+  if (kind === "short") return "Trả lời ngắn";
+  if (kind === "essay") return "Tự luận";
+  return kind;
+}
+
+function computeCodePreview(prefix: string, count: number): string[] {
+  const clean = prefix.trim() || "101";
+  const m = /^(.*?)(\d+)$/.exec(clean);
+  const out: string[] = [];
+  const cap = Math.min(Math.max(1, count), 50);
+  for (let i = 0; i < cap; i++) {
+    if (m) {
+      const head = m[1] ?? "";
+      const num = m[2] ?? "101";
+      out.push(`${head}${String(Number(num) + i).padStart(num.length, "0")}`);
+    } else {
+      out.push(`${clean}${String(i + 1).padStart(2, "0")}`);
+    }
+  }
+  return out;
+}
+
+function normalizeTruthChars(ans: string): string[] {
+  const chars: string[] = [];
+  for (const ch of (ans || "").toUpperCase()) {
+    if (ch === "Đ" || ch === "D") chars.push("Đ");
+    else if (ch === "S") chars.push("S");
+  }
+  while (chars.length < 4) chars.push("");
+  return chars.slice(0, 4);
+}
+
+const CARD_STYLE: CSSProperties = {
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius, 14px)",
+  padding: "18px 20px",
+  boxShadow: "var(--shadow)",
+  marginBottom: 16,
+};
+
+const METRIC_STYLE: CSSProperties = {
+  background: "var(--surface-2)",
+  border: "1px solid var(--border)",
+  borderRadius: 10,
+  padding: "10px 14px",
+};
+
+const INPUT_STYLE: CSSProperties = {
+  width: "100%",
+  padding: "8px 10px",
+  borderRadius: 8,
+  border: "1px solid var(--border)",
+  background: "var(--bg)",
+  color: "var(--text)",
+};
+
+const FALLBACK_PACKAGES: CreditPackage[] = [
+  { id: "pack10", label: "Gói Cơ bản (10 lượt)", credits: 10, amountVnd: 10_000 },
+  { id: "pack30", label: "Gói Học kỳ (30 lượt)", credits: 30, amountVnd: 25_000 },
+  { id: "pack80", label: "Gói Cả năm (80 lượt)", credits: 80, amountVnd: 50_000 },
+];
+
+export function DocxShufflePanel() {
+  const docxInputRef = useRef<HTMLInputElement | null>(null);
+  const mtFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mtStatus, setMtStatus] = useState<MathtypeServiceStatus | null>(null);
+  const [mtConverting, setMtConverting] = useState<boolean>(false);
+  const [mtLastStats, setMtLastStats] = useState<MathtypeConvertResponse | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await fetch("/api/mathtype/status", { headers: authHeaders() });
+        if (r.ok) setMtStatus((await r.json()) as MathtypeServiceStatus);
+      } catch {
+        // optional probe
+      }
+    })();
+  }, []);
+
+  const handleConvertBlobToMathtype = useCallback(async (fileBlob: Blob, filename: string) => {
+    setMtConverting(true);
+    try {
+      const form = new FormData();
+      form.append("file", fileBlob, filename);
+      const res = await fetch("/api/mathtype/convert-docx", {
+        method: "POST",
+        headers: authHeaders(),
+        body: form,
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as MathtypeConvertResponse;
+      setMtLastStats(data);
+      const bin = atob(data.docxBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = data.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      toast.success(
+        "Đã xuất Word chuẩn MathType",
+        `Tổng ${data.totalMathtypeCount} công thức Equation.DSMT4 (${data.convertedOmmlCount} Word Equation + ${data.convertedTexCount} mã TeX).`,
+      );
+    } catch (err) {
+      toast.fromError(err, "Không chuyển đổi được sang MathType");
+    } finally {
+      setMtConverting(false);
+    }
+  }, []);
+  const texInputRef = useRef<HTMLInputElement | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const pendingDownloadUrlRef = useRef<string | null>(null);
+
+  const [sourceMode, setSourceMode] = useState<SourceMode>("docx");
+  const [statusInfo, setStatusInfo] = useState<{
+    checking: boolean;
+    docxAvailable: boolean;
+    version: string | null;
+    pdfPreview: boolean;
+    isOwner: boolean;
+    billingEnabled: boolean;
+    credits: number;
+    maxVersionsAllowed: number;
+    freeCreditsOnSignup: number;
+    packages: CreditPackage[];
+    sepayConfigured: boolean;
+    bankConfigured: boolean;
+  }>({
+    checking: true,
+    docxAvailable: false,
+    version: null,
+    pdfPreview: false,
+    isOwner: false,
+    billingEnabled: true,
+    credits: 0,
+    maxVersionsAllowed: 4,
+    freeCreditsOnSignup: 3,
+    packages: FALLBACK_PACKAGES,
+    sepayConfigured: false,
+    bankConfigured: false,
+  });
+
+  // File Word hoặc nguồn LaTeX
+  const [docxFile, setDocxFile] = useState<File | null>(null);
+  const [texSource, setTexSource] = useState<string>("");
+  const [texFileName, setTexFileName] = useState<string>("de-goc.tex");
+  const [texConfirmed, setTexConfirmed] = useState<boolean>(false);
+
+  const [dragging, setDragging] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+
+  const [editedAnswers, setEditedAnswers] = useState<Record<string, string[]>>({});
+  const [answersModified, setAnswersModified] = useState(false);
+  const [expandedParts, setExpandedParts] = useState<Record<string, boolean>>({});
+
+  // Cấu hình trộn
+  const [numVersions, setNumVersions] = useState<number>(4);
+  const [examCodePrefix, setExamCodePrefix] = useState<string>("101");
+  const [customTitle, setCustomTitle] = useState<string>("");
+  const [seedInput, setSeedInput] = useState<string>("");
+  const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(true);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(true);
+  const [shuffleStatements, setShuffleStatements] = useState<boolean>(true);
+  const [pairStatements, setPairStatements] = useState<boolean>(true);
+  const [stripMarks, setStripMarks] = useState<boolean>(true);
+  const [selectedParts, setSelectedParts] = useState<Record<string, boolean>>({});
+
+  // Kết quả trộn & mở khóa tải
+  const [shuffling, setShuffling] = useState<boolean>(false);
+  const [shuffleResult, setShuffleResult] = useState<ShuffleResponse | null>(null);
+  const [jobUnlocked, setJobUnlocked] = useState<boolean>(false);
+  const [unlocking, setUnlocking] = useState<boolean>(false);
+  const [activeVersionIdx, setActiveVersionIdx] = useState<number>(0);
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("exam-view");
+
+  // Modal nạp lượt VietQR / SePay
+  const [payModalOpen, setPayModalOpen] = useState<boolean>(false);
+  const [selectedPkgId, setSelectedPkgId] = useState<string>("pack10");
+  const [creatingOrder, setCreatingOrder] = useState<boolean>(false);
+  const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null);
+
+  // Khối Admin (Owner)
+  const [adminOpen, setAdminOpen] = useState<boolean>(false);
+  const [adminData, setAdminData] = useState<AdminOverview | null>(null);
+  const [adminSaving, setAdminSaving] = useState<boolean>(false);
+  const [grantEmail, setGrantEmail] = useState<string>("");
+  const [grantDelta, setGrantDelta] = useState<number>(10);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const r = await fetch("/api/docx-shuffle/status", { headers: authHeaders() });
+      if (!r.ok) {
+        setStatusInfo((prev) => ({ ...prev, checking: false }));
+        return;
+      }
+      const d: any = await r.json();
+      const pkgs: CreditPackage[] = Array.isArray(d?.packages) && d.packages.length > 0 ? d.packages : FALLBACK_PACKAGES;
+      setStatusInfo({
+        checking: false,
+        docxAvailable: Boolean(d?.available),
+        version: typeof d?.version === "string" ? d.version : null,
+        pdfPreview: Boolean(d?.pdfPreview),
+        isOwner: Boolean(d?.isOwner),
+        billingEnabled: d?.billingEnabled !== false,
+        credits: typeof d?.credits === "number" ? d.credits : 0,
+        maxVersionsAllowed: typeof d?.maxVersionsAllowed === "number" ? d.maxVersionsAllowed : 4,
+        freeCreditsOnSignup: typeof d?.freeCreditsOnSignup === "number" ? d.freeCreditsOnSignup : 3,
+        packages: pkgs,
+        sepayConfigured: Boolean(d?.sepayConfigured),
+        bankConfigured: Boolean(d?.bankConfigured),
+      });
+      if (pkgs[0]) setSelectedPkgId((cur) => (pkgs.some((p) => p.id === cur) ? cur : (pkgs[0]?.id ?? "pack10")));
+    } catch {
+      setStatusInfo((prev) => ({ ...prev, checking: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  const loadAdminOverview = useCallback(async () => {
+    try {
+      const r = await fetch("/api/docx-shuffle/admin/overview", { headers: authHeaders() });
+      if (!r.ok) return;
+      const d = (await r.json()) as AdminOverview;
+      setAdminData(d);
+    } catch {
+      // bỏ qua lỗi mạng tạm
+    }
+  }, []);
+
+  useEffect(() => {
+    if (adminOpen && statusInfo.isOwner) {
+      void loadAdminOverview();
+    }
+  }, [adminOpen, statusInfo.isOwner, loadAdminOverview]);
+
+  const initFromAnalysis = useCallback((data: AnalyzeResponse, isTex: boolean) => {
+    const initAns: Record<string, string[]> = {};
+    const initParts: Record<string, boolean> = {};
+    const initExpanded: Record<string, boolean> = {};
+    for (const p of data.parts) {
+      initAns[p.part] = p.questions.map((q) => q.answer ?? "");
+      const pNum = PART_NUM_BY_KEY[p.part] ?? p.part;
+      initParts[pNum] = p.kind !== "essay";
+      // Với file .tex, mặc định mở sẵn xem trước câu hỏi để giáo viên kiểm tra công thức & đáp án
+      initExpanded[p.part] = isTex;
+    }
+    setEditedAnswers(initAns);
+    setAnswersModified(false);
+    setSelectedParts(initParts);
+    setExpandedParts(initExpanded);
+    setTexConfirmed(!isTex);
+  }, []);
+
+  const switchSourceMode = (next: SourceMode) => {
+    if (next === sourceMode) return;
+    setSourceMode(next);
+    setAnalysis(null);
+    setAnalyzeError(null);
+    setShuffleResult(null);
+    setJobUnlocked(false);
+  };
+
+  const handleSelectDocx = useCallback(
+    async (chosen: File | null) => {
+      if (!chosen) return;
+      if (!chosen.name.toLowerCase().endsWith(".docx")) {
+        toast.error("Định dạng chưa khớp", "Ở chế độ Word, chỉ nhận tệp .docx (hoặc chuyển sang tab LaTeX .tex).");
+        return;
+      }
+      setDocxFile(chosen);
+      setAnalysis(null);
+      setAnalyzeError(null);
+      setShuffleResult(null);
+      setJobUnlocked(false);
+      setAnalyzing(true);
+
+      const fd = new FormData();
+      fd.append("file", chosen, chosen.name);
+      try {
+        const r = await fetch("/api/docx-shuffle/analyze", {
+          method: "POST",
+          headers: authHeaders(),
+          body: fd,
+        });
+        const payload: any = await r.json();
+        if (!r.ok) {
+          const msg = String(payload?.error ?? payload?.detail ?? `Không phân tích được đề (${r.status}).`);
+          setAnalyzeError(msg);
+          toast.error("Tiền xử lý chưa thành công", msg);
+          return;
+        }
+        const parsed = payload as AnalyzeResponse;
+        setAnalysis(parsed);
+        initFromAnalysis(parsed, false);
+        toast.success("Tiền xử lý hoàn tất", `Nhận diện ${parsed.total_questions} câu (${parsed.parts.length} phần).`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Không kết nối được máy trộn đề.";
+        setAnalyzeError(msg);
+        toast.error("Lỗi kết nối máy trộn", msg);
+      } finally {
+        setAnalyzing(false);
+      }
+    },
+    [initFromAnalysis],
+  );
+
+  const runAnalyzeTex = useCallback(
+    async (rawTex: string, fName: string) => {
+      if (!rawTex.trim()) {
+        toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán mã nguồn LaTeX vào ô bên dưới.");
+        return;
+      }
+      setAnalysis(null);
+      setAnalyzeError(null);
+      setShuffleResult(null);
+      setJobUnlocked(false);
+      setAnalyzing(true);
+      try {
+        const r = await fetch("/api/docx-shuffle/tex/analyze", {
+          method: "POST",
+          headers: { ...authHeaders(), "content-type": "application/json" },
+          body: JSON.stringify({ texSource: rawTex, fileName: fName }),
+        });
+        const payload: any = await r.json();
+        if (!r.ok) {
+          const msg = String(payload?.error ?? `Không đọc được cấu trúc .tex (${r.status}).`);
+          setAnalyzeError(msg);
+          toast.error("Tiền xử lý .tex thất bại", msg);
+          return;
+        }
+        const parsed = payload as AnalyzeResponse;
+        setAnalysis(parsed);
+        initFromAnalysis(parsed, true);
+        toast.success(
+          "Đã đọc đề LaTeX",
+          `Nhận diện ${parsed.total_questions} câu — hãy xem trước công thức và xác nhận đáp án bên dưới.`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Không phân tích được đề LaTeX.";
+        setAnalyzeError(msg);
+        toast.error("Lỗi phân tích .tex", msg);
+      } finally {
+        setAnalyzing(false);
+      }
+    },
+    [initFromAnalysis],
+  );
+
+  const handleSelectTexFile = async (chosen: File | null) => {
+    if (!chosen) return;
+    const text = await chosen.text();
+    setTexSource(text);
+    setTexFileName(chosen.name);
+    await runAnalyzeTex(text, chosen.name);
+  };
+
+  const missingAnswerCount = useMemo(() => {
+    if (!analysis) return 0;
+    let missing = 0;
+    for (const p of analysis.parts) {
+      if (p.kind === "essay") continue;
+      const arr = editedAnswers[p.part] ?? [];
+      for (let i = 0; i < p.questions.length; i++) {
+        const val = (arr[i] ?? "").trim();
+        if (!val) missing += 1;
+        else if (p.kind === "truefalse" && normalizeTruthChars(val).some((c) => !c)) missing += 1;
+      }
+    }
+    return missing;
+  }, [analysis, editedAnswers]);
+
+  const updateSingleAnswer = (partKey: string, qIdx: number, nextVal: string) => {
+    setEditedAnswers((prev) => {
+      const copy = [...(prev[partKey] ?? [])];
+      copy[qIdx] = nextVal;
+      return { ...prev, [partKey]: copy };
+    });
+    setAnswersModified(true);
+  };
+
+  const toggleTrueFalseChar = (partKey: string, qIdx: number, subIdx: number) => {
+    const cur = (editedAnswers[partKey] ?? [])[qIdx] ?? "";
+    const chars = normalizeTruthChars(cur);
+    const curChar = chars[subIdx] ?? "S";
+    const nextChar = curChar === "Đ" ? "S" : "Đ";
+    const filled = chars.map((c, idx) => (idx === subIdx ? nextChar : c || "S"));
+    updateSingleAnswer(partKey, qIdx, filled.join(""));
+  };
+
+  const handleRunShuffle = async () => {
+    if (!analysis) return;
+    if (sourceMode === "tex" && !texConfirmed) {
+      toast.info("Xác nhận đề LaTeX", "Hãy tích xác nhận bạn đã xem trước nội dung đề và khóa đáp án trước khi trộn.");
+      return;
+    }
+    if (numVersions > statusInfo.maxVersionsAllowed) {
+      toast.error(
+        "Vượt giới hạn số mã đề gói hiện tại",
+        `Tài khoản hiện trộn tối đa ${statusInfo.maxVersionsAllowed} mã đề/lần. Hãy nạp gói lượt (từ 10.000đ) để mở khóa tới 50 mã đề/lần.`,
+      );
+      return;
+    }
+
+    setShuffling(true);
+    try {
+      const activePartNums = Object.entries(selectedParts)
+        .filter(([, on]) => on)
+        .map(([num]) => Number(num));
+
+      const akPayload: Record<string, string[]> = {};
+      let hasAnyKey = false;
+      for (const p of analysis.parts) {
+        if (p.kind === "essay") continue;
+        const arr = editedAnswers[p.part] ?? [];
+        if (arr.some((v) => v.trim() !== "")) {
+          akPayload[p.part] = arr.map((v) => v.trim());
+          hasAnyKey = true;
+        }
+      }
+
+      let r: Response;
+      if (sourceMode === "docx") {
+        if (!docxFile) return;
+        const fd = new FormData();
+        fd.append("file", docxFile, docxFile.name);
+        fd.append("num_versions", String(Math.min(Math.max(1, numVersions), statusInfo.maxVersionsAllowed)));
+        fd.append("exam_code", examCodePrefix.trim() || "101");
+        if (customTitle.trim()) fd.append("title", customTitle.trim());
+        if (seedInput.trim() && /^\d+$/.test(seedInput.trim())) fd.append("seed", seedInput.trim());
+        fd.append("shuffle_questions", String(shuffleQuestions));
+        fd.append("shuffle_options", String(shuffleOptions));
+        fd.append("shuffle_statements", String(shuffleStatements));
+        fd.append("pair_statements", String(pairStatements));
+        fd.append("strip_marks", String(stripMarks));
+        fd.append("make_answer_key", "true");
+        fd.append("make_zip", "true");
+        if (activePartNums.length > 0) fd.append("shuffle_parts", activePartNums.join(","));
+        if (answersModified && hasAnyKey) fd.append("answer_key", JSON.stringify(akPayload));
+
+        r = await fetch("/api/docx-shuffle/shuffle", {
+          method: "POST",
+          headers: authHeaders(),
+          body: fd,
+        });
+      } else {
+        r = await fetch("/api/docx-shuffle/tex/shuffle", {
+          method: "POST",
+          headers: { ...authHeaders(), "content-type": "application/json" },
+          body: JSON.stringify({
+            texSource,
+            fileName: texFileName,
+            numVersions: Math.min(Math.max(1, numVersions), statusInfo.maxVersionsAllowed),
+            seed: seedInput.trim() && /^\d+$/.test(seedInput.trim()) ? Number(seedInput.trim()) : undefined,
+            examCodePrefix: examCodePrefix.trim() || "101",
+            customTitle: customTitle.trim(),
+            shuffleQuestions,
+            shuffleOptions,
+            shuffleStatements,
+            pairStatements,
+            shuffleParts: activePartNums.length > 0 ? activePartNums : null,
+            answerKey: hasAnyKey ? akPayload : null,
+            stripMarks,
+          }),
+        });
+      }
+
+      const payload: any = await r.json();
+      if (!r.ok) {
+        toast.error("Trộn đề thất bại", String(payload?.error ?? payload?.detail ?? `Lỗi (${r.status})`));
+        return;
+      }
+      const res = payload as ShuffleResponse;
+      setShuffleResult(res);
+      setJobUnlocked(Boolean(res.unlocked) || statusInfo.isOwner || !statusInfo.billingEnabled);
+      setActiveVersionIdx(0);
+      setPreviewTab("exam-view");
+      toast.success("Đã trộn đề xong (Miễn phí xem trước)", "Kiểm tra bản xem trước bên dưới rồi bấm Tải xuống khi đã ưng ý.");
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    } catch (err) {
+      toast.error("Lỗi kết nối", err instanceof Error ? err.message : "Không gửi được yêu cầu trộn đề.");
+    } finally {
+      setShuffling(false);
+    }
+  };
+
+  const triggerBrowserDownload = (url: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.setAttribute("download", "");
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const openPaymentModal = async (pkgId?: string) => {
+    const chosenId = pkgId ?? selectedPkgId;
+    setSelectedPkgId(chosenId);
+    setPayModalOpen(true);
+    setCreatingOrder(true);
+    setActiveOrder(null);
+    try {
+      const r = await fetch("/api/docx-shuffle/orders/create", {
+        method: "POST",
+        headers: { ...authHeaders(), "content-type": "application/json" },
+        body: JSON.stringify({ packageId: chosenId }),
+      });
+      const d: any = await r.json();
+      if (!r.ok) {
+        toast.error("Chưa tạo được mã QR thanh toán", String(d?.error ?? "Vui lòng thử lại sau."));
+        return;
+      }
+      setActiveOrder(d as ActiveOrder);
+    } catch (err) {
+      toast.error("Lỗi tạo đơn", err instanceof Error ? err.message : "Không kết nối được máy chủ.");
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
+
+  const unlockAndDownload = useCallback(
+    async (downloadUrl: string) => {
+      if (!shuffleResult) return;
+      if (jobUnlocked || statusInfo.isOwner || !statusInfo.billingEnabled) {
+        triggerBrowserDownload(downloadUrl);
+        return;
+      }
+      const kind = shuffleResult.source_format === "tex" || sourceMode === "tex" ? "tex" : "docx";
+      setUnlocking(true);
+      try {
+        const r = await fetch(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+        const d: any = await r.json();
+        if (r.status === 402 || d?.needPayment) {
+          pendingDownloadUrlRef.current = downloadUrl;
+          toast.info("Cần nạp thêm lượt tải", "Quét mã VietQR (từ 10.000đ / 10 lượt) — thanh toán xong tệp sẽ tự tải xuống ngay.");
+          void openPaymentModal();
+          return;
+        }
+        if (!r.ok) {
+          toast.error("Không mở khóa được bộ đề", String(d?.error ?? "Vui lòng thử lại."));
+          return;
+        }
+        setJobUnlocked(true);
+        if (typeof d?.creditsRemaining === "number") {
+          setStatusInfo((prev) => ({ ...prev, credits: d.creditsRemaining }));
+        }
+        if (d?.charged === 1) {
+          toast.success("Đã mở khóa bộ đề (-1 lượt)", `Còn lại ${d.creditsRemaining} lượt. Bạn có thể tải mọi tệp của đợt trộn này.`);
+        }
+        triggerBrowserDownload(downloadUrl);
+      } finally {
+        setUnlocking(false);
+      }
+    },
+    [shuffleResult, jobUnlocked, statusInfo.isOwner, statusInfo.billingEnabled, sourceMode],
+  );
+
+  // Tự động kiểm tra đơn nạp VietQR / SePay mỗi 2.5 giây khi hộp thoại thanh toán đang mở
+  useEffect(() => {
+    if (!payModalOpen || !activeOrder) return;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const r = await fetch(`/api/docx-shuffle/orders/${encodeURIComponent(activeOrder.orderCode)}`, {
+          headers: authHeaders(),
+        });
+        if (!r.ok || cancelled) return;
+        const d: any = await r.json();
+        if (d?.status === "paid") {
+          cancelled = true;
+          clearInterval(timer);
+          setPayModalOpen(false);
+          setActiveOrder(null);
+          await refreshStatus();
+          toast.success(
+            `Thanh toán thành công (+${activeOrder.credits} lượt)!`,
+            "Đã cộng lượt vào tài khoản — đang tự động mở khóa và tải bộ đề của bạn.",
+          );
+          const waitingUrl = pendingDownloadUrlRef.current;
+          pendingDownloadUrlRef.current = null;
+          if (waitingUrl && shuffleResult) {
+            const kind = shuffleResult.source_format === "tex" || sourceMode === "tex" ? "tex" : "docx";
+            const ur = await fetch(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, {
+              method: "POST",
+              headers: authHeaders(),
+            });
+            if (ur.ok) {
+              const ud: any = await ur.json();
+              setJobUnlocked(true);
+              if (typeof ud?.creditsRemaining === "number") {
+                setStatusInfo((prev) => ({ ...prev, credits: ud.creditsRemaining }));
+              }
+              triggerBrowserDownload(waitingUrl);
+            }
+          }
+        }
+      } catch {
+        // chờ lần poll tiếp theo
+      }
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [payModalOpen, activeOrder, refreshStatus, shuffleResult, sourceMode]);
+
+  // Thao tác của Admin (Owner)
+  const handleSaveAdminSettings = async () => {
+    if (!adminData) return;
+    setAdminSaving(true);
+    try {
+      const r = await fetch("/api/docx-shuffle/admin/settings", {
+        method: "POST",
+        headers: { ...authHeaders(), "content-type": "application/json" },
+        body: JSON.stringify(adminData.settings),
+      });
+      if (!r.ok) {
+        toast.error("Không lưu được cấu hình", "Vui lòng kiểm tra lại các thông số.");
+        return;
+      }
+      toast.success("Đã lưu cấu hình thu phí", "Áp dụng ngay cho toàn bộ giáo viên và mặt tiền.");
+      await refreshStatus();
+      await loadAdminOverview();
+    } finally {
+      setAdminSaving(false);
+    }
+  };
+
+  const handleAdminGrantCredits = async () => {
+    if (!grantEmail.trim() || !grantDelta) return;
+    const r = await fetch("/api/docx-shuffle/admin/grant-credits", {
+      method: "POST",
+      headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ email: grantEmail.trim(), delta: grantDelta }),
+    });
+    const d: any = await r.json();
+    if (!r.ok) {
+      toast.error("Không cộng được lượt", String(d?.error ?? "Kiểm tra lại email giáo viên."));
+      return;
+    }
+    toast.success("Đã cập nhật ví lượt", `Tài khoản ${d.email} hiện có ${d.credits} lượt.`);
+    setGrantEmail("");
+    await loadAdminOverview();
+  };
+
+  const handleAdminMarkPaid = async (orderCode: string) => {
+    const r = await fetch("/api/docx-shuffle/admin/mark-paid", {
+      method: "POST",
+      headers: { ...authHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ orderCode }),
+    });
+    const d: any = await r.json();
+    if (!r.ok) {
+      toast.error("Không xác nhận được đơn", String(d?.error ?? ""));
+      return;
+    }
+    toast.success("Đã duyệt đơn thủ công", `Đã cộng +${d.creditsAdded} lượt cho giáo viên.`);
+    await loadAdminOverview();
+  };
+
+  const codePreviewList = useMemo(() => computeCodePreview(examCodePrefix, numVersions), [examCodePrefix, numVersions]);
+  const lastPreviewCode = codePreviewList[codePreviewList.length - 1] ?? "";
+  const activeVersion: ShuffleVersionResult | null = shuffleResult?.results[activeVersionIdx] ?? null;
+  const isTexResult = shuffleResult?.source_format === "tex" || ( !shuffleResult?.source_format && sourceMode === "tex" );
+
+  const resolveDownloadUrlForResult = (rawPath: string): string => {
+    if (isTexResult) return appendAuthQuery(rawPath);
+    return shuffleResult ? buildDocxProxyUrl(shuffleResult.job_id, "files", rawPath) : rawPath;
+  };
+
+  return (
+    <section className="studio-home" style={{ maxWidth: 1060, margin: "0 auto" }}>
+      <header className="studio-heading" style={{ marginBottom: 14 }}>
+        <div>
+          <span>Công cụ ra đề kiểm tra · Word & LaTeX</span>
+          <h1>Trộn đề Word (.docx) & LaTeX (.tex)</h1>
+          <p style={{ color: "var(--dim)", margin: "6px 0 0", fontSize: 14 }}>
+            Tiền xử lý & xem trước miễn phí 100% — thấy đề chuẩn đẹp mới mở khóa tải trọn bộ về in.
+          </p>
+        </div>
+
+        {/* Thanh Ví lượt & Quyền Admin */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {statusInfo.isOwner ? (
+            <>
+              <span
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  background: "rgba(31, 138, 112, 0.15)",
+                  color: "var(--success, #1f8a70)",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                ★ Chủ sở hữu (Miễn phí vô hạn)
+              </span>
+              <button
+                type="button"
+                className={adminOpen ? "primary" : "secondary"}
+                style={{ padding: "7px 12px", fontSize: 12.5, fontWeight: 700 }}
+                onClick={() => setAdminOpen((v) => !v)}
+              >
+                ⚙ Cấu hình Thu phí & Lượt (Admin)
+              </button>
+            </>
+          ) : !statusInfo.billingEnabled ? (
+            <span
+              style={{
+                padding: "6px 12px",
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 700,
+                background: "rgba(31, 138, 112, 0.15)",
+                color: "var(--success, #1f8a70)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              ✓ Đang mở miễn phí toàn hệ thống
+            </span>
+          ) : (
+            <>
+              <span
+                style={{
+                  padding: "7px 13px",
+                  borderRadius: 999,
+                  fontSize: 13,
+                  fontWeight: 800,
+                  background: statusInfo.credits > 0 ? "var(--surface-2)" : "rgba(183, 67, 54, 0.13)",
+                  color: statusInfo.credits > 0 ? "var(--text)" : "var(--danger, #b74336)",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                🎟 Số dư: {statusInfo.credits} lượt tải
+              </span>
+              <button
+                type="button"
+                className="primary"
+                style={{ padding: "7px 13px", fontSize: 12.5, fontWeight: 700 }}
+                onClick={() => void openPaymentModal()}
+              >
+                + Nạp lượt ({formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} / {statusInfo.packages[0]?.credits ?? 10} lượt)
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* BẢNG ĐIỀU KHIỂN TOÀN QUYỀN CHO ADMIN (OWNER) */}
+      {statusInfo.isOwner && adminOpen && adminData ? (
+        <div style={{ ...CARD_STYLE, border: "2px solid var(--accent)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 17 }}>⚙ Quản trị Thu phí, Gói nạp SePay & Chống tạo nick ảo</h2>
+              <div style={{ fontSize: 12.5, color: "var(--dim)" }}>
+                STK nhận SePay hiện tại:{" "}
+                <b>
+                  {adminData.bank.bankAccountNumber
+                    ? `${adminData.bank.bankName} · ${adminData.bank.bankAccountNumber} (${adminData.bank.bankAccountHolder})`
+                    : "Chưa cài đặt (vào tab Bán khóa học để điền STK nhận tiền)"}
+                </b>{" "}
+                · Webhook SePay: <b>{adminData.bank.sepayConfigured ? "Đã kết nối tự động" : "Chưa bật (duyệt tay)"}</b>
+              </div>
+            </div>
+            <button type="button" className="primary" onClick={() => void handleSaveAdminSettings()} disabled={adminSaving}>
+              {adminSaving ? "Đang lưu..." : "Lưu cấu hình Admin"}
+            </button>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 14 }}>
+            <label style={{ ...METRIC_STYLE, display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={adminData.settings.billingEnabled}
+                onChange={(e) =>
+                  setAdminData((prev) =>
+                    prev ? { ...prev, settings: { ...prev.settings, billingEnabled: e.target.checked } } : prev,
+                  )
+                }
+              />
+              <span>Bật thu phí theo lượt tải</span>
+            </label>
+
+            <div style={METRIC_STYLE}>
+              <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                Lượt Free tặng tài khoản mới
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={200}
+                value={adminData.settings.freeCreditsOnSignup}
+                onChange={(e) =>
+                  setAdminData((prev) =>
+                    prev ? { ...prev, settings: { ...prev.settings, freeCreditsOnSignup: Number(e.target.value) || 0 } } : prev,
+                  )
+                }
+                style={{ ...INPUT_STYLE, fontWeight: 700 }}
+              />
+            </div>
+
+            <div style={METRIC_STYLE}>
+              <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                Số mã đề tối đa / lần (Gói Free)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={adminData.settings.freeMaxVersions}
+                onChange={(e) =>
+                  setAdminData((prev) =>
+                    prev ? { ...prev, settings: { ...prev.settings, freeMaxVersions: Number(e.target.value) || 4 } } : prev,
+                  )
+                }
+                style={{ ...INPUT_STYLE, fontWeight: 700 }}
+              />
+            </div>
+
+            <div style={METRIC_STYLE}>
+              <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                Trần nick nhận Free / IP (30 ngày)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={adminData.settings.maxFreeAccountsPerIp30d}
+                onChange={(e) =>
+                  setAdminData((prev) =>
+                    prev
+                      ? { ...prev, settings: { ...prev.settings, maxFreeAccountsPerIp30d: Number(e.target.value) || 2 } }
+                      : prev,
+                  )
+                }
+                style={{ ...INPUT_STYLE, fontWeight: 700 }}
+              />
+            </div>
+          </div>
+
+          {/* Chỉnh giá các gói nạp */}
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Các gói nạp VietQR hiển thị cho giáo viên:</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 8 }}>
+              {adminData.settings.packages.map((pkg, idx) => (
+                <div key={pkg.id} style={{ ...METRIC_STYLE, display: "grid", gap: 6 }}>
+                  <input
+                    type="text"
+                    value={pkg.label}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAdminData((prev) => {
+                        if (!prev) return prev;
+                        const nextPkgs = prev.settings.packages.map((p, i) => (i === idx ? { ...p, label: val } : p));
+                        return { ...prev, settings: { ...prev.settings, packages: nextPkgs } };
+                      });
+                    }}
+                    style={{ ...INPUT_STYLE, fontSize: 12.5, fontWeight: 700 }}
+                  />
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      type="number"
+                      min={1}
+                      value={pkg.credits}
+                      title="Số lượt"
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 1;
+                        setAdminData((prev) => {
+                          if (!prev) return prev;
+                          const nextPkgs = prev.settings.packages.map((p, i) => (i === idx ? { ...p, credits: val } : p));
+                          return { ...prev, settings: { ...prev.settings, packages: nextPkgs } };
+                        });
+                      }}
+                      style={{ ...INPUT_STYLE, fontSize: 12.5 }}
+                    />
+                    <input
+                      type="number"
+                      min={2000}
+                      step={1000}
+                      value={pkg.amountVnd}
+                      title="Giá VND"
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 10_000;
+                        setAdminData((prev) => {
+                          if (!prev) return prev;
+                          const nextPkgs = prev.settings.packages.map((p, i) => (i === idx ? { ...p, amountVnd: val } : p));
+                          return { ...prev, settings: { ...prev.settings, packages: nextPkgs } };
+                        });
+                      }}
+                      style={{ ...INPUT_STYLE, fontSize: 12.5 }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Cộng / tặng lượt trực tiếp cho Giáo viên */}
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+            <span style={{ fontSize: 13, fontWeight: 700 }}>Cộng / Trừ lượt cho GV:</span>
+            <input
+              type="email"
+              list="shuffle-teachers-datalist"
+              placeholder="Nhập hoặc chọn email giáo viên..."
+              value={grantEmail}
+              onChange={(e) => setGrantEmail(e.target.value)}
+              style={{ ...INPUT_STYLE, width: 260 }}
+            />
+            <datalist id="shuffle-teachers-datalist">
+              {adminData.teachers.map((t) => (
+                <option key={t.id} value={t.email}>
+                  {t.name} (Hiện có: {t.credits} lượt)
+                </option>
+              ))}
+            </datalist>
+            <input
+              type="number"
+              value={grantDelta}
+              onChange={(e) => setGrantDelta(Number(e.target.value) || 0)}
+              style={{ ...INPUT_STYLE, width: 90, fontWeight: 700 }}
+            />
+            <button type="button" className="secondary" onClick={() => void handleAdminGrantCredits()}>
+              Cập nhật ví lượt
+            </button>
+          </div>
+
+          {adminData.orders.length > 0 ? (
+            <div style={{ marginTop: 12, maxHeight: 190, overflowY: "auto", borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Đơn nạp lượt gần đây:</div>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "var(--surface-2)", textAlign: "left" }}>
+                    <th style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>Mã đơn</th>
+                    <th style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>Giáo viên</th>
+                    <th style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>Gói</th>
+                    <th style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>Trạng thái</th>
+                    <th style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminData.orders.slice(0, 12).map((ord) => (
+                    <tr key={ord.id}>
+                      <td style={{ padding: "5px 8px", border: "1px solid var(--border)", fontFamily: "monospace" }}>{ord.orderCode}</td>
+                      <td style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>{ord.teacherEmail}</td>
+                      <td style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>
+                        +{ord.credits} lượt ({formatVnd(ord.amountVnd)})
+                      </td>
+                      <td style={{ padding: "5px 8px", border: "1px solid var(--border)", fontWeight: 700 }}>
+                        {ord.status === "paid" ? `✓ Đã thu (${ord.paidVia ?? "sepay"})` : "Chờ chuyển khoản"}
+                      </td>
+                      <td style={{ padding: "5px 8px", border: "1px solid var(--border)" }}>
+                        {ord.status !== "paid" ? (
+                          <button
+                            type="button"
+                            className="secondary"
+                            style={{ padding: "3px 8px", fontSize: 11.5 }}
+                            onClick={() => void handleAdminMarkPaid(ord.orderCode)}
+                          >
+                            Xác nhận đã thu
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* CHỌN ĐỊNH DẠNG ĐỀ NGUỒN: WORD (.DOCX) HOẶC LATEX (.TEX) */}
+      <nav className="bank-tabs" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", marginBottom: 14 }}>
+        <button type="button" className={sourceMode === "docx" ? "active" : ""} onClick={() => switchSourceMode("docx")}>
+          📄 Trộn file Word (.docx) — Giữ 100% MathType & Hình
+        </button>
+        <button type="button" className={sourceMode === "tex" ? "active" : ""} onClick={() => switchSourceMode("tex")}>
+          ∑ Trộn file LaTeX (.tex) — ex_test & Tự do (Xuất .tex + .docx)
+        </button>
+      </nav>
+
+      {/* HỘP CHUYỂN ĐỔI NHANH WORD EQUATION / TEX -> MATHTYPE EQUATION.DSMT4 */}
+      <div style={CARD_STYLE}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>Chuẩn hoá công thức sang Word MathType (.docx)</h2>
+          <span
+            style={{
+              fontSize: 12,
+              padding: "3px 10px",
+              borderRadius: 999,
+              border: "1px solid var(--border)",
+              background: "var(--surface-2)",
+              color: mtStatus?.ok ? "var(--success)" : "var(--dim)",
+            }}
+          >
+            {mtStatus?.ok
+              ? `MathType ${mtStatus.engine ?? "Equation.DSMT4"}${mtStatus.libreofficeAvailable ? " · LibreOffice sẵn sàng" : ""}`
+              : "Bộ chuyển Equation.DSMT4"}
+          </span>
+        </div>
+        <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--dim)" }}>
+          Chuyển toàn bộ công thức <b>Word Equation (OMML)</b> và mã <b>TeX ($...$, \[...\])</b> trong bất kỳ tệp <code>.docx</code> nào sang đối tượng <b>MathType thật (Equation.DSMT4)</b> hiển thị sắc nét trên Word &amp; LibreOffice, nhấp đúp sửa ngay không cần Toggle TeX.
+        </p>
+        <input
+          ref={mtFileInputRef}
+          type="file"
+          accept=".docx"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            e.target.value = "";
+            if (f) void handleConvertBlobToMathtype(f, f.name);
+          }}
+        />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button type="button" className="primary" disabled={mtConverting} onClick={() => mtFileInputRef.current?.click()}>
+            {mtConverting ? "Đang chuyển sang MathType…" : "Chọn tệp .docx để chuyển sang MathType"}
+          </button>
+          {docxFile ? (
+            <button type="button" className="secondary" disabled={mtConverting} onClick={() => void handleConvertBlobToMathtype(docxFile, docxFile.name)}>
+              Chuyển tệp đang nạp ({docxFile.name}) sang MathType
+            </button>
+          ) : null}
+          {mtLastStats ? (
+            <span style={{ fontSize: 12, color: "var(--dim)" }}>
+              Lần gần nhất: <b>{mtLastStats.totalMathtypeCount}</b> công thức MathType ({mtLastStats.convertedOmmlCount} Equation, {mtLastStats.convertedTexCount} TeX).
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* BƯỚC 1: TẢI ĐỀ & TIỀN XỬ LÝ */}
+      <div style={CARD_STYLE}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 17 }}>
+              Bước 1 · {sourceMode === "docx" ? "Tải đề Word (.docx) & Tiền xử lý" : "Tải hoặc dán đề LaTeX (.tex) & Xem trước xác nhận đáp án"}
+            </h2>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--dim)" }}>
+              {sourceMode === "docx"
+                ? "Tự động đọc PHẦN I / II / III, đếm công thức & hình vẽ, kiểm tra gạch chân đáp án (Miễn phí 100%)."
+                : "Không cần theo mẫu cứng — tự nhận cả gói ex_test (\\begin{ex}, \\True, \\choiceTF, \\shortans, \\immini) lẫn LaTeX tự do (Câu 1., tasks, enumerate, Đáp số:)."}
+            </p>
+          </div>
+
+          {sourceMode === "docx" && docxFile ? (
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="secondary" onClick={() => docxInputRef.current?.click()} disabled={analyzing || shuffling}>
+                Chọn file .docx khác
+              </button>
+              <button type="button" className="secondary" onClick={() => void handleSelectDocx(docxFile)} disabled={analyzing || shuffling}>
+                Phân tích lại
+              </button>
+            </div>
+          ) : null}
+
+          {sourceMode === "tex" ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="secondary" onClick={() => texInputRef.current?.click()} disabled={analyzing || shuffling}>
+                📂 Chọn tệp .tex từ máy
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={analyzing || shuffling}
+                onClick={() => {
+                  setTexSource(SAMPLE_TEX_DEMO);
+                  setTexFileName("de-mau-ex-test.tex");
+                  void runAnalyzeTex(SAMPLE_TEX_DEMO, "de-mau-ex-test.tex");
+                }}
+              >
+                ⚡ Nạp thử mẫu ex_test
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <input
+          ref={docxInputRef}
+          type="file"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            void handleSelectDocx(e.target.files?.[0] ?? null);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={texInputRef}
+          type="file"
+          accept=".tex,text/plain"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            void handleSelectTexFile(e.target.files?.[0] ?? null);
+            e.target.value = "";
+          }}
+        />
+
+        {sourceMode === "docx" ? (
+          !docxFile ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                void handleSelectDocx(e.dataTransfer.files?.[0] ?? null);
+              }}
+              onClick={() => docxInputRef.current?.click()}
+              style={{
+                border: `2px dashed ${dragging ? "var(--accent)" : "var(--border)"}`,
+                borderRadius: 12,
+                padding: "28px 20px",
+                textAlign: "center",
+                background: dragging ? "var(--surface-2)" : "var(--bg)",
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ fontSize: 26, marginBottom: 6 }}>📄</div>
+              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
+                Kéo thả file đề gốc (.docx) vào đây hoặc bấm để chọn tệp
+              </div>
+              <div style={{ fontSize: 13, color: "var(--dim)", maxWidth: 620, margin: "0 auto" }}>
+                Hỗ trợ chuẩn cấu trúc mới: <b>PHẦN I</b> (A–D, gạch chân/tô đỏ đáp án), <b>PHẦN II</b> (Đúng/Sai a–d, gạch chân/tô đỏ ý Đúng), <b>PHẦN III</b> (<code>Đáp số: ...</code>) và <b>Tự luận</b>.
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "12px 14px",
+                borderRadius: 10,
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>📄 {docxFile.name}</div>
+                <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>
+                  Dung lượng: {formatBytes(docxFile.size)}
+                  {analyzing ? " · Đang tiền xử lý..." : ""}
+                </div>
+              </div>
+            </div>
+          )
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            <textarea
+              rows={6}
+              value={texSource}
+              onChange={(e) => setTexSource(e.target.value)}
+              placeholder="Dán trực tiếp mã nguồn đề LaTeX (.tex) vào đây hoặc bấm 'Chọn tệp .tex từ máy' ở trên..."
+              style={{
+                ...INPUT_STYLE,
+                fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
+                fontSize: 12.5,
+                resize: "vertical",
+              }}
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <span style={{ fontSize: 12, color: "var(--dim)" }}>
+                Tệp hiện tại: <b>{texFileName}</b> ({formatBytes(texSource.length)})
+              </span>
+              <button
+                type="button"
+                className="primary"
+                disabled={analyzing || !texSource.trim()}
+                onClick={() => void runAnalyzeTex(texSource, texFileName)}
+              >
+                {analyzing ? "Đang đọc cấu trúc LaTeX..." : "Phân tích & Xem trước đề LaTeX →"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {analyzeError ? (
+          <div
+            style={{
+              marginTop: 12,
+              padding: "12px 14px",
+              borderRadius: 10,
+              background: "rgba(183, 67, 54, 0.1)",
+              border: "1px solid var(--danger, #b74336)",
+              color: "var(--danger, #b74336)",
+              fontSize: 13,
+            }}
+          >
+            <b>Không tiền xử lý được đề:</b> {analyzeError}
+          </div>
+        ) : null}
+
+        {/* KẾT QUẢ TIỀN XỬ LÝ & XÁC NHẬN ĐÁP ÁN */}
+        {analysis ? (
+          <div style={{ marginTop: 16 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 14 }}>
+              <div style={METRIC_STYLE}>
+                <div style={{ fontSize: 12, color: "var(--dim)" }}>Tổng câu hỏi nhận diện</div>
+                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{analysis.total_questions} câu</div>
+                <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>
+                  {analysis.parts.map((p) => `P.${p.part}: ${p.count}`).join(" · ")}
+                </div>
+              </div>
+              <div style={METRIC_STYLE}>
+                <div style={{ fontSize: 12, color: "var(--dim)" }}>Công thức & Hình vẽ</div>
+                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{analysis.total_formulas ?? 0} công thức</div>
+                <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>{analysis.total_images ?? 0} hình vẽ / TikZ</div>
+              </div>
+              <div style={METRIC_STYLE}>
+                <div style={{ fontSize: 12, color: "var(--dim)" }}>Mã đề gốc phát hiện</div>
+                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{analysis.detected_exam_code || "Chưa gắn"}</div>
+                <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>Tự đồng bộ sang mã đề mới</div>
+              </div>
+              <div style={METRIC_STYLE}>
+                <div style={{ fontSize: 12, color: "var(--dim)" }}>Khóa đáp án gốc</div>
+                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2, color: missingAnswerCount === 0 ? "var(--success, #1f8a70)" : "#b45309" }}>
+                  {missingAnswerCount === 0 ? "Đầy đủ 100%" : `Thiếu ${missingAnswerCount} câu`}
+                </div>
+                <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>Bấm chỉnh trực tiếp bên dưới</div>
+              </div>
+            </div>
+
+            {analysis.warnings && analysis.warnings.length > 0 ? (
+              <div
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  background: "rgba(217, 119, 6, 0.1)",
+                  border: "1px solid rgba(217, 119, 6, 0.4)",
+                  fontSize: 13,
+                  marginBottom: 14,
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>Lưu ý tiền xử lý:</div>
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {analysis.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "14px 16px", background: "var(--bg)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>
+                    Kiểm tra đề & Khóa đáp án từng câu {answersModified ? "(đã chỉnh sửa thủ công)" : "(tự nhận diện)"}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--dim)" }}>
+                    Rà soát từng câu bên dưới; nếu câu nào thiếu hoặc cần đổi đáp án, hãy bấm chọn trực tiếp trước khi trộn.
+                  </div>
+                </div>
+                {answersModified ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    style={{ fontSize: 12, padding: "5px 10px" }}
+                    onClick={() => initFromAnalysis(analysis, sourceMode === "tex")}
+                  >
+                    Khôi phục đáp án gốc
+                  </button>
+                ) : null}
+              </div>
+
+              {analysis.parts.map((part) => {
+                const partAns = editedAnswers[part.part] ?? [];
+                const isExpanded = Boolean(expandedParts[part.part]);
+                return (
+                  <div key={part.part} style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginTop: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>
+                        PHẦN {part.part} · {partKindLabel(part.kind)} ({part.count} câu)
+                      </div>
+                      <button
+                        type="button"
+                        className="text-button"
+                        style={{ fontSize: 12, padding: 0 }}
+                        onClick={() => setExpandedParts((prev) => ({ ...prev, [part.part]: !isExpanded }))}
+                      >
+                        {isExpanded ? "Thu gọn xem trước câu hỏi ▲" : "Mở xem trước nội dung từng câu ▼"}
+                      </button>
+                    </div>
+
+                    {part.kind === "mcq" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(142px, 1fr))", gap: 8 }}>
+                        {part.questions.map((q, qi) => {
+                          const val = (partAns[qi] ?? "").toUpperCase();
+                          return (
+                            <div
+                              key={q.index}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                padding: "6px 8px",
+                                borderRadius: 8,
+                                background: "var(--surface)",
+                                border: `1px solid ${!val ? "var(--danger, #b74336)" : "var(--border)"}`,
+                              }}
+                            >
+                              <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                              <div style={{ display: "flex", gap: 3 }}>
+                                {MCQ_LETTERS.map((letter) => {
+                                  const active = val === letter;
+                                  return (
+                                    <button
+                                      key={letter}
+                                      type="button"
+                                      onClick={() => updateSingleAnswer(part.part, qi, active ? "" : letter)}
+                                      style={{
+                                        width: 24,
+                                        height: 24,
+                                        borderRadius: 6,
+                                        border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
+                                        background: active ? "var(--accent)" : "var(--surface-2)",
+                                        color: active ? "var(--accent-ink, #fff)" : "var(--text)",
+                                        fontWeight: 700,
+                                        fontSize: 12,
+                                        cursor: "pointer",
+                                        padding: 0,
+                                      }}
+                                    >
+                                      {letter}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : part.kind === "truefalse" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 8 }}>
+                        {part.questions.map((q, qi) => {
+                          const chars = normalizeTruthChars(partAns[qi] ?? "");
+                          const missing = chars.some((c) => !c);
+                          return (
+                            <div
+                              key={q.index}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                padding: "7px 10px",
+                                borderRadius: 8,
+                                background: "var(--surface)",
+                                border: `1px solid ${missing ? "var(--danger, #b74336)" : "var(--border)"}`,
+                              }}
+                            >
+                              <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                              <div style={{ display: "flex", gap: 4 }}>
+                                {SUB_LABELS.map((lbl, si) => {
+                                  const ch = chars[si] ?? "";
+                                  const isTrue = ch === "Đ";
+                                  return (
+                                    <button
+                                      key={lbl}
+                                      type="button"
+                                      onClick={() => toggleTrueFalseChar(part.part, qi, si)}
+                                      style={{
+                                        padding: "3px 7px",
+                                        borderRadius: 6,
+                                        border: "1px solid var(--border)",
+                                        background: !ch ? "var(--surface-2)" : isTrue ? "rgba(31, 138, 112, 0.18)" : "rgba(183, 67, 54, 0.14)",
+                                        color: !ch ? "var(--dim)" : isTrue ? "var(--success, #1f8a70)" : "var(--danger, #b74336)",
+                                        fontWeight: 700,
+                                        fontSize: 11,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      {lbl.slice(0, 1)}:{ch || "?"}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : part.kind === "short" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))", gap: 8 }}>
+                        {part.questions.map((q, qi) => {
+                          const val = partAns[qi] ?? "";
+                          return (
+                            <label
+                              key={q.index}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                                padding: "6px 10px",
+                                borderRadius: 8,
+                                background: "var(--surface)",
+                                border: `1px solid ${!val.trim() ? "var(--danger, #b74336)" : "var(--border)"}`,
+                              }}
+                            >
+                              <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>Câu {q.index}:</span>
+                              <input
+                                type="text"
+                                value={val}
+                                placeholder="Đáp số..."
+                                onChange={(e) => updateSingleAnswer(part.part, qi, e.target.value)}
+                                style={{ ...INPUT_STYLE, padding: "4px 6px", fontSize: 13, fontWeight: 700 }}
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    {/* XEM TRƯỚC TRỰC TIẾP ĐỀ GỐC (RENDER CÔNG THỨC + TIKZ BẰNG MATHTEXT VỚI FILE .TEX) */}
+                    {isExpanded ? (
+                      <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+                        {part.questions.map((q, qi) => {
+                          const currentAns = partAns[qi] ?? "";
+                          return (
+                            <div
+                              key={q.index}
+                              style={{
+                                padding: "10px 12px",
+                                borderRadius: 8,
+                                background: "var(--surface)",
+                                border: "1px solid var(--border)",
+                                fontSize: 13.5,
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+                                <b>Câu {q.index}</b>
+                                <span style={{ fontSize: 12, fontWeight: 700, color: currentAns ? "var(--success, #1f8a70)" : "var(--danger, #b74336)" }}>
+                                  Đáp án: {currentAns || "Chưa chọn"}
+                                </span>
+                              </div>
+                              <div>
+                                {sourceMode === "tex" ? (
+                                  <MathText>{q.stem}</MathText>
+                                ) : (
+                                  <div style={{ whiteSpace: "pre-line" }}>{q.stem || "(Nội dung công thức / hình ảnh)"}</div>
+                                )}
+                              </div>
+                              {q.options.length > 0 ? (
+                                <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 6, fontSize: 13 }}>
+                                  {q.options.map((opt, oi) => {
+                                    const letter = MCQ_LETTERS[oi] ?? "?";
+                                    const isCorrect = currentAns.toUpperCase() === letter;
+                                    return (
+                                      <div
+                                        key={oi}
+                                        style={{
+                                          padding: "4px 8px",
+                                          borderRadius: 6,
+                                          background: isCorrect ? "rgba(31, 138, 112, 0.13)" : "var(--surface-2)",
+                                          border: `1px solid ${isCorrect ? "var(--success, #1f8a70)" : "transparent"}`,
+                                        }}
+                                      >
+                                        <b>{letter}.</b> {sourceMode === "tex" ? <MathText>{opt}</MathText> : opt}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+                              {q.statements.length > 0 ? (
+                                <div style={{ marginTop: 8, display: "grid", gap: 4, fontSize: 13 }}>
+                                  {q.statements.map((st, si) => {
+                                    const truthCh = normalizeTruthChars(currentAns)[si] ?? "";
+                                    return (
+                                      <div key={si} style={{ padding: "4px 8px", borderRadius: 6, background: "var(--surface-2)" }}>
+                                        <b>{SUB_LABELS[si] ?? "-"}</b>{" "}
+                                        {truthCh ? (
+                                          <span
+                                            style={{
+                                              fontWeight: 800,
+                                              marginRight: 6,
+                                              color: truthCh === "Đ" ? "var(--success, #1f8a70)" : "var(--danger, #b74336)",
+                                            }}
+                                          >
+                                            [{truthCh === "Đ" ? "Đúng" : "Sai"}]
+                                          </span>
+                                        ) : null}
+                                        {sourceMode === "tex" ? <MathText>{st}</MathText> : st}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+
+              {sourceMode === "tex" ? (
+                <label
+                  style={{
+                    marginTop: 14,
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    background: texConfirmed ? "rgba(31, 138, 112, 0.12)" : "var(--surface)",
+                    border: `1px solid ${texConfirmed ? "var(--success, #1f8a70)" : "var(--accent)"}`,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                    fontWeight: 700,
+                    fontSize: 13.5,
+                  }}
+                >
+                  <input type="checkbox" checked={texConfirmed} onChange={(e) => setTexConfirmed(e.target.checked)} />
+                  <span>Tôi đã xem trước đề LaTeX và xác nhận khóa đáp án từng câu ở trên là chính xác</span>
+                </label>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* BƯỚC 2: CẤU HÌNH & GỬI MÁY TRỘN */}
+      {analysis ? (
+        <div style={CARD_STYLE}>
+          <h2 style={{ margin: "0 0 4px", fontSize: 17 }}>Bước 2 · Cấu hình trộn & Gửi máy trộn (Miễn phí xem trước)</h2>
+          <p style={{ margin: "0 0 14px", fontSize: 13, color: "var(--dim)" }}>
+            Tài khoản hiện cho phép tạo tối đa <b>{statusInfo.maxVersionsAllowed} mã đề / lần</b>. Bước bấm trộn và xem trước hoàn toàn không trừ lượt.
+          </p>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 14 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Số lượng mã đề</label>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {[2, 4, 6, 8]
+                  .filter((p) => p <= Math.max(4, statusInfo.maxVersionsAllowed))
+                  .map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={numVersions === preset ? "primary" : "secondary"}
+                      style={{ padding: "7px 11px", fontSize: 13 }}
+                      onClick={() => setNumVersions(Math.min(preset, statusInfo.maxVersionsAllowed))}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={statusInfo.maxVersionsAllowed}
+                  value={numVersions}
+                  onChange={(e) =>
+                    setNumVersions(Math.max(1, Math.min(statusInfo.maxVersionsAllowed, Number(e.target.value) || 1)))
+                  }
+                  style={{ ...INPUT_STYLE, width: 72, fontWeight: 700 }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Mã đề bắt đầu</label>
+              <input
+                type="text"
+                value={examCodePrefix}
+                placeholder="Ví dụ: 101 hoặc A01"
+                onChange={(e) => setExamCodePrefix(e.target.value)}
+                style={{ ...INPUT_STYLE, fontWeight: 700 }}
+              />
+              <div style={{ fontSize: 11, color: "var(--dim)", marginTop: 4 }}>
+                Mã sẽ tạo:{" "}
+                <b>
+                  {codePreviewList.slice(0, 5).join(", ")}
+                  {codePreviewList.length > 5 ? ` … ${lastPreviewCode}` : ""}
+                </b>
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Tiêu đề đầu trang (tùy chọn)</label>
+              <input
+                type="text"
+                value={customTitle}
+                placeholder="Để trống nếu đề đã có khung Sở / Trường"
+                onChange={(e) => setCustomTitle(e.target.value)}
+                style={INPUT_STYLE}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Seed tái lập (tùy chọn)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={seedInput}
+                placeholder="Để trống = sinh ngẫu nhiên"
+                onChange={(e) => setSeedInput(e.target.value.replace(/[^\d]/g, ""))}
+                style={INPUT_STYLE}
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+              gap: 10,
+              padding: "12px 14px",
+              borderRadius: 10,
+              background: "var(--surface-2)",
+              border: "1px solid var(--border)",
+              marginBottom: 14,
+              fontSize: 13,
+            }}
+          >
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={shuffleQuestions} onChange={(e) => setShuffleQuestions(e.target.checked)} />
+              <span>Trộn thứ tự câu hỏi trong từng phần</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={shuffleOptions} onChange={(e) => setShuffleOptions(e.target.checked)} />
+              <span>Trộn phương án A, B, C, D (Phần I)</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={shuffleStatements} onChange={(e) => setShuffleStatements(e.target.checked)} />
+              <span>Trộn mệnh đề Đúng / Sai a–d (Phần II)</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: shuffleStatements ? "pointer" : "not-allowed", opacity: shuffleStatements ? 1 : 0.55 }}>
+              <input type="checkbox" checked={pairStatements} disabled={!shuffleStatements} onChange={(e) => setPairStatements(e.target.checked)} />
+              <span>
+                <b>Giữ cặp logic (a,b) và (c,d)</b> ở Phần II
+              </span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={stripMarks} onChange={(e) => setStripMarks(e.target.checked)} />
+              <span>Xóa dấu đáp án (\True / gạch chân / Đáp số) trên đề in</span>
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 700 }}>Phần trộn:</span>
+              {analysis.parts.map((p) => {
+                const pNum = PART_NUM_BY_KEY[p.part] ?? p.part;
+                return (
+                  <label key={p.part} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedParts[pNum])}
+                      onChange={(e) => setSelectedParts((prev) => ({ ...prev, [pNum]: e.target.checked }))}
+                    />
+                    <span>P.{p.part}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ fontSize: 12, color: "var(--dim)" }}>
+              {sourceMode === "tex"
+                ? "Xuất đồng thời cả file .tex (giữ preamble gốc) lẫn file .docx (Word Equation) và CSV đối chiếu."
+                : "Bảo toàn nguyên vẹn 100% công thức MathType OLE, OMML, hình vẽ và khung tiêu đề trường."}
+            </div>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void handleRunShuffle()}
+              disabled={shuffling || analyzing || (sourceMode === "tex" && !texConfirmed)}
+              style={{ padding: "11px 22px", fontSize: 15, fontWeight: 700 }}
+            >
+              {shuffling ? "Đang trộn đề..." : `Gửi máy trộn · Tạo ${numVersions} mã đề →`}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* BƯỚC 3: XEM TRƯỚC KẾT QUẢ & CHỐT CHẶN MỞ KHÓA TẢI XUỐNG */}
+      {shuffleResult && activeVersion ? (
+        <div ref={resultRef} style={CARD_STYLE}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+              flexWrap: "wrap",
+              paddingBottom: 14,
+              borderBottom: "1px solid var(--border)",
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>
+                Bước 3 · Xem trước đề đã trộn ({shuffleResult.count} mã đề)
+              </h2>
+              <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 4 }}>
+                Seed tái lập: <code>{shuffleResult.seed}</code> · Trạng thái:{" "}
+                <b style={{ color: jobUnlocked ? "var(--success, #1f8a70)" : "var(--accent)" }}>
+                  {jobUnlocked ? "Đã mở khóa toàn bộ tệp tải xuống" : "Đang xem trước miễn phí (Mở khóa tốn 1 lượt cho trọn bộ)"}
+                </b>
+              </div>
+            </div>
+
+            {shuffleResult.zip ? (
+              <button
+                type="button"
+                className="primary"
+                disabled={unlocking}
+                onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(shuffleResult.zip ?? ""))}
+                style={{ padding: "11px 18px", borderRadius: 10, fontWeight: 700, fontSize: 14 }}
+              >
+                {jobUnlocked || statusInfo.isOwner || !statusInfo.billingEnabled
+                  ? `⬇ Tải trọn bộ ${shuffleResult.count} đề + đáp án (.zip)`
+                  : statusInfo.credits > 0
+                    ? `🔓 Mở khóa & Tải trọn bộ (.zip) — Dùng 1 lượt`
+                    : `💳 Nạp 10.000đ Mở khóa & Tải trọn bộ (.zip)`}
+              </button>
+            ) : null}
+          </div>
+
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+            {shuffleResult.results.map((ver, idx) => (
+              <button
+                key={ver.exam_code ?? idx}
+                type="button"
+                className={idx === activeVersionIdx ? "primary" : "secondary"}
+                onClick={() => setActiveVersionIdx(idx)}
+                style={{ padding: "8px 14px", fontWeight: 700, fontSize: 13 }}
+              >
+                Mã đề {ver.exam_code ?? idx + 1}
+              </button>
+            ))}
+          </div>
+
+          {/* Cụm nút tải lẻ */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap",
+              padding: "10px 14px",
+              borderRadius: 10,
+              background: "var(--surface-2)",
+              border: "1px solid var(--border)",
+              marginBottom: 14,
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 13 }}>
+              Tải lẻ Mã đề {activeVersion.exam_code ?? activeVersionIdx + 1}:
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {isTexResult ? (
+                <>
+                  {activeVersion.files.exam_tex ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.exam_tex ?? ""))}
+                    >
+                      ∑ Đề in (.tex)
+                    </button>
+                  ) : null}
+                  {activeVersion.files.exam_docx ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.exam_docx ?? ""))}
+                    >
+                      📄 Đề in (.docx)
+                    </button>
+                  ) : null}
+                  {activeVersion.files.answer_key_docx ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.answer_key_docx ?? ""))}
+                    >
+                      🔑 Đáp án (.docx)
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {activeVersion.files.exam ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.exam ?? ""))}
+                    >
+                      📄 Đề in (.docx)
+                    </button>
+                  ) : null}
+                  {activeVersion.files.answer_key ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.answer_key ?? ""))}
+                    >
+                      🔑 Bảng đáp án (.docx)
+                    </button>
+                  ) : null}
+                </>
+              )}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void unlockAndDownload(resolveDownloadUrlForResult(activeVersion.files.mapping_csv))}
+              >
+                📊 Đối chiếu (.csv)
+              </button>
+            </div>
+          </div>
+
+          <nav
+            className="bank-tabs"
+            style={{
+              display: "grid",
+              gridTemplateColumns:
+                !isTexResult && shuffleResult.pdf_preview_available && jobUnlocked ? "repeat(3, 1fr)" : "repeat(2, 1fr)",
+              marginBottom: 14,
+            }}
+          >
+            <button type="button" className={previewTab === "exam-view" ? "active" : ""} onClick={() => setPreviewTab("exam-view")}>
+              {isTexResult ? "Xem trước Đề thi đã trộn (LaTeX + TikZ)" : "Xem trang in Đề thi"}
+            </button>
+            {!isTexResult && shuffleResult.pdf_preview_available && jobUnlocked && activeVersion.files.answer_key_pdf_preview ? (
+              <button type="button" className={previewTab === "key-pdf" ? "active" : ""} onClick={() => setPreviewTab("key-pdf")}>
+                Xem trang in Bảng đáp án
+              </button>
+            ) : null}
+            <button type="button" className={previewTab === "summary" ? "active" : ""} onClick={() => setPreviewTab("summary")}>
+              {jobUnlocked ? "Bảng đáp án & Đối chiếu câu gốc" : "Đối chiếu cấu trúc câu sau trộn"}
+            </button>
+          </nav>
+
+          {/* NỘI DUNG XEM TRƯỚC */}
+          {previewTab === "exam-view" ? (
+            isTexResult ? (
+              <div style={{ padding: "18px 22px", borderRadius: 12, border: "1px solid var(--border)", background: "var(--bg)", display: "grid", gap: 14 }}>
+                <div style={{ textAlign: "center", borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
+                  <div style={{ fontWeight: 800, fontSize: 16 }}>{customTitle.trim() || "ĐỀ KIỂM TRA MÔN TOÁN"}</div>
+                  <div style={{ fontWeight: 800, color: "var(--accent)", marginTop: 2 }}>MÃ ĐỀ: {activeVersion.exam_code}</div>
+                </div>
+                {activeVersion.parts.map((p) => (
+                  <div key={p.part}>
+                    <div style={{ fontWeight: 800, fontSize: 14.5, marginBottom: 8 }}>{p.title ?? `PHẦN ${p.part}`}</div>
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {p.questions.map((q) => (
+                        <div key={q.index} style={{ padding: "10px 12px", borderRadius: 8, background: "var(--surface)", border: "1px solid var(--border)" }}>
+                          <div>
+                            <b>Câu {q.index}.</b> <MathText>{q.stem ?? ""}</MathText>
+                          </div>
+                          {p.kind === "mcq" && q.options.length > 0 ? (
+                            <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 6 }}>
+                              {q.options.map((opt, oi) => (
+                                <div key={oi}>
+                                  <b>{MCQ_LETTERS[oi] ?? "?"}.</b> <MathText>{opt}</MathText>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                          {p.kind === "truefalse" && q.statements && q.statements.length > 0 ? (
+                            <div style={{ marginTop: 6, display: "grid", gap: 4, paddingLeft: 10 }}>
+                              {q.statements.map((st, si) => (
+                                <div key={si}>
+                                  <b>{SUB_LABELS[si] ?? "-"}</b> <MathText>{st}</MathText>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : shuffleResult.pdf_preview_available && activeVersion.files.exam_pdf_preview ? (
+              <div style={{ border: "1px solid var(--border)", borderRadius: 12, overflow: "hidden", background: "#525659" }}>
+                <iframe
+                  key={activeVersion.files.exam_pdf_preview}
+                  title={`Xem trước đề ${activeVersion.exam_code ?? ""}`}
+                  src={buildDocxProxyUrl(shuffleResult.job_id, "preview", activeVersion.files.exam_pdf_preview)}
+                  style={{ width: "100%", height: 720, border: 0, display: "block" }}
+                />
+              </div>
+            ) : (
+              <div style={{ padding: 16, borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", fontSize: 13.5 }}>
+                Đã trộn xong <b>Mã đề {activeVersion.exam_code}</b> ({activeVersion.total_questions} câu). Chuyển sang tab bên cạnh để xem chi tiết cấu trúc hoán vị từng câu hoặc bấm Tải xuống ở trên.
+              </div>
+            )
+          ) : previewTab === "key-pdf" && activeVersion.files.answer_key_pdf_preview && jobUnlocked ? (
+            <div style={{ border: "1px solid var(--border)", borderRadius: 12, overflow: "hidden", background: "#525659" }}>
+              <iframe
+                key={activeVersion.files.answer_key_pdf_preview}
+                title={`Xem trước đáp án ${activeVersion.exam_code ?? ""}`}
+                src={buildDocxProxyUrl(shuffleResult.job_id, "preview", activeVersion.files.answer_key_pdf_preview)}
+                style={{ width: "100%", height: 640, border: 0, display: "block" }}
+              />
+            </div>
+          ) : (
+            <div style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", overflowX: "auto" }}>
+              {!jobUnlocked ? (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: "9px 12px",
+                    borderRadius: 8,
+                    background: "rgba(29, 108, 181, 0.1)",
+                    fontSize: 12.5,
+                  }}
+                >
+                  Đang ở chế độ xem trước miễn phí: hiển thị đầy đủ thứ tự đảo câu & phương án để bạn kiểm tra; cột Đáp án mới của từng mã đề sẽ mở khóa toàn bộ ngay khi bạn bấm <b>Mở khóa & Tải trọn bộ</b>.
+                </div>
+              ) : null}
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: "var(--surface-2)", textAlign: "left" }}>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)", width: 60 }}>Phần</th>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)", width: 80 }}>Câu mới</th>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)", width: 80 }}>Câu gốc</th>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)", width: 96 }}>Đáp án mới</th>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)", width: 106 }}>Thứ tự đảo</th>
+                    <th style={{ padding: "8px 10px", border: "1px solid var(--border)" }}>Đề dẫn sau trộn</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeVersion.parts.flatMap((part) =>
+                    part.questions.map((q) => (
+                      <tr key={`${part.part}-${q.index}`} style={{ background: "var(--surface)" }}>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", fontWeight: 700 }}>{part.part}</td>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", fontWeight: 700 }}>Câu {q.index}</td>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", color: "var(--dim)" }}>Câu {q.orig_index}</td>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", fontWeight: 800, color: "var(--accent)" }}>
+                          {jobUnlocked ? q.answer || "-" : "🔒 Mở khóa"}
+                        </td>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", fontFamily: "monospace", fontSize: 12 }}>
+                          {q.perm && q.perm.length > 0 ? q.perm.map((x) => x + 1).join("-") : "Giữ nguyên"}
+                        </td>
+                        <td style={{ padding: "7px 10px", border: "1px solid var(--border)", fontSize: 12 }}>
+                          {(q.stem || "").slice(0, 130)}
+                          {(q.stem || "").length > 130 ? "…" : ""}
+                        </td>
+                      </tr>
+                    )),
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* HỘP THOẠI NẠP LƯỢT TỰ ĐỘNG QUA VIETQR (SEPAY) */}
+      {payModalOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            background: "rgba(0, 0, 0, 0.56)",
+            display: "grid",
+            placeItems: "center",
+            padding: 16,
+          }}
+          onClick={() => setPayModalOpen(false)}
+        >
+          <div
+            style={{
+              background: "var(--surface)",
+              color: "var(--text)",
+              border: "1px solid var(--border)",
+              borderRadius: 16,
+              padding: "20px 22px",
+              maxWidth: 480,
+              width: "100%",
+              boxShadow: "var(--shadow-lg, 0 12px 32px rgba(0,0,0,0.25))",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 18 }}>Nạp lượt tải đề trộn (Tự động 24/7)</h3>
+              <button type="button" className="secondary" style={{ padding: "4px 10px" }} onClick={() => setPayModalOpen(false)}>
+                Đóng
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(3, statusInfo.packages.length)}, 1fr)`, gap: 8, marginBottom: 14 }}>
+              {statusInfo.packages.map((pkg) => {
+                const active = pkg.id === selectedPkgId;
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    className={active ? "primary" : "secondary"}
+                    style={{ padding: "9px 8px", display: "grid", gap: 2, textAlign: "center" }}
+                    onClick={() => void openPaymentModal(pkg.id)}
+                  >
+                    <span style={{ fontWeight: 800, fontSize: 14 }}>+{pkg.credits} lượt</span>
+                    <span style={{ fontSize: 12, opacity: 0.9 }}>{formatVnd(pkg.amountVnd)}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {creatingOrder ? (
+              <div style={{ textAlign: "center", padding: "28px 0", color: "var(--dim)" }}>Đang tạo mã VietQR...</div>
+            ) : activeOrder ? (
+              <div style={{ textAlign: "center" }}>
+                {activeOrder.qrPayload ? (
+                  <div style={{ display: "inline-block", padding: 10, background: "#fff", borderRadius: 12, border: "1px solid var(--border)" }}>
+                    <QrCodeImage
+                      payload={activeOrder.qrPayload}
+                      alt={`VietQR nạp ${activeOrder.credits} lượt trộn đề`}
+                    />
+                  </div>
+                ) : null}
+                <div style={{ marginTop: 10, fontSize: 13.5, display: "grid", gap: 4 }}>
+                  <div>
+                    Ngân hàng: <b>{activeOrder.bankName}</b> · STK: <b>{activeOrder.accountNumber}</b>
+                  </div>
+                  <div>
+                    Chủ TK: <b>{activeOrder.accountHolder}</b> · Số tiền: <b style={{ color: "var(--accent)" }}>{formatVnd(activeOrder.amountVnd)}</b>
+                  </div>
+                  <div>
+                    Nội dung chuyển khoản bắt buộc:{" "}
+                    <code style={{ padding: "2px 8px", borderRadius: 6, background: "var(--surface-2)", fontWeight: 800, fontSize: 14 }}>
+                      {activeOrder.orderCode}
+                    </code>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "9px 12px",
+                    borderRadius: 8,
+                    background: "var(--surface-2)",
+                    fontSize: 12.5,
+                    color: "var(--dim)",
+                  }}
+                >
+                  {activeOrder.sepayConfigured
+                    ? "⏳ Đang chờ ngân hàng xác nhận tự động qua SePay... Ngay khi chuyển khoản xong (3–5 giây), hộp thoại sẽ tự đóng và tải ngay bộ đề về máy!"
+                    : "Sau khi chuyển khoản đúng mã đơn trên, quản trị viên sẽ xác nhận cộng lượt ngay cho tài khoản của bạn."}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
