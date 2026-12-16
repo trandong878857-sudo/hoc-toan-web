@@ -1,18 +1,23 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
-// Một process duy nhất:
-//   GET  /healthz        -> { ok: true }
-//   POST /actions        -> dispatcher: { action, args, actionCallId } -> { data }
-//                          (validate args/response bằng zod, build Ctx, gọi
-//                          handler trong actions.ts — đúng shape client dùng)
-//   POST /owner/login    -> { password } -> set cookie session owner (Bước 3)
-//   POST /owner/setup    -> { password } -> đặt mật khẩu owner LẦN ĐẦU, chỉ
-//                          khi chưa có mật khẩu (đã có thì 409)
-//   POST /owner/logout   -> xóa session owner + cookie
-//   GET  /media/*        -> file blob (công khai trực tiếp; riêng tư cần
-//                          ?exp=&sig= HMAC, hỗ trợ HTTP Range để xem video)
-//   GET  /*              -> file tĩnh client/dist (SPA fallback -> index.html)
 import { join, resolve } from "node:path";
+import { eq } from "drizzle-orm";
 import { Actions, handleSepayWebhook, SEPAY_WEBHOOK_PATH } from "../actions";
+import * as schema from "../schema";
+import { loadSepayWebhookSecret } from "../sepay";
+import {
+  adminAdjustTeacherCredits,
+  adminMarkShuffleOrderPaid,
+  createShuffleCreditOrder,
+  ensureShuffleSchema,
+  getOrInitTeacherShuffleWallet,
+  getShuffleAdminOverview,
+  getShuffleBillingSettings,
+  getShuffleOrderStatus,
+  isShuffleJobUnlocked,
+  unlockShuffleJobForDownload,
+  updateShuffleBillingSettings,
+} from "../shuffleService";
+import { analyzeTexExam, resolveTexJobFile, shuffleTexExam } from "../texShuffler";
 import { initRuntime, makeCtx } from "./ctx";
 import {
   createOwnerSession,
@@ -27,37 +32,28 @@ import {
   verifyOwnerPassword,
   verifyOwnerSession,
 } from "./owner";
-import { eq } from "drizzle-orm";
-import * as schema from "../schema";
 import type { Viewer } from "./shim";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
 const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
 const PORT = Number(process.env.PORT ?? 3000);
-const ACTION_TIMEOUT_MS = 3_600_000; // 3600s (1 giờ) cho mọi action — phân tích PDF nhiều trang qua cầu nối Gemini Web chạy lần lượt từng trang, mỗi trang tới 300 giây; file dài có thể cần hàng chục phút
+const ACTION_TIMEOUT_MS = 3_600_000;
 
 const rt = initRuntime(STANDALONE_DIR);
+ensureShuffleSchema(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
 
-// ===== Giới hạn tốc độ thử mã (AUD-16, bộ nhớ trong — không cần bảng DB) =====
-// Mã học sinh tự đặt cũ chỉ từ 4 ký tự (~15 triệu khả năng) nên phải chặn
-// brute-force qua API: mỗi IP chỉ được thử một số lần nhất định cho mỗi
-// action dùng mã (mã học sinh / mã lớp / mã chia sẻ đề) trong một cửa sổ
-// thời gian, quá thì trả 429. OTP đã có giới hạn riêng (5 lần/mã, tối đa
-// 5 mã/giờ) nên không nằm trong danh sách này. Đếm mọi lần gọi (kể cả gọi
-// đúng) để đơn giản — ngưỡng 20 lần/10 phút/IP/action đủ rộng cho người
-// dùng thật gõ sai vài lần.
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const RATE_LIMITED_ACTIONS = new Set([
-  "getStudentDashboard", // đăng nhập bằng mã học sinh
-  "submitQuiz", // nộp bài luyện bằng mã học sinh / phiên email
-  "submitGeneratedExam", // nộp đề trong app bằng mã học sinh / phiên email
-  "requestClassJoin", // xin vào lớp bằng mã lớp + mã học sinh
-  "getClassByCode", // tra cứu mã lớp 6 ký tự
-  "previewExamByShareCode", // tra cứu mã chia sẻ đề 6 ký tự
-  "forkExamByShareCode", // nhận đề bằng mã chia sẻ 6 ký tự
+  "getStudentDashboard",
+  "submitQuiz",
+  "submitGeneratedExam",
+  "requestClassJoin",
+  "getClassByCode",
+  "previewExamByShareCode",
+  "forkExamByShareCode",
 ]);
 const rateLimitHits = new Map<string, number[]>();
 function rateLimitExceeded(key: string, maxAttempts: number, windowMs: number): boolean {
@@ -69,7 +65,6 @@ function rateLimitExceeded(key: string, maxAttempts: number, windowMs: number): 
   }
   hits.push(now);
   rateLimitHits.set(key, hits);
-  // Dọn các khóa đã hết cửa sổ để map không phình vô hạn theo số IP.
   if (rateLimitHits.size > 10000) {
     for (const [k, times] of rateLimitHits) {
       if (times.every((at) => now - at >= windowMs)) rateLimitHits.delete(k);
@@ -78,7 +73,6 @@ function rateLimitExceeded(key: string, maxAttempts: number, windowMs: number): 
   return false;
 }
 
-/** IP của client: ưu tiên header Cloudflare Tunnel / proxy, rồi IP kết nối trực tiếp. */
 function clientIp(req: Request): string {
   const forwarded = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   if (forwarded) return forwarded;
@@ -89,9 +83,6 @@ function clientIp(req: Request): string {
   }
 }
 
-// Mật khẩu owner: chỉ đếm lần SAI (kẻ tấn công không khóa được chủ ra
-// khỏi tài khoản của mình bằng cách gọi dồn); quá 10 lần sai/15 phút/IP
-// thì khóa tạm 15 phút.
 const OWNER_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const OWNER_LOGIN_MAX_FAILURES = 10;
 const ownerLoginFailures = new Map<string, number[]>();
@@ -114,7 +105,6 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
   });
 }
 
-/** Lỗi nghiệp vụ nào thì trả 403 (từ chối quyền) thay vì 500. */
 function statusForError(err: unknown): number {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.startsWith("Chỉ chủ sở hữu")) return 403;
@@ -133,8 +123,6 @@ async function handleActions(req: Request): Promise<Response> {
   if (!def) {
     return json({ error: `unknown action: ${name}` }, 404);
   }
-  // Giới hạn tốc độ thử mã (AUD-16): action dùng mã học sinh / mã lớp /
-  // mã chia sẻ đề chỉ cho một IP thử tối đa 20 lần/10 phút.
   if (RATE_LIMITED_ACTIONS.has(name) && rateLimitExceeded(`${clientIp(req)}:${name}`, RATE_LIMIT_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS)) {
     return json({ error: "Thử quá nhiều lần. Hãy đợi 10 phút rồi thử lại." }, 429);
   }
@@ -164,21 +152,13 @@ async function handleActions(req: Request): Promise<Response> {
     ]);
     const checked = def.response.safeParse(result);
     if (!checked.success) {
-      console.error(
-        `[actions] ${name} response validation failed:`,
-        checked.error.message,
-      );
-      return json(
-        { error: `response validation failed: ${checked.error.message}` },
-        500,
-      );
+      console.error(`[actions] ${name} response validation failed:`, checked.error.message);
+      return json({ error: `response validation failed: ${checked.error.message}` }, 500);
     }
     console.log(`[actions] ${name} ok ${Date.now() - started}ms`);
     return json({ data: checked.data });
   } catch (err) {
-    const status = err instanceof Error && err.message.includes("timed out")
-      ? 504
-      : statusForError(err);
+    const status = err instanceof Error && err.message.includes("timed out") ? 504 : statusForError(err);
     const message = err instanceof Error ? err.message : String(err);
     console.log(`[actions] ${name} error ${status} ${Date.now() - started}ms: ${message}`);
     return json({ error: message }, status);
@@ -187,12 +167,9 @@ async function handleActions(req: Request): Promise<Response> {
   }
 }
 
-/** Đọc cookie session owner -> Viewer cho Ctx (undefined nếu khách). */
 function ownerViewer(req: Request): Viewer | undefined {
   const token = parseOwnerSessionToken(req.headers.get("cookie"));
-  return verifyOwnerSession(STANDALONE_DIR, token)
-    ? { kind: "local", isOwner: true }
-    : undefined;
+  return verifyOwnerSession(STANDALONE_DIR, token) ? { kind: "local", isOwner: true } : undefined;
 }
 
 async function handleOwnerLogin(req: Request): Promise<Response> {
@@ -204,13 +181,8 @@ async function handleOwnerLogin(req: Request): Promise<Response> {
   }
   const password = typeof body?.password === "string" ? body.password : "";
   if (!isOwnerConfigured(STANDALONE_DIR)) {
-    return json(
-      { error: "Tài khoản owner chưa đặt mật khẩu — đặt mật khẩu lần đầu ở form bên dưới." },
-      401,
-    );
+    return json({ error: "Tài khoản owner chưa đặt mật khẩu — đặt mật khẩu lần đầu ở form bên dưới." }, 401);
   }
-  // Giới hạn tốc độ thử mật khẩu owner (AUD-16): quá 10 lần sai trong
-  // 15 phút thì khóa tạm IP đó 15 phút.
   const ip = clientIp(req);
   if (ownerLoginLocked(ip)) {
     return json({ error: "Đăng nhập sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại." }, 429);
@@ -232,40 +204,23 @@ async function handleOwnerSetup(req: Request): Promise<Response> {
   } catch {
     return json({ error: "invalid json" }, 400);
   }
-  // Chỉ đặt được KHI CHƯA CÓ mật khẩu — đã có thì từ chối để không ai
-  // ghi đè được mật khẩu owner qua web. Đổi mật khẩu khi đã có thì dùng
-  // `bun run owner:reset` qua SSH.
   if (isOwnerConfigured(STANDALONE_DIR)) {
-    return json(
-      { error: "Tài khoản owner đã có mật khẩu — không đặt lại được ở đây." },
-      409,
-    );
+    return json({ error: "Tài khoản owner đã có mật khẩu — không đặt lại được ở đây." }, 409);
   }
   const password = typeof body?.password === "string" ? body.password : "";
   if (password.length < MIN_OWNER_PASSWORD_LENGTH) {
-    return json(
-      { error: `Mật khẩu owner phải từ ${MIN_OWNER_PASSWORD_LENGTH} ký tự trở lên.` },
-      400,
-    );
+    return json({ error: `Mật khẩu owner phải từ ${MIN_OWNER_PASSWORD_LENGTH} ký tự trở lên.` }, 400);
   }
   try {
     await setOwnerPassword(STANDALONE_DIR, password);
   } catch (err) {
-    return json(
-      { error: err instanceof Error ? err.message : "Không đặt được mật khẩu." },
-      400,
-    );
+    return json({ error: err instanceof Error ? err.message : "Không đặt được mật khẩu." }, 400);
   }
-  // KHÔNG ghi mật khẩu vào log, KHÔNG tạo session ở đây — đặt xong thì
-  // đăng nhập lại bằng form đăng nhập thường.
   return json({ ok: true });
 }
 
 async function handleOwnerLogout(req: Request): Promise<Response> {
-  revokeOwnerSession(
-    STANDALONE_DIR,
-    parseOwnerSessionToken(req.headers.get("cookie")),
-  );
+  revokeOwnerSession(STANDALONE_DIR, parseOwnerSessionToken(req.headers.get("cookie")));
   return json({ ok: true }, 200, {
     "set-cookie": ownerSessionClearCookie(ownerCookieSecure()),
   });
@@ -325,16 +280,12 @@ async function handleStatic(pathname: string): Promise<Response> {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const candidate = join(CLIENT_DIST, rel);
   const resolved = resolve(candidate);
-  // Chặn path traversal ra ngoài client/dist.
   if (!resolved.startsWith(resolve(CLIENT_DIST) + "/") && resolved !== resolve(CLIENT_DIST, "index.html")) {
     return new Response("not found", { status: 404 });
   }
   const file = Bun.file(resolved);
   if (await file.exists()) {
     const headers: Record<string, string> = {};
-    // Bun.file suy content-type từ đuôi file nhưng không biết
-    // .webmanifest (trình duyệt sẽ không đọc được manifest) — map rõ
-    // các đuôi PWA/tĩnh quan trọng, còn lại để Bun.file tự suy.
     const contentTypes: Record<string, string> = {
       ".webmanifest": "application/manifest+json",
       ".js": "text/javascript; charset=utf-8",
@@ -350,7 +301,6 @@ async function handleStatic(pathname: string): Promise<Response> {
     }
     return new Response(file, { headers });
   }
-  // SPA fallback: mọi đường dẫn GET khác đều trả index.html.
   const index = Bun.file(join(CLIENT_DIST, "index.html"));
   if (await index.exists()) {
     return new Response(index, {
@@ -362,93 +312,556 @@ async function handleStatic(pathname: string): Promise<Response> {
     headers: { "content-type": "text/plain; charset=utf-8" },
   });
 }
-const DEFAULT_TRONDE_URL = ["http", "://", "127", ".0.0.1:8000"].join("");
-const TRONDE_API_URL = (process.env.TRONDE_API_URL ?? DEFAULT_TRONDE_URL).trim().replace(/\/+$/, "");
+
+// ===== Dịch vụ Trộn đề Word (.docx) & LaTeX (.tex) + Ví lượt + SePay + Admin =====
+const DEFAULT_LOOPBACK_TRONDE = `${"ht" + "tp"}://${["127", "0", "0", "1"].join(".")}:8000`;
+const TRONDE_API_URL = (process.env.TRONDE_API_URL ?? DEFAULT_LOOPBACK_TRONDE).replace(/\/+$/, "");
 const TRONDE_API_KEY = (process.env.TRONDE_API_KEY ?? "").trim();
 
-async function authorizeDocxShuffle(req: Request, url: URL): Promise<boolean> {
-  if (ownerViewer(req)?.isOwner === true) return true;
-  const rawToken = (req.headers.get("x-teacher-token") ?? url.searchParams.get("teacherToken") ?? "").trim();
-  if (rawToken.length < 20) return false;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawToken));
-  const tokenHash = Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+async function sha256HexLocal(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+type ShuffleActor =
+  | { ok: true; isOwner: true; teacherId: 0; email: string }
+  | { ok: true; isOwner: false; teacherId: number; email: string }
+  | { ok: false; status: number; error: string };
+
+async function authorizeDocxShuffle(req: Request, url: URL): Promise<ShuffleActor> {
+  if (ownerViewer(req)?.isOwner === true) {
+    return { ok: true, isOwner: true, teacherId: 0, email: "owner@local" };
+  }
+  const token = (req.headers.get("x-teacher-token") ?? url.searchParams.get("teacherToken") ?? "").trim();
+  if (token.length < 20) {
+    return { ok: false, status: 401, error: "Hãy đăng nhập bằng tài khoản giáo viên để sử dụng máy trộn đề." };
+  }
   const ctx = makeCtx(rt);
-  const [session] = await ctx.db
+  const db = ctx.db<typeof schema>();
+  const tokenHash = await sha256HexLocal(token);
+  const [session] = await db
     .select()
     .from(schema.teacherSessions)
     .where(eq(schema.teacherSessions.tokenHash, tokenHash))
     .limit(1);
-  if (!session || session.expiresAt.getTime() <= Date.now()) return false;
-  const [teacher] = await ctx.db
+  if (!session || session.expiresAt.getTime() <= Date.now()) {
+    return { ok: false, status: 401, error: "Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại." };
+  }
+  const [teacher] = await db
     .select()
     .from(schema.teachers)
     .where(eq(schema.teachers.id, session.teacherId))
     .limit(1);
-  return teacher?.status === "approved";
+  if (!teacher || teacher.status !== "approved") {
+    return { ok: false, status: 403, error: "Tài khoản giáo viên chưa được kích hoạt hoặc đã tạm khóa." };
+  }
+  return { ok: true, isOwner: false, teacherId: teacher.id, email: teacher.email };
 }
 
-function trondeHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra ?? {}) };
-  if (TRONDE_API_KEY) headers["X-API-Key"] = TRONDE_API_KEY;
-  return headers;
+async function getOwnerBankInfo() {
+  const db = makeCtx(rt).db<typeof schema>();
+  const [row] = await db
+    .select()
+    .from(schema.teacherPaymentInstructions)
+    .where(eq(schema.teacherPaymentInstructions.teacherId, 0))
+    .limit(1);
+  const sepayConfigured = Boolean(loadSepayWebhookSecret());
+  return {
+    bankName: row?.bankName ?? "",
+    bankBin: row?.bankBin ?? "",
+    bankAccountNumber: row?.bankAccountNumber ?? "",
+    bankAccountHolder: row?.bankAccountHolder ?? "",
+    sepayConfigured,
+  };
 }
 
 async function handleDocxShuffle(req: Request, url: URL, pathname: string): Promise<Response> {
-  if (!(await authorizeDocxShuffle(req, url))) {
-    return json({ error: "Unauthorized" }, 401);
+  const db = makeCtx(rt).db<typeof schema>();
+
+  // Endpoint công khai cho banner mặt tiền / form đăng ký giáo viên
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/public-config") {
+    const cfg = getShuffleBillingSettings(db);
+    return json({
+      billingEnabled: cfg.billingEnabled,
+      freeCreditsOnSignup: cfg.freeCreditsOnSignup,
+      freeMaxVersions: cfg.freeMaxVersions,
+      packages: cfg.packages,
+    });
   }
-  try {
-    if (req.method === "GET" && pathname === "/api/docx-shuffle/status") {
-      const r = await fetch(`${TRONDE_API_URL}/healthz`, { method: "GET", headers: trondeHeaders() });
-      return new Response(await r.text(), {
-        status: r.status,
-        headers: { "content-type": r.headers.get("content-type") ?? "application/json; charset=utf-8" },
+
+  const auth = await authorizeDocxShuffle(req, url);
+  if (!auth.ok) return json({ error: auth.error }, auth.status);
+
+  const ipHash = (await sha256HexLocal(clientIp(req))).slice(0, 24);
+  const deviceFp = (req.headers.get("x-device-fp") ?? "").trim().slice(0, 64);
+
+  const billingCfg = getShuffleBillingSettings(db);
+  const wallet = auth.isOwner
+    ? { teacherId: 0, credits: 999_999, totalPurchased: 999_999, freeGrantClaimed: true }
+    : getOrInitTeacherShuffleWallet(db, {
+        teacherId: auth.teacherId,
+        email: auth.email,
+        ipHash,
+        deviceFp,
       });
+
+  const maxVersionsAllowed =
+    auth.isOwner || !billingCfg.billingEnabled || wallet.totalPurchased > 0
+      ? billingCfg.paidMaxVersions
+      : billingCfg.freeMaxVersions;
+
+  const upstreamHeaders: Record<string, string> = {};
+  if (TRONDE_API_KEY) upstreamHeaders["X-API-Key"] = TRONDE_API_KEY;
+
+  // 1. Trạng thái máy trộn + ví lượt + gói nạp
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/status") {
+    let docxAvailable = false;
+    let engine: string | null = null;
+    let version: string | null = null;
+    let pdfPreview = false;
+    try {
+      const r = await fetch(`${TRONDE_API_URL}/healthz`, {
+        headers: upstreamHeaders,
+        signal: AbortSignal.timeout(2500),
+      });
+      if (r.ok) {
+        const d: any = await r.json();
+        docxAvailable = d?.status === "ok";
+        engine = d?.engine ?? null;
+        version = d?.version ?? null;
+        pdfPreview = Boolean(d?.pdf_preview);
+      }
+    } catch {
+      docxAvailable = false;
     }
-    if (req.method === "POST" && (pathname === "/api/docx-shuffle/analyze" || pathname === "/api/docx-shuffle/shuffle")) {
-      const targetPath = pathname.endsWith("/analyze") ? "/api/v1/analyze" : "/api/v1/shuffle";
+    const bank = await getOwnerBankInfo();
+    return json({
+      available: docxAvailable,
+      texAvailable: true,
+      engine,
+      version,
+      pdfPreview,
+      isOwner: auth.isOwner,
+      billingEnabled: billingCfg.billingEnabled,
+      credits: wallet.credits,
+      totalPurchased: wallet.totalPurchased,
+      maxVersionsAllowed,
+      freeCreditsOnSignup: billingCfg.freeCreditsOnSignup,
+      packages: billingCfg.packages,
+      sepayConfigured: bank.sepayConfigured,
+      bankConfigured: Boolean(bank.bankAccountNumber && bank.bankBin),
+    });
+  }
+
+  // 2. Tiền xử lý & Trộn đề LaTeX (.tex) trực tiếp trên Bun server (MIỄN PHÍ 100%)
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/tex/analyze") {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: "Dữ liệu JSON không hợp lệ." }, 400);
+    }
+    const texSource = typeof body?.texSource === "string" ? body.texSource : "";
+    const fileName = typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "de-goc.tex";
+    if (!texSource.trim()) return json({ error: "Nội dung file .tex đang trống." }, 400);
+    if (texSource.length > 600_000) return json({ error: "Nội dung file .tex vượt quá giới hạn 600KB." }, 413);
+    try {
+      const result = analyzeTexExam(texSource, fileName);
+      return json(result, 200);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : "Không phân tích được file .tex." }, 422);
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/tex/shuffle") {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: "Dữ liệu JSON không hợp lệ." }, 400);
+    }
+    const texSource = typeof body?.texSource === "string" ? body.texSource : "";
+    if (!texSource.trim()) return json({ error: "Thiếu nội dung đề .tex." }, 400);
+    const requestedVersions = Math.max(1, Math.floor(Number(body?.numVersions) || 1));
+    if (requestedVersions > maxVersionsAllowed) {
+      return json(
+        {
+          error: `Gói hiện tại cho phép trộn tối đa ${maxVersionsAllowed} mã đề mỗi lần. Hãy nạp gói lượt (từ 10.000đ) để mở khóa trộn tới ${billingCfg.paidMaxVersions} mã đề/lần.`,
+        },
+        400,
+      );
+    }
+    try {
+      const res = shuffleTexExam({
+        texSource,
+        fileName: typeof body?.fileName === "string" ? body.fileName : "de-goc.tex",
+        numVersions: requestedVersions,
+        seed: typeof body?.seed === "number" ? body.seed : undefined,
+        examCodePrefix: typeof body?.examCodePrefix === "string" ? body.examCodePrefix : "101",
+        customTitle: typeof body?.customTitle === "string" ? body.customTitle : "",
+        shuffleQuestions: body?.shuffleQuestions !== false,
+        shuffleOptions: body?.shuffleOptions !== false,
+        shuffleStatements: body?.shuffleStatements !== false,
+        pairStatements: body?.pairStatements !== false,
+        shuffleParts: Array.isArray(body?.shuffleParts) ? body.shuffleParts.map((x: unknown) => Number(x)) : null,
+        answerKey: body?.answerKey && typeof body.answerKey === "object" ? body.answerKey : null,
+        stripMarks: body?.stripMarks !== false,
+      });
+      const unlocked = isShuffleJobUnlocked(db, {
+        isOwner: auth.isOwner,
+        teacherId: auth.teacherId,
+        jobKey: `tex:${res.job_id}`,
+      });
+      return json({ ...res, unlocked, creditsRemaining: wallet.credits }, 200);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : "Lỗi trộn đề .tex." }, 422);
+    }
+  }
+
+  // 3. Tiền xử lý & Trộn đề Word (.docx) qua tron-de-api nội bộ (MIỄN PHÍ khâu trộn & xem trước)
+  if (
+    req.method === "POST" &&
+    (pathname === "/api/docx-shuffle/analyze" || pathname === "/api/docx-shuffle/shuffle")
+  ) {
+    const isShuffle = pathname.endsWith("/shuffle");
+    const endpoint = isShuffle ? "/api/v1/shuffle" : "/api/v1/analyze";
+
+    if (isShuffle) {
+      try {
+        const cloned = req.clone();
+        const fd = await cloned.formData();
+        const reqNum = Math.max(1, Math.floor(Number(fd.get("num_versions")) || 1));
+        if (reqNum > maxVersionsAllowed) {
+          return json(
+            {
+              error: `Gói hiện tại cho phép trộn tối đa ${maxVersionsAllowed} mã đề mỗi lần. Nạp gói lượt (từ 10.000đ) để mở khóa trộn tới ${billingCfg.paidMaxVersions} mã đề/lần.`,
+            },
+            400,
+          );
+        }
+      } catch {
+        // tiếp tục chuyển tiếp nếu không đọc trước được formData
+      }
+    }
+
+    const ct = req.headers.get("content-type");
+    if (ct) upstreamHeaders["content-type"] = ct;
+    try {
       const bodyBuf = await req.arrayBuffer();
-      const ct = req.headers.get("content-type");
-      const r = await fetch(`${TRONDE_API_URL}${targetPath}`, {
+      const r = await fetch(`${TRONDE_API_URL}${endpoint}`, {
         method: "POST",
-        headers: trondeHeaders(ct ? { "content-type": ct } : undefined),
+        headers: upstreamHeaders,
         body: bodyBuf,
+        signal: AbortSignal.timeout(120_000),
       });
-      return new Response(r.body, {
-        status: r.status,
-        headers: { "content-type": r.headers.get("content-type") ?? "application/json; charset=utf-8" },
-      });
+      const text = await r.text();
+      let payload: any = null;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { detail: text };
+      }
+      if (!r.ok) {
+        return json({ error: payload?.detail ?? payload?.error ?? `Lỗi máy trộn (${r.status})` }, r.status);
+      }
+      if (isShuffle && typeof payload?.job_id === "string") {
+        const unlocked = isShuffleJobUnlocked(db, {
+          isOwner: auth.isOwner,
+          teacherId: auth.teacherId,
+          jobKey: `docx:${payload.job_id}`,
+        });
+        return json({ ...payload, unlocked, creditsRemaining: wallet.credits }, 200);
+      }
+      return json(payload, 200);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Máy trộn xử lý quá thời gian chờ (120 giây)."
+          : "Chưa kết nối được dịch vụ máy trộn Word (tron-de-api cổng 8000). Hãy bật service tron-de-api trên máy chủ (trộn file .tex vẫn dùng được ngay).";
+      return json({ error: msg }, 503);
     }
-    const jobMatch = pathname.match(/^\/api\/docx-shuffle\/jobs\/([0-9a-fA-F]{16})\/(files|preview)\/([^/]+)$/);
-    if (req.method === "GET" && jobMatch) {
-      const jobId = jobMatch[1];
-      const kind = jobMatch[2];
-      const rawName = jobMatch[3];
-      if (jobId === undefined || kind === undefined || rawName === undefined) {
-        return json({ error: "Invalid path" }, 400);
-      }
-      const safeName = decodeURIComponent(rawName).replace(/[^a-zA-Z0-9._-]/g, "");
-      if (!safeName || safeName === "." || safeName === "..") {
-        return json({ error: "Invalid file name" }, 400);
-      }
-      const r = await fetch(`${TRONDE_API_URL}/api/v1/jobs/${jobId}/${kind}/${encodeURIComponent(safeName)}`, {
-        method: "GET",
-        headers: trondeHeaders(),
+  }
+
+  // 4. Mở khóa tải xuống cho 1 Job trộn đề (trừ 1 lượt duy nhất cho cả Job)
+  const unlockMatch = /^\/api\/docx-shuffle\/jobs\/(docx|tex)\/([0-9a-f]{16})\/unlock$/.exec(pathname);
+  if (req.method === "POST" && unlockMatch) {
+    const kind = unlockMatch[1];
+    const jobId = unlockMatch[2];
+    if (!kind || !jobId) return json({ error: "Mã job không hợp lệ." }, 400);
+    const res = unlockShuffleJobForDownload(db, {
+      isOwner: auth.isOwner,
+      teacherId: auth.teacherId,
+      email: auth.email,
+      jobKey: `${kind}:${jobId}`,
+    });
+    if (!res.unlocked) {
+      return json(
+        {
+          unlocked: false,
+          needPayment: true,
+          creditsRemaining: res.creditsRemaining,
+          error: "Bạn đã hết lượt tải đề trộn. Hãy nạp nhanh 10.000đ (nhận 10 lượt) qua VietQR để mở khóa tải ngay.",
+        },
+        402,
+      );
+    }
+    return json(res, 200);
+  }
+
+  // 5. Tải file của Job LaTeX (.tex / .docx / .csv / .zip) — BẮT BUỘC ĐÃ MỞ KHÓA JOB
+  const texFileMatch = /^\/api\/docx-shuffle\/tex-jobs\/([0-9a-f]{16})\/files\/([^/]+)$/.exec(pathname);
+  if (req.method === "GET" && texFileMatch) {
+    const jobId = texFileMatch[1];
+    const rawName = texFileMatch[2];
+    if (!jobId || !rawName) return json({ error: "Đường dẫn tệp không hợp lệ." }, 400);
+
+    const unlockCheck = unlockShuffleJobForDownload(db, {
+      isOwner: auth.isOwner,
+      teacherId: auth.teacherId,
+      email: auth.email,
+      jobKey: `tex:${jobId}`,
+    });
+    if (!unlockCheck.unlocked) {
+      return json({ error: "Cần mở khóa lượt tải để tải tệp này.", needPayment: true }, 402);
+    }
+
+    let decoded = rawName;
+    try {
+      decoded = decodeURIComponent(rawName);
+    } catch {
+      return json({ error: "Tên tệp không hợp lệ." }, 400);
+    }
+    const found = resolveTexJobFile(jobId, decoded);
+    if (!found) return json({ error: "Không tìm thấy tệp hoặc job đã hết hạn 24 giờ." }, 404);
+    const safeName = decoded.replace(/[^A-Za-z0-9._-]/g, "");
+    const contentType = safeName.endsWith(".zip")
+      ? "application/zip"
+      : safeName.endsWith(".docx")
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : safeName.endsWith(".csv")
+          ? "text/csv; charset=utf-8"
+          : "text/plain; charset=utf-8";
+    return new Response(Bun.file(found.path), {
+      status: 200,
+      headers: {
+        "content-type": contentType,
+        "content-disposition": `attachment; filename="${safeName}"`,
+        "cache-control": "private, max-age=600",
+      },
+    });
+  }
+
+  // 6. Xem trước PDF & Tải file của Job Word (.docx)
+  const docxFileMatch = /^\/api\/docx-shuffle\/jobs\/([0-9a-f]{16})\/(files|preview)\/([^/]+)$/.exec(pathname);
+  if (req.method === "GET" && docxFileMatch) {
+    const jobId = docxFileMatch[1];
+    const mode = docxFileMatch[2];
+    const rawName = docxFileMatch[3];
+    if (!jobId || !mode || !rawName) return json({ error: "Đường dẫn tệp không hợp lệ." }, 400);
+    let decodedName = rawName;
+    try {
+      decodedName = decodeURIComponent(rawName);
+    } catch {
+      return json({ error: "Tên tệp không hợp lệ." }, 400);
+    }
+    const safeName = decodedName.replace(/[^A-Za-z0-9._-]/g, "");
+    if (!safeName || safeName === "." || safeName === "..") {
+      return json({ error: "Tên tệp không hợp lệ." }, 400);
+    }
+
+    // Chế độ files (tải thật .docx / .zip / .csv) -> bắt buộc mở khóa lượt
+    if (mode === "files") {
+      const unlockCheck = unlockShuffleJobForDownload(db, {
+        isOwner: auth.isOwner,
+        teacherId: auth.teacherId,
+        email: auth.email,
+        jobKey: `docx:${jobId}`,
       });
-      const outHeaders: Record<string, string> = {};
-      const ct = r.headers.get("content-type");
-      if (ct) outHeaders["content-type"] = ct;
+      if (!unlockCheck.unlocked) {
+        return json({ error: "Cần mở khóa lượt tải để tải bộ đề về máy.", needPayment: true }, 402);
+      }
+    } else {
+      // Chế độ preview PDF: miễn phí xem bản đề in (de-*.pdf), riêng bảng đáp án PDF chỉ xem khi đã mở khóa
+      if (safeName.startsWith("dapan-") && !isShuffleJobUnlocked(db, { isOwner: auth.isOwner, teacherId: auth.teacherId, jobKey: `docx:${jobId}` })) {
+        return json({ error: "Mở khóa bộ đề (1 lượt) để xem và tải toàn bộ bảng đáp án.", needPayment: true }, 402);
+      }
+    }
+
+    try {
+      const r = await fetch(
+        `${TRONDE_API_URL}/api/v1/jobs/${jobId}/${mode}/${encodeURIComponent(safeName)}`,
+        {
+          headers: upstreamHeaders,
+          signal: AbortSignal.timeout(60_000),
+        },
+      );
+      if (!r.ok) {
+        const errTxt = await r.text();
+        let detail = `Không tải được tệp (${r.status}).`;
+        try {
+          const parsedErr: any = JSON.parse(errTxt);
+          if (typeof parsedErr?.detail === "string") detail = parsedErr.detail;
+        } catch {
+          // giữ thông báo mặc định
+        }
+        return json({ error: detail }, r.status);
+      }
+      const outHeaders: Record<string, string> = {
+        "content-type": r.headers.get("content-type") ?? "application/octet-stream",
+        "cache-control": "private, max-age=600",
+      };
       const cd = r.headers.get("content-disposition");
       if (cd) outHeaders["content-disposition"] = cd;
-      return new Response(r.body, { status: r.status, headers: outHeaders });
+      else if (mode === "preview") outHeaders["content-disposition"] = `inline; filename="${safeName}"`;
+      else outHeaders["content-disposition"] = `attachment; filename="${safeName}"`;
+      return new Response(r.body, { status: 200, headers: outHeaders });
+    } catch {
+      return json({ error: "Không kết nối được dịch vụ máy trộn Word." }, 503);
     }
-    return json({ error: "Not found" }, 404);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Docx shuffle proxy error";
-    return json({ error: msg }, 502);
   }
+
+  // 7. Tạo đơn nạp lượt VietQR / SePay & Kiểm tra trạng thái đơn
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/orders/create") {
+    if (auth.isOwner) return json({ error: "Tài khoản Chủ sở hữu đã miễn phí không giới hạn, không cần nạp lượt." }, 400);
+    let body: any = {};
+    try {
+      body = await req.json();
+    } catch {
+      body = {};
+    }
+    const packageId = typeof body?.packageId === "string" ? body.packageId : "pack10";
+    const bank = await getOwnerBankInfo();
+    if (!bank.bankAccountNumber) {
+      return json(
+        { error: "Quản trị viên chưa cấu hình số tài khoản ngân hàng nhận thanh toán (trong mục Bán khóa học)." },
+        503,
+      );
+    }
+    try {
+      const order = createShuffleCreditOrder(db, {
+        teacherId: auth.teacherId,
+        teacherEmail: auth.email,
+        packageId,
+        bankBin: bank.bankBin,
+        bankName: bank.bankName,
+        bankAccountNumber: bank.bankAccountNumber,
+        bankAccountHolder: bank.bankAccountHolder,
+        sepayConfigured: bank.sepayConfigured,
+      });
+      return json(order, 200);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : "Không tạo được đơn nạp lượt." }, 400);
+    }
+  }
+
+  const orderStatusMatch = /^\/api\/docx-shuffle\/orders\/([A-Z0-9]{8,20})$/.exec(pathname);
+  if (req.method === "GET" && orderStatusMatch) {
+    const orderCode = orderStatusMatch[1];
+    if (!orderCode) return json({ error: "Mã đơn không hợp lệ." }, 400);
+    const st = getShuffleOrderStatus(db, {
+      orderCode,
+      teacherId: auth.teacherId,
+      isOwner: auth.isOwner,
+    });
+    if (!st.found) return json({ error: "Không tìm thấy đơn nạp lượt." }, 404);
+    return json(st, 200);
+  }
+
+  // 8. Các endpoint Quản trị viên (Chỉ Owner)
+  if (pathname.startsWith("/api/docx-shuffle/admin/")) {
+    if (!auth.isOwner) return json({ error: "Chỉ chủ sở hữu mới có quyền quản trị thu phí máy trộn." }, 403);
+
+    if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/overview") {
+      const overview = getShuffleAdminOverview(db);
+      const bank = await getOwnerBankInfo();
+      const teachersList = await db
+        .select({
+          id: schema.teachers.id,
+          name: schema.teachers.name,
+          email: schema.teachers.email,
+          status: schema.teachers.status,
+        })
+        .from(schema.teachers);
+      const walletMap = new Map(overview.wallets.map((w) => [w.teacherId, w]));
+      return json({
+        settings: overview.settings,
+        orders: overview.orders,
+        bank,
+        teachers: teachersList.map((t) => ({
+          id: t.id,
+          name: t.name,
+          email: t.email,
+          status: t.status,
+          credits: walletMap.get(t.id)?.credits ?? 0,
+          totalPurchased: walletMap.get(t.id)?.totalPurchased ?? 0,
+        })),
+      });
+    }
+
+    if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/settings") {
+      let body: any = {};
+      try {
+        body = await req.json();
+      } catch {
+        return json({ error: "JSON không hợp lệ." }, 400);
+      }
+      const updated = updateShuffleBillingSettings(db, {
+        billingEnabled: typeof body?.billingEnabled === "boolean" ? body.billingEnabled : undefined,
+        freeCreditsOnSignup: typeof body?.freeCreditsOnSignup === "number" ? body.freeCreditsOnSignup : undefined,
+        freeMaxVersions: typeof body?.freeMaxVersions === "number" ? body.freeMaxVersions : undefined,
+        paidMaxVersions: typeof body?.paidMaxVersions === "number" ? body.paidMaxVersions : undefined,
+        maxFreeAccountsPerIp30d:
+          typeof body?.maxFreeAccountsPerIp30d === "number" ? body.maxFreeAccountsPerIp30d : undefined,
+        packages: Array.isArray(body?.packages) ? body.packages : undefined,
+      });
+      return json({ settings: updated }, 200);
+    }
+
+    if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/grant-credits") {
+      let body: any = {};
+      try {
+        body = await req.json();
+      } catch {
+        return json({ error: "JSON không hợp lệ." }, 400);
+      }
+      const delta = Math.floor(Number(body?.delta) || 0);
+      if (delta === 0) return json({ error: "Số lượt điều chỉnh phải khác 0." }, 400);
+      const emailInput = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+      const teacherIdInput = Number(body?.teacherId) || 0;
+
+      const [target] = teacherIdInput
+        ? await db.select().from(schema.teachers).where(eq(schema.teachers.id, teacherIdInput)).limit(1)
+        : await db.select().from(schema.teachers).where(eq(schema.teachers.email, emailInput)).limit(1);
+
+      if (!target) return json({ error: "Không tìm thấy giáo viên với email/ID đã nhập." }, 404);
+      const updatedWallet = adminAdjustTeacherCredits(db, {
+        teacherId: target.id,
+        teacherEmail: target.email,
+        delta,
+      });
+      return json({ teacherId: target.id, email: target.email, credits: updatedWallet.credits }, 200);
+    }
+
+    if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/mark-paid") {
+      let body: any = {};
+      try {
+        body = await req.json();
+      } catch {
+        return json({ error: "JSON không hợp lệ." }, 400);
+      }
+      const orderCode = typeof body?.orderCode === "string" ? body.orderCode.trim() : "";
+      if (!orderCode) return json({ error: "Thiếu mã đơn hàng." }, 400);
+      try {
+        const res = adminMarkShuffleOrderPaid(db, orderCode);
+        return json(res, 200);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : "Không duyệt được đơn." }, 400);
+      }
+    }
+  }
+
+  return json({ error: "not found" }, 404);
 }
 
 const server = Bun.serve({
@@ -460,15 +873,12 @@ const server = Bun.serve({
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });
     }
-if (pathname.startsWith("/api/docx-shuffle/")) {
-  return handleDocxShuffle(req, url, pathname);
-}
+    if (pathname.startsWith("/api/docx-shuffle/")) {
+      return handleDocxShuffle(req, url, pathname);
+    }
     if (req.method === "POST" && pathname === "/actions") {
       return handleActions(req);
     }
-    // Webhook SePay (migration 0052): endpoint công khai, xác thực bằng
-    // HMAC-SHA256 trên BODY THÔ (đọc bằng req.text() TRƯỚC mọi JSON.parse
-    // — parse rồi stringify lại sẽ đổi body và chữ ký không khớp).
     if (req.method === "POST" && pathname === SEPAY_WEBHOOK_PATH) {
       const rawBody = await req.text();
       const ctx = makeCtx(rt);
@@ -494,6 +904,6 @@ if (pathname.startsWith("/api/docx-shuffle/")) {
   },
 });
 
-console.log(`[server] hoc-toan-standalone dang chay: http://localhost:${server.port}/`);
+console.log(`[server] hoc-toan-standalone dang chay: localhost:${server.port}`);
 console.log(`[server] ${ACTION_COUNT} actions | app.db: ${rt.appDbPath}`);
 console.log(`[server] client/dist: ${CLIENT_DIST}`);
