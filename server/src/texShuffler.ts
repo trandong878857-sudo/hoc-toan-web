@@ -338,13 +338,44 @@ function stripTexComments(src: string): string {
     .join("\n");
 }
 
-function extractLoigiai(src: string): { withoutSolution: string; solutionTex: string } {
-  const m = /\\loigiai\b/.exec(src);
-  if (!m || m.index === undefined) return { withoutSolution: src, solutionTex: "" };
-  const g = readBraceGroup(src, m.index + m[0].length);
-  if (!g) return { withoutSolution: src, solutionTex: "" };
-  const rest = `${src.slice(0, m.index)}${src.slice(g.end)}`.trim();
-  return { withoutSolution: rest, solutionTex: g.content.trim() };
+function extractLoigiai(src: string): { withoutSolution: string; solutionTex: string; inlineAnswerHint: string | null } {
+  let working = src;
+  let solutionTex = "";
+  let inlineAnswerHint: string | null = null;
+
+  const m = /\loigiai\b/.exec(working);
+  if (m && m.index !== undefined) {
+    const g = readBraceGroup(working, m.index + m[0].length);
+    if (g) {
+      solutionTex = g.content.trim();
+      working = `${working.slice(0, m.index)}${working.slice(g.end)}`.trim();
+    }
+  }
+
+  const lgTail = /(?:\\\s*)?(?:^|\n)\s*\textbf\{\s*Lời\s*giải\s*[:：]?\s*\}\s*([\s\S]*)$/i.exec(working);
+  if (lgTail && lgTail.index !== undefined) {
+    if (!solutionTex) solutionTex = (lgTail[1] ?? "").trim();
+    working = working.slice(0, lgTail.index).trim();
+  }
+  const daTail = /(?:^|\n)\s*\textbf\{\s*Đáp\s*án\s*[:：]?\s*\}\s*([^\n]+?)\s*(?:\\)?\s*$/i.exec(working);
+  if (daTail && daTail.index !== undefined) {
+    inlineAnswerHint = (daTail[1] ?? "").trim();
+    working = working.slice(0, daTail.index).trim();
+  }
+
+  return { withoutSolution: working, solutionTex, inlineAnswerHint };
+}
+
+function normalizeInlineTfAnswer(hint: string | null): string | null {
+  if (!hint) return null;
+  const letters: string[] = [];
+  const cleaned = hint.replace(/[abcd]\s*[.):-]\s*/gi, " ");
+  for (const tok of cleaned.split(/[\s,;]+/)) {
+    const up = tok.trim().toUpperCase();
+    if (up === "Đ" || up === "D" || up === "ĐÚNG" || up === "DUNG" || up === "TRUE") letters.push("Đ");
+    else if (up === "S" || up === "SAI" || up === "FALSE") letters.push("S");
+  }
+  return letters.length === 4 ? letters.join("") : null;
 }
 
 function countFormulasImagesTables(tex: string): { formulas: number; images: number; tables: number } {
@@ -399,7 +430,7 @@ function parseFourBraceCommand(
 }
 
 function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | null): Omit<TexAnalyzeQuestion, "index"> {
-  const { withoutSolution, solutionTex } = extractLoigiai(rawBlock.trim());
+  const { withoutSolution, solutionTex, inlineAnswerHint } = extractLoigiai(rawBlock.trim());
   let working = withoutSolution.replace(/^\s*(?:\\textbf\{\s*)?(?:Câu|Bài)\s+\d+\s*[.:)]?\s*\}?\s*/i, "").trim();
 
   // 1. Kiểm tra Đúng / Sai kiểu ex_test: \choiceTF, \choiceTFt, \choiceTF[t]
@@ -512,7 +543,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
         formula_count: counts.formulas,
         image_count: counts.images,
         table_count: counts.tables,
-        answer: trueIdx >= 0 ? (MCQ_LETTERS[trueIdx] ?? null) : null,
+        answer: trueIdx >= 0 ? (MCQ_LETTERS[trueIdx] ?? null) : (inlineAnswerHint && /^[A-D]$/i.test(inlineAnswerHint.trim()) ? inlineAnswerHint.trim().toUpperCase() : null),
       };
     }
   }
@@ -542,7 +573,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
         formula_count: counts.formulas,
         image_count: counts.images,
         table_count: counts.tables,
-        answer: anyTrue ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("") : null,
+        answer: anyTrue ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("") : normalizeInlineTfAnswer(inlineAnswerHint),
       };
     }
   }
@@ -568,7 +599,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
       formula_count: counts.formulas,
       image_count: counts.images,
       table_count: counts.tables,
-      answer: trueIdx >= 0 ? (MCQ_LETTERS[trueIdx] ?? null) : null,
+      answer: trueIdx >= 0 ? (MCQ_LETTERS[trueIdx] ?? null) : (inlineAnswerHint && /^[A-D]$/i.test(inlineAnswerHint.trim()) ? inlineAnswerHint.trim().toUpperCase() : null),
     };
   }
 
@@ -593,7 +624,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
       formula_count: counts.formulas,
       image_count: counts.images,
       table_count: counts.tables,
-      answer: anyTrue ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("") : null,
+      answer: anyTrue ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("") : normalizeInlineTfAnswer(inlineAnswerHint),
     };
   }
 
@@ -633,7 +664,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
     formula_count: counts.formulas,
     image_count: counts.images,
     table_count: counts.tables,
-    answer: null,
+    answer: finalKind === "short" && inlineAnswerHint ? cleanShortAnswerValue(inlineAnswerHint) || null : null,
   };
 }
 
@@ -1071,7 +1102,7 @@ function buildDocxFromShuffledTex(
     })),
   }));
 
-  const builder = new ExamWordBuilder(new Map(), "omml");
+  const builder = new ExamWordBuilder(new Map(), "mathtype");
   const built = builder.buildDocument(
     { title: title.trim() || "ĐỀ KIỂM TRA MÔN TOÁN", grade: "12", durationMinutes: 90, versionCode: examCode },
     wordSections,
@@ -1090,6 +1121,14 @@ function buildDocxFromShuffledTex(
     { name: "word/document.xml", data: encoder.encode(docXml) },
     { name: "word/_rels/document.xml.rels", data: encoder.encode(built.relsXmlFor(imageTargets)) },
     { name: "word/styles.xml", data: encoder.encode(built.stylesXml) },
+    ...built.embeddings.map((emb) => ({
+      name: emb.name,
+      data: new Uint8Array(Buffer.from(emb.dataBase64, "base64")),
+    })),
+    ...built.mediaParts.map((med) => ({
+      name: med.name,
+      data: new Uint8Array(Buffer.from(med.dataBase64, "base64")),
+    })),
   ];
   return buildZipBuffer(entries);
 }
