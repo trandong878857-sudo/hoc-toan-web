@@ -1019,6 +1019,33 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
   const [confirmDeleteExam, setConfirmDeleteExam] = useState(false);
   const [metaEdit, setMetaEdit] = useState(false);
   const [meta, setMeta] = useState({ title: "", examType: "", school: "", province: "", schoolYear: "" });
+  const [wordExportMenuOpen, setWordExportMenuOpen] = useState(false);
+
+  const exportWord = useMutation({
+    mutationFn: (includeAnswers: boolean) => api.exportLibraryExamWord({ id: examId, includeAnswers }),
+    onSuccess: (res, includeAnswers) => {
+      setWordExportMenuOpen(false);
+      const bin = atob(res.docxBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast.success(
+        includeAnswers ? "Đã xuất Word (Đề + Đáp án & Lời giải)" : "Đã xuất Word (Đề thi)",
+        `Tệp ${res.filename} (${res.mathtypeCount} công thức MathType${res.tikzRenderedCount ? `, ${res.tikzRenderedCount} hình TikZ` : ""}).`,
+      );
+    },
+    onError: (error) => toast.fromError(error, "Chưa xuất được file Word (.docx)"),
+  });
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ["exam-library-item", examId] });
@@ -1077,6 +1104,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
   if (!data?.exam) return <section className="library-detail"><button type="button" className="text-button" onClick={onBack}>← Quay lại thư viện</button><div className="chart-empty"><b>Không mở được đề này.</b><span>Đề có thể đang ở Nháp, đang Riêng tư, hoặc đã bị xóa.</span></div></section>;
   const exam = data.exam;
   const canManage = data.canManage;
+  const canViewAnswers = Boolean(data.canViewAnswers || canManage);
   // Gom các câu liên tiếp cùng đề chung thành một nhóm — đề chung hiện
   // một lần trước câu đầu nhóm, số câu theo thứ tự hiển thị.
   const stemStarts = stemGroupStarts(data.questions, (question) => question.sharedStemTex ?? "");
@@ -1088,7 +1116,28 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         <h2>{exam.title}</h2>
         <p>{[exam.school, exam.province, `${data.questions.length} câu`, data.subjects?.length ? data.subjects.join(", ") : "Môn Toán"].filter(Boolean).join(" · ")}</p>
       </div>
-      {canManage ? <div className="library-detail-actions">
+      {canManage || canViewAnswers ? <div className="library-detail-actions">
+        <div style={{ position: "relative", display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={exportWord.isPending}
+            aria-expanded={wordExportMenuOpen}
+            onClick={() => setWordExportMenuOpen((v) => !v)}
+          >
+            {exportWord.isPending ? "Đang xuất Word…" : "📄 Xuất Word (.docx) ▾"}
+          </button>
+          {wordExportMenuOpen ? (
+            <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+              <button type="button" className="primary" disabled={exportWord.isPending} onClick={() => exportWord.mutate(false)}>
+                Đề thi
+              </button>
+              <button type="button" className="secondary" disabled={exportWord.isPending} onClick={() => exportWord.mutate(true)}>
+                Đề + Đáp án &amp; Lời giải
+              </button>
+            </div>
+          ) : null}
+        </div>
         {canManage ? <>
         {exam.status === "published"
           ? <><button type="button" className="secondary" disabled={publish.isPending} onClick={() => publish.mutate(false)}>Đưa về Nháp</button>
@@ -1116,7 +1165,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       <div className="row-actions"><button type="button" className="primary" disabled={saveMeta.isPending} onClick={() => saveMeta.mutate()}>Lưu thông tin</button><button type="button" className="text-button" onClick={() => setMetaEdit(false)}>Đóng</button></div>
       {saveMeta.error ? <p className="error">{String(saveMeta.error)}</p> : null}
     </div> : null}
-    {!canManage ? <p className="form-note">Đây là đề thi thật đã dùng ở trường — em xem để ôn tập: đọc đề và tự làm thử, đáp án không hiện ở đây.</p> : null}
+    {!canViewAnswers ? <p className="form-note">Đây là đề thi thật đã dùng ở trường — em xem để ôn tập: đọc đề và tự làm thử, đáp án không hiện ở đây.</p> : null}
     {canManage ? <ExamShareLinksPanel source={{ kind: "library", exam: { id: exam.id, title: exam.title, status: exam.status } }} /> : null}
     {canManage ? <ExamShareCodePanel kind="library" examId={exam.id} shareCode={exam.shareCode ?? null} /> : null}
     {mode === "student" && exam.status === "published" && data.questions.length > 22
@@ -1149,10 +1198,12 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         {question.options.length ? <ol className="library-options">
           {question.options.map((option, optionIndex) => <li key={optionIndex}><b>{question.questionType === "multiple_choice" ? `${OPTION_LETTERS[optionIndex] ?? optionIndex + 1}.` : `${STATEMENT_LETTERS[optionIndex] ?? optionIndex + 1})`}</b><MathText>{option}</MathText></li>)}
         </ol> : null}
-        {canManage ? <>
+        {canViewAnswers ? <>
           {question.answerTex ? <p className="library-answer"><b>Đáp án:</b>{" "}<MathText>{question.questionType === "true_false" ? normalizeTrueFalseAnswer(question.answerTex).split("").map((ch, i) => `${STATEMENT_LETTERS[i] ?? ""}) ${ch === "Đ" ? "Đúng" : ch === "S" ? "Sai" : "Chưa chọn"}`).join(" · ") : question.answerTex}</MathText></p> : <p className="library-answer missing"><b>Đáp án:</b> chưa có — sửa câu để bổ sung trước khi đưa vào ngân hàng.</p>}
           {question.explanationTex ? <div className="library-explanation"><b>Lời giải:</b><MathText>{question.explanationTex}</MathText></div> : null}
           {question.notes ? <p className="form-note">Ghi chú khi tách câu: <MathText>{question.notes}</MathText></p> : null}
+        </> : null}
+        {canManage ? <>
           {editId === question.id && editShape ? <div className="library-edit-box">
             <QuestionFields index={index} value={editShape} onChange={setEditShape} />
             <div className="row-actions">

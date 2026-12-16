@@ -2074,13 +2074,47 @@ button.answer-row:hover { border-color: var(--success); }
 .public-register-course { color: var(--text); margin: 0; }
 .public-register-course span { color: var(--dim); }
 
-/* Ô số câu sửa trực tiếp tại chỗ (kiểu database) trong bảng đặc tả */
-.spec-count-display { display: block; width: 46px; min-height: 32px; margin: 0 auto; padding: 6px 4px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-weight: 700; text-align: center; cursor: text; }
-.spec-count-display:hover { border-color: var(--border); background: var(--surface-2); }
-.spec-count-display:focus-visible { outline: 3px solid color-mix(in srgb, var(--success) 55%, transparent); outline-offset: 1px; border-color: var(--success); }
-.spec-count-display.invalid { border-color: var(--danger); }
-.spec-count-input { width: 46px; padding: 7px 4px; text-align: center; border: 1px solid var(--success); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-weight: 700; }
+/* Ô số câu sửa trực tiếp tại chỗ (kiểu bảng tính Excel) trong bảng đặc tả */
+.spec-quick-guide { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; margin: 4px 0 10px; border-radius: 10px; border: 1px solid rgba(37, 99, 235, 0.28); background: rgba(37, 99, 235, 0.06); color: var(--text); font-size: .88rem; line-height: 1.45; }
+.spec-count-display { display: inline-flex; align-items: center; justify-content: center; width: 46px; min-width: 42px; min-height: 34px; margin: 0 auto; padding: 4px; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-weight: 700; text-align: center; cursor: text; transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease, color 150ms ease; }
+.spec-count-display.is-empty { background: transparent; color: var(--dim); }
+.spec-count-display .spec-count-zero { opacity: .42; font-weight: 700; line-height: 1; }
+.spec-count-display .spec-count-plus { display: none; font-weight: 700; line-height: 1; color: var(--accent); opacity: .78; }
+.spec-count-display.has-value { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.34); color: #1d4ed8; font-weight: 800; }
+:root[data-theme="dark"] .spec-count-display.has-value { background: rgba(96, 165, 250, 0.18); border-color: rgba(96, 165, 250, 0.45); color: #93c5fd; }
+.spec-count-display:hover, .spec-count-display:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18); background: rgba(37, 99, 235, 0.06); }
+.spec-count-display.is-empty:hover .spec-count-zero, .spec-count-display.is-empty:focus-visible .spec-count-zero { display: none; }
+.spec-count-display.is-empty:hover .spec-count-plus, .spec-count-display.is-empty:focus-visible .spec-count-plus { display: inline; }
+.spec-count-display.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(183, 67, 54, 0.18); }
+.spec-count-input { width: 46px; min-width: 42px; min-height: 34px; padding: 5px 4px; text-align: center; border: 1.5px solid var(--accent); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-weight: 800; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2); outline: none; transition: border-color 150ms ease, box-shadow 150ms ease; }
 .spec-level-grid .spec-count-display, .spec-level-grid .spec-count-input { width: 100%; }
+
+/* Khung "Bắt đầu trong 3 bước" dạng thẻ ngang hiện đại & hiệu ứng nhảy mục tiêu */
+.teacher-start-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.teacher-start-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); transition: border-color 150ms ease, background-color 150ms ease; }
+.teacher-start-item.is-done { background: color-mix(in srgb, #10b981 6%, var(--surface)); border-color: color-mix(in srgb, #10b981 30%, var(--border)); }
+.teacher-start-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.start-step-badge { width: 28px; height: 28px; flex: none; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: .82rem; font-weight: 800; }
+.start-step-badge.done { background: #10b981; color: #fff; }
+.start-step-badge.todo { background: rgba(37, 99, 235, 0.12); border: 1.5px solid #2563eb; color: #1d4ed8; }
+:root[data-theme="dark"] .start-step-badge.todo { background: rgba(96, 165, 250, 0.16); border-color: #60a5fa; color: #93c5fd; }
+.start-step-label { font-size: .95rem; font-weight: 600; color: var(--text); line-height: 1.35; }
+.teacher-start-item.is-done .start-step-label { color: var(--dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--dim) 55%, transparent); }
+.start-step-done-pill { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; color: #047857; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.32); white-space: nowrap; flex: none; }
+:root[data-theme="dark"] .start-step-done-pill { color: #6ee7b7; }
+.start-step-cta { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink, #fff); font-size: .84rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex: none; transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease; }
+.start-step-cta:hover { filter: brightness(1.06); box-shadow: 0 3px 10px rgba(37, 99, 235, 0.22); }
+.start-step-cta .cta-arrow { display: inline-block; transition: transform 150ms ease; }
+.start-step-cta:hover .cta-arrow { transform: translateX(3px); }
+@keyframes htJumpGlow {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.48); border-color: var(--accent); }
+  45% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.22); border-color: var(--accent); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+.ht-jump-highlight { animation: htJumpGlow 1.5s ease-out; border-color: var(--accent) !important; }
+.section-points-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.section-points-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.section-points-presets button { padding: 5px 11px; font-size: .8rem; border-radius: 999px; }
 
 /* ===== Bố cục tối giản ở chiều rộng hẹp (điện thoại) — cả hai cổng =====
    Khung trái thu thành THANH BIỂU TƯỢNG hẹp dính bên trái (kiểu ảnh mẫu

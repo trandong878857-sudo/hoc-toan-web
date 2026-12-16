@@ -1,7 +1,9 @@
 // Test các action thông báo đẩy trên DB giả lập (bun:sqlite :memory:).
-// FCM thật được thay bằng mock.module("./fcm") — ghi vào outbox trên
-// globalThis thay vì gọi mạng. Chạy: bun test server/src/pushActions.test.ts
-import { describe, expect, mock, test } from "bun:test";
+// FCM thật được thay bằng transport test tiêm vào fcm.ts — ghi vào
+// outbox trên globalThis thay vì gọi mạng. Không dùng mock.module vì
+// mock đó rò sang file test khác trong một lượt `bun test` thường.
+// Chạy: bun test server/src/pushActions.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 type OutboxMsg = { token: string; title: string; body: string; data?: Record<string, string> };
 
@@ -15,32 +17,37 @@ function noFcmFlag(): boolean {
   return (globalThis as unknown as { __pushTestNoFcm?: boolean }).__pushTestNoFcm === true;
 }
 
-// mock.module được Bun hoist lên trước mọi import nên actions.ts sẽ
-// nhận bản mock này thay vì fcm.ts thật.
-mock.module("./fcm", () => ({
-  loadFcmServiceAccount: () => {
-    if (noFcmFlag()) return null;
-    return {
-      type: "service_account",
-      project_id: "test-project",
-      private_key_id: "kid",
-      private_key: "-----BEGIN PRIVATE KEY-----\nx",
-      client_email: "a@test-project.iam.gserviceaccount.com",
-    };
-  },
-  sendFcmMessage: async (_sa: unknown, msg: OutboxMsg) => {
-    outbox().push(msg);
-    if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
-    if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
-    return { ok: true };
-  },
-}));
+beforeAll(() => {
+  setFcmTransportForTests({
+    loadServiceAccount: () => {
+      if (noFcmFlag()) return null;
+      return {
+        type: "service_account",
+        project_id: "test-project",
+        private_key_id: "kid",
+        private_key: "-----BEGIN PRIVATE KEY-----\nx",
+        client_email: "a@test-project.iam.gserviceaccount.com",
+      };
+    },
+    sendMessage: async (_sa, msg) => {
+      outbox().push(msg);
+      if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
+      if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
+      return { ok: true };
+    },
+  });
+});
+
+afterAll(() => {
+  setFcmTransportForTests(null);
+});
 
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { Actions } from "./actions";
+import { setFcmTransportForTests } from "./fcm";
 import type { Ctx } from "./standalone/shim";
 
 async function sha256Hex(value: string): Promise<string> {

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64 } from "./standalone/client-shim";
 import { api, type ApiResponse } from "./api";
@@ -163,7 +163,153 @@ const TYPE_FULL_LABELS: Record<QuestionType, string> = {
   essay: "Tự luận",
 };
 const LEVEL_SHORT = ["Biết", "Hiểu", "VDT", "VDC"];
-const DEFAULT_SECTION_POINTS: Record<QuestionType, number> = { multiple_choice: 3, true_false: 4, short_answer: 2, essay: 1 };
+const DEFAULT_SECTION_POINTS: Record<QuestionType, number> = { multiple_choice: 3, true_false: 4, short_answer: 3, essay: 0 };
+const SECTION_POINTS_PRESETS: { id: string; label: string; points: Record<QuestionType, number> }[] = [
+  { id: "tn2025", label: "Chuẩn TN 2025 (3 - 4 - 3 - 0)", points: { multiple_choice: 3, true_false: 4, short_answer: 3, essay: 0 } },
+  { id: "mixed73", label: "Kết hợp Tự luận 7-3 (3 - 2 - 2 - 3)", points: { multiple_choice: 3, true_false: 2, short_answer: 2, essay: 3 } },
+];
+
+type SchoolPeriodCode = "GK1" | "HK1" | "GK2" | "HK2" | "TX" | "THPT" | "CUSTOM";
+
+function detectCurrentSchoolPeriod(now = new Date()): {
+  code: "GK1" | "HK1" | "GK2" | "HK2";
+  label: string;
+  defaultTitle: string;
+  durationMinutes: number;
+  schoolYear: string;
+} {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  const schoolYear = now.getMonth() >= 7 ? `${year} – ${year + 1}` : `${year - 1} – ${year}`;
+  if (month >= 8 && (month < 11 || (month === 11 && day <= 15))) {
+    return {
+      code: "GK1",
+      label: "Kiểm tra Giữa học kỳ I",
+      defaultTitle: `Đề kiểm tra Giữa kỳ I — Năm học ${schoolYear}`,
+      durationMinutes: 90,
+      schoolYear,
+    };
+  }
+  if ((month === 11 && day >= 16) || month === 12 || month === 1) {
+    return {
+      code: "HK1",
+      label: "Kiểm tra Cuối học kỳ I",
+      defaultTitle: `Đề kiểm tra Học kỳ I — Năm học ${schoolYear}`,
+      durationMinutes: 90,
+      schoolYear,
+    };
+  }
+  if (month === 2 || month === 3) {
+    return {
+      code: "GK2",
+      label: "Kiểm tra Giữa học kỳ II",
+      defaultTitle: `Đề kiểm tra Giữa kỳ II — Năm học ${schoolYear}`,
+      durationMinutes: 90,
+      schoolYear,
+    };
+  }
+  return {
+    code: "HK2",
+    label: "Kiểm tra Cuối học kỳ II",
+    defaultTitle: `Đề kiểm tra Học kỳ II — Năm học ${schoolYear}`,
+    durationMinutes: 90,
+    schoolYear,
+  };
+}
+
+function getPeriodOptionList(schoolYear: string): { code: SchoolPeriodCode; label: string; defaultTitle: string; durationMinutes: number }[] {
+  return [
+    { code: "GK1", label: `Đề kiểm tra Giữa kỳ I — Năm học ${schoolYear}`, defaultTitle: `Đề kiểm tra Giữa kỳ I — Năm học ${schoolYear}`, durationMinutes: 90 },
+    { code: "HK1", label: `Đề kiểm tra Học kỳ I — Năm học ${schoolYear}`, defaultTitle: `Đề kiểm tra Học kỳ I — Năm học ${schoolYear}`, durationMinutes: 90 },
+    { code: "GK2", label: `Đề kiểm tra Giữa kỳ II — Năm học ${schoolYear}`, defaultTitle: `Đề kiểm tra Giữa kỳ II — Năm học ${schoolYear}`, durationMinutes: 90 },
+    { code: "HK2", label: `Đề kiểm tra Học kỳ II — Năm học ${schoolYear}`, defaultTitle: `Đề kiểm tra Học kỳ II — Năm học ${schoolYear}`, durationMinutes: 90 },
+    { code: "TX", label: "Kiểm tra thường xuyên (45 phút)", defaultTitle: "Kiểm tra thường xuyên (45 phút)", durationMinutes: 45 },
+    { code: "THPT", label: `Đề thi thử Tốt nghiệp THPT — Năm học ${schoolYear}`, defaultTitle: `Đề thi thử Tốt nghiệp THPT — Năm học ${schoolYear}`, durationMinutes: 90 },
+    { code: "CUSTOM", label: "Tự đặt tên đề...", defaultTitle: "", durationMinutes: 90 },
+  ];
+}
+
+function selectLessonsForPeriod(gradeLessons: BankLesson[], period: SchoolPeriodCode): BankLesson[] {
+  const ordered = chapterGroups(gradeLessons).flatMap((g) => g.lessons);
+  const n = ordered.length;
+  if (n === 0) return [];
+  const effective: SchoolPeriodCode = period === "CUSTOM" ? detectCurrentSchoolPeriod().code : period;
+  if (effective === "GK1") {
+    return ordered.slice(0, Math.max(2, Math.min(n, Math.ceil(n * 0.28))));
+  }
+  if (effective === "HK1") {
+    return ordered.slice(0, Math.max(3, Math.min(n, Math.ceil(n * 0.5))));
+  }
+  if (effective === "GK2") {
+    const start = Math.min(n - 1, Math.floor(n * 0.5));
+    const end = Math.max(start + 2, Math.min(n, Math.ceil(n * 0.75)));
+    return ordered.slice(start, end);
+  }
+  if (effective === "HK2") {
+    const start = Math.min(n - 1, Math.floor(n * 0.5));
+    return ordered.slice(start);
+  }
+  if (effective === "TX") {
+    return ordered.slice(0, Math.min(n, 3));
+  }
+  // THPT: lấy đại diện toàn khối (tối đa 8 bài rải đều nếu danh mục dài)
+  if (n <= 8) return ordered;
+  const picked: BankLesson[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    const idx = Math.min(n - 1, Math.round((i * (n - 1)) / 7));
+    const item = ordered[idx];
+    if (item && !picked.some((p) => p.id === item.id)) picked.push(item);
+  }
+  return picked;
+}
+
+function buildSuggestedSpecRows(
+  gradeLessons: BankLesson[],
+  period: SchoolPeriodCode,
+  currentPoints: Record<QuestionType, number>,
+): SpecRow[] {
+  const chosen = selectLessonsForPeriod(gradeLessons, period);
+  if (!chosen.length) return [{ lesson: "", counts: emptySpecCounts() }];
+  const rows: SpecRow[] = chosen.map((lesson) => ({ lesson: lesson.title, counts: emptySpecCounts() }));
+  const distribute = (type: QuestionType, levelPlan: [number, number][]) => {
+    let cursor = 0;
+    for (const [levelIdx, qty] of levelPlan) {
+      for (let k = 0; k < qty; k += 1) {
+        const target = rows[cursor % rows.length];
+        if (target) target.counts[type][levelIdx] = (target.counts[type][levelIdx] ?? 0) + 1;
+        cursor += 1;
+      }
+    }
+  };
+  const isShortTest = period === "TX";
+  if ((currentPoints.multiple_choice || 0) > 0) {
+    distribute("multiple_choice", isShortTest ? [[0, 4], [1, 3], [2, 1]] : [[0, 6], [1, 4], [2, 2]]);
+  }
+  if ((currentPoints.true_false || 0) > 0) {
+    const tfCount = isShortTest || currentPoints.true_false <= 2 ? 2 : 4;
+    distribute("true_false", tfCount === 2 ? [[0, 1], [1, 1]] : [[0, 1], [1, 2], [2, 1]]);
+  }
+  if ((currentPoints.short_answer || 0) > 0) {
+    const saCount = isShortTest || currentPoints.short_answer <= 2 ? 4 : 6;
+    distribute("short_answer", saCount === 4 ? [[1, 1], [2, 2], [3, 1]] : [[1, 2], [2, 3], [3, 1]]);
+  }
+  if ((currentPoints.essay || 0) > 0) {
+    distribute("essay", isShortTest ? [[2, 1], [3, 1]] : [[2, 2], [3, 1]]);
+  }
+  return rows;
+}
+
+function pulseHighlightElement(el: HTMLElement | null): void {
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.classList.remove("ht-jump-highlight");
+  void el.offsetWidth;
+  el.classList.add("ht-jump-highlight");
+  window.setTimeout(() => {
+    el.classList.remove("ht-jump-highlight");
+  }, 1550);
+}
 // Thang điểm toàn đề (mặc định các phần cộng lại đúng 10): dùng làm mốc
 // để hiện "đã phân bổ x/10đ — còn yđ chưa gán" thay vì chỉ hiện tổng điểm
 // đã gán, khiến giáo viên mới điền xong phần I tưởng đề chỉ có 3đ.
@@ -1467,71 +1613,206 @@ function ImportQuestions({ lessons, onDraft, isTeacher = false }: { lessons: Ban
 // ô kế tiếp), Escape hủy về số cũ. Lưu bền do MatrixForm lo qua
 // onCommitSave (đúng đường saveExamMatrix hiện có); lưu lỗi thì ô trả về
 // số cũ và báo lỗi.
-function CountCell({ value, label, cellKey, editingKey, onSetEditing, nextKey, onChange, onCommitSave }: {
-  value: number; label: string; cellKey: string;
-  editingKey: string | null; onSetEditing: (key: string | null) => void; nextKey: string | null;
-  onChange: (value: number) => void; onCommitSave?: () => Promise<boolean>;
+function CountCell({
+  value,
+  label,
+  cellKey,
+  gridRow,
+  gridCol,
+  editingKey,
+  onSetEditing,
+  nextKey,
+  prevKey,
+  onNavigateCell,
+  onChange,
+  onCommitSave,
+}: {
+  value: number;
+  label: string;
+  cellKey: string;
+  gridRow: number;
+  gridCol: number;
+  editingKey: string | null;
+  onSetEditing: (key: string | null) => void;
+  nextKey: string | null;
+  prevKey: string | null;
+  onNavigateCell?: (rowDelta: number, colDelta: number) => void;
+  onChange: (value: number) => void;
+  onCommitSave?: () => Promise<boolean>;
 }) {
   const editing = editingKey === cellKey;
   const [draft, setDraft] = useState("");
   const [invalidFlash, setInvalidFlash] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
   const doneRef = useRef(false);
   const lastTapRef = useRef(0);
+  const seedDigitRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!editing) return;
     doneRef.current = false;
-    // Khởi tạo bản nháp từ giá trị hiện tại MỖI khi ô bắt đầu được sửa.
-    // Thiếu bước này, đường Tab (lưu ô hiện tại rồi mở sửa ô kế tiếp) mở ô
-    // kế tiếp với draft rỗng sót lại: ô hiện trống và Enter/blur sau đó sẽ
-    // lưu 0, xóa mất số câu sẵn có của ô kế tiếp. startEdit cũng đặt draft
-    // cho đường nhấp đúp/chạm đúp/Enter — hai đường phải cho cùng kết quả.
-    setDraft(value === 0 ? "" : String(value));
+    const seeded = seedDigitRef.current;
+    seedDigitRef.current = null;
+    if (seeded !== null) {
+      setDraft(seeded);
+    } else {
+      setDraft(value === 0 ? "" : String(value));
+    }
     setInvalidFlash(false);
-    const raf = requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
+    const raf = requestAnimationFrame(() => {
+      const inp = inputRef.current;
+      if (!inp) return;
+      inp.focus();
+      if (seeded !== null) {
+        const end = seeded.length;
+        inp.setSelectionRange(end, end);
+      } else {
+        inp.select();
+      }
+    });
     return () => cancelAnimationFrame(raf);
-    // Chỉ chạy khi ô chuyển sang trạng thái sửa; value đọc tại thời điểm đó
-    // là giá trị hiện tại của ô (không đổi trong lúc đang sửa).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
-  const startEdit = () => { setDraft(value === 0 ? "" : String(value)); setInvalidFlash(false); doneRef.current = false; onSetEditing(cellKey); };
-  const commit = async (goNext: boolean) => {
+
+  const startEdit = (seedDigit?: string) => {
+    seedDigitRef.current = seedDigit ?? null;
+    setDraft(seedDigit !== undefined ? seedDigit : value === 0 ? "" : String(value));
+    setInvalidFlash(false);
+    doneRef.current = false;
+    onSetEditing(cellKey);
+  };
+
+  const restoreFocusToButton = () => {
+    requestAnimationFrame(() => {
+      btnRef.current?.focus();
+    });
+  };
+
+  const commit = async (direction: "stay" | "next" | "prev") => {
     if (doneRef.current) return;
     doneRef.current = true;
     const parsed = draft.trim() === "" ? 0 : Math.max(0, Math.min(60, Math.floor(Number(draft))));
-    const target = goNext ? nextKey : null;
-    if (parsed === value) { onSetEditing(target); return; }
+    const target = direction === "next" ? nextKey : direction === "prev" ? prevKey : null;
+    if (parsed === value) {
+      onSetEditing(target);
+      if (direction === "stay") restoreFocusToButton();
+      return;
+    }
     const oldValue = value;
     onChange(parsed);
     if (onCommitSave) {
       const ok = await onCommitSave();
-      if (!ok) { onChange(oldValue); setInvalidFlash(true); }
+      if (!ok) {
+        onChange(oldValue);
+        setInvalidFlash(true);
+      }
     }
     onSetEditing(target);
+    if (direction === "stay") restoreFocusToButton();
   };
-  const cancel = () => { if (doneRef.current) return; doneRef.current = true; onSetEditing(null); };
+
+  const cancel = () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onSetEditing(null);
+    restoreFocusToButton();
+  };
+
   if (!editing) {
-    return <button type="button" className={`spec-count-display${invalidFlash ? " invalid" : ""}`} aria-label={`${label}: hiện ${value} câu — nhấp đúp để sửa`} title="Nhấp đúp để sửa số câu"
-      onClick={() => { const now = Date.now(); if (now - lastTapRef.current < 400) startEdit(); lastTapRef.current = now; }}
-      onDoubleClick={startEdit}
-      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); startEdit(); } }}
-    >{value === 0 ? "" : value}</button>;
+    return (
+      <button
+        ref={btnRef}
+        type="button"
+        data-spec-grid-pos={`${gridRow}:${gridCol}`}
+        className={`spec-count-display${value > 0 ? " has-value" : " is-empty"}${invalidFlash ? " invalid" : ""}`}
+        aria-label={`${label}: hiện ${value} câu — bấm chọn rồi gõ số hoặc nhấp đúp để sửa`}
+        title="Bấm chọn rồi gõ số luôn (hoặc nhấp đúp) để sửa"
+        onClick={(event) => {
+          event.currentTarget.focus();
+          const now = Date.now();
+          if (now - lastTapRef.current < 360) startEdit();
+          lastTapRef.current = now;
+        }}
+        onDoubleClick={() => startEdit()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === "F2") {
+            event.preventDefault();
+            startEdit();
+          } else if (/^[0-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            startEdit(event.key);
+          } else if (event.key === "Delete" || event.key === "Backspace") {
+            event.preventDefault();
+            if (value !== 0) {
+              onChange(0);
+              void onCommitSave?.();
+            }
+          } else if (event.key === "ArrowRight") {
+            event.preventDefault();
+            onNavigateCell?.(0, 1);
+          } else if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            onNavigateCell?.(0, -1);
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            onNavigateCell?.(1, 0);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            onNavigateCell?.(-1, 0);
+          }
+        }}
+      >
+        {value === 0 ? (
+          <>
+            <span className="spec-count-zero" aria-hidden="true">·</span>
+            <span className="spec-count-plus" aria-hidden="true">+</span>
+          </>
+        ) : (
+          value
+        )}
+      </button>
+    );
   }
-  return <input ref={inputRef} className="spec-count-input" type="text" inputMode="numeric" pattern="[0-9]*" value={draft} aria-label={`${label} — đang sửa, Enter để lưu, Escape để hủy`}
-    onChange={(event) => {
-      const raw = event.target.value;
-      if (/[^0-9]/.test(raw)) { setInvalidFlash(true); setDraft(raw.replace(/[^0-9]/g, "")); return; }
-      setInvalidFlash(false);
-      setDraft(raw);
-    }}
-    onKeyDown={(event) => {
-      if (event.key === "Enter") { event.preventDefault(); void commit(false); }
-      else if (event.key === "Tab") { event.preventDefault(); void commit(true); }
-      else if (event.key === "Escape") { event.preventDefault(); cancel(); }
-    }}
-    onBlur={() => { if (!doneRef.current) void commit(false); }}
-    style={invalidFlash ? { outline: "2px solid var(--danger)", outlineOffset: 1 } : undefined}
-  />;
+
+  return (
+    <input
+      ref={inputRef}
+      data-spec-grid-pos={`${gridRow}:${gridCol}`}
+      className="spec-count-input"
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      value={draft}
+      aria-label={`${label} — đang sửa, Enter để lưu, Escape để hủy`}
+      onChange={(event) => {
+        const raw = event.target.value;
+        if (/[^0-9]/.test(raw)) {
+          setInvalidFlash(true);
+          setDraft(raw.replace(/[^0-9]/g, ""));
+          return;
+        }
+        setInvalidFlash(false);
+        setDraft(raw);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void commit("stay");
+        } else if (event.key === "Tab") {
+          event.preventDefault();
+          void commit(event.shiftKey ? "prev" : "next");
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        }
+      }}
+      onBlur={() => {
+        if (!doneRef.current) void commit("stay");
+      }}
+      style={invalidFlash ? { outline: "2px solid var(--danger)", outlineOffset: 1 } : undefined}
+    />
+  );
 }
 
 // Cột "Tổng" duy nhất của một dòng bảng đặc tả: tổng số lệnh hỏi của dòng
@@ -1593,70 +1874,73 @@ function clearMatrixDraft(key: string): void {
   try { window.sessionStorage.removeItem(key); } catch { /* bỏ qua */ }
 }
 
-function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: BankLesson[]; onDone: () => void }) {
+function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Matrix; lessons: BankLesson[]; onDone: () => void; focusNonce?: number }) {
   const queryClient = useQueryClient();
+  const formRef = useRef<HTMLFormElement>(null);
+  const specTableRef = useRef<HTMLTableElement>(null);
   const draftKey = `ht-matrix-draft-real-${initial?.id ?? "new"}`;
+  const [currentPeriod] = useState(() => detectCurrentSchoolPeriod());
+  const periodOptions = useMemo(() => getPeriodOptionList(currentPeriod.schoolYear), [currentPeriod.schoolYear]);
   const [restoredDraft] = useState<MatrixDraft | null>(() => readMatrixDraft(draftKey));
   const [draftRestored, setDraftRestored] = useState(restoredDraft !== null);
-  const [title, setTitle] = useState(restoredDraft?.title ?? initial?.title ?? "");
+  const [periodCode, setPeriodCode] = useState<SchoolPeriodCode>(() => (initial || restoredDraft ? "CUSTOM" : currentPeriod.code));
+  const [title, setTitle] = useState(() => restoredDraft?.title ?? initial?.title ?? currentPeriod.defaultTitle);
   const [grade, setGrade] = useState(() => restoredDraft?.grade || initial?.grade || gradeOptions(lessons)[0] || "Lớp 10");
   const matrixGradeOptions = [...new Set([...BASIC_CLASS_PRESETS, ...gradeOptions(lessons, initial?.grade)])];
   const [newLessonTitle, setNewLessonTitle] = useState("");
   const addLessonInline = useMutation({ mutationFn: () => api.saveBankLesson({ grade, chapter: "", title: newLessonTitle.trim() }), onSuccess: async () => { setNewLessonTitle(""); await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); toast.success("Đã thêm bài học", `Bài học đã vào danh mục ${grade} — chọn bài trong bảng ma trận.`); }, onError: (error) => toast.fromError(error, "Không thêm được bài học") });
-  const [duration, setDuration] = useState(restoredDraft?.durationMinutes ?? initial?.durationMinutes ?? 60);
-  // Hoán vị khi sinh đề KHÔNG còn công tắc ở form ma trận nữa (trùng với
-  // hai lựa chọn trong panel "Trộn đề này thành nhiều mã đề" của Đề đã
-  // tạo): ma trận cũ giữ nguyên giá trị đã lưu, ma trận mới dùng mặc
-  // định của hệ thống — cả hai đều bật (true/true, khớp mặc định của
-  // cột trong cơ sở dữ liệu).
+  const [duration, setDuration] = useState(() => restoredDraft?.durationMinutes ?? initial?.durationMinutes ?? currentPeriod.durationMinutes);
   const shuffleQuestions = initial?.shuffleQuestions ?? true;
   const shuffleOptions = initial?.shuffleOptions ?? true;
   const [points, setPoints] = useState<Record<QuestionType, number>>(restoredDraft?.points ?? initial?.sectionPoints ?? { ...DEFAULT_SECTION_POINTS });
   const lessonOptions = lessons.filter((item) => item.grade === grade);
-  const computeInitialSpecRows = (): SpecRow[] => {
+  const manualCountsEditedRef = useRef(Boolean(initial || restoredDraft));
+  const computeInitialSpecRows = (targetGrade?: string, targetPeriod?: SchoolPeriodCode, targetPoints?: Record<QuestionType, number>): SpecRow[] => {
     const rows = initial ? rowsToSpec(initial.rows) : [];
     if (!rows.length) {
-      const first = lessons.find((item) => item.grade === (initial?.grade ?? gradeOptions(lessons)[0] ?? ""));
-      return [{ lesson: first?.title ?? "", counts: emptySpecCounts() }];
+      const g = targetGrade ?? initial?.grade ?? gradeOptions(lessons)[0] ?? "Lớp 10";
+      const gLessons = lessons.filter((item) => item.grade === g);
+      return buildSuggestedSpecRows(gLessons, targetPeriod ?? currentPeriod.code, targetPoints ?? DEFAULT_SECTION_POINTS);
     }
     const order = new Map(lessons.filter((item) => item.grade === (initial?.grade ?? "")).map((item, index) => [item.title, index]));
     return rows.sort((a, b) => (order.get(a.lesson) ?? 999) - (order.get(b.lesson) ?? 999));
   };
   const [specRows, setSpecRows] = useState<SpecRow[]>(() => restoredDraft?.specRows ?? computeInitialSpecRows());
   const [editingCellKey, setEditingCellKey] = useState<string | null>(null);
-  // Id của ma trận trên máy chủ: ma trận đã có dùng id của nó; ma trận mới
-  // được TỰ TẠO trên máy chủ ngay ở lần tự lưu đầu tiên đủ điều kiện (đã
-  // có tên đề và ít nhất một dòng hợp lệ) để số câu không còn chỉ nằm ở
-  // form. savedIdRef cho các closure bất đồng bộ đọc id mới nhất.
   const [savedId, setSavedId] = useState<number | undefined>(initial?.id);
   const savedIdRef = useRef(savedId);
   const specRowsRef = useRef(specRows);
+  useEffect(() => {
+    if (focusNonce > 0) {
+      requestAnimationFrame(() => pulseHighlightElement(formRef.current));
+    }
+  }, [focusNonce]);
   const updateSpecRows = (updater: (current: SpecRow[]) => SpecRow[]) => {
     const next = updater(specRowsRef.current);
     specRowsRef.current = next;
     setSpecRows(next);
   };
   useEffect(() => { specRowsRef.current = specRows; }, [specRows]);
-  // Tự ghi bản nháp sau mỗi thay đổi (bỏ qua lần dựng đầu tiên: lúc đó
-  // state chính là bản đã lưu hoặc chính bản nháp vừa khôi phục).
   const draftMountRef = useRef(false);
   useEffect(() => {
     if (!draftMountRef.current) { draftMountRef.current = true; return; }
     writeMatrixDraft(draftKey, { title, grade, durationMinutes: duration, points, specRows });
-    // draftKey cố định trong suốt vòng đời của form.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, grade, duration, points, specRows]);
   const discardDraft = () => {
     clearMatrixDraft(draftKey);
-    // Bỏ qua đúng một lần ghi nháp do chính thao tác đặt lại này gây ra,
-    // để bản vừa bỏ không tự ghi lại thành "bản nháp" mới.
     draftMountRef.current = false;
     setDraftRestored(false);
-    setTitle(initial?.title ?? "");
-    setGrade(initial?.grade ?? gradeOptions(lessons)[0] ?? "Lớp 10");
-    setDuration(initial?.durationMinutes ?? 60);
-    setPoints(initial?.sectionPoints ?? { ...DEFAULT_SECTION_POINTS });
-    const fresh = computeInitialSpecRows();
+    manualCountsEditedRef.current = Boolean(initial);
+    const nextPeriod: SchoolPeriodCode = initial ? "CUSTOM" : currentPeriod.code;
+    setPeriodCode(nextPeriod);
+    setTitle(initial?.title ?? currentPeriod.defaultTitle);
+    const nextGrade = initial?.grade ?? gradeOptions(lessons)[0] ?? "Lớp 10";
+    setGrade(nextGrade);
+    setDuration(initial?.durationMinutes ?? currentPeriod.durationMinutes);
+    const nextPoints = initial?.sectionPoints ?? { ...DEFAULT_SECTION_POINTS };
+    setPoints(nextPoints);
+    const fresh = computeInitialSpecRows(nextGrade, nextPeriod, nextPoints);
     specRowsRef.current = fresh;
     setSpecRows(fresh);
     savedIdRef.current = initial?.id;
@@ -1666,32 +1950,51 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
   const grand = calcSpec(specRows, points, typeTotals);
   const totalQuestions = specRows.reduce((sum, row) => sum + TYPE_ORDER.reduce((rowSum, type) => rowSum + row.counts[type].reduce((a, b) => a + b, 0), 0), 0);
   const totalAssignedPoints = TYPE_ORDER.reduce((sum, type) => sum + (points[type] || 0), 0);
-  // Ô chọn bài của MỌI dòng luôn sổ đủ danh mục của khối (nhóm theo chương)
-  // — kể cả bài đã có dòng khác — để giáo viên tự chọn bất kỳ bài nào; chọn
-  // trùng bài thì chỉ hiện ghi chú nhẹ dưới ô chọn, không chặn cứng.
   const patchLesson = (index: number, lesson: string) => {
+    manualCountsEditedRef.current = true;
     updateSpecRows((current) => current.map((row, i) => i === index ? { ...row, lesson } : row));
-    // Dòng mới vừa được chọn bài: các số câu đã gõ trực tiếp vào dòng đó
-    // trước đây chưa lưu bền được (dòng chưa có bài thì buildFlatRows bỏ
-    // qua) — chọn bài xong là chạy luôn cùng đường lưu trực tiếp để số
-    // của dòng mới xuống máy chủ ngay, khỏi chờ nút Lưu ma trận. Áp cho
-    // cả ma trận mới: persistInlineEdit tự tạo ma trận khi đủ điều kiện.
     if (lesson) void persistInlineEditRef.current?.();
   };
   const persistInlineEditRef = useRef<(() => Promise<boolean>) | null>(null);
-  const patchCount = (index: number, type: QuestionType, level: number, value: number) => updateSpecRows((current) => current.map((row, i) => {
-    if (i !== index) return row;
-    return { ...row, counts: { ...row.counts, [type]: row.counts[type].map((count, li) => li === level ? value : count) } };
-  }));
-  // Bấm + thêm dòng: dòng mới luôn để TRỐNG ô bài học để giáo viên tự chọn
-  // bài mình muốn (kể cả bài không theo thứ tự số, ví dụ đang có Bài 5 vẫn
-  // thêm được Bài 8) — không tự gán bài mặc định theo thứ tự số bài nữa.
+  const patchCount = (index: number, type: QuestionType, level: number, value: number) => {
+    manualCountsEditedRef.current = true;
+    updateSpecRows((current) => current.map((row, i) => {
+      if (i !== index) return row;
+      return { ...row, counts: { ...row.counts, [type]: row.counts[type].map((count, li) => li === level ? value : count) } };
+    }));
+  };
   const addRow = (afterIndex: number) => {
+    manualCountsEditedRef.current = true;
     updateSpecRows((current) => { const next = [...current]; next.splice(Math.min(afterIndex + 1, next.length), 0, { lesson: "", counts: emptySpecCounts() }); return next; });
   };
-  const removeRow = (index: number) => updateSpecRows((current) => current.length <= 1 ? current : current.filter((_row, i) => i !== index));
+  const removeRow = (index: number) => {
+    manualCountsEditedRef.current = true;
+    updateSpecRows((current) => current.length <= 1 ? current : current.filter((_row, i) => i !== index));
+  };
+  const applySmartSuggestion = (targetGrade = grade, targetPeriod = periodCode, targetPoints = points) => {
+    const gLessons = lessons.filter((item) => item.grade === targetGrade);
+    const suggested = buildSuggestedSpecRows(gLessons, targetPeriod, targetPoints);
+    specRowsRef.current = suggested;
+    setSpecRows(suggested);
+    manualCountsEditedRef.current = false;
+  };
+  const changePeriod = (nextCode: SchoolPeriodCode) => {
+    setPeriodCode(nextCode);
+    const meta = periodOptions.find((p) => p.code === nextCode);
+    if (meta && nextCode !== "CUSTOM") {
+      setTitle(meta.defaultTitle);
+      setDuration(meta.durationMinutes);
+    }
+    if (!initial && !manualCountsEditedRef.current && nextCode !== "CUSTOM") {
+      applySmartSuggestion(grade, nextCode, points);
+    }
+  };
   const changeGrade = (nextGrade: string) => {
     setGrade(nextGrade);
+    if (!initial && !manualCountsEditedRef.current) {
+      applySmartSuggestion(nextGrade, periodCode, points);
+      return;
+    }
     const first = lessons.find((item) => item.grade === nextGrade);
     const fresh = [{ lesson: first?.title ?? "", counts: emptySpecCounts() }];
     specRowsRef.current = fresh;
@@ -1759,6 +2062,10 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
   useEffect(() => { persistInlineEditRef.current = persistInlineEdit; });
   const orderedCellKeys = specRows.flatMap((_row, i) => TYPE_ORDER.flatMap((type) => [0, 1, 2, 3].map((level) => `${i}|${type}|${level}`)));
   const nextCellKey = (key: string): string | null => orderedCellKeys[orderedCellKeys.indexOf(key) + 1] ?? null;
+  const prevCellKey = (key: string): string | null => {
+    const idx = orderedCellKeys.indexOf(key);
+    return idx > 0 ? (orderedCellKeys[idx - 1] ?? null) : null;
+  };
   const save = useMutation({ mutationFn: () => api.saveExamMatrix({ id: savedIdRef.current ?? initial?.id, title, grade, durationMinutes: duration, shuffleQuestions, shuffleOptions, sectionPoints: points, rows: flatRows }), onSuccess: async () => { clearMatrixDraft(draftKey); await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); toast.success(initial || savedIdRef.current ? "Đã lưu thay đổi ma trận" : "Đã tạo ma trận đề", `“${title}” đã sẵn sàng để tạo mã đề.`); onDone(); }, onError: (error) => toast.fromError(error, "Không lưu được ma trận") });
   // Nhóm các dòng theo chương của khối đang chọn. Duyệt TỪNG dòng (không
   // tra theo bài) nên dòng mới chưa chọn bài, dòng chọn trùng bài và dòng
@@ -1783,13 +2090,33 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
   const unallocated = TYPE_ORDER.filter((type) => (points[type] || 0) > 0 && typeTotals[type] === 0);
   const unpointed = TYPE_ORDER.filter((type) => typeTotals[type] > 0 && !(points[type] > 0));
 
+  const visibleDisplayRows = displayGroups.flatMap((g) => g.rows);
+  const navigateGridCell = (fromGridRow: number, fromGridCol: number, dRow: number, dCol: number) => {
+    const totalRows = visibleDisplayRows.length;
+    const totalCols = 16;
+    if (!totalRows) return;
+    let nextRow = fromGridRow + dRow;
+    let nextCol = fromGridCol + dCol;
+    if (nextCol >= totalCols) { nextCol = 0; nextRow += 1; }
+    else if (nextCol < 0) { nextCol = totalCols - 1; nextRow -= 1; }
+    if (nextRow < 0 || nextRow >= totalRows) return;
+    const root = specTableRef.current ?? formRef.current;
+    const target = root?.querySelector<HTMLElement>(`[data-spec-grid-pos="${nextRow}:${nextCol}"]`);
+    target?.focus();
+  };
+
   const renderTableRow = (row: SpecRow) => {
     const index = specRows.indexOf(row);
+    const gridRow = visibleDisplayRows.indexOf(row);
     const calc = calcSpec([row], points, typeTotals);
     const duplicate = row.lesson !== "" && specRows.some((other, i) => i !== index && other.lesson === row.lesson);
     return <tr className="spec-lesson-row" key={`table-${index}`}>
       <td className="spec-lesson-cell"><select value={row.lesson} onChange={(event) => patchLesson(index, event.target.value)} required aria-label={`Bài học — dòng ${index + 1} (bảng đặc tả)`} disabled={!lessonOptions.length}><option value="">— Tự chọn bài học —</option><LessonOptions lessons={lessonOptions} /></select>{duplicate ? <small className="spec-dup-note">Bài này đã có một dòng khác trong bảng — khi lưu, hai dòng sẽ được cộng gộp theo từng ô.</small> : null}</td>
-      {TYPE_ORDER.map((type) => [0, 1, 2, 3].map((level) => <td className="spec-cell" key={`${type}-${level}`}><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (bảng đặc tả)`} cellKey={`${index}|${type}|${level}`} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(`${index}|${type}|${level}`)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></td>))}
+      {TYPE_ORDER.map((type, typeIdx) => [0, 1, 2, 3].map((level) => {
+        const gridCol = typeIdx * 4 + level;
+        const cKey = `${index}|${type}|${level}`;
+        return <td className="spec-cell" key={`${type}-${level}`}><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (bảng đặc tả)`} cellKey={cKey} gridRow={gridRow} gridCol={gridCol} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(cKey)} prevKey={prevCellKey(cKey)} onNavigateCell={(dR, dC) => navigateGridCell(gridRow, gridCol, dR, dC)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></td>;
+      }))}
       <SpecTotalsCells calc={calc} />
       <td className="spec-actions"><button type="button" className="icon-button" aria-label={`Thêm dòng bài học mới (tự chọn bài) dưới dòng ${index + 1}`} onClick={() => addRow(index)}>+</button><button type="button" className="icon-button" aria-label={`Xóa dòng bài ${row.lesson || index + 1}`} onClick={() => removeRow(index)} disabled={specRows.length <= 1}>×</button></td>
     </tr>;
@@ -1797,27 +2124,61 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
 
   const renderStackRow = (row: SpecRow) => {
     const index = specRows.indexOf(row);
+    const gridRow = visibleDisplayRows.indexOf(row);
     const calc = calcSpec([row], points, typeTotals);
     const duplicate = row.lesson !== "" && specRows.some((other, i) => i !== index && other.lesson === row.lesson);
     return <div className="spec-card" key={`stack-${index}`}>
       <label><span>Bài học — sổ theo chương của {grade} <span className="required-mark" aria-hidden="true">*</span></span><select value={row.lesson} onChange={(event) => patchLesson(index, event.target.value)} required aria-label={`Bài học — dòng ${index + 1} (thẻ thu gọn)`} disabled={!lessonOptions.length}><option value="">— Tự chọn bài học —</option><LessonOptions lessons={lessonOptions} /></select></label>
       {duplicate ? <p className="spec-dup-note">Bài này đã có một dòng khác trong bảng — khi lưu, hai dòng sẽ được cộng gộp theo từng ô.</p> : null}
-      {TYPE_ORDER.map((type) => <fieldset key={type}><legend>{TYPE_FULL_LABELS[type]}</legend><div className="spec-level-grid">{[0, 1, 2, 3].map((level) => <label key={level}><span>{LEVEL_SHORT[level]}</span><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (thẻ thu gọn)`} cellKey={`${index}|${type}|${level}`} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(`${index}|${type}|${level}`)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></label>)}</div></fieldset>)}
+      {TYPE_ORDER.map((type, typeIdx) => <fieldset key={type}><legend>{TYPE_FULL_LABELS[type]}</legend><div className="spec-level-grid">{[0, 1, 2, 3].map((level) => {
+        const gridCol = typeIdx * 4 + level;
+        const cKey = `${index}|${type}|${level}`;
+        return <label key={level}><span>{LEVEL_SHORT[level]}</span><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (thẻ thu gọn)`} cellKey={cKey} gridRow={gridRow} gridCol={gridCol} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(cKey)} prevKey={prevCellKey(cKey)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></label>;
+      })}</div></fieldset>)}
       <p className="spec-card-total">Tổng dòng: <b>{calc.totalCommands} lệnh hỏi</b> · {fmtPoints(calc.totalPoints)} điểm</p>
       <div className="spec-card-actions"><button type="button" className="secondary" onClick={() => addRow(index)}>+ Thêm dòng mới (tự chọn bài)</button><button type="button" className="text-button muted" onClick={() => removeRow(index)} disabled={specRows.length <= 1}>Xóa dòng</button></div>
     </div>;
   };
 
-  return <form className="matrix-editor" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+  return <form ref={formRef} className="matrix-editor" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
     <header><div><span>{initial ? "Chỉnh ma trận" : "Ma trận mới"}</span><h2>Bảng đặc tả ma trận</h2></div><button type="button" className="text-button" onClick={onDone}>Đóng</button></header>
     {draftRestored ? <p className="form-note" role="status"><b>Đã khôi phục số liệu chưa bấm “Lưu ma trận” từ lần trước</b> — các số này đang nằm ở bản nháp trên trình duyệt này (và sẽ tự lưu lên máy chủ khi đủ điều kiện). Bấm “Lưu ma trận” để chốt, hoặc <button type="button" className="text-button" onClick={discardDraft}>bỏ bản nháp{initial ? " và quay về bản đã lưu" : ""}</button>.</p> : null}
     <div className="bank-form-grid">
-      <label><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Kiểm tra giữa kỳ I" /></label>
+      <label style={{ gridColumn: "1 / -1" }}>
+        <span>Kỳ kiểm tra (tự canh theo thời gian năm học)</span>
+        <select value={periodCode} onChange={(e) => changePeriod(e.target.value as SchoolPeriodCode)} aria-label="Kỳ kiểm tra (tự canh theo thời gian năm học)">
+          {periodOptions.map((opt) => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+        </select>
+      </label>
+      <label><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input value={title} onChange={(e) => { setTitle(e.target.value); setPeriodCode("CUSTOM"); }} required placeholder="Kiểm tra giữa kỳ I" /></label>
       <label><span>Khối lớp — chọn trước, bài học sổ theo khối này</span><select value={grade} onChange={(e) => changeGrade(e.target.value)}>{matrixGradeOptions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
       <label><span>Thời gian (phút)</span><input type="number" min="5" max="300" value={duration} onChange={(e) => setDuration(Number(e.target.value))} /></label>
     </div>
     <div className="section-points">
-      <h3>Chia điểm từng phần</h3>
+      <div className="section-points-head">
+        <h3 style={{ margin: 0 }}>Chia điểm từng phần</h3>
+        <div className="section-points-presets">
+          {SECTION_POINTS_PRESETS.map((preset) => {
+            const active = TYPE_ORDER.every((t) => points[t] === preset.points[t]);
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={active ? "primary" : "secondary"}
+                onClick={() => {
+                  const nextPts = { ...preset.points };
+                  setPoints(nextPts);
+                  if (!initial && !manualCountsEditedRef.current) {
+                    applySmartSuggestion(grade, periodCode, nextPts);
+                  }
+                }}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div className="section-points-grid">
         {TYPE_ORDER.map((type, partIndex) => <label key={type}><span>Phần {ROMAN_PARTS[partIndex]} · {TYPE_FULL_LABELS[type]}</span><input type="number" min={0} max={100} step={0.25} value={points[type]} aria-label={`Điểm Phần ${ROMAN_PARTS[partIndex]} — ${TYPE_FULL_LABELS[type]}`} onChange={(e) => setPoints((current) => ({ ...current, [type]: Math.max(0, Number(e.target.value) || 0) }))} /></label>)}
         <div className="section-points-total"><span>Đã phân bổ (thang {fmtPoints(FULL_MARKS)}đ)</span><strong>{fmtPoints(totalAssignedPoints)}/{fmtPoints(FULL_MARKS)}đ</strong>{totalAssignedPoints < FULL_MARKS ? <small>Còn {fmtPoints(FULL_MARKS - totalAssignedPoints)}đ chưa gán vào phần nào</small> : totalAssignedPoints > FULL_MARKS ? <small>Vượt {fmtPoints(totalAssignedPoints - FULL_MARKS)}đ so với thang {fmtPoints(FULL_MARKS)}đ</small> : null}</div>
@@ -1827,7 +2188,23 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
       {unpointed.length ? <p className="error">Phần {unpointed.map((type) => TYPE_FULL_LABELS[type]).join(", ")} đã có câu trong bảng nhưng chưa gán điểm — các câu này đang tính 0 điểm. Hãy nhập điểm cho phần này ở mục “Chia điểm từng phần” phía trên.</p> : null}
     </div>
     {!lessonOptions.length ? <div className="form-note"><p><b>{grade} chưa có bài học nào trong danh mục.</b> Bạn vẫn lưu được ma trận trống này rồi bổ sung dòng sau; để sinh đề cần thêm bài học và câu hỏi đã duyệt. Thêm bài học ngay tại đây:</p><div className="row-actions"><label><span>Tên bài học mới <span className="required-mark" aria-hidden="true">*</span></span><input value={newLessonTitle} onChange={(e) => setNewLessonTitle(e.target.value)} placeholder="Tên bài học, ví dụ: Bài 1. Mệnh đề" aria-label="Tên bài học mới" /></label><button type="button" className="secondary" disabled={addLessonInline.isPending || newLessonTitle.trim().length < 2} onClick={() => addLessonInline.mutate()}>{addLessonInline.isPending ? "Đang thêm…" : "+ Thêm bài học"}</button></div>{addLessonInline.error ? <p className="error">{String(addLessonInline.error)}</p> : null}</div> : <>
-      <div className="spec-desktop"><div className="spec-table-scroll"><table className="spec-table">
+      <div className="spec-quick-guide" role="note">
+        <span style={{ flex: 1 }}>
+          💡 <b>Cách điền nhanh:</b> Rê chuột vào ô bất kỳ — bấm chọn rồi gõ số luôn (hoặc nhấp đúp) để sửa số câu · Phím <b>Tab / Mũi tên</b> để chuyển ô · <b>Enter</b> hoặc bấm ra ngoài tự lưu.
+        </span>
+        <button
+          type="button"
+          className="secondary"
+          style={{ padding: "5px 11px", fontSize: 12.5, fontWeight: 700, whiteSpace: "nowrap" }}
+          onClick={() => {
+            applySmartSuggestion(grade, periodCode, points);
+            toast.success("Đã gợi ý khung ma trận", `Đã điền sẵn các bài học ${grade} và phân bổ số câu cân đối khớp thang 10 điểm.`);
+          }}
+        >
+          ✨ Gợi ý khung bài học &amp; số câu cho kỳ này
+        </button>
+      </div>
+      <div className="spec-desktop"><div className="spec-table-scroll"><table ref={specTableRef} className="spec-table">
         <thead>
           <tr><th rowSpan={3} className="spec-content-head">Chủ đề / Nội dung</th><th colSpan={16}>Dạng thức câu hỏi</th><th rowSpan={3} className="spec-num">Tổng</th><th rowSpan={3}><span className="sr-only">Thao tác dòng</span></th></tr>
           <tr>{TYPE_ORDER.map((type) => <th key={type} colSpan={4}>{TYPE_FULL_LABELS[type]}</th>)}</tr>
@@ -1861,7 +2238,6 @@ function MatrixForm({ initial, lessons, onDone }: { initial?: Matrix; lessons: B
         <div className="spec-mobile-total"><b>Tổng số lệnh hỏi: {grand.totalCommands}</b><span>Tổng điểm đã phân bổ: {fmtPoints(grand.totalPoints)}đ{grand.totalPoints < FULL_MARKS ? ` · còn ${fmtPoints(FULL_MARKS - grand.totalPoints)}đ chưa phân bổ` : ""}</span></div>
       </div>
     </>}
-    <p className="form-note">Nhấp đúp vào ô số để sửa — Enter hoặc bấm ra ngoài là <b>tự lưu ngay</b>: ma trận đủ điều kiện thì lưu thẳng lên máy chủ, chưa đủ thì số vẫn được giữ ở bản nháp trên trình duyệt này nên tải lại trang không mất. Escape để hủy.</p>
     <p className="form-note">Bấm <b>+ Thêm dòng bài học</b> sẽ thêm một dòng trống ở nhóm “Dòng mới” cuối bảng — bấm vào ô bài học của dòng đó và <b>tự chọn bài</b> theo Khối → Chương → Bài, kể cả bài không theo thứ tự số bài. Chưa chọn bài thì chưa lưu được ma trận.</p>
     <button type="button" className="secondary" disabled={!lessonOptions.length} onClick={() => addRow(specRows.length - 1)}>+ Thêm dòng bài học (tự chọn bài)</button>
     <p className="form-note">Hệ thống bốc câu ngẫu nhiên thuần bằng code (không dùng AI) đúng từng ô của bảng: đúng bài, đúng dạng, đúng mức, chỉ lấy câu đã duyệt. Đề xếp theo Phần I → II → III → IV, mức tăng dần; hoán vị không đẩy câu khó lên trước câu dễ cùng phần. Mỗi mã đề tải được .tex/.pdf, hoặc mở cho học sinh làm ngay trong app.</p>
@@ -1904,10 +2280,29 @@ function MatrixCard({ matrix, onEdit }: { matrix: Matrix; onEdit: () => void }) 
   return <article><header><div><span>{matrix.grade} · {matrix.durationMinutes} phút</span><h3>{matrix.title}</h3></div><strong>{matrix.rows.reduce((sum, row) => sum + row.quantity, 0)} câu</strong></header><div className="matrix-points"><span><b>{fmtPoints(specGrand.totalPoints)} điểm</b> · {specGrand.totalCommands} lệnh hỏi</span></div><div className="matrix-summary">{matrix.rows.map((row) => <span key={row.id}>{row.lesson} · {typeLabels[row.questionType]} · M{row.level} × {row.quantity}</span>)}</div><div className="matrix-gen-controls"><label><span>Số mã đề</span><input type="number" min={1} max={8} value={versionCount} onChange={(e) => setVersionCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} aria-label={`Số mã đề cho ma trận ${matrix.title}`} /></label><label><span>Mã bắt đầu (trống = ngẫu nhiên)</span><input type="number" min={1} max={999} value={firstCode} onChange={(e) => setFirstCode(e.target.value)} placeholder="101" aria-label={`Mã đề bắt đầu cho ma trận ${matrix.title}`} /></label></div><footer><button className="primary" onClick={() => generate.mutate()} disabled={generate.isPending}>{generate.isPending ? "Đang bốc câu…" : versionCount > 1 ? `Sinh ${versionCount} mã đề` : "Sinh đề từ ma trận"}</button><button className="secondary" onClick={onEdit}>Sửa</button><button className="text-button muted" onClick={() => remove.mutate()}>Xóa</button></footer>{generate.data && !generate.data.ok ? <div className="matrix-shortage" role="alert"><b>Chưa sinh được đề — ngân hàng chưa đủ câu đạt chuẩn cho các ô sau:</b>{generate.data.blockedReason ? <p>{generate.data.blockedReason}</p> : <ul>{generate.data.shortages.map((item, shortageIndex) => <li key={`${shortageIndex}-${item.lesson}-${item.questionType}-${item.level}`}>{item.lesson} · {typeLabels[item.questionType]} · Mức {item.level}: cần {item.required}, hiện có {item.available} câu đạt chuẩn — <strong>thiếu {item.missing}</strong>{item.invalidCount ? `; ngoài ra ${item.invalidCount} câu bị loại vì chưa đạt chuẩn (xem chi tiết bên dưới)` : ""}.</li>)}</ul>}{generate.data.excluded.length ? <div className="matrix-shortage-excluded"><span>Một số câu trong các ô liên quan đã bị loại vì chưa đạt chuẩn:</span><ul>{generate.data.excluded.slice(0, 5).map((item, excludedIndex) => <li key={`${excludedIndex}-${item.id}`}>#{item.id} ({item.lesson}): {item.errors[0] ?? "chưa đạt chuẩn"}<ExcludedVideoNote questionId={item.id} /></li>)}</ul>{generate.data.excluded.length > 5 ? <span>…và {generate.data.excluded.length - 5} câu nữa — mở Ngân hàng câu hỏi để xem đủ.</span> : null}</div> : null}<p className="matrix-shortage-note">Bổ sung hoặc duyệt thêm câu đúng bài, đúng dạng và đúng mức còn thiếu rồi bấm sinh đề lại. Không có mã đề dở dang nào được tạo trong lần này.</p></div> : null}{generate.error ? <p className="error">{formatActionError(generate.error)}</p> : null}</article>;
 }
 
-function Matrices({ data }: { data: BankData }) {
+function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: BankData; openNewNonce?: number; focusFirstCardNonce?: number }) {
   const [editing, setEditing] = useState<Matrix | "new" | null>(null);
-  if (editing) return <MatrixForm initial={editing === "new" ? undefined : editing} lessons={data.lessons} onDone={() => setEditing(null)} />;
-  return <section><header className="bank-section-head"><div><span>Lọc theo bài học · dạng · mức độ · chỉ câu đã duyệt</span><h2>Ma trận đề</h2></div><button className="primary" onClick={() => setEditing("new")}>+ Tạo ma trận</button></header><div className="matrix-list">{data.matrices.map((matrix) => <MatrixCard key={matrix.id} matrix={matrix} onEdit={() => setEditing(matrix)} />)}</div>{!data.matrices.length ? <div className="inline-empty"><b>Chưa có ma trận.</b><span>Tạo ma trận sau khi thư viện đã có đủ câu đã duyệt theo từng mức.</span></div> : null}</section>;
+  const [formFocusNonce, setFormFocusNonce] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (openNewNonce > 0) {
+      setEditing("new");
+      setFormFocusNonce((n) => n + 1);
+    }
+  }, [openNewNonce]);
+  useEffect(() => {
+    if (focusFirstCardNonce > 0) {
+      setEditing(null);
+      requestAnimationFrame(() => {
+        const firstCard = listRef.current?.querySelector<HTMLElement>("article");
+        pulseHighlightElement(firstCard ?? listRef.current);
+        const genBtn = firstCard?.querySelector<HTMLElement>("footer button.primary");
+        if (genBtn) pulseHighlightElement(genBtn);
+      });
+    }
+  }, [focusFirstCardNonce]);
+  if (editing) return <MatrixForm initial={editing === "new" ? undefined : editing} lessons={data.lessons} onDone={() => setEditing(null)} focusNonce={formFocusNonce} />;
+  return <section><header className="bank-section-head"><div><span>Lọc theo bài học · dạng · mức độ · chỉ câu đã duyệt</span><h2>Ma trận đề</h2></div><button className="primary" onClick={() => setEditing("new")}>+ Tạo ma trận</button></header><div ref={listRef} className="matrix-list">{data.matrices.map((matrix) => <MatrixCard key={matrix.id} matrix={matrix} onEdit={() => setEditing(matrix)} />)}</div>{!data.matrices.length ? <div className="inline-empty"><b>Chưa có ma trận.</b><span>Tạo ma trận sau khi thư viện đã có đủ câu đã duyệt theo từng mức.</span></div> : null}</section>;
 }
 
 // ===== Đổi câu hỏi trong đề đã tạo =====
@@ -2801,6 +3196,61 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const allowedTabs = tabsFor(effectiveVariant, isTeacher);
   const tab = allowedTabs.includes(legacyTab) ? legacyTab : allowedTabs[0] ?? "questions";
   const setTab = (next: BankTab) => { setInternalTab(next); onTabChange?.(next); };
+  const sectionRootRef = useRef<HTMLElement>(null);
+  const [openNewMatrixNonce, setOpenNewMatrixNonce] = useState(0);
+  const [focusFirstMatrixNonce, setFocusFirstMatrixNonce] = useState(0);
+  useEffect(() => {
+    const handleTarget = (target: string) => {
+      if (target === "bank-add-question" && effectiveVariant === "bank") {
+        setTab("questions");
+        requestAnimationFrame(() => {
+          const toolbar =
+            sectionRootRef.current?.querySelector<HTMLElement>(".bank-section-head") ??
+            sectionRootRef.current?.querySelector<HTMLElement>(".bank-filters") ??
+            sectionRootRef.current;
+          pulseHighlightElement(toolbar);
+        });
+      } else if (target === "matrix-new" && effectiveVariant === "exams") {
+        setTab("matrices");
+        setOpenNewMatrixNonce((n) => n + 1);
+      } else if (target === "matrix-generate" && effectiveVariant === "exams") {
+        setTab("matrices");
+        setFocusFirstMatrixNonce((n) => n + 1);
+      } else if (target === "exams-list" && effectiveVariant === "exams") {
+        setTab("exams");
+        requestAnimationFrame(() => {
+          const el =
+            sectionRootRef.current?.querySelector<HTMLElement>(".bank-section-head") ??
+            sectionRootRef.current;
+          pulseHighlightElement(el);
+        });
+      }
+    };
+    const onJump = (ev: Event) => {
+      const target = (ev as CustomEvent<{ target?: string }>).detail?.target;
+      if (!target) return;
+      handleTarget(target);
+      try {
+        const w = window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } };
+        if (w.__htTeacherJumpPending?.target === target) delete w.__htTeacherJumpPending;
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("ht-teacher-jump", onJump);
+    try {
+      const w = window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } };
+      if (w.__htTeacherJumpPending && Date.now() - w.__htTeacherJumpPending.ts < 3000) {
+        const pendingTarget = w.__htTeacherJumpPending.target;
+        delete w.__htTeacherJumpPending;
+        handleTarget(pendingTarget);
+      }
+    } catch {
+      // ignore
+    }
+    return () => window.removeEventListener("ht-teacher-jump", onJump);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveVariant]);
   const [search, setSearch] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType | "">("");
   const [level, setLevel] = useState<number | "">("");
@@ -2852,7 +3302,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   } : null;
   const bulkTotal = visibilityFilter === "all" ? (results.data?.pages[0]?.questionTotal ?? null) : null;
   const lessonFilterOptions = gradeFilter ? data.lessons.filter((item) => item.grade === gradeFilter) : data.lessons;
-  return <section className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Kho video</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Nhập câu hỏi, duyệt bản nháp theo cây khối → chương → bài.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
+  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Kho video</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Nhập câu hỏi, duyệt bản nháp theo cây khối → chương → bài.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
     <input aria-label="Tìm câu hỏi" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm theo nội dung câu hỏi, bài, TeX hoặc thẻ…" />
     <select aria-label="Lọc theo khối" value={gradeFilter} onChange={(e) => { setGradeFilter(e.target.value); setLessonFilter(""); }}><option value="">Tất cả khối</option>{gradeOptions(data.lessons).map((item) => <option key={item} value={item}>{item}</option>)}</select>
     <select aria-label="Lọc theo bài học" value={lessonFilter} onChange={(e) => { const value = e.target.value; setLessonFilter(value); const pickedGrade = value.split("\u0000")[0]; if (pickedGrade) setGradeFilter(pickedGrade); }}><option value="">Tất cả bài học</option>{gradeOptions(lessonFilterOptions).map((grade) => chapterGroups(lessonFilterOptions.filter((item) => item.grade === grade)).map((group) => <optgroup key={`${grade}|${group.chapter}`} label={group.chapter ? `${grade} — ${group.chapter}` : grade}>{group.lessons.map((item) => <option key={item.id} value={`${item.grade}\u0000${item.title}`}>{item.title}</option>)}</optgroup>))}</select>
@@ -2861,7 +3311,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     <select aria-label="Lọc trạng thái" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as QuestionStatus | "")}><option value="">Tất cả trạng thái</option><option value="approved">Hoàn thiện</option><option value="draft">Nháp</option></select>
     <select aria-label="Lọc theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả loại</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select>
     {filtersActive ? <button type="button" className="secondary" onClick={clearFilters}>Xóa bộ lọc</button> : null}
-  </div></> : null}{tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} results={filtersActive ? { questions: visibleQuestions, total: visibilityFilter === "all" ? (results.data?.pages[0]?.questionTotal ?? 0) : visibleQuestions.length, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
+  </div></> : null}{tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} results={filtersActive ? { questions: visibleQuestions, total: visibilityFilter === "all" ? (results.data?.pages[0]?.questionTotal ?? 0) : visibleQuestions.length, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
 }
 
 export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamResult, showEmpty = false, hideList = false, profileCompleted, onRequireProfile, requestOpenExamId = null }: { accessCode?: string; sessionToken?: string; onOpenExam?: (examId: number | null) => void; onExamResult?: (info: { examTitle: string; score: number; total: number; wrongLessons: string[] }) => void; showEmpty?: boolean; hideList?: boolean; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; requestOpenExamId?: number | null } = {}) {

@@ -12,6 +12,13 @@ const IS_TOUCH_MOBILE_PICKER =
   (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 const TEX_INPUT_ACCEPT = IS_TOUCH_MOBILE_PICKER ? undefined : ".tex,.txt";
+const WORD_INPUT_ACCEPT =
+  ".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+function isWordFileName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return lower.endsWith(".docx") || lower.endsWith(".doc");
+}
 
 interface CreditPackage {
   id: string;
@@ -66,6 +73,7 @@ interface AnalyzeResponse {
   size: number;
   source_format?: "docx" | "tex";
   detected_exam_code?: string | null;
+  needs_ai_normalize?: boolean;
   total_questions: number;
   total_formulas?: number;
   total_images?: number;
@@ -73,6 +81,7 @@ interface AnalyzeResponse {
   parts: AnalyzePart[];
   normalized_tex?: string;
   ai_solved_count?: number;
+  ai_solved_keys?: Record<string, number[]>;
   ai_mode_used?: "solve_missing" | "full_normalize";
   ai_remaining_quota?: number | null;
 }
@@ -338,6 +347,7 @@ export function DocxShufflePanel() {
   const mtFileInputRef = useRef<HTMLInputElement | null>(null);
   const [mtStatus, setMtStatus] = useState<MathtypeServiceStatus | null>(null);
   const [mtConverting, setMtConverting] = useState<boolean>(false);
+  const [mtDragging, setMtDragging] = useState<boolean>(false);
   const [mtLastStats, setMtLastStats] = useState<MathtypeConvertResponse | null>(null);
 
   useEffect(() => {
@@ -556,8 +566,8 @@ export function DocxShufflePanel() {
   const handleSelectDocx = useCallback(
     async (chosen: File | null) => {
       if (!chosen) return;
-      if (!chosen.name.toLowerCase().endsWith(".docx")) {
-        toast.error("Định dạng chưa khớp", "Ở chế độ Word, chỉ nhận tệp .docx (hoặc chuyển sang tab LaTeX .tex).");
+      if (!isWordFileName(chosen.name)) {
+        toast.error("Định dạng chưa khớp", "Ở chế độ Word, chỉ nhận tệp .doc hoặc .docx (hoặc chuyển sang tab LaTeX .tex).");
         return;
       }
       setDocxFile(chosen);
@@ -692,8 +702,10 @@ export function DocxShufflePanel() {
     if (!analysis || sourceMode !== "tex") return 0;
     let cnt = 0;
     for (const p of analysis.parts) {
+      const solvedList = analysis.ai_solved_keys?.[p.part] ?? [];
       p.questions.forEach((q, qi) => {
-        if (q.answer_source === "ai_suggested" && !manualReviewedKeys[`${p.part}:${qi + 1}`]) {
+        const isAiSolved = q.answer_source === "ai_suggested" || solvedList.includes(q.index);
+        if (isAiSolved && !manualReviewedKeys[`${p.part}:${qi + 1}`]) {
           cnt += 1;
         }
       });
@@ -704,8 +716,8 @@ export function DocxShufflePanel() {
   const handleSelectTexFile = async (chosen: File | null) => {
     if (!chosen) return;
     const lower = chosen.name.toLocaleLowerCase("vi");
-    if (lower.endsWith(".docx")) {
-      toast.error("Đang ở chế độ LaTeX (.tex)", `"${chosen.name}" là tệp Word (.docx) — hãy chuyển sang chế độ Đề Word (.docx) ở trên.`);
+    if (lower.endsWith(".docx") || lower.endsWith(".doc")) {
+      toast.error("Đang ở chế độ LaTeX (.tex)", `"${chosen.name}" là tệp Word (.doc, .docx) — hãy chuyển sang chế độ Đề Word ở trên.`);
       return;
     }
     if (!lower.endsWith(".tex") && !lower.endsWith(".txt")) {
@@ -1071,7 +1083,7 @@ export function DocxShufflePanel() {
       <header className="studio-heading" style={{ marginBottom: 14 }}>
         <div>
           <span>Công cụ ra đề kiểm tra · Word & LaTeX</span>
-          <h1>Trộn đề Word (.docx) & LaTeX (.tex)</h1>
+          <h1>Trộn đề Word (.doc, .docx) & LaTeX (.tex)</h1>
           <p style={{ color: "var(--dim)", margin: "6px 0 0", fontSize: 14 }}>
             Tiền xử lý & xem trước miễn phí 100% — thấy đề chuẩn đẹp mới mở khóa tải trọn bộ về in.
           </p>
@@ -1144,6 +1156,25 @@ export function DocxShufflePanel() {
           )}
         </div>
       </header>
+
+      {!statusInfo.checking && !statusInfo.isOwner && statusInfo.billingEnabled ? (
+        <div
+          style={{
+            marginBottom: 14,
+            padding: "10px 14px",
+            borderRadius: 10,
+            background: "var(--surface-2)",
+            border: "1px solid var(--border)",
+            fontSize: 13,
+            lineHeight: 1.5,
+            color: "var(--text)",
+          }}
+        >
+          <b>Chính sách lượt tải:</b> Tải đề, phân tích &amp; xem trước miễn phí 100% — mỗi lần mở khóa tải trọn bộ đề trộn (.docx / .tex / .zip) tính 1 lượt. Tài khoản giáo viên mới được tặng sẵn{" "}
+          <b>{statusInfo.freeCreditsOnSignup} lượt miễn phí</b>; nạp thêm tự động qua VietQR (
+          {statusInfo.packages.map((p) => `${formatVnd(p.amountVnd)}/${p.credits} lượt`).join(" · ")}).
+        </div>
+      ) : null}
 
       {/* BẢNG ĐIỀU KHIỂN TOÀN QUYỀN CHO ADMIN (OWNER) */}
       {statusInfo.isOwner && adminOpen && adminData ? (
@@ -1368,10 +1399,10 @@ export function DocxShufflePanel() {
         </div>
       ) : null}
 
-      {/* CHỌN ĐỊNH DẠNG ĐỀ NGUỒN: WORD (.DOCX) HOẶC LATEX (.TEX) */}
+      {/* CHỌN ĐỊNH DẠNG ĐỀ NGUỒN: WORD (.DOC, .DOCX) HOẶC LATEX (.TEX) */}
       <nav className="bank-tabs" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", marginBottom: 14 }}>
         <button type="button" className={sourceMode === "docx" ? "active" : ""} onClick={() => switchSourceMode("docx")}>
-          📄 Trộn file Word (.docx) — Giữ 100% MathType & Hình
+          📄 Trộn file Word (.doc, .docx) — Giữ 100% MathType & Hình
         </button>
         <button type="button" className={sourceMode === "tex" ? "active" : ""} onClick={() => switchSourceMode("tex")}>
           ∑ Trộn file LaTeX (.tex) — ex_test & Ma trận (Xuất .tex + Word MathType)
@@ -1379,9 +1410,31 @@ export function DocxShufflePanel() {
       </nav>
 
       {/* HỘP CHUYỂN ĐỔI NHANH WORD EQUATION / TEX -> MATHTYPE EQUATION.DSMT4 */}
-      <div style={CARD_STYLE}>
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setMtDragging(true);
+        }}
+        onDragLeave={() => setMtDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setMtDragging(false);
+          const f = e.dataTransfer.files?.[0] ?? null;
+          if (!f) return;
+          if (!isWordFileName(f.name)) {
+            toast.error("Định dạng chưa khớp", "Vui lòng chọn hoặc kéo thả tệp Word (.doc, .docx).");
+            return;
+          }
+          void handleConvertBlobToMathtype(f, f.name);
+        }}
+        style={{
+          ...CARD_STYLE,
+          border: mtDragging ? "2px dashed var(--accent)" : CARD_STYLE.border,
+          background: mtDragging ? "var(--surface-2)" : CARD_STYLE.background,
+        }}
+      >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>Chuẩn hoá công thức sang Word MathType (.docx)</h2>
+          <h2 style={{ margin: 0, fontSize: 16 }}>Chuẩn hoá công thức sang Word MathType (.doc, .docx)</h2>
           <span
             style={{
               fontSize: 12,
@@ -1398,22 +1451,27 @@ export function DocxShufflePanel() {
           </span>
         </div>
         <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--dim)" }}>
-          Chuyển toàn bộ công thức <b>Word Equation (OMML)</b> và mã <b>TeX ($...$, \[...\])</b> trong bất kỳ tệp <code>.docx</code> nào sang đối tượng <b>MathType thật (Equation.DSMT4)</b> hiển thị sắc nét trên Word &amp; LibreOffice, nhấp đúp sửa ngay không cần Toggle TeX.
+          Chọn hoặc kéo thả tệp <b>Word (.doc, .docx)</b> vào khung này để chuyển toàn bộ công thức <b>Word Equation (OMML)</b> và mã <b>TeX ($...$, \[...\])</b> sang đối tượng <b>MathType thật (Equation.DSMT4)</b> hiển thị sắc nét trên Word &amp; LibreOffice, nhấp đúp sửa ngay không cần Toggle TeX.
         </p>
         <input
           ref={mtFileInputRef}
           type="file"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept={WORD_INPUT_ACCEPT}
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0] ?? null;
             e.target.value = "";
-            if (f) void handleConvertBlobToMathtype(f, f.name);
+            if (!f) return;
+            if (!isWordFileName(f.name)) {
+              toast.error("Định dạng chưa khớp", "Vui lòng chọn tệp Word (.doc, .docx).");
+              return;
+            }
+            void handleConvertBlobToMathtype(f, f.name);
           }}
         />
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button type="button" className="primary" disabled={mtConverting} onClick={() => mtFileInputRef.current?.click()}>
-            {mtConverting ? "Đang chuyển sang MathType…" : "Chọn tệp .docx để chuyển sang MathType"}
+            {mtConverting ? "Đang chuyển sang MathType…" : "Chọn tệp Word (.doc, .docx) để chuyển sang MathType"}
           </button>
           {docxFile ? (
             <button type="button" className="secondary" disabled={mtConverting} onClick={() => void handleConvertBlobToMathtype(docxFile, docxFile.name)}>
@@ -1433,11 +1491,11 @@ export function DocxShufflePanel() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>
-              Bước 1 · {sourceMode === "docx" ? "Tải đề Word (.docx) & Tiền xử lý" : "Tải hoặc dán đề LaTeX (.tex) & Xem trước xác nhận đáp án"}
+              Bước 1 · {sourceMode === "docx" ? "Tải đề Word (.doc, .docx) & Tiền xử lý" : "Tải hoặc dán đề LaTeX (.tex) & Xem trước xác nhận đáp án"}
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--dim)" }}>
               {sourceMode === "docx"
-                ? "Tự động đọc PHẦN I / II / III, đếm công thức & hình vẽ, kiểm tra gạch chân đáp án (Miễn phí 100%)."
+                ? "Hỗ trợ cả Word (.doc, .docx) — tự động đọc PHẦN I / II / III, đếm công thức & hình vẽ, kiểm tra gạch chân đáp án (Miễn phí 100%)."
                 : "Không cần theo mẫu cứng — tự nhận cả gói ex_test (\\begin{ex}, \\True, \\choiceTF, \\shortans, \\immini) lẫn LaTeX tự do (Câu 1., tasks, enumerate, Đáp số:)."}
             </p>
           </div>
@@ -1445,7 +1503,7 @@ export function DocxShufflePanel() {
           {sourceMode === "docx" && docxFile ? (
             <div style={{ display: "flex", gap: 8 }}>
               <button type="button" className="secondary" onClick={() => docxInputRef.current?.click()} disabled={analyzing || shuffling}>
-                Chọn file .docx khác
+                Chọn file Word (.doc, .docx) khác
               </button>
               <button type="button" className="secondary" onClick={() => void handleSelectDocx(docxFile)} disabled={analyzing || shuffling}>
                 Phân tích lại
@@ -1477,7 +1535,7 @@ export function DocxShufflePanel() {
         <input
           ref={docxInputRef}
           type="file"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept={WORD_INPUT_ACCEPT}
           style={{ display: "none" }}
           onChange={(e) => {
             void handleSelectDocx(e.target.files?.[0] ?? null);
@@ -1520,7 +1578,7 @@ export function DocxShufflePanel() {
             >
               <div style={{ fontSize: 26, marginBottom: 6 }}>📄</div>
               <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
-                Kéo thả file đề gốc (.docx) vào đây hoặc bấm để chọn tệp
+                Kéo thả file đề gốc Word (.doc, .docx) vào đây hoặc bấm để chọn tệp
               </div>
               <div style={{ fontSize: 13, color: "var(--dim)", maxWidth: 620, margin: "0 auto" }}>
                 Hỗ trợ chuẩn cấu trúc mới: <b>PHẦN I</b> (A–D, gạch chân/tô đỏ đáp án), <b>PHẦN II</b> (Đúng/Sai a–d, gạch chân/tô đỏ ý Đúng), <b>PHẦN III</b> (<code>Đáp số: ...</code>) và <b>Tự luận</b>.
@@ -1567,14 +1625,30 @@ export function DocxShufflePanel() {
               <span style={{ fontSize: 12, color: "var(--dim)" }}>
                 Tệp hiện tại: <b>{texFileName}</b> ({formatBytes(texSource.length)})
               </span>
-              <button
-                type="button"
-                className="primary"
-                disabled={analyzing || !texSource.trim()}
-                onClick={() => void runAnalyzeTex(texSource, texFileName)}
-              >
-                {analyzing ? "Đang đọc cấu trúc LaTeX..." : "Phân tích & Xem trước đề LaTeX →"}
-              </button>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={analyzing || aiPreprocessing || !texSource.trim()}
+                  onClick={() => void runAnalyzeTex(texSource, texFileName)}
+                >
+                  {analyzing ? "Đang đọc cấu trúc LaTeX..." : "Phân tích nhanh (Code) →"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={aiPreprocessing || analyzing || !texSource.trim()}
+                  onClick={() => void runAiPreprocessTex("full_normalize")}
+                  style={{
+                    borderColor: "#d97706",
+                    color: "#b45309",
+                    background: "rgba(217, 119, 6, 0.08)",
+                    fontWeight: 700,
+                  }}
+                >
+                  {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ Chuẩn hóa & Giải bằng AI"}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1596,6 +1670,7 @@ export function DocxShufflePanel() {
               <div style={{ marginTop: 10 }}>
                 <button
                   type="button"
+                  className="primary"
                   disabled={aiPreprocessing || analyzing}
                   onClick={() => void runAiPreprocessTex("full_normalize")}
                   style={{ fontWeight: 700 }}
@@ -1610,6 +1685,95 @@ export function DocxShufflePanel() {
         {/* KẾT QUẢ TIỀN XỬ LÝ & XÁC NHẬN ĐÁP ÁN */}
         {analysis ? (
           <div style={{ marginTop: 16 }}>
+            {sourceMode === "tex" ? (() => {
+              const hasStructuralIssue =
+                (analysis.warnings ?? []).some(
+                  (w) =>
+                    w.includes("ngữ liệu dùng chung") ||
+                    w.includes("gộp nhiều câu") ||
+                    w.includes("chưa đủ 4 phương án") ||
+                    w.includes("không đủ 4 phương án") ||
+                    w.includes("không đủ 4 mệnh đề"),
+                ) || analysis.total_questions === 0;
+              const prioritizeNormalize = Boolean(analysis.needs_ai_normalize) && (hasStructuralIssue || missingAnswerCount === 0);
+              return (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  padding: "12px 14px",
+                  borderRadius: 10,
+                  background: "rgba(217, 119, 6, 0.08)",
+                  border: "1.5px solid rgba(217, 119, 6, 0.45)",
+                  marginBottom: 14,
+                }}
+              >
+                {prioritizeNormalize ? (
+                  <div style={{ fontSize: 13, fontWeight: 600, color: "#92400e" }}>
+                    ⚠️ Đề có ngữ liệu chung ngoài câu hoặc cấu trúc gõ tự do — nên chuẩn hóa bằng AI trước khi trộn
+                  </div>
+                ) : null}
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <b style={{ fontSize: 13 }}>🤖 Trợ lý AI LaTeX</b>
+                  {prioritizeNormalize ? (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={aiPreprocessing || analyzing}
+                      onClick={() => void runAiPreprocessTex("full_normalize")}
+                      style={{ fontWeight: 700 }}
+                    >
+                      {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ AI chuẩn hóa cấu trúc & giải đáp án"}
+                    </button>
+                  ) : (
+                    <>
+                      {missingAnswerCount > 0 ? (
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={aiPreprocessing || analyzing}
+                          onClick={() => void runAiPreprocessTex("solve_missing")}
+                          style={{ fontWeight: 700 }}
+                        >
+                          {aiPreprocessing ? "AI đang giải..." : `🤖 AI giải gợi ý ${missingAnswerCount} câu khuyết`}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={aiPreprocessing || analyzing}
+                        onClick={() => void runAiPreprocessTex("full_normalize")}
+                      >
+                        {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ AI chuẩn hóa lại cấu trúc đề"}
+                      </button>
+                    </>
+                  )}
+                  {originalTexBeforeAi !== null ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={aiPreprocessing || analyzing}
+                      onClick={() => {
+                        const orig = originalTexBeforeAi;
+                        setTexSource(orig);
+                        setOriginalTexBeforeAi(null);
+                        void runAnalyzeTex(orig, texFileName);
+                      }}
+                    >
+                      ↩ Hoàn tác mã .tex gốc
+                    </button>
+                  ) : null}
+                  {typeof analysis.ai_remaining_quota === "number" ? (
+                    <span style={{ fontSize: 12, color: "var(--dim)" }}>
+                      Còn {analysis.ai_remaining_quota} lượt AI hôm nay
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              );
+            })() : null}
+
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 14 }}>
               <div style={METRIC_STYLE}>
                 <div style={{ fontSize: 12, color: "var(--dim)" }}>Tổng câu hỏi nhận diện</div>
@@ -1636,62 +1800,6 @@ export function DocxShufflePanel() {
                 <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>Bấm chỉnh trực tiếp bên dưới</div>
               </div>
             </div>
-
-            {sourceMode === "tex" ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  flexWrap: "wrap",
-                  padding: "10px 14px",
-                  borderRadius: 10,
-                  background: "rgba(217, 119, 6, 0.08)",
-                  border: "1px solid rgba(217, 119, 6, 0.4)",
-                  marginBottom: 14,
-                }}
-              >
-                <b style={{ fontSize: 13 }}>🤖 Trợ lý AI LaTeX</b>
-                {missingAnswerCount > 0 ? (
-                  <button
-                    type="button"
-                    disabled={aiPreprocessing || analyzing}
-                    onClick={() => void runAiPreprocessTex("solve_missing")}
-                    style={{ fontWeight: 700 }}
-                  >
-                    {aiPreprocessing ? "AI đang giải..." : `🤖 AI giải gợi ý ${missingAnswerCount} câu khuyết`}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={aiPreprocessing || analyzing}
-                  onClick={() => void runAiPreprocessTex("full_normalize")}
-                >
-                  ✨ AI chuẩn hóa lại cấu trúc đề
-                </button>
-                {originalTexBeforeAi !== null ? (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={aiPreprocessing || analyzing}
-                    onClick={() => {
-                      const orig = originalTexBeforeAi;
-                      setTexSource(orig);
-                      setOriginalTexBeforeAi(null);
-                      void runAnalyzeTex(orig, texFileName);
-                    }}
-                  >
-                    ↩ Hoàn tác mã .tex gốc
-                  </button>
-                ) : null}
-                {typeof analysis.ai_remaining_quota === "number" ? (
-                  <span style={{ fontSize: 12, color: "var(--dim)" }}>
-                    Còn {analysis.ai_remaining_quota} lượt AI hôm nay
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
 
             {analysis.warnings && analysis.warnings.length > 0 ? (
               <div
@@ -1755,141 +1863,189 @@ export function DocxShufflePanel() {
                     </div>
 
                     {part.kind === "mcq" ? (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(142px, 1fr))", gap: 8 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))", gap: 8 }}>
                         {part.questions.map((q, qi) => {
                           const val = (partAns[qi] ?? "").toUpperCase();
-                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
+                          const inAiSolvedKeys = Boolean(analysis.ai_solved_keys?.[part.part]?.includes(q.index));
+                          const isAi = (q.answer_source === "ai_suggested" || inAiSolvedKeys) && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <div
                               key={q.index}
                               title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
+                                flexDirection: "column",
+                                gap: 5,
                                 padding: "6px 8px",
                                 borderRadius: 8,
                                 background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
                                 border: isAi ? "1.5px solid #d97706" : `1px solid ${!val ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700 }}>
-                                Câu {q.index}
-                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
-                              </span>
-                              <div style={{ display: "flex", gap: 3 }}>
-                                {MCQ_LETTERS.map((letter) => {
-                                  const active = val === letter;
-                                  return (
-                                    <button
-                                      key={letter}
-                                      type="button"
-                                      onClick={() => updateSingleAnswer(part.part, qi, active ? "" : letter)}
-                                      style={{
-                                        width: 24,
-                                        height: 24,
-                                        borderRadius: 6,
-                                        border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
-                                        background: active ? "var(--accent)" : "var(--surface-2)",
-                                        color: active ? "var(--accent-ink, #fff)" : "var(--text)",
-                                        fontWeight: 700,
-                                        fontSize: 12,
-                                        cursor: "pointer",
-                                        padding: 0,
-                                      }}
-                                    >
-                                      {letter}
-                                    </button>
-                                  );
-                                })}
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                                <div style={{ display: "flex", gap: 3 }}>
+                                  {MCQ_LETTERS.map((letter) => {
+                                    const active = val === letter;
+                                    return (
+                                      <button
+                                        key={letter}
+                                        type="button"
+                                        onClick={() => updateSingleAnswer(part.part, qi, active ? "" : letter)}
+                                        style={{
+                                          width: 24,
+                                          height: 24,
+                                          borderRadius: 6,
+                                          border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
+                                          background: active ? "var(--accent)" : "var(--surface-2)",
+                                          color: active ? "var(--accent-ink, #fff)" : "var(--text)",
+                                          fontWeight: 700,
+                                          fontSize: 12,
+                                          cursor: "pointer",
+                                          padding: 0,
+                                        }}
+                                      >
+                                        {letter}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
+                              {isAi ? (
+                                <span
+                                  style={{
+                                    alignSelf: "flex-start",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "#b45309",
+                                    background: "rgba(217, 119, 6, 0.16)",
+                                    border: "1px solid #d97706",
+                                    borderRadius: 999,
+                                    padding: "1px 7px",
+                                  }}
+                                >
+                                  🤖 AI gợi ý — hãy kiểm tra
+                                </span>
+                              ) : null}
                             </div>
                           );
                         })}
                       </div>
                     ) : part.kind === "truefalse" ? (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 8 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8 }}>
                         {part.questions.map((q, qi) => {
                           const chars = normalizeTruthChars(partAns[qi] ?? "");
                           const missing = chars.some((c) => !c);
-                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
+                          const inAiSolvedKeys = Boolean(analysis.ai_solved_keys?.[part.part]?.includes(q.index));
+                          const isAi = (q.answer_source === "ai_suggested" || inAiSolvedKeys) && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <div
                               key={q.index}
                               title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
+                                flexDirection: "column",
+                                gap: 5,
                                 padding: "7px 10px",
                                 borderRadius: 8,
                                 background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
                                 border: isAi ? "1.5px solid #d97706" : `1px solid ${missing ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700 }}>
-                                Câu {q.index}
-                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
-                              </span>
-                              <div style={{ display: "flex", gap: 4 }}>
-                                {SUB_LABELS.map((lbl, si) => {
-                                  const ch = chars[si] ?? "";
-                                  const isTrue = ch === "Đ";
-                                  return (
-                                    <button
-                                      key={lbl}
-                                      type="button"
-                                      onClick={() => toggleTrueFalseChar(part.part, qi, si)}
-                                      style={{
-                                        padding: "3px 7px",
-                                        borderRadius: 6,
-                                        border: "1px solid var(--border)",
-                                        background: !ch ? "var(--surface-2)" : isTrue ? "rgba(31, 138, 112, 0.18)" : "rgba(183, 67, 54, 0.14)",
-                                        color: !ch ? "var(--dim)" : isTrue ? "var(--success, #1f8a70)" : "var(--danger, #b74336)",
-                                        fontWeight: 700,
-                                        fontSize: 11,
-                                        cursor: "pointer",
-                                      }}
-                                    >
-                                      {lbl.slice(0, 1)}:{ch || "?"}
-                                    </button>
-                                  );
-                                })}
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                                <div style={{ display: "flex", gap: 4 }}>
+                                  {SUB_LABELS.map((lbl, si) => {
+                                    const ch = chars[si] ?? "";
+                                    const isTrue = ch === "Đ";
+                                    return (
+                                      <button
+                                        key={lbl}
+                                        type="button"
+                                        onClick={() => toggleTrueFalseChar(part.part, qi, si)}
+                                        style={{
+                                          padding: "3px 7px",
+                                          borderRadius: 6,
+                                          border: "1px solid var(--border)",
+                                          background: !ch ? "var(--surface-2)" : isTrue ? "rgba(31, 138, 112, 0.18)" : "rgba(183, 67, 54, 0.14)",
+                                          color: !ch ? "var(--dim)" : isTrue ? "var(--success, #1f8a70)" : "var(--danger, #b74336)",
+                                          fontWeight: 700,
+                                          fontSize: 11,
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        {lbl.slice(0, 1)}:{ch || "?"}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
+                              {isAi ? (
+                                <span
+                                  style={{
+                                    alignSelf: "flex-start",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "#b45309",
+                                    background: "rgba(217, 119, 6, 0.16)",
+                                    border: "1px solid #d97706",
+                                    borderRadius: 999,
+                                    padding: "1px 7px",
+                                  }}
+                                >
+                                  🤖 AI gợi ý — hãy kiểm tra
+                                </span>
+                              ) : null}
                             </div>
                           );
                         })}
                       </div>
                     ) : part.kind === "short" ? (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))", gap: 8 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(195px, 1fr))", gap: 8 }}>
                         {part.questions.map((q, qi) => {
                           const val = partAns[qi] ?? "";
-                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
+                          const inAiSolvedKeys = Boolean(analysis.ai_solved_keys?.[part.part]?.includes(q.index));
+                          const isAi = (q.answer_source === "ai_suggested" || inAiSolvedKeys) && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <label
                               key={q.index}
                               title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
-                                alignItems: "center",
-                                gap: 6,
+                                flexDirection: "column",
+                                gap: 5,
                                 padding: "6px 10px",
                                 borderRadius: 8,
                                 background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
                                 border: isAi ? "1.5px solid #d97706" : `1px solid ${!val.trim() ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
-                                Câu {q.index}:
-                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
-                              </span>
-                              <input
-                                type="text"
-                                value={val}
-                                placeholder="Đáp số..."
-                                onChange={(e) => updateSingleAnswer(part.part, qi, e.target.value)}
-                                style={{ ...INPUT_STYLE, padding: "4px 6px", fontSize: 13, fontWeight: 700 }}
-                              />
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>Câu {q.index}:</span>
+                                <input
+                                  type="text"
+                                  value={val}
+                                  placeholder="Đáp số..."
+                                  onChange={(e) => updateSingleAnswer(part.part, qi, e.target.value)}
+                                  style={{ ...INPUT_STYLE, padding: "4px 6px", fontSize: 13, fontWeight: 700 }}
+                                />
+                              </div>
+                              {isAi ? (
+                                <span
+                                  style={{
+                                    alignSelf: "flex-start",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: "#b45309",
+                                    background: "rgba(217, 119, 6, 0.16)",
+                                    border: "1px solid #d97706",
+                                    borderRadius: 999,
+                                    padding: "1px 7px",
+                                  }}
+                                >
+                                  🤖 AI gợi ý — hãy kiểm tra
+                                </span>
+                              ) : null}
                             </label>
                           );
                         })}
@@ -1915,8 +2071,21 @@ export function DocxShufflePanel() {
                               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
                                 <b>
                                   Câu {q.index}
-                                  {q.answer_source === "ai_suggested" ? (
-                                    <span style={{ color: "#b45309", marginLeft: 6, fontSize: 12 }}>🤖 AI giải gợi ý</span>
+                                  {q.answer_source === "ai_suggested" || analysis.ai_solved_keys?.[part.part]?.includes(q.index) ? (
+                                    <span
+                                      style={{
+                                        color: "#b45309",
+                                        background: "rgba(217, 119, 6, 0.16)",
+                                        border: "1px solid #d97706",
+                                        borderRadius: 999,
+                                        padding: "1px 8px",
+                                        marginLeft: 8,
+                                        fontSize: 11.5,
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      🤖 AI gợi ý — hãy kiểm tra
+                                    </span>
                                   ) : null}
                                 </b>
                                 <span style={{ fontSize: 12, fontWeight: 700, color: currentAns ? "var(--success, #1f8a70)" : "var(--danger, #b74336)" }}>
@@ -2140,7 +2309,11 @@ export function DocxShufflePanel() {
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
               <input type="checkbox" checked={stripMarks} onChange={(e) => setStripMarks(e.target.checked)} />
-              <span>Xóa dấu đáp án (\True / gạch chân / Đáp số) trên đề in</span>
+              <span>
+                {sourceMode === "docx"
+                  ? "Xóa dấu đáp án (gạch chân / tô đỏ / in đậm / Đáp số) trên đề in"
+                  : "Xóa dấu đáp án (\\True / gạch chân / Đáp số) trên đề in"}
+              </span>
             </label>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700 }}>Phần trộn:</span>

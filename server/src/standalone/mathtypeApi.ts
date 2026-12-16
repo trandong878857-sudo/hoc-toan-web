@@ -13,6 +13,7 @@ import { timingSafeEqual } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { convertDocToDocxIfNeeded } from "../docConvert";
 import {
   convertDocxToMathtype,
   convertTexDocumentToMathtypeDocx,
@@ -260,15 +261,23 @@ async function extractDocxInputFromRequest(req: Request, url: URL): Promise<{
     if (fileEntry.size > MAX_UPLOAD_BYTES) {
       throw new Error("Tệp .docx vượt quá giới hạn 35 MB.");
     }
-    const buf = new Uint8Array(await fileEntry.arrayBuffer());
-    const fname = typeof (fileEntry as File).name === "string" && (fileEntry as File).name
+    const rawBuf = new Uint8Array(await fileEntry.arrayBuffer());
+    const rawName = typeof (fileEntry as File).name === "string" && (fileEntry as File).name
       ? (fileEntry as File).name
       : "de-toan.docx";
+    const converted = await convertDocToDocxIfNeeded(rawBuf, rawName);
     if (form.has("convert_omml")) convertOmml = parseBoolFlag(String(form.get("convert_omml")), true);
     if (form.has("convert_tex")) convertTex = parseBoolFlag(String(form.get("convert_tex")), true);
     if (form.has("upgrade_legacy")) upgradeLegacyDsmt6 = parseBoolFlag(String(form.get("upgrade_legacy")), true);
     if (form.has("render_pdf")) renderPdf = parseBoolFlag(String(form.get("render_pdf")), false);
-    return { docxBytes: buf, filename: fname, convertOmml, convertTex, upgradeLegacyDsmt6, renderPdf };
+    return {
+      docxBytes: converted.bytes,
+      filename: converted.fileName,
+      convertOmml,
+      convertTex,
+      upgradeLegacyDsmt6,
+      renderPdf,
+    };
   }
 
   if (ct.includes("application/json")) {
@@ -279,14 +288,18 @@ async function extractDocxInputFromRequest(req: Request, url: URL): Promise<{
     if (rawBuf.byteLength > MAX_UPLOAD_BYTES) {
       throw new Error("Tệp .docx vượt quá giới hạn 35 MB.");
     }
-    const fname = typeof body.filename === "string" && body.filename.trim() ? body.filename.trim() : "de-toan.docx";
+    const rawName = typeof body.filename === "string" && body.filename.trim() ? body.filename.trim() : "de-toan.docx";
+    const converted = await convertDocToDocxIfNeeded(
+      new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength),
+      rawName,
+    );
     if (body.convertOmml !== undefined) convertOmml = parseBoolFlag(body.convertOmml, true);
     if (body.convertTex !== undefined) convertTex = parseBoolFlag(body.convertTex, true);
     if (body.upgradeLegacyDsmt6 !== undefined) upgradeLegacyDsmt6 = parseBoolFlag(body.upgradeLegacyDsmt6, true);
     if (body.renderPdf !== undefined) renderPdf = parseBoolFlag(body.renderPdf, false);
     return {
-      docxBytes: new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength),
-      filename: fname,
+      docxBytes: converted.bytes,
+      filename: converted.fileName,
       convertOmml,
       convertTex,
       upgradeLegacyDsmt6,
@@ -297,10 +310,11 @@ async function extractDocxInputFromRequest(req: Request, url: URL): Promise<{
   const arr = await req.arrayBuffer();
   if (!arr.byteLength) throw new Error("Body rỗng — hãy gửi tệp .docx dạng multipart, JSON docxBase64 hoặc binary.");
   if (arr.byteLength > MAX_UPLOAD_BYTES) throw new Error("Tệp .docx vượt quá giới hạn 35 MB.");
-  const fname = url.searchParams.get("filename") ?? "de-toan.docx";
+  const rawName = url.searchParams.get("filename") ?? "de-toan.docx";
+  const converted = await convertDocToDocxIfNeeded(new Uint8Array(arr), rawName);
   return {
-    docxBytes: new Uint8Array(arr),
-    filename: fname,
+    docxBytes: converted.bytes,
+    filename: converted.fileName,
     convertOmml,
     convertTex,
     upgradeLegacyDsmt6,

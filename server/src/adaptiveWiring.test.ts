@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as schema from "./schema";
 import { Actions } from "./actions";
-import { seedKnowledge } from "./adaptive/seedKnowledge";
+import { knowledgeSeedNodes, seedKnowledge } from "./adaptive/seedKnowledge";
 import type { Ctx } from "./standalone/shim";
 
 function makeDb() {
@@ -206,7 +206,7 @@ describe("nối submit vào thích ứng", () => {
 
     await expect(Actions.adaptiveSeedKnowledge.handler(fakeCtx(db), {})).rejects.toThrow();
     const seeded = await Actions.adaptiveSeedKnowledge.handler(fakeCtx(db, true), {});
-    expect(seeded.nodesTotal).toBe(106);
+    expect(seeded.nodesTotal).toBe(knowledgeSeedNodes().length);
     const seededAgain = await Actions.adaptiveSeedKnowledge.handler(fakeCtx(db, true), {});
     expect(seededAgain.nodesInserted).toBe(0);
     expect(seededAgain.edgesInserted).toBe(0);

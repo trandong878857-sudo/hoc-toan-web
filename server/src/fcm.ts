@@ -46,9 +46,22 @@ export function parseFcmServiceAccount(value: unknown): FcmServiceAccount | null
   };
 }
 
+export type FcmTestTransport = {
+  loadServiceAccount?: () => FcmServiceAccount | null;
+  sendMessage?: (sa: FcmServiceAccount, msg: FcmMessage) => Promise<FcmSendResult>;
+};
+
+let testTransport: FcmTestTransport | null = null;
+
+/** Chỉ dùng trong test; truyền null để khôi phục transport thật. */
+export function setFcmTransportForTests(transport: FcmTestTransport | null): void {
+  testTransport = transport;
+}
+
 /** Đọc file key service account; chưa có/không đọc được/sai định dạng thì null (kèm log cảnh báo, không in key). */
-export function loadFcmServiceAccount(): FcmServiceAccount | null {
-  for (const path of fcmServiceAccountPaths()) {
+export function loadFcmServiceAccount(paths: string[] = fcmServiceAccountPaths()): FcmServiceAccount | null {
+  if (testTransport?.loadServiceAccount) return testTransport.loadServiceAccount();
+  for (const path of paths) {
     try {
       const text = readFileSync(path, "utf8");
       const parsed = parseFcmServiceAccount(JSON.parse(text));
@@ -101,7 +114,7 @@ export async function buildFcmJwt(sa: FcmServiceAccount, nowMs: number = Date.no
 
 // Access token OAuth cache trong bộ nhớ (hết hạn sau 3600s — lấy lại
 // trước 60s để không gửi bằng token sắp hết hạn).
-let cachedAccessToken: { token: string; expiresAtMs: number } | null = null;
+let cachedAccessToken: { clientEmail: string; projectId: string; token: string; expiresAtMs: number } | null = null;
 
 /** Chỉ dùng trong test để xóa cache token giữa các case. */
 export function resetFcmAccessTokenCache(): void {
@@ -113,7 +126,7 @@ export async function getFcmAccessToken(
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now(),
 ): Promise<string> {
-  if (cachedAccessToken && cachedAccessToken.expiresAtMs > nowMs + 60000) return cachedAccessToken.token;
+  if (cachedAccessToken && cachedAccessToken.clientEmail === sa.client_email && cachedAccessToken.projectId === sa.project_id && cachedAccessToken.expiresAtMs > nowMs + 60000) return cachedAccessToken.token;
   const jwt = await buildFcmJwt(sa, nowMs);
   const res = await fetchImpl(FCM_TOKEN_URL, {
     method: "POST",
@@ -123,7 +136,7 @@ export async function getFcmAccessToken(
   if (!res.ok) throw new Error(`Đổi OAuth token FCM thất bại (HTTP ${res.status}).`);
   const body = (await res.json()) as { access_token?: string; expires_in?: number };
   if (typeof body.access_token !== "string" || !body.access_token) throw new Error("OAuth FCM không trả về access_token.");
-  cachedAccessToken = { token: body.access_token, expiresAtMs: nowMs + (body.expires_in ?? 3600) * 1000 };
+  cachedAccessToken = { clientEmail: sa.client_email, projectId: sa.project_id, token: body.access_token, expiresAtMs: nowMs + (body.expires_in ?? 3600) * 1000 };
   return body.access_token;
 }
 
@@ -158,6 +171,7 @@ export async function sendFcmMessage(
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now(),
 ): Promise<FcmSendResult> {
+  if (testTransport?.sendMessage) return testTransport.sendMessage(sa, msg);
   let accessToken: string;
   try {
     accessToken = await getFcmAccessToken(sa, fetchImpl, nowMs);

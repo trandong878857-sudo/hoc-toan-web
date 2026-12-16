@@ -1052,21 +1052,40 @@ async function clearOwnerSession(): Promise<void> {
 // hàng câu hỏi, gửi đề qua link / mã đề, chấm tự động, xem kết quả của
 // đề mình gửi, video riêng tư. Không gồm bán khóa học, mở lớp, quản lý
 // lớp hay theo dõi tiến độ dài hạn của từng học sinh.
+const TEACHER_PROVINCE_SCHOOL_HINT =
+  "✨ Gợi ý nên điền (không bắt buộc): Nhập Tỉnh và Trường của bạn để mỗi khi tạo đề hoặc xuất Word/PDF, hệ thống tự động dàn sẵn khung tiêu đề 2 cột chuẩn đề thi chính thức (SỞ GD&ĐT... / TRƯỜNG... IN HOA cân đối) — không cần gõ lại thủ công.";
+
 function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [province, setProvince] = useState("");
+  const [school, setSchool] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [otp, setOtp] = useState("");
   const [delivery, setDelivery] = useState<"queued" | "unavailable" | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const libraryList = useQuery({
+    queryKey: ["exam-library-provinces-teacher"],
+    queryFn: () => api.listExamLibrary({ limit: 1 }),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const schoolOptions = useMemo(() => (libraryList.data ? schoolOptionsFor(libraryList.data, province) : []), [libraryList.data, province]);
+  const catalogNames = useMemo(() => (libraryList.data ? catalogSchoolNames(libraryList.data) : new Set<string>()), [libraryList.data]);
+  const changeProvince = (next: string) => {
+    setProvince(next);
+    if (school && catalogNames.has(school) && libraryList.data && !schoolOptionsFor(libraryList.data, next).includes(school)) {
+      setSchool("");
+    }
+  };
   useEffect(() => {
     if (cooldown <= 0) return;
     const timer = window.setTimeout(() => setCooldown((value) => value - 1), 1000);
     return () => window.clearTimeout(timer);
   }, [cooldown]);
   const register = useMutation({
-    mutationFn: () => api.registerTeacher({ name: name.trim(), email: email.trim(), password, phone: "", subject: "", school: "" }),
+    mutationFn: () => api.registerTeacher({ name: name.trim(), email: email.trim(), password, phone: "", subject: "", province: province.trim(), school: school.trim() }),
     onSuccess: (result) => { setSentTo(email.trim()); setDelivery(result.delivery); setCooldown(60); toast.success("Đã gửi mã xác thực", "Kiểm tra email của bạn để lấy mã 6 số — mã có hiệu lực 20 phút."); },
     onError: (error) => toast.fromError(error, "Không đăng ký được"),
   });
@@ -1086,6 +1105,26 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
           <Field required label="Họ tên"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={120} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
           <Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={200} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
           <PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote />
+          <div style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(31, 138, 112, 0.08)", border: "1px solid rgba(31, 138, 112, 0.35)", fontSize: 12.5, lineHeight: 1.5, margin: "8px 0" }}>
+            {TEACHER_PROVINCE_SCHOOL_HINT}
+          </div>
+          <Field label="Tỉnh / Thành phố (Sở GD&ĐT)">
+            {libraryList.data ? (
+              <div style={{ display: "grid", gap: 6 }}>
+                <ProvinceSelect list={libraryList.data} value={province} onChange={changeProvince} ariaLabel="Chọn tỉnh / thành phố (Sở GD&ĐT)" />
+                <input value={province} onChange={(e) => setProvince(e.target.value)} maxLength={120} autoComplete="off" placeholder="Hoặc gõ tự do tên Tỉnh / Sở GD&ĐT (không bắt buộc)" />
+              </div>
+            ) : (
+              <input value={province} onChange={(e) => setProvince(e.target.value)} maxLength={120} autoComplete="off" placeholder="Ví dụ: Tây Ninh (không bắt buộc)" />
+            )}
+          </Field>
+          <Field label="Trường giảng dạy">
+            {libraryList.data ? (
+              <SchoolCombobox value={school} onChange={setSchool} options={schoolOptions} ariaLabel="Chọn hoặc nhập trường giảng dạy" placeholder={province ? "Chọn trường trong tỉnh hoặc gõ tự do…" : "Gõ tên trường giảng dạy (không bắt buộc)"} />
+            ) : (
+              <input value={school} onChange={(e) => setSchool(e.target.value)} maxLength={140} autoComplete="off" placeholder="Ví dụ: THPT Hoàng Lê Kha (không bắt buộc)" />
+            )}
+          </Field>
           <TermsConsent />
           {register.error ? <p className="error">{formatActionError(register.error)}</p> : null}
           <button type="submit" className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang đăng ký…" : "Đăng ký & gửi mã xác thực"}</button>
@@ -4979,9 +5018,12 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     await queryClient.invalidateQueries();
     toast.success(`Chào ${name}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa." : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {}
   };
-  const loginOwnerPassword = useMutation({ mutationFn: async () => { const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: teacherPassword }), credentials: "same-origin" }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."); return data; }, onSuccess: async () => { setTeacherPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} }, onError: (error) => { if (formatActionError(error).includes("chưa đặt mật khẩu")) { setOwnerMode(true); return; } toast.fromError(error, "Không đăng nhập được"); } }); const loginTeacherPassword = useMutation({
+  const loginOwnerPassword = useMutation({ mutationFn: async () => { const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: teacherPassword }), credentials: "same-origin" }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."); return data; }, onSuccess: async () => { setTeacherToken(null); setTeacherPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} }, onError: (error) => { if (formatActionError(error).includes("chưa đặt mật khẩu")) { setOwnerMode(true); return; } toast.fromError(error, "Không đăng nhập được"); } });
+  const loginTeacherPassword = useMutation({
     mutationFn: () => api.loginTeacherWithPassword({ email: teacherEmail.trim(), password: teacherPassword }),
-    onSuccess: (result) => { void completeTeacherLogin(result.sessionToken, result.teacher.name, result.teacher.status); },
+    onSuccess: async (result) => {
+      await completeTeacherLogin(result.sessionToken, result.teacher.name, result.teacher.status);
+    },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
   });
   const setTeacherPasswordAfterCode = useMutation({
@@ -5002,6 +5044,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
   const verifyTeacherCode = useMutation({
     mutationFn: () => api.verifyTeacherLoginCode({ email: teacherSentTo, code: teacherOtp }),
     onSuccess: async (result) => {
+      await clearOwnerSession();
       // Tài khoản chưa có mật khẩu thì nhắc đặt trước khi vào (bỏ qua được).
       if (!result.teacher.hasPassword) { setPendingTeacherSession({ token: result.sessionToken, name: result.teacher.name, status: result.teacher.status }); return; }
       await completeTeacherLogin(result.sessionToken, result.teacher.name, result.teacher.status);
@@ -5614,26 +5657,77 @@ function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher =
     onSuccess: async () => { setSampleIds({}); try { window.localStorage.removeItem("ht-sample-data"); } catch { /* bỏ qua */ } await queryClient.invalidateQueries(); toast.success("Đã xóa dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã được gỡ."); },
     onError: (error) => toast.fromError(error, "Không xóa được dữ liệu mẫu"),
   });
+  const dispatchTeacherJump = (target: "bank-add-question" | "matrix-new" | "matrix-generate" | "exams-list") => {
+    try {
+      (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = {
+        target,
+        ts: Date.now(),
+      };
+      window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } }));
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } }));
+      }, 90);
+    } catch {
+      // bỏ qua trong môi trường không có window
+    }
+  };
+  const jumpToQuestions = () => {
+    onNavigate("bank-questions");
+    dispatchTeacherJump("bank-add-question");
+  };
+  const jumpToNewMatrix = () => {
+    onNavigate("matrices");
+    dispatchTeacherJump("matrix-new");
+  };
+  const jumpToGenerateOrExams = () => {
+    onNavigate("matrices");
+    if (summary.exams > 0) dispatchTeacherJump("exams-list");
+    else if (summary.matrices > 0) dispatchTeacherJump("matrix-generate");
+    else dispatchTeacherJump("matrix-new");
+  };
   // Giáo viên tự đăng ký (dịch vụ cơ bản): checklist chỉ gồm việc thuộc
   // dịch vụ cơ bản — không tạo lớp/khóa, không dữ liệu mẫu có lớp mẫu.
   const steps = isTeacher ? [
-    { done: summary.bankTotal > 0, label: "Thêm câu hỏi vào ngân hàng", action: () => onNavigate("bank-questions") },
-    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: () => onNavigate("matrices") },
-    { done: summary.exams > 0, label: "Sinh đề và gửi link / mã đề cho học sinh", action: () => onNavigate("matrices") },
+    { done: summary.bankTotal > 0, label: "Thêm câu hỏi vào ngân hàng", action: jumpToQuestions },
+    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: jumpToNewMatrix },
+    { done: summary.exams > 0, label: "Sinh đề và gửi link / mã đề cho học sinh", action: jumpToGenerateOrExams },
   ] : [
     { done: summary.courses > 0, label: "Tạo lớp đầu tiên", action: onCreateClass },
-    { done: summary.bankTotal > 0, label: "Thêm bài học và câu hỏi vào ngân hàng", action: () => onNavigate("bank-questions") },
-    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: () => onNavigate("matrices") },
-    { done: summary.exams > 0, label: "Sinh đề từ ma trận", action: () => onNavigate("matrices") },
+    { done: summary.bankTotal > 0, label: "Thêm bài học và câu hỏi vào ngân hàng", action: jumpToQuestions },
+    { done: summary.matrices > 0, label: "Tạo ma trận đề", action: jumpToNewMatrix },
+    { done: summary.exams > 0, label: "Sinh đề từ ma trận", action: jumpToGenerateOrExams },
   ];
   if (steps.every((step) => step.done) && !sampleIds.courseId) return null;
   return <section className="data-panel" aria-label="Checklist bắt đầu cho giáo viên mới"><div className="panel-head"><h2>Bắt đầu trong {steps.length} bước</h2><span>{isTeacher ? "Giáo viên · dịch vụ cơ bản" : "Giáo viên mới"}</span></div>
-    <ol>{steps.map((step) => <li key={step.label}><span>{step.done ? "✓" : "○"} {step.label}</span>{step.done ? null : <button type="button" className="text-button" onClick={step.action}>Làm ngay →</button>}</li>)}</ol>
+    <ol className="teacher-start-list">{steps.map((step, idx) => (
+      <li key={step.label} className={`teacher-start-item${step.done ? " is-done" : ""}`}>
+        <div className="teacher-start-left">
+          <span className={`start-step-badge ${step.done ? "done" : "todo"}`} aria-hidden="true">
+            {step.done ? (
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3.2 8.4l3.1 3.1 6.5-6.8" />
+              </svg>
+            ) : (
+              idx + 1
+            )}
+          </span>
+          <span className="start-step-label">{step.label}</span>
+        </div>
+        {step.done ? (
+          <span className="start-step-done-pill">Hoàn tất</span>
+        ) : (
+          <button type="button" className="start-step-cta" onClick={step.action}>
+            <span>Làm ngay</span>
+            <span className="cta-arrow" aria-hidden="true">→</span>
+          </button>
+        )}
+      </li>
+    ))}</ol>
     {isTeacher ? null : <div className="row-actions">{sampleIds.courseId ? <button type="button" className="danger" disabled={deleteSample.isPending} onClick={() => deleteSample.mutate()}>{deleteSample.isPending ? "Đang xóa…" : "Xóa dữ liệu mẫu"}</button> : <button type="button" className="secondary" disabled={createSample.isPending} onClick={() => createSample.mutate()}>{createSample.isPending ? "Đang tạo…" : "Tạo lớp mẫu + ngân hàng mẫu để thử"}</button>}</div>}
   </section>;
 }
 
-function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; school?: string; status: string } | null }) {
+function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; province?: string; school?: string; status: string } | null }) {
   // Khung phải giữ trạng thái RIÊNG: bấm một biểu tượng pill thì kết quả
   // của nó mở rộng NGAY BÊN DƯỚI thanh pill trong chính khung phải —
   // khung giữa không đổi. Áp dụng cho cả 3 thẻ cũ (thêm câu hỏi, giao
@@ -5670,7 +5764,32 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
   const [deletePassword, setDeletePassword] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [profileForm, setProfileForm] = useState({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", school: teacher?.school ?? "" });
+  const [profileForm, setProfileForm] = useState({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", province: teacher?.province ?? "", school: teacher?.school ?? "" });
+  const profileLibraryList = useQuery({
+    queryKey: ["exam-library-provinces-teacher"],
+    queryFn: () => api.listExamLibrary({ limit: 1 }),
+    enabled: isTeacher && profileOpen,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const profileSchoolOptions = useMemo(
+    () => (profileLibraryList.data ? schoolOptionsFor(profileLibraryList.data, profileForm.province) : []),
+    [profileLibraryList.data, profileForm.province],
+  );
+  const profileCatalogNames = useMemo(
+    () => (profileLibraryList.data ? catalogSchoolNames(profileLibraryList.data) : new Set<string>()),
+    [profileLibraryList.data],
+  );
+  const changeProfileProvince = (next: string) => {
+    setProfileForm((c) => {
+      const clearSchool =
+        c.school &&
+        profileCatalogNames.has(c.school) &&
+        profileLibraryList.data &&
+        !schoolOptionsFor(profileLibraryList.data, next).includes(c.school);
+      return { ...c, province: next, school: clearSchool ? "" : c.school };
+    });
+  };
   const updateProfile = useMutation({
     mutationFn: () => api.updateTeacherProfile(profileForm),
     onSuccess: async () => { setProfileOpen(false); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã cập nhật hồ sơ", "Tên và email đăng nhập mới đã được lưu."); },
@@ -5708,7 +5827,7 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
       <b className="muse-profile-name">{teacher?.name ?? "Giáo viên"}</b>
       <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · {teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</span>
       <div className="profile-action-row">
-        <button type="button" className="text-button muted" onClick={() => { setProfileForm({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", school: teacher?.school ?? "" }); setProfileOpen((value) => !value); }}>Hồ sơ</button>
+        <button type="button" className="text-button muted" onClick={() => { setProfileForm({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", province: teacher?.province ?? "", school: teacher?.school ?? "" }); setProfileOpen((value) => !value); }}>Hồ sơ</button>
         <button type="button" className="text-button muted" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>Tài khoản</button>
       </div></> : <><TeacherAvatarMenu />
       <b className="muse-profile-name">Giáo viên</b>
@@ -5726,7 +5845,8 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
         <div><dt>Tên đăng nhập</dt><dd>{teacher?.email ?? "—"}</dd></div>
         {teacher?.phone ? <div><dt>Số điện thoại</dt><dd>{teacher.phone}</dd></div> : null}
         {teacher?.subject ? <div><dt>Môn dạy</dt><dd>{teacher.subject}</dd></div> : null}
-        {teacher?.school ? <div><dt>Trường đang dạy</dt><dd>{teacher.school}</dd></div> : null}
+        {teacher?.province ? <div><dt>Tỉnh / Sở GD&ĐT</dt><dd>{teacher.province}</dd></div> : null}
+        {teacher?.school ? <div><dt>Trường giảng dạy</dt><dd>{teacher.school}</dd></div> : null}
         <div><dt>Trạng thái</dt><dd>{teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</dd></div>
       </dl>
       <button type="button" className="text-button" onClick={() => setPasswordFormOpen((value) => !value)}>Đổi mật khẩu</button>
@@ -5750,7 +5870,26 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
       <Field required label="Email đăng nhập"><input type="email" value={profileForm.email} onChange={(e) => setProfileForm((c) => ({ ...c, email: e.target.value }))} required maxLength={200} autoComplete="email" /></Field>
       <Field label="Số điện thoại"><input value={profileForm.phone} onChange={(e) => setProfileForm((c) => ({ ...c, phone: e.target.value }))} maxLength={30} autoComplete="tel" /></Field>
       <Field label="Môn dạy"><input value={profileForm.subject} onChange={(e) => setProfileForm((c) => ({ ...c, subject: e.target.value }))} maxLength={80} /></Field>
-      <Field label="Trường đang dạy"><input value={profileForm.school} onChange={(e) => setProfileForm((c) => ({ ...c, school: e.target.value }))} maxLength={140} /></Field>
+      <div style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(31, 138, 112, 0.08)", border: "1px solid rgba(31, 138, 112, 0.35)", fontSize: 12.5, lineHeight: 1.5, margin: "6px 0" }}>
+        {TEACHER_PROVINCE_SCHOOL_HINT}
+      </div>
+      <Field label="Tỉnh / Thành phố (Sở GD&ĐT)">
+        {profileLibraryList.data ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            <ProvinceSelect list={profileLibraryList.data} value={profileForm.province} onChange={changeProfileProvince} ariaLabel="Chọn tỉnh / thành phố (Sở GD&ĐT)" />
+            <input value={profileForm.province} onChange={(e) => setProfileForm((c) => ({ ...c, province: e.target.value }))} maxLength={120} autoComplete="off" placeholder="Hoặc gõ tự do tên Tỉnh / Sở GD&ĐT" />
+          </div>
+        ) : (
+          <input value={profileForm.province} onChange={(e) => setProfileForm((c) => ({ ...c, province: e.target.value }))} maxLength={120} autoComplete="off" placeholder="Ví dụ: Tây Ninh" />
+        )}
+      </Field>
+      <Field label="Trường giảng dạy">
+        {profileLibraryList.data ? (
+          <SchoolCombobox value={profileForm.school} onChange={(next) => setProfileForm((c) => ({ ...c, school: next }))} options={profileSchoolOptions} ariaLabel="Chọn hoặc nhập trường giảng dạy" placeholder={profileForm.province ? "Chọn trường trong tỉnh hoặc gõ tự do…" : "Gõ tên trường giảng dạy"} />
+        ) : (
+          <input value={profileForm.school} onChange={(e) => setProfileForm((c) => ({ ...c, school: e.target.value }))} maxLength={140} autoComplete="off" placeholder="Ví dụ: THPT Hoàng Lê Kha" />
+        )}
+      </Field>
       {updateProfile.error ? <p className="error">{String(updateProfile.error)}</p> : null}
       <div className="form-actions"><button type="submit" className="primary" disabled={updateProfile.isPending}>{updateProfile.isPending ? "Đang lưu…" : "Lưu hồ sơ"}</button><button type="button" className="secondary" onClick={() => setProfileOpen(false)}>Hủy</button></div>
     </form> : null}

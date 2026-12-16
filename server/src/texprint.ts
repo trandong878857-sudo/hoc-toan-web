@@ -35,7 +35,7 @@ const mathJaxDocument = mathjax.document("", {
   OutputJax: new SVG({ fontCache: "local" }),
 });
 
-const nakedCommand = /\\(?:d?frac|tfrac|sqrt|sin|cos|tan|cot|log|ln|lim|sum|prod|int|vec|overline|underline|mathbb|mathcal|mathrm|mathbf|operatorname|infty|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|rho|sigma|Sigma|phi|varphi|omega|Omega|leq|geq|neq|approx|times|cdot|pm|mp|in|notin|subset|subseteq|cup|cap|Rightarrow|Leftrightarrow|begin)\b/g;
+const nakedCommand = /\\(?:d?frac|tfrac|sqrt|sin|cos|tan|cot|log|ln|lim|sum|prod|int|vec|overline|mathbb|mathcal|mathrm|mathbf|operatorname|infty|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|rho|sigma|Sigma|phi|varphi|omega|Omega|leq|geq|neq|approx|times|cdot|pm|mp|in|notin|subset|subseteq|cup|cap|Rightarrow|Leftrightarrow|begin)\b/g;
 
 function isEscaped(value: string, index: number) {
   let slashes = 0;

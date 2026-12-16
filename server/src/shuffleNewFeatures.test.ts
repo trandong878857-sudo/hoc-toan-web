@@ -202,48 +202,48 @@ describe("shuffleService: chống tạo tài khoản ảo nhận Free, ví lư�
 });
 
 describe("texShuffler: tiền xử lý & trộn đề LaTeX đa định dạng (ex_test + tự do)", () => {
-  const SAMPLE_EX_TEST = String.raw`
-\documentclass[12pt,a4paper]{article}
-\usepackage[utf8]{vietnam}
-\usepackage{ex_test}
+  const SAMPLE_EX_TEST = `
+\\documentclass[12pt,a4paper]{article}
+\\usepackage[utf8]{vietnam}
+\\usepackage{ex_test}
 % Mã đề: 405
-\begin{document}
-\section*{PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.}
-\begin{ex}
-\immini{Cho hàm số $y = f(x)$ có hệ $\heva{x &= 1 \\ y &= 2}$. Tính $x + y$.}{\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}}
-\choice
+\\begin{document}
+\\section*{PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.}
+\\begin{ex}
+\\immini{Cho hàm số $y = f(x)$ có hệ $\\heva{x &= 1 \\\\ y &= 2}$. Tính $x + y$.}{\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}}
+\\choice
   {$1$}
-  {\True $3$}
+  {\\True $3$}
   {$4$}
   {$5$}
-\loigiai{Ta có $1 + 2 = 3$.}
-\end{ex}
+\\loigiai{Ta có $1 + 2 = 3$.}
+\\end{ex}
 
-\begin{ex}
+\\begin{ex}
 Đạo hàm của hàm số $y = x^2$ là
-\choice
-  {\True $2x$}
+\\choice
+  {\\True $2x$}
   {$x$}
   {$x^3$}
   {$2$}
-\end{ex}
+\\end{ex}
 
-\section*{PHẦN II. Câu trắc nghiệm đúng sai.}
-\begin{ex}
+\\section*{PHẦN II. Câu trắc nghiệm đúng sai.}
+\\begin{ex}
 Xét hàm số $f(x) = x^2 - 4x + 3$:
-\choiceTF
-  {\True $f(0) = 3$}
+\\choiceTF
+  {\\True $f(0) = 3$}
   {$f(1) = 2$}
   {$f(2) = 1$}
-  {\True Đỉnh parabol có hoành độ $x = 2$}
-\end{ex}
+  {\\True Đỉnh parabol có hoành độ $x = 2$}
+\\end{ex}
 
-\section*{PHẦN III. Câu trắc nghiệm trả lời ngắn.}
-\begin{ex}
+\\section*{PHẦN III. Câu trắc nghiệm trả lời ngắn.}
+\\begin{ex}
 Tìm nghiệm âm của phương trình $4x + 1 = 0$.
-\shortans{$-0{,}25$}
-\end{ex}
-\end{document}
+\\shortans{$-0{,}25$}
+\\end{ex}
+\\end{document}
 `;
 
   test("nhận diện đầy đủ cấu trúc ex_test (\\True, \\choiceTF, \\shortans, \\immini, \\heva, TikZ)", () => {
@@ -306,15 +306,15 @@ Tìm nghiệm âm của phương trình $4x + 1 = 0$.
   });
 
   test("nhận diện LaTeX tự do (Câu 1., tasks, Đáp số:) và chuẩn hóa macro Việt Nam", () => {
-    const freeTex = String.raw`
+    const freeTex = `
 PHẦN I. Trắc nghiệm
 Câu 1. Tính $1 + 1$:
-\begin{tasks}(4)
-\task $1$
-\task \True $2$
-\task $3$
-\task $4$
-\end{tasks}
+\\begin{tasks}(4)
+\\task $1$
+\\task \\True $2$
+\\task $3$
+\\task $4$
+\\end{tasks}
 
 PHẦN III. Trả lời ngắn
 Câu 1. Tính $5^2$.

@@ -1,7 +1,7 @@
 // Kiểm dòng tóm tắt chương/bài (lessonSummaryOfExam) trên dữ liệu thật:
 // dump tươi 09/12 (699 đề, mã bài qua bank link) — chạy: bun test server/src/lessonSummary.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { lessonSummaryOfExam } from "./actions";
 
 type Dump = {
@@ -10,7 +10,11 @@ type Dump = {
   exams: { id: number; title: string; examType: string }[];
 };
 
-const dump = JSON.parse(readFileSync("/home/hatch/workspace/goals/word-to-tex-v2/lesson-coverage-dump.json", "utf8")) as Dump;
+const DUMP_PATH = "/home/hatch/workspace/goals/word-to-tex-v2/lesson-coverage-dump.json";
+const HAS_DUMP = existsSync(DUMP_PATH);
+const dump = (HAS_DUMP
+  ? JSON.parse(readFileSync(DUMP_PATH, "utf8"))
+  : { perExam: [], catalog: [], exams: [] }) as Dump;
 const gradeByTitle = new Map(dump.catalog.map((r) => [r.title, r.grade]));
 const titleByExam = new Map(dump.exams.map((e) => [e.id, e.title]));
 const typeByExam = new Map(dump.exams.map((e) => [e.id, e.examType]));
@@ -32,7 +36,7 @@ function shapeOf(s: string | null): string {
   return "dgnl";
 }
 
-describe("lessonSummaryOfExam trên dữ liệu thật 09/12", () => {
+describe.skipIf(!HAS_DUMP)("lessonSummaryOfExam trên dữ liệu thật 09/12", () => {
   test("phân bố khớp đo đếm Python độc lập", () => {
     const counts = new Map<string, number>();
     for (const exam of dump.exams) {

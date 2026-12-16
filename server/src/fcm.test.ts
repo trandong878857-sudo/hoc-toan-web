@@ -70,10 +70,10 @@ describe("parseFcmServiceAccount", () => {
 });
 
 describe("loadFcmServiceAccount", () => {
-  test("chưa có file key trên máy này thì trả null, không ném lỗi", () => {
-    // Máy dev/CI không có /app/server/config/fcm-service-account.json
-    // cũng không có /srv/hoc-toan/server/config/fcm-service-account.json.
-    expect(loadFcmServiceAccount()).toBeNull();
+  test("chưa có file key thì trả null, không ném lỗi", () => {
+    // Truyền đường dẫn không tồn tại để test không phụ thuộc máy chạy
+    // (container production có thể có key thật ở đường mặc định).
+    expect(loadFcmServiceAccount(["/tmp/fcm-service-account-khong-ton-tai.json"])).toBeNull();
   });
 });
 

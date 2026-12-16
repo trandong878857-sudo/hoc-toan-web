@@ -511,35 +511,260 @@ export function wordImageMissingNote(alt: string): string {
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
 const CONTENT_WIDTH_TWIPS = 11906 - 850 - 850; // A4 trừ lề trái/phải 1.5cm
 
-function textRun(text: string, opts: { bold?: boolean; italic?: boolean; mono?: boolean; sizeHalfPt?: number; color?: string } = {}): string {
+interface TextRunStyle {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  mono?: boolean;
+  sizeHalfPt?: number;
+  color?: string;
+}
+
+function textRun(text: string, opts: TextRunStyle = {}): string {
   if (!text) return "";
   const props: string[] = [];
   if (opts.mono) props.push(`<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>`);
   if (opts.bold) props.push("<w:b/>");
   if (opts.italic) props.push("<w:i/>");
-  if (opts.sizeHalfPt) props.push(`<w:sz w:val="${opts.sizeHalfPt}"/>`);
+  if (opts.underline) props.push(`<w:u w:val="single"/>`);
+  if (opts.sizeHalfPt) props.push(`<w:sz w:val="${opts.sizeHalfPt}"/><w:szCs w:val="${opts.sizeHalfPt}"/>`);
   if (opts.color) props.push(`<w:color w:val="${opts.color}"/>`);
   const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
   const preserve = /^\s|\s$|\n/.test(text) ? ` xml:space="preserve"` : "";
   return `<w:r>${rPr}<w:t${preserve}>${xmlText(text)}</w:t></w:r>`;
 }
 
-function inlineTextRuns(value: string): string {
+function normalizeLatexTextPunctuation(raw: string): string {
+  return raw
+    .replace(/\\lq\\lq/g, "“")
+    .replace(/\\rq\\rq/g, "”")
+    .replace(/``/g, "“")
+    .replace(/''/g, "”")
+    .replace(/---/g, "—")
+    .replace(/--/g, "–")
+    .replace(/\\%/g, "%")
+    .replace(/\\&/g, "&")
+    .replace(/\\_/g, "_")
+    .replace(/\\#/g, "#")
+    .replace(/[\u00a0~]/g, " ");
+}
+
+function readBalancedBraces(src: string, openBracePos: number): { content: string; end: number } | null {
+  if (src[openBracePos] !== "{") return null;
+  let depth = 0;
+  for (let i = openBracePos; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { content: src.slice(openBracePos + 1, i), end: i + 1 };
+      }
+    }
+  }
+  return null;
+}
+
+function markdownInlineRuns(value: string, baseStyle: TextRunStyle): string {
+  const cleaned = normalizeLatexTextPunctuation(value);
   const pattern = /(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(`[^`\n]+`)|(\[[^\]\n]+\]\((?:https?:\/\/|mailto:)[^)\s]+\))/g;
   let out = "";
   let last = 0;
-  for (const match of value.matchAll(pattern)) {
+  for (const match of cleaned.matchAll(pattern)) {
     const index = match.index ?? 0;
-    if (index > last) out += textRun(value.slice(last, index));
+    if (index > last) out += textRun(cleaned.slice(last, index), baseStyle);
     const token = match[0];
-    if (match[1]) out += textRun(token.slice(2, -2), { bold: true });
-    else if (match[2]) out += textRun(token.slice(1, -1), { italic: true });
-    else if (match[3]) out += textRun(token.slice(1, -1), { mono: true });
-    else if (match[4]) out += textRun(token.slice(1, token.indexOf("](")));
+    if (match[1]) out += textRun(token.slice(2, -2), { ...baseStyle, bold: true });
+    else if (match[2]) out += textRun(token.slice(1, -1), { ...baseStyle, italic: true });
+    else if (match[3]) out += textRun(token.slice(1, -1), { ...baseStyle, mono: true });
+    else if (match[4]) out += textRun(token.slice(1, token.indexOf("](")), baseStyle);
     last = index + token.length;
   }
-  if (last < value.length) out += textRun(value.slice(last));
+  if (last < cleaned.length) out += textRun(cleaned.slice(last), baseStyle);
   return out;
+}
+
+export function inlineTextRuns(value: string, baseStyle: TextRunStyle = {}): string {
+  if (!value) return "";
+  const cmdRe = /\\(textbf|textit|emph|underline|texttt)\b/g;
+  let out = "";
+  let cursor = 0;
+  while (cursor < value.length) {
+    cmdRe.lastIndex = cursor;
+    const m = cmdRe.exec(value);
+    if (!m || m.index === undefined) break;
+    const cmdStart = m.index;
+    const cmdName = m[1] ?? "";
+    let bracePos = cmdStart + m[0].length;
+    while (bracePos < value.length && /\s/.test(value[bracePos] ?? "")) bracePos += 1;
+    const grp = readBalancedBraces(value, bracePos);
+    if (!grp) {
+      out += markdownInlineRuns(value.slice(cursor, cmdStart + m[0].length), baseStyle);
+      cursor = cmdStart + m[0].length;
+      continue;
+    }
+    if (cmdStart > cursor) {
+      out += markdownInlineRuns(value.slice(cursor, cmdStart), baseStyle);
+    }
+    const nextStyle: TextRunStyle = { ...baseStyle };
+    if (cmdName === "textbf") nextStyle.bold = true;
+    else if (cmdName === "textit" || cmdName === "emph") nextStyle.italic = true;
+    else if (cmdName === "underline") nextStyle.underline = true;
+    else if (cmdName === "texttt") nextStyle.mono = true;
+    out += inlineTextRuns(grp.content, nextStyle);
+    cursor = grp.end;
+  }
+  if (cursor < value.length) {
+    out += markdownInlineRuns(value.slice(cursor), baseStyle);
+  }
+  return out;
+}
+
+export interface WordDocumentMeta {
+  title: string;
+  grade: string;
+  durationMinutes: number;
+  versionCode: string;
+  province?: string;
+  school?: string;
+  examPeriodLabel?: string;
+  schoolYear?: string;
+  subjectLabel?: string;
+  headerOnlyAnswerSheet?: boolean;
+}
+
+export function defaultSchoolYear(now = new Date()): string {
+  const y = now.getFullYear();
+  return now.getMonth() >= 7 ? `${y} – ${y + 1}` : `${y - 1} – ${y}`;
+}
+
+export function formatProvinceHeaderLine(province?: string): string {
+  const trimmed = (province ?? "").trim();
+  if (!trimmed) return "SỞ GIÁO DỤC VÀ ĐÀO TẠO ................";
+  const upper = trimmed.toLocaleUpperCase("vi");
+  if (/^(?:SỞ\s|SỞ\s*GD|UBND\b|ỦY\s+BAN\s+NHÂN\s+DÂN\b|BỘ\s+GIÁO\s+DỤC\b)/.test(upper)) {
+    return upper;
+  }
+  return `SỞ GIÁO DỤC VÀ ĐÀO TẠO ${upper}`;
+}
+
+export function formatSchoolHeaderLine(school?: string): string {
+  const trimmed = (school ?? "").trim();
+  if (!trimmed) return "TRƯỜNG ................................";
+  const upper = trimmed.toLocaleUpperCase("vi");
+  if (/^TRƯỜNG\b/.test(upper)) return upper;
+  return `TRƯỜNG ${upper}`;
+}
+
+export function formatExamPeriodLine(examPeriodLabel?: string, title?: string, schoolYear?: string): string {
+  const base = (examPeriodLabel?.trim() || title?.trim() || "ĐỀ KIỂM TRA").toLocaleUpperCase("vi");
+  const year = (schoolYear?.trim() || defaultSchoolYear()).replace(/\s*-\s*/g, " – ");
+  if (base.includes("NĂM HỌC")) return base;
+  return `${base} NĂM HỌC ${year}`;
+}
+
+export function formatSubjectGradeLine(grade?: string, subjectLabel?: string): string {
+  const custom = (subjectLabel ?? "").trim();
+  if (custom) {
+    return /^môn\s*:/i.test(custom) ? custom : `Môn: ${custom.toLocaleUpperCase("vi")}`;
+  }
+  const rawGrade = (grade ?? "").trim();
+  const numMatch = /\b(10|11|12|[6-9])\b/.exec(rawGrade);
+  if (numMatch?.[1]) return `Môn: TOÁN ${numMatch[1]}`;
+  if (rawGrade) {
+    const up = rawGrade.toLocaleUpperCase("vi").replace(/^LỚP\s+|^KHỐI\s+/, "");
+    return up.startsWith("TOÁN") ? `Môn: ${up}` : `Môn: TOÁN ${up}`;
+  }
+  return "Môn: TOÁN";
+}
+
+function buildExamHeaderTablesXml(meta: WordDocumentMeta): string {
+  const leftW = Math.round(CONTENT_WIDTH_TWIPS * 0.46);
+  const rightW = CONTENT_WIDTH_TWIPS - leftW;
+  const noBorders = `<w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>`;
+  const cellMar = `<w:tblCellMar><w:top w:w="30" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="30" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>`;
+
+  const leftParas = [
+    paragraph(textRun(formatProvinceHeaderLine(meta.province), { sizeHalfPt: 22 }), { align: "center", after: 20 }),
+    paragraph(textRun(formatSchoolHeaderLine(meta.school), { bold: true, sizeHalfPt: 22 }), { align: "center", after: 20 }),
+    paragraph(textRun("----- 📖 -----", { sizeHalfPt: 20 }), { align: "center", after: 20 }),
+  ].join("");
+
+  const numPagesField =
+    textRun("Đề thi có ", { sizeHalfPt: 21, italic: true }) +
+    `<w:fldSimple w:instr="NUMPAGES"><w:r><w:rPr><w:i/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>` +
+    textRun(" trang", { sizeHalfPt: 21, italic: true });
+
+  const rightParas = [
+    paragraph(textRun(formatExamPeriodLine(meta.examPeriodLabel, meta.title, meta.schoolYear), { bold: true, sizeHalfPt: 23 }), { align: "center", after: 20 }),
+    paragraph(textRun(formatSubjectGradeLine(meta.grade, meta.subjectLabel), { bold: true, sizeHalfPt: 23 }), { align: "center", after: 20 }),
+    paragraph(textRun(`Thời gian: ${meta.durationMinutes} phút`, { sizeHalfPt: 22 }), { align: "center", after: 10 }),
+    paragraph(textRun("(không kể thời gian giao đề)", { sizeHalfPt: 21, italic: true }), { align: "center", after: 10 }),
+    paragraph(numPagesField, { align: "center", after: 20 }),
+  ].join("");
+
+  const headerTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}${cellMar}</w:tblPr><w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${leftParas}</w:tc><w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${rightParas}</w:tc></w:tr></w:tbl>`;
+
+  const codeBoxW = Math.round(CONTENT_WIDTH_TWIPS * 0.22);
+  const nameColW = CONTENT_WIDTH_TWIPS - codeBoxW;
+  const codeBoxBorders = `<w:tcBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>`;
+  const infoTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${nameColW}"/><w:gridCol w:w="${codeBoxW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${nameColW}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun("Họ và tên học sinh: ........................................................", { sizeHalfPt: 22 }), { after: 0 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${codeBoxW}" w:type="dxa"/>${codeBoxBorders}<w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun(`Mã đề: ${meta.versionCode}`, { bold: true, sizeHalfPt: 23 }), { align: "center", after: 0 })}</w:tc></w:tr></w:tbl>`;
+
+  return `${headerTbl}${paragraph("", { before: 40, after: 40 })}${infoTbl}${paragraph("", { after: 80 })}`;
+}
+
+function buildQuickAnswerGridXml(section: WordSection): string {
+  const rows = section.rows;
+  if (!rows.length) return "";
+  const gridBorders = `<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="444444"/><w:left w:val="single" w:sz="4" w:space="0" w:color="444444"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="444444"/><w:right w:val="single" w:sz="4" w:space="0" w:color="444444"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="444444"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="444444"/></w:tblBorders>`;
+  const cellMar = `<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>`;
+  const headerShd = `<w:shd w:val="clear" w:color="auto" w:fill="F2F4F7"/>`;
+
+  const isTrueFalse = rows.every((r) => r.questionType === "true_false");
+  if (isTrueFalse) {
+    const colW = Math.floor(CONTENT_WIDTH_TWIPS / 5);
+    const cols = `<w:tblGrid>${Array.from({ length: 5 }, () => `<w:gridCol w:w="${colW}"/>`).join("")}</w:tblGrid>`;
+    const headRow = `<w:tr>${["Câu", "a)", "b)", "c)", "d)"]
+      .map((h) => `<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/>${headerShd}</w:tcPr>${paragraph(textRun(h, { bold: true, sizeHalfPt: 22 }), { align: "center", after: 0 })}</w:tc>`)
+      .join("")}</w:tr>`;
+    const bodyRows = rows
+      .map((r, idx) => {
+        const chars: string[] = [];
+        for (const ch of (r.answerText || "").toUpperCase()) {
+          if (ch === "Đ" || ch === "D") chars.push("Đúng");
+          else if (ch === "S") chars.push("Sai");
+        }
+        while (chars.length < 4) chars.push("-");
+        return `<w:tr>${[`Câu ${idx + 1}`, chars[0], chars[1], chars[2], chars[3]]
+          .map((cell, ci) => `<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/></w:tcPr>${paragraph(textRun(cell ?? "-", { bold: ci === 0, sizeHalfPt: 22 }), { align: "center", after: 0 })}</w:tc>`)
+          .join("")}</w:tr>`;
+      })
+      .join("");
+    return `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${gridBorders}${cellMar}</w:tblPr>${cols}${headRow}${bodyRows}</w:tbl>`;
+  }
+
+  const perRow = Math.min(rows.length, rows.some((r) => (r.answerText || "").length > 4) ? 5 : 10);
+  const colW = Math.floor(CONTENT_WIDTH_TWIPS / Math.max(1, perRow));
+  const cols = `<w:tblGrid>${Array.from({ length: perRow }, () => `<w:gridCol w:w="${colW}"/>`).join("")}</w:tblGrid>`;
+  const trList: string[] = [];
+  for (let start = 0; start < rows.length; start += perRow) {
+    const slice = rows.slice(start, start + perRow);
+    const hdrCells: string[] = [];
+    const valCells: string[] = [];
+    for (let c = 0; c < perRow; c++) {
+      const item = slice[c];
+      const qLabel = item ? `Câu ${start + c + 1}` : "";
+      const ansLabel = item ? (item.answerText?.trim() || "-") : "";
+      hdrCells.push(`<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/>${headerShd}</w:tcPr>${paragraph(textRun(qLabel, { bold: true, sizeHalfPt: 21 }), { align: "center", after: 0 })}</w:tc>`);
+      valCells.push(`<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/></w:tcPr>${paragraph(textRun(ansLabel, { bold: true, sizeHalfPt: 22 }), { align: "center", after: 0 })}</w:tc>`);
+    }
+    trList.push(`<w:tr>${hdrCells.join("")}</w:tr><w:tr>${valCells.join("")}</w:tr>`);
+  }
+  return `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${gridBorders}${cellMar}</w:tblPr>${cols}${trList.join("")}</w:tbl>`;
 }
 
 function paragraph(runsXml: string, opts: { align?: "center" | "left"; before?: number; after?: number; leftIndent?: number; sizeHalfPt?: number; tabStopsTwips?: number[] } = {}): string {
@@ -873,31 +1098,76 @@ export class ExamWordBuilder {
     return blocks;
   }
 
-  buildDocument(meta: { title: string; grade: string; durationMinutes: number; versionCode: string }, sections: WordSection[], includeAnswers: boolean): WordBuildParts {
+  buildDocument(meta: WordDocumentMeta, sections: WordSection[], includeAnswers: boolean): WordBuildParts {
     const body: string[] = [];
-    body.push(paragraph(textRun(meta.title, { bold: true, sizeHalfPt: 34 }), { align: "center", after: 40 }));
-    body.push(paragraph(textRun(`${meta.grade} — Thời gian: ${meta.durationMinutes} phút — Mã đề: `) + textRun(meta.versionCode, { bold: true }), { align: "center", after: 120 }));
-    body.push(paragraph(textRun("Họ và tên: …………………………………………………………") + textRun("\t") + textRun("Lớp: ……………"), { after: 160 }));
 
-    for (const section of sections) {
-      body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 27 }), { before: 200, after: 100 }));
-      section.rows.forEach((row, index) => {
-        body.push(...this.questionBlocks(row, index));
-      });
-    }
-
-    if (includeAnswers) {
-      body.push(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`);
-      body.push(paragraph(textRun(`Đáp án và lời giải — Mã đề ${meta.versionCode}`, { bold: true, sizeHalfPt: 30 }), { before: 0, after: 140 }));
+    if (meta.headerOnlyAnswerSheet) {
+      body.push(
+        paragraph(
+          textRun(`ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI CHI TIẾT — MÃ ĐỀ ${meta.versionCode}`, { bold: true, sizeHalfPt: 28 }),
+          { align: "center", after: 60 },
+        ),
+      );
+      const subParts = [meta.school?.trim() ? formatSchoolHeaderLine(meta.school) : "", meta.title?.trim() || ""].filter(Boolean);
+      if (subParts.length) {
+        body.push(paragraph(textRun(subParts.join(" · "), { italic: true, sizeHalfPt: 21 }), { align: "center", after: 120 }));
+      }
       for (const section of sections) {
-        body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 25 }), { before: 160, after: 80 }));
-        section.rows.forEach((row, index) => {
-          const answerRuns = textRun(`Câu ${index + 1}. `, { bold: true }) + textRun("Đáp án: ", { bold: true }) + this.inlineRuns(row.answerText);
-          body.push(paragraph(answerRuns, { after: 40 }));
-          if (row.explanationTex.trim()) {
-            body.push(...this.contentParagraphs(row.explanationTex, textRun("Lời giải: ", { bold: true })));
+        if (!section.rows.length) continue;
+        body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 25 }), { before: 140, after: 80 }));
+        const hasGridRows = section.rows.some((r) => r.questionType !== "essay");
+        if (hasGridRows) {
+          body.push(buildQuickAnswerGridXml(section));
+          body.push(paragraph("", { after: 60 }));
+        }
+      }
+      const hasAnyExplanation = sections.some((s) => s.rows.some((r) => r.explanationTex.trim().length > 0));
+      if (hasAnyExplanation) {
+        body.push(paragraph(textRun("HƯỚNG DẪN GIẢI CHI TIẾT", { bold: true, sizeHalfPt: 26 }), { align: "center", before: 180, after: 100 }));
+        for (const section of sections) {
+          const withSolutions = section.rows
+            .map((row, idx) => ({ row, idx }))
+            .filter(({ row }) => row.explanationTex.trim().length > 0 || row.questionType === "essay");
+          if (!withSolutions.length) continue;
+          body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 24 }), { before: 120, after: 60 }));
+          for (const { row, idx } of withSolutions) {
+            const ansRuns = row.answerText.trim()
+              ? textRun(`Câu ${idx + 1}. `, { bold: true }) + textRun("Đáp án: ", { bold: true }) + this.inlineRuns(row.answerText)
+              : textRun(`Câu ${idx + 1}.`, { bold: true });
+            body.push(paragraph(ansRuns, { before: 60, after: 30 }));
+            if (row.explanationTex.trim()) {
+              body.push(...this.contentParagraphs(row.explanationTex, textRun("Lời giải: ", { bold: true })));
+            }
           }
+        }
+      }
+    } else {
+      body.push(buildExamHeaderTablesXml(meta));
+
+      for (const section of sections) {
+        body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 27 }), { before: 200, after: 100 }));
+        section.rows.forEach((row, index) => {
+          body.push(...this.questionBlocks(row, index));
         });
+      }
+
+      if (includeAnswers) {
+        body.push(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`);
+        body.push(paragraph(textRun(`ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI CHI TIẾT — MÃ ĐỀ ${meta.versionCode}`, { bold: true, sizeHalfPt: 28 }), { align: "center", before: 0, after: 120 }));
+        for (const section of sections) {
+          body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 25 }), { before: 140, after: 80 }));
+          if (section.rows.some((r) => r.questionType !== "essay")) {
+            body.push(buildQuickAnswerGridXml(section));
+            body.push(paragraph("", { after: 60 }));
+          }
+          section.rows.forEach((row, index) => {
+            const answerRuns = textRun(`Câu ${index + 1}. `, { bold: true }) + textRun("Đáp án: ", { bold: true }) + this.inlineRuns(row.answerText);
+            body.push(paragraph(answerRuns, { after: 40 }));
+            if (row.explanationTex.trim()) {
+              body.push(...this.contentParagraphs(row.explanationTex, textRun("Lời giải: ", { bold: true })));
+            }
+          });
+        }
       }
     }
 

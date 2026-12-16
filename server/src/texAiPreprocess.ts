@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { aiComplete } from "./actions";
 import type { Ctx } from "./standalone/shim";
-import { analyzeTexExam, type TexAnalyzeResponse, type TexQuestionKind } from "./texShuffler";
+import { analyzeTexExam, extractTexExamCode, type TexAnalyzeResponse, type TexQuestionKind } from "./texShuffler";
 
 export type TexAiPreprocessMode = "auto" | "solve_missing" | "full_normalize";
 
@@ -9,6 +9,7 @@ export interface TexAiPreprocessResult {
   analysis: TexAnalyzeResponse & {
     normalized_tex?: string;
     ai_solved_count: number;
+    ai_solved_keys: Record<string, number[]>;
     ai_mode_used: "solve_missing" | "full_normalize";
     ai_remaining_quota: number | null;
   };
@@ -116,7 +117,15 @@ async function runSolveMissingOnly(
     }
   }
   if (!missing.length) {
-    return { analysis: { ...base, ai_solved_count: 0, ai_mode_used: "solve_missing", ai_remaining_quota: remainingQuota } };
+    return {
+      analysis: {
+        ...base,
+        ai_solved_count: 0,
+        ai_solved_keys: {},
+        ai_mode_used: "solve_missing",
+        ai_remaining_quota: remainingQuota,
+      },
+    };
   }
   const solved = new Map<string, { answer: string; hint: string }>();
   for (let i = 0; i < missing.length; i += 12) {
@@ -138,6 +147,7 @@ async function runSolveMissingOnly(
     for (const it of res.items ?? []) solved.set(it.key.trim(), { answer: it.answer.trim(), hint: (it.hint ?? "").trim() });
   }
   let aiSolvedCount = 0;
+  const aiSolvedKeys: Record<string, number[]> = {};
   const warn: string[] = [];
   for (const p of base.parts) {
     let det = 0;
@@ -151,6 +161,7 @@ async function runSolveMissingOnly(
           q.answer_source = "ai_suggested";
           q.ai_hint = hit.hint || "AI tự giải gợi ý — vui lòng kiểm tra lại.";
           aiSolvedCount += 1;
+          (aiSolvedKeys[p.part] ??= []).push(q.index);
         }
       }
       if (q.answer) det += 1;
@@ -170,6 +181,7 @@ async function runSolveMissingOnly(
       ...base,
       warnings: [...warn, ...(base.warnings ?? []).filter((w) => !w.includes("chưa nhận diện được đáp án"))],
       ai_solved_count: aiSolvedCount,
+      ai_solved_keys: aiSolvedKeys,
       ai_mode_used: "solve_missing",
       ai_remaining_quota: remainingQuota,
     },
@@ -200,14 +212,23 @@ export async function aiPreprocessTexExam(opts: {
   if (mode !== "full_normalize") {
     try {
       const parsed = analyzeTexExam(opts.texSource, fileName);
-      const bad = (parsed.warnings ?? []).some(
-        (w) => w.includes("không đủ 4 phương án") || w.includes("không đủ 4 mệnh đề"),
+      const hasStructuralIssue = (parsed.warnings ?? []).some(
+        (w) =>
+          w.includes("không đủ 4 phương án") ||
+          w.includes("không đủ 4 mệnh đề") ||
+          w.includes("chưa đủ 4 phương án") ||
+          w.includes("ngữ liệu dùng chung") ||
+          w.includes("gộp nhiều câu"),
       );
-      if (parsed.total_questions > 0 && (!bad || mode === "solve_missing")) {
+      const mustFullNormalize =
+        hasStructuralIssue ||
+        parsed.total_questions === 0 ||
+        (parsed.total_questions <= 1 && opts.texSource.length > 350);
+      if (parsed.total_questions > 0 && !mustFullNormalize) {
         return await runSolveMissingOnly(parsed, runAi, remainingQuota);
       }
     } catch {
-      // nâng lên full_normalize khi code không tách được cấu trúc
+      // nâng lên full_normalize khi đề lệch mẫu và code không tách được cấu trúc
     }
   }
 
@@ -222,8 +243,8 @@ export async function aiPreprocessTexExam(opts: {
     deadlineMs: 110_000,
     attemptTimeoutMs: 45_000,
     prompt: [
-      "Bạn là chuyên gia chuẩn hóa đề Toán THPT Việt Nam sang cấu trúc LaTeX chuẩn để trộn đề.",
-      "Đọc mã nguồn đề bên dưới (có thể chứa lời dẫn ngoài câu hỏi, ngữ liệu chung, đánh số lạ, đáp án đánh dấu bất quy tắc hoặc khuyết đáp án) và xuất JSON theo schema:",
+      "Bạn là chuyên gia chuẩn hóa đề Toán THPT Việt Nam lệch mẫu sang cấu trúc LaTeX chuẩn để trộn đề.",
+      "Đọc mã nguồn đề lệch mẫu bên dưới (có thể chứa lời dẫn ngoài câu hỏi, ngữ liệu chung, đánh số lạ, đáp án đánh dấu bất quy tắc hoặc khuyết đáp án) và xuất JSON theo schema:",
       "1. Lọc bỏ tiêu đề hành chính/nội quy ngoài câu hỏi. Mã đề gốc (nếu có) ghi vào `examCode`.",
       "2. Nếu có đoạn văn/giả thiết dùng chung cho cụm câu, hãy chép giả thiết chung đó ghép vào đầu `stemTex` của từng câu phụ thuộc để khi trộn đảo vị trí câu nào cũng đủ dữ kiện, và báo 1 dòng vào `notes`.",
       "3. GIỮ NGUYÊN 100% công thức toán ($...$, \\[...\\], \\dfrac...) và GIỮ NGUYÊN CHÍNH XÁC từng thẻ `%%HTGRAPH_0%%`, `%%HTGRAPH_1%%` ở đúng câu/phương án chứa nó.",
@@ -254,7 +275,8 @@ export async function aiPreprocessTexExam(opts: {
   };
   const ROMANS = ["I", "II", "III", "IV"];
   const lines: string[] = [pre];
-  if (norm.examCode) lines.push(`% Mã đề: ${norm.examCode}`);
+  const resolvedExamCode = norm.examCode?.trim() || extractTexExamCode(opts.texSource);
+  if (resolvedExamCode) lines.push(`% Mã đề: ${resolvedExamCode}`);
   lines.push("\\begin{document}");
 
   const meta: Record<string, { origin: "detected" | "ai_suggested" | null; hint: string | null }> = {};
@@ -303,18 +325,22 @@ export async function aiPreprocessTexExam(opts: {
   const assembledTex = lines.join("\n");
   const parsed = analyzeTexExam(assembledTex, fileName);
   let aiSolvedCount = 0;
+  const aiSolvedKeys: Record<string, number[]> = {};
   for (const p of parsed.parts) {
     for (const q of p.questions) {
       const m = meta[`${p.part}:${q.index}`];
       if (m) {
         q.answer_source = m.origin;
         q.ai_hint = m.hint;
-        if (m.origin === "ai_suggested") aiSolvedCount += 1;
+        if (m.origin === "ai_suggested") {
+          aiSolvedCount += 1;
+          (aiSolvedKeys[p.part] ??= []).push(q.index);
+        }
       }
     }
   }
   const extra = [
-    `✨ AI đã chuẩn hóa cấu trúc đề sang chuẩn ex_test (${parsed.total_questions} câu, bảo toàn ${vault.length}/${vault.length} khối hình TikZ/ảnh).`,
+    `✨ AI đã chuẩn hóa đề lệch mẫu sang cấu trúc ex_test (${parsed.total_questions} câu, bảo toàn ${vault.length}/${vault.length} khối hình TikZ/ảnh).`,
   ];
   if (aiSolvedCount > 0) {
     extra.push(
@@ -328,6 +354,7 @@ export async function aiPreprocessTexExam(opts: {
       warnings: [...extra, ...(parsed.warnings ?? [])],
       normalized_tex: assembledTex,
       ai_solved_count: aiSolvedCount,
+      ai_solved_keys: aiSolvedKeys,
       ai_mode_used: "full_normalize",
       ai_remaining_quota: remainingQuota,
     },

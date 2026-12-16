@@ -10,7 +10,22 @@ import * as schema from "./schema";
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
 import { PrintRenderer, chooseOptionColumns } from "./texprint";
-import { ExamWordBuilder, emuFitSize, tikzPlaceholderParagraph, wordImageMissingNote, type ProvidedTikzImage, type WordFormulaFormat, type WordSection } from "./docx";
+import {
+  ExamWordBuilder,
+  defaultSchoolYear,
+  emuFitSize,
+  formatExamPeriodLine,
+  formatProvinceHeaderLine,
+  formatSchoolHeaderLine,
+  formatSubjectGradeLine,
+  tikzPlaceholderParagraph,
+  wordImageMissingNote,
+  type ProvidedTikzImage,
+  type WordFormulaFormat,
+  type WordSection,
+} from "./docx";
+import { buildZipBuffer } from "./texShuffler";
+import { compileTikzBlocksToPngMap } from "./tikzCompile";
 import { buildTikzFigureTex, isSafeTikzCode, tikzImageKey } from "./tikzImage";
 import { bktUpdate, DEFAULT_BKT_PARAMS } from "./adaptive/bkt";
 import { daysBetween, effectiveMastery, updateHalfLife, DEFAULT_HALF_LIFE_DAYS } from "./adaptive/forgetting";
@@ -6006,7 +6021,7 @@ async function loadVideoProgressForStudent(ctx: Ctx, studentId: number): Promise
 // chỉ xem đề ĐÃ DUYỆT của giáo viên mình đang học, không thấy đáp án;
 // khách chưa đăng nhập trên trang chia sẻ công khai — chỉ xem đề đã duyệt
 // của chủ sở hữu.
-type LibraryViewer = { student: StudentRow | null; canManage: boolean; teacherId: number; ownerIds: number[] | null; isOwner: boolean };
+type LibraryViewer = { student: StudentRow | null; canManage: boolean; isTeacher: boolean; teacherId: number; ownerIds: number[] | null; isOwner: boolean };
 
 async function resolveLibraryViewer(ctx: Ctx, args: { accessCode?: string; sessionToken?: string; teacherToken?: string }): Promise<LibraryViewer> {
   let student: StudentRow | null = null;
@@ -6015,15 +6030,15 @@ async function resolveLibraryViewer(ctx: Ctx, args: { accessCode?: string; sessi
   } else if (args.accessCode) {
     try { student = await studentByCode(ctx, args.accessCode); } catch { student = null; }
   }
-  // Giáo viên ngoài quản lý thư viện của chính mình (teacherId riêng);
-  // học sinh chỉ thấy đề đã mở của giáo viên mình đang học.
-  if (!student && args.teacherToken && ctx.viewer?.isOwner !== true) {
+  // Ưu tiên phiên giáo viên nếu có teacherToken hợp lệ để giáo viên cơ bản
+  // không bao giờ bị nhầm với cookie owner cũ.
+  if (!student && args.teacherToken && args.teacherToken.trim().length >= 20) {
     const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken).catch(() => null);
-    if (teacher) return { student: null, canManage: true, teacherId: teacher.id, ownerIds: null, isOwner: false };
+    if (teacher) return { student: null, canManage: true, isTeacher: true, teacherId: teacher.id, ownerIds: null, isOwner: false };
   }
   const canManage = !student && ctx.viewer?.isOwner === true;
   const ownerIds = student ? [...(await studentTeacherIds(ctx, student.id))] : null;
-  return { student, canManage, teacherId: 0, ownerIds, isOwner: canManage };
+  return { student, canManage, isTeacher: false, teacherId: 0, ownerIds, isOwner: canManage };
 }
 
 // ===== Lịch sử làm việc của giáo viên + avatar giáo viên =====
@@ -6039,6 +6054,23 @@ async function getTeacherProfileRow(ctx: Ctx) {
   const db = ctx.db<typeof schema>();
   const [row] = await db.select().from(schema.teacherProfiles).limit(1);
   return row ?? null;
+}
+
+async function resolveHeaderOrg(
+  ctx: Ctx,
+  acting: { isOwner: boolean; teacher?: { province?: string | null; school?: string | null } | null },
+): Promise<{ province: string; school: string }> {
+  if (acting.teacher) {
+    return {
+      province: (acting.teacher.province ?? "").trim(),
+      school: (acting.teacher.school ?? "").trim(),
+    };
+  }
+  const prof = await getTeacherProfileRow(ctx);
+  return {
+    province: "",
+    school: (prof?.school ?? "").trim(),
+  };
 }
 
 type TeacherProfilePatch = Partial<{
@@ -6153,7 +6185,22 @@ const TEACHER_CLASS_PRESETS = ["Lớp 10", "Lớp 11", "Lớp 12", "Ôn thi tố
 // dùng chung cho exportExamTex (tải file .tex) và exportExamPdf (biên dịch
 // đúng file .tex này thành PDF bằng pdflatex), để hai đường ra luôn khớp
 // nhau từng ký tự.
-function buildExamTex(exam: { title: string; grade: string; durationMinutes: number; versionCode: string }, rows: ExamRowFull[], includeAnswers: boolean): string {
+function buildExamTex(
+  exam: {
+    title: string;
+    grade: string;
+    durationMinutes: number;
+    versionCode: string;
+    province?: string;
+    school?: string;
+    examPeriodLabel?: string;
+    schoolYear?: string;
+  },
+  rows: ExamRowFull[],
+  includeAnswers: boolean,
+): string {
+  const escapeTexHeader = (s: string) =>
+    s.replace(/\\/g, "\\textbackslash{}").replace(/&/g, "\\&").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/#/g, "\\#");
   const texSafe = (text: string) => text
     .replace(/@@TIKZ@@\s*/g, "\\begin{center}\n").replace(/\s*@@\/TIKZ@@/g, "\n\\end{center}")
     .replace(/!\[[^\]]*\]\([^)]+\)/g, "\\textit{[Hình ảnh]}");
@@ -6212,7 +6259,23 @@ function buildExamTex(exam: { title: string; grade: string; durationMinutes: num
     }).join("\n\n");
     return `\\section*{${SECTION_TITLES[section.questionType]}}\n\\begin{enumerate}[label=\\textbf{Câu \\arabic*:}, leftmargin=*]\n${items}\n\\end{enumerate}`;
   }).join("\n\n");
-  return `${EXAM_TEX_PREAMBLE}\n\\begin{document}\n\\begin{center}\\Large\\textbf{${exam.title}}\\\\\\normalsize ${exam.grade} -- ${exam.durationMinutes} phút -- Mã đề ${exam.versionCode}\\end{center}\n${body}\n\\end{document}\n`;
+  const provLine = escapeTexHeader(formatProvinceHeaderLine(exam.province));
+  const schoolLine = escapeTexHeader(formatSchoolHeaderLine(exam.school));
+  const periodLine = escapeTexHeader(formatExamPeriodLine(exam.examPeriodLabel, exam.title, exam.schoolYear ?? defaultSchoolYear()));
+  const subjectLine = escapeTexHeader(formatSubjectGradeLine(exam.grade));
+  const codeEsc = escapeTexHeader(exam.versionCode);
+  const headerTex = [
+    "\\noindent\\begin{tabular}{@{}p{0.46\\textwidth}p{0.52\\textwidth}@{}}",
+    `\\centering ${provLine} & \\centering\\textbf{${periodLine}} \\\\`,
+    `\\centering\\textbf{${schoolLine}} & \\centering\\textbf{${subjectLine}} \\\\`,
+    `\\centering ----- $\\diamond$ ----- & \\centering Thời gian: ${exam.durationMinutes} phút \\\\`,
+    ` & \\centering\\textit{(không kể thời gian giao đề)} \\\\`,
+    "\\end{tabular}",
+    "\\par\\vspace{6pt}",
+    `\\noindent Họ và tên học sinh: \\dotfill \\hspace{1em} \\fbox{\\textbf{Mã đề: ${codeEsc}}}`,
+    "\\par\\vspace{8pt}",
+  ].join("\n");
+  return `${EXAM_TEX_PREAMBLE}\n\\begin{document}\n${headerTex}\n${body}\n\\end{document}\n`;
 }
 
 
@@ -9221,7 +9284,7 @@ export const Actions = {
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({
       isOwner: z.boolean(),
-      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string(), status: z.string() }).nullable(),
+      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string(), status: z.string() }).nullable(),
       courses: z.array(z.object({
         id: z.number(), title: z.string(), grade: z.string(), description: z.string(),
         priceVnd: z.number(), status: z.enum(["draft", "published"]),
@@ -9282,7 +9345,7 @@ export const Actions = {
         : [];
       return {
         isOwner,
-        teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, school: acting.school, status: acting.status } : null,
+        teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, province: acting.province, school: acting.school, status: acting.status } : null,
         courses: await Promise.all(allCourses.map(async (course) => ({
           id: course.id,
           title: course.title,
@@ -12868,6 +12931,7 @@ export const Actions = {
       password: passwordInput,
       phone: z.string().trim().max(30).default(""),
       subject: z.string().trim().max(80).default(""),
+      province: z.string().trim().max(120).optional(),
       school: z.string().trim().max(140).default(""),
     }),
     response: z.object({ teacherId: z.number(), expiresAt: z.string(), delivery: z.enum(["queued", "unavailable"]) }),
@@ -12900,7 +12964,7 @@ export const Actions = {
      
   }  
   const [teacher] = await db.insert(schema.teachers).values({
-        name: args.name.trim(), email, passwordHash: await hashLinkPassword(args.password), phone: args.phone.trim(), subject: args.subject.trim(), school: args.school.trim(), status: "pending",
+        name: args.name.trim(), email, passwordHash: await hashLinkPassword(args.password), phone: args.phone.trim(), subject: args.subject.trim(), province: (args.province ?? "").trim(), school: args.school.trim(), status: "pending",
       }).returning();
       if (!teacher) throw new Error("Không thể tạo tài khoản giáo viên. Hãy thử lại.");
       const { expiresAt, delivery } = await createTeacherLoginCode(ctx, teacher);
@@ -12929,7 +12993,7 @@ export const Actions = {
     request: z.object({ email: z.string().trim().email().max(200), code: z.string().trim().regex(/^\d{6}$/) }),
     response: z.object({
       sessionToken: z.string(),
-      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), hasPassword: z.boolean() }),
+      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), hasPassword: z.boolean() }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -12965,7 +13029,7 @@ export const Actions = {
       // phiên không tích lũy không giới hạn.
       await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, teacher.id));
       await db.insert(schema.teacherSessions).values({ teacherId: teacher.id, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
-      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status, hasPassword: Boolean(teacher.passwordHash) } };
+      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status, hasPassword: Boolean(teacher.passwordHash) } };
     },
   }),
 
@@ -12974,7 +13038,7 @@ export const Actions = {
     request: z.object({ email: z.string().trim().email().max(200), password: z.string().min(1).max(100) }),
     response: z.object({
       sessionToken: z.string(),
-      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), hasPassword: z.boolean() }),
+      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), hasPassword: z.boolean() }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -13002,7 +13066,7 @@ export const Actions = {
           : "Tài khoản giáo viên chưa xác thực email. Hãy đăng nhập bằng mã 6 số gửi về email để kích hoạt tài khoản.");
       }
       const sessionToken = await issueTeacherSession(ctx, teacher.id);
-      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status: teacher.status, hasPassword: true } };
+      return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status: teacher.status, hasPassword: true } };
     },
   }),
 
@@ -13098,9 +13162,9 @@ export const Actions = {
   }),
 
   updateTeacherProfile: defineAction({
-    description: "Giáo viên ngoài sửa hồ sơ của mình: họ tên, email đăng nhập, điện thoại, môn dạy, trường.",
-    request: z.object({ name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).default(""), subject: z.string().trim().max(80).default(""), school: z.string().trim().max(140).default(""), teacherToken: z.string().optional() }),
-    response: z.object({ ok: z.boolean(), teacher: z.object({ name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string() }) }),
+    description: "Giáo viên ngoài sửa hồ sơ của mình: họ tên, email đăng nhập, điện thoại, môn dạy, tỉnh/thành phố, trường.",
+    request: z.object({ name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), phone: z.string().trim().max(30).default(""), subject: z.string().trim().max(80).default(""), province: z.string().trim().max(120).optional(), school: z.string().trim().max(140).default(""), teacherToken: z.string().optional() }),
+    response: z.object({ ok: z.boolean(), teacher: z.object({ name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string() }) }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       if (acting.isOwner || !acting.teacher) throw new Error("Hồ sơ chủ sở hữu không sửa ở đây.");
@@ -13112,8 +13176,9 @@ export const Actions = {
       const [dup] = await db.select({ id: schema.teachers.id }).from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
       if (dup && dup.id !== acting.teacherId) throw new Error("Email này đã được dùng cho một tài khoản giáo viên khác.");
       const emailChanged = email !== normalizeEmail(acting.teacher.email);
+      const nextProvince = args.province !== undefined ? args.province.trim() : (acting.teacher.province ?? "");
       await db.update(schema.teachers).set({
-        name: args.name, email, phone: args.phone, subject: args.subject, school: args.school, updatedAt: new Date(),
+        name: args.name, email, phone: args.phone, subject: args.subject, province: nextProvince, school: args.school, updatedAt: new Date(),
         // Đổi email = phải xác thực lại email mới bằng mã 6 số; thu hồi
         // mọi phiên hiện tại để email chưa xác thực không dùng tiếp được.
         ...(emailChanged ? { status: "pending" as const, rejectReason: "" } : {}),
@@ -13126,7 +13191,7 @@ export const Actions = {
         }
       }
       await logTeacherWork(ctx, "Cập nhật hồ sơ", args.name, acting.teacherId);
-      return { ok: true, teacher: { name: args.name, email, phone: args.phone, subject: args.subject, school: args.school } };
+      return { ok: true, teacher: { name: args.name, email, phone: args.phone, subject: args.subject, province: nextProvince, school: args.school } };
     },
   }),
 
@@ -13134,12 +13199,12 @@ export const Actions = {
     description: "Kiểm tra phiên đăng nhập giáo viên còn hiệu lực (để client quyết định hiện cổng giáo viên hay trang công khai).",
     request: z.object({ teacherToken: z.string().trim().min(20).max(200) }),
     response: z.object({
-      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), rejectReason: z.string(), hasPassword: z.boolean() }).nullable(),
+      teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), rejectReason: z.string(), hasPassword: z.boolean() }).nullable(),
     }),
     async handler(ctx, args) {
       const teacher = await teacherBySessionToken(ctx, args.teacherToken);
       if (!teacher) return { teacher: null };
-      return { teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, school: teacher.school, status: teacher.status, rejectReason: teacher.rejectReason, hasPassword: Boolean(teacher.passwordHash) } };
+      return { teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status: teacher.status, rejectReason: teacher.rejectReason, hasPassword: Boolean(teacher.passwordHash) } };
     },
   }),
 
@@ -13267,6 +13332,7 @@ export const Actions = {
       password: z.string().min(6).max(200).optional(),
       phone: z.string().trim().max(30).default(""),
       subject: z.string().trim().max(80).default(""),
+      province: z.string().trim().max(120).optional(),
       school: z.string().trim().max(140).default(""),
     }),
     response: z.object({ teacherId: z.number(), status: z.enum(["pending", "approved", "suspended"]) }),
@@ -14705,7 +14771,8 @@ export const Actions = {
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
       const rows = gate.ok;
       if (!rows.length) throw new Error(gate.excluded.length ? `Chưa xuất được: cả ${gate.excluded.length} câu trong đề đều chưa đạt chuẩn nhất quán — ${excludedSummary(gate.excluded, 3)}. Hãy sửa trong ngân hàng rồi xuất lại.` : "Đề chưa có câu hỏi nào để xuất.");
-      const tex = buildExamTex(exam, rows, args.includeAnswers);
+      const org = await resolveHeaderOrg(ctx, acting);
+      const tex = buildExamTex({ ...exam, province: org.province, school: org.school }, rows, args.includeAnswers);
       return { filename: `de-ma-${exam.versionCode.toLowerCase()}${args.includeAnswers ? "-dap-an" : ""}.tex`, tex, excluded: gate.excluded };
     },
   }),
@@ -14731,7 +14798,8 @@ export const Actions = {
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
       const rows = gate.ok;
       if (!rows.length) throw new Error(gate.excluded.length ? `Chưa xuất được PDF: cả ${gate.excluded.length} câu trong đề đều chưa đạt chuẩn nhất quán — ${excludedSummary(gate.excluded, 3)}. Hãy sửa trong ngân hàng rồi xuất lại.` : "Đề chưa có câu hỏi nào để xuất PDF.");
-      const tex = buildExamTex(exam, rows, args.includeAnswers);
+      const org = await resolveHeaderOrg(ctx, acting);
+      const tex = buildExamTex({ ...exam, province: org.province, school: org.school }, rows, args.includeAnswers);
       const result = await ctx.executePrivileged(Privileged.texToPdf, { tex });
       return {
         filename: `de-ma-${exam.versionCode.toLowerCase()}${args.includeAnswers ? "-dap-an" : ""}.pdf`,
@@ -14812,10 +14880,18 @@ export const Actions = {
           explanationTex: row.explanationTex,
         })),
       }));
+      const org = await resolveHeaderOrg(ctx, acting);
       const providedTikz = new Map<string, ProvidedTikzImage>((args.tikzImages ?? []).map((image) => [image.token, { dataBase64: image.dataBase64, widthPx: image.widthPx, heightPx: image.heightPx }]));
       const builder = new ExamWordBuilder(providedTikz, args.format as WordFormulaFormat);
       const parts = builder.buildDocument(
-        { title: exam.title, grade: exam.grade, durationMinutes: exam.durationMinutes, versionCode: exam.versionCode },
+        {
+          title: exam.title,
+          grade: exam.grade,
+          durationMinutes: exam.durationMinutes,
+          versionCode: exam.versionCode,
+          province: org.province,
+          school: org.school,
+        },
         sections,
         args.includeAnswers,
       );
@@ -16179,6 +16255,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({
       canManage: z.boolean(),
+      canViewAnswers: z.boolean(),
       exam: z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "private"]), shareCode: z.string().nullable(), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string() }).nullable(),
       subjects: z.array(z.string()),
       questions: z.array(z.object({
@@ -16194,34 +16271,163 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     async handler(ctx, args) {
       const viewer = await resolveLibraryViewer(ctx, args);
+      const canViewAnswers = viewer.isTeacher || viewer.isOwner;
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
       const visible = exam
-        && (viewer.canManage
+        && (canViewAnswers
           ? viewer.isOwner || exam.ownerId === viewer.teacherId || (exam.status === "published" && exam.visibility === "public")
           : exam.status === "published" && exam.visibility === "public" && (viewer.ownerIds?.length ? viewer.ownerIds.includes(exam.ownerId) : exam.ownerId === 0));
       if (!visible) {
-        return { canManage: viewer.canManage, exam: null, subjects: [], questions: [] };
+        return { canManage: viewer.canManage, canViewAnswers, exam: null, subjects: [], questions: [] };
       }
       const questionRows = await db.select().from(schema.libraryExamQuestions)
         .where(eq(schema.libraryExamQuestions.examId, exam.id))
         .orderBy(asc(schema.libraryExamQuestions.position), asc(schema.libraryExamQuestions.id));
       return {
         canManage: viewer.canManage,
+        canViewAnswers,
         exam: { id: exam.id, ownerId: exam.ownerId, title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear, status: exam.status, visibility: exam.visibility, shareCode: viewer.canManage && (viewer.isOwner || exam.ownerId === viewer.teacherId) ? (exam.shareCode ?? null) : null, isFork: exam.forkedFromExamId !== null, createdAt: exam.createdAt.toISOString(), updatedAt: exam.updatedAt.toISOString() },
         subjects: subjectsForExamSections(questionRows.map((row) => row.section ?? "")),
         questions: questionRows.map((row) => ({
           id: row.id, position: row.position, questionType: row.questionType, level: row.level,
           promptTex: row.promptTex, options: safeStringArray(row.optionsJson),
-          // Người xem không quản lý (học sinh/khách) chỉ xem đề: đáp án,
-          // lời giải, ghi chú duyệt và liên kết ngân hàng đều bị giấu.
-          answerTex: viewer.canManage ? row.answerTex : "",
-          explanationTex: viewer.canManage ? row.explanationTex : "",
-          notes: viewer.canManage ? row.notes : "",
+          // Mọi giáo viên đã đăng nhập (viewer.isTeacher || viewer.isOwner)
+          // đều xem được đáp án & lời giải; chỉ ẩn với học sinh/khách.
+          answerTex: canViewAnswers ? row.answerTex : "",
+          explanationTex: canViewAnswers ? row.explanationTex : "",
+          notes: canViewAnswers ? row.notes : "",
           section: row.section ?? "",
           sharedStemTex: row.sharedStemTex ?? "",
           bankQuestionId: viewer.canManage ? row.bankQuestionId : null,
         })),
+      };
+    },
+  }),
+
+  exportLibraryExamWord: defineAction({
+    description: "Xuất một đề trong Thư viện đề thi ra file Word (.docx) với Header 2 cột chuẩn trường THPT, công thức MathType Equation.DSMT4 và ảnh TikZ PNG 300 DPI.",
+    request: z.object({
+      id: z.number().int().positive(),
+      includeAnswers: z.boolean().default(false),
+      format: z.enum(["tex", "omml", "mathtype"]).default("mathtype"),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      filename: z.string(),
+      docxBase64: z.string(),
+      mathtypeCount: z.number(),
+      tikzRenderedCount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const viewer = await resolveLibraryViewer(ctx, args);
+      if (!viewer.isTeacher && !viewer.isOwner) {
+        throw new Error("Chỉ giáo viên đã đăng nhập mới có quyền xuất file Word từ Thư viện đề thi.");
+      }
+      const db = ctx.db<typeof schema>();
+      const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
+      const visible =
+        exam &&
+        (viewer.isOwner ||
+          exam.ownerId === viewer.teacherId ||
+          (exam.status === "published" && exam.visibility === "public"));
+      if (!visible) throw new Error("Không tìm thấy đề thi hoặc bạn không có quyền xem đề này.");
+
+      const questionRows = await db
+        .select()
+        .from(schema.libraryExamQuestions)
+        .where(eq(schema.libraryExamQuestions.examId, exam.id))
+        .orderBy(asc(schema.libraryExamQuestions.position), asc(schema.libraryExamQuestions.id));
+      if (!questionRows.length) throw new Error("Đề này chưa có câu hỏi nào để xuất Word.");
+
+      const buckets: Record<"multiple_choice" | "true_false" | "short_answer" | "essay", typeof questionRows> = {
+        multiple_choice: [],
+        true_false: [],
+        short_answer: [],
+        essay: [],
+      };
+      for (const row of questionRows) {
+        buckets[row.questionType].push(row);
+      }
+
+      const sections: WordSection[] = [];
+      const tikzCandidates: string[] = [];
+      for (const qType of ["multiple_choice", "true_false", "short_answer", "essay"] as const) {
+        const list = buckets[qType];
+        if (!list.length) continue;
+        sections.push({
+          title: SECTION_TITLES[qType],
+          rows: list.map((row) => {
+            const opts = safeStringArray(row.optionsJson);
+            const promptTex = row.sharedStemTex?.trim()
+              ? `${row.sharedStemTex.trim()}\n\n${row.promptTex}`
+              : row.promptTex;
+            tikzCandidates.push(promptTex, ...opts);
+            if (args.includeAnswers && row.explanationTex) tikzCandidates.push(row.explanationTex);
+            return {
+              questionType: row.questionType,
+              promptTex,
+              shownOptions: opts,
+              answerText: row.answerTex ?? "",
+              explanationTex: args.includeAnswers ? (row.explanationTex ?? "") : "",
+            };
+          }),
+        });
+      }
+
+      const providedTikz = await compileTikzBlocksToPngMap(tikzCandidates);
+      const gradeMatch = /\b(10|11|12)\b/.exec(`${exam.title} ${exam.examType}`);
+      const grade = gradeMatch?.[1] ?? "12";
+      const builder = new ExamWordBuilder(providedTikz, args.format as WordFormulaFormat);
+      const built = builder.buildDocument(
+        {
+          title: exam.title,
+          grade,
+          durationMinutes: 90,
+          versionCode: "GỐC",
+          province: exam.province,
+          school: exam.school,
+          examPeriodLabel: exam.examType || exam.title,
+          schoolYear: exam.schoolYear,
+        },
+        sections,
+        args.includeAnswers,
+      );
+
+      let docXml = built.documentXml;
+      for (const tk of built.tikzImages) {
+        docXml = docXml.split(tk.paragraphXml).join(tikzPlaceholderParagraph());
+      }
+      const encoder = new TextEncoder();
+      const entries: { name: string; data: Uint8Array }[] = [
+        { name: "[Content_Types].xml", data: encoder.encode(built.contentTypesXml) },
+        { name: "_rels/.rels", data: encoder.encode(built.rootRelsXml) },
+        { name: "word/document.xml", data: encoder.encode(docXml) },
+        { name: "word/_rels/document.xml.rels", data: encoder.encode(built.relsXmlFor(new Map())) },
+        { name: "word/styles.xml", data: encoder.encode(built.stylesXml) },
+        ...built.embeddings.map((emb) => ({
+          name: emb.name,
+          data: new Uint8Array(Buffer.from(emb.dataBase64, "base64")),
+        })),
+        ...built.mediaParts.map((med) => ({
+          name: med.name,
+          data: new Uint8Array(Buffer.from(med.dataBase64, "base64")),
+        })),
+      ];
+      const zipBytes = buildZipBuffer(entries);
+      const slug = exam.title
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[đĐ]/g, "d")
+        .replace(/[^a-zA-Z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .toLowerCase()
+        .slice(0, 60) || `de-thu-vien-${exam.id}`;
+      return {
+        filename: `${slug}${args.includeAnswers ? "-dap-an-loi-giai" : ""}.docx`,
+        docxBase64: Buffer.from(zipBytes).toString("base64"),
+        mathtypeCount: built.mathtypeCount,
+        tikzRenderedCount: built.tikzProvidedCount,
       };
     },
   }),
@@ -18944,8 +19150,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         // giáo viên ngoài lấy trường trong hồ sơ đăng ký, chủ app lấy
         // trường trong hồ sơ chủ sở hữu.
         let school = "";
-        if (acting.teacher) school = acting.teacher.school ?? "";
-        else {
+        let province = "";
+        if (acting.teacher) {
+          school = acting.teacher.school ?? "";
+          province = acting.teacher.province ?? "";
+        } else {
           const [profile] = await tx.select({ school: schema.teacherProfiles.school }).from(schema.teacherProfiles).limit(1);
           school = profile?.school ?? "";
         }
@@ -18963,7 +19172,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           if (matrix) matrixTitle = matrix.title;
         }
         const [inserted] = await tx.insert(schema.libraryExams).values({
-          title: source.title, examType: examTypeFromGeneratedTitle(matrixTitle), school, province: "", schoolYear: schoolYearOfDate(source.createdAt),
+          title: source.title, examType: examTypeFromGeneratedTitle(matrixTitle), school, province, schoolYear: schoolYearOfDate(source.createdAt),
           status: source.published ? "published" : "draft", visibility: "private", ownerId: acting.teacherId,
           shareCode: null, forkedFromExamId: source.id, forkedFromKind: "generated",
         }).returning({ id: schema.libraryExams.id });

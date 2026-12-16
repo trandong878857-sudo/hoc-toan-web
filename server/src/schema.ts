@@ -1078,6 +1078,7 @@ export const teachers = sqliteTable("teachers", {
   email: text("email").notNull().unique(),
   phone: text("phone").notNull().default(""),
   subject: text("subject").notNull().default(""),
+  province: text("province").notNull().default(""),
   school: text("school").notNull().default(""),
   status: text("status", { enum: ["pending", "approved", "suspended"] }).notNull().default("pending"),
   rejectReason: text("reject_reason").notNull().default(""),

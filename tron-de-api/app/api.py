@@ -72,13 +72,47 @@ async def _auth(
 guard = [Depends(_rate_limit), Depends(_auth)]
 
 MAX_BYTES = settings.max_upload_mb * 1024 * 1024
+OLE2_CFBF_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def _convert_doc_to_docx_sync(data: bytes) -> bytes:
+    """Nâng cấp file Word 97–2003 (.doc / OLE2 CFBF) sang .docx bằng LibreOffice headless."""
+    soffice = _find_soffice()
+    if not soffice:
+        raise RuntimeError("Máy chủ chưa cài LibreOffice (soffice) để chuyển đổi tệp .doc.")
+    with tempfile.TemporaryDirectory(prefix="tronde_doc2docx_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        lo_prof = tmp_path / "profile"
+        in_path = tmp_path / "input.doc"
+        out_path = tmp_path / "input.docx"
+        in_path.write_bytes(data)
+        cmd = [
+            soffice,
+            "--headless",
+            f"-env:UserInstallation=file://{lo_prof}",
+            "--nologo",
+            "--nolockcheck",
+            "--norestore",
+            "--convert-to",
+            "docx",
+            "--outdir",
+            str(tmp_path),
+            str(in_path),
+        ]
+        env = {**os.environ, "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=45, check=False)
+        if proc.returncode != 0 or not out_path.is_file():
+            err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
+            raise RuntimeError(f"LibreOffice lỗi chuyển .doc -> .docx (mã {proc.returncode}): {err_msg}")
+        return out_path.read_bytes()
 
 
 async def _read_upload(file: UploadFile) -> bytes:
     if not file.filename:
-        raise HTTPException(status_code=400, detail="Thiếu file .docx")
-    if not file.filename.lower().endswith(".docx"):
-        raise HTTPException(status_code=400, detail="Chỉ nhận file .docx (Word 2007 trở lên).")
+        raise HTTPException(status_code=400, detail="Thiếu file Word (.doc, .docx)")
+    lower_name = file.filename.lower()
+    if not (lower_name.endswith(".docx") or lower_name.endswith(".doc")):
+        raise HTTPException(status_code=400, detail="Chỉ nhận file Word (.doc hoặc .docx).")
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="File rỗng.")
@@ -86,8 +120,17 @@ async def _read_upload(file: UploadFile) -> bytes:
         raise HTTPException(
             status_code=413, detail=f"File quá lớn (giới hạn {settings.max_upload_mb}MB)."
         )
+    is_legacy_doc = lower_name.endswith(".doc") or data[:8] == OLE2_CFBF_MAGIC or data[:4] == b"\xd0\xcf\x11\xe0"
+    if is_legacy_doc and data[:2] != b"PK":
+        try:
+            data = await asyncio.to_thread(_convert_doc_to_docx_sync, data)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(
+                status_code=422,
+                detail=f"Không chuyển đổi được file .doc sang .docx: {e}",
+            )
     if data[:2] != b"PK":
-        raise HTTPException(status_code=400, detail="File không phải .docx hợp lệ.")
+        raise HTTPException(status_code=400, detail="File không phải Word (.doc, .docx) hợp lệ.")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             if "word/document.xml" not in z.namelist():

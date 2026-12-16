@@ -17,7 +17,8 @@ import {
   unlockShuffleJobForDownload,
   updateShuffleBillingSettings,
 } from "../shuffleService";
-import { analyzeTexExam, resolveTexJobFile, shuffleTexExam } from "../texShuffler";
+import { convertDocToDocxIfNeeded } from "../docConvert";
+import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texShuffler";
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import {
@@ -35,6 +36,7 @@ import {
 } from "./owner";
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
+import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
 const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
@@ -334,39 +336,31 @@ async function sha256HexLocal(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type ShuffleActor =
-  | { ok: true; isOwner: true; teacherId: 0; email: string }
-  | { ok: true; isOwner: false; teacherId: number; email: string }
-  | { ok: false; status: number; error: string };
-
 async function authorizeDocxShuffle(req: Request, url: URL): Promise<ShuffleActor> {
-  if (ownerViewer(req)?.isOwner === true) {
-    return { ok: true, isOwner: true, teacherId: 0, email: "owner@local" };
-  }
-  const token = (req.headers.get("x-teacher-token") ?? url.searchParams.get("teacherToken") ?? "").trim();
-  if (token.length < 20) {
-    return { ok: false, status: 401, error: "Hãy đăng nhập bằng tài khoản giáo viên để sử dụng máy trộn đề." };
-  }
-  const ctx = makeCtx(rt);
-  const db = ctx.db<typeof schema>();
-  const tokenHash = await sha256HexLocal(token);
-  const [session] = await db
-    .select()
-    .from(schema.teacherSessions)
-    .where(eq(schema.teacherSessions.tokenHash, tokenHash))
-    .limit(1);
-  if (!session || session.expiresAt.getTime() <= Date.now()) {
-    return { ok: false, status: 401, error: "Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại." };
-  }
-  const [teacher] = await db
-    .select()
-    .from(schema.teachers)
-    .where(eq(schema.teachers.id, session.teacherId))
-    .limit(1);
-  if (!teacher || teacher.status !== "approved") {
-    return { ok: false, status: 403, error: "Tài khoản giáo viên chưa được kích hoạt hoặc đã tạm khóa." };
-  }
-  return { ok: true, isOwner: false, teacherId: teacher.id, email: teacher.email };
+  return authorizeDocxShuffleWithDeps(req, url, {
+    findTeacherSessionByToken: async (token) => {
+      const ctx = makeCtx(rt);
+      const db = ctx.db<typeof schema>();
+      const tokenHash = await sha256HexLocal(token);
+      const [session] = await db
+        .select()
+        .from(schema.teacherSessions)
+        .where(eq(schema.teacherSessions.tokenHash, tokenHash))
+        .limit(1);
+      return session ? { teacherId: session.teacherId, expiresAt: session.expiresAt } : null;
+    },
+    findTeacherById: async (teacherId) => {
+      const ctx = makeCtx(rt);
+      const db = ctx.db<typeof schema>();
+      const [teacher] = await db
+        .select()
+        .from(schema.teachers)
+        .where(eq(schema.teachers.id, teacherId))
+        .limit(1);
+      return teacher ? { id: teacher.id, email: teacher.email, status: teacher.status } : null;
+    },
+    isOwnerRequest: (r) => ownerViewer(r)?.isOwner === true,
+  });
 }
 
 async function getOwnerBankInfo() {
@@ -570,8 +564,30 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         400,
       );
     }
+    let headerProvince = typeof body?.province === "string" ? body.province.trim() : "";
+    let headerSchool = typeof body?.school === "string" ? body.school.trim() : "";
+    if (!headerProvince || !headerSchool) {
+      if (!auth.isOwner && auth.teacherId > 0) {
+        const [tRow] = await db
+          .select({ province: schema.teachers.province, school: schema.teachers.school })
+          .from(schema.teachers)
+          .where(eq(schema.teachers.id, auth.teacherId))
+          .limit(1);
+        if (tRow) {
+          if (!headerProvince) headerProvince = tRow.province ?? "";
+          if (!headerSchool) headerSchool = tRow.school ?? "";
+        }
+      } else if (auth.isOwner) {
+        const [prof] = await db
+          .select({ school: schema.teacherProfiles.school })
+          .from(schema.teacherProfiles)
+          .limit(1);
+        if (prof && !headerSchool) headerSchool = prof.school ?? "";
+      }
+    }
+
     try {
-      const res = shuffleTexExam({
+      const res = await shuffleTexExamAsync({
         texSource,
         fileName: typeof body?.fileName === "string" ? body.fileName : "de-goc.tex",
         numVersions: requestedVersions,
@@ -585,6 +601,11 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         shuffleParts: Array.isArray(body?.shuffleParts) ? body.shuffleParts.map((x: unknown) => Number(x)) : null,
         answerKey: body?.answerKey && typeof body.answerKey === "object" ? body.answerKey : null,
         stripMarks: body?.stripMarks !== false,
+        province: headerProvince,
+        school: headerSchool,
+        grade: typeof body?.grade === "string" ? body.grade : undefined,
+        schoolYear: typeof body?.schoolYear === "string" ? body.schoolYear : undefined,
+        durationMinutes: typeof body?.durationMinutes === "number" ? body.durationMinutes : undefined,
       });
       const unlocked = isShuffleJobUnlocked(db, {
         isOwner: auth.isOwner,
@@ -620,16 +641,29 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     if (!fileBuf.length) {
       return json({ error: "Dữ liệu fileBase64 không hợp lệ." }, 400);
     }
-    const fileName =
+    const rawFileName =
       typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "exam.docx";
+
+    let convertedDoc: { bytes: Uint8Array; fileName: string };
+    try {
+      convertedDoc = await convertDocToDocxIfNeeded(
+        new Uint8Array(fileBuf.buffer, fileBuf.byteOffset, fileBuf.byteLength),
+        rawFileName,
+      );
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : "Không chuyển đổi được tệp .doc sang .docx." },
+        422,
+      );
+    }
 
     const fd = new FormData();
     fd.append(
       "file",
-      new Blob([fileBuf], {
+      new Blob([Buffer.from(convertedDoc.bytes)], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       }),
-      fileName,
+      convertedDoc.fileName,
     );
 
     if (isShuffle) {
@@ -643,8 +677,11 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         );
       }
       fd.append("num_versions", String(reqNum));
+      if (Number.isInteger(Number(body?.seed)) && Number(body.seed) > 0) {
+        fd.append("seed", String(Number(body.seed)));
+      }
       fd.append(
-        "exam_code_prefix",
+        "exam_code",
         typeof body?.examCodePrefix === "string"
           ? body.examCodePrefix
           : typeof body?.exam_code_prefix === "string"
@@ -652,7 +689,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
             : "101",
       );
       fd.append(
-        "custom_title",
+        "title",
         typeof body?.customTitle === "string"
           ? body.customTitle
           : typeof body?.custom_title === "string"
@@ -686,7 +723,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         body?.stripMarks === false || body?.strip_marks === false ? "false" : "true",
       );
       if (Array.isArray(body?.shuffleParts) && body.shuffleParts.length > 0) {
-        fd.append("shuffle_parts", JSON.stringify(body.shuffleParts));
+        fd.append("shuffle_parts", body.shuffleParts.map((x: unknown) => Number(x)).filter((x: number) => Number.isInteger(x) && x > 0).join(","));
       }
       if (body?.answerKey && typeof body.answerKey === "object") {
         fd.append("answer_key", JSON.stringify(body.answerKey));
@@ -736,11 +773,17 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     const isShuffle = pathname.endsWith("/shuffle");
     const endpoint = isShuffle ? "/api/v1/shuffle" : "/api/v1/analyze";
 
-    if (isShuffle) {
+    let forwardBody: FormData | ArrayBuffer;
+    const ct = (req.headers.get("content-type") ?? "").toLowerCase();
+    if (ct.includes("multipart/form-data")) {
+      let inForm: Awaited<ReturnType<Request["formData"]>>;
       try {
-        const cloned = req.clone();
-        const fd = await cloned.formData();
-        const reqNum = Math.max(1, Math.floor(Number(fd.get("num_versions")) || 1));
+        inForm = await req.formData();
+      } catch {
+        return json({ error: "Dữ liệu multipart/form-data không hợp lệ." }, 400);
+      }
+      if (isShuffle) {
+        const reqNum = Math.max(1, Math.floor(Number(inForm.get("num_versions")) || 1));
         if (reqNum > maxVersionsAllowed) {
           return json(
             {
@@ -749,19 +792,48 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
             400,
           );
         }
-      } catch {
-        // tiếp tục chuyển tiếp nếu không đọc trước được formData
       }
+      const outForm = new FormData();
+      try {
+        for (const [key, rawVal] of inForm.entries()) {
+          const val: unknown = rawVal;
+          if (key === "file" && val instanceof Blob) {
+            const maybeFile = val as unknown as { name?: unknown };
+            const rawName =
+              typeof maybeFile.name === "string" && maybeFile.name ? maybeFile.name : "exam.docx";
+            const rawBytes = new Uint8Array(await val.arrayBuffer());
+            const converted = await convertDocToDocxIfNeeded(rawBytes, rawName);
+            outForm.append(
+              "file",
+              new Blob([Buffer.from(converted.bytes)], {
+                type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              }),
+              converted.fileName,
+            );
+          } else if (val instanceof Blob) {
+            outForm.append(key, val);
+          } else {
+            outForm.append(key, String(val));
+          }
+        }
+      } catch (err) {
+        return json(
+          { error: err instanceof Error ? err.message : "Không chuyển đổi được tệp .doc sang .docx." },
+          422,
+        );
+      }
+      forwardBody = outForm;
+    } else {
+      const rawCt = req.headers.get("content-type");
+      if (rawCt) upstreamHeaders["content-type"] = rawCt;
+      forwardBody = await req.arrayBuffer();
     }
 
-    const ct = req.headers.get("content-type");
-    if (ct) upstreamHeaders["content-type"] = ct;
     try {
-      const bodyBuf = await req.arrayBuffer();
       const r = await fetch(`${TRONDE_API_URL}${endpoint}`, {
         method: "POST",
         headers: upstreamHeaders,
-        body: bodyBuf,
+        body: forwardBody,
         signal: AbortSignal.timeout(120_000),
       });
       const text = await r.text();

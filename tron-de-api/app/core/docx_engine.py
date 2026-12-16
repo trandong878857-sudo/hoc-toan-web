@@ -50,7 +50,7 @@ CAU_PREFIX_RE = re.compile(
     flags=re.IGNORECASE,
 )
 EXAM_CODE_INLINE_RE = re.compile(
-    r"(mã\s*đề(?:\s*thi)?\s*[:：]?\s*)([A-Za-z0-9]+)",
+    r"(mã\s*đề(?:\s+(?:thi|gốc|goc|chính\s*thức|chinh\s*thuc|minh\s*họa|minh\s*hoa|tham\s*khảo|tham\s*khao|mẫu|mau|số|so))*(?:\s*[:：=\-]\s*(?=[A-Za-z0-9]{1,10}(?![^\W_]|[\u0300-\u036f]))|\s+(?=[A-Za-z]{0,4}\d[A-Za-z0-9]{0,7}(?![^\W_]|[\u0300-\u036f]))))([A-Za-z0-9]{1,12})(?![^\W_]|[\u0300-\u036f])",
     flags=re.IGNORECASE,
 )
 
@@ -280,6 +280,7 @@ class Question:
     solution_paras: list = field(default_factory=list)
     inline_answer: str = ""
     orig_index: int = 0
+    global_index: int = 0
     answer: str = ""
     perm: list = field(default_factory=list)
 
@@ -477,8 +478,17 @@ def _strip_star(nodes: list) -> None:
                 t.text = t.text.replace("*", "", 1)
 
 
-def _set_label_flag(nodes: list, tag, on: bool) -> None:
-    for r in _label_runs(nodes):
+def _set_label_flag(nodes: list, tag, on: bool, *, all_runs: bool = False) -> None:
+    if all_runs:
+        runs = []
+        for node in nodes:
+            if node.tag == W_R:
+                runs.append(node)
+            else:
+                runs.extend(node.findall(".//" + W_R))
+    else:
+        runs = _label_runs(nodes)
+    for r in runs:
         rpr = r.find(W_RPR)
         if rpr is None:
             if not on:
@@ -641,10 +651,25 @@ def _parse_tail_answers(tail_els: list) -> dict:
     for txt in texts:
         if not txt or TAIL_KEY_RE.match(_strip_accents(txt).strip()):
             continue
-        for m in re.finditer(r"(\d+)\s*[.\-:)\]]\s*([A-D])\b", txt):
-            mcq.setdefault(int(m.group(1)), m.group(2))
-        for m in re.finditer(r"(\d+)\s*[.\-:)\]]\s*([ĐDSF]{4})\b", txt.upper()):
+        for m in re.finditer(
+            r"(?i)(?:Câu|Cau)\s*(\d{1,3})\s*[:：.\-]?\s*([ĐDSF]{4}|[A-D]|-?\d+(?:[.,]\d+)?)(?![^\W_]|[\u0300-\u036f])",
+            txt,
+        ):
+            n = int(m.group(1))
+            val = m.group(2).strip()
+            up = val.upper()
+            if re.fullmatch(r"[ĐDSF]{4}", up):
+                tf.setdefault(n, "".join("Đ" if ch in "ĐD" else "S" for ch in up))
+            elif re.fullmatch(r"[A-D]", up):
+                mcq.setdefault(n, up)
+            elif re.fullmatch(r"-?\d+(?:[.,]\d+)?", val):
+                short.setdefault(n, val)
+        for m in re.finditer(r"(\d+)\s*[.\-:：)\]]\s*([ĐDSF]{4})(?![^\W_]|[\u0300-\u036f])", txt.upper()):
             tf.setdefault(int(m.group(1)), "".join("Đ" if ch in "ĐD" else "S" for ch in m.group(2)))
+        for m in re.finditer(r"(\d+)\s*[.\-:：)\]]\s*([A-D])(?![^\W_]|[\u0300-\u036f])", txt):
+            mcq.setdefault(int(m.group(1)), m.group(2))
+        for m in re.finditer(r"\b(\d{1,2})([A-D])\b", txt):
+            mcq.setdefault(int(m.group(1)), m.group(2))
     return {"mcq": mcq, "truefalse": tf, "short": short}
 
 
@@ -855,10 +880,13 @@ def parse_docx(source) -> tuple[Any, list, list]:
         q.items.append(el)
         last_q = q
 
+    global_counter = 0
     for seg in segments:
         if seg.part:
             for i, qq in enumerate(seg.part.questions, start=1):
+                global_counter += 1
                 qq.orig_index = i
+                qq.global_index = global_counter
     if tail_els:
         tail = _parse_tail_answers(tail_els)
         for seg in segments:
@@ -965,11 +993,14 @@ def _clean_short_answer(raw: str) -> str:
 
 def _inline_mcq_answer(raw: str) -> str:
     txt = (raw or "").strip()
-    m = re.search(r"(?i)chọn\s+([A-D])\b", txt)
-    if m:
-        return m.group(1).upper()
-    m = re.search(r"(?i)(?:đáp\s*án|đáp\s*số|key)\s*[:：]?\s*\(?([A-D])\b", txt)
-    return m.group(1).upper() if m else ""
+    matches = re.findall(r"(?i)chọn\s+(?:đáp\s*án\s+)?\(?([A-D])\)?(?![^\W_]|[\u0300-\u036f])", txt)
+    if matches:
+        return matches[-1].upper()
+    matches2 = re.findall(
+        r"(?i)(?:đáp\s*án|đáp\s*số|key)\s*[:：]?\s*\(?([A-D])\)?(?![^\W_]|[\u0300-\u036f])",
+        txt,
+    )
+    return matches2[-1].upper() if matches2 else ""
 
 
 def _inline_tf_answer(raw: str) -> str:
@@ -979,6 +1010,50 @@ def _inline_tf_answer(raw: str) -> str:
         return "".join("Đ" if c.upper() in ("Đ", "D") else "S" for c in pairs)
     vals = _norm_truth(re.sub(r"(?i)^.*?(?:đáp\s*án|key)\s*[:：]", "", txt))
     return "".join(vals) if len(vals) == 4 else ""
+
+
+def _inline_short_answer(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    matches = re.findall(
+        r"(?i)(?:Đáp\s*số|Đáp\s*án|Dap\s*so|Dap\s*an|Key|Vậy)\s*[:：]?\s*([^\n.;]+)",
+        txt,
+    )
+    if matches:
+        cand = _clean_short_answer(matches[-1])
+        if cand:
+            return cand
+    return ""
+
+
+def _question_answer_text(q: Question) -> str:
+    chunks: list[str] = []
+    if q.inline_answer:
+        chunks.append(q.inline_answer.strip())
+    if q.answer_para is not None:
+        atxt = para_text(q.answer_para).strip()
+        if atxt and atxt not in chunks:
+            chunks.append(atxt)
+    for sp in q.solution_paras:
+        if sp.tag == W_P:
+            stxt = para_text(sp).strip()
+            if stxt:
+                chunks.append(stxt)
+        else:
+            for p in sp.iter(W_P):
+                stxt = para_text(p).strip()
+                if stxt:
+                    chunks.append(stxt)
+    return "\n".join(chunks)
+
+
+def _lookup_tail_answer(part: Part, q: Question, fallback_idx: int) -> str:
+    local_idx = q.orig_index or fallback_idx
+    val = part.tail_answers.get(local_idx, "")
+    if not val and q.global_index:
+        val = part.tail_answers.get(q.global_index, "")
+    return val
 
 
 def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
@@ -1004,8 +1079,10 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
                     starred = [s.label for s in q.options if s.starred]
                     if len(starred) == 1:
                         ans = starred[0]
-                if not ans and q.inline_answer:
-                    ans = _inline_mcq_answer(q.inline_answer)
+                if not ans:
+                    ans_text = _question_answer_text(q)
+                    if ans_text:
+                        ans = _inline_mcq_answer(ans_text)
                 if not ans and len(q.options) == 4:
                     bold = [s.label for s in q.options if s.label_bold]
                     italic = [s.label for s in q.options if s.label_italic]
@@ -1014,33 +1091,40 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
                     elif len(italic) == 1:
                         ans = italic[0]
                 if not ans:
-                    ans = part.tail_answers.get(i + 1, "")
+                    ans = _lookup_tail_answer(part, q, i + 1)
             q.answer = ans
 
     elif part.kind == "truefalse":
         has_inline_marks = any(s.marked for q in part.questions for s in q.subs)
         for i, q in enumerate(part.questions):
             ans = ""
+            ans_text = _question_answer_text(q)
             if answer_key and i < len(answer_key) and answer_key[i]:
                 vals = _norm_truth(str(answer_key[i]))
                 ans = "".join(vals) if vals else str(answer_key[i]).strip().upper()
-            elif q.inline_answer and _inline_tf_answer(q.inline_answer):
-                ans = _inline_tf_answer(q.inline_answer)
+            elif ans_text and _inline_tf_answer(ans_text):
+                ans = _inline_tf_answer(ans_text)
             elif any(s.starred for s in q.subs):
                 ans = "".join("Đ" if (s.starred or s.marked) else "S" for s in q.subs)
             elif has_inline_marks and q.subs:
                 ans = "".join("Đ" if s.marked else "S" for s in q.subs)
             if not ans:
-                ans = part.tail_answers.get(i + 1, "")
+                ans = _lookup_tail_answer(part, q, i + 1)
             q.answer = ans
 
     else:
         for i, q in enumerate(part.questions):
-            txt = _clean_short_answer(para_text(q.answer_para)) if q.answer_para is not None else ""
-            if not txt and answer_key and i < len(answer_key) and answer_key[i]:
+            txt = ""
+            if answer_key and i < len(answer_key) and answer_key[i]:
                 txt = _clean_short_answer(str(answer_key[i]))
+            if not txt and q.answer_para is not None:
+                txt = _clean_short_answer(para_text(q.answer_para))
             if not txt:
-                txt = part.tail_answers.get(i + 1, "")
+                ans_text = _question_answer_text(q)
+                if ans_text:
+                    txt = _inline_short_answer(ans_text)
+            if not txt:
+                txt = _lookup_tail_answer(part, q, i + 1)
             q.answer = txt
 
 
@@ -1191,7 +1275,7 @@ def shuffle_docx(
                             if sum(flags) == 1 or sum(flags) == 3:
                                 majority = sum(flags) >= 2
                                 for seg in q.options:
-                                    _set_label_flag(seg.nodes, tag, majority)
+                                    _set_label_flag(seg.nodes, tag, majority, all_runs=not majority)
                                     setattr(seg, attr, majority)
                                 had_mark = True
                     if had_mark and q.groups:

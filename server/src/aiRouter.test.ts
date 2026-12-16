@@ -50,11 +50,11 @@ describe("filterEnabledAiProviders (công tắc bật/tắt từng hãng)", () =
 });
 
 describe("aiAttemptTimeoutMs", () => {
-  test("chữ 8s, vision 15s, không vượt hạn chót chung", () => {
+  test("chữ 8s, vision 25s, không vượt hạn chót chung", () => {
     expect(aiAttemptTimeoutMs({ nowMs: NOW })).toBe(8_000);
-    expect(aiAttemptTimeoutMs({ hasImages: true, nowMs: NOW })).toBe(15_000);
+    expect(aiAttemptTimeoutMs({ hasImages: true, nowMs: NOW })).toBe(25_000);
     expect(aiAttemptTimeoutMs({ deadlineAt: NOW + 3_000, nowMs: NOW })).toBe(3_000);
-    expect(aiAttemptTimeoutMs({ hasImages: true, deadlineAt: NOW + 60_000, nowMs: NOW })).toBe(15_000);
+    expect(aiAttemptTimeoutMs({ hasImages: true, deadlineAt: NOW + 60_000, nowMs: NOW })).toBe(25_000);
   });
   test("override cho đường dài vẫn bị chặn bởi hạn chót", () => {
     expect(aiAttemptTimeoutMs({ overrideMs: 25_000, nowMs: NOW })).toBe(25_000);

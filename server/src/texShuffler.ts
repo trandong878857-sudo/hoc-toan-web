@@ -12,7 +12,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { ExamWordBuilder, tikzPlaceholderParagraph, type WordSection } from "./docx";
+import {
+  ExamWordBuilder,
+  tikzPlaceholderParagraph,
+  type ProvidedTikzImage,
+  type WordDocumentMeta,
+  type WordSection,
+} from "./docx";
+import { compileTikzBlocksToPngMap } from "./tikzCompile";
 
 export type TexQuestionKind = "mcq" | "truefalse" | "short" | "essay";
 
@@ -51,6 +58,7 @@ export interface TexAnalyzeResponse {
   source_format: "tex";
   detected_exam_code: string | null;
   has_ex_test: boolean;
+  needs_ai_normalize: boolean;
   total_questions: number;
   total_formulas: number;
   total_images: number;
@@ -73,6 +81,12 @@ export interface TexShuffleOptions {
   shuffleParts?: number[] | null;
   answerKey?: Record<string, string[]> | null;
   stripMarks?: boolean;
+  province?: string;
+  school?: string;
+  examPeriodLabel?: string;
+  schoolYear?: string;
+  grade?: string;
+  durationMinutes?: number;
 }
 
 export interface TexShuffleQuestionReport {
@@ -87,6 +101,7 @@ export interface TexShuffleQuestionReport {
   perm: number[];
   options: string[];
   statements: string[];
+  solutionTex?: string;
 }
 
 export interface TexShufflePartReport {
@@ -389,8 +404,23 @@ function normalizeInlineTfAnswer(hint: string | null): string | null {
   return letters.length === 4 ? letters.join("") : null;
 }
 
+export const TEX_EXAM_CODE_RE =
+  /((?:mã\s*đề(?:\s+(?:thi|gốc|goc|chính\s*thức|chinh\s*thuc|minh\s*họa|minh\s*hoa|tham\s*khảo|tham\s*khao|mẫu|mau|số|so))*|mđ)\s*\}?\s*[:：.#=\-]?\s*\}?\s*\{?\s*)\b([0-9][A-Za-z0-9]{0,7})\b(?![\p{L}\p{M}\p{N}])/iu;
+const TEX_EXAM_CODE_REPLACE_RE = new RegExp(TEX_EXAM_CODE_RE.source, "giu");
+
+export function extractTexExamCode(texSource: string): string | null {
+  const cleaned = stripTexComments(texSource);
+  const mClean = TEX_EXAM_CODE_RE.exec(cleaned);
+  if (mClean?.[2]) return mClean[2];
+  const mMacro = /\\(?:def|newcommand)\s*\{?\\made\}?\s*\{\s*([A-Za-z0-9]{1,10})\s*\}/i.exec(cleaned);
+  if (mMacro?.[1]) return mMacro[1];
+  const mRaw = TEX_EXAM_CODE_RE.exec(texSource);
+  if (mRaw?.[2]) return mRaw[2];
+  return null;
+}
+
 function countFormulasImagesTables(tex: string): { formulas: number; images: number; tables: number } {
-  const tikzMatches = tex.match(/\\begin\{tikzpicture\}/g);
+  const tikzMatches = tex.match(/\\begin\{(?:tikz|tkz)picture\}/g);
   const includeGfx = tex.match(/\\includegraphics\b/g);
   const images = (tikzMatches?.length ?? 0) + (includeGfx?.length ?? 0);
   const tables = tex.match(/\\begin\{(?:tabular|tabularx|array)\}/g)?.length ?? 0;
@@ -403,6 +433,38 @@ function stripTrueMacro(opt: string): { cleaned: string; hasTrue: boolean } {
   const hasTrue = /\\True\b/.test(opt);
   const cleaned = opt.replace(/\\True\b\s*/g, "").trim();
   return { cleaned, hasTrue };
+}
+
+function inspectFreeMarkedOption(
+  prefix: string,
+  rawBody: string,
+): { cleaned: string; hasTrue: boolean; hasStar: boolean; hasUnderline: boolean; hasBold: boolean } {
+  let body = rawBody.trim();
+  const hasStar = /\*/.test(prefix) || /^\*/.test(body);
+  body = body.replace(/^\*+\s*/, "").trim();
+
+  const openBraces = (prefix.match(/\{/g)?.length ?? 0) - (prefix.match(/\}/g)?.length ?? 0);
+  if (openBraces > 0) {
+    for (let k = 0; k < openBraces; k++) {
+      if (body.endsWith("}")) {
+        body = body.slice(0, -1).trim();
+      }
+    }
+  }
+
+  const hasUnderline = /\\underline\b/.test(prefix) || /\\underline\{/.test(body);
+  const hasBold = /\\textbf\b/.test(prefix) || /^\\textbf\{[\s\S]*\}$/.test(body);
+
+  if (/^\\underline\b/.test(body)) {
+    const g = readBraceGroup(body, "\\underline".length);
+    if (g && g.end === body.length) {
+      body = g.content.trim();
+    }
+  }
+
+  const t = stripTrueMacro(body);
+  const cleaned = t.cleaned.replace(/^\*+\s*/, "").trim();
+  return { cleaned, hasTrue: t.hasTrue, hasStar, hasUnderline, hasBold };
 }
 
 function cleanShortAnswerValue(raw: string): string {
@@ -442,7 +504,9 @@ function parseFourBraceCommand(
 
 function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | null): Omit<TexAnalyzeQuestion, "index"> {
   const { withoutSolution, solutionTex, inlineAnswerHint } = extractLoigiai(rawBlock.trim());
-  let working = withoutSolution.replace(/^\s*(?:\\textbf\{\s*)?(?:Câu|Bài)\s+\d+\s*[.:)]?\s*\}?\s*/i, "").trim();
+  let working = withoutSolution
+    .replace(/^\s*(?:\\textbf\{\s*)?(?:Câu(?:\s+hỏi)?|Bài|Mục|Question)\s+\d+\s*[.:/)]?\s*\}?\s*/i, "")
+    .trim();
 
   // 1. Kiểm tra Đúng / Sai kiểu ex_test: \choiceTF, \choiceTFt, \choiceTF[t]
   const tfCmd = parseFourBraceCommand(working, /\\choiceTF(?:t|\[[^\]]*\])?\b/);
@@ -589,14 +653,38 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
     }
   }
 
-  // 6. Kiểm tra phương án gõ tự do A. ... B. ... C. ... D. ...
-  const freeMcqRe = /(?:^|\n)\s*(?:\\textbf\{)?A[.)]\}?\s+([\s\S]+?)\s+(?:\\textbf\{)?B[.)]\}?\s+([\s\S]+?)\s+(?:\\textbf\{)?C[.)]\}?\s+([\s\S]+?)\s+(?:\\textbf\{)?D[.)]\}?\s+([\s\S]+)$/;
+  // 6. Kiểm tra phương án gõ tự do A. ... B. ... C. ... D. ... (hỗ trợ *A. / A*. / \underline / \textbf tương phản 1/4)
+  const freeMcqRe =
+    /(?:^|\n)\s*((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*A\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\s+((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*B\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\s+((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*C\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\s+((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*D\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+)$/;
   const freeMcq = freeMcqRe.exec(working);
   if (freeMcq && freeMcq.index !== undefined && fallbackKind !== "truefalse") {
     const rawStem = working.slice(0, freeMcq.index).trim();
-    const rawOpts = [freeMcq[1] ?? "", freeMcq[2] ?? "", freeMcq[3] ?? "", freeMcq[4] ?? ""].map((x) => x.trim());
-    const parsedOpts = rawOpts.map(stripTrueMacro);
+    const parsedOpts = [
+      inspectFreeMarkedOption(freeMcq[1] ?? "", freeMcq[2] ?? ""),
+      inspectFreeMarkedOption(freeMcq[3] ?? "", freeMcq[4] ?? ""),
+      inspectFreeMarkedOption(freeMcq[5] ?? "", freeMcq[6] ?? ""),
+      inspectFreeMarkedOption(freeMcq[7] ?? "", freeMcq[8] ?? ""),
+    ];
     const trueIdx = parsedOpts.findIndex((x) => x.hasTrue);
+    const starIdxs = parsedOpts.map((x, i) => (x.hasStar ? i : -1)).filter((i) => i >= 0);
+    const ulIdxs = parsedOpts.map((x, i) => (x.hasUnderline ? i : -1)).filter((i) => i >= 0);
+    const boldIdxs = parsedOpts.map((x, i) => (x.hasBold ? i : -1)).filter((i) => i >= 0);
+    let answer: string | null =
+      trueIdx >= 0
+        ? (MCQ_LETTERS[trueIdx] ?? null)
+        : starIdxs.length === 1
+          ? (MCQ_LETTERS[starIdxs[0]!] ?? null)
+          : ulIdxs.length === 1
+            ? (MCQ_LETTERS[ulIdxs[0]!] ?? null)
+            : boldIdxs.length === 1
+              ? (MCQ_LETTERS[boldIdxs[0]!] ?? null)
+              : inlineAnswerHint && /^[A-D]$/i.test(inlineAnswerHint.trim())
+                ? inlineAnswerHint.trim().toUpperCase()
+                : null;
+    if (!answer && solutionTex) {
+      const mSol = Array.from(solutionTex.matchAll(/Chọn\s+(?:đáp\s+án\s+)?([A-D])\b/gi)).pop();
+      if (mSol?.[1]) answer = mSol[1].toUpperCase();
+    }
     const counts = countFormulasImagesTables(withoutSolution);
     return {
       kind: "mcq",
@@ -610,18 +698,35 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
       formula_count: counts.formulas,
       image_count: counts.images,
       table_count: counts.tables,
-      answer: trueIdx >= 0 ? (MCQ_LETTERS[trueIdx] ?? null) : (inlineAnswerHint && /^[A-D]$/i.test(inlineAnswerHint.trim()) ? inlineAnswerHint.trim().toUpperCase() : null),
+      answer,
     };
   }
 
-  // 7. Kiểm tra ý gõ tự do a) ... b) ... c) ... d) ...
-  const freeTfRe = /(?:^|\n)\s*a[.)]\s+([\s\S]+?)\n\s*b[.)]\s+([\s\S]+?)\n\s*c[.)]\s+([\s\S]+?)\n\s*d[.)]\s+([\s\S]+)$/;
+  // 7. Kiểm tra ý gõ tự do a) ... b) ... c) ... d) ... (hỗ trợ *a) / a*) / \underline / \textbf)
+  const freeTfRe =
+    /(?:^|\n)\s*((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*a\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\n\s*((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*b\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\n\s*((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*c\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+?)\n\s*((?:\\(?:textbf|underline)\{\s*){0,2}\*?\s*d\s*\*?\s*[.)]\s*\*?\}?(?:\})?)\s+([\s\S]+)$/;
   const freeTf = freeTfRe.exec(working);
   if (freeTf && freeTf.index !== undefined) {
     const rawStem = working.slice(0, freeTf.index).trim();
-    const rawSubs = [freeTf[1] ?? "", freeTf[2] ?? "", freeTf[3] ?? "", freeTf[4] ?? ""].map((x) => x.trim());
-    const parsedSubs = rawSubs.map(stripTrueMacro);
+    const parsedSubs = [
+      inspectFreeMarkedOption(freeTf[1] ?? "", freeTf[2] ?? ""),
+      inspectFreeMarkedOption(freeTf[3] ?? "", freeTf[4] ?? ""),
+      inspectFreeMarkedOption(freeTf[5] ?? "", freeTf[6] ?? ""),
+      inspectFreeMarkedOption(freeTf[7] ?? "", freeTf[8] ?? ""),
+    ];
     const anyTrue = parsedSubs.some((x) => x.hasTrue);
+    const anyStar = parsedSubs.some((x) => x.hasStar);
+    const anyUl = parsedSubs.some((x) => x.hasUnderline);
+    const boldCount = parsedSubs.filter((x) => x.hasBold).length;
+    const answer = anyTrue
+      ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("")
+      : anyStar
+        ? parsedSubs.map((x) => (x.hasStar ? "Đ" : "S")).join("")
+        : anyUl
+          ? parsedSubs.map((x) => (x.hasUnderline ? "Đ" : "S")).join("")
+          : boldCount > 0 && boldCount < 4
+            ? parsedSubs.map((x) => (x.hasBold ? "Đ" : "S")).join("")
+            : normalizeInlineTfAnswer(inlineAnswerHint);
     const counts = countFormulasImagesTables(withoutSolution);
     return {
       kind: "truefalse",
@@ -635,7 +740,7 @@ function parseSingleTexBlock(rawBlock: string, fallbackKind: TexQuestionKind | n
       formula_count: counts.formulas,
       image_count: counts.images,
       table_count: counts.tables,
-      answer: anyTrue ? parsedSubs.map((x) => (x.hasTrue ? "Đ" : "S")).join("") : normalizeInlineTfAnswer(inlineAnswerHint),
+      answer,
     };
   }
 
@@ -710,23 +815,33 @@ function detectKindFromPartTitle(title: string): TexQuestionKind | null {
   return null;
 }
 
-function splitQuestionsInSectionChunk(chunk: string, hintKind: TexQuestionKind | null): Omit<TexAnalyzeQuestion, "index">[] {
+function splitQuestionsInSectionChunk(
+  chunk: string,
+  hintKind: TexQuestionKind | null,
+): { questions: Omit<TexAnalyzeQuestion, "index">[]; leadChunk: string } {
   // Ưu tiên 1: môi trường \begin{ex}...\end{ex} hoặc \begin{bt}...\end{bt}
   const exRegex = /\\begin\{(?:ex|bt)\}(?:\s*\[[^\]]*\])?([\s\S]*?)\\end\{(?:ex|bt)\}/g;
   const exMatches = Array.from(chunk.matchAll(exRegex));
   if (exMatches.length > 0) {
-    return exMatches.map((m) => parseSingleTexBlock(m[1] ?? "", hintKind));
+    return {
+      leadChunk: chunk.slice(0, exMatches[0]?.index ?? 0),
+      questions: exMatches.map((m) => parseSingleTexBlock(m[1] ?? "", hintKind)),
+    };
   }
 
-  // Ưu tiên 2: mốc Câu 1. / \textbf{Câu 1.}
-  const cauRegex = /(?:^|\n)\s*(?:\\noindent\s*)?(?:\\textbf\{\s*(?:Câu|Bài)\s+\d+\s*[.:)]?\s*\}|(?:Câu|Bài)\s+\d+\s*[.:)])/gi;
+  // Ưu tiên 2: mốc Câu 1. / Câu hỏi 1. / Bài 1) / Mục 2/ / Question 1.
+  const cauRegex =
+    /(?:^|\n)\s*(?:\\noindent\s*)?(?:\\textbf\{\s*(?:Câu(?:\s+hỏi)?|Bài|Mục|Question)\s+\d+\s*[.:/)]?\s*\}|(?:Câu(?:\s+hỏi)?|Bài|Mục|Question)\s+\d+\s*[.:/)])/gi;
   const cauMatches = Array.from(chunk.matchAll(cauRegex));
   if (cauMatches.length > 0) {
-    return cauMatches.map((m, idx) => {
-      const start = (m.index ?? 0) + m[0].length;
-      const end = cauMatches[idx + 1]?.index ?? chunk.length;
-      return parseSingleTexBlock(chunk.slice(start, end), hintKind);
-    });
+    return {
+      leadChunk: chunk.slice(0, cauMatches[0]?.index ?? 0),
+      questions: cauMatches.map((m, idx) => {
+        const start = (m.index ?? 0) + m[0].length;
+        const end = cauMatches[idx + 1]?.index ?? chunk.length;
+        return parseSingleTexBlock(chunk.slice(start, end), hintKind);
+      }),
+    };
   }
 
   // Ưu tiên 3: \begin{enumerate} cấp ngoài chứa các \item câu hỏi
@@ -750,11 +865,14 @@ function splitQuestionsInSectionChunk(chunk: string, hintKind: TexQuestionKind |
     }
     if (lastCut >= 0) items.push(inner.slice(lastCut).trim());
     if (items.length > 0) {
-      return items.filter(Boolean).map((it) => parseSingleTexBlock(it, hintKind));
+      return {
+        leadChunk: chunk.slice(0, outerEnum.index ?? 0),
+        questions: items.filter(Boolean).map((it) => parseSingleTexBlock(it, hintKind)),
+      };
     }
   }
 
-  return [];
+  return { leadChunk: chunk, questions: [] };
 }
 
 /** Phân tích file .tex bất kỳ để hiển thị Tiền xử lý & Bảng xác nhận đáp án trên Web */
@@ -763,11 +881,7 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
   const { preamble, body } = splitPreambleAndBody(cleaned);
   const hasExTest = /ex_test|\\begin\{ex\}|\\choiceTF|\\shortans/.test(cleaned);
 
-  const codeMatch =
-    /mã\s*đề(?:\s*thi)?\s*[:：]?\s*\{?\s*([A-Za-z0-9]+)\s*\}?/i.exec(cleaned) ??
-    /\\(?:def|newcommand)\s*\{?\\made\}?\s*\{\s*([A-Za-z0-9]+)\s*\}/i.exec(cleaned) ??
-    /mã\s*đề(?:\s*thi)?\s*[:：]?\s*\{?\s*([A-Za-z0-9]+)\s*\}?/i.exec(texSource);
-  const detectedCode = codeMatch?.[1] ?? null;
+  const detectedCode = extractTexExamCode(texSource);
 
   // Cắt bỏ khối BẢNG ĐÁP ÁN ở cuối nếu có (nhưng cố đọc đáp án dự phòng nếu câu chưa có \True)
   const trailingKeyMap: Record<number, string> = {};
@@ -788,8 +902,10 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
   const partHeaders = Array.from(mainBody.matchAll(partHeaderRe));
 
   const rawParts: { key: string; title: string; kind: TexQuestionKind; questions: Omit<TexAnalyzeQuestion, "index">[] }[] = [];
+  const leadChunks: string[] = [];
 
   if (partHeaders.length > 0) {
+    leadChunks.push(mainBody.slice(0, partHeaders[0]?.index ?? 0));
     partHeaders.forEach((ph, idx) => {
       const rawTitle = (ph[1] ?? ph[2] ?? "").replace(/\}$/, "").trim();
       const romanMatch = /PHẦN\s+(IV|III|II|I|[1-4])\b/i.exec(rawTitle);
@@ -799,7 +915,9 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
       const hintKind = detectKindFromPartTitle(rawTitle);
       const start = (ph.index ?? 0) + ph[0].length;
       const end = partHeaders[idx + 1]?.index ?? mainBody.length;
-      const qs = splitQuestionsInSectionChunk(mainBody.slice(start, end), hintKind);
+      const splitRes = splitQuestionsInSectionChunk(mainBody.slice(start, end), hintKind);
+      if (splitRes.leadChunk.trim()) leadChunks.push(splitRes.leadChunk);
+      const qs = splitRes.questions;
       if (qs.length > 0) {
         const resolvedKind: TexQuestionKind = hintKind ?? qs[0]?.kind ?? "mcq";
         rawParts.push({
@@ -812,7 +930,9 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
     });
   } else {
     // File không chia tiêu đề PHẦN -> tự động tách toàn bộ câu rồi gom nhóm chuẩn theo loại câu (mcq -> truefalse -> short -> essay)
-    const allQs = splitQuestionsInSectionChunk(mainBody, null);
+    const splitRes = splitQuestionsInSectionChunk(mainBody, null);
+    if (splitRes.leadChunk.trim()) leadChunks.push(splitRes.leadChunk);
+    const allQs = splitRes.questions;
     const buckets: Record<TexQuestionKind, Omit<TexAnalyzeQuestion, "index">[]> = {
       mcq: [],
       truefalse: [],
@@ -847,6 +967,20 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
   const warnings: string[] = [];
   let totalFormulas = 0;
   let totalImages = 0;
+  let needsAiNormalize = false;
+  let hasLeadSharedContext = false;
+  let hasMissingAnswers = false;
+
+  for (const lc of leadChunks) {
+    const trimmedLead = lc.trim();
+    if (!trimmedLead) continue;
+    const leadCounts = countFormulasImagesTables(trimmedLead);
+    totalImages += leadCounts.images;
+    if (leadCounts.images > 0 || leadCounts.formulas > 0) {
+      hasLeadSharedContext = true;
+      needsAiNormalize = true;
+    }
+  }
 
   for (const rp of rawParts) {
     const missingIdx: number[] = [];
@@ -869,11 +1003,13 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
     answerSummary[rp.key] = { detected, total: questions.length };
 
     if (missingIdx.length > 0 && rp.kind !== "essay") {
+      hasMissingAnswers = true;
       const sample = missingIdx.slice(0, 6).map((n) => `Câu ${n}`).join(", ");
       const more = missingIdx.length > 6 ? ` (+${missingIdx.length - 6} câu)` : "";
       warnings.push(`Phần ${rp.key}: còn ${missingIdx.length} câu chưa gắn đáp án \\True / \\shortans (${sample}${more}) — hãy xác nhận ở bảng dưới.`);
     }
     if (badOptIdx.length > 0) {
+      needsAiNormalize = true;
       warnings.push(`Phần ${rp.key}: phát hiện câu chưa đủ 4 phương án/mệnh đề (${badOptIdx.map((n) => `Câu ${n}`).join(", ")}).`);
     }
 
@@ -887,6 +1023,55 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
     });
   }
 
+  let hasMixedStructure = false;
+  const nestedTfRe = /\n\s*(?:\\(?:textbf|underline)\{\s*)?\*?\s*a[.)]\s+[\s\S]+?\n\s*(?:\\(?:textbf|underline)\{\s*)?\*?\s*b[.)]\s+/;
+  const nestedMcqRe = /(?:^|\n)\s*(?:\\(?:textbf|underline)\{\s*)?\*?\s*A[.)]\s+[\s\S]+?\s+(?:\\(?:textbf|underline)\{\s*)?\*?\s*B[.)]\s+/;
+  const nestedHeaderRe = /\n\s*(?:\\textbf\{\s*)?(?:\d+\s*[.)/]|(?:Câu|Bài|Mục|Question)\s+)/i;
+
+  for (const p of parts) {
+    for (const q of p.questions) {
+      const segsToCheck: string[] = [q.rawStemTex];
+      if (p.kind === "mcq" && q.rawOptionsTex.length > 0) {
+        segsToCheck.push(q.rawOptionsTex[q.rawOptionsTex.length - 1] ?? "");
+      } else if (p.kind === "truefalse" && q.rawStatementsTex.length > 0) {
+        segsToCheck.push(q.rawStatementsTex[q.rawStatementsTex.length - 1] ?? "");
+      }
+      for (const seg of segsToCheck) {
+        if (!seg) continue;
+        if (nestedTfRe.test(seg) || nestedMcqRe.test(seg) || nestedHeaderRe.test(seg)) {
+          hasMixedStructure = true;
+          needsAiNormalize = true;
+          break;
+        }
+      }
+      if (hasMixedStructure) break;
+    }
+    if (hasMixedStructure) break;
+  }
+
+  const totalQuestions = parts.reduce((s, p) => s + p.count, 0);
+  if (totalQuestions === 0 && cleaned.trim().length > 80) {
+    needsAiNormalize = true;
+  }
+  if (totalQuestions === 1 && cleaned.trim().length > 350 && totalFormulas >= 6) {
+    hasMixedStructure = true;
+    needsAiNormalize = true;
+  }
+  if (hasMissingAnswers) {
+    needsAiNormalize = true;
+  }
+
+  if (hasMixedStructure) {
+    warnings.unshift(
+      "⚠️ Phát hiện câu hỏi có dấu hiệu gộp nhiều câu hoặc cấu trúc gõ tự do — hãy bấm '✨ Chuẩn hóa & Giải bằng AI' để tách chuẩn từng câu trước khi trộn.",
+    );
+  }
+  if (hasLeadSharedContext) {
+    warnings.unshift(
+      "⚠️ Phát hiện giả thiết toán học hoặc hình vẽ TikZ nằm ngoài phạm vi từng câu (ngữ liệu dùng chung) — hãy bấm '✨ Chuẩn hóa & Giải bằng AI' để ghép dữ kiện vào đúng các câu liên quan trước khi trộn.",
+    );
+  }
+
   // Giữ biến preamble đã kiểm tra để báo cảnh báo nếu file chỉ là đoạn cắt không có \documentclass
   if (!preamble) {
     warnings.push("File .tex chưa có phần khai báo \\documentclass ở đầu — hệ thống sẽ tự bọc khung LaTeX chuẩn tiếng Việt khi xuất đề .tex.");
@@ -898,7 +1083,8 @@ export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexA
     source_format: "tex",
     detected_exam_code: detectedCode,
     has_ex_test: hasExTest,
-    total_questions: parts.reduce((s, p) => s + p.count, 0),
+    needs_ai_normalize: needsAiNormalize,
+    total_questions: totalQuestions,
     total_formulas: totalFormulas,
     total_images: totalImages,
     answer_summary: answerSummary,
@@ -979,7 +1165,7 @@ function buildStudentTexFile(
   ].join("\n");
 
   const syncedPreamble = preamble
-    ? preamble.replace(/(mã\s*đề(?:\s*thi)?\s*[:：]?\s*\{?\s*)([A-Za-z0-9]+)/gi, `$1${examCode}`)
+    ? preamble.replace(TEX_EXAM_CODE_REPLACE_RE, `$1${examCode}`)
     : defaultPreamble;
 
   const lines: string[] = [syncedPreamble, ""];
@@ -1044,14 +1230,54 @@ function buildStudentTexFile(
   return lines.join("\n");
 }
 
+export function remapSolutionChoice(solutionTex: string, kind: TexQuestionKind, perm: number[]): string {
+  if (!solutionTex.trim() || perm.length === 0) return solutionTex;
+  if (kind === "mcq") {
+    const mapLetter = (orig: string): string => {
+      const origIdx = MCQ_LETTERS.indexOf(orig.toUpperCase() as (typeof MCQ_LETTERS)[number]);
+      if (origIdx < 0) return orig;
+      const newIdx = perm.indexOf(origIdx);
+      return newIdx >= 0 ? (MCQ_LETTERS[newIdx] ?? orig) : orig;
+    };
+    return solutionTex
+      .replace(
+        /((?:Chọn|chọn)\s+(?:đáp\s+án\s+)?(?:\\textbf\{\s*)?)([A-D])(\s*\}?)(?![0-9A-Za-zÀ-ỹ])/g,
+        (_m, p1: string, ltr: string, p3: string) => `${p1}${mapLetter(ltr)}${p3}`,
+      )
+      .replace(
+        /((?:Đáp\s+án|đáp\s+án)\s*[:：]?\s*(?:\\textbf\{\s*)?)([A-D])(\s*\}?)(?![0-9A-Za-zÀ-ỹ])/g,
+        (_m, p1: string, ltr: string, p3: string) => `${p1}${mapLetter(ltr)}${p3}`,
+      );
+  }
+  if (kind === "truefalse") {
+    const mapSub = (orig: string): string => {
+      const origIdx = SUB_LETTERS.indexOf(orig.toLowerCase() as (typeof SUB_LETTERS)[number]);
+      if (origIdx < 0) return orig;
+      const newIdx = perm.indexOf(origIdx);
+      return newIdx >= 0 ? (SUB_LETTERS[newIdx] ?? orig) : orig;
+    };
+    return solutionTex
+      .replace(
+        /(^|[\s(,;])([a-d])(\))/gm,
+        (_m, p1: string, ch: string, p3: string) => `${p1}${mapSub(ch)}${p3}`,
+      )
+      .replace(
+        /((?:ý|mệnh\s+đề)\s+)([a-d])(?![0-9A-Za-zÀ-ỹ])/gi,
+        (_m, p1: string, ch: string) => `${p1}${mapSub(ch)}`,
+      );
+  }
+  return solutionTex;
+}
+
 function buildAnswerKeyTexFile(examCode: string, parts: TexShufflePartReport[]): string {
   const lines: string[] = [
     "\\documentclass[12pt,a4paper]{article}",
     "\\usepackage[utf8]{vietnam}",
+    "\\usepackage{amsmath,amssymb,amsfonts,tikz}",
     "\\usepackage[left=1.8cm,right=1.8cm,top=1.8cm,bottom=1.8cm]{geometry}",
     "\\usepackage{array}",
     "\\begin{document}",
-    `\\begin{center}{\\Large\\bfseries BẢNG ĐÁP ÁN - MÃ ĐỀ ${examCode}}\\end{center}`,
+    `\\begin{center}{\\Large\\bfseries ĐÁP ÁN VÀ HƯỚNG DẪN GIẢI CHI TIẾT — MÃ ĐỀ ${examCode}}\\end{center}`,
     "",
   ];
 
@@ -1085,15 +1311,30 @@ function buildAnswerKeyTexFile(examCode: string, parts: TexShufflePartReport[]):
     }
   }
 
+  const hasSolutions = parts.some((p) => p.questions.some((q) => Boolean(q.solutionTex?.trim())));
+  if (hasSolutions) {
+    lines.push("", "\\section*{HƯỚNG DẪN GIẢI CHI TIẾT}");
+    for (const p of parts) {
+      const solved = p.questions.filter((q) => Boolean(q.solutionTex?.trim()));
+      if (!solved.length) continue;
+      lines.push(`\\subsection*{PHẦN ${p.part}}`);
+      for (const q of solved) {
+        lines.push(
+          `\\noindent\\textbf{Câu ${q.index}.}${q.answer ? ` \\textbf{Đáp án: ${q.answer}.}` : ""} ${q.solutionTex?.trim() ?? ""}\\par\\smallskip`,
+        );
+      }
+    }
+  }
+
   lines.push("\\end{document}");
   return lines.join("\n");
 }
 
 function buildDocxFromShuffledTex(
-  title: string,
-  examCode: string,
+  meta: WordDocumentMeta,
   parts: TexShufflePartReport[],
   includeAnswers: boolean,
+  providedTikz: Map<string, ProvidedTikzImage>,
 ): Uint8Array {
   const kindToWordType: Record<TexQuestionKind, string> = {
     mcq: "multiple_choice",
@@ -1109,16 +1350,12 @@ function buildDocxFromShuffledTex(
       promptTex: q.stem,
       shownOptions: p.kind === "mcq" ? q.options : p.kind === "truefalse" ? q.statements : [],
       answerText: q.answer || "",
-      explanationTex: "",
+      explanationTex: q.solutionTex ?? "",
     })),
   }));
 
-  const builder = new ExamWordBuilder(new Map(), "mathtype");
-  const built = builder.buildDocument(
-    { title: title.trim() || "ĐỀ KIỂM TRA MÔN TOÁN", grade: "12", durationMinutes: 90, versionCode: examCode },
-    wordSections,
-    includeAnswers,
-  );
+  const builder = new ExamWordBuilder(providedTikz, "mathtype");
+  const built = builder.buildDocument(meta, wordSections, includeAnswers);
 
   let docXml = built.documentXml;
   for (const tk of built.tikzImages) {
@@ -1184,10 +1421,12 @@ export function resolveTexJobFile(jobId: string, fileName: string): { path: stri
   return { path: full, data: new Uint8Array(readFileSync(full)) };
 }
 
-/** Trộn đề .tex và lưu trọn bộ kết quả (.tex + .docx + .csv + .zip) vào thư mục job tạm */
-export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
+function executeTexShuffleCore(
+  opts: TexShuffleOptions,
+  analyzed: TexAnalyzeResponse,
+  providedTikz: Map<string, ProvidedTikzImage>,
+): TexShuffleResponse {
   cleanupExpiredTexJobs();
-  const analyzed = analyzeTexExam(opts.texSource, opts.fileName);
   const numVersions = Math.min(Math.max(1, opts.numVersions), 50);
   const baseSeed =
     typeof opts.seed === "number" && Number.isFinite(opts.seed)
@@ -1232,7 +1471,13 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
 
       const working = part.questions.map((q, qi) => {
         const origAns = (overrideKeys[qi] ?? q.answer ?? "").trim();
-        let perm: number[] = [];
+        // Không trộn vẫn báo hoán vị đồng nhất để báo cáo/đáp án không
+        // hiểu nhầm là thiếu dữ liệu (shuffleParts: [] giữ nguyên gốc).
+        let perm: number[] = part.kind === "mcq"
+          ? q.options.map((_, idx) => idx)
+          : part.kind === "truefalse"
+            ? q.statements.map((_, idx) => idx)
+            : [];
         let newOpts = [...q.options];
         let newRawOpts = [...q.rawOptionsTex];
         let newStmts = [...q.statements];
@@ -1264,6 +1509,10 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
           }
         }
 
+        const mappedSolution = q.solutionTex
+          ? normalizeVietnameseTexForPreview(remapSolutionChoice(q.solutionTex, part.kind, perm))
+          : "";
+
         return {
           orig_index: q.index,
           stem: q.stem,
@@ -1272,6 +1521,7 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
           rawOptionsTex: newRawOpts,
           statements: newStmts,
           rawStatementsTex: newRawStmts,
+          solutionTex: mappedSolution,
           formula_count: q.formula_count,
           image_count: q.image_count,
           table_count: q.table_count,
@@ -1308,6 +1558,7 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
           perm: item.perm,
           options: item.options,
           statements: item.statements,
+          solutionTex: item.solutionTex,
         })),
       });
 
@@ -1331,16 +1582,32 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
     const keyDocxName = `dapan-${code}.docx`;
     const csvName = `doichieu-${code}.csv`;
 
+    const baseDocMeta: WordDocumentMeta = {
+      title: opts.customTitle?.trim() || "ĐỀ KIỂM TRA MÔN TOÁN",
+      grade: opts.grade?.trim() || "12",
+      durationMinutes: opts.durationMinutes ?? 90,
+      versionCode: code,
+      province: opts.province,
+      school: opts.school,
+      examPeriodLabel: opts.examPeriodLabel,
+      schoolYear: opts.schoolYear,
+    };
+
     const examTexBytes = encoder.encode(
       buildStudentTexFile(opts.texSource, analyzed.has_ex_test, code, opts.customTitle ?? "", versionRawParts, stripMarks),
     );
     const keyTexBytes = encoder.encode(buildAnswerKeyTexFile(code, versionReportParts));
-    const examDocxBytes = buildDocxFromShuffledTex(opts.customTitle ?? "", code, versionReportParts, !stripMarks);
+    const examDocxBytes = buildDocxFromShuffledTex(
+      { ...baseDocMeta, headerOnlyAnswerSheet: false },
+      versionReportParts,
+      !stripMarks,
+      providedTikz,
+    );
     const keyDocxBytes = buildDocxFromShuffledTex(
-      `BẢNG ĐÁP ÁN - ${opts.customTitle?.trim() || "ĐỀ KIỂM TRA"}`,
-      code,
+      { ...baseDocMeta, headerOnlyAnswerSheet: true },
       versionReportParts,
       true,
+      providedTikz,
     );
     const csvBytes = encoder.encode(buildMappingCsv(versionReportParts));
 
@@ -1385,4 +1652,24 @@ export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
     zip: `/api/docx-shuffle/tex-jobs/${jobId}/files/${zipName}`,
     results,
   };
+}
+
+/** Trộn đề .tex đồng bộ (giữ tương thích cho unit test đồng bộ) */
+export function shuffleTexExam(opts: TexShuffleOptions): TexShuffleResponse {
+  const analyzed = analyzeTexExam(opts.texSource, opts.fileName);
+  return executeTexShuffleCore(opts, analyzed, new Map());
+}
+
+/** Trộn đề .tex bất đồng bộ — biên dịch mọi khối TikZ trong đề & lời giải thành PNG 300 DPI nhúng vào Word */
+export async function shuffleTexExamAsync(opts: TexShuffleOptions): Promise<TexShuffleResponse> {
+  const analyzed = analyzeTexExam(opts.texSource, opts.fileName);
+  const tikzCandidates: string[] = [];
+  for (const part of analyzed.parts) {
+    for (const q of part.questions) {
+      tikzCandidates.push(q.stem, ...q.options, ...q.statements);
+      if (q.solutionTex) tikzCandidates.push(normalizeVietnameseTexForPreview(q.solutionTex));
+    }
+  }
+  const providedTikz = await compileTikzBlocksToPngMap(tikzCandidates);
+  return executeTexShuffleCore(opts, analyzed, providedTikz);
 }
