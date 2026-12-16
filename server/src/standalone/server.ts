@@ -168,7 +168,15 @@ async function handleActions(req: Request): Promise<Response> {
 }
 
 function ownerViewer(req: Request): Viewer | undefined {
-  const token = parseOwnerSessionToken(req.headers.get("cookie"));
+  const cookieToken = parseOwnerSessionToken(req.headers.get("cookie"));
+  const headerToken = (req.headers.get("x-owner-token") ?? "").trim();
+  let queryToken = "";
+  try {
+    queryToken = (new URL(req.url).searchParams.get("ownerToken") ?? "").trim();
+  } catch {
+    queryToken = "";
+  }
+  const token = cookieToken || headerToken || queryToken || null;
   return verifyOwnerSession(STANDALONE_DIR, token) ? { kind: "local", isOwner: true } : undefined;
 }
 
@@ -449,7 +457,10 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       maxVersionsAllowed,
       freeCreditsOnSignup: billingCfg.freeCreditsOnSignup,
       packages: billingCfg.packages,
-      sepayConfigured: bank.sepayConfigured,
+      sepayConfigured: bank.sepayConfigured && billingCfg.sepayAutoEnabled,
+      sepayEnvConfigured: bank.sepayConfigured,
+      sepayAutoEnabled: billingCfg.sepayAutoEnabled,
+      courseSalesEnabled: billingCfg.courseSalesEnabled,
       bankConfigured: Boolean(bank.bankAccountNumber && bank.bankBin),
     });
   }
@@ -516,6 +527,137 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       return json({ ...res, unlocked, creditsRemaining: wallet.credits }, 200);
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : "Lỗi trộn đề .tex." }, 422);
+    }
+  }
+
+  // 2b. Tiền xử lý & Trộn đề Word (.docx) dạng base64 JSON (hỗ trợ app mobile)
+  if (
+    req.method === "POST" &&
+    (pathname === "/api/docx-shuffle/analyze-base64" || pathname === "/api/docx-shuffle/shuffle-base64")
+  ) {
+    const isShuffle = pathname.endsWith("/shuffle-base64");
+    const endpoint = isShuffle ? "/api/v1/shuffle" : "/api/v1/analyze";
+    let body: any = {};
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: "Dữ liệu JSON không hợp lệ." }, 400);
+    }
+
+    const rawB64 = typeof body?.fileBase64 === "string" ? body.fileBase64.trim() : "";
+    if (!rawB64) {
+      return json({ error: "Thiếu dữ liệu fileBase64." }, 400);
+    }
+    const cleanedB64 = rawB64.includes(",") ? rawB64.slice(rawB64.indexOf(",") + 1).trim() : rawB64;
+    const fileBuf = Buffer.from(cleanedB64, "base64");
+    if (!fileBuf.length) {
+      return json({ error: "Dữ liệu fileBase64 không hợp lệ." }, 400);
+    }
+    const fileName =
+      typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "exam.docx";
+
+    const fd = new FormData();
+    fd.append(
+      "file",
+      new Blob([fileBuf], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+      fileName,
+    );
+
+    if (isShuffle) {
+      const reqNum = Math.max(1, Math.floor(Number(body?.numVersions ?? body?.num_versions) || 1));
+      if (reqNum > maxVersionsAllowed) {
+        return json(
+          {
+            error: `Gói hiện tại cho phép trộn tối đa ${maxVersionsAllowed} mã đề mỗi lần. Nạp gói lượt (từ 10.000đ) để mở khóa trộn tới ${billingCfg.paidMaxVersions} mã đề/lần.`,
+          },
+          400,
+        );
+      }
+      fd.append("num_versions", String(reqNum));
+      fd.append(
+        "exam_code_prefix",
+        typeof body?.examCodePrefix === "string"
+          ? body.examCodePrefix
+          : typeof body?.exam_code_prefix === "string"
+            ? body.exam_code_prefix
+            : "101",
+      );
+      fd.append(
+        "custom_title",
+        typeof body?.customTitle === "string"
+          ? body.customTitle
+          : typeof body?.custom_title === "string"
+            ? body.custom_title
+            : "",
+      );
+      if (Array.isArray(body?.shuffleParts) && body.shuffleParts.length === 0) {
+        fd.append("shuffle_questions", "false");
+        fd.append("shuffle_options", "false");
+        fd.append("shuffle_statements", "false");
+      } else {
+        fd.append(
+          "shuffle_questions",
+          body?.shuffleQuestions === false || body?.shuffle_questions === false ? "false" : "true",
+        );
+        fd.append(
+          "shuffle_options",
+          body?.shuffleOptions === false || body?.shuffle_options === false ? "false" : "true",
+        );
+        fd.append(
+          "shuffle_statements",
+          body?.shuffleStatements === false || body?.shuffle_statements === false ? "false" : "true",
+        );
+      }
+      fd.append(
+        "pair_statements",
+        body?.pairStatements === false || body?.pair_statements === false ? "false" : "true",
+      );
+      fd.append(
+        "strip_marks",
+        body?.stripMarks === false || body?.strip_marks === false ? "false" : "true",
+      );
+      if (Array.isArray(body?.shuffleParts) && body.shuffleParts.length > 0) {
+        fd.append("shuffle_parts", JSON.stringify(body.shuffleParts));
+      }
+      if (body?.answerKey && typeof body.answerKey === "object") {
+        fd.append("answer_key", JSON.stringify(body.answerKey));
+      }
+    }
+
+    try {
+      const r = await fetch(`${TRONDE_API_URL}${endpoint}`, {
+        method: "POST",
+        headers: upstreamHeaders,
+        body: fd,
+        signal: AbortSignal.timeout(120_000),
+      });
+      const text = await r.text();
+      let payload: any = null;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { detail: text };
+      }
+      if (!r.ok) {
+        return json({ error: payload?.detail ?? payload?.error ?? `Lỗi máy trộn (${r.status})` }, r.status);
+      }
+      if (isShuffle && typeof payload?.job_id === "string") {
+        const unlocked = isShuffleJobUnlocked(db, {
+          isOwner: auth.isOwner,
+          teacherId: auth.teacherId,
+          jobKey: `docx:${payload.job_id}`,
+        });
+        return json({ ...payload, unlocked, creditsRemaining: wallet.credits }, 200);
+      }
+      return json(payload, 200);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Máy trộn xử lý quá thời gian chờ (120 giây)."
+          : "Chưa kết nối được dịch vụ máy trộn Word (tron-de-api cổng 8000). Hãy bật service tron-de-api trên máy chủ (trộn file .tex vẫn dùng được ngay).";
+      return json({ error: msg }, 503);
     }
   }
 
@@ -747,7 +889,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         bankName: bank.bankName,
         bankAccountNumber: bank.bankAccountNumber,
         bankAccountHolder: bank.bankAccountHolder,
-        sepayConfigured: bank.sepayConfigured,
+        sepayConfigured: bank.sepayConfigured && billingCfg.sepayAutoEnabled,
       });
       return json(order, 200);
     } catch (err) {
@@ -787,6 +929,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       return json({
         settings: overview.settings,
         orders: overview.orders,
+        sepayLogs: overview.sepayLogs,
         bank,
         teachers: teachersList.map((t) => ({
           id: t.id,
@@ -808,6 +951,8 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       }
       const updated = updateShuffleBillingSettings(db, {
         billingEnabled: typeof body?.billingEnabled === "boolean" ? body.billingEnabled : undefined,
+        sepayAutoEnabled: typeof body?.sepayAutoEnabled === "boolean" ? body.sepayAutoEnabled : undefined,
+        courseSalesEnabled: typeof body?.courseSalesEnabled === "boolean" ? body.courseSalesEnabled : undefined,
         freeCreditsOnSignup: typeof body?.freeCreditsOnSignup === "number" ? body.freeCreditsOnSignup : undefined,
         freeMaxVersions: typeof body?.freeMaxVersions === "number" ? body.freeMaxVersions : undefined,
         paidMaxVersions: typeof body?.paidMaxVersions === "number" ? body.paidMaxVersions : undefined,
