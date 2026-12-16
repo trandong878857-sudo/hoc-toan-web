@@ -26,19 +26,27 @@ from lxml import etree
 LETTERS_MCQ = "ABCD"
 LETTERS_SUB = "abcd"
 
-ROMAN = {"I": 1, "II": 2, "III": 3, "IV": 4, "1": 1, "2": 2, "3": 3, "4": 4}
+ROMAN = {"I": 1, "II": 2, "III": 3, "IV": 4, "1": 1, "2": 2, "3": 3, "4": 4, "A": 1, "B": 2, "C": 3, "D": 4}
 PART_LABEL = {1: "I", 2: "II", 3: "III", 4: "IV"}
 
 PART_RE = re.compile(r"^PHAN\s+(IV|III|II|I|[1-4])\b")
-OPT_RAW_RE = re.compile(r"^\s*[A-D]\s*[.)]")
-SUB_RAW_RE = re.compile(r"^\s*[a-dA-D]\s*[.)]")
-ANSWER_RE = re.compile(r"^(DAP\s*SO|DAP\s*AN|TRA\s*LOI)\s*[:：]")
+ALT_PART_RE = re.compile(
+    r"^(IV|III|II|I|[A-D])\s*[.)]\s*"
+    r"(TRAC\s+NGHIEM|DUNG\s*[-–—]?\s*SAI|TRA\s+LOI\s+NGAN|TU\s+LUAN)\b"
+)
+OPT_RAW_RE = re.compile(r"^\s*\*?\s*[A-D]\s*\*?\s*[.)]\s*\*?")
+SUB_RAW_RE = re.compile(r"^\s*\*?\s*[a-dA-D]\s*\*?\s*[.)]\s*\*?")
+ANSWER_RE = re.compile(r"^(DAP\s*SO|DAP\s*AN|TRA\s*LOI|KEY)\s*[:：]|^CHON\s+([A-D])\b")
+SOLUTION_RE = re.compile(r"^LOI\s+GIAI\s*[:：]?")
+TAIL_KEY_RE = re.compile(
+    r"^(?:BANG\s+DAP\s+AN|DAP\s+AN(?:\s+VA\s+THANG\s+DIEM|\s+DE\s+GOC|\s+THAM\s+KHAO)?)\s*$"
+)
 END_MARKER_RE = re.compile(r"^[-–—=_*\s]*(HET|THE\s+END)\b[-–—=_*\s.!]*$")
 PART_SUBHEADER_RE = re.compile(
     r"^(MOI\s+CAU\s+HOI|THI\s+SINH\s+TRA\s+LOI|HOC\s+SINH\s+TRA\s+LOI|TRONG\s+MOI\s+Y)\b"
 )
 CAU_PREFIX_RE = re.compile(
-    r"^(\s*(?:Câu|Cau|Bài|Bai)\s+)(\d+)(\s*(?:\([^)]*\))?\s*[.:/)])",
+    r"^(\s*(?:Câu\s+hỏi|Câu|Cau|Bài|Bai|Question)\s+)(\d+)(\s*(?:\([^)]*\))?\s*[.:/)\-–—])",
     flags=re.IGNORECASE,
 )
 EXAM_CODE_INLINE_RE = re.compile(
@@ -59,6 +67,10 @@ W_SECTPR = qn("w:sectPr")
 W_COLOR = qn("w:color")
 W_U = qn("w:u")
 W_HIGHLIGHT = qn("w:highlight")
+W_SHD = qn("w:shd")
+W_B = qn("w:b")
+W_I = qn("w:i")
+W_FILL = qn("w:fill")
 W_VAL = qn("w:val")
 W_DRAWING = qn("w:drawing")
 W_OBJECT = qn("w:object")
@@ -148,8 +160,11 @@ def question_preview_info(q: "Question") -> dict:
     opt_paras = {id(g.para) for g in q.groups}
     sub_paras = {id(s.para) for s in q.subs}
 
+    solution_ids = {id(x) for x in getattr(q, "solution_paras", [])}
     for el in q.items:
         if q.answer_para is not None and el is q.answer_para:
+            continue
+        if id(el) in solution_ids:
             continue
         if id(el) in opt_paras or id(el) in sub_paras:
             _, f_cnt, i_cnt = preview_nodes_text([el])
@@ -227,6 +242,9 @@ class Seg:
     label: str = ""
     text: str = ""
     marked: bool = False
+    label_bold: bool = False
+    label_italic: bool = False
+    starred: bool = False
 
 
 @dataclass
@@ -246,6 +264,9 @@ class SubItem:
     label: str = ""
     text: str = ""
     marked: bool = False
+    label_bold: bool = False
+    label_italic: bool = False
+    starred: bool = False
 
 
 @dataclass
@@ -256,6 +277,8 @@ class Question:
     groups: list = field(default_factory=list)
     subs: list = field(default_factory=list)
     answer_para: Any = None
+    solution_paras: list = field(default_factory=list)
+    inline_answer: str = ""
     orig_index: int = 0
     answer: str = ""
     perm: list = field(default_factory=list)
@@ -274,11 +297,12 @@ class Part:
     header: list = field(default_factory=list)
     questions: list = field(default_factory=list)
     kind: Optional[str] = None
+    tail_answers: dict = field(default_factory=dict)
 
 
 @dataclass
 class BodySeg:
-    kind: str                 # 'raw' | 'part'
+    kind: str                 # 'raw' | 'part' | 'tail_key'
     el: Any = None
     part: Optional[Part] = None
 
@@ -315,12 +339,29 @@ def _split_run_by_tab(run) -> list:
     return out
 
 
+def _is_accent_color(hex_val) -> bool:
+    """Mọi màu chữ nổi bật (đỏ/xanh dương/xanh lá/cam/tím...) đều là dấu đáp án."""
+    v = (hex_val or "").strip().lstrip("#").upper()
+    if len(v) != 6:
+        return False
+    try:
+        r, g, b = int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16)
+    except ValueError:
+        return False
+    return max(r, g, b) >= 85 and (max(r, g, b) - min(r, g, b)) >= 35
+
+
 def _rpr_is_marked(rpr) -> bool:
     if rpr is None:
         return False
     c = rpr.find(W_COLOR)
-    if c is not None and (c.get(W_VAL) or "").upper() in RED_COLORS:
+    if c is not None and _is_accent_color(c.get(W_VAL)):
         return True
+    shd = rpr.find(W_SHD)
+    if shd is not None:
+        fill = (shd.get(W_FILL) or "").strip().upper()
+        if fill and fill not in {"AUTO", "FFFFFF", "000000"}:
+            return True
     u = rpr.find(W_U)
     if u is not None and (u.get(W_VAL) or "single") not in {"none", "nil"}:
         return True
@@ -340,11 +381,16 @@ def _strip_rpr_mark(rpr) -> None:
     if h is not None:
         rpr.remove(h)
     c = rpr.find(W_COLOR)
-    if c is not None and (c.get(W_VAL) or "").upper() in RED_COLORS:
+    if c is not None and _is_accent_color(c.get(W_VAL)):
         rpr.remove(c)
+    shd = rpr.find(W_SHD)
+    if shd is not None:
+        fill = (shd.get(W_FILL) or "").strip().upper()
+        if fill and fill not in {"AUTO", "FFFFFF", "000000"}:
+            rpr.remove(shd)
 
 
-def _label_runs(nodes: list, pattern: str = r"^\s*[A-Da-d]\s*[.)]?") -> list:
+def _label_runs(nodes: list, pattern: str = r"^\s*(?:\*\s*)?[A-Da-d](?:\s*\*)?(?:\s*[.)](?:\s*\*)?)?") -> list:
     """Trả về danh sách w:r nằm trong phạm vi nhãn đầu phương án (A. / a))."""
     runs = []
     for node in nodes:
@@ -407,6 +453,45 @@ def _strip_mark(nodes: list, *, label_priority: bool = False) -> None:
             _strip_rpr_mark(rpr)
 
 
+def _rpr_flag(rpr, tag) -> bool:
+    if rpr is None:
+        return False
+    el = rpr.find(tag)
+    if el is None:
+        return False
+    return (el.get(W_VAL) or "true").lower() not in {"false", "0", "off", "none"}
+
+
+def _label_bold_italic(nodes: list) -> tuple[bool, bool]:
+    runs = _label_runs(nodes)
+    return (
+        any(_rpr_flag(r.find(W_RPR), W_B) for r in runs),
+        any(_rpr_flag(r.find(W_RPR), W_I) for r in runs),
+    )
+
+
+def _strip_star(nodes: list) -> None:
+    for node in nodes:
+        for t in node.iter(W_T):
+            if t.text and "*" in t.text:
+                t.text = t.text.replace("*", "", 1)
+
+
+def _set_label_flag(nodes: list, tag, on: bool) -> None:
+    for r in _label_runs(nodes):
+        rpr = r.find(W_RPR)
+        if rpr is None:
+            if not on:
+                continue
+            rpr = etree.Element(W_RPR)
+            r.insert(0, rpr)
+        el = rpr.find(tag)
+        if on and el is None:
+            rpr.append(etree.Element(tag))
+        elif not on and el is not None:
+            rpr.remove(el)
+
+
 def _parse_option_para(p) -> OptGroup:
     segs_nodes: list[list] = []
     cur: list = []
@@ -440,16 +525,20 @@ def _parse_option_para(p) -> OptGroup:
             if group.segs:
                 group.segs[-1].nodes.extend(nodes)
             continue
-        m = re.match(r"^\s*([A-D])\s*[.)]", raw_text)
-        body = re.sub(r"^\s*[A-D]\s*[.)]\s*", "", prev_text).strip()
+        m = re.match(r"^\s*\*?\s*([A-D])\s*\*?\s*[.)]\s*\*?", raw_text)
+        body = re.sub(r"^\s*\*?\s*[A-D]\s*\*?\s*[.)]\s*\*?\s*", "", prev_text).strip()
         if not body and f_cnt:
             body = "[Công thức]"
+        lb, li = _label_bold_italic(nodes)
         group.segs.append(
             Seg(
                 nodes=nodes,
                 label=m.group(1) if m else "",
                 text=body,
                 marked=_is_marked(nodes),
+                label_bold=lb,
+                label_italic=li,
+                starred=bool(m) and "*" in raw_text[: m.end()],
             )
         )
     return group
@@ -458,19 +547,23 @@ def _parse_option_para(p) -> OptGroup:
 def _sub_item(p) -> SubItem:
     raw_text = para_text(p)
     prev_text, _, _ = preview_nodes_text([p])
-    m = re.match(r"^\s*([a-dA-D])\s*[.)]", raw_text)
+    m = re.match(r"^\s*\*?\s*([a-dA-D])\s*\*?\s*[.)]\s*\*?", raw_text)
+    lb, li = _label_bold_italic([p])
     return SubItem(
         para=p,
         label=m.group(1).lower() if m else "",
-        text=re.sub(r"^\s*[a-dA-D]\s*[.)]\s*", "", prev_text).strip(),
+        text=re.sub(r"^\s*\*?\s*[a-dA-D]\s*\*?\s*[.)]\s*\*?\s*", "", prev_text).strip(),
         marked=_is_marked([p], label_only_fallback_all=True),
+        label_bold=lb,
+        label_italic=li,
+        starred=bool(m) and "*" in raw_text[: m.end()],
     )
 
 
 def _detect_kind(raw_text: str) -> str:
     if OPT_RAW_RE.match(raw_text):
         return "mcq"
-    if re.match(r"^\s*[a-d]\s*[.)]", raw_text):
+    if re.match(r"^\s*\*?\s*[a-d]\s*\*?\s*[.)]", raw_text):
         return "truefalse"
     if ANSWER_RE.match(_strip_accents(raw_text).strip()):
         return "short"
@@ -480,7 +573,7 @@ def _detect_kind(raw_text: str) -> str:
 def _kind_from_header(norm_text: str) -> Optional[str]:
     if "TU LUAN" in norm_text:
         return "essay"
-    if "DUNG SAI" in norm_text:
+    if "DUNG SAI" in norm_text or "DUNG - SAI" in norm_text:
         return "truefalse"
     if "TRA LOI NGAN" in norm_text or "DIEN DAP AN" in norm_text or "DIEN KHUYET" in norm_text:
         return "short"
@@ -492,6 +585,69 @@ def _kind_from_header(norm_text: str) -> Optional[str]:
 # --------------------------------------------------------------------------
 # Đọc / tách cấu trúc
 # --------------------------------------------------------------------------
+def _table_rows(tbl) -> list[list[str]]:
+    rows = []
+    for tr in tbl.iter(qn("w:tr")):
+        cells = []
+        for tc in tr.findall(qn("w:tc")):
+            cells.append("".join(t.text or "" for t in tc.iter(W_T)).strip())
+        if cells:
+            rows.append(cells)
+    return rows
+
+
+def _parse_tail_answers(tail_els: list) -> dict:
+    """Đọc BẢNG ĐÁP ÁN cuối đề: bảng ngang 2 hàng, bảng dọc, dòng chữ 1.A 2.B 3-C."""
+    mcq: dict[int, str] = {}
+    tf: dict[int, str] = {}
+    short: dict[int, str] = {}
+    texts: list[str] = []
+    for el in tail_els:
+        if el.tag == W_TBL:
+            rows = _table_rows(el)
+            for ri, row in enumerate(rows):
+                nums = []
+                for c in row:
+                    m = re.search(r"(\d+)", c)
+                    nums.append(int(m.group(1)) if m and re.fullmatch(r"(?i)(câu|cau)?\s*\d+", c.strip()) else None)
+                # bảng ngang: hàng số câu, hàng sau là đáp án
+                if sum(1 for n in nums if n) >= 2 and ri + 1 < len(rows):
+                    nxt = rows[ri + 1]
+                    for ci, n in enumerate(nums):
+                        if n and ci < len(nxt):
+                            v = nxt[ci].strip().upper()
+                            if re.fullmatch(r"[A-D]", v):
+                                mcq[n] = v
+                            elif re.fullmatch(r"[ĐDSF]{4}", v):
+                                tf[n] = "".join("Đ" if ch in "ĐD" else "S" for ch in v)
+                            elif re.fullmatch(r"-?\d+(?:[.,]\d+)?", v):
+                                short[n] = v
+                    continue
+                # bảng dọc: 1 | A  hoặc  Câu | a | b | c | d
+                if row:
+                    m0 = re.fullmatch(r"(?i)(?:câu|cau)?\s*(\d+)", row[0].strip())
+                    if m0:
+                        n = int(m0.group(1))
+                        rest = [c.strip() for c in row[1:] if c.strip()]
+                        if len(rest) >= 4 and all(re.fullmatch(r"[ĐDSF]", c.upper()) for c in rest[:4]):
+                            tf[n] = "".join("Đ" if c.upper() in ("Đ", "D") else "S" for c in rest[:4])
+                        elif rest and re.fullmatch(r"[A-D]", rest[0].upper()):
+                            mcq[n] = rest[0].upper()
+                        elif rest and re.fullmatch(r"-?\d+(?:[.,]\d+)?", rest[0]):
+                            short[n] = rest[0]
+            texts.extend(" ".join(r) for r in rows)
+        elif el.tag == W_P:
+            texts.append(para_text(el).strip())
+    for txt in texts:
+        if not txt or TAIL_KEY_RE.match(_strip_accents(txt).strip()):
+            continue
+        for m in re.finditer(r"(\d+)\s*[.\-:)\]]\s*([A-D])\b", txt):
+            mcq.setdefault(int(m.group(1)), m.group(2))
+        for m in re.finditer(r"(\d+)\s*[.\-:)\]]\s*([ĐDSF]{4})\b", txt.upper()):
+            tf.setdefault(int(m.group(1)), "".join("Đ" if ch in "ĐD" else "S" for ch in m.group(2)))
+    return {"mcq": mcq, "truefalse": tf, "short": short}
+
+
 def parse_docx(source) -> tuple[Any, list, list]:
     """Trả về (document, segments, trailer)."""
     try:
@@ -506,6 +662,9 @@ def parse_docx(source) -> tuple[Any, list, list]:
     part_num_id: Optional[str] = None
     q: Optional[Question] = None
     last_q: Optional[Question] = None
+    in_tail = False
+    tail_els: list = []
+    in_solution = False
 
     for el in list(body):
         if el.tag == W_SECTPR:
@@ -513,7 +672,10 @@ def parse_docx(source) -> tuple[Any, list, list]:
             continue
 
         if el.tag not in (W_P, W_TBL):
-            if q is not None:
+            if in_tail:
+                tail_els.append(el)
+                segments.append(BodySeg("tail_key", el=el))
+            elif q is not None:
                 q.items.append(el)
             elif part is not None:
                 part.header.append(el)
@@ -522,7 +684,14 @@ def parse_docx(source) -> tuple[Any, list, list]:
             continue
 
         if el.tag == W_TBL:
-            if q is not None:
+            if in_tail:
+                tail_els.append(el)
+                segments.append(BodySeg("tail_key", el=el))
+            elif in_solution and (q is not None or last_q is not None):
+                tgt = q if q is not None else last_q
+                tgt.items.append(el)
+                tgt.solution_paras.append(el)
+            elif q is not None:
                 q.items.append(el)
             elif last_q is not None and part is not None:
                 last_q.items.append(el)
@@ -543,7 +712,22 @@ def parse_docx(source) -> tuple[Any, list, list]:
             segments.append(BodySeg("raw", el=el))
             continue
 
-        m = PART_RE.match(text)
+        if in_tail:
+            tail_els.append(el)
+            segments.append(BodySeg("tail_key", el=el))
+            continue
+
+        has_questions = any(seg.part and seg.part.questions for seg in segments)
+        if has_questions and text and TAIL_KEY_RE.match(text):
+            in_tail = True
+            in_solution = False
+            tail_els.append(el)
+            segments.append(BodySeg("tail_key", el=el))
+            q = None
+            last_q = None
+            continue
+
+        m = PART_RE.match(text) or ALT_PART_RE.match(text)
         if m:
             num = ROMAN.get(m.group(1).upper(), 0)
             part = Part(number=num, kind=_kind_from_header(text))
@@ -552,11 +736,18 @@ def parse_docx(source) -> tuple[Any, list, list]:
             segments.append(BodySeg("part", part=part))
             q = None
             last_q = None
+            in_solution = False
             continue
 
         if part is None:
-            segments.append(BodySeg("raw", el=el))
-            continue
+            if CAU_PREFIX_RE.match(raw):
+                # PHẦN I ngầm định: đề 15p/45p không ghi tiêu đề phần
+                part = Part(number=1, kind=None)
+                part_num_id = None
+                segments.append(BodySeg("part", part=part))
+            else:
+                segments.append(BodySeg("raw", el=el))
+                continue
 
         if not text:
             nid = _num_id(el)
@@ -583,6 +774,36 @@ def parse_docx(source) -> tuple[Any, list, list]:
         if part.kind is None:
             part.kind = _detect_kind(raw)
 
+        explicit_q_here = bool(CAU_PREFIX_RE.match(raw))
+        if in_solution and not explicit_q_here:
+            tgt = q if q is not None else last_q
+            if tgt is not None:
+                tgt.items.append(el)
+                tgt.solution_paras.append(el)
+                continue
+        if explicit_q_here:
+            in_solution = False
+
+        if SOLUTION_RE.match(text) and (q is not None or last_q is not None):
+            tgt = q if q is not None else last_q
+            tgt.items.append(el)
+            tgt.solution_paras.append(el)
+            in_solution = True
+            continue
+
+        if ANSWER_RE.match(text) and part.kind in ("mcq", "truefalse", "short", "essay"):
+            if q is None and last_q is None:
+                q = Question(kind=part.kind or "mcq")
+                part.questions.append(q)
+            tgt = q if q is not None else last_q
+            tgt.answer_para = el
+            tgt.inline_answer = raw
+            tgt.items.append(el)
+            last_q = tgt
+            if part.kind in ("short", "essay"):
+                q = None
+            continue
+
         if part.kind == "mcq" and OPT_RAW_RE.match(raw):
             if q is None:
                 q = Question(kind="mcq")
@@ -599,16 +820,6 @@ def parse_docx(source) -> tuple[Any, list, list]:
             q.subs.append(_sub_item(el))
             q.items.append(el)
             last_q = q
-            continue
-
-        if part.kind in ("short", "essay") and ANSWER_RE.match(text):
-            if q is None:
-                q = Question(kind=part.kind)
-                part.questions.append(q)
-            q.answer_para = el
-            q.items.append(el)
-            last_q = q
-            q = None
             continue
 
         nid = _num_id(el)
@@ -648,6 +859,11 @@ def parse_docx(source) -> tuple[Any, list, list]:
         if seg.part:
             for i, qq in enumerate(seg.part.questions, start=1):
                 qq.orig_index = i
+    if tail_els:
+        tail = _parse_tail_answers(tail_els)
+        for seg in segments:
+            if seg.part and seg.part.kind in tail:
+                seg.part.tail_answers = dict(tail[seg.part.kind])
 
     return doc, segments, trailer
 
@@ -747,6 +963,24 @@ def _clean_short_answer(raw: str) -> str:
     return txt
 
 
+def _inline_mcq_answer(raw: str) -> str:
+    txt = (raw or "").strip()
+    m = re.search(r"(?i)chọn\s+([A-D])\b", txt)
+    if m:
+        return m.group(1).upper()
+    m = re.search(r"(?i)(?:đáp\s*án|đáp\s*số|key)\s*[:：]?\s*\(?([A-D])\b", txt)
+    return m.group(1).upper() if m else ""
+
+
+def _inline_tf_answer(raw: str) -> str:
+    txt = raw or ""
+    pairs = re.findall(r"(?i)\b[a-d]\s*[.)]\s*(Đ|S|D|F)\b", txt)
+    if len(pairs) == 4:
+        return "".join("Đ" if c.upper() in ("Đ", "D") else "S" for c in pairs)
+    vals = _norm_truth(re.sub(r"(?i)^.*?(?:đáp\s*án|key)\s*[:：]", "", txt))
+    return "".join(vals) if len(vals) == 4 else ""
+
+
 def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
     """Thu thập đáp án gốc cho từng câu trong Part (từ answer_key hoặc dấu trong file)."""
     if part.kind == "mcq":
@@ -766,6 +1000,21 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
                     marked = [s.label for s in q.options if s.marked]
                     if len(marked) == 1:
                         ans = marked[0]
+                if not ans:
+                    starred = [s.label for s in q.options if s.starred]
+                    if len(starred) == 1:
+                        ans = starred[0]
+                if not ans and q.inline_answer:
+                    ans = _inline_mcq_answer(q.inline_answer)
+                if not ans and len(q.options) == 4:
+                    bold = [s.label for s in q.options if s.label_bold]
+                    italic = [s.label for s in q.options if s.label_italic]
+                    if len(bold) == 1:
+                        ans = bold[0]
+                    elif len(italic) == 1:
+                        ans = italic[0]
+                if not ans:
+                    ans = part.tail_answers.get(i + 1, "")
             q.answer = ans
 
     elif part.kind == "truefalse":
@@ -775,8 +1024,14 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
             if answer_key and i < len(answer_key) and answer_key[i]:
                 vals = _norm_truth(str(answer_key[i]))
                 ans = "".join(vals) if vals else str(answer_key[i]).strip().upper()
+            elif q.inline_answer and _inline_tf_answer(q.inline_answer):
+                ans = _inline_tf_answer(q.inline_answer)
+            elif any(s.starred for s in q.subs):
+                ans = "".join("Đ" if (s.starred or s.marked) else "S" for s in q.subs)
             elif has_inline_marks and q.subs:
                 ans = "".join("Đ" if s.marked else "S" for s in q.subs)
+            if not ans:
+                ans = part.tail_answers.get(i + 1, "")
             q.answer = ans
 
     else:
@@ -784,6 +1039,8 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
             txt = _clean_short_answer(para_text(q.answer_para)) if q.answer_para is not None else ""
             if not txt and answer_key and i < len(answer_key) and answer_key[i]:
                 txt = _clean_short_answer(str(answer_key[i]))
+            if not txt:
+                txt = part.tail_answers.get(i + 1, "")
             q.answer = txt
 
 
@@ -917,18 +1174,41 @@ def shuffle_docx(
 
         if strip_marks:
             for q in part.questions:
+                had_mark = bool(q.inline_answer)
                 if q.kind == "mcq":
                     for seg in q.options:
                         if seg.marked and (not ak or seg.label == q.answer):
                             _strip_mark(seg.nodes)
                             seg.marked = False
+                            had_mark = True
+                        if seg.starred:
+                            _strip_star(seg.nodes)
+                            seg.starred = False
+                            had_mark = True
+                    if len(q.options) == 4:
+                        for attr, tag in (("label_bold", W_B), ("label_italic", W_I)):
+                            flags = [getattr(seg, attr) for seg in q.options]
+                            if sum(flags) == 1 or sum(flags) == 3:
+                                majority = sum(flags) >= 2
+                                for seg in q.options:
+                                    _set_label_flag(seg.nodes, tag, majority)
+                                    setattr(seg, attr, majority)
+                                had_mark = True
+                    if had_mark and q.groups:
+                        _reorder_option_groups(q, list(range(len(q.options))))
                 elif q.kind == "truefalse":
                     for s in q.subs:
                         if s.marked:
                             _strip_mark([s.para], label_priority=True)
                             s.marked = False
+                        if s.starred:
+                            _strip_star([s.para])
+                            s.starred = False
                 if q.answer_para is not None and q.answer_para in q.items:
                     q.items.remove(q.answer_para)
+                for sp in list(q.solution_paras):
+                    if sp in q.items:
+                        q.items.remove(sp)
 
         if part.kind == "essay":
             do_all = only is not None and part.number in only
@@ -1005,6 +1285,8 @@ def shuffle_docx(
             for q in seg.part.questions:
                 for el in q.items:
                     body.append(el)
+        elif seg.kind == "tail_key" and strip_marks:
+            continue
         else:
             body.append(seg.el)
     for el in trailer:

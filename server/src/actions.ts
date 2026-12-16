@@ -1432,7 +1432,7 @@ async function runGeminiChain<T>(ctx: Ctx, opts: AiChainOpts<T>): Promise<Vendor
 // key → lỗi cấu hình chỉ tới Cài đặt AI
 // (GeminiConfigError để các tầng bắt lỗi hiện nguyên văn, không nuốt
 // thành câu chung chung).
-async function aiComplete<T>(ctx: Ctx, opts: {
+export async function aiComplete<T>(ctx: Ctx, opts: {
   prompt: string;
   schema: z.ZodType<T>;
   images?: GeminiImage[];

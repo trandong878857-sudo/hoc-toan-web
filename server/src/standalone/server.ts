@@ -18,6 +18,7 @@ import {
   updateShuffleBillingSettings,
 } from "../shuffleService";
 import { analyzeTexExam, resolveTexJobFile, shuffleTexExam } from "../texShuffler";
+import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import {
   createOwnerSession,
@@ -385,6 +386,24 @@ async function getOwnerBankInfo() {
   };
 }
 
+const texAiDailyUsage = new Map<string, number>();
+
+function consumeTexAiQuota(opts: {
+  isOwner: boolean;
+  teacherId: number;
+  billingEnabled: boolean;
+  totalPurchased: number;
+}): { allowed: true; remaining: number | null } | { allowed: false; limit: number } {
+  if (opts.isOwner) return { allowed: true, remaining: null };
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `${day}:${opts.teacherId}`;
+  const used = texAiDailyUsage.get(key) ?? 0;
+  const limit = !opts.billingEnabled || opts.totalPurchased > 0 ? 30 : 5;
+  if (used >= limit) return { allowed: false, limit };
+  texAiDailyUsage.set(key, used + 1);
+  return { allowed: true, remaining: Math.max(0, limit - (used + 1)) };
+}
+
 async function handleDocxShuffle(req: Request, url: URL, pathname: string): Promise<Response> {
   const db = makeCtx(rt).db<typeof schema>();
 
@@ -483,6 +502,53 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       return json(result, 200);
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : "Không phân tích được file .tex." }, 422);
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/tex/ai-preprocess") {
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: "Dữ liệu JSON không hợp lệ." }, 400);
+    }
+    const texSource = typeof body?.texSource === "string" ? body.texSource : "";
+    const fileName = typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "de-goc.tex";
+    const rawMode = typeof body?.mode === "string" ? body.mode : "auto";
+    const mode: TexAiPreprocessMode =
+      rawMode === "solve_missing" || rawMode === "full_normalize" ? rawMode : "auto";
+    if (!texSource.trim()) return json({ error: "Nội dung đề .tex đang trống." }, 400);
+    if (texSource.length > 350_000) {
+      return json({ error: "Nội dung đề .tex vượt quá giới hạn 350KB cho 1 lượt xử lý AI." }, 413);
+    }
+    const quota = consumeTexAiQuota({
+      isOwner: auth.isOwner,
+      teacherId: auth.teacherId,
+      billingEnabled: billingCfg.billingEnabled,
+      totalPurchased: wallet.totalPurchased,
+    });
+    if (!quota.allowed) {
+      return json(
+        {
+          error: `Bạn đã dùng hết ${quota.limit} lượt AI chuẩn hóa/giải đáp án miễn phí trong ngày hôm nay. Hãy tự tích chọn đáp án trên bảng xem trước hoặc nạp gói lượt trộn (từ 10.000đ) để mở rộng tới 30 lượt AI/ngày.`,
+        },
+        429,
+      );
+    }
+    try {
+      const res = await aiPreprocessTexExam({
+        ctx: makeCtx(rt),
+        texSource,
+        fileName,
+        mode,
+        remainingQuota: quota.remaining,
+      });
+      return json(res.analysis, 200);
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : "AI chưa chuẩn hóa được nội dung đề .tex này." },
+        422,
+      );
     }
   }
 

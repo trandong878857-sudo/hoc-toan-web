@@ -32,6 +32,8 @@ export interface TexAnalyzeQuestion {
   image_count: number;
   table_count: number;
   answer: string | null;
+  answer_source?: "detected" | "ai_suggested" | null;
+  ai_hint?: string | null;
 }
 
 export interface TexAnalyzePart {

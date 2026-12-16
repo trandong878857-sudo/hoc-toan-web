@@ -48,6 +48,8 @@ interface AnalyzeQuestion {
   options: string[];
   statements: string[];
   answer: string | null;
+  answer_source?: "detected" | "ai_suggested" | null;
+  ai_hint?: string | null;
 }
 
 interface AnalyzePart {
@@ -69,6 +71,10 @@ interface AnalyzeResponse {
   total_images?: number;
   warnings?: string[];
   parts: AnalyzePart[];
+  normalized_tex?: string;
+  ai_solved_count?: number;
+  ai_mode_used?: "solve_missing" | "full_normalize";
+  ai_remaining_quota?: number | null;
 }
 
 interface ShuffleQuestionReport {
@@ -426,6 +432,9 @@ export function DocxShufflePanel() {
 
   const [dragging, setDragging] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [aiPreprocessing, setAiPreprocessing] = useState<boolean>(false);
+  const [originalTexBeforeAi, setOriginalTexBeforeAi] = useState<string | null>(null);
+  const [manualReviewedKeys, setManualReviewedKeys] = useState<Record<string, boolean>>({});
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
@@ -529,6 +538,7 @@ export function DocxShufflePanel() {
     }
     setEditedAnswers(initAns);
     setAnswersModified(false);
+    setManualReviewedKeys({});
     setSelectedParts(initParts);
     setExpandedParts(initExpanded);
     setTexConfirmed(!isTex);
@@ -629,6 +639,68 @@ export function DocxShufflePanel() {
     [initFromAnalysis],
   );
 
+  const runAiPreprocessTex = useCallback(
+    async (mode: "auto" | "solve_missing" | "full_normalize") => {
+      if (!texSource.trim()) {
+        toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán nội dung đề LaTeX trước khi gọi AI.");
+        return;
+      }
+      setAiPreprocessing(true);
+      setAnalyzeError(null);
+      setShuffleResult(null);
+      setJobUnlocked(false);
+      try {
+        const r = await fetch("/api/docx-shuffle/tex/ai-preprocess", {
+          method: "POST",
+          headers: { ...authHeaders(), "content-type": "application/json" },
+          body: JSON.stringify({ texSource, fileName: texFileName, mode }),
+        });
+        const payload: any = await r.json();
+        if (!r.ok) {
+          const msg = String(payload?.error ?? `AI chưa xử lý được đề (${r.status}).`);
+          setAnalyzeError(msg);
+          toast.error("AI tiền xử lý chưa thành công", msg);
+          return;
+        }
+        const parsed = payload as AnalyzeResponse;
+        if (parsed.normalized_tex && parsed.normalized_tex.trim()) {
+          setOriginalTexBeforeAi((prev) => prev ?? texSource);
+          setTexSource(parsed.normalized_tex);
+        }
+        setAnalysis(parsed);
+        initFromAnalysis(parsed, true);
+        setTexConfirmed(false);
+        const solvedCnt = parsed.ai_solved_count ?? 0;
+        toast.success(
+          parsed.ai_mode_used === "full_normalize" ? "AI đã chuẩn hóa cấu trúc đề" : "AI đã giải gợi ý đáp án",
+          solvedCnt > 0
+            ? `AI gợi ý ${solvedCnt} câu màu cam — hãy rà soát và tích xác nhận trước khi trộn.`
+            : `Đã chuẩn hóa ${parsed.total_questions} câu LaTeX.`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Lỗi kết nối dịch vụ AI tiền xử lý.";
+        setAnalyzeError(msg);
+        toast.error("Lỗi gọi AI", msg);
+      } finally {
+        setAiPreprocessing(false);
+      }
+    },
+    [texSource, texFileName, initFromAnalysis],
+  );
+
+  const aiUnreviewedCount = useMemo(() => {
+    if (!analysis || sourceMode !== "tex") return 0;
+    let cnt = 0;
+    for (const p of analysis.parts) {
+      p.questions.forEach((q, qi) => {
+        if (q.answer_source === "ai_suggested" && !manualReviewedKeys[`${p.part}:${qi + 1}`]) {
+          cnt += 1;
+        }
+      });
+    }
+    return cnt;
+  }, [analysis, sourceMode, manualReviewedKeys]);
+
   const handleSelectTexFile = async (chosen: File | null) => {
     if (!chosen) return;
     const lower = chosen.name.toLocaleLowerCase("vi");
@@ -697,6 +769,7 @@ export function DocxShufflePanel() {
       return { ...prev, [partKey]: copy };
     });
     setAnswersModified(true);
+    setManualReviewedKeys((prev) => ({ ...prev, [`${partKey}:${qIdx + 1}`]: true }));
   };
 
   const toggleTrueFalseChar = (partKey: string, qIdx: number, subIdx: number) => {
@@ -1519,6 +1592,18 @@ export function DocxShufflePanel() {
             }}
           >
             <b>Không tiền xử lý được đề:</b> {analyzeError}
+            {sourceMode === "tex" && texSource.trim() ? (
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  disabled={aiPreprocessing || analyzing}
+                  onClick={() => void runAiPreprocessTex("full_normalize")}
+                  style={{ fontWeight: 700 }}
+                >
+                  {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ Dùng AI chuẩn hóa cấu trúc đề & gợi ý đáp án"}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -1551,6 +1636,62 @@ export function DocxShufflePanel() {
                 <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>Bấm chỉnh trực tiếp bên dưới</div>
               </div>
             </div>
+
+            {sourceMode === "tex" ? (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  background: "rgba(217, 119, 6, 0.08)",
+                  border: "1px solid rgba(217, 119, 6, 0.4)",
+                  marginBottom: 14,
+                }}
+              >
+                <b style={{ fontSize: 13 }}>🤖 Trợ lý AI LaTeX</b>
+                {missingAnswerCount > 0 ? (
+                  <button
+                    type="button"
+                    disabled={aiPreprocessing || analyzing}
+                    onClick={() => void runAiPreprocessTex("solve_missing")}
+                    style={{ fontWeight: 700 }}
+                  >
+                    {aiPreprocessing ? "AI đang giải..." : `🤖 AI giải gợi ý ${missingAnswerCount} câu khuyết`}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={aiPreprocessing || analyzing}
+                  onClick={() => void runAiPreprocessTex("full_normalize")}
+                >
+                  ✨ AI chuẩn hóa lại cấu trúc đề
+                </button>
+                {originalTexBeforeAi !== null ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={aiPreprocessing || analyzing}
+                    onClick={() => {
+                      const orig = originalTexBeforeAi;
+                      setTexSource(orig);
+                      setOriginalTexBeforeAi(null);
+                      void runAnalyzeTex(orig, texFileName);
+                    }}
+                  >
+                    ↩ Hoàn tác mã .tex gốc
+                  </button>
+                ) : null}
+                {typeof analysis.ai_remaining_quota === "number" ? (
+                  <span style={{ fontSize: 12, color: "var(--dim)" }}>
+                    Còn {analysis.ai_remaining_quota} lượt AI hôm nay
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
 
             {analysis.warnings && analysis.warnings.length > 0 ? (
               <div
@@ -1617,20 +1758,25 @@ export function DocxShufflePanel() {
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(142px, 1fr))", gap: 8 }}>
                         {part.questions.map((q, qi) => {
                           const val = (partAns[qi] ?? "").toUpperCase();
+                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <div
                               key={q.index}
+                              title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
                                 padding: "6px 8px",
                                 borderRadius: 8,
-                                background: "var(--surface)",
-                                border: `1px solid ${!val ? "var(--danger, #b74336)" : "var(--border)"}`,
+                                background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
+                                border: isAi ? "1.5px solid #d97706" : `1px solid ${!val ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                              <span style={{ fontSize: 12, fontWeight: 700 }}>
+                                Câu {q.index}
+                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
+                              </span>
                               <div style={{ display: "flex", gap: 3 }}>
                                 {MCQ_LETTERS.map((letter) => {
                                   const active = val === letter;
@@ -1666,20 +1812,25 @@ export function DocxShufflePanel() {
                         {part.questions.map((q, qi) => {
                           const chars = normalizeTruthChars(partAns[qi] ?? "");
                           const missing = chars.some((c) => !c);
+                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <div
                               key={q.index}
+                              title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
                                 padding: "7px 10px",
                                 borderRadius: 8,
-                                background: "var(--surface)",
-                                border: `1px solid ${missing ? "var(--danger, #b74336)" : "var(--border)"}`,
+                                background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
+                                border: isAi ? "1.5px solid #d97706" : `1px solid ${missing ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
+                              <span style={{ fontSize: 12, fontWeight: 700 }}>
+                                Câu {q.index}
+                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
+                              </span>
                               <div style={{ display: "flex", gap: 4 }}>
                                 {SUB_LABELS.map((lbl, si) => {
                                   const ch = chars[si] ?? "";
@@ -1713,20 +1864,25 @@ export function DocxShufflePanel() {
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))", gap: 8 }}>
                         {part.questions.map((q, qi) => {
                           const val = partAns[qi] ?? "";
+                          const isAi = q.answer_source === "ai_suggested" && !manualReviewedKeys[`${part.part}:${qi + 1}`];
                           return (
                             <label
                               key={q.index}
+                              title={q.ai_hint ? `AI gợi ý: ${q.ai_hint}` : undefined}
                               style={{
                                 display: "flex",
                                 alignItems: "center",
                                 gap: 6,
                                 padding: "6px 10px",
                                 borderRadius: 8,
-                                background: "var(--surface)",
-                                border: `1px solid ${!val.trim() ? "var(--danger, #b74336)" : "var(--border)"}`,
+                                background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
+                                border: isAi ? "1.5px solid #d97706" : `1px solid ${!val.trim() ? "var(--danger, #b74336)" : "var(--border)"}`,
                               }}
                             >
-                              <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>Câu {q.index}:</span>
+                              <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
+                                Câu {q.index}:
+                                {isAi ? <span style={{ color: "#b45309", marginLeft: 4 }}>🤖AI</span> : null}
+                              </span>
                               <input
                                 type="text"
                                 value={val}
@@ -1757,11 +1913,30 @@ export function DocxShufflePanel() {
                               }}
                             >
                               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
-                                <b>Câu {q.index}</b>
+                                <b>
+                                  Câu {q.index}
+                                  {q.answer_source === "ai_suggested" ? (
+                                    <span style={{ color: "#b45309", marginLeft: 6, fontSize: 12 }}>🤖 AI giải gợi ý</span>
+                                  ) : null}
+                                </b>
                                 <span style={{ fontSize: 12, fontWeight: 700, color: currentAns ? "var(--success, #1f8a70)" : "var(--danger, #b74336)" }}>
                                   Đáp án: {currentAns || "Chưa chọn"}
                                 </span>
                               </div>
+                              {q.answer_source === "ai_suggested" && q.ai_hint ? (
+                                <div
+                                  style={{
+                                    padding: "6px 10px",
+                                    borderRadius: 8,
+                                    background: "rgba(217, 119, 6, 0.1)",
+                                    border: "1px solid rgba(217, 119, 6, 0.4)",
+                                    fontSize: 12.5,
+                                    marginBottom: 6,
+                                  }}
+                                >
+                                  🤖 Gợi ý phép tính AI: {q.ai_hint}
+                                </div>
+                              ) : null}
                               <div>
                                 {sourceMode === "tex" ? (
                                   <MathText>{q.stem}</MathText>
@@ -1840,7 +2015,11 @@ export function DocxShufflePanel() {
                   }}
                 >
                   <input type="checkbox" checked={texConfirmed} onChange={(e) => setTexConfirmed(e.target.checked)} />
-                  <span>Tôi đã xem trước đề LaTeX và xác nhận khóa đáp án từng câu ở trên là chính xác</span>
+                  <span>
+                    {aiUnreviewedCount > 0
+                      ? `Tôi đã kiểm tra kỹ đề LaTeX (đặc biệt là ${aiUnreviewedCount} câu do 🤖 AI giải gợi ý viền cam) và xác nhận khóa đáp án chính xác`
+                      : "Tôi đã xem trước đề LaTeX và xác nhận khóa đáp án từng câu ở trên là chính xác"}
+                  </span>
                 </label>
               ) : null}
             </div>
