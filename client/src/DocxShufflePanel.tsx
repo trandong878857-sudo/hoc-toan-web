@@ -113,12 +113,12 @@ interface AdminOverview {
   settings: {
     billingEnabled: boolean;
     freeCreditsOnSignup: number;
-    freeMaxVersions: number;
+    freeMaxVersions: number; sepayAutoEnabled: boolean; courseSalesEnabled: boolean;
     paidMaxVersions: number;
     maxFreeAccountsPerIp30d: number;
     packages: CreditPackage[];
   };
-  bank: {
+  sepayLogs?: { id: number; sepayTransactionId: string; receivedAt: number; status: string; note: string }[]; bank: {
     bankName: string;
     bankBin: string;
     bankAccountNumber: string;
@@ -629,15 +629,15 @@ export function DocxShufflePanel() {
         fd.append("exam_code", examCodePrefix.trim() || "101");
         if (customTitle.trim()) fd.append("title", customTitle.trim());
         if (seedInput.trim() && /^\d+$/.test(seedInput.trim())) fd.append("seed", seedInput.trim());
-        fd.append("shuffle_questions", String(shuffleQuestions));
-        fd.append("shuffle_options", String(shuffleOptions));
-        fd.append("shuffle_statements", String(shuffleStatements));
+        const noPartsSelected = activePartNums.length === 0; fd.append("shuffle_questions", String(noPartsSelected ? false : shuffleQuestions));
+        fd.append("shuffle_options", String(noPartsSelected ? false : shuffleOptions));
+        fd.append("shuffle_statements", String(noPartsSelected ? false : shuffleStatements));
         fd.append("pair_statements", String(pairStatements));
         fd.append("strip_marks", String(stripMarks));
         fd.append("make_answer_key", "true");
         fd.append("make_zip", "true");
         if (activePartNums.length > 0) fd.append("shuffle_parts", activePartNums.join(","));
-        if (answersModified && hasAnyKey) fd.append("answer_key", JSON.stringify(akPayload));
+        if (answersModified) fd.append("answer_key", JSON.stringify(akPayload));
 
         r = await fetch("/api/docx-shuffle/shuffle", {
           method: "POST",
@@ -659,7 +659,7 @@ export function DocxShufflePanel() {
             shuffleOptions,
             shuffleStatements,
             pairStatements,
-            shuffleParts: activePartNums.length > 0 ? activePartNums : null,
+            shuffleParts: activePartNums,
             answerKey: hasAnyKey ? akPayload : null,
             stripMarks,
           }),
@@ -985,7 +985,7 @@ export function DocxShufflePanel() {
                   )
                 }
               />
-              <span>Bật thu phí theo lượt tải</span>
+              <span>Bật thu phí theo lượt tải</span></label><label style={{ ...METRIC_STYLE, display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}><input type="checkbox" checked={adminData.settings.sepayAutoEnabled !== false} onChange={(e) => setAdminData((prev) => prev ? { ...prev, settings: { ...prev.settings, sepayAutoEnabled: e.target.checked } } : prev)} /><span>Tự động duyệt tiền vào qua SePay</span></label><label style={{ ...METRIC_STYLE, display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}><input type="checkbox" checked={adminData.settings.courseSalesEnabled !== false} onChange={(e) => setAdminData((prev) => prev ? { ...prev, settings: { ...prev.settings, courseSalesEnabled: e.target.checked } } : prev)} /><span>Mở nhận đơn mua khóa học mới</span>
             </label>
 
             <div style={METRIC_STYLE}>
@@ -1022,7 +1022,7 @@ export function DocxShufflePanel() {
                 }
                 style={{ ...INPUT_STYLE, fontWeight: 700 }}
               />
-            </div>
+            </div><div style={METRIC_STYLE}><label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>Số mã đề tối đa / lần (Gói Đã nạp)</label><input type="number" min={1} max={50} value={adminData.settings.paidMaxVersions} onChange={(e) => setAdminData((prev) => prev ? { ...prev, settings: { ...prev.settings, paidMaxVersions: Number(e.target.value) || 50 } } : prev)} style={{ ...INPUT_STYLE, fontWeight: 700 }} /></div>
 
             <div style={METRIC_STYLE}>
               <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
