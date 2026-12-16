@@ -343,24 +343,33 @@ function extractLoigiai(src: string): { withoutSolution: string; solutionTex: st
   let solutionTex = "";
   let inlineAnswerHint: string | null = null;
 
-  const m = /\loigiai\b/.exec(working);
-  if (m && m.index !== undefined) {
-    const g = readBraceGroup(working, m.index + m[0].length);
-    if (g) {
-      solutionTex = g.content.trim();
-      working = `${working.slice(0, m.index)}${working.slice(g.end)}`.trim();
+  const lgToken = "loigiai";
+  const cmdPos = working.indexOf(lgToken);
+  if (cmdPos > 0) {
+    const afterPos = cmdPos + lgToken.length;
+    const nextCh = working[afterPos] ?? "";
+    if (!/[A-Za-z]/.test(nextCh)) {
+      const g = readBraceGroup(working, afterPos);
+      if (g) {
+        solutionTex = g.content.trim();
+        working = `${working.slice(0, cmdPos - 1)}${working.slice(g.end)}`.trim();
+      }
     }
   }
 
-  const lgTail = /(?:\\\s*)?(?:^|\n)\s*\textbf\{\s*Lời\s*giải\s*[:：]?\s*\}\s*([\s\S]*)$/i.exec(working);
-  if (lgTail && lgTail.index !== undefined) {
-    if (!solutionTex) solutionTex = (lgTail[1] ?? "").trim();
-    working = working.slice(0, lgTail.index).trim();
+  const boldLg = "textbf{Lời giải:}";
+  const lgPos = working.lastIndexOf(boldLg);
+  if (lgPos > 0) {
+    if (!solutionTex) solutionTex = working.slice(lgPos + boldLg.length).trim();
+    working = working.slice(0, lgPos - 1).trim();
   }
-  const daTail = /(?:^|\n)\s*\textbf\{\s*Đáp\s*án\s*[:：]?\s*\}\s*([^\n]+?)\s*(?:\\)?\s*$/i.exec(working);
-  if (daTail && daTail.index !== undefined) {
-    inlineAnswerHint = (daTail[1] ?? "").trim();
-    working = working.slice(0, daTail.index).trim();
+
+  const boldDa = "textbf{Đáp án:}";
+  const daPos = working.lastIndexOf(boldDa);
+  if (daPos > 0) {
+    const rawAns = working.slice(daPos + boldDa.length).trim();
+    inlineAnswerHint = rawAns.replace(/[^0-9A-Za-zÀ-ỹ,.;:+() -]+$/g, "").trim();
+    working = working.slice(0, daPos - 1).trim();
   }
 
   return { withoutSolution: working, solutionTex, inlineAnswerHint };
@@ -369,8 +378,8 @@ function extractLoigiai(src: string): { withoutSolution: string; solutionTex: st
 function normalizeInlineTfAnswer(hint: string | null): string | null {
   if (!hint) return null;
   const letters: string[] = [];
-  const cleaned = hint.replace(/[abcd]\s*[.):-]\s*/gi, " ");
-  for (const tok of cleaned.split(/[\s,;]+/)) {
+  const cleaned = hint.replace(/[abcd][.):-]/gi, " ");
+  for (const tok of cleaned.split(/[ ,;|]+/)) {
     const up = tok.trim().toUpperCase();
     if (up === "Đ" || up === "D" || up === "ĐÚNG" || up === "DUNG" || up === "TRUE") letters.push("Đ");
     else if (up === "S" || up === "SAI" || up === "FALSE") letters.push("S");
