@@ -493,7 +493,7 @@ function TermsLinks() {
 // không trùng 2 nút — xem theme.css). Không lặp nhóm nút đăng nhập dưới
 // đoạn giới thiệu nữa (Alpha 13/12: trùng với header).
 type AuthIntent = "login" | "register";
-function PublicHeader({ onLogin, onHome, onLibrary, onCourses, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; editable?: boolean }) {
+function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; onShuffle?: () => void; editable?: boolean }) {
   const site = useSiteContent();
   const blocks = site.data?.blocks;
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
@@ -528,7 +528,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, editable = false 
     if (onLibrary?.()) return;
     window.location.assign("/?library=1");
   };
-  return <header className="public-header">
+  const goShuffle = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return <header className="public-header">
     <button type="button" className="public-brand" onClick={goHome} aria-label="Học Toán Online, về trang chính">
       <span className="public-logo" aria-hidden="true">∑</span>
       <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" /></span>
@@ -541,7 +541,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, editable = false 
           <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
         </div> : null}
       </div>
-      <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>
+      <button type="button" className="public-nav-link" onClick={goShuffle}>Trộn đề</button><button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>
       <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" /></button>
       <ThemeToggle />
     </nav>
@@ -1077,7 +1077,7 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
   });
   const verify = useMutation({
     mutationFn: () => api.verifyTeacherLoginCode({ email: sentTo, code: otp }),
-    onSuccess: async (result) => { await clearOwnerSession(); setTeacherToken(result.sessionToken); toast.success(`Chào ${result.teacher.name}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt."); window.location.href = "/"; },
+    onSuccess: async (result) => { await clearOwnerSession(); setTeacherToken(result.sessionToken); toast.success(`Chào ${result.teacher.name}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt."); let postRedirect: string | null = null; try { postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch {} window.location.href = postRedirect || "/"; },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
   });
   return <>
@@ -4763,7 +4763,7 @@ function OwnerPasswordLoginForm({ email, onUseOtherEmail }: { email: string; onU
       if (res.ok) {
         setPassword("");
         await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-        toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở.");
+        toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {}
         return;
       }
       const message = typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công.";
@@ -4977,9 +4977,9 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     setTeacherPassword("");
     setPendingTeacherSession(null);
     await queryClient.invalidateQueries();
-    toast.success(`Chào ${name}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa." : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản.");
+    toast.success(`Chào ${name}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa." : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {}
   };
-  const loginOwnerPassword = useMutation({ mutationFn: async () => { const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: teacherPassword }), credentials: "same-origin" }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."); return data; }, onSuccess: async () => { setTeacherPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); }, onError: (error) => { if (formatActionError(error).includes("chưa đặt mật khẩu")) { setOwnerMode(true); return; } toast.fromError(error, "Không đăng nhập được"); } }); const loginTeacherPassword = useMutation({
+  const loginOwnerPassword = useMutation({ mutationFn: async () => { const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: teacherPassword }), credentials: "same-origin" }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."); return data; }, onSuccess: async () => { setTeacherPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {} }, onError: (error) => { if (formatActionError(error).includes("chưa đặt mật khẩu")) { setOwnerMode(true); return; } toast.fromError(error, "Không đăng nhập được"); } }); const loginTeacherPassword = useMutation({
     mutationFn: () => api.loginTeacherWithPassword({ email: teacherEmail.trim(), password: teacherPassword }),
     onSuccess: (result) => { void completeTeacherLogin(result.sessionToken, result.teacher.name, result.teacher.status); },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
@@ -5102,10 +5102,10 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     return true;
   };
   // Header Khóa học: mở trang danh sách mọi khóa riêng.
-  const openCoursesPage = () => setView("courses");
+  const openCoursesPage = () => setView("courses"); const openTeacherShufflePortal = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} setPortalAudience("teacher"); openPortal("register"); toast.info("Trộn đề Word & LaTeX cho Giáo viên", "Đăng ký tài khoản giáo viên miễn phí để nhận lượt tải dùng thử và mở ngay máy trộn đề."); }; useEffect(() => { try { const params = new URLSearchParams(window.location.search); if (window.location.pathname === "/tron-de" || params.get("teacher-register") === "1") { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); setPortalAudience("teacher"); openPortal("register"); } } catch {} }, []);
   if (view === "courses") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} editable={ownerPreview} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} editable={ownerPreview} />
       <div className="page-wrap visitor-courses-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <CourseInfoBlock editable={ownerPreview} />
@@ -5119,7 +5119,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   if (view === "portal") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} />
       <div className="page-wrap visitor-portal-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />
@@ -5128,7 +5128,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     </>;
   }
   return <>
-    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} editable={ownerPreview} />
+    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} editable={ownerPreview} />
     <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryPortal} editable={ownerPreview} /></div>
     <SiteFooter editable={ownerPreview} />
   </>;
