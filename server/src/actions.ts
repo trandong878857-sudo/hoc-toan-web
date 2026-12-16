@@ -14761,7 +14761,7 @@ export const Actions = {
   // hình vẫn không vẽ được thì file mang khung “[Chưa có hình]” và
   // pendingTikz là danh sách hình thiếu để giáo viên bổ sung file ảnh.
   exportExamWord: defineAction({
-    description: "Xuất một đề đã tạo thành file Word (.docx): mặc định format=tex — công thức ở dạng mã TeX $...$ để giáo viên chạy macro Toggle TeX của MathType trên máy mình; format=omml là phương trình gốc của Word; hình TikZ vẽ thành ảnh thật.",
+    description: "Xuất một đề đã tạo thành file Word (.docx): mặc định format=mathtype — công thức là đối tượng MathType chuẩn Equation.DSMT4 (MTEF v5 + Vector WMF AppsMFCC) mở/sửa trực tiếp trong Word & LibreOffice không cần Toggle TeX; format=omml là phương trình gốc của Word; format=tex là mã TeX $...$; hình TikZ vẽ thành ảnh thật.",
     privileged: [Privileged.fetchImages, Privileged.svgToPng, Privileged.svgsToPng, Privileged.packageDocx],
     request: z.object({
       id: z.number().int().positive(),
@@ -14769,7 +14769,7 @@ export const Actions = {
       // Định dạng công thức: "tex" (mặc định — TeX $...$ + Toggle TeX),
       // "omml" — phương trình gốc của Word, hoặc "mathtype" — đối tượng
       // DSMT6 tự nhúng (chỉ còn khi gọi tường minh, không còn nút bấm).
-      format: z.enum(["tex", "omml", "mathtype"]).default("tex"),
+      format: z.enum(["tex", "omml", "mathtype"]).default("mathtype"),
       // Ảnh PNG do client vẽ bằng TikZJax cho các hình ở pendingTikz của
       // lần xuất trước (token = hàm băm của mã TikZ, ổn định giữa hai lần).
       tikzImages: z.array(z.object({
@@ -14904,7 +14904,7 @@ export const Actions = {
         ...mediaParts.map((media) => ({ name: media.name, dataBase64: media.dataBase64 })),
       ];
       const { docxBase64 } = await ctx.executePrivileged(Privileged.packageDocx, { parts: zipParts });
-      await logTeacherWork(ctx, "Xuất file Word của đề", `${exam.title} — mã ${exam.versionCode}: định dạng ${args.format === "omml" ? "phương trình Word (OMML)" : args.format === "tex" ? "TeX + Toggle TeX" : "MathType"} — ${parts.texCount} công thức dạng TeX $...$ chờ Toggle TeX, ${mathtypeCount} công thức MathType, ${parts.ommlCount} công thức OMML, ${ommlFallbackCount} công thức hạ xuống Equation của Word vì không tạo được ảnh xem trước, ${parts.texFallbackCount} công thức giữ dạng TeX, ${tikzRenderedCount} hình TikZ đã vẽ thành ảnh, ${pendingTikz.length} hình TikZ chưa vẽ được, ${missingImages.length} hình thiếu.`);
+      await logTeacherWork(ctx, "Xuất file Word của đề", `${exam.title} — mã ${exam.versionCode}: định dạng ${args.format === "omml" ? "phương trình Word (OMML)" : args.format === "tex" ? "TeX + Toggle TeX" : "MathType (Equation.DSMT4)"} — ${parts.texCount} công thức dạng TeX $...$ chờ Toggle TeX, ${mathtypeCount} công thức MathType, ${parts.ommlCount} công thức OMML, ${ommlFallbackCount} công thức hạ xuống Equation của Word vì không tạo được ảnh xem trước, ${parts.texFallbackCount} công thức giữ dạng TeX, ${tikzRenderedCount} hình TikZ đã vẽ thành ảnh, ${pendingTikz.length} hình TikZ chưa vẽ được, ${missingImages.length} hình thiếu.`);
       return {
         filename: `de-ma-${exam.versionCode.toLowerCase()}${args.includeAnswers ? "-dap-an" : ""}.docx`,
         docxBase64,
