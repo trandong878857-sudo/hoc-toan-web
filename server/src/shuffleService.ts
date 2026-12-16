@@ -15,11 +15,21 @@ export interface ShuffleCreditPackage {
 
 export interface ShuffleBillingSettings {
   billingEnabled: boolean;
+  sepayAutoEnabled: boolean;
+  courseSalesEnabled: boolean;
   freeCreditsOnSignup: number;
   freeMaxVersions: number;
   paidMaxVersions: number;
   maxFreeAccountsPerIp30d: number;
   packages: ShuffleCreditPackage[];
+}
+
+export interface SepayWebhookLogItem {
+  id: number;
+  sepayTransactionId: string;
+  receivedAt: number;
+  status: string;
+  note: string;
 }
 
 export interface TeacherShuffleWallet {
@@ -118,7 +128,6 @@ function dbAll<T = Record<string, unknown>>(db: unknown, query: ReturnType<typeo
   return [];
 }
 
-/** Khởi tạo 5 bảng SQLite phục vụ thu phí & chống tạo nick ảo (chạy 1 lần cho mỗi kết nối DB) */
 export function ensureShuffleSchema(db: unknown): void {
   if (!db || typeof db !== "object") return;
   if (initializedDbs.has(db)) return;
@@ -128,6 +137,8 @@ export function ensureShuffleSchema(db: unknown): void {
     CREATE TABLE IF NOT EXISTS shuffle_billing_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       billing_enabled INTEGER NOT NULL DEFAULT 1,
+      sepay_auto_enabled INTEGER NOT NULL DEFAULT 1,
+      course_sales_enabled INTEGER NOT NULL DEFAULT 1,
       free_credits_on_signup INTEGER NOT NULL DEFAULT 3,
       free_max_versions INTEGER NOT NULL DEFAULT 4,
       paid_max_versions INTEGER NOT NULL DEFAULT 50,
@@ -187,18 +198,24 @@ export function ensureShuffleSchema(db: unknown): void {
     )
   `);
 
+  try {
+    d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_auto_enabled INTEGER NOT NULL DEFAULT 1`);
+  } catch {}
+  try {
+    d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN course_sales_enabled INTEGER NOT NULL DEFAULT 1`);
+  } catch {}
+
   const now = Date.now();
   const defaultPkgs = JSON.stringify(DEFAULT_SHUFFLE_PACKAGES);
   d.run(sql`
     INSERT OR IGNORE INTO shuffle_billing_settings (
-      id, billing_enabled, free_credits_on_signup, free_max_versions, paid_max_versions, max_free_accounts_per_ip_30d, packages_json, updated_at
-    ) VALUES (1, 1, 3, 4, 50, 2, ${defaultPkgs}, ${now})
+      id, billing_enabled, sepay_auto_enabled, course_sales_enabled, free_credits_on_signup, free_max_versions, paid_max_versions, max_free_accounts_per_ip_30d, packages_json, updated_at
+    ) VALUES (1, 1, 1, 1, 3, 4, 50, 2, ${defaultPkgs}, ${now})
   `);
 
   initializedDbs.add(db);
 }
 
-/** Chuẩn hóa email gốc chống lách luật bằng dấu chấm (.) hoặc hậu tố (+...) của Gmail */
 export function canonicalEmailForFreeGrant(rawEmail: string): string {
   const clean = rawEmail.trim().toLowerCase();
   const atIdx = clean.lastIndexOf("@");
@@ -217,7 +234,6 @@ export function canonicalEmailForFreeGrant(rawEmail: string): string {
   return `${local}@${domain}`;
 }
 
-/** Kiểm tra tên miền email rác 10 phút (temp-mail) */
 export function isDisposableEmailDomain(rawEmail: string): boolean {
   const clean = rawEmail.trim().toLowerCase();
   const atIdx = clean.lastIndexOf("@");
@@ -235,6 +251,8 @@ export function getShuffleBillingSettings(db: unknown): ShuffleBillingSettings {
   ensureShuffleSchema(db);
   const rows = dbAll<{
     billing_enabled: number;
+    sepay_auto_enabled?: number;
+    course_sales_enabled?: number;
     free_credits_on_signup: number;
     free_max_versions: number;
     paid_max_versions: number;
@@ -245,6 +263,8 @@ export function getShuffleBillingSettings(db: unknown): ShuffleBillingSettings {
   if (!row) {
     return {
       billingEnabled: true,
+      sepayAutoEnabled: true,
+      courseSalesEnabled: true,
       freeCreditsOnSignup: 3,
       freeMaxVersions: 4,
       paidMaxVersions: 50,
@@ -270,6 +290,8 @@ export function getShuffleBillingSettings(db: unknown): ShuffleBillingSettings {
   }
   return {
     billingEnabled: Boolean(row.billing_enabled),
+    sepayAutoEnabled: row.sepay_auto_enabled === undefined ? true : Boolean(row.sepay_auto_enabled),
+    courseSalesEnabled: row.course_sales_enabled === undefined ? true : Boolean(row.course_sales_enabled),
     freeCreditsOnSignup: Math.max(0, row.free_credits_on_signup),
     freeMaxVersions: Math.max(1, row.free_max_versions),
     paidMaxVersions: Math.max(1, row.paid_max_versions),
@@ -285,6 +307,8 @@ export function updateShuffleBillingSettings(
   const cur = getShuffleBillingSettings(db);
   const next: ShuffleBillingSettings = {
     billingEnabled: patch.billingEnabled !== undefined ? Boolean(patch.billingEnabled) : cur.billingEnabled,
+    sepayAutoEnabled: patch.sepayAutoEnabled !== undefined ? Boolean(patch.sepayAutoEnabled) : cur.sepayAutoEnabled,
+    courseSalesEnabled: patch.courseSalesEnabled !== undefined ? Boolean(patch.courseSalesEnabled) : cur.courseSalesEnabled,
     freeCreditsOnSignup:
       patch.freeCreditsOnSignup !== undefined
         ? Math.max(0, Math.min(200, Math.floor(patch.freeCreditsOnSignup)))
@@ -313,6 +337,8 @@ export function updateShuffleBillingSettings(
   d.run(sql`
     UPDATE shuffle_billing_settings
     SET billing_enabled = ${next.billingEnabled ? 1 : 0},
+        sepay_auto_enabled = ${next.sepayAutoEnabled ? 1 : 0},
+        course_sales_enabled = ${next.courseSalesEnabled ? 1 : 0},
         free_credits_on_signup = ${next.freeCreditsOnSignup},
         free_max_versions = ${next.freeMaxVersions},
         paid_max_versions = ${next.paidMaxVersions},
@@ -324,7 +350,6 @@ export function updateShuffleBillingSettings(
   return next;
 }
 
-/** Khởi tạo ví lượt cho giáo viên & xét cấp lượt Free chống nick ảo (4 lớp bảo vệ) */
 export function getOrInitTeacherShuffleWallet(
   db: unknown,
   opts: { teacherId: number; email: string; ipHash?: string; deviceFp?: string },
@@ -425,7 +450,6 @@ export function isShuffleJobUnlocked(
   return Boolean(row);
 }
 
-/** Mở khóa tải xuống cho 1 Job trộn đề (mỗi Job chỉ trừ 1 lượt duy nhất; tải lại không trừ thêm) */
 export function unlockShuffleJobForDownload(
   db: unknown,
   opts: { isOwner: boolean; teacherId: number; email: string; jobKey: string },
@@ -592,7 +616,6 @@ function digitsOnlyAccount(acc: string): string {
   return acc.replace(/\D/g, "");
 }
 
-/** Khớp webhook SePay cho đơn nạp lượt trộn đề (gọi từ handleSepayWebhook khi không khớp bảng orders khóa học) */
 export function tryFulfillSepayShuffleOrder(
   db: unknown,
   opts: {
@@ -672,7 +695,6 @@ export function tryFulfillSepayShuffleOrder(
     };
   }
 
-  // Đủ tiền -> đánh dấu paid + cộng lượt vào ví giáo viên
   getOrInitTeacherShuffleWallet(db, { teacherId: row.teacher_id, email: row.teacher_email });
   const now = Date.now();
   d.run(sql`
@@ -700,7 +722,6 @@ export function tryFulfillSepayShuffleOrder(
   };
 }
 
-/** Quyền Admin: cộng / trừ lượt trực tiếp cho bất kỳ giáo viên nào */
 export function adminAdjustTeacherCredits(
   db: unknown,
   opts: { teacherId: number; teacherEmail: string; delta: number },
@@ -719,7 +740,6 @@ export function adminAdjustTeacherCredits(
   return getOrInitTeacherShuffleWallet(db, { teacherId: opts.teacherId, email: opts.teacherEmail });
 }
 
-/** Quyền Admin: xác nhận thủ công đơn nạp lượt (dự phòng khi chưa bật SePay) */
 export function adminMarkShuffleOrderPaid(
   db: unknown,
   orderCode: string,
@@ -761,6 +781,7 @@ export function getShuffleAdminOverview(db: unknown): {
   settings: ShuffleBillingSettings;
   orders: ShuffleCreditOrderRow[];
   wallets: { teacherId: number; email: string; credits: number; totalPurchased: number }[];
+  sepayLogs: SepayWebhookLogItem[];
 } {
   const settings = getShuffleBillingSettings(db);
   const rawOrders = dbAll<{
@@ -787,8 +808,36 @@ export function getShuffleAdminOverview(db: unknown): {
     total_purchased: number;
   }>(db, sql`SELECT * FROM teacher_shuffle_wallets ORDER BY updated_at DESC LIMIT 200`);
 
+  let sepayLogs: SepayWebhookLogItem[] = [];
+  const hasSepayLogsTable = Boolean(
+    dbAll<{ name: string }>(
+      db,
+      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sepay_webhook_logs' LIMIT 1`,
+    )[0],
+  );
+  if (hasSepayLogsTable) {
+    const rawLogs = dbAll<{
+      id: number;
+      sepay_transaction_id: string;
+      received_at: number | string;
+      status: string;
+      note: string;
+    }>(db, sql`SELECT id, sepay_transaction_id, received_at, status, note FROM sepay_webhook_logs ORDER BY id DESC LIMIT 40`);
+    sepayLogs = rawLogs.map((l) => {
+      const ts = typeof l.received_at === "number" ? (l.received_at < 1e12 ? l.received_at * 1000 : l.received_at) : Date.parse(String(l.received_at)) || Date.now();
+      return {
+        id: l.id,
+        sepayTransactionId: l.sepay_transaction_id,
+        receivedAt: ts,
+        status: l.status,
+        note: l.note,
+      };
+    });
+  }
+
   return {
     settings,
+    sepayLogs,
     orders: rawOrders.map((r) => ({
       id: r.id,
       orderCode: r.order_code,
