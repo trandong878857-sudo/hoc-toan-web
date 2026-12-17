@@ -12,18 +12,31 @@ import {
   checkAndConsumeAiTurnQuota,
   checkAndConsumeEssayAiGradeQuota,
   checkAndConsumeSelfExamQuota,
+  checkAndOpenDeepQuestionQuota,
   checkAndUnlockExplanationQuota,
   createStudentPlusOrder,
   ensureStudentPlusSchema,
   generateUniqueOrderCodeAcrossAllTables,
+  getOrCreateStepTutorSession,
   getStudentPlusAdminOverview,
   getStudentPlusOrderStatus,
   getStudentPlusStatus,
   grantStudentPlusDays,
+  markStepTutorSessionUnderstood,
+  saveStepTutorSession,
   tryFulfillSepayPgStudentPlusOrder,
   tryFulfillSepayStudentPlusOrder,
   updateStudentPlusSettings,
+  type StepTutorMessage,
 } from "./studentPlusService";
+import {
+  buildStepTutorPrompt,
+  parseVideoFrameDataUrl,
+  STEP_TUTOR_LOCK_MS,
+  STEP_TUTOR_MAX_STRIKES,
+  stepTutorAiResponseSchema,
+  validateStepTutorInput,
+} from "./adaptive/solutionStepTutor";
 import { Privileged } from "../.generated/privileged.contract";
 import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
 import {
@@ -18938,6 +18951,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       showAnswers: z.boolean(), hideWrongAnswers: z.boolean(), maxTabSwitches: z.number().nullable(),
       accessMode: z.enum(["open", "registered"]),
       formulaGateMode: z.enum(["off", "recommended", "required"]),
+      questionSource: z.enum(["bank", "library"]).optional(),
       openAt: z.number().nullable(), closeAt: z.number().nullable(), windowOpen: z.boolean(),
     }),
     async handler(ctx, args) {
@@ -18971,6 +18985,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           showAnswers: link.showAnswers, hideWrongAnswers: link.hideWrongAnswers,
           maxTabSwitches: link.maxTabSwitches, accessMode: link.accessMode,
           formulaGateMode: link.formulaGateMode ?? "recommended",
+          questionSource: "library" as const,
           openAt: openAtMs, closeAt: closeAtMs,
           windowOpen: link.enabled && (openAtMs === null || now >= openAtMs) && (closeAtMs === null || now <= closeAtMs),
         };
@@ -18990,6 +19005,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         showAnswers: link.showAnswers, hideWrongAnswers: link.hideWrongAnswers,
         maxTabSwitches: link.maxTabSwitches, accessMode: link.accessMode,
         formulaGateMode: link.formulaGateMode ?? "recommended",
+        questionSource: "bank" as const,
         openAt: openAtMs, closeAt: closeAtMs,
         windowOpen: link.enabled && (openAtMs === null || now >= openAtMs) && (closeAtMs === null || now <= closeAtMs),
       };
@@ -21794,6 +21810,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         unlockedExplanationKeys: z.array(z.string()),
         aiTurnsUsed: z.number(),
         essayAiGradesUsed: z.number(),
+        deepQuestionsCount: z.number(),
+        deepQuestionKeys: z.array(z.string()),
       }),
       limits: z.object({
         freeExamsPerDay: z.number(),
@@ -21802,6 +21820,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         lockAdvancedFormulas: z.boolean(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
+        stepTutorEnabled: z.boolean(),
+        stepTutorMinLevel: z.number(),
+        freeDeepQuestionsPerDay: z.number(),
+        plusDeepQuestionsPerDay: z.number(),
+        maxTurnsPerDeepQuestion: z.number(),
       }),
       packages: z.array(z.object({
         id: z.string(),
@@ -21990,6 +22013,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         lockAdvancedFormulas: z.boolean(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
+        stepTutorEnabled: z.boolean(),
+        stepTutorMinLevel: z.number(),
+        freeDeepQuestionsPerDay: z.number(),
+        plusDeepQuestionsPerDay: z.number(),
+        maxTurnsPerDeepQuestion: z.number(),
         packages: z.array(z.object({
           id: z.string(),
           label: z.string(),
@@ -22052,6 +22080,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       lockAdvancedFormulas: z.boolean().optional(),
       plusAiTurnsPerDay: z.number().int().min(1).max(500).optional(),
       plusEssayAiGradesPerDay: z.number().int().min(1).max(200).optional(),
+      stepTutorEnabled: z.boolean().optional(),
+      stepTutorMinLevel: z.number().int().min(1).max(4).optional(),
+      freeDeepQuestionsPerDay: z.number().int().min(0).max(50).optional(),
+      plusDeepQuestionsPerDay: z.number().int().min(1).max(200).optional(),
+      maxTurnsPerDeepQuestion: z.number().int().min(2).max(20).optional(),
       packages: z.array(z.object({
         id: z.string().trim().min(1).max(40),
         label: z.string().trim().min(1).max(120),
@@ -22071,6 +22104,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         lockAdvancedFormulas: z.boolean(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
+        stepTutorEnabled: z.boolean(),
+        stepTutorMinLevel: z.number(),
+        freeDeepQuestionsPerDay: z.number(),
+        plusDeepQuestionsPerDay: z.number(),
+        maxTurnsPerDeepQuestion: z.number(),
         packages: z.array(z.object({
           id: z.string(),
           label: z.string(),
@@ -22154,6 +22192,325 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const result = adminMarkStudentPlusOrderPaid(db, args.orderCode);
       ctx.invalidateQueries();
       return result;
+    },
+  }),
+
+  // ===== Trợ giảng Hỏi sâu bước chưa hiểu (Câu khó mức 3–4 & Video bài giải) =====
+  askSolutionStepTutor: defineAction({
+    description: "Học sinh hỏi sâu một bước chưa hiểu trong lời giải câu hỏi hoặc tại mốc giây của video bài giải. Có tường lửa 2 lớp chặn lạc đề/dán đề ngoài (lớp 1 thuần code 0 token + lớp 2 khóa cứng phạm vi AI) và kiểm soát hạn mức Học sinh Plus theo từng câu/video.",
+    request: z.object({
+      ...studentCredsInput,
+      targetKind: z.enum(["bank", "library", "lesson", "video"]),
+      targetId: z.number().int().positive(),
+      isLessonVideo: z.boolean().optional(),
+      questionText: z.string().max(2000),
+      focusedStepTex: z.string().max(1200).optional(),
+      videoTimestampSec: z.number().int().min(0).max(86400).optional(),
+      frameDataUrl: z.string().max(2_500_000).optional(),
+      sessionId: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      sessionId: z.number(),
+      onTopic: z.boolean(),
+      locatedStep: z.string(),
+      replyTex: z.string(),
+      checkQuestion: z.string(),
+      turn: z.number(),
+      maxTurns: z.number(),
+      understood: z.boolean(),
+      offTopicStrikes: z.number(),
+      lockedUntil: z.number().nullable(),
+      deepUsedToday: z.number(),
+      deepLimitPerDay: z.number(),
+    }),
+    async handler(ctx, args) {
+      // Lớp 1: Kiểm tra thuần code TRƯỚC KHI gọi AI & TRƯỚC KHI trừ quota (0 token)
+      const validation = validateStepTutorInput(args.questionText);
+      if (!validation.ok) {
+        throw new Error(validation.message);
+      }
+
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const isLessonVid =
+        args.targetKind === "lesson" &&
+        (args.isLessonVideo === true || args.videoTimestampSec !== undefined);
+      const targetKey = isLessonVid
+        ? `lesson_video:${args.targetId}`
+        : `${args.targetKind}:${args.targetId}`;
+
+      const session = getOrCreateStepTutorSession(db, {
+        studentId: student.id,
+        targetKind: args.targetKind,
+        targetId: args.targetId,
+        sessionId: args.sessionId,
+        videoTimestampSec: args.videoTimestampSec ?? null,
+        focusedStepTex: args.focusedStepTex ?? "",
+      });
+
+      const now = Date.now();
+      if (session.lockedUntil && session.lockedUntil > now) {
+        const waitSec = Math.max(5, Math.ceil((session.lockedUntil - now) / 1000));
+        throw new Error(
+          `Em vừa hỏi ngoài phạm vi bài quá 3 lần liên tiếp. Trợ giảng tạm nghỉ ${waitSec} giây rồi mình quay lại đúng bài toán này nhé!`,
+        );
+      }
+
+      const plusStatus = getStudentPlusStatus(db, student.id, now);
+      if (!plusStatus.limits.stepTutorEnabled) {
+        throw new Error("Tính năng Trợ giảng hỏi sâu hiện đang tạm tắt.");
+      }
+
+      const maxTurns = plusStatus.limits.maxTurnsPerDeepQuestion;
+      const existingOnTopicTurns = session.messages.filter(
+        (m) => m.role === "tutor" && m.onTopic !== false,
+      ).length;
+      if (existingOnTopicTurns >= maxTurns) {
+        throw new Error(
+          `Em đã hỏi đủ ${maxTurns} lượt cho bài này rồi. Hãy đọc lại các bước trợ giảng đã bung ở trên hoặc bấm “✅ Em hiểu rồi!” nhé!`,
+        );
+      }
+
+      // Kiểm tra hạn mức theo từng câu/video (hỏi tiếp trong cùng câu đã mở KHÔNG trừ lượt mới)
+      const quota = checkAndOpenDeepQuestionQuota(db, student.id, targetKey, now);
+      if (!quota.allowed) {
+        if (quota.reason === "NEED_PLUS_UPGRADE") {
+          throw new Error(
+            `NEED_PLUS_UPGRADE: Hôm nay em đã dùng hết ${quota.limit} câu hỏi sâu miễn phí. Nâng cấp Học Tốt Plus để hỏi sâu tới ${plusStatus.limits.plusDeepQuestionsPerDay} câu/video mỗi ngày nhé!`,
+          );
+        }
+        if (quota.reason === "plus_cap") {
+          throw new Error(
+            `Hôm nay em đã dùng hết hạn mức ${quota.limit} câu hỏi sâu của gói Plus — ngày mai hệ thống sẽ tự làm mới lại nhé!`,
+          );
+        }
+        throw new Error("Tính năng Trợ giảng hỏi sâu hiện đang tạm tắt.");
+      }
+
+      // Nạp ngữ cảnh chính xác của bài đang mở
+      let title = "";
+      let promptTex = "";
+      let answerTex = "";
+      let explanationTex = "";
+
+      if (args.targetKind === "bank") {
+        const [q] = await db
+          .select()
+          .from(schema.bankQuestions)
+          .where(eq(schema.bankQuestions.id, args.targetId))
+          .limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi trong ngân hàng.");
+        title = `${q.grade} — ${q.lesson}`.trim();
+        let optionsBlock = "";
+        try {
+          const opts = JSON.parse(q.optionsJson) as string[];
+          if (Array.isArray(opts) && opts.length > 0) {
+            const labels = ["A", "B", "C", "D"];
+            optionsBlock = "\nCác phương án:\n" + opts.map((o, i) => `${labels[i] ?? i + 1}. ${o}`).join("\n");
+          }
+        } catch {
+          // ignore
+        }
+        promptTex = [q.sharedStemTex, q.promptTex, optionsBlock].filter(Boolean).join("\n").trim();
+        answerTex = q.answerTex ?? "";
+        explanationTex = q.explanationTex ?? "";
+      } else if (args.targetKind === "library") {
+        const [q] = await db
+          .select()
+          .from(schema.libraryExamQuestions)
+          .where(eq(schema.libraryExamQuestions.id, args.targetId))
+          .limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi trong đề.");
+        let optionsBlock = "";
+        try {
+          const opts = JSON.parse(q.optionsJson) as string[];
+          if (Array.isArray(opts) && opts.length > 0) {
+            const labels = ["A", "B", "C", "D"];
+            optionsBlock = "\nCác phương án:\n" + opts.map((o, i) => `${labels[i] ?? i + 1}. ${o}`).join("\n");
+          }
+        } catch {
+          // ignore
+        }
+        promptTex = [q.sharedStemTex, q.promptTex, optionsBlock].filter(Boolean).join("\n").trim();
+        answerTex = q.answerTex ?? "";
+        explanationTex = q.explanationTex ?? "";
+      } else if (args.targetKind === "lesson" && isLessonVid) {
+        const [lesson] = await db
+          .select()
+          .from(schema.lessons)
+          .where(eq(schema.lessons.id, args.targetId))
+          .limit(1);
+        if (!lesson) throw new Error("Không tìm thấy bài giảng video.");
+        title = lesson.title;
+        promptTex = lesson.title;
+        explanationTex = lesson.summary ?? "";
+      } else if (args.targetKind === "lesson") {
+        const [q] = await db
+          .select()
+          .from(schema.questions)
+          .where(eq(schema.questions.id, args.targetId))
+          .limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi luyện tập.");
+        const labels = ["A", "B", "C", "D"];
+        title = q.topic ?? "";
+        promptTex = [
+          q.prompt,
+          `A. ${q.optionA}`,
+          `B. ${q.optionB}`,
+          `C. ${q.optionC}`,
+          `D. ${q.optionD}`,
+        ].join("\n");
+        answerTex = labels[q.correctIndex] ?? "";
+        explanationTex = q.explanation ?? "";
+      } else {
+        const [video] = await db
+          .select()
+          .from(schema.solutionVideos)
+          .where(eq(schema.solutionVideos.id, args.targetId))
+          .limit(1);
+        if (!video) throw new Error("Không tìm thấy video bài giải.");
+        title = video.title;
+        promptTex = video.questionTex || video.title;
+        explanationTex = video.summary ?? "";
+        if (video.bankQuestionId) {
+          const [bq] = await db
+            .select({
+              promptTex: schema.bankQuestions.promptTex,
+              answerTex: schema.bankQuestions.answerTex,
+              explanationTex: schema.bankQuestions.explanationTex,
+            })
+            .from(schema.bankQuestions)
+            .where(eq(schema.bankQuestions.id, video.bankQuestionId))
+            .limit(1);
+          if (bq) {
+            if (!video.questionTex && bq.promptTex) promptTex = bq.promptTex;
+            answerTex = bq.answerTex ?? "";
+            if (bq.explanationTex) {
+              explanationTex = [explanationTex, bq.explanationTex].filter(Boolean).join("\n\n");
+            }
+          }
+        }
+      }
+
+      const frame = parseVideoFrameDataUrl(args.frameDataUrl);
+      const historyForPrompt = session.messages.slice(-8).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+      const buildPrompt = (withFrame: boolean) =>
+        buildStepTutorPrompt({
+          targetKind: args.targetKind,
+          title,
+          promptTex,
+          answerTex,
+          explanationTex,
+          focusedStepTex: args.focusedStepTex?.trim() || session.focusedStepTex,
+          videoTimestampSec: args.videoTimestampSec ?? session.videoTimestampSec,
+          hasFrameImage: withFrame,
+          history: historyForPrompt,
+          studentQuestion: validation.cleaned,
+        });
+
+      let aiRes;
+      try {
+        aiRes = await aiComplete(ctx, {
+          prompt: buildPrompt(Boolean(frame)),
+          schema: stepTutorAiResponseSchema,
+          images: frame ? [frame] : undefined,
+          deadlineMs: 45_000,
+        });
+      } catch (err) {
+        // Nếu server chưa bật key Vision cho ảnh khung hình video, tự rơi về chế độ chữ với nội dung & mốc giây
+        if (frame) {
+          aiRes = await aiComplete(ctx, {
+            prompt: buildPrompt(false),
+            schema: stepTutorAiResponseSchema,
+            deadlineMs: 45_000,
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      const onTopic = Boolean(aiRes.onTopic);
+      const locatedStep = (aiRes.locatedStep ?? "").trim().slice(0, 240);
+      const replyTex = (aiRes.replyTex ?? "").trim() ||
+        (onTopic
+          ? "Em hãy nói rõ hơn dòng biến đổi nào em chưa rõ để thầy/cô giải thích chi tiết hơn nhé."
+          : "Câu hỏi này ngoài bài đang xem rồi — mình quay lại đúng bài toán này nhé!");
+      const checkQuestion = onTopic ? (aiRes.checkQuestion ?? "").trim().slice(0, 320) : "";
+
+      const nextStrikes = onTopic ? 0 : session.offTopicStrikes + 1;
+      const nextLockedUntil =
+        !onTopic && nextStrikes >= STEP_TUTOR_MAX_STRIKES
+          ? Date.now() + STEP_TUTOR_LOCK_MS
+          : null;
+
+      const nextMessages: StepTutorMessage[] = [
+        ...session.messages,
+        {
+          role: "student",
+          text: validation.cleaned,
+          timestampSec: args.videoTimestampSec ?? null,
+          at: now,
+        },
+        {
+          role: "tutor",
+          text: replyTex,
+          locatedStep: locatedStep || undefined,
+          checkQuestion: checkQuestion || undefined,
+          onTopic,
+          timestampSec: args.videoTimestampSec ?? null,
+          at: Date.now(),
+        },
+      ];
+
+      saveStepTutorSession(db, {
+        sessionId: session.id,
+        studentId: student.id,
+        videoTimestampSec: args.videoTimestampSec ?? session.videoTimestampSec,
+        focusedStepTex: args.focusedStepTex?.trim() || session.focusedStepTex,
+        messages: nextMessages,
+        understood: false,
+        offTopicStrikes: nextStrikes,
+        lockedUntil: nextLockedUntil,
+      });
+
+      const turn = nextMessages.filter((m) => m.role === "tutor" && m.onTopic !== false).length;
+      return {
+        sessionId: session.id,
+        onTopic,
+        locatedStep,
+        replyTex,
+        checkQuestion,
+        turn,
+        maxTurns,
+        understood: false,
+        offTopicStrikes: nextStrikes,
+        lockedUntil: nextLockedUntil,
+        deepUsedToday: quota.used,
+        deepLimitPerDay: quota.limit,
+      };
+    },
+  }),
+
+  markStepTutorUnderstood: defineAction({
+    description: "Học sinh bấm 'Đã hiểu' để kết thúc gọn phiên Trợ giảng Hỏi sâu.",
+    request: z.object({
+      ...studentCredsInput,
+      sessionId: z.number().int().positive(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      sessionId: z.number(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      return markStepTutorSessionUnderstood(db, {
+        sessionId: args.sessionId,
+        studentId: student.id,
+      });
     },
   }),
 } satisfies ActionsModule;

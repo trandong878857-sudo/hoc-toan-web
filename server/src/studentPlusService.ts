@@ -31,6 +31,11 @@ export interface StudentPlusSettings {
   lockAdvancedFormulas: boolean;
   plusAiTurnsPerDay: number;
   plusEssayAiGradesPerDay: number;
+  stepTutorEnabled: boolean;
+  stepTutorMinLevel: number;
+  freeDeepQuestionsPerDay: number;
+  plusDeepQuestionsPerDay: number;
+  maxTurnsPerDeepQuestion: number;
   packages: StudentPlusPackage[];
   updatedAt: number;
 }
@@ -42,6 +47,8 @@ export interface StudentDailyQuotaUsage {
   unlockedExplanationKeys: string[];
   aiTurnsUsed: number;
   essayAiGradesUsed: number;
+  deepQuestionsCount: number;
+  deepQuestionKeys: string[];
 }
 
 export type StudentPlusSource = "free_global" | "enrolled_class" | "subscription" | "none";
@@ -59,6 +66,11 @@ export interface StudentPlusStatusResult {
     lockAdvancedFormulas: boolean;
     plusAiTurnsPerDay: number;
     plusEssayAiGradesPerDay: number;
+    stepTutorEnabled: boolean;
+    stepTutorMinLevel: number;
+    freeDeepQuestionsPerDay: number;
+    plusDeepQuestionsPerDay: number;
+    maxTurnsPerDeepQuestion: number;
   };
   packages: StudentPlusPackage[];
 }
@@ -157,12 +169,31 @@ export function ensureStudentPlusSchema(db: unknown): void {
         lock_advanced_formulas INTEGER NOT NULL DEFAULT 1,
         plus_ai_turns_per_day INTEGER NOT NULL DEFAULT 40,
         plus_essay_ai_grades_per_day INTEGER NOT NULL DEFAULT 10,
+        step_tutor_enabled INTEGER NOT NULL DEFAULT 1,
+        step_tutor_min_level INTEGER NOT NULL DEFAULT 3,
+        free_deep_questions_per_day INTEGER NOT NULL DEFAULT 1,
+        plus_deep_questions_per_day INTEGER NOT NULL DEFAULT 25,
+        max_turns_per_deep_question INTEGER NOT NULL DEFAULT 8,
         packages_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       )
     `);
   } catch {
     // Bỏ qua nếu bảng đã tồn tại
+  }
+
+  for (const alterSql of [
+    sql`ALTER TABLE student_plus_settings ADD COLUMN step_tutor_enabled INTEGER NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN step_tutor_min_level INTEGER NOT NULL DEFAULT 3`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN free_deep_questions_per_day INTEGER NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN plus_deep_questions_per_day INTEGER NOT NULL DEFAULT 25`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN max_turns_per_deep_question INTEGER NOT NULL DEFAULT 8`,
+  ]) {
+    try {
+      d.run(alterSql);
+    } catch {
+      // Cột đã tồn tại
+    }
   }
 
   try {
@@ -212,7 +243,35 @@ export function ensureStudentPlusSchema(db: unknown): void {
         unlocked_explanations_json TEXT NOT NULL DEFAULT '[]',
         ai_turns_used INTEGER NOT NULL DEFAULT 0,
         essay_ai_grades_used INTEGER NOT NULL DEFAULT 0,
+        deep_question_keys_json TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY (student_id, date_vn)
+      )
+    `);
+  } catch {
+    // Bỏ qua
+  }
+
+  try {
+    d.run(sql`ALTER TABLE student_daily_quota_usage ADD COLUMN deep_question_keys_json TEXT NOT NULL DEFAULT '[]'`);
+  } catch {
+    // Cột đã tồn tại
+  }
+
+  try {
+    d.run(sql`
+      CREATE TABLE IF NOT EXISTS step_tutor_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_id INTEGER NOT NULL,
+        target_kind TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
+        video_timestamp_sec INTEGER,
+        focused_step_tex TEXT NOT NULL DEFAULT '',
+        messages_json TEXT NOT NULL DEFAULT '[]',
+        understood INTEGER NOT NULL DEFAULT 0,
+        off_topic_strikes INTEGER NOT NULL DEFAULT 0,
+        locked_until INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       )
     `);
   } catch {
@@ -279,6 +338,11 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     lock_advanced_formulas: number;
     plus_ai_turns_per_day: number;
     plus_essay_ai_grades_per_day: number;
+    step_tutor_enabled?: number;
+    step_tutor_min_level?: number;
+    free_deep_questions_per_day?: number;
+    plus_deep_questions_per_day?: number;
+    max_turns_per_deep_question?: number;
     packages_json: string;
     updated_at: number;
   }>(db, sql`SELECT * FROM student_plus_settings WHERE id = 1 LIMIT 1`)[0];
@@ -293,6 +357,11 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
       lockAdvancedFormulas: true,
       plusAiTurnsPerDay: 40,
       plusEssayAiGradesPerDay: 10,
+      stepTutorEnabled: true,
+      stepTutorMinLevel: 3,
+      freeDeepQuestionsPerDay: 1,
+      plusDeepQuestionsPerDay: 25,
+      maxTurnsPerDeepQuestion: 8,
       packages: DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p })),
       updatedAt: Date.now(),
     };
@@ -314,6 +383,11 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     lockAdvancedFormulas: Boolean(row.lock_advanced_formulas),
     plusAiTurnsPerDay: Math.max(1, Number(row.plus_ai_turns_per_day ?? 40)),
     plusEssayAiGradesPerDay: Math.max(1, Number(row.plus_essay_ai_grades_per_day ?? 10)),
+    stepTutorEnabled: row.step_tutor_enabled === undefined ? true : Boolean(row.step_tutor_enabled),
+    stepTutorMinLevel: Math.max(1, Math.min(4, Number(row.step_tutor_min_level ?? 3))),
+    freeDeepQuestionsPerDay: Math.max(0, Number(row.free_deep_questions_per_day ?? 1)),
+    plusDeepQuestionsPerDay: Math.max(1, Number(row.plus_deep_questions_per_day ?? 25)),
+    maxTurnsPerDeepQuestion: Math.max(1, Math.min(30, Number(row.max_turns_per_deep_question ?? 8))),
     packages: normalizePackages(parsedPkgs),
     updatedAt: Number(row.updated_at ?? Date.now()),
   };
@@ -349,6 +423,23 @@ export function updateStudentPlusSettings(
       patch.plusEssayAiGradesPerDay !== undefined
         ? Math.max(1, Math.min(200, Math.round(patch.plusEssayAiGradesPerDay)))
         : current.plusEssayAiGradesPerDay,
+    stepTutorEnabled: patch.stepTutorEnabled ?? current.stepTutorEnabled,
+    stepTutorMinLevel:
+      patch.stepTutorMinLevel !== undefined
+        ? Math.max(1, Math.min(4, Math.round(patch.stepTutorMinLevel)))
+        : current.stepTutorMinLevel,
+    freeDeepQuestionsPerDay:
+      patch.freeDeepQuestionsPerDay !== undefined
+        ? Math.max(0, Math.min(50, Math.round(patch.freeDeepQuestionsPerDay)))
+        : current.freeDeepQuestionsPerDay,
+    plusDeepQuestionsPerDay:
+      patch.plusDeepQuestionsPerDay !== undefined
+        ? Math.max(1, Math.min(200, Math.round(patch.plusDeepQuestionsPerDay)))
+        : current.plusDeepQuestionsPerDay,
+    maxTurnsPerDeepQuestion:
+      patch.maxTurnsPerDeepQuestion !== undefined
+        ? Math.max(1, Math.min(30, Math.round(patch.maxTurnsPerDeepQuestion)))
+        : current.maxTurnsPerDeepQuestion,
     packages: patch.packages ? normalizePackages(patch.packages) : current.packages,
     updatedAt: Date.now(),
   };
@@ -365,6 +456,11 @@ export function updateStudentPlusSettings(
         lock_advanced_formulas = ${next.lockAdvancedFormulas ? 1 : 0},
         plus_ai_turns_per_day = ${next.plusAiTurnsPerDay},
         plus_essay_ai_grades_per_day = ${next.plusEssayAiGradesPerDay},
+        step_tutor_enabled = ${next.stepTutorEnabled ? 1 : 0},
+        step_tutor_min_level = ${next.stepTutorMinLevel},
+        free_deep_questions_per_day = ${next.freeDeepQuestionsPerDay},
+        plus_deep_questions_per_day = ${next.plusDeepQuestionsPerDay},
+        max_turns_per_deep_question = ${next.maxTurnsPerDeepQuestion},
         packages_json = ${pkgsJson},
         updated_at = ${next.updatedAt}
     WHERE id = 1
@@ -435,10 +531,11 @@ export function getStudentDailyQuotaUsage(
     unlocked_explanations_json: string;
     ai_turns_used: number;
     essay_ai_grades_used: number;
+    deep_question_keys_json?: string;
   }>(
     db,
     sql`
-      SELECT self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used
+      SELECT self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json
       FROM student_daily_quota_usage
       WHERE student_id = ${studentId} AND date_vn = ${dateVn}
       LIMIT 1
@@ -452,9 +549,12 @@ export function getStudentDailyQuotaUsage(
       unlockedExplanationKeys: [],
       aiTurnsUsed: 0,
       essayAiGradesUsed: 0,
+      deepQuestionsCount: 0,
+      deepQuestionKeys: [],
     };
   }
   const keys = parseUnlockedKeys(row.unlocked_explanations_json);
+  const deepKeys = parseUnlockedKeys(row.deep_question_keys_json);
   return {
     dateVn,
     selfExamsStarted: Math.max(0, Number(row.self_exams_started ?? 0)),
@@ -462,6 +562,8 @@ export function getStudentDailyQuotaUsage(
     unlockedExplanationKeys: keys,
     aiTurnsUsed: Math.max(0, Number(row.ai_turns_used ?? 0)),
     essayAiGradesUsed: Math.max(0, Number(row.essay_ai_grades_used ?? 0)),
+    deepQuestionsCount: deepKeys.length,
+    deepQuestionKeys: deepKeys,
   };
 }
 
@@ -469,8 +571,8 @@ function ensureDailyQuotaRow(db: unknown, studentId: number, dateVn: string): vo
   const d = db as AnyDrizzleDb;
   d.run(sql`
     INSERT OR IGNORE INTO student_daily_quota_usage (
-      student_id, date_vn, self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used
-    ) VALUES (${studentId}, ${dateVn}, 0, '[]', 0, 0)
+      student_id, date_vn, self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json
+    ) VALUES (${studentId}, ${dateVn}, 0, '[]', 0, 0, '[]')
   `);
 }
 
@@ -578,6 +680,8 @@ export function getStudentPlusStatus(
           unlockedExplanationKeys: [],
           aiTurnsUsed: 0,
           essayAiGradesUsed: 0,
+          deepQuestionsCount: 0,
+          deepQuestionKeys: [],
         };
 
   const sub = studentId !== null ? getStudentPlusSubscription(db, studentId) : null;
@@ -612,9 +716,277 @@ export function getStudentPlusStatus(
       lockAdvancedFormulas: settings.lockAdvancedFormulas,
       plusAiTurnsPerDay: settings.plusAiTurnsPerDay,
       plusEssayAiGradesPerDay: settings.plusEssayAiGradesPerDay,
+      stepTutorEnabled: settings.stepTutorEnabled,
+      stepTutorMinLevel: settings.stepTutorMinLevel,
+      freeDeepQuestionsPerDay: settings.freeDeepQuestionsPerDay,
+      plusDeepQuestionsPerDay: settings.plusDeepQuestionsPerDay,
+      maxTurnsPerDeepQuestion: settings.maxTurnsPerDeepQuestion,
     },
     packages: settings.packages,
   };
+}
+
+/**
+ * Kiểm tra & ghi nhận mở phiên Trợ giảng Hỏi sâu theo TỪNG CÂU / VIDEO ("bank:123", "library:45", "video:12").
+ * Hỏi tiếp nhiều lượt trong cùng câu đã mở trong ngày KHÔNG trừ sang câu mới.
+ */
+export function checkAndOpenDeepQuestionQuota(
+  db: unknown,
+  studentId: number,
+  targetKey: string,
+  nowMs: number = Date.now(),
+): {
+  allowed: boolean;
+  reason?: "disabled" | "NEED_PLUS_UPGRADE" | "plus_cap";
+  isPlus: boolean;
+  alreadyOpened: boolean;
+  used: number;
+  limit: number;
+  maxTurnsPerQuestion: number;
+} {
+  const status = getStudentPlusStatus(db, studentId, nowMs);
+  if (!status.limits.stepTutorEnabled) {
+    return {
+      allowed: false,
+      reason: "disabled",
+      isPlus: status.isPlus,
+      alreadyOpened: false,
+      used: status.quotasToday.deepQuestionsCount,
+      limit: 0,
+      maxTurnsPerQuestion: status.limits.maxTurnsPerDeepQuestion,
+    };
+  }
+  const keys = status.quotasToday.deepQuestionKeys;
+  const limit = !status.billingEnabled
+    ? 999_999
+    : status.isPlus
+      ? status.limits.plusDeepQuestionsPerDay
+      : status.limits.freeDeepQuestionsPerDay;
+
+  if (keys.includes(targetKey)) {
+    return {
+      allowed: true,
+      isPlus: status.isPlus,
+      alreadyOpened: true,
+      used: keys.length,
+      limit,
+      maxTurnsPerQuestion: status.limits.maxTurnsPerDeepQuestion,
+    };
+  }
+
+  if (keys.length >= limit) {
+    return {
+      allowed: false,
+      reason: status.isPlus ? "plus_cap" : "NEED_PLUS_UPGRADE",
+      isPlus: status.isPlus,
+      alreadyOpened: false,
+      used: keys.length,
+      limit,
+      maxTurnsPerQuestion: status.limits.maxTurnsPerDeepQuestion,
+    };
+  }
+
+  const nextKeys = [...keys, targetKey];
+  const dateVn = currentDateVn(nowMs);
+  ensureDailyQuotaRow(db, studentId, dateVn);
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    UPDATE student_daily_quota_usage
+    SET deep_question_keys_json = ${JSON.stringify(nextKeys)}
+    WHERE student_id = ${studentId} AND date_vn = ${dateVn}
+  `);
+  return {
+    allowed: true,
+    isPlus: status.isPlus,
+    alreadyOpened: false,
+    used: nextKeys.length,
+    limit,
+    maxTurnsPerQuestion: status.limits.maxTurnsPerDeepQuestion,
+  };
+}
+
+export type StepTutorTargetKind = "bank" | "library" | "lesson" | "video";
+
+export interface StepTutorMessage {
+  role: "student" | "tutor";
+  text: string;
+  locatedStep?: string;
+  checkQuestion?: string;
+  onTopic?: boolean;
+  timestampSec?: number | null;
+  at: number;
+}
+
+export interface StepTutorSessionRow {
+  id: number;
+  studentId: number;
+  targetKind: StepTutorTargetKind;
+  targetId: number;
+  videoTimestampSec: number | null;
+  focusedStepTex: string;
+  messages: StepTutorMessage[];
+  understood: boolean;
+  offTopicStrikes: number;
+  lockedUntil: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function mapStepTutorSession(r: {
+  id: number;
+  student_id: number;
+  target_kind: string;
+  target_id: number;
+  video_timestamp_sec: number | null;
+  focused_step_tex: string;
+  messages_json: string;
+  understood: number;
+  off_topic_strikes: number;
+  locked_until: number | null;
+  created_at: number;
+  updated_at: number;
+}): StepTutorSessionRow {
+  let messages: StepTutorMessage[] = [];
+  try {
+    const parsed = JSON.parse(r.messages_json);
+    if (Array.isArray(parsed)) messages = parsed as StepTutorMessage[];
+  } catch {
+    messages = [];
+  }
+  return {
+    id: Number(r.id),
+    studentId: Number(r.student_id),
+    targetKind: (r.target_kind as StepTutorTargetKind) ?? "bank",
+    targetId: Number(r.target_id),
+    videoTimestampSec: r.video_timestamp_sec !== null && r.video_timestamp_sec !== undefined ? Number(r.video_timestamp_sec) : null,
+    focusedStepTex: r.focused_step_tex ?? "",
+    messages,
+    understood: Boolean(r.understood),
+    offTopicStrikes: Number(r.off_topic_strikes ?? 0),
+    lockedUntil: r.locked_until !== null && r.locked_until !== undefined ? Number(r.locked_until) : null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+  };
+}
+
+export function getOrCreateStepTutorSession(
+  db: unknown,
+  opts: {
+    studentId: number;
+    targetKind: StepTutorTargetKind;
+    targetId: number;
+    sessionId?: number;
+    videoTimestampSec?: number | null;
+    focusedStepTex?: string;
+  },
+): StepTutorSessionRow {
+  ensureStudentPlusSchema(db);
+  if (opts.sessionId) {
+    const found = dbAll<{
+      id: number; student_id: number; target_kind: string; target_id: number;
+      video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
+      understood: number; off_topic_strikes: number; locked_until: number | null;
+      created_at: number; updated_at: number;
+    }>(
+      db,
+      sql`SELECT * FROM step_tutor_sessions WHERE id = ${opts.sessionId} AND student_id = ${opts.studentId} LIMIT 1`,
+    )[0];
+    if (found) return mapStepTutorSession(found);
+  }
+  const latest = dbAll<{
+    id: number; student_id: number; target_kind: string; target_id: number;
+    video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
+    understood: number; off_topic_strikes: number; locked_until: number | null;
+    created_at: number; updated_at: number;
+  }>(
+    db,
+    sql`
+      SELECT * FROM step_tutor_sessions
+      WHERE student_id = ${opts.studentId}
+        AND target_kind = ${opts.targetKind}
+        AND target_id = ${opts.targetId}
+      ORDER BY id DESC
+      LIMIT 1
+    `,
+  )[0];
+  if (latest) return mapStepTutorSession(latest);
+
+  const now = Date.now();
+  const ts = opts.videoTimestampSec ?? null;
+  const focus = (opts.focusedStepTex ?? "").slice(0, 1200);
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    INSERT INTO step_tutor_sessions (
+      student_id, target_kind, target_id, video_timestamp_sec, focused_step_tex,
+      messages_json, understood, off_topic_strikes, locked_until, created_at, updated_at
+    ) VALUES (
+      ${opts.studentId}, ${opts.targetKind}, ${opts.targetId}, ${ts}, ${focus},
+      '[]', 0, 0, NULL, ${now}, ${now}
+    )
+  `);
+  const created = dbAll<{
+    id: number; student_id: number; target_kind: string; target_id: number;
+    video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
+    understood: number; off_topic_strikes: number; locked_until: number | null;
+    created_at: number; updated_at: number;
+  }>(
+    db,
+    sql`
+      SELECT * FROM step_tutor_sessions
+      WHERE student_id = ${opts.studentId}
+        AND target_kind = ${opts.targetKind}
+        AND target_id = ${opts.targetId}
+      ORDER BY id DESC
+      LIMIT 1
+    `,
+  )[0];
+  if (!created) throw new Error("Không khởi tạo được phiên trợ giảng hỏi sâu.");
+  return mapStepTutorSession(created);
+}
+
+export function saveStepTutorSession(
+  db: unknown,
+  opts: {
+    sessionId: number;
+    studentId: number;
+    videoTimestampSec?: number | null;
+    focusedStepTex?: string;
+    messages: StepTutorMessage[];
+    understood?: boolean;
+    offTopicStrikes: number;
+    lockedUntil: number | null;
+  },
+): void {
+  ensureStudentPlusSchema(db);
+  const now = Date.now();
+  const d = db as AnyDrizzleDb;
+  const msgJson = JSON.stringify(opts.messages.slice(-40));
+  d.run(sql`
+    UPDATE step_tutor_sessions
+    SET video_timestamp_sec = COALESCE(${opts.videoTimestampSec ?? null}, video_timestamp_sec),
+        focused_step_tex = CASE WHEN ${opts.focusedStepTex ?? ""} != '' THEN ${(opts.focusedStepTex ?? "").slice(0, 1200)} ELSE focused_step_tex END,
+        messages_json = ${msgJson},
+        understood = ${opts.understood ? 1 : 0},
+        off_topic_strikes = ${Math.max(0, Math.floor(opts.offTopicStrikes))},
+        locked_until = ${opts.lockedUntil},
+        updated_at = ${now}
+    WHERE id = ${opts.sessionId} AND student_id = ${opts.studentId}
+  `);
+}
+
+export function markStepTutorSessionUnderstood(
+  db: unknown,
+  opts: { sessionId: number; studentId: number },
+): { ok: boolean; sessionId: number } {
+  ensureStudentPlusSchema(db);
+  const now = Date.now();
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    UPDATE step_tutor_sessions
+    SET understood = 1, updated_at = ${now}
+    WHERE id = ${opts.sessionId} AND student_id = ${opts.studentId}
+  `);
+  return { ok: true, sessionId: opts.sessionId };
 }
 
 /** Kiểm tra và trừ 1 lượt tự luyện đề trong ngày (CHỈ gọi khi tạo lượt mới trên link isSelfService = true). */

@@ -9,6 +9,7 @@ import { ExamShareCodePanel, ExamShareLinksPanel } from "./ExamSharePanels"; // 
 import { FloatingBackButton } from "./FloatingBack";
 import { formatActionError, toast } from "./Toast";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
+import { SolutionStepTutor } from "./SolutionStepTutor";
 import { GENERIC_MILESTONES } from "./schoolYear";
 
 // Kỳ hiện tại suy từ mốc năm học (schoolYear.ts là nguồn mốc duy
@@ -1015,7 +1016,7 @@ function OutlineChunkPanel({ examId, accessCode, sessionToken, autoChunk }: { ex
           onChange={(e) => setAnswers((prev) => ({ ...prev, [question.id]: e.target.value }))}
           placeholder="Nhập đáp án" /> : null}
         {item?.answerTex ? <p className="library-answer"><b>Đáp án:</b> <MathText>{item.answerTex}</MathText></p> : null}
-        {item?.explanationTex ? <div className="library-explanation"><b>Lời giải:</b><MathText>{item.explanationTex}</MathText></div> : null}
+        {item?.explanationTex ? <div className="library-explanation"><b>Lời giải:</b><MathText>{item.explanationTex}</MathText><SolutionStepTutor targetKind="library" targetId={question.id} explanationTex={item.explanationTex} level={question.level} accessCode={accessCode} sessionToken={sessionToken} /></div> : null}
       </article>;
     })}
     {chunk && !result ? <button type="button" className="primary" disabled={submit.isPending} onClick={() => submit.mutate()}>

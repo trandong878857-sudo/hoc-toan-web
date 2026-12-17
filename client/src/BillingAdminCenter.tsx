@@ -108,6 +108,11 @@ export function BillingAdminCenter({
   const [freeAiTurnsPerDay, setFreeAiTurnsPerDay] = useState(3);
   const [plusAiTurnsPerDay, setPlusAiTurnsPerDay] = useState(40);
   const [plusEssayAiGradesPerDay, setPlusEssayAiGradesPerDay] = useState(10);
+  const [stepTutorEnabled, setStepTutorEnabled] = useState(true);
+  const [stepTutorMinLevel, setStepTutorMinLevel] = useState(3);
+  const [freeDeepQuestionsPerDay, setFreeDeepQuestionsPerDay] = useState(1);
+  const [plusDeepQuestionsPerDay, setPlusDeepQuestionsPerDay] = useState(25);
+  const [maxTurnsPerDeepQuestion, setMaxTurnsPerDeepQuestion] = useState(8);
   const [plusPackages, setPlusPackages] = useState<StudentPlusPackageItem[]>(DEFAULT_STUDENT_PLUS_PKGS);
   const [plusSyncedAt, setPlusSyncedAt] = useState(0);
 
@@ -125,6 +130,11 @@ export function BillingAdminCenter({
     setFreeAiTurnsPerDay(s.freeAiTurnsPerDay);
     setPlusAiTurnsPerDay(s.plusAiTurnsPerDay);
     setPlusEssayAiGradesPerDay(s.plusEssayAiGradesPerDay);
+    setStepTutorEnabled(s.stepTutorEnabled);
+    setStepTutorMinLevel(s.stepTutorMinLevel);
+    setFreeDeepQuestionsPerDay(s.freeDeepQuestionsPerDay);
+    setPlusDeepQuestionsPerDay(s.plusDeepQuestionsPerDay);
+    setMaxTurnsPerDeepQuestion(s.maxTurnsPerDeepQuestion);
     setPlusPackages(s.packages.map((p) => ({ ...p })));
     setPlusSyncedAt(s.updatedAt);
   }, [plusOverview.data, plusSyncedAt]);
@@ -134,6 +144,7 @@ export function BillingAdminCenter({
       billingEnabled: boolean;
       autoFreeForEnrolled: boolean;
       lockAdvancedFormulas: boolean;
+      stepTutorEnabled: boolean;
       packages: StudentPlusPackageItem[];
     }>) =>
       api.updateStudentPlusSettings({
@@ -145,6 +156,11 @@ export function BillingAdminCenter({
         freeAiTurnsPerDay,
         plusAiTurnsPerDay,
         plusEssayAiGradesPerDay,
+        stepTutorEnabled: override?.stepTutorEnabled ?? stepTutorEnabled,
+        stepTutorMinLevel,
+        freeDeepQuestionsPerDay,
+        plusDeepQuestionsPerDay,
+        maxTurnsPerDeepQuestion,
         packages: override?.packages ?? plusPackages,
       }),
     onSuccess: async () => {
@@ -365,6 +381,19 @@ export function BillingAdminCenter({
                   />
                   <span>Khóa tầng công thức Giải nhanh 9+ &amp; Tham số m với tài khoản miễn phí</span>
                 </label>
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={stepTutorEnabled}
+                    disabled={savePlusSettings.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setStepTutorEnabled(next);
+                      savePlusSettings.mutate({ stepTutorEnabled: next });
+                    }}
+                  />
+                  <span>Bật Trợ giảng Hỏi sâu bài khó &amp; Video bài giải</span>
+                </label>
               </div>
 
               <div className="billing-quota-grid">
@@ -416,6 +445,46 @@ export function BillingAdminCenter({
                     max={200}
                     value={plusEssayAiGradesPerDay}
                     onChange={(e) => setPlusEssayAiGradesPerDay(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <label>
+                  <span>Mức câu hiện nổi bật Hỏi sâu (1–4)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={stepTutorMinLevel}
+                    onChange={(e) => setStepTutorMinLevel(Math.max(1, Math.min(4, Number(e.target.value) || 3)))}
+                  />
+                </label>
+                <label>
+                  <span>Câu hỏi sâu miễn phí / ngày</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={freeDeepQuestionsPerDay}
+                    onChange={(e) => setFreeDeepQuestionsPerDay(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <label>
+                  <span>Câu hỏi sâu gói Plus / ngày</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={plusDeepQuestionsPerDay}
+                    onChange={(e) => setPlusDeepQuestionsPerDay(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <label>
+                  <span>Số lượt hỏi-đáp tối đa / câu</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={20}
+                    value={maxTurnsPerDeepQuestion}
+                    onChange={(e) => setMaxTurnsPerDeepQuestion(Math.max(2, Math.min(20, Number(e.target.value) || 8)))}
                   />
                 </label>
               </div>

@@ -5,12 +5,16 @@ import {
   adminMarkStudentPlusOrderPaid,
   checkAndConsumeAiTurnQuota,
   checkAndConsumeSelfExamQuota,
+  checkAndOpenDeepQuestionQuota,
   checkAndUnlockExplanationQuota,
   createStudentPlusOrder,
   ensureStudentPlusSchema,
+  getOrCreateStepTutorSession,
   getStudentPlusStatus,
   grantStudentPlusDays,
   isOrderCodeTakenAcrossAllTables,
+  markStepTutorSessionUnderstood,
+  saveStepTutorSession,
   tryFulfillSepayPgStudentPlusOrder,
   tryFulfillSepayStudentPlusOrder,
   updateStudentPlusSettings,
@@ -234,5 +238,62 @@ describe("studentPlusService — cộng dồn ngày Plus & SePay Webhook/IPN", (
     // Gọi adminMarkStudentPlusOrderPaid lại trên đơn đã paid -> không cộng trùng
     const manualAgain = adminMarkStudentPlusOrderPaid(db, ord.orderCode);
     expect(manualAgain.daysAdded).toBe(0);
+  });
+
+  it("hạn mức Trợ giảng Hỏi sâu tính theo từng câu/video, không trừ thêm lượt trong cùng câu, và báo NEED_PLUS_UPGRADE", () => {
+    const { db } = makeTestDb();
+    const now = Date.now();
+
+    // Tài khoản miễn phí: mặc định 1 câu/ngày
+    const open1 = checkAndOpenDeepQuestionQuota(db, 1, "bank:101", now);
+    expect(open1.allowed).toBe(true);
+    expect(open1.alreadyOpened).toBe(false);
+    expect(open1.used).toBe(1);
+
+    // Hỏi tiếp lượt 2, 3 trong CÙNG câu bank:101 -> KHÔNG trừ sang câu mới
+    const reopen1 = checkAndOpenDeepQuestionQuota(db, 1, "bank:101", now);
+    expect(reopen1.allowed).toBe(true);
+    expect(reopen1.alreadyOpened).toBe(true);
+    expect(reopen1.used).toBe(1);
+
+    // Chuyển sang câu/video thứ 2 trong ngày -> chặn và báo NEED_PLUS_UPGRADE
+    const open2 = checkAndOpenDeepQuestionQuota(db, 1, "video:12", now);
+    expect(open2.allowed).toBe(false);
+    expect(open2.reason).toBe("NEED_PLUS_UPGRADE");
+
+    // Nâng cấp Plus -> mở ngay câu thứ 2 (hạn mức 25 câu/ngày)
+    grantStudentPlusDays(db, { studentId: 1, deltaDays: 14, nowMs: now });
+    const open2Plus = checkAndOpenDeepQuestionQuota(db, 1, "video:12", now);
+    expect(open2Plus.allowed).toBe(true);
+    expect(open2Plus.used).toBe(2);
+    expect(open2Plus.limit).toBe(25);
+
+    // Lưu phiên hỏi sâu, tăng off_topic_strikes và đánh dấu Đã hiểu
+    const sess = getOrCreateStepTutorSession(db, {
+      studentId: 1,
+      targetKind: "video",
+      targetId: 12,
+      videoTimestampSec: 95,
+    });
+    saveStepTutorSession(db, {
+      sessionId: sess.id,
+      studentId: 1,
+      messages: [
+        { role: "student", text: "Sao đặt u = x?", at: now },
+        { role: "tutor", text: "Vì đạo hàm của x đơn giản hơn.", onTopic: true, at: now + 10 },
+      ],
+      offTopicStrikes: 0,
+      lockedUntil: null,
+    });
+    markStepTutorSessionUnderstood(db, { sessionId: sess.id, studentId: 1 });
+    const reloaded = getOrCreateStepTutorSession(db, {
+      studentId: 1,
+      targetKind: "video",
+      targetId: 12,
+      sessionId: sess.id,
+    });
+    expect(reloaded.understood).toBe(true);
+    expect(reloaded.messages.length).toBe(2);
+    expect(reloaded.videoTimestampSec).toBe(95);
   });
 });

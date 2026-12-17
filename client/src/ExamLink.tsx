@@ -24,6 +24,7 @@ import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { PreExamFormulaGate } from "./PreExamFormulaGate";
 import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
+import { SolutionStepTutor } from "./SolutionStepTutor";
 
 export function parseExamLinkToken(): string {
   try {
@@ -1121,7 +1122,25 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
               {!hideThisAnswer && !rapidLocked && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
               {!hideThisAnswer && !rapidLocked ? (() => {
                 const expTex = item.explanationTex || (item.questionKey ? unlockedExplanations[item.questionKey] ?? "" : "");
-                if (expTex) return <MathText>{expTex}</MathText>;
+                if (expTex) {
+                  const targetKind =
+                    item.questionKey?.startsWith("library:")
+                      ? "library"
+                      : item.questionKey?.startsWith("bank:")
+                        ? "bank"
+                        : (exam.questionSource ?? "library");
+                  return <>
+                    <MathText>{expTex}</MathText>
+                    <SolutionStepTutor
+                      targetKind={targetKind}
+                      targetId={item.questionId}
+                      explanationTex={expTex}
+                      level={row.question?.level ?? 3}
+                      sessionToken={sessionToken || undefined}
+                      accessCode={studentAccessCode || undefined}
+                    />
+                  </>;
+                }
                 if (item.explanationLocked && item.questionKey) {
                   const limit = plusStatus.data?.limits.freeExplanationsPerDay ?? 3;
                   const used = plusStatus.data?.quotasToday.unlockedExplanationsCount ?? 0;

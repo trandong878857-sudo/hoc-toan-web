@@ -1325,3 +1325,19 @@ export const studentFormulaMastery = sqliteTable("student_formula_mastery", {
 }, (table) => [
   uniqueIndex("student_formula_mastery_student_slug_unique").on(table.studentId, table.cardSlug),
 ]);
+
+// Phiên Trợ giảng Hỏi sâu bước chưa hiểu cho câu khó (Mức 3–4) và Video bài giải.
+export const stepTutorSessions = sqliteTable("step_tutor_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  targetKind: text("target_kind", { enum: ["bank", "library", "lesson", "video"] }).notNull(),
+  targetId: integer("target_id").notNull(),
+  videoTimestampSec: integer("video_timestamp_sec"),
+  focusedStepTex: text("focused_step_tex").notNull().default(""),
+  messagesJson: text("messages_json").notNull().default("[]"),
+  understood: integer("understood").notNull().default(0),
+  offTopicStrikes: integer("off_topic_strikes").notNull().default(0),
+  lockedUntil: integer("locked_until"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

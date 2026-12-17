@@ -135,3 +135,8 @@ export type UnlockQuestionExplanationResponse = ShimApiResponse<typeof api, "unl
 export type CreateStudentPlusOrderResponse = ShimApiResponse<typeof api, "createStudentPlusOrder">;
 export type StudentPlusOrderStatusResponse = ShimApiResponse<typeof api, "getStudentPlusOrderStatus">;
 export type StudentPlusAdminOverview = ShimApiResponse<typeof api, "getStudentPlusAdminOverview">;
+
+// ===== Trợ giảng Hỏi sâu bước chưa hiểu =====
+export type AskSolutionStepTutorRequest = ShimApiRequest<typeof api, "askSolutionStepTutor">;
+export type AskSolutionStepTutorResponse = ShimApiResponse<typeof api, "askSolutionStepTutor">;
+export type MarkStepTutorUnderstoodResponse = ShimApiResponse<typeof api, "markStepTutorUnderstood">;
