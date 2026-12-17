@@ -3443,3 +3443,44 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   .public-login-button { font-size: .76rem; padding: 7px 8px; }
   .public-nav-link { font-size: .76rem; padding: 7px 3px; }
 }
+
+/* ===== Cụm 6 ô nhập mã xác thực OTP (OtpSixDigitsInput) ===== */
+.otp-six { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 0 2px; }
+.otp-six-separator { color: var(--dim); font-size: 20px; font-weight: 700; line-height: 1; user-select: none; }
+.field .otp-six-input, .exam-link .field .otp-six-input {
+  width: 46px; height: 54px; flex: 0 0 auto; padding: 0; text-align: center;
+  font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--text); background: var(--surface);
+  border: 1.5px solid var(--border); border-radius: 12px; outline: none;
+  caret-color: var(--accent);
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, background-color 140ms ease;
+}
+.field .otp-six-input.otp-six-filled, .exam-link .field .otp-six-input.otp-six-filled {
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.field .otp-six-input:focus, .exam-link .field .otp-six-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 15%, transparent);
+  transform: translateY(-1px);
+}
+.otp-six-error .otp-six-input { border-color: var(--danger) !important; }
+.otp-six-error { animation: otp-six-shake 220ms ease; }
+@keyframes otp-six-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  55% { transform: translateX(4px); }
+  80% { transform: translateX(-2px); }
+}
+.otp-six-disabled { opacity: .6; }
+@media (max-width: 420px) {
+  .otp-six { gap: 6px; }
+  .field .otp-six-input, .exam-link .field .otp-six-input {
+    width: clamp(38px, 12.5vw, 46px); height: 50px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .otp-six-error { animation: none; }
+  .field .otp-six-input, .exam-link .field .otp-six-input { transition: none; }
+  .field .otp-six-input:focus, .exam-link .field .otp-six-input:focus { transform: none; }
+}
