@@ -4141,31 +4141,55 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 /* ===== Khảo công thức 90 giây & Sổ tay công thức ===== */
 .formula-gate-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  max-width: 680px;
+  width: 100%;
+  max-width: min(680px, 100%);
+  min-width: 0;
+  box-sizing: border-box;
   margin-inline: auto;
+  overflow: hidden;
+}
+.formula-gate-card--embedded {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
 }
 .formula-gate-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .formula-gate-progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .formula-gate-progress b {
   font-size: .95rem;
   font-weight: 800;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .formula-skip-btn {
   font-size: .86rem;
   font-weight: 700;
   color: var(--dim);
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
 }
 .formula-skip-btn:hover {
   color: var(--accent);
@@ -4217,13 +4241,20 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .formula-gate-prompt {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  font-size: 1rem;
-  line-height: 1.6;
+  font-size: .98rem;
+  line-height: 2.15;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .formula-gate-title {
   color: var(--dim);
@@ -4231,18 +4262,27 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-weight: 750;
   text-transform: uppercase;
   letter-spacing: .04em;
+  line-height: 1.35;
 }
 .formula-gate-options {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .formula-opt-btn {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 10px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   text-align: left;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 12px;
   border: 1.5px solid var(--border);
   background: var(--surface);
@@ -4261,6 +4301,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   flex: 0 0 28px;
   width: 28px;
   height: 28px;
+  margin-top: 2px;
   border-radius: 8px;
   display: grid;
   place-items: center;
@@ -4271,9 +4312,17 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .formula-opt-content {
   min-width: 0;
-  flex: 1;
-  line-height: 1.5;
+  max-width: 100%;
+  flex: 1 1 auto;
+  line-height: 2.15;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   overflow-wrap: anywhere;
+}
+.formula-opt-content .katex,
+.formula-gate-prompt .katex {
+  padding-block: 3px;
+  display: inline-block;
 }
 .formula-opt--picked {
   border-color: var(--accent);
@@ -5267,11 +5316,16 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 /* Cổng Cam Kết & Hộp Chụp Cấu Trúc Đề Cương */
 .commitment-panel {
   width: min(640px, 100%);
-  max-height: calc(100vh - 32px);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  overflow-x: hidden;
 }
 .commitment-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin-bottom: 12px;
 }
@@ -5294,14 +5348,22 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .commitment-grade-row button {
-  padding: 10px 8px;
+  padding: 10px 6px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   border-radius: 11px;
   border: 1.5px solid var(--border);
   background: var(--surface);
   color: var(--text);
+  font-size: .9rem;
   font-weight: 750;
+  white-space: nowrap;
   cursor: pointer;
 }
 .commitment-grade-row button.active {
@@ -5311,8 +5373,30 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .commitment-two-col {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.commitment-two-col > .field,
+.commitment-panel .field {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+.commitment-panel input[type="date"],
+.blueprint-modal-panel input[type="date"],
+.profile-onboarding-panel input[type="date"] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
 }
 .commitment-score-box,
 .commitment-exam-box {
@@ -5321,7 +5405,41 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   background: var(--surface-2);
   border: 1px solid var(--border);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.commitment-clamp-hint {
+  margin: 0;
+  font-size: .8rem;
+  font-weight: 650;
+  color: #b45309;
+  line-height: 1.4;
+}
+[data-theme="dark"] .commitment-clamp-hint {
+  color: #fbbf24;
+}
+.commitment-ladder-line {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  font-size: .81rem;
+  line-height: 1.5;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.commitment-ladder-line b {
+  color: var(--accent);
+}
+.commitment-ladder-line span {
+  color: var(--dim);
 }
 .commitment-chip-row {
   display: flex;
@@ -5401,7 +5519,37 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .classroom-stack,
 .review-hub-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.student-center,
+.student-center > *,
+.student-center .data-panel,
+.today-hub-stack > *,
+.classroom-stack > *,
+.review-hub-stack > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 768px) {
+  .student-shell,
+  .profile-onboarding-backdrop {
+    max-width: 100vw;
+    overflow-x: clip;
+  }
+  .student-center .data-panel,
+  .today-step-card,
+  .today-goal-banner {
+    padding-inline: 14px;
+  }
+  .commitment-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .today-urgent-strip {
   display: flex;

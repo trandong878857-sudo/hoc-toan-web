@@ -254,6 +254,7 @@ export function StudentTodayTab({
               sessionToken={sessionToken}
               accessCode={accessCode}
               mode="self-practice"
+              embedded
               onComplete={() => {
                 setFormulaGateOpen(false);
                 setFormulaDoneToday(true);

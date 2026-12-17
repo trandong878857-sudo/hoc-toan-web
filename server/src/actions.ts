@@ -111,6 +111,7 @@ import {
   allowedFormulaTiersForScore,
   buildBlueprintAiPrompt,
   chapterOfLessonCode,
+  clampTargetMathScore,
   classroomBlueprintAiSchema,
   computePacedLessonScope,
   defaultStartAnchors,
@@ -22782,7 +22783,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       });
 
       const roundedRecent = Math.round(args.recentMathScore * 10) / 10;
-      const roundedTarget = Math.round(args.targetMathScore * 10) / 10;
+      const roundedTarget = clampTargetMathScore(roundedRecent, args.targetMathScore);
       const tier = classifyAcademicTier(roundedRecent).tier;
       const interests =
         args.grade === "12"

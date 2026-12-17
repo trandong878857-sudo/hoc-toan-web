@@ -691,6 +691,120 @@ export function allowedFormulaTiersForScore(score: number | null | undefined): F
   return ["core", "fast_trick", "param_m"];
 }
 
+// ===== 3b) Lộ trình mục tiêu điểm cam kết theo bậc thang liên tục =====
+export interface TargetScoreLadder {
+  recentScore: number;
+  minTarget: number;
+  maxTarget: number;
+  recommendedTarget: number;
+  presets: Array<{ value: number; tierLabel: string }>;
+  stages: Array<{ stage: number; from: number; to: number }>;
+}
+
+function roundHalfPoint(v: number): number {
+  return Math.round(v * 2) / 2;
+}
+
+export function formatVnScore(v: number): string {
+  const rounded = Math.round(v * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(".", ",");
+}
+
+/**
+ * Tính các nấc mục tiêu điểm sát thực tế cho chặng hiện tại và chuỗi bậc thang liên tiếp:
+ * - Không bao giờ gợi ý nhảy cóc phi thực tế (vd 5 -> 8đ / 5 -> 9đ).
+ * - S < 4.0: trần chặng đầu tối đa 5.5đ (vượt trung bình).
+ * - 4.0 <= S < 9.5: trần tối đa maxTarget = min(10, max(5.5, round05(S + 2.0))).
+ * - S >= 9.5: giữ mốc 9.5 -> 10đ.
+ */
+export function computeTargetScoreLadder(
+  rawRecentScore: number,
+  chosenTarget?: number | null,
+): TargetScoreLadder {
+  const s = Math.max(0, Math.min(10, Math.round(rawRecentScore * 10) / 10));
+  const maxTarget =
+    s < 4.0
+      ? 5.5
+      : s >= 9.5
+        ? 10
+        : Math.min(10, Math.max(5.5, roundHalfPoint(s + 2.0)));
+  const minTarget =
+    s >= 9.5
+      ? 9.5
+      : Math.min(maxTarget, Math.max(4.5, roundHalfPoint(s + 0.5)));
+
+  let rawCandidates: Array<{ value: number; tierLabel: string }>;
+  if (s >= 9.5) {
+    rawCandidates = [{ value: 10, tierLabel: "Giữ vững đỉnh cao" }];
+  } else if (s < 4.0) {
+    rawCandidates = [
+      { value: 4.5, tierLabel: "Chắc gốc" },
+      { value: 5.0, tierLabel: "Khuyên chọn" },
+      { value: 5.5, tierLabel: "Bứt phá" },
+    ];
+  } else if (s < 6.0) {
+    rawCandidates = [
+      { value: Math.min(maxTarget, Math.max(5.0, roundHalfPoint(s + 1.0))), tierLabel: "Chắc gốc" },
+      { value: Math.min(maxTarget, Math.max(5.5, roundHalfPoint(s + 1.5))), tierLabel: "Khuyên chọn" },
+      { value: Math.min(maxTarget, Math.max(6.0, roundHalfPoint(s + 2.0))), tierLabel: "Bứt phá" },
+    ];
+  } else {
+    rawCandidates = [
+      { value: Math.min(maxTarget, roundHalfPoint(s + 0.5)), tierLabel: "Chắc gốc" },
+      { value: Math.min(maxTarget, roundHalfPoint(s + 1.0)), tierLabel: "Khuyên chọn" },
+      { value: Math.min(maxTarget, roundHalfPoint(s + 1.5)), tierLabel: "Bứt phá" },
+    ];
+  }
+
+  const seen = new Set<number>();
+  const presets: Array<{ value: number; tierLabel: string }> = [];
+  for (const item of rawCandidates) {
+    const val = Math.max(minTarget, Math.min(maxTarget, item.value));
+    if (!seen.has(val)) {
+      seen.add(val);
+      presets.push({ value: val, tierLabel: item.tierLabel });
+    }
+  }
+  presets.sort((a, b) => a.value - b.value);
+
+  const recommendedTarget =
+    presets.find((p) => p.tierLabel === "Khuyên chọn")?.value ??
+    presets[Math.min(1, presets.length - 1)]?.value ??
+    maxTarget;
+
+  const activeTarget =
+    typeof chosenTarget === "number" && Number.isFinite(chosenTarget)
+      ? Math.max(minTarget, Math.min(maxTarget, Math.round(chosenTarget * 10) / 10))
+      : recommendedTarget;
+
+  // Chuỗi chặng liên tiếp (tối đa 3 chặng nối tiếp tới mốc 10đ)
+  const stages: Array<{ stage: number; from: number; to: number }> = [];
+  stages.push({ stage: 1, from: s, to: activeTarget });
+  let prev = activeTarget;
+  while (stages.length < 3 && prev < 10) {
+    const step = prev < 6.0 ? 1.5 : 1.0;
+    const next = Math.min(10, roundHalfPoint(prev + step));
+    if (next <= prev) break;
+    stages.push({ stage: stages.length + 1, from: prev, to: next });
+    prev = next;
+  }
+
+  return {
+    recentScore: s,
+    minTarget,
+    maxTarget,
+    recommendedTarget,
+    presets,
+    stages,
+  };
+}
+
+export function clampTargetMathScore(recentScore: number, rawTargetScore: number): number {
+  const ladder = computeTargetScoreLadder(recentScore);
+  const rounded = Math.round(rawTargetScore * 10) / 10;
+  return Math.max(ladder.minTarget, Math.min(ladder.maxTarget, rounded));
+}
+
 // ===== 4) Lịch thi năm học 2026–2027 (Tây Ninh + trường riêng + lùi 1 tuần an toàn) =====
 export function vnDateParts(now: Date = new Date()): { year: number; month: number; day: number; iso: string } {
   const parts = new Intl.DateTimeFormat("en-CA", {

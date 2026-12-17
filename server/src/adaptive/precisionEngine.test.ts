@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   allowedFormulaTiersForScore,
+  clampTargetMathScore,
   computePacedLessonScope,
+  computeTargetScoreLadder,
   defaultStartAnchors,
   filterCodesToGrade,
   inferExamGradeFromContent,
@@ -235,5 +237,37 @@ describe("precisionEngine hard grade firewall & inference", () => {
     expect(getFormulaRowsForCard("11-7-cap-so-nhan-va-lui-vo-han", "").length).toBe(3);
     expect(getFormulaRowsForCard("11-3-chu-ky-va-tap-gia-tri-ham-so-luong-giac", "").length).toBe(3);
     expect(getFormulaRowsForCard("11-9-tu-phan-vi-va-mot-mau-ghep-nhom", "").length).toBe(2);
+  });
+
+  test("continuous step-ladder target scores never jump unrealistically (S=5 -> 6/6.5/7, max=7; S=6.5 -> 7/7.5/8; S=7 -> 7.5/8/8.5)", () => {
+    const l5 = computeTargetScoreLadder(5, 6.5);
+    expect(l5.presets.map((p) => p.value)).toEqual([6, 6.5, 7]);
+    expect(l5.maxTarget).toBe(7);
+    expect(l5.presets.some((p) => p.value >= 8)).toBe(false);
+    expect(clampTargetMathScore(5, 9)).toBe(7);
+    expect(clampTargetMathScore(5, 8)).toBe(7);
+    expect(l5.stages).toEqual([
+      { stage: 1, from: 5, to: 6.5 },
+      { stage: 2, from: 6.5, to: 7.5 },
+      { stage: 3, from: 7.5, to: 8.5 },
+    ]);
+
+    const l65 = computeTargetScoreLadder(6.5);
+    expect(l65.presets.map((p) => p.value)).toEqual([7, 7.5, 8]);
+    expect(l65.maxTarget).toBe(8.5);
+
+    const l7 = computeTargetScoreLadder(7);
+    expect(l7.presets.map((p) => p.value)).toEqual([7.5, 8, 8.5]);
+    expect(l7.maxTarget).toBe(9);
+
+    const l3 = computeTargetScoreLadder(3);
+    expect(l3.maxTarget).toBe(5.5);
+    expect(l3.presets.map((p) => p.value)).toEqual([4.5, 5, 5.5]);
+    expect(clampTargetMathScore(3, 8)).toBe(5.5);
+
+    const l95 = computeTargetScoreLadder(9.5);
+    expect(l95.minTarget).toBe(9.5);
+    expect(l95.maxTarget).toBe(10);
+    expect(l95.presets.map((p) => p.value)).toEqual([10]);
   });
 });

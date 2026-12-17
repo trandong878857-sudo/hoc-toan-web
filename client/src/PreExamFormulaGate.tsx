@@ -33,6 +33,7 @@ export function PreExamFormulaGate({
   sessionToken,
   accessCode,
   mode = "pre-exam",
+  embedded = false,
   onComplete,
   onSkip,
 }: {
@@ -42,6 +43,7 @@ export function PreExamFormulaGate({
   sessionToken?: string;
   accessCode?: string;
   mode?: "pre-exam" | "self-practice";
+  embedded?: boolean;
   onComplete: () => void;
   onSkip?: () => void;
 }) {
@@ -153,9 +155,13 @@ export function PreExamFormulaGate({
     submitAnswer.mutate(optionTex);
   };
 
+  const cardClass = embedded
+    ? "formula-gate-card formula-gate-card--embedded"
+    : "exam-link-card formula-gate-card";
+
   if (!cardsOverride && drillQuery.isPending) {
     return (
-      <section className="exam-link-card formula-gate-card">
+      <section className={cardClass}>
         <div className="loading">Đang chọn 6 công thức sát đề…</div>
       </section>
     );
@@ -163,7 +169,7 @@ export function PreExamFormulaGate({
 
   if (!cardsOverride && drillQuery.error) {
     return (
-      <section className="exam-link-card formula-gate-card">
+      <section className={cardClass}>
         <h2>Khởi động công thức</h2>
         <p className="error">{formatActionError(drillQuery.error)}</p>
         <button type="button" className="primary big" onClick={onComplete}>
@@ -175,7 +181,7 @@ export function PreExamFormulaGate({
 
   if (initialized && queue.length === 0) {
     return (
-      <section className="exam-link-card formula-gate-card formula-gate-done">
+      <section className={`${cardClass} formula-gate-done`}>
         <span className="formula-done-icon" aria-hidden="true">✓</span>
         <h2>Đã nạp xong công thức!</h2>
         <p className="form-note">
@@ -200,7 +206,7 @@ export function PreExamFormulaGate({
     (mode === "self-practice" && Boolean(onSkip));
 
   return (
-    <section className="exam-link-card formula-gate-card" aria-label="Khảo công thức 90 giây">
+    <section className={cardClass} aria-label="Khảo công thức 90 giây">
       <div className="formula-gate-head">
         <div className="formula-gate-progress">
           <b>

@@ -66,6 +66,79 @@ function estimateDefaultAnchor(grade: GradeCode): { algebra: string; geometry: s
   };
 }
 
+function roundHalfPoint(v: number): number {
+  return Math.round(v * 2) / 2;
+}
+
+function fmtVnScore(v: number): string {
+  const rounded = Math.round(v * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(".", ",");
+}
+
+function computeClientTargetLadder(rawRecent: number, chosenTarget?: number | null) {
+  const s = Math.max(0, Math.min(10, Math.round(rawRecent * 10) / 10));
+  const maxTarget =
+    s < 4.0 ? 5.5 : s >= 9.5 ? 10 : Math.min(10, Math.max(5.5, roundHalfPoint(s + 2.0)));
+  const minTarget =
+    s >= 9.5 ? 9.5 : Math.min(maxTarget, Math.max(4.5, roundHalfPoint(s + 0.5)));
+
+  const rawCandidates =
+    s >= 9.5
+      ? [{ value: 10, tierLabel: "Giữ đỉnh" }]
+      : s < 4.0
+        ? [
+            { value: 4.5, tierLabel: "Chắc gốc" },
+            { value: 5.0, tierLabel: "Khuyên chọn" },
+            { value: 5.5, tierLabel: "Bứt phá" },
+          ]
+        : s < 6.0
+          ? [
+              { value: Math.min(maxTarget, Math.max(5.0, roundHalfPoint(s + 1.0))), tierLabel: "Chắc gốc" },
+              { value: Math.min(maxTarget, Math.max(5.5, roundHalfPoint(s + 1.5))), tierLabel: "Khuyên chọn" },
+              { value: Math.min(maxTarget, Math.max(6.0, roundHalfPoint(s + 2.0))), tierLabel: "Bứt phá" },
+            ]
+          : [
+              { value: Math.min(maxTarget, roundHalfPoint(s + 0.5)), tierLabel: "Chắc gốc" },
+              { value: Math.min(maxTarget, roundHalfPoint(s + 1.0)), tierLabel: "Khuyên chọn" },
+              { value: Math.min(maxTarget, roundHalfPoint(s + 1.5)), tierLabel: "Bứt phá" },
+            ];
+
+  const seen = new Set<number>();
+  const presets: Array<{ value: number; tierLabel: string }> = [];
+  for (const item of rawCandidates) {
+    const val = Math.max(minTarget, Math.min(maxTarget, item.value));
+    if (!seen.has(val)) {
+      seen.add(val);
+      presets.push({ value: val, tierLabel: item.tierLabel });
+    }
+  }
+  presets.sort((a, b) => a.value - b.value);
+
+  const recommendedTarget =
+    presets.find((p) => p.tierLabel === "Khuyên chọn")?.value ??
+    presets[Math.min(1, presets.length - 1)]?.value ??
+    maxTarget;
+
+  const activeTarget =
+    typeof chosenTarget === "number" && Number.isFinite(chosenTarget)
+      ? Math.max(minTarget, Math.min(maxTarget, Math.round(chosenTarget * 10) / 10))
+      : recommendedTarget;
+
+  const stages: Array<{ stage: number; from: number; to: number }> = [
+    { stage: 1, from: s, to: activeTarget },
+  ];
+  let prev = activeTarget;
+  while (stages.length < 3 && prev < 10) {
+    const step = prev < 6.0 ? 1.5 : 1.0;
+    const next = Math.min(10, roundHalfPoint(prev + step));
+    if (next <= prev) break;
+    stages.push({ stage: stages.length + 1, from: prev, to: next });
+    prev = next;
+  }
+
+  return { recentScore: s, minTarget, maxTarget, recommendedTarget, presets, stages, activeTarget };
+}
+
 function toIsoDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -402,16 +475,54 @@ export function StudentCommitmentGate({
     return Number.isFinite(n) ? n : null;
   })();
 
-  const targetPresets = useMemo(() => {
-    const base = parsedRecent !== null ? parsedRecent : 6.0;
-    const candidates = [
-      Math.min(10, Math.round((base + 1.0) * 2) / 2),
-      Math.min(10, Math.round((base + 1.5) * 2) / 2),
-      Math.min(10, Math.round((base + 2.0) * 2) / 2),
-      9.0,
-    ];
-    return [...new Set(candidates.filter((v) => v >= 5 && v <= 10))].sort((a, b) => a - b);
-  }, [parsedRecent]);
+  const [clampedHint, setClampedHint] = useState("");
+  const ladder = useMemo(
+    () => computeClientTargetLadder(parsedRecent !== null ? parsedRecent : 6.0, parsedTarget),
+    [parsedRecent, parsedTarget],
+  );
+
+  const handleScoreTextChange = (nextVal: string) => {
+    setScoreText(nextVal);
+    setClampedHint("");
+    const num = Number(nextVal.trim().replace(",", "."));
+    if (Number.isFinite(num) && num >= 0 && num <= 10) {
+      const nextLadder = computeClientTargetLadder(num);
+      const curTarget = Number(targetText.trim().replace(",", "."));
+      if (!Number.isFinite(curTarget) || curTarget < nextLadder.minTarget || curTarget > nextLadder.maxTarget) {
+        setTargetText(fmtVnScore(nextLadder.recommendedTarget));
+      }
+    }
+  };
+
+  const handleTargetTextChange = (nextVal: string) => {
+    setTargetText(nextVal);
+    const num = Number(nextVal.trim().replace(",", "."));
+    if (Number.isFinite(num) && num > ladder.maxTarget) {
+      setTargetText(fmtVnScore(ladder.maxTarget));
+      setClampedHint(
+        `Chặng này nâng tối đa lên ${fmtVnScore(ladder.maxTarget)}đ để chắc kiến thức — đạt xong hệ thống tự mở chặng tiếp!`,
+      );
+    } else {
+      setClampedHint("");
+    }
+  };
+
+  const handleTargetBlur = () => {
+    const num = Number(targetText.trim().replace(",", "."));
+    if (!Number.isFinite(num)) {
+      setTargetText(fmtVnScore(ladder.recommendedTarget));
+      return;
+    }
+    if (num > ladder.maxTarget) {
+      setTargetText(fmtVnScore(ladder.maxTarget));
+      setClampedHint(
+        `Chặng này nâng tối đa lên ${fmtVnScore(ladder.maxTarget)}đ để chắc kiến thức — đạt xong hệ thống tự mở chặng tiếp!`,
+      );
+    } else if (num < ladder.minTarget) {
+      setTargetText(fmtVnScore(ladder.minTarget));
+      setClampedHint("");
+    }
+  };
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -427,6 +538,7 @@ export function StudentCommitmentGate({
       if (parsedTarget === null || parsedTarget < 0 || parsedTarget > 10) {
         throw new Error("Em hãy chọn mục tiêu điểm cam kết (từ 0 đến 10).");
       }
+      const clampedTarget = Math.max(ladder.minTarget, Math.min(ladder.maxTarget, parsedTarget));
       const res = await api.saveStudentCommitmentProfile({
         accessCode: accessCode || undefined,
         sessionToken: sessionToken || undefined,
@@ -434,7 +546,7 @@ export function StudentCommitmentGate({
         province: province.trim(),
         schoolName: school.trim(),
         recentMathScore: parsedRecent,
-        targetMathScore: parsedTarget,
+        targetMathScore: clampedTarget,
         currentAlgebraCode: startOfYear ? undefined : algebraCode,
         currentGeometryCode: startOfYear ? undefined : geometryCode,
         upcomingExamKind,
@@ -523,7 +635,7 @@ export function StudentCommitmentGate({
                   aria-pressed={grade === g}
                   onClick={() => handleGradeChange(g)}
                 >
-                  Toán Lớp {g}
+                  Lớp {g}
                 </button>
               ))}
             </div>
@@ -615,40 +727,55 @@ export function StudentCommitmentGate({
                   step={0.25}
                   inputMode="decimal"
                   value={scoreText}
-                  onChange={(e) => setScoreText(e.target.value)}
+                  onChange={(e) => handleScoreTextChange(e.target.value)}
                   placeholder="Ví dụ: 6,5"
                 />
               </label>
               <label className="field">
                 <span>
-                  Mục tiêu điểm cam kết <strong className="required-mark">*</strong>
+                  Mục tiêu điểm cam kết ({fmtVnScore(ladder.minTarget)}–{fmtVnScore(ladder.maxTarget)}đ){" "}
+                  <strong className="required-mark">*</strong>
                 </span>
                 <input
                   type="number"
-                  min={0}
-                  max={10}
-                  step={0.25}
+                  min={ladder.minTarget}
+                  max={ladder.maxTarget}
+                  step={0.5}
                   inputMode="decimal"
                   value={targetText}
-                  onChange={(e) => setTargetText(e.target.value)}
-                  placeholder="Ví dụ: 8,0"
+                  onChange={(e) => handleTargetTextChange(e.target.value)}
+                  onBlur={handleTargetBlur}
+                  placeholder={`Ví dụ: ${fmtVnScore(ladder.recommendedTarget)}`}
                 />
               </label>
             </div>
             <div className="commitment-chip-row">
-              {targetPresets.map((val) => (
+              {ladder.presets.map((item) => (
                 <button
-                  key={val}
+                  key={item.value}
                   type="button"
-                  className={parsedTarget === val ? "active" : ""}
-                  onClick={() => setTargetText(String(val).replace(".", ","))}
+                  className={parsedTarget !== null && Math.abs(parsedTarget - item.value) < 0.05 ? "active" : ""}
+                  onClick={() => {
+                    setTargetText(fmtVnScore(item.value));
+                    setClampedHint("");
+                  }}
                 >
                   {parsedRecent !== null
-                    ? `${String(parsedRecent).replace(".", ",")} → ${String(val).replace(".", ",")}đ`
-                    : `Mục tiêu ${String(val).replace(".", ",")}đ`}
+                    ? `${fmtVnScore(parsedRecent)} → ${fmtVnScore(item.value)}đ`
+                    : `Mục tiêu ${fmtVnScore(item.value)}đ`}
                 </button>
               ))}
             </div>
+            {clampedHint ? <p className="commitment-clamp-hint">{clampedHint}</p> : null}
+            {parsedRecent !== null ? (
+              <p className="commitment-ladder-line">
+                <b>Lộ trình liên tiếp:</b>{" "}
+                {ladder.stages
+                  .map((st) => `Chặng ${st.stage}: ${fmtVnScore(st.from)} → ${fmtVnScore(st.to)}đ`)
+                  .join("  ➔  ")}{" "}
+                <span>(đạt mỗi chặng hệ thống tự nâng tiếp!)</span>
+              </p>
+            ) : null}
           </div>
 
           {!startOfYear ? (
