@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type FormulaHandbookCard, type PreExamFormulaDrillCard } from "./api";
 import { MathText } from "./MathText";
 import { PreExamFormulaGate, formulaTierMeta } from "./PreExamFormulaGate";
+import { openStudentPlusModal } from "./StudentPlusModal";
 import { formatActionError } from "./Toast";
 
 type FilterChipKey = "all" | "10" | "11" | "12" | "fast_trick" | "param_m";
@@ -96,8 +97,12 @@ export function FormulaHandbook({
   }, [allCards, chip, search]);
 
   const startQuickDrill = () => {
-    const pool = filtered.length > 0 ? filtered : allCards;
-    if (!pool.length) return;
+    const unlockedFiltered = filtered.filter((c) => !c.locked);
+    const pool = unlockedFiltered.length > 0 ? unlockedFiltered : allCards.filter((c) => !c.locked);
+    if (!pool.length) {
+      openStudentPlusModal("Các công thức Giải nhanh 9+ & Tham số m nằm trong gói Học Tốt Plus.");
+      return;
+    }
     // Ưu tiên thẻ "Sắp quên" / "Cần ôn" có độ nhớ hiệu dụng thấp nhất
     const sorted = [...pool].sort((a, b) => {
       const rank = (s: FormulaHandbookCard["status"]) => (s === "fading" ? 0 : s === "need_review" ? 1 : 2);
@@ -219,15 +224,34 @@ export function FormulaHandbook({
                   </span>
                 </div>
                 <h3 className="formula-card-title">{card.title}</h3>
-                <div className="formula-card-math">
-                  <MathText>{card.formulaTex}</MathText>
-                </div>
-                {card.tipTex ? (
-                  <div className="formula-tip-strip formula-tip-compact">
-                    <strong>💡 Mẹo nhớ:</strong>{" "}
-                    <MathText>{card.tipTex}</MathText>
+                {card.locked ? (
+                  <div className="formula-card-locked">
+                    <span>🔒 Công thức {card.tier === "param_m" ? "Tham số m" : "Giải nhanh 9+"} dành cho Học Tốt Plus</span>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        openStudentPlusModal(
+                          "Mở khóa toàn bộ công thức Giải nhanh 9+, Tham số m & V-ACT trong Sổ tay với Học Tốt Plus.",
+                        )
+                      }
+                    >
+                      ⚡ Mở khóa với Plus
+                    </button>
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    <div className="formula-card-math">
+                      <MathText>{card.formulaTex}</MathText>
+                    </div>
+                    {card.tipTex ? (
+                      <div className="formula-tip-strip formula-tip-compact">
+                        <strong>💡 Mẹo nhớ:</strong>{" "}
+                        <MathText>{card.tipTex}</MathText>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </article>
             );
           })}

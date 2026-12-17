@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { MathText } from "./MathText";
+import { openStudentPlusModal } from "./StudentPlusModal";
 
 // Gợi ý thích ứng dưới một câu làm sai (migration 0058 + nối submit):
 // - đoán nhanh (RTE): khóa gợi ý, nhắc đọc lại đề làm tử tế;
@@ -117,7 +118,14 @@ function SocraticBox({ questionSource, questionId, selectedOption, accessCode, s
       <MathText>{message.text}</MathText>
     </div>)}
     {send.isPending ? <p className="gate-note">Gia sư đang nghĩ…</p> : null}
-    {send.error ? <p className="error">{String(send.error)}</p> : null}
+    {send.error ? <div className="adaptive-quota-err">
+      <p className="error">{String(send.error)}</p>
+      {/Plus|hết .* lượt/i.test(String(send.error)) ? (
+        <button type="button" className="primary" onClick={() => openStudentPlusModal(String(send.error))}>
+          ⚡ Nâng cấp Học Tốt Plus
+        </button>
+      ) : null}
+    </div> : null}
     {canContinue && messages.length ? <form onSubmit={(event) => {
       event.preventDefault();
       if (reply.trim()) send.mutate(reply.trim());

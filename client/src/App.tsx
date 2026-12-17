@@ -10,7 +10,9 @@ import { HeatMap } from "./HeatMap";
 import { MasteryChallenge } from "./MasteryChallenge";
 import { AdaptiveForecast } from "./AdaptiveForecast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
+import { BillingAdminCenter } from "./BillingAdminCenter";
 import { FormulaHandbook } from "./FormulaHandbook";
+import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
 import { PaperScanPanel } from "./PaperScanPanel";
 import { IntakeFields, PurposeExamFields, RegisterStepper, StudentIntakeStep2, parseIntakeScore, type IntakeValue } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
@@ -3346,6 +3348,8 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const missionsData = useQuery({ queryKey: ["student-missions", accessCode || undefined, sessionToken || undefined], queryFn: () => api.getStudentMissions({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }), enabled: Boolean(accessCode || sessionToken), retry: false });
   const myEnrollments = useQuery({ queryKey: ["my-enrollments", accessCode || undefined, sessionToken || undefined], queryFn: () => api.listMyEnrollments({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }), enabled: Boolean(accessCode || sessionToken), retry: false });
   const myVideoMarks = useQuery({ queryKey: ["my-video-marks", accessCode || undefined, sessionToken || undefined], queryFn: () => api.getMyVideoMarks({ accessCode: accessCode || undefined, sessionToken: sessionToken || undefined }), enabled: Boolean(accessCode || sessionToken), retry: false });
+  const studentPlus = useStudentPlusStatus({ sessionToken: sessionToken || undefined, accessCode: accessCode || undefined, enabled: Boolean(accessCode || sessionToken) });
+  const plusBadge = studentPlusBadgeLabel(studentPlus.data);
   // Đã vào lớp hay chưa (có ít nhất một class_membership đã duyệt) quyết
   // định bộ tab của cổng học sinh: miễn phí chỉ Thư viện đề thi / Video /
   // Nhập mã vào lớp; đã vào lớp thêm Nhiệm vụ (mặc định) + Tổng quan +
@@ -3804,6 +3808,13 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             <TrangNguyenAvatar size={100} />
             <b className="muse-profile-name">{data.student.name}</b>
             <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối{data.student.className ? ` · ${data.student.className}` : ""}</span>
+            {plusBadge.kind === "plus" ? (
+              <span className="student-plus-pill">{plusBadge.text}</span>
+            ) : plusBadge.kind === "upgrade" ? (
+              <button type="button" className="student-plus-upgrade-pill" onClick={() => openStudentPlusModal()}>
+                {plusBadge.text}
+              </button>
+            ) : null}
             <div className="profile-action-row">
               <button type="button" className="text-button" onClick={() => openProfileForm("edit")}>Hồ sơ học tập</button>
               <button type="button" className="text-button" aria-expanded={studentAccountOpen} onClick={() => setStudentAccountOpen((value) => !value)}>Tài khoản</button>
@@ -3876,6 +3887,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     />
     {profilePanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setProfilePanelOpen(false)} /> : null}
     {profileFormOpen ? <StudentProfileForm profile={data.profile} accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} mode={profileFormMode} initialEditSchool={profileFormEditSchool} studentClassName={data.student.className} studentName={data.student.name} onDone={handleProfileFormDone} onSkip={profileFormMode === "optional" ? () => setProfileFormOpen(false) : undefined} /> : null}
+    <StudentPlusModal sessionToken={sessionToken || undefined} accessCode={accessCode || undefined} />
   </div>;
 }
 
@@ -4621,7 +4633,7 @@ function SalesCard({ courses, onOpenSales }: { courses: { id: number; title: str
   </section>;
 }
 
-interface ShuffleAdminOverviewData { settings: { billingEnabled: boolean; sepayAutoEnabled?: boolean; courseSalesEnabled?: boolean; [key: string]: unknown }; orders: { id: number; orderCode: string; teacherEmail: string; credits: number; amountVnd: number; status: string; paidVia: string | null; createdAt: number }[]; sepayLogs?: { id: number; sepayTransactionId: string; receivedAt: number; status: string; note: string }[]; } function ShuffleOrdersAdminEmbed() { const queryClient = useQueryClient(); const [tab, setTab] = useState<"orders" | "sepay">("orders"); const overview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/overview", { headers: token ? { authorization: `Bearer ${token}` } : {} }); if (!r.ok) return null; return (await r.json()) as ShuffleAdminOverviewData; } }); const toggleSetting = useMutation({ mutationFn: async (patch: Record<string, boolean>) => { const current = overview.data?.settings ?? {}; const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/settings", { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ ...current, ...patch }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã cập nhật cấu hình hệ thống", "Thay đổi có hiệu lực ngay lập tức."); }, onError: (error) => toast.fromError(error, "Không cập nhật được cấu hình") }); const markShufflePaid = useMutation({ mutationFn: async (orderId: number) => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/mark-paid", { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ orderId, id: orderId }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã xác nhận đã thu", "Đã cộng lượt trộn cho giáo viên."); }, onError: (error) => toast.fromError(error, "Không xác nhận được đơn nạp lượt") }); if (overview.isPending) return <div className="loading">Đang tải quản trị Trộn đề & SePay…</div>; const data = overview.data; if (!data) return null; const logs = data.sepayLogs ?? []; return ( <div className="order-panel" style={{ marginTop: 24 }}> <h2>Quản trị Trộn đề, SePay & Công tắc hệ thống</h2> <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginBottom: 16 }}> <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}><input type="checkbox" checked={data.settings.courseSalesEnabled !== false} disabled={toggleSetting.isPending} onChange={(e) => toggleSetting.mutate({ courseSalesEnabled: e.target.checked })} /><span>Mở nhận đơn mua khóa học mới</span></label> <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}><input type="checkbox" checked={Boolean(data.settings.billingEnabled)} disabled={toggleSetting.isPending} onChange={(e) => toggleSetting.mutate({ billingEnabled: e.target.checked })} /><span>Bật thu phí theo lượt tải Trộn đề</span></label> <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}><input type="checkbox" checked={data.settings.sepayAutoEnabled !== false} disabled={toggleSetting.isPending} onChange={(e) => toggleSetting.mutate({ sepayAutoEnabled: e.target.checked })} /><span>Tự động duyệt tiền vào qua SePay</span></label> </div> <nav className="bank-tabs" style={{ marginBottom: 12 }}> <button type="button" className={tab === "orders" ? "active" : ""} aria-pressed={tab === "orders"} onClick={() => setTab("orders")}>Đơn nạp lượt Trộn đề ({data.orders.length})</button> <button type="button" className={tab === "sepay" ? "active" : ""} aria-pressed={tab === "sepay"} onClick={() => setTab("sepay")}>Nhật ký Webhook SePay ({logs.length})</button> </nav> {tab === "orders" ? (data.orders.length === 0 ? <div className="inline-empty"><b>Chưa có đơn nạp lượt Trộn đề nào.</b></div> : <div className="order-list">{data.orders.map((ord) => <article key={ord.id}><div><span>#{ord.id} · {new Date(ord.createdAt).toLocaleString("vi-VN")} · Mã đơn <code>{ord.orderCode}</code></span><h3>{ord.teacherEmail}</h3><p>Gói +{ord.credits} lượt trộn</p></div><div><strong>{money.format(ord.amountVnd)}</strong></div><div>{ord.status === "paid" ? <span className="paid">Đã thanh toán{ord.paidVia === "sepay" ? " · tự động (SePay)" : " · xác nhận tay"}</span> : <button type="button" className="primary" disabled={markShufflePaid.isPending} onClick={() => markShufflePaid.mutate(ord.id)}>Xác nhận đã thu</button>}</div></article>)}</div>) : (logs.length === 0 ? <div className="inline-empty"><b>Chưa có nhật ký Webhook SePay nào.</b></div> : <div className="order-list">{logs.map((log) => <article key={log.id}><div><span>Mã GD: <code>{log.sepayTransactionId}</code> · {new Date(log.receivedAt).toLocaleString("vi-VN")}</span><p>{log.note || "—"}</p></div><div><span className={log.status === "matched" || log.status === "paid" ? "paid" : ""}>{log.status}</span></div></article>)}</div>)} </div> ); } function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
+function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
   const queryClient = useQueryClient();
   const orders = useQuery({ queryKey: ["orders"], queryFn: () => api.listOrders({}) });
   const bank = useQuery({ queryKey: ["bank-settings"], queryFn: () => api.getBankSettings({}) });
@@ -4638,7 +4650,7 @@ interface ShuffleAdminOverviewData { settings: { billingEnabled: boolean; sepayA
       setBankLoaded(true);
     }
   }, [bank.data, bankLoaded]);
-  const saveInstructions = useMutation({ mutationFn: () => api.savePaymentInstructions({ paymentInstructions: instructions, bankName, bankBin, accountNumber, accountHolder }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workspace"] }); queryClient.invalidateQueries({ queryKey: ["bank-settings"] }); toast.success("Đã lưu thông tin thanh toán", "Học sinh đăng ký mới sẽ chuyển khoản vào tài khoản này; đơn được đối chiếu và xác nhận thủ công khi thanh toán tự động đang tắt."); }, onError: (error) => toast.fromError(error, "Không lưu được thông tin thanh toán") });
+  const saveInstructions = useMutation({ mutationFn: () => api.savePaymentInstructions({ paymentInstructions: instructions, bankName, bankBin, accountNumber, accountHolder }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workspace"] }); queryClient.invalidateQueries({ queryKey: ["bank-settings"] }); toast.success("Đã lưu thông tin thanh toán", "Học sinh và giáo viên sẽ chuyển khoản vào tài khoản này."); }, onError: (error) => toast.fromError(error, "Không lưu được thông tin thanh toán") });
   const markPaid = useMutation({ mutationFn: (id: number) => api.markOrderPaid({ id }), onSuccess: (result) => { queryClient.invalidateQueries({ queryKey: ["orders"] }); queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã xác nhận thanh toán", result.activationCode ? `Mã kích hoạt đã cấp và gửi về email học sinh: ${result.activationCode}` : "Đơn đăng ký đã chuyển sang trạng thái đã thanh toán."); }, onError: (error) => toast.fromError(error, "Không xác nhận được thanh toán") });
   const [copied, setCopied] = useState("");
   const copyText = async (text: string, key: string) => {
@@ -4647,25 +4659,44 @@ interface ShuffleAdminOverviewData { settings: { billingEnabled: boolean; sepayA
     catch { /* Clipboard bị chặn — chép tay từ màn hình */ }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay.");
   };
-  return <section className="orders"><header className="section-head"><div><span className="step-no">03</span><h1>Bán khóa học / Thanh toán</h1></div><p>Đơn mua khóa học: tiền vào đúng tài khoản + đúng mã đơn thì hệ thống tự cấp mã kích hoạt; đơn không khớp thì xác nhận thủ công sau khi đối chiếu tiền trong app ngân hàng. Giá, xuất bản và mã kích hoạt nằm trong trang từng khóa học.</p></header>
-  <form className="payment-settings" onSubmit={(event) => { event.preventDefault(); saveInstructions.mutate(); }}>
-    <h2>Tài khoản ngân hàng nhận tiền</h2>
-    <p className="gate-note">Học sinh chuyển khoản vào tài khoản này theo mã đơn; đơn vị vận hành đối chiếu và xác nhận thủ công khi thanh toán tự động đang tắt. Chỉ lưu số tài khoản và tên chủ tài khoản — <b>không bao giờ</b> nhập mật khẩu hay mã OTP ngân hàng vào đây.</p>
-    {bank.isPending ? <p className="loading">Đang tải thông tin ngân hàng…</p> : bank.error ? <p className="error">{String(bank.error)}</p> : <>
-      <Field label="Ngân hàng"><select value={bankBin} onChange={(e) => { const bin = e.target.value; setBankBin(bin); const found = bank.data?.banks.find((b) => b.bin === bin); setBankName(found?.name ?? ""); }}><option value="">— Chưa chọn —</option>{bank.data?.banks.map((b) => <option key={b.bin} value={b.bin}>{b.name}</option>)}</select></Field>
-      <Field label="Số tài khoản"><input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ""))} inputMode="numeric" autoComplete="off" placeholder="Ví dụ: 0123456789" /></Field>
-      <Field label="Tên chủ tài khoản"><input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} autoComplete="off" placeholder="Ví dụ: NGUYEN VAN A" /></Field>
-      <Field label="Hướng dẫn thanh toán gửi cho học sinh"><textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Ví dụ: Nội dung chuyển khoản, thời hạn xác nhận…" /></Field>
-      <button className="secondary" disabled={saveInstructions.isPending}>Lưu thông tin thanh toán</button>
-      <div className="sepay-status">
-        <b>Thanh toán tự động (SePay): {bank.data?.sepayConfigured ? "đã kết nối" : "chưa kết nối"}</b>
-        {bank.data?.sepayConfigured
-          ? <><p>Tiền vào đúng tài khoản + đúng mã đơn sẽ tự cấp mã kích hoạt cho học sinh.</p><p>URL webhook: <code>{bank.data?.webhookUrl ?? ""}</code> <button type="button" className="secondary" onClick={() => copyText(bank.data?.webhookUrl ?? "", "webhook")}>{copied === "webhook" ? "Đã sao chép" : "Sao chép"}</button></p></>
-          : <p><b>Thanh toán tự động đang tắt.</b> Đơn mua sẽ được xác nhận thủ công: đối chiếu tiền vào tài khoản và mã đơn, rồi bấm “Xác nhận đã trả” ở danh sách đơn bên dưới. Học sinh cũng được thông báo đơn cần giáo viên xác nhận thủ công.</p>}
-      </div>
-    </>}
-  </form>
-  {orders.isPending ? <div className="loading">Đang tải đơn…</div> : orders.data?.orders.length ? <div className="order-list">{orders.data.orders.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.expiresAt && orderItem.status === "pending" ? <small>Hết hạn: {new Date(orderItem.expiresAt).toLocaleString("vi-VN")}</small> : null}{orderItem.claimedPaidAt && orderItem.status === "pending" ? <small> · Học sinh báo đã chuyển khoản: {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b>{orderItem.courseTitle}</b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · xác nhận tay"}</span> : <button className="primary" onClick={() => markPaid.mutate(orderItem.id)}>Xác nhận đã trả</button>}</div></article>)}</div> : <div className="inline-empty"><b>Chưa có đơn đăng ký.</b><span>Đơn mới sẽ xuất hiện khi học sinh đăng ký khóa đang mở bán.</span></div>}<ShuffleOrdersAdminEmbed /></section>;
+
+  const bankSettingsNode = (
+    <form className="payment-settings" onSubmit={(event) => { event.preventDefault(); saveInstructions.mutate(); }}>
+      <h2>Tài khoản ngân hàng nhận tiền</h2>
+      <p className="gate-note">Chỉ lưu số tài khoản và tên chủ tài khoản — <b>không bao giờ</b> nhập mật khẩu hay mã OTP ngân hàng vào đây.</p>
+      {bank.isPending ? <p className="loading">Đang tải thông tin ngân hàng…</p> : bank.error ? <p className="error">{String(bank.error)}</p> : <>
+        <Field label="Ngân hàng"><select value={bankBin} onChange={(e) => { const bin = e.target.value; setBankBin(bin); const found = bank.data?.banks.find((b) => b.bin === bin); setBankName(found?.name ?? ""); }}><option value="">— Chưa chọn —</option>{bank.data?.banks.map((b) => <option key={b.bin} value={b.bin}>{b.name}</option>)}</select></Field>
+        <Field label="Số tài khoản"><input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ""))} inputMode="numeric" autoComplete="off" placeholder="Ví dụ: 0123456789" /></Field>
+        <Field label="Tên chủ tài khoản"><input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} autoComplete="off" placeholder="Ví dụ: NGUYEN VAN A" /></Field>
+        <Field label="Hướng dẫn thanh toán gửi cho học sinh"><textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Ví dụ: Nội dung chuyển khoản, thời hạn xác nhận…" /></Field>
+        <button className="secondary" disabled={saveInstructions.isPending}>Lưu thông tin thanh toán</button>
+        <div className="sepay-status">
+          <b>Thanh toán tự động (SePay): {bank.data?.sepayConfigured ? "đã kết nối" : "chưa kết nối"}</b>
+          {bank.data?.sepayConfigured
+            ? <><p>Tiền vào đúng tài khoản + đúng mã đơn sẽ tự kích hoạt Học sinh Plus, cộng lượt Trộn đề hoặc cấp mã Khóa học.</p><p>URL webhook: <code>{bank.data?.webhookUrl ?? ""}</code> <button type="button" className="secondary" onClick={() => copyText(bank.data?.webhookUrl ?? "", "webhook")}>{copied === "webhook" ? "Đã sao chép" : "Sao chép"}</button></p></>
+            : <p><b>Thanh toán tự động đang tắt.</b> Đơn mua sẽ được xác nhận thủ công sau khi đối chiếu tiền vào tài khoản.</p>}
+        </div>
+      </>}
+    </form>
+  );
+
+  const courseOrdersNode = orders.isPending
+    ? <div className="loading">Đang tải đơn khóa học…</div>
+    : orders.data?.orders.length
+      ? <div className="order-list">{orders.data.orders.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.expiresAt && orderItem.status === "pending" ? <small>Hết hạn: {new Date(orderItem.expiresAt).toLocaleString("vi-VN")}</small> : null}{orderItem.claimedPaidAt && orderItem.status === "pending" ? <small> · Học sinh báo đã chuyển khoản: {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b>{orderItem.courseTitle}</b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · xác nhận tay"}</span> : <button className="primary" onClick={() => markPaid.mutate(orderItem.id)}>Xác nhận đã trả</button>}</div></article>)}</div>
+      : <div className="inline-empty"><b>Chưa có đơn đăng ký khóa học.</b><span>Đơn mới sẽ xuất hiện khi học sinh đăng ký khóa đang mở bán.</span></div>;
+
+  return <section className="orders">
+    <header className="section-head">
+      <div><span className="step-no">03</span><h1>Trung tâm Quản trị Thu phí &amp; Thanh toán</h1></div>
+      <p>Quản lý tập trung Học sinh Plus, Trộn đề Giáo viên, Đơn Khóa học và cổng SePay trên một nguồn dữ liệu duy nhất.</p>
+    </header>
+    <BillingAdminCenter
+      courseOrdersNode={courseOrdersNode}
+      bankSettingsNode={bankSettingsNode}
+      courseOrdersCount={orders.data?.orders.length ?? 0}
+    />
+  </section>;
 }
 
 function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }: { courses: CourseSummary[]; onOpen: (id: number) => void; ownerPreview: boolean; compact?: boolean; enrolledIds?: Set<number> }) {

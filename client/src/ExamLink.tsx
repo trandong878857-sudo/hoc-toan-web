@@ -23,6 +23,7 @@ import { formatActionError, toast } from "./Toast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { PreExamFormulaGate } from "./PreExamFormulaGate";
+import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 
 export function parseExamLinkToken(): string {
   try {
@@ -500,6 +501,32 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const [tabWarning, setTabWarning] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [loadingResult, setLoadingResult] = useState(false);
+  const [unlockedExplanations, setUnlockedExplanations] = useState<Record<string, string>>({});
+  const plusStatus = useStudentPlusStatus({
+    sessionToken: sessionToken || undefined,
+    accessCode: studentAccessCode || undefined,
+    enabled: Boolean(result && (sessionToken || studentAccessCode)),
+  });
+  const unlockExplanation = useMutation({
+    mutationFn: (questionKey: string) =>
+      api.unlockQuestionExplanation({
+        questionKey,
+        sessionToken: sessionToken || undefined,
+        accessCode: studentAccessCode || undefined,
+      }),
+    onSuccess: (res) => {
+      setUnlockedExplanations((prev) => ({ ...prev, [res.questionKey]: res.explanationTex }));
+      void queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
+    },
+    onError: (err) => {
+      const msg = formatActionError(err);
+      if (/hết .* lượt|Plus/i.test(msg)) {
+        openStudentPlusModal(msg);
+      } else {
+        toast.fromError(err, "Chưa mở được lời giải chi tiết");
+      }
+    },
+  });
 
   // Bảng đáp án: ô đang xem + thu gọn/mở rộng. "current" là
   // câu vừa bấm trong bảng (mặc định câu 1) — app chưa từng theo dõi câu
@@ -1092,13 +1119,57 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
               </b>
               {item.essayGraded && item.essayComment ? <p className="form-note" style={{ margin: "4px 0" }}><b>Nhận xét của giáo viên:</b> {item.essayComment}</p> : null}
               {!hideThisAnswer && !rapidLocked && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
-              {!hideThisAnswer && !rapidLocked && item.explanationTex ? <MathText>{item.explanationTex}</MathText> : null}
+              {!hideThisAnswer && !rapidLocked ? (() => {
+                const expTex = item.explanationTex || (item.questionKey ? unlockedExplanations[item.questionKey] ?? "" : "");
+                if (expTex) return <MathText>{expTex}</MathText>;
+                if (item.explanationLocked && item.questionKey) {
+                  const limit = plusStatus.data?.limits.freeExplanationsPerDay ?? 3;
+                  const used = plusStatus.data?.quotasToday.unlockedExplanationsCount ?? 0;
+                  const remaining = Math.max(0, limit - used);
+                  if (plusStatus.data?.isPlus || remaining > 0) {
+                    return <div className="explanation-unlock-row">
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={unlockExplanation.isPending}
+                        onClick={() => unlockExplanation.mutate(item.questionKey!)}
+                      >
+                        {unlockExplanation.isPending
+                          ? "Đang mở lời giải…"
+                          : `Xem lời giải chi tiết (còn ${remaining}/${limit} lượt miễn phí hôm nay)`}
+                      </button>
+                    </div>;
+                  }
+                  return <div className="explanation-plus-card">
+                    <span>⚡ Mở toàn bộ lời giải chi tiết &amp; Gia sư AI với Học Tốt Plus</span>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() =>
+                        openStudentPlusModal(
+                          `Hôm nay em đã dùng hết ${limit} lượt xem lời giải chi tiết miễn phí. Nâng cấp Học Tốt Plus để mở toàn bộ lời giải ngay tại đây!`,
+                        )
+                      }
+                    >
+                      Nâng cấp Plus
+                    </button>
+                  </div>;
+                }
+                return null;
+              })() : null}
               {!hideThisAnswer && item.correct === false ? <AdaptiveWrongHelp questionId={item.questionId} adaptive={item.adaptive} accessCode={studentAccessCode || undefined} sessionToken={sessionToken || undefined} /> : null}
             </div> : <p className="form-note">Chưa có kết quả chấm cho câu này.</p>}
           </fieldset></Fragment>;
         })}</div> : showAnswers ? <p className="form-note">Bài này không có phần chấm theo từng câu để đối chiếu.</p> : <p className="form-note">Giáo viên đã tắt phần xem đáp án — em chỉ xem được điểm tổng.</p>}
       </>}
-    </section></>);
+    </section>
+    <StudentPlusModal
+      sessionToken={sessionToken || undefined}
+      accessCode={studentAccessCode || undefined}
+      onUpgraded={() => {
+        if (resultAttemptId !== null) void refreshResult(resultAttemptId);
+      }}
+    /></>);
   }
 
   // Màn hình chờ mở lượt làm bài (đã đăng nhập, chưa có lượt làm bài).

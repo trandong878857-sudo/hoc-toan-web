@@ -8,6 +8,7 @@ import { SharedStemBlock, stemGroupStarts } from "./SharedStem";
 import { ExamShareCodePanel, ExamShareLinksPanel } from "./ExamSharePanels"; // Đợt 2 (05/12): tách khỏi QuestionBank để phá vòng import tròn
 import { FloatingBackButton } from "./FloatingBack";
 import { formatActionError, toast } from "./Toast";
+import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { GENERIC_MILESTONES } from "./schoolYear";
 
 // Kỳ hiện tại suy từ mốc năm học (schoolYear.ts là nguồn mốc duy
@@ -1084,6 +1085,11 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     },
     onError: (error) => toast.fromError(error, "Chưa đổi được hiển thị của đề"),
   });
+  const studentPlus = useStudentPlusStatus({
+    sessionToken,
+    accessCode,
+    enabled: mode === "student" && Boolean(sessionToken || accessCode),
+  });
   const takeExam = useMutation({
     mutationFn: () => api.getOrCreateSelfServiceExamLink({ libraryExamId: examId }),
     onSuccess: (result) => { window.location.href = `/thi/${result.token}`; },
@@ -1192,6 +1198,13 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         // trước, lưu xong mới chạy tiếp vào bài thi (resume) — không văng
         // về Thư viện. GV / khách không có hồ sơ thì vào thẳng như cũ.
         if (mode === "student" && profileCompleted === false && onRequireProfile) { onRequireProfile(() => takeExam.mutate()); return; }
+        const ps = studentPlus.data;
+        if (mode === "student" && ps && ps.billingEnabled && !ps.isPlus && ps.quotasToday.selfExamsStarted >= ps.limits.freeExamsPerDay) {
+          openStudentPlusModal(
+            `Hôm nay em đã dùng hết ${ps.limits.freeExamsPerDay} lượt tự luyện đề miễn phí trong Thư viện. Nâng cấp Học Tốt Plus để luyện không giới hạn, hoặc hẹn ngày mai tiếp tục miễn phí nhé!`,
+          );
+          return;
+        }
         takeExam.mutate();
       }}>{takeExam.isPending ? "Đang mở đề…" : "Làm bài thi này"}</button>
       <span>{data.questions.length} câu — bấm để vào làm bài</span>

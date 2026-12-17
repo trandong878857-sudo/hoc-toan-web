@@ -4561,3 +4561,344 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   color: var(--accent);
   line-height: 1.4;
 }
+
+/* ===== Học Tốt Plus Modal, Badges & Trung tâm Quản trị Thu phí ===== */
+.student-plus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: .76rem;
+  font-weight: 800;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(234, 88, 12, 0.16));
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+[data-theme="dark"] .student-plus-pill {
+  color: #fde68a;
+}
+.student-plus-upgrade-pill {
+  margin-top: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 800;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  cursor: pointer;
+}
+.student-plus-upgrade-pill:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.student-plus-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 23, 42, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.student-plus-modal {
+  width: min(680px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px 22px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.28);
+  display: grid;
+  gap: 14px;
+}
+.student-plus-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.student-plus-head h2 {
+  margin: 4px 0 0;
+  font-size: 1.2rem;
+  line-height: 1.3;
+}
+.student-plus-kicker {
+  display: inline-block;
+  font-size: .72rem;
+  font-weight: 850;
+  letter-spacing: .08em;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+[data-theme="dark"] .student-plus-kicker {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+.student-plus-close {
+  font-size: 1.1rem;
+  padding: 4px 8px;
+}
+.student-plus-reason {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: .88rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+[data-theme="dark"] .student-plus-reason {
+  background: rgba(234, 88, 12, 0.16);
+  border-color: rgba(234, 88, 12, 0.35);
+  color: #fdba74;
+}
+.student-plus-perks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: .9rem;
+}
+.student-plus-pkg-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+.student-plus-pkg-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+}
+.student-plus-pkg-card h3 {
+  margin: 0;
+  font-size: .96rem;
+  line-height: 1.3;
+}
+.student-plus-pkg-badge {
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.student-plus-pkg-price {
+  font-size: 1.3rem;
+  font-weight: 850;
+  color: var(--accent);
+}
+.student-plus-pkg-card small {
+  color: var(--dim);
+  font-size: .8rem;
+}
+.student-plus-checkout {
+  display: grid;
+  gap: 14px;
+}
+.student-plus-checkout-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.student-plus-checkout-top b { display: block; }
+.student-plus-checkout-top small { color: var(--dim); }
+.student-plus-sepay-btn {
+  width: 100%;
+  font-size: .98rem;
+  padding-block: 12px;
+}
+.student-plus-qr-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+.student-plus-qr-box {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  color: #334155;
+  font-size: .78rem;
+}
+.student-plus-bank-rows {
+  flex: 1 1 260px;
+  display: grid;
+  gap: 9px;
+}
+.student-plus-copy-row {
+  display: grid;
+  gap: 3px;
+  font-size: .84rem;
+}
+.student-plus-copy-row > span { color: var(--dim); font-size: .78rem; }
+.student-plus-copy-val {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.student-plus-copy-val code {
+  font-weight: 800;
+  font-size: .92rem;
+}
+.student-plus-poll-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: .84rem;
+  color: var(--dim);
+}
+.student-plus-success {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding-block: 12px;
+}
+.explanation-unlock-row {
+  margin-top: 8px;
+}
+.explanation-plus-card {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #78350f;
+  font-size: .88rem;
+  font-weight: 700;
+}
+[data-theme="dark"] .explanation-plus-card {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+.adaptive-quota-err {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.formula-card-locked {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--surface-2);
+  font-size: .86rem;
+  color: var(--dim);
+}
+
+/* Trung tâm Quản trị Thu phí 4 tab */
+.billing-admin-center {
+  display: grid;
+  gap: 16px;
+}
+.billing-admin-tabs {
+  flex-wrap: wrap;
+}
+.billing-tab-stack {
+  display: grid;
+  gap: 16px;
+}
+.billing-card {
+  display: grid;
+  gap: 12px;
+}
+.billing-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.billing-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.billing-switches {
+  display: grid;
+  gap: 9px;
+}
+.billing-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-weight: 650;
+  font-size: .9rem;
+}
+.billing-quota-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+.billing-quota-grid label {
+  display: grid;
+  gap: 5px;
+  font-size: .82rem;
+  font-weight: 700;
+}
+.billing-pkg-table-wrap {
+  overflow-x: auto;
+}
+.billing-pkg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .86rem;
+}
+.billing-pkg-table th,
+.billing-pkg-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.billing-pkg-table th {
+  color: var(--dim);
+  font-size: .75rem;
+  text-transform: uppercase;
+}
+.billing-pkg-table input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 90px;
+}
+.billing-grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.billing-grant-row input[type="email"] {
+  flex: 1 1 220px;
+}
