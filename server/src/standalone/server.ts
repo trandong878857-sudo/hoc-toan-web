@@ -25,6 +25,7 @@ import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texSh
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import { seedFormulaCards } from "../adaptive/formulaService";
+import { ensurePrecisionSchema } from "../adaptive/precisionEngine";
 import { ensureStudentPlusSchema } from "../studentPlusService";
 import {
   createOwnerSession,
@@ -51,6 +52,7 @@ const ACTION_TIMEOUT_MS = 3_600_000;
 const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
 ensureStudentPlusSchema(rt.db);
+ensurePrecisionSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;

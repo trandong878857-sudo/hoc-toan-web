@@ -106,6 +106,69 @@ import {
   seedFormulaCards,
   shouldEnrichFormulaSummary,
 } from "./adaptive/formulaService";
+import {
+  allowedFormulaTiersForScore,
+  buildBlueprintAiPrompt,
+  chapterOfLessonCode,
+  classroomBlueprintAiSchema,
+  computePacedLessonScope,
+  defaultStartAnchors,
+  ensurePrecisionSchema,
+  filterCodesToGrade,
+  inferExamGradeFromContent,
+  inferExamTermFromContent,
+  isStartOfSchoolYearWindow,
+  isVactExamContent,
+  lessonTitleForCode,
+  normalizeSchoolKey,
+  passesStudentGradeFirewall,
+  PRECISION_CHAPTERS,
+  predictUpcomingExam,
+  TERM_LESSON_SCOPES,
+  validCodesSetForGrade,
+  type GradeCode,
+  type PrecisionTermCode,
+} from "./adaptive/precisionEngine";
+
+// Khóa chống lặp khi phân loại ngầm bằng AI các đề thư viện mơ hồ khối lớp (mỗi đề tối đa 1 lần / phiên chạy)
+const ambiguousExamAiAttempted = new Set<number>();
+
+async function classifyAmbiguousLibraryExamsInBackground(
+  ctx: Ctx,
+  items: Array<{ id: number; title: string; examType: string; prompts: string[] }>,
+): Promise<void> {
+  const todo = items.filter((item) => !ambiguousExamAiAttempted.has(item.id)).slice(0, 3);
+  if (!todo.length) return;
+  const db = ctx.db<typeof schema>();
+  const gradeAiSchema = z.object({
+    grade: z.enum(["10", "11", "12", "unknown"]),
+    term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", ""]).default(""),
+  });
+  for (const item of todo) {
+    ambiguousExamAiAttempted.add(item.id);
+    try {
+      const sample = item.prompts.slice(0, 6).map((p, i) => `Câu ${i + 1}: ${p.slice(0, 240)}`).join("\n");
+      const res = await aiComplete(ctx, {
+        prompt: [
+          "Phân loại khối lớp Toán THPT (10, 11 hoặc 12) cho đề thi dưới đây. Chỉ trả JSON {\"grade\":\"10\"|\"11\"|\"12\"|\"unknown\",\"term\":\"GK1\"|\"HK1\"|\"GK2\"|\"HK2\"|\"THPT\"|\"VACT\"|\"\"}.",
+          `Tiêu đề: ${item.title}`,
+          `Loại kỳ thi: ${item.examType}`,
+          sample ? `Các câu mẫu:\n${sample}` : "",
+        ].filter(Boolean).join("\n"),
+        schema: gradeAiSchema,
+        deadlineMs: 18_000,
+      });
+      if (res.grade === "10" || res.grade === "11" || res.grade === "12") {
+        await db.update(schema.libraryExams).set({
+          inferredGrade: res.grade,
+          ...(res.term ? { inferredTerm: res.term } : {}),
+        }).where(eq(schema.libraryExams.id, item.id));
+      }
+    } catch {
+      // Bỏ qua lặng lẽ nếu AI bận — không ảnh hưởng tốc độ tải thư viện
+    }
+  }
+}
 
 // Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
 // trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
@@ -5613,6 +5676,7 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, run: (item: T
 
 async function studentByCode(ctx: Ctx, accessCode: string) {
   const db = ctx.db<typeof schema>();
+  ensurePrecisionSchema(db);
   const accessCodeHash = await hashAccessCode(accessCode);
   const [student] = await db.select().from(schema.students).where(eq(schema.students.accessCodeHash, accessCodeHash)).limit(1);
   if (student) return student;
@@ -5699,6 +5763,14 @@ const studentProfileSchema = z.object({
   academicTier: z.string(), academicTierLabel: z.string(),
   strongDomains: z.array(z.string()), weakDomains: z.array(z.string()),
   intakeCompleted: z.boolean(), intakeAiNote: z.string(),
+  // Cam kết lộ trình 3 tab & neo tiến độ học trên lớp (migration 0066).
+  commitmentCompleted: z.boolean().optional(),
+  targetMathScore: z.number().nullable().optional(),
+  currentAlgebraCode: z.string().optional(),
+  currentGeometryCode: z.string().optional(),
+  progressAnchoredAt: z.number().nullable().optional(),
+  upcomingExamKind: z.string().optional(),
+  upcomingExamDate: z.string().optional(),
 });
 
 // Hồ sơ học tập của một học sinh, đọc từ hàng students (migration 0042).
@@ -5728,6 +5800,13 @@ function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
     weakDomains: parseCodes(student.weakDomainsJson),
     intakeCompleted: student.intakeCompleted ?? false,
     intakeAiNote: student.intakeAiNote ?? "",
+    commitmentCompleted: student.commitmentCompleted ?? false,
+    targetMathScore: student.targetMathScore ?? null,
+    currentAlgebraCode: student.currentAlgebraCode ?? "",
+    currentGeometryCode: student.currentGeometryCode ?? "",
+    progressAnchoredAt: student.progressAnchoredAt ? student.progressAnchoredAt.getTime() : null,
+    upcomingExamKind: student.upcomingExamKind ?? "",
+    upcomingExamDate: student.upcomingExamDate ?? "",
   };
 }
 
@@ -5876,6 +5955,7 @@ async function loadStudentDashboard(ctx: Ctx, student: StudentRow): Promise<z.in
 
 async function studentBySession(ctx: Ctx, sessionToken: string) {
   const db = ctx.db<typeof schema>();
+  ensurePrecisionSchema(db);
   const tokenHash = await sha256Hex(sessionToken.trim());
   const [session] = await db.select().from(schema.studentSessions).where(eq(schema.studentSessions.tokenHash, tokenHash)).limit(1);
   if (!session || session.expiresAt.getTime() <= Date.now()) throw new Error("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại bằng email.");
@@ -6082,6 +6162,7 @@ async function loadVideoProgressForStudent(ctx: Ctx, studentId: number): Promise
 type LibraryViewer = { student: StudentRow | null; canManage: boolean; isTeacher: boolean; teacherId: number; ownerIds: number[] | null; isOwner: boolean };
 
 async function resolveLibraryViewer(ctx: Ctx, args: { accessCode?: string; sessionToken?: string; teacherToken?: string }): Promise<LibraryViewer> {
+  ensurePrecisionSchema(ctx.db<typeof schema>());
   let student: StudentRow | null = null;
   if (args.sessionToken) {
     try { student = await studentBySession(ctx, args.sessionToken); } catch { student = null; }
@@ -12299,6 +12380,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
       // Đăng ký tài khoản miễn phí (Alpha 13/12): không cần mua khóa,
       // không cần mã lớp/mã đăng ký. courseId chỉ còn là ngữ cảnh khi
       // đăng ký ngay tại trang khóa (để gán khối lớp gợi ý), không phải
@@ -16360,7 +16442,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           .where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"), inArray(schema.libraryExams.ownerId, viewer.ownerIds?.length ? viewer.ownerIds : [0])))
           .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id));
       const visible = rows;
-      const questionRows = visible.length ? await db.select({ id: schema.libraryExamQuestions.id, examId: schema.libraryExamQuestions.examId, section: schema.libraryExamQuestions.section, level: schema.libraryExamQuestions.level, bankQuestionId: schema.libraryExamQuestions.bankQuestionId }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id))) : [];
+      const questionRows = visible.length ? await db.select({ id: schema.libraryExamQuestions.id, examId: schema.libraryExamQuestions.examId, section: schema.libraryExamQuestions.section, level: schema.libraryExamQuestions.level, bankQuestionId: schema.libraryExamQuestions.bankQuestionId, promptTex: schema.libraryExamQuestions.promptTex }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id))) : [];
       // Mức độ khó ưu tiên question_adaptive_meta.difficulty_level,
       // fallback level gốc của câu (examRanking) — meta thư viện thưa
       // nên nạp một lượt theo nguồn.
@@ -16379,6 +16461,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const sectionsByExam = new Map<number, string[]>();
       const levelsByExam = new Map<number, number[]>();
       const bankIdsByExam = new Map<number, number[]>();
+      const promptsByExam = new Map<number, string[]>();
+      const metaCodesByExam = new Map<number, Set<string>>();
       for (const row of questionRows) {
         countByExam.set(row.examId, (countByExam.get(row.examId) ?? 0) + 1);
         const list = sectionsByExam.get(row.examId) ?? [];
@@ -16387,6 +16471,19 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const levels = levelsByExam.get(row.examId) ?? [];
         levels.push(metaLevelByQuestion.get(row.id) ?? row.level);
         levelsByExam.set(row.examId, levels);
+        if (row.promptTex) {
+          const pList = promptsByExam.get(row.examId) ?? [];
+          if (pList.length < 15) {
+            pList.push(row.promptTex);
+            promptsByExam.set(row.examId, pList);
+          }
+        }
+        const qCodes = metaCodesByQuestion.get(row.id) ?? [];
+        if (qCodes.length) {
+          const set = metaCodesByExam.get(row.examId) ?? new Set<string>();
+          for (const c of qCodes) set.add(c);
+          metaCodesByExam.set(row.examId, set);
+        }
         if (row.bankQuestionId !== null) {
           const ids = bankIdsByExam.get(row.examId) ?? [];
           ids.push(row.bankQuestionId);
@@ -16394,7 +16491,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         }
       }
       // Khối của từng đề: khối chiếm đa số trong các câu đã vào ngân hàng;
-      // đề không có câu nào trong ngân hàng thì suy từ loại kỳ thi.
+      // nếu chưa liên kết bank_questions thì suy từ examType -> inferredGrade cache ->
+      // inferExamGradeFromContent(title, examType, prompts) và ghi cache vào library_exams.
       const allBankIds = [...new Set([...bankIdsByExam.values()].flat())];
       const bankGradeById = new Map<number, string>();
       const bankLessonById = new Map<number, { grade: string; lesson: string }>();
@@ -16406,15 +16504,57 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         }
       }
       const gradeByExam = new Map<number, string | null>();
+      const ambiguousForAi: Array<{ id: number; title: string; examType: string; prompts: string[] }> = [];
       for (const row of visible) {
         const bankGrades = (bankIdsByExam.get(row.id) ?? []).map((id) => gradeOfBankGrade(bankGradeById.get(id) ?? "")).filter((value): value is string => value !== null);
+        let resolvedGrade: string | null = null;
         if (bankGrades.length) {
           const counts = new Map<string, number>();
           for (const value of bankGrades) counts.set(value, (counts.get(value) ?? 0) + 1);
-          gradeByExam.set(row.id, [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null);
-        } else {
-          gradeByExam.set(row.id, gradeOfExamType(row.examType));
+          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
         }
+        if (!resolvedGrade) {
+          resolvedGrade = gradeOfExamType(row.examType);
+        }
+        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
+          resolvedGrade = row.inferredGrade;
+        }
+        const prompts = promptsByExam.get(row.id) ?? [];
+        if (!resolvedGrade) {
+          const inferred = inferExamGradeFromContent(row.title, row.examType, prompts);
+          if (inferred.grade) {
+            resolvedGrade = inferred.grade;
+          } else {
+            ambiguousForAi.push({ id: row.id, title: row.title, examType: row.examType, prompts });
+          }
+        }
+        gradeByExam.set(row.id, resolvedGrade);
+
+        // Lưu cache inferred_grade / inferred_term / covered_codes_json nếu vừa suy ra mới
+        const inferredTerm = row.inferredTerm || inferExamTermFromContent(row.title, row.examType);
+        const bankCodes = new Set<string>(metaCodesByExam.get(row.id) ?? []);
+        for (const id of bankIdsByExam.get(row.id) ?? []) {
+          const bl = bankLessonById.get(id);
+          if (bl) {
+            const code = knowledgeCodeFromBankLesson(bl.grade, bl.lesson);
+            if (code) bankCodes.add(code);
+          }
+        }
+        const nextCodesJson = bankCodes.size > 0 ? JSON.stringify([...bankCodes]) : (row.coveredCodesJson || "[]");
+        if (
+          (resolvedGrade && resolvedGrade !== row.inferredGrade) ||
+          (inferredTerm && inferredTerm !== row.inferredTerm) ||
+          (bankCodes.size > 0 && nextCodesJson !== row.coveredCodesJson)
+        ) {
+          void db.update(schema.libraryExams).set({
+            ...(resolvedGrade ? { inferredGrade: resolvedGrade } : {}),
+            ...(inferredTerm ? { inferredTerm } : {}),
+            ...(bankCodes.size > 0 ? { coveredCodesJson: nextCodesJson } : {}),
+          }).where(eq(schema.libraryExams.id, row.id)).catch(() => undefined);
+        }
+      }
+      if (ambiguousForAi.length > 0) {
+        void classifyAmbiguousLibraryExamsInBackground(ctx, ambiguousForAi);
       }
       // Dòng tóm tắt chương/bài của từng đề (từ mã bài các câu đã vào ngân
       // hàng, fallback tách từ tên đề) — tính gọn trên dữ liệu đã nạp sẵn,
@@ -16504,11 +16644,25 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const schoolYears = [...new Set(visible.map((row) => row.schoolYear).filter(Boolean))].sort((a, b) => b.localeCompare(a, "vi"));
       const examTypes = [...new Set(visible.map((row) => row.examType).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
       const query = (args.search ?? "").toLocaleLowerCase("vi");
-      // Đề không gắn trường/tỉnh là đề chung (đề VACT, đề nhập từ file) nên
-      // hiện trong mọi phạm vi — không thì học sinh vừa lưu trường xong là
-      // thư viện mặc định "Đề của trường em" trống trơn dù đề vẫn có đó.
+      const studentFirewallProfile = viewer.student ? profileOf(viewer.student) : null;
+      const firewallStudentGrade =
+        studentFirewallProfile?.grade === "10" ||
+        studentFirewallProfile?.grade === "11" ||
+        studentFirewallProfile?.grade === "12"
+          ? studentFirewallProfile.grade
+          : null;
+      // TƯỜNG LỬA KHỐI CỨNG (migration 0066): Khi học sinh có khối lớp (10/11/12),
+      // CHỈ giữ đề khớp đúng studentGrade — kể cả đề chung province="" & school="".
+      // Lớp 10/11 tuyệt đối 0% nhận đề 12, TN THPT hay V-ACT; Lớp 12 chỉ nhận V-ACT khi quan tâm vact/dgnl.
       const filtered = visible.filter((row) =>
-        (!args.province || row.province === args.province || row.province === "")
+        (!firewallStudentGrade ||
+          passesStudentGradeFirewall({
+            studentGrade: firewallStudentGrade,
+            examGrade: gradeByExam.get(row.id) ?? null,
+            isVact: isVactExamContent(row.title, row.examType),
+            examInterests: studentFirewallProfile?.examInterests ?? [],
+          }))
+        && (!args.province || row.province === args.province || row.province === "")
         && (!args.school || row.school === args.school || row.school === "")
         && (!args.schoolYear || row.schoolYear === args.schoolYear)
         && (!args.examType || row.examType === args.examType)
@@ -21655,11 +21809,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   listFormulaHandbook: defineAction({
-    description: "Lấy Sổ tay Công thức 3 tầng lọc theo khối lớp, tầng và từ khóa, kèm độ nhớ hiệu dụng Ebbinghaus (pEffective) và trạng thái mastered/fading/need_review.",
+    description: "Lấy Sổ tay Công thức 3 tầng lọc theo khối lớp, tầng và từ khóa, kèm độ nhớ hiệu dụng Ebbinghaus (pEffective) và trạng thái mastered/fading/need_review. Mặc định khóa cứng đúng khối, phạm vi đã học/sắp thi và tầng vừa học lực cho học sinh (trừ khi bật showAllArchive).",
     request: z.object({
       grade: z.enum(["10", "11", "12", "V-ACT"]).optional(),
       tier: z.enum(["core", "fast_trick", "param_m"]).optional(),
       search: z.string().trim().max(120).optional(),
+      showAllArchive: z.boolean().optional(),
       sessionToken: z.string().trim().min(20).max(200).optional(),
       accessCode: z.string().trim().min(4).max(20).optional(),
     }),
@@ -21690,25 +21845,25 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
       seedFormulaCards(db);
 
-      let loggedStudentId: number | null = null;
+      let loggedStudent: StudentRow | null = null;
       if (args.sessionToken) {
         try {
-          const stu = await studentBySession(ctx, args.sessionToken);
-          loggedStudentId = stu.id;
+          loggedStudent = await studentBySession(ctx, args.sessionToken);
         } catch {
-          loggedStudentId = null;
+          loggedStudent = null;
         }
       }
-      if (loggedStudentId === null && args.accessCode) {
+      if (!loggedStudent && args.accessCode) {
         try {
-          const stu = await studentByCode(ctx, args.accessCode);
-          loggedStudentId = stu.id;
+          loggedStudent = await studentByCode(ctx, args.accessCode);
         } catch {
-          loggedStudentId = null;
+          loggedStudent = null;
         }
       }
+      const loggedStudentId = loggedStudent?.id ?? null;
 
       const masteryBySlug = new Map<string, typeof schema.studentFormulaMastery.$inferSelect>();
       if (loggedStudentId !== null) {
@@ -21723,12 +21878,53 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const q = args.search ? normalizeSearchText(args.search) : "";
       const nowMs = Date.now();
 
+      // Khóa cứng khối + phạm vi đã học/sắp thi + tầng theo học lực khi là học sinh và không xem kho mở rộng
+      const stuProfile = loggedStudent ? profileOf(loggedStudent) : null;
+      const stuGrade: GradeCode | null =
+        stuProfile?.grade === "10" || stuProfile?.grade === "11" || stuProfile?.grade === "12"
+          ? stuProfile.grade
+          : null;
+      const enforceStudentPrecision = Boolean(stuGrade) && !args.showAllArchive;
+      const stuScore = loggedStudent ? (loggedStudent.recentMathScore ?? loggedStudent.latestMathScore ?? null) : null;
+      const allowedTiers = enforceStudentPrecision ? new Set(allowedFormulaTiersForScore(stuScore)) : null;
+
+      let scopeCodeSet: Set<string> | null = null;
+      if (enforceStudentPrecision && stuGrade && loggedStudent && !q) {
+        const upcoming = predictUpcomingExam(stuGrade, loggedStudent.schoolName ?? "", new Date(nowMs), {
+          examKind: loggedStudent.upcomingExamKind ?? "",
+          examDate: loggedStudent.upcomingExamDate ?? "",
+        });
+        const paced = computePacedLessonScope({
+          grade: stuGrade,
+          currentAlgebraCode: loggedStudent.currentAlgebraCode ?? "",
+          currentGeometryCode: loggedStudent.currentGeometryCode ?? "",
+          progressAnchoredAt: loggedStudent.progressAnchoredAt ? loggedStudent.progressAnchoredAt.getTime() : null,
+          upcomingExamKind: upcoming.examKind,
+          daysToExam: upcoming.daysToExam,
+          nowMs,
+        });
+        scopeCodeSet = new Set([...paced.learnedCodes, ...paced.aheadCodes, ...paced.examScopeCodes]);
+      }
+
       let mastered = 0;
       let fading = 0;
       let needReview = 0;
 
-      const filtered = allCards.filter((card) => {
-        if (args.grade && card.grade !== args.grade) return false;
+      const baseFiltered = allCards.filter((card) => {
+        if (enforceStudentPrecision && stuGrade) {
+          const allowVact =
+            stuGrade === "12" &&
+            args.grade === "V-ACT" &&
+            (stuProfile?.examInterests ?? []).some((i) => i === "vact" || i === "dgnl");
+          if (allowVact) {
+            if (card.grade !== "V-ACT") return false;
+          } else if (card.grade !== stuGrade) {
+            return false;
+          }
+          if (allowedTiers && !allowedTiers.has(card.tier)) return false;
+        } else {
+          if (args.grade && card.grade !== args.grade) return false;
+        }
         if (args.tier && card.tier !== args.tier) return false;
         if (q) {
           const hay = normalizeSearchText(
@@ -21738,6 +21934,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
         return true;
       });
+
+      const scopedFiltered =
+        scopeCodeSet && scopeCodeSet.size > 0
+          ? baseFiltered.filter((c) => c.grade === "V-ACT" || scopeCodeSet!.has(c.knowledgeCode))
+          : baseFiltered;
+      const filtered = scopedFiltered.length > 0 ? scopedFiltered : baseFiltered;
 
       const plusStatus = getStudentPlusStatus(db, loggedStudentId);
       const lockAdvanced = plusStatus.billingEnabled && plusStatus.limits.lockAdvancedFormulas && !plusStatus.isPlus;
@@ -22511,6 +22713,1546 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         sessionId: args.sessionId,
         studentId: student.id,
       });
+    },
+  }),
+
+  // ===== Cam kết Lộ trình 3 Tab & Trung tâm Hôm nay / Kho Ôn thi (migration 0066) =====
+
+  saveStudentCommitmentProfile: defineAction({
+    description: "Lưu hồ sơ cam kết 3 tab của học sinh (khối, tỉnh, trường, điểm gần nhất & điểm mục tiêu, vị trí bài Đại số & Hình học trên lớp, ngày thi sắp tới). Tự động gán Bài 1 đầu năm trong giai đoạn 01/08–14/09.",
+    request: z.object({
+      ...studentCredsInput,
+      grade: z.enum(["10", "11", "12"]),
+      province: z.string().trim().min(2).max(120),
+      schoolName: z.string().trim().min(2).max(160),
+      recentMathScore: z.number().min(0).max(10),
+      targetMathScore: z.number().min(0).max(10),
+      currentAlgebraCode: z.string().trim().max(20).optional(),
+      currentGeometryCode: z.string().trim().max(20).optional(),
+      upcomingExamKind: z.enum(["GK1", "HK1", "GK2", "HK2"]).optional(),
+      upcomingExamDate: z.string().trim().max(20).optional(),
+      examInterests: z.array(z.enum(["tn", "vact", "dgnl"])).max(3).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      profile: studentProfileSchema,
+      upcomingExam: z.object({
+        examKind: z.enum(["GK1", "HK1", "GK2", "HK2"]),
+        examDate: z.string(),
+        daysToExam: z.number(),
+        label: z.string(),
+        schoolNote: z.string(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
+
+      const now = new Date();
+      const validCodes = validCodesSetForGrade(args.grade);
+      let algCode = (args.currentAlgebraCode ?? "").trim();
+      let geoCode = (args.currentGeometryCode ?? "").trim();
+
+      if (isStartOfSchoolYearWindow(now)) {
+        const defaults = defaultStartAnchors(args.grade);
+        if (!algCode || !validCodes.has(algCode)) algCode = defaults.algebra;
+        if (!geoCode || !validCodes.has(geoCode)) geoCode = defaults.geometry;
+      } else {
+        if (!algCode || !validCodes.has(algCode)) {
+          throw new Error(`Hãy chọn đúng bài Đại số/Giải tích lớp ${args.grade} lớp em đang học.`);
+        }
+        if (!geoCode || !validCodes.has(geoCode)) {
+          throw new Error(`Hãy chọn đúng bài Hình học lớp ${args.grade} lớp em đang học.`);
+        }
+      }
+
+      const upcoming = predictUpcomingExam(args.grade, args.schoolName, now, {
+        examKind: args.upcomingExamKind,
+        examDate: args.upcomingExamDate,
+      });
+
+      const roundedRecent = Math.round(args.recentMathScore * 10) / 10;
+      const roundedTarget = Math.round(args.targetMathScore * 10) / 10;
+      const tier = classifyAcademicTier(roundedRecent).tier;
+      const interests =
+        args.grade === "12"
+          ? args.examInterests !== undefined
+            ? [...new Set(args.examInterests)]
+            : profileOf(student).examInterests
+          : [];
+
+      let schoolId = student.schoolId;
+      const [schoolRow] = await db
+        .select({ id: schema.schools.id })
+        .from(schema.schools)
+        .where(and(eq(schema.schools.province, args.province), eq(schema.schools.name, args.schoolName)))
+        .limit(1);
+      if (schoolRow) schoolId = schoolRow.id;
+
+      await db
+        .update(schema.students)
+        .set({
+          grade: args.grade,
+          province: args.province,
+          schoolName: args.schoolName,
+          schoolId,
+          latestMathScore: roundedRecent,
+          recentMathScore: roundedRecent,
+          targetMathScore: roundedTarget,
+          academicTier: tier,
+          currentAlgebraCode: algCode,
+          currentGeometryCode: geoCode,
+          progressAnchoredAt: now,
+          upcomingExamKind: upcoming.examKind,
+          upcomingExamDate: upcoming.examDate,
+          examInterests: JSON.stringify(interests),
+          commitmentCompleted: true,
+          profileCompleted: true,
+          intakeCompleted: true,
+        })
+        .where(eq(schema.students.id, student.id));
+
+      ctx.invalidateQueries();
+      const [updated] = await db
+        .select()
+        .from(schema.students)
+        .where(eq(schema.students.id, student.id))
+        .limit(1);
+      return {
+        ok: true,
+        profile: profileOf(updated ?? student),
+        upcomingExam: upcoming,
+      };
+    },
+  }),
+
+  parseClassroomBlueprintWithAi: defineAction({
+    description: "Dùng AI đọc ảnh tờ đề cương hoặc tin nhắn Zalo giáo viên dặn để trích cấu trúc đề thi chuẩn lưu vào student_exam_blueprints (chỉ giữ mã bài thuộc đúng khối học sinh).",
+    request: z.object({
+      ...studentCredsInput,
+      imageDataUrl: z.string().max(5_000_000).optional(),
+      textNote: z.string().trim().max(4000).optional(),
+      examKind: z.enum(["KTTX", "GK1", "HK1", "GK2", "HK2", "THPT"]).optional(),
+      examDate: z.string().trim().max(20).optional(),
+    }),
+    response: z.object({
+      blueprint: z.object({
+        id: z.number(),
+        schoolName: z.string(),
+        grade: z.string(),
+        examKind: z.string(),
+        examDate: z.string(),
+        durationMinutes: z.number(),
+        knowledgeCodes: z.array(z.string()),
+        mcCount: z.number(),
+        tfCount: z.number(),
+        saCount: z.number(),
+        essayCount: z.number(),
+        essayNote: z.string(),
+        confirmCount: z.number(),
+      }),
+      summaryLine: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
+
+      const grade = (student.grade ?? "").trim();
+      if (grade !== "10" && grade !== "11" && grade !== "12") {
+        throw new Error("Em hãy hoàn tất chọn Khối lớp trước khi tải đề cương nhé.");
+      }
+      const textNote = (args.textNote ?? "").trim();
+      const rawImg = (args.imageDataUrl ?? "").trim();
+      if (!rawImg && textNote.length < 5) {
+        throw new Error("Hãy chụp/tải ảnh tờ đề cương hoặc dán tin nhắn giáo viên dặn (ít nhất 5 ký tự).");
+      }
+
+      let image: GeminiImage | null = null;
+      if (rawImg) {
+        const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawImg);
+        if (!match) throw new Error("Ảnh đề cương cần định dạng JPEG hoặc PNG.");
+        const mimeType = match[1]!.toLowerCase() as "image/jpeg" | "image/png";
+        const dataBase64 = match[2]!.replace(/\s+/g, "");
+        if (Math.floor((dataBase64.length * 3) / 4) > 3_500_000) {
+          throw new Error("Ảnh đề cương vượt quá 3,5 MB — hãy chụp gọn lại hoặc nén nhẹ rồi thử lại.");
+        }
+        image = { dataBase64, mimeType };
+      }
+
+      const prompt = buildBlueprintAiPrompt({
+        grade,
+        schoolName: student.schoolName ?? "",
+        textNote,
+        examKindHint: args.examKind,
+        examDateHint: args.examDate,
+      });
+
+      const aiRes = await aiComplete(ctx, {
+        prompt,
+        schema: classroomBlueprintAiSchema,
+        images: image ? [image] : undefined,
+        deadlineMs: 45_000,
+      });
+
+      const examKind = args.examKind ?? aiRes.examKind ?? "HK1";
+      const examDate =
+        args.examDate && /^\d{4}-\d{2}-\d{2}$/.test(args.examDate)
+          ? args.examDate
+          : /^\d{4}-\d{2}-\d{2}$/.test(aiRes.examDate.trim())
+            ? aiRes.examDate.trim()
+            : student.upcomingExamDate || "";
+
+      let knowledgeCodes = filterCodesToGrade(grade, aiRes.knowledgeCodes);
+      if (knowledgeCodes.length === 0) {
+        const termKey =
+          examKind === "GK1" || examKind === "HK1" || examKind === "GK2" || examKind === "HK2"
+            ? examKind
+            : "HK1";
+        knowledgeCodes = TERM_LESSON_SCOPES[grade][termKey] ?? [];
+      }
+
+      const nowMs = Date.now();
+      const schoolName = (student.schoolName ?? "").trim();
+      const [existing] = await db
+        .select()
+        .from(schema.studentExamBlueprints)
+        .where(
+          and(
+            eq(schema.studentExamBlueprints.studentId, student.id),
+            eq(schema.studentExamBlueprints.grade, grade),
+            eq(schema.studentExamBlueprints.examKind, examKind),
+          ),
+        )
+        .limit(1);
+
+      let savedId = 0;
+      let confirmCount = 1;
+      if (existing) {
+        confirmCount = existing.confirmCount + 1;
+        await db
+          .update(schema.studentExamBlueprints)
+          .set({
+            schoolName,
+            examDate,
+            durationMinutes: aiRes.durationMinutes,
+            knowledgeCodesJson: JSON.stringify(knowledgeCodes),
+            mcCount: aiRes.mcCount,
+            tfCount: aiRes.tfCount,
+            saCount: aiRes.saCount,
+            essayCount: aiRes.essayCount,
+            essayNote: aiRes.essayNote.trim().slice(0, 400),
+            confirmCount,
+            updatedAt: nowMs,
+          })
+          .where(eq(schema.studentExamBlueprints.id, existing.id));
+        savedId = existing.id;
+      } else {
+        // Nếu cùng trường + khối + kỳ thi đã có bạn cùng trường gửi cấu trúc, tính confirmCount cộng hưởng
+        if (schoolName) {
+          const sameSchoolKey = normalizeSchoolKey(schoolName);
+          const peers = await db
+            .select()
+            .from(schema.studentExamBlueprints)
+            .where(
+              and(
+                eq(schema.studentExamBlueprints.grade, grade),
+                eq(schema.studentExamBlueprints.examKind, examKind),
+              ),
+            );
+          const matchedPeers = peers.filter((p) => normalizeSchoolKey(p.schoolName) === sameSchoolKey);
+          confirmCount = matchedPeers.length + 1;
+        }
+        const [inserted] = await db
+          .insert(schema.studentExamBlueprints)
+          .values({
+            studentId: student.id,
+            schoolName,
+            grade,
+            examKind,
+            examDate,
+            durationMinutes: aiRes.durationMinutes,
+            knowledgeCodesJson: JSON.stringify(knowledgeCodes),
+            mcCount: aiRes.mcCount,
+            tfCount: aiRes.tfCount,
+            saCount: aiRes.saCount,
+            essayCount: aiRes.essayCount,
+            essayNote: aiRes.essayNote.trim().slice(0, 400),
+            confirmCount,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+          })
+          .returning({ id: schema.studentExamBlueprints.id });
+        savedId = inserted?.id ?? 0;
+      }
+
+      // Đồng bộ ngày thi & kỳ thi lên hồ sơ học sinh nếu hợp lệ
+      if (examKind === "GK1" || examKind === "HK1" || examKind === "GK2" || examKind === "HK2") {
+        await db
+          .update(schema.students)
+          .set({
+            upcomingExamKind: examKind,
+            ...(examDate ? { upcomingExamDate: examDate } : {}),
+          })
+          .where(eq(schema.students.id, student.id));
+      }
+
+      const summaryLine =
+        aiRes.summaryLine.trim() ||
+        `${examKind} · ${aiRes.durationMinutes} phút · ${aiRes.mcCount} TN + ${aiRes.tfCount} Đ/S + ${aiRes.saCount} TLN${aiRes.essayCount > 0 ? ` + ${aiRes.essayCount} TL` : ""} (${knowledgeCodes.length} bài)`;
+
+      ctx.invalidateQueries();
+      return {
+        blueprint: {
+          id: savedId,
+          schoolName,
+          grade,
+          examKind,
+          examDate,
+          durationMinutes: aiRes.durationMinutes,
+          knowledgeCodes,
+          mcCount: aiRes.mcCount,
+          tfCount: aiRes.tfCount,
+          saCount: aiRes.saCount,
+          essayCount: aiRes.essayCount,
+          essayNote: aiRes.essayNote.trim().slice(0, 400),
+          confirmCount,
+        },
+        summaryLine,
+      };
+    },
+  }),
+
+  getStudentTodayHub: defineAction({
+    description: "API tổng hợp cho Tab 1 'Hôm nay' của Học sinh: định vị tiến độ trên lớp (+1 tuần đi trước hoặc Nước rút <= 18 ngày), chuỗi 3 bậc cấu trúc đề thi, bài thầy giao gấp, 5–6 công thức Ebbinghaus, đề năm ngoái trường/tỉnh, 1 đề ôn chính (tự sinh đề cá nhân từ ngân hàng nếu thư viện thiếu) và 4 câu gỡ lỗi 3 phút.",
+    request: z.object({ ...studentCredsInput }),
+    response: z.object({
+      studentSummary: z.object({
+        grade: z.string(),
+        province: z.string(),
+        schoolName: z.string(),
+        recentMathScore: z.number().nullable(),
+        targetMathScore: z.number().nullable(),
+        commitmentCompleted: z.boolean(),
+        currentAlgebraCode: z.string(),
+        currentGeometryCode: z.string(),
+        nextAlgebraTitle: z.string(),
+        nextGeometryTitle: z.string(),
+        upcomingExamKind: z.string(),
+        upcomingExamDate: z.string(),
+        upcomingExamLabel: z.string(),
+        daysToExam: z.number(),
+        schoolNote: z.string(),
+      }),
+      phase: z.enum(["ahead", "kttx", "sprint"]),
+      blueprintSource: z.enum(["tier1_blueprint", "tier2_past_exam", "tier3_class_pace"]),
+      blueprintSummary: z.string(),
+      urgentClassTask: z.object({
+        assignmentId: z.number(),
+        taskId: z.number(),
+        title: z.string(),
+        instructions: z.string(),
+        kind: z.enum(["video", "exam", "lesson_quiz", "custom"]),
+        dueOn: z.string().nullable(),
+        examId: z.number().nullable(),
+        videoId: z.number().nullable(),
+        lessonId: z.number().nullable(),
+      }).nullable(),
+      aiBanner: z.object({
+        headline: z.string(),
+        subline: z.string(),
+      }),
+      step1Formulas: z.array(z.object({
+        slug: z.string(),
+        knowledgeCode: z.string(),
+        grade: z.string(),
+        tier: z.enum(["core", "fast_trick", "param_m"]),
+        title: z.string(),
+        formulaTex: z.string(),
+        tipTex: z.string(),
+        pEffective: z.number(),
+        status: z.enum(["mastered", "fading", "need_review"]),
+        locked: z.boolean(),
+      })),
+      step2PastSchoolExam: z.object({
+        libraryExamId: z.number(),
+        title: z.string(),
+        examType: z.string(),
+        school: z.string(),
+        province: z.string(),
+        schoolYear: z.string(),
+        questionCount: z.number(),
+        difficultyLabel: z.string(),
+      }).nullable(),
+      step2PrimaryExam: z.object({
+        sourceKind: z.enum(["library", "generated"]),
+        examId: z.number(),
+        shareToken: z.string().nullable(),
+        title: z.string(),
+        subtitle: z.string(),
+        questionCount: z.number(),
+        durationMinutes: z.number(),
+        difficultyLabel: z.string(),
+        generatedPersonal: z.boolean(),
+      }).nullable(),
+      microDrill3Min: z.object({
+        weakType: z.enum(["multiple_choice", "true_false", "short_answer"]),
+        weakTypeLabel: z.string(),
+        reason: z.string(),
+        questions: z.array(z.object({
+          bankQuestionId: z.number(),
+          questionType: z.enum(["multiple_choice", "true_false", "short_answer"]),
+          level: z.number(),
+          lesson: z.string(),
+          knowledgeCode: z.string(),
+          promptTex: z.string(),
+          options: z.array(z.string()),
+        })),
+      }),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
+      seedFormulaCards(db);
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const stuProfile = profileOf(student);
+      const grade: GradeCode =
+        stuProfile.grade === "10" || stuProfile.grade === "11" || stuProfile.grade === "12"
+          ? stuProfile.grade
+          : "12";
+      const schoolName = (student.schoolName ?? "").trim();
+      const province = (student.province ?? "").trim();
+      const recentScore = student.recentMathScore ?? student.latestMathScore ?? null;
+      const targetScore = student.targetMathScore ?? (recentScore !== null ? Math.min(10, Math.round((recentScore + 1) * 10) / 10) : 8);
+
+      const upcoming = predictUpcomingExam(grade, schoolName, now, {
+        examKind: student.upcomingExamKind ?? "",
+        examDate: student.upcomingExamDate ?? "",
+      });
+      const paced = computePacedLessonScope({
+        grade,
+        currentAlgebraCode: student.currentAlgebraCode ?? "",
+        currentGeometryCode: student.currentGeometryCode ?? "",
+        progressAnchoredAt: student.progressAnchoredAt ? student.progressAnchoredAt.getTime() : null,
+        upcomingExamKind: upcoming.examKind,
+        daysToExam: upcoming.daysToExam,
+        nowMs,
+      });
+
+      // 1) Nhiệm vụ thầy giao gấp nhất (chưa hoàn thành)
+      const pendingAssignments = await db
+        .select({
+          assignmentId: schema.taskAssignments.id,
+          taskId: schema.learningTasks.id,
+          title: schema.learningTasks.title,
+          instructions: schema.learningTasks.instructions,
+          kind: schema.learningTasks.kind,
+          dueOn: schema.learningTasks.dueOn,
+          examId: schema.learningTasks.examId,
+          videoId: schema.learningTasks.videoId,
+          lessonId: schema.learningTasks.lessonId,
+        })
+        .from(schema.taskAssignments)
+        .innerJoin(schema.learningTasks, eq(schema.taskAssignments.taskId, schema.learningTasks.id))
+        .where(
+          and(
+            eq(schema.taskAssignments.studentId, student.id),
+            eq(schema.taskAssignments.status, "pending"),
+          ),
+        );
+      pendingAssignments.sort((a, b) => {
+        if (a.dueOn && b.dueOn) return a.dueOn.localeCompare(b.dueOn);
+        if (a.dueOn) return -1;
+        if (b.dueOn) return 1;
+        return b.taskId - a.taskId;
+      });
+      const urgentClassTask = pendingAssignments[0] ?? null;
+
+      // 2) Nạp pool đề thư viện ĐÃ QUA TƯỜNG LỬA KHỐI CỨNG
+      const ownerIds = [...(await studentTeacherIds(ctx, student.id))];
+      const rawLibExams = await db
+        .select()
+        .from(schema.libraryExams)
+        .where(
+          and(
+            eq(schema.libraryExams.status, "published"),
+            eq(schema.libraryExams.visibility, "public"),
+            inArray(schema.libraryExams.ownerId, ownerIds.length ? ownerIds : [0]),
+          ),
+        )
+        .orderBy(desc(schema.libraryExams.schoolYear), desc(schema.libraryExams.updatedAt));
+
+      const rawLibQs = rawLibExams.length
+        ? await db
+            .select({
+              id: schema.libraryExamQuestions.id,
+              examId: schema.libraryExamQuestions.examId,
+              questionType: schema.libraryExamQuestions.questionType,
+              level: schema.libraryExamQuestions.level,
+              promptTex: schema.libraryExamQuestions.promptTex,
+              bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+            })
+            .from(schema.libraryExamQuestions)
+            .where(inArray(schema.libraryExamQuestions.examId, rawLibExams.map((e) => e.id)))
+        : [];
+
+      const qByExam = new Map<number, typeof rawLibQs>();
+      const allBankIds: number[] = [];
+      for (const q of rawLibQs) {
+        const list = qByExam.get(q.examId) ?? [];
+        list.push(q);
+        qByExam.set(q.examId, list);
+        if (q.bankQuestionId !== null) allBankIds.push(q.bankQuestionId);
+      }
+      const bankMetaById = new Map<number, { grade: string; lesson: string }>();
+      if (allBankIds.length) {
+        const bRows = await db
+          .select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+          .from(schema.bankQuestions)
+          .where(inArray(schema.bankQuestions.id, [...new Set(allBankIds)]));
+        for (const b of bRows) bankMetaById.set(b.id, { grade: b.grade, lesson: b.lesson });
+      }
+
+      type EnrichedLibExam = {
+        row: (typeof rawLibExams)[number];
+        grade: GradeCode;
+        term: PrecisionTermCode | "";
+        questionCount: number;
+        difficulty: number;
+        difficultyLabel: string;
+        mcCount: number;
+        tfCount: number;
+        saCount: number;
+        essayCount: number;
+        coveredCodes: string[];
+        schoolMatch: number; // 2 = đúng trường, 1 = đúng tỉnh, 0 = khác
+      };
+
+      const stuSchoolKey = normalizeSchoolKey(schoolName);
+      const stuProvKey = normalizeSchoolKey(province);
+
+      const safeLibPool: EnrichedLibExam[] = [];
+      for (const row of rawLibExams) {
+        const qs = qByExam.get(row.id) ?? [];
+        const bankGrades = qs
+          .map((q) => (q.bankQuestionId !== null ? gradeOfBankGrade(bankMetaById.get(q.bankQuestionId)?.grade ?? "") : null))
+          .filter((g): g is string => g !== null);
+        let resolvedGrade: string | null = null;
+        if (bankGrades.length) {
+          const counts = new Map<string, number>();
+          for (const g of bankGrades) counts.set(g, (counts.get(g) ?? 0) + 1);
+          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        }
+        if (!resolvedGrade) resolvedGrade = gradeOfExamType(row.examType);
+        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
+          resolvedGrade = row.inferredGrade;
+        }
+        if (!resolvedGrade) {
+          const inf = inferExamGradeFromContent(row.title, row.examType, qs.slice(0, 12).map((q) => q.promptTex));
+          if (inf.grade) resolvedGrade = inf.grade;
+        }
+        const isVact = isVactExamContent(row.title, row.examType);
+        if (
+          !passesStudentGradeFirewall({
+            studentGrade: grade,
+            examGrade: resolvedGrade,
+            isVact,
+            examInterests: stuProfile.examInterests,
+          })
+        ) {
+          continue;
+        }
+        const term = (row.inferredTerm as PrecisionTermCode | "") || inferExamTermFromContent(row.title, row.examType);
+        const ranking = rankExam({
+          id: row.id,
+          examType: row.examType,
+          questionCount: qs.length,
+          levels: qs.map((q) => q.level),
+          bestScore: null,
+          attemptCount: 0,
+        });
+        let mcCount = 0;
+        let tfCount = 0;
+        let saCount = 0;
+        let essayCount = 0;
+        const codeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
+        for (const q of qs) {
+          if (q.questionType === "multiple_choice") mcCount += 1;
+          else if (q.questionType === "true_false") tfCount += 1;
+          else if (q.questionType === "short_answer") saCount += 1;
+          else if (q.questionType === "essay") essayCount += 1;
+          if (q.bankQuestionId !== null) {
+            const bm = bankMetaById.get(q.bankQuestionId);
+            if (bm) {
+              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
+              if (code) codeSet.add(code);
+            }
+          }
+        }
+        const rSchoolKey = normalizeSchoolKey(row.school);
+        const rProvKey = normalizeSchoolKey(row.province);
+        const schoolMatch =
+          stuSchoolKey && rSchoolKey && (rSchoolKey.includes(stuSchoolKey) || stuSchoolKey.includes(rSchoolKey))
+            ? 2
+            : stuProvKey && rProvKey && (rProvKey.includes(stuProvKey) || stuProvKey.includes(rProvKey))
+              ? 1
+              : 0;
+        safeLibPool.push({
+          row,
+          grade: resolvedGrade as GradeCode,
+          term,
+          questionCount: qs.length,
+          difficulty: ranking.difficulty,
+          difficultyLabel: ranking.difficultyLabel,
+          mcCount,
+          tfCount,
+          saCount,
+          essayCount,
+          coveredCodes: filterCodesToGrade(grade, [...codeSet]),
+          schoolMatch,
+        });
+      }
+
+      // 3) Chuỗi 3 bậc cấu trúc đề thi (Tier 1 Blueprint -> Tier 2 Đề năm ngoái trường/tỉnh -> Tier 3 Bài lớp đã học)
+      let blueprintSource: "tier1_blueprint" | "tier2_past_exam" | "tier3_class_pace" = "tier3_class_pace";
+      let blueprintCodes: string[] = paced.focusCodes;
+      let bpCounts = { mc: 12, tf: 2, sa: 4, essay: 0, durationMinutes: grade === "12" ? 90 : 60 };
+      let blueprintSummary = `Khung bài lớp đang học: ${lessonTitleForCode(grade, paced.currentAlgebraCode)} & ${lessonTitleForCode(grade, paced.currentGeometryCode)}`;
+
+      const allBlueprints = await db
+        .select()
+        .from(schema.studentExamBlueprints)
+        .where(
+          and(
+            eq(schema.studentExamBlueprints.grade, grade),
+            eq(schema.studentExamBlueprints.examKind, upcoming.examKind),
+          ),
+        )
+        .orderBy(desc(schema.studentExamBlueprints.confirmCount), desc(schema.studentExamBlueprints.updatedAt));
+
+      const tier1 =
+        allBlueprints.find((b) => b.studentId === student.id) ??
+        (stuSchoolKey
+          ? allBlueprints.find((b) => normalizeSchoolKey(b.schoolName) === stuSchoolKey)
+          : undefined);
+
+      // Tìm đề chính thức năm ngoái của chính trường/tỉnh em khớp kỳ sắp thi (Tier 2 & step2PastSchoolExam)
+      const pastTermCandidates = safeLibPool
+        .filter((e) => e.term === upcoming.examKind && e.questionCount > 0)
+        .sort((a, b) => (b.schoolMatch - a.schoolMatch) || b.row.schoolYear.localeCompare(a.row.schoolYear) || (b.questionCount - a.questionCount));
+      const bestPastSchoolExam = pastTermCandidates.find((e) => e.schoolMatch >= 1) ?? pastTermCandidates[0] ?? null;
+
+      if (tier1) {
+        blueprintSource = "tier1_blueprint";
+        const parsedCodes = filterCodesToGrade(grade, parseKnowledgeCodes(tier1.knowledgeCodesJson));
+        if (parsedCodes.length > 0) blueprintCodes = parsedCodes;
+        bpCounts = {
+          mc: tier1.mcCount,
+          tf: tier1.tfCount,
+          sa: tier1.saCount,
+          essay: tier1.essayCount,
+          durationMinutes: tier1.durationMinutes || 60,
+        };
+        blueprintSummary = `Theo đề cương ${upcoming.examKind}${tier1.schoolName ? ` ${tier1.schoolName}` : ""}: ${bpCounts.mc} TN + ${bpCounts.tf} Đ/S + ${bpCounts.sa} TLN${bpCounts.essay > 0 ? ` + ${bpCounts.essay} TL` : ""} (${bpCounts.durationMinutes} phút)`;
+      } else if (bestPastSchoolExam) {
+        blueprintSource = "tier2_past_exam";
+        if (bestPastSchoolExam.coveredCodes.length > 0) {
+          blueprintCodes = bestPastSchoolExam.coveredCodes;
+        } else {
+          blueprintCodes = paced.examScopeCodes;
+        }
+        bpCounts = {
+          mc: bestPastSchoolExam.mcCount || 12,
+          tf: bestPastSchoolExam.tfCount || 2,
+          sa: bestPastSchoolExam.saCount || 4,
+          essay: bestPastSchoolExam.essayCount || 0,
+          durationMinutes: grade === "12" ? 90 : 60,
+        };
+        blueprintSummary = `Dự đoán theo đề ${upcoming.examKind} năm trước (${bestPastSchoolExam.row.school || bestPastSchoolExam.row.province || "chuẩn khối"}): ${bpCounts.mc} TN + ${bpCounts.tf} Đ/S + ${bpCounts.sa} TLN`;
+      }
+
+      // 4) Step 1: 5–6 thẻ công thức cần nhớ nhất theo Ebbinghaus + học lực + khối lớp
+      const allowedTiers = new Set(allowedFormulaTiersForScore(recentScore));
+      const plusStatus = getStudentPlusStatus(db, student.id, nowMs);
+      const lockAdvanced = plusStatus.billingEnabled && plusStatus.limits.lockAdvancedFormulas && !plusStatus.isPlus;
+
+      const allGradeCards = await db
+        .select()
+        .from(schema.formulaCards)
+        .where(eq(schema.formulaCards.grade, grade));
+      const stuFormulaRows = await db
+        .select()
+        .from(schema.studentFormulaMastery)
+        .where(eq(schema.studentFormulaMastery.studentId, student.id));
+      const formulaMasteryBySlug = new Map(stuFormulaRows.map((r) => [r.cardSlug, r]));
+
+      const targetCodeSet = new Set([...blueprintCodes, ...paced.focusCodes]);
+      const scoredFormulas = allGradeCards
+        .filter((c) => allowedTiers.has(c.tier))
+        .map((c) => {
+          const m = formulaMasteryBySlug.get(c.slug);
+          const lastMs = m?.lastPracticedAt ? m.lastPracticedAt.getTime() : null;
+          const hl = m?.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+          const pEffective = m
+            ? Number(
+                effectiveMastery(m.pMastery, {
+                  pBase: 0.15,
+                  daysSincePractice: lastMs !== null ? daysBetween(lastMs, nowMs) : 30,
+                  halfLifeDays: hl,
+                }).toFixed(4),
+              )
+            : 0.15;
+          const status: "mastered" | "fading" | "need_review" =
+            pEffective >= 0.75 ? "mastered" : pEffective >= 0.45 ? "fading" : "need_review";
+          const inFocus = targetCodeSet.has(c.knowledgeCode) ? 1 : 0;
+          const locked = lockAdvanced && (c.tier === "fast_trick" || c.tier === "param_m");
+          return {
+            slug: c.slug,
+            knowledgeCode: c.knowledgeCode,
+            grade: c.grade,
+            tier: c.tier,
+            title: c.title,
+            formulaTex: locked ? "" : c.formulaTex,
+            tipTex: locked ? "" : c.tipTex,
+            pEffective,
+            status,
+            locked,
+            inFocus,
+          };
+        })
+        .sort((a, b) => (b.inFocus - a.inFocus) || (a.pEffective - b.pEffective))
+        .slice(0, 6)
+        .map(({ inFocus: _ignore, ...card }) => card);
+
+      // 5) Step 2: Đề năm ngoái trường/tỉnh (vào mùa GK/CK <= 30 ngày) + 1 Đề ôn chính năm nay vừa sức
+      const step2PastSchoolExam =
+        bestPastSchoolExam && (paced.phase === "sprint" || upcoming.daysToExam <= 35)
+          ? {
+              libraryExamId: bestPastSchoolExam.row.id,
+              title: bestPastSchoolExam.row.title,
+              examType: bestPastSchoolExam.row.examType,
+              school: bestPastSchoolExam.row.school,
+              province: bestPastSchoolExam.row.province,
+              schoolYear: bestPastSchoolExam.row.schoolYear,
+              questionCount: bestPastSchoolExam.questionCount,
+              difficultyLabel: bestPastSchoolExam.difficultyLabel,
+            }
+          : null;
+
+      // Tìm đề ôn chính trong thư viện phù hợp mức điểm (tránh trùng step2PastSchoolExam nếu còn đề khác)
+      const desiredDiff =
+        recentScore === null ? 2.2 : recentScore < 6.5 ? 1.8 : recentScore < 8.0 ? 2.4 : 3.0;
+      const primaryCandidates = safeLibPool
+        .filter((e) => e.questionCount > 0 && (paced.phase !== "sprint" || e.term === upcoming.examKind))
+        .sort((a, b) => {
+          const sameAsPastA = step2PastSchoolExam && a.row.id === step2PastSchoolExam.libraryExamId ? 1 : 0;
+          const sameAsPastB = step2PastSchoolExam && b.row.id === step2PastSchoolExam.libraryExamId ? 1 : 0;
+          const termMatchA = a.term === upcoming.examKind ? 0 : 1;
+          const termMatchB = b.term === upcoming.examKind ? 0 : 1;
+          const diffGapA = Math.abs(a.difficulty - desiredDiff);
+          const diffGapB = Math.abs(b.difficulty - desiredDiff);
+          return (termMatchA - termMatchB) || (sameAsPastA - sameAsPastB) || (diffGapA - diffGapB);
+        });
+
+      let step2PrimaryExam: {
+        sourceKind: "library" | "generated";
+        examId: number;
+        shareToken: string | null;
+        title: string;
+        subtitle: string;
+        questionCount: number;
+        durationMinutes: number;
+        difficultyLabel: string;
+        generatedPersonal: boolean;
+      } | null = null;
+
+      const pickedLib = primaryCandidates.find(
+        (e) =>
+          e.term === upcoming.examKind &&
+          (!step2PastSchoolExam || e.row.id !== step2PastSchoolExam.libraryExamId),
+      );
+
+      if (pickedLib) {
+        step2PrimaryExam = {
+          sourceKind: "library",
+          examId: pickedLib.row.id,
+          shareToken: null,
+          title: pickedLib.row.title,
+          subtitle: `${pickedLib.row.examType}${pickedLib.row.school ? ` · ${pickedLib.row.school}` : ""} · ${pickedLib.difficultyLabel}`,
+          questionCount: pickedLib.questionCount,
+          durationMinutes: bpCounts.durationMinutes,
+          difficultyLabel: pickedLib.difficultyLabel,
+          generatedPersonal: false,
+        };
+      } else {
+        // Thư viện thiếu đề đúng khối + kỳ + mức điểm -> TỰ ĐỘNG RÚT CÂU TỪ BANK_QUESTIONS TẠO ĐỀ CÁ NHÂN HÓA
+        const personalTag = `PRECISION:${grade}:${upcoming.examKind}`;
+        const existingPersonal = await db
+          .select()
+          .from(schema.generatedExams)
+          .where(
+            and(
+              eq(schema.generatedExams.practiceStudentId, student.id),
+              eq(schema.generatedExams.practiceLesson, personalTag),
+            ),
+          )
+          .orderBy(desc(schema.generatedExams.createdAt))
+          .limit(1);
+        const recentPersonal = existingPersonal[0];
+        if (recentPersonal && nowMs - recentPersonal.createdAt.getTime() < 24 * 3600_000) {
+          const [link] = await db
+            .select({ token: schema.examShareLinks.token })
+            .from(schema.examShareLinks)
+            .where(eq(schema.examShareLinks.examId, recentPersonal.id))
+            .limit(1);
+          const qCountRows = await db
+            .select({ id: schema.generatedExamQuestions.id })
+            .from(schema.generatedExamQuestions)
+            .where(eq(schema.generatedExamQuestions.examId, recentPersonal.id));
+          step2PrimaryExam = {
+            sourceKind: "generated",
+            examId: recentPersonal.id,
+            shareToken: link?.token ?? null,
+            title: recentPersonal.title,
+            subtitle: `${blueprintSummary} · Đề cá nhân hóa từ Ngân hàng`,
+            questionCount: qCountRows.length,
+            durationMinutes: recentPersonal.durationMinutes,
+            difficultyLabel: recentScore !== null && recentScore < 6.5 ? "Cơ bản" : "Vừa sức",
+            generatedPersonal: true,
+          };
+        } else {
+          const bankPoolAll = await db
+            .select()
+            .from(schema.bankQuestions)
+            .where(
+              and(
+                eq(schema.bankQuestions.status, "approved"),
+                eq(schema.bankQuestions.visibility, "public"),
+              ),
+            );
+          const gradeBank = bankPoolAll.filter((q) => gradeOfBankGrade(q.grade) === grade);
+          const maxLv = recentScore !== null && recentScore < 6.5 ? 2 : recentScore !== null && recentScore < 8.0 ? 3 : 4;
+          const bpCodeSet = new Set(blueprintCodes);
+
+          const pickBankForType = (qType: "multiple_choice" | "true_false" | "short_answer" | "essay", wanted: number) => {
+            if (wanted <= 0) return [];
+            const ofType = gradeBank.filter((q) => q.questionType === qType);
+            const scored = ofType.map((q) => {
+              const code = knowledgeCodeFromBankLesson(q.grade, q.lesson) ?? "";
+              const inScope = bpCodeSet.has(code) ? 2 : 0;
+              const lvFit = q.level <= maxLv ? 1 : 0;
+              return { q, score: inScope + lvFit + Math.random() * 0.4 };
+            });
+            scored.sort((a, b) => b.score - a.score);
+            return scored.slice(0, wanted).map((x) => x.q);
+          };
+
+          const chosen = [
+            ...pickBankForType("multiple_choice", Math.min(16, bpCounts.mc || 12)),
+            ...pickBankForType("true_false", Math.min(4, bpCounts.tf || 2)),
+            ...pickBankForType("short_answer", Math.min(6, bpCounts.sa || 4)),
+            ...pickBankForType("essay", Math.min(3, bpCounts.essay || 0)),
+          ];
+
+          if (chosen.length >= 4) {
+            const genTitle =
+              paced.phase === "sprint"
+                ? `Đề ôn ${upcoming.examKind} Toán ${grade} (Cá nhân hóa)`
+                : paced.phase === "kttx"
+                  ? `Đề luyện 15 phút KTTX Toán ${grade}`
+                  : `Đề luyện bài đi trước Toán ${grade}`;
+            const dur = paced.phase === "kttx" ? 15 : bpCounts.durationMinutes;
+            const verCode = `${grade}${String(nowMs % 1000).padStart(3, "0")}`;
+            const [createdExam] = await db
+              .insert(schema.generatedExams)
+              .values({
+                title: genTitle,
+                grade: `Lớp ${grade}`,
+                durationMinutes: dur,
+                versionCode: verCode,
+                published: true,
+                ownerId: 0,
+                lineageKind: "root",
+                practiceStudentId: student.id,
+                practiceLesson: personalTag,
+              })
+              .returning({ id: schema.generatedExams.id });
+
+            if (createdExam) {
+              await db.insert(schema.generatedExamQuestions).values(
+                chosen.map((q, idx) => ({
+                  examId: createdExam.id,
+                  bankQuestionId: q.id,
+                  position: idx + 1,
+                  optionOrderJson: "[]",
+                })),
+              );
+              const linkToken = randomLinkToken();
+              await db.insert(schema.examShareLinks).values({
+                examId: createdExam.id,
+                libraryExamId: null,
+                token: linkToken,
+                enabled: true,
+                ownerId: 0,
+                isSelfService: true,
+                shuffleQuestions: true,
+                shuffleOptions: true,
+                monitorTabSwitch: false,
+                maxTabSwitches: null,
+                durationMinutes: dur,
+                resultVisibility: "immediate",
+                showAnswers: true,
+                hideWrongAnswers: false,
+                accessMode: "open",
+                formulaGateMode: "recommended",
+              });
+              step2PrimaryExam = {
+                sourceKind: "generated",
+                examId: createdExam.id,
+                shareToken: linkToken,
+                title: genTitle,
+                subtitle: `${blueprintSummary} · Tự rút ${chosen.length} câu khớp cấu trúc`,
+                questionCount: chosen.length,
+                durationMinutes: dur,
+                difficultyLabel: maxLv <= 2 ? "Cơ bản" : "Vừa sức",
+                generatedPersonal: true,
+              };
+            }
+          } else if (primaryCandidates[0]) {
+            const fb = primaryCandidates[0];
+            step2PrimaryExam = {
+              sourceKind: "library",
+              examId: fb.row.id,
+              shareToken: null,
+              title: fb.row.title,
+              subtitle: `${fb.row.examType} · ${fb.difficultyLabel}`,
+              questionCount: fb.questionCount,
+              durationMinutes: bpCounts.durationMinutes,
+              difficultyLabel: fb.difficultyLabel,
+              generatedPersonal: false,
+            };
+          }
+        }
+      }
+
+      // 6) Micro-drill 3 phút: 4 câu gỡ đúng dạng TN / Đ-S / TLN học sinh hay sai nhất
+      const recentEvents = await db
+        .select({
+          questionSource: schema.studentAttemptEvents.questionSource,
+          questionId: schema.studentAttemptEvents.questionId,
+          isCorrect: schema.studentAttemptEvents.isCorrect,
+        })
+        .from(schema.studentAttemptEvents)
+        .where(eq(schema.studentAttemptEvents.studentId, student.id))
+        .orderBy(desc(schema.studentAttemptEvents.createdAt))
+        .limit(80);
+
+      const evBankIds = recentEvents.filter((e) => e.questionSource === "bank" && e.questionId > 0).map((e) => e.questionId);
+      const evLibIds = recentEvents.filter((e) => e.questionSource === "library" && e.questionId > 0).map((e) => e.questionId);
+      const typeByEventKey = new Map<string, string>();
+      if (evBankIds.length) {
+        const rows = await db
+          .select({ id: schema.bankQuestions.id, questionType: schema.bankQuestions.questionType })
+          .from(schema.bankQuestions)
+          .where(inArray(schema.bankQuestions.id, [...new Set(evBankIds)]));
+        for (const r of rows) typeByEventKey.set(`bank:${r.id}`, r.questionType);
+      }
+      if (evLibIds.length) {
+        const rows = await db
+          .select({ id: schema.libraryExamQuestions.id, questionType: schema.libraryExamQuestions.questionType })
+          .from(schema.libraryExamQuestions)
+          .where(inArray(schema.libraryExamQuestions.id, [...new Set(evLibIds)]));
+        for (const r of rows) typeByEventKey.set(`library:${r.id}`, r.questionType);
+      }
+
+      const typeStats: Record<"multiple_choice" | "true_false" | "short_answer", { wrong: number; total: number }> = {
+        multiple_choice: { wrong: 0, total: 0 },
+        true_false: { wrong: 0, total: 0 },
+        short_answer: { wrong: 0, total: 0 },
+      };
+      for (const ev of recentEvents) {
+        const t = typeByEventKey.get(`${ev.questionSource}:${ev.questionId}`);
+        if (t === "multiple_choice" || t === "true_false" || t === "short_answer") {
+          typeStats[t].total += 1;
+          if (!ev.isCorrect) typeStats[t].wrong += 1;
+        }
+      }
+      let weakType: "multiple_choice" | "true_false" | "short_answer" = "multiple_choice";
+      let worstRate = -1;
+      for (const key of ["multiple_choice", "true_false", "short_answer"] as const) {
+        const s = typeStats[key];
+        if (s.total >= 2) {
+          const rate = s.wrong / s.total;
+          if (rate > worstRate) {
+            worstRate = rate;
+            weakType = key;
+          }
+        }
+      }
+      const weakTypeLabelMap = {
+        multiple_choice: "Trắc nghiệm 4 phương án",
+        true_false: "Trắc nghiệm Đúng / Sai",
+        short_answer: "Trả lời ngắn",
+      } as const;
+
+      const allApprovedBank = await db
+        .select()
+        .from(schema.bankQuestions)
+        .where(
+          and(
+            eq(schema.bankQuestions.status, "approved"),
+            eq(schema.bankQuestions.visibility, "public"),
+          ),
+        );
+      const gradeBankOnly = allApprovedBank.filter((q) => gradeOfBankGrade(q.grade) === grade);
+      const focusSet = new Set(targetCodeSet);
+      const drillCandidates = gradeBankOnly
+        .filter((q) => q.questionType === weakType)
+        .sort((a, b) => {
+          const aCode = knowledgeCodeFromBankLesson(a.grade, a.lesson) ?? "";
+          const bCode = knowledgeCodeFromBankLesson(b.grade, b.lesson) ?? "";
+          const aFit = focusSet.has(aCode) ? 0 : 1;
+          const bFit = focusSet.has(bCode) ? 0 : 1;
+          return (aFit - bFit) || (a.level - b.level);
+        });
+      const fallbackDrill =
+        drillCandidates.length >= 4
+          ? drillCandidates.slice(0, 4)
+          : [
+              ...drillCandidates,
+              ...gradeBankOnly.filter(
+                (q) =>
+                  q.questionType !== "essay" &&
+                  !drillCandidates.some((d) => d.id === q.id),
+              ),
+            ].slice(0, 4);
+
+      const drillQuestions = fallbackDrill.map((q) => ({
+        bankQuestionId: q.id,
+        questionType: (q.questionType === "essay" ? "multiple_choice" : q.questionType) as
+          | "multiple_choice"
+          | "true_false"
+          | "short_answer",
+        level: q.level,
+        lesson: q.lesson,
+        knowledgeCode: knowledgeCodeFromBankLesson(q.grade, q.lesson) ?? "",
+        promptTex: q.promptTex,
+        options: safeStringArray(q.optionsJson),
+      }));
+
+      // 7) Banner 2 dòng dự báo AI
+      const headline =
+        paced.phase === "sprint"
+          ? `Còn ${upcoming.daysToExam} ngày tới ${upcoming.examKind} Toán ${grade} — vào pha Nước rút mục tiêu ${targetScore.toFixed(1)}đ`
+          : paced.phase === "kttx"
+            ? `Cuối cụm bài trên lớp — làm nhanh gói 15 phút KTTX Toán ${grade}`
+            : `Đi trước trên lớp +1 tuần: ${lessonTitleForCode(grade, paced.nextAlgebraCode)}`;
+      const subline =
+        paced.phase === "sprint"
+          ? `${blueprintSummary}${upcoming.schoolNote ? ` · ${upcoming.schoolNote}` : ""}`
+          : `Song song Hình học: ${lessonTitleForCode(grade, paced.nextGeometryCode)} · Mục tiêu ${targetScore.toFixed(1)}đ (${upcoming.examKind} còn ${upcoming.daysToExam} ngày).`;
+
+      return {
+        studentSummary: {
+          grade,
+          province,
+          schoolName,
+          recentMathScore: recentScore,
+          targetMathScore: targetScore,
+          commitmentCompleted: Boolean(student.commitmentCompleted),
+          currentAlgebraCode: paced.currentAlgebraCode,
+          currentGeometryCode: paced.currentGeometryCode,
+          nextAlgebraTitle: lessonTitleForCode(grade, paced.nextAlgebraCode),
+          nextGeometryTitle: lessonTitleForCode(grade, paced.nextGeometryCode),
+          upcomingExamKind: upcoming.examKind,
+          upcomingExamDate: upcoming.examDate,
+          upcomingExamLabel: upcoming.label,
+          daysToExam: upcoming.daysToExam,
+          schoolNote: upcoming.schoolNote,
+        },
+        phase: paced.phase,
+        blueprintSource,
+        blueprintSummary,
+        urgentClassTask,
+        aiBanner: { headline, subline },
+        step1Formulas: scoredFormulas,
+        step2PastSchoolExam,
+        step2PrimaryExam,
+        microDrill3Min: {
+          weakType,
+          weakTypeLabel: weakTypeLabelMap[weakType],
+          reason:
+            worstRate >= 0
+              ? `Em đang sai ${Math.round(worstRate * 100)}% ở dạng ${weakTypeLabelMap[weakType]} — làm nhanh 4 câu để gỡ điểm.`
+              : `Khởi động nhanh 4 câu ${weakTypeLabelMap[weakType]} bám đúng bài lớp đang học.`,
+          questions: drillQuestions,
+        },
+      };
+    },
+  }),
+
+  getStudentReviewHub: defineAction({
+    description: "API tổng hợp cho Tab 2 'Kho Ôn thi & Chương SGK': trả về (a) đề các năm của Trường & Sở đúng khối chia theo kỳ (đánh dấu kỳ sắp thi mở sẵn) và (b) toàn bộ chương SGK đúng khối gồm mức vững BKT, công thức vừa học lực, video kèm trạng thái Thích/Lưu và 2–3 đề rèn từng chương.",
+    request: z.object({ ...studentCredsInput }),
+    response: z.object({
+      studentGrade: z.enum(["10", "11", "12"]),
+      schoolName: z.string(),
+      province: z.string(),
+      upcomingTerm: z.enum(["GK1", "HK1", "GK2", "HK2"]),
+      pastSchoolExamsByTerm: z.array(z.object({
+        term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT"]),
+        label: z.string(),
+        isUpcoming: z.boolean(),
+        exams: z.array(z.object({
+          libraryExamId: z.number(),
+          title: z.string(),
+          examType: z.string(),
+          school: z.string(),
+          province: z.string(),
+          schoolYear: z.string(),
+          questionCount: z.number(),
+          difficultyLabel: z.string(),
+          isMySchool: z.boolean(),
+          isMyProvince: z.boolean(),
+        })),
+      })),
+      chapters: z.array(z.object({
+        chapterNumber: z.number(),
+        title: z.string(),
+        lessonCodes: z.array(z.string()),
+        masteryPercent: z.number().nullable(),
+        status: z.enum(["strong", "learning", "weak", "not_started"]),
+        formulas: z.array(z.object({
+          slug: z.string(),
+          knowledgeCode: z.string(),
+          tier: z.enum(["core", "fast_trick", "param_m"]),
+          title: z.string(),
+          formulaTex: z.string(),
+          tipTex: z.string(),
+          pEffective: z.number(),
+          locked: z.boolean(),
+        })),
+        videos: z.array(z.object({
+          id: z.number(),
+          title: z.string(),
+          kind: z.enum(["solution", "lesson", "exam_prep", "vact"]),
+          summary: z.string(),
+          lessonTitle: z.string().nullable(),
+          url: z.string().nullable(),
+          likeCount: z.number(),
+          liked: z.boolean(),
+          saved: z.boolean(),
+          watched: z.boolean(),
+          completed: z.boolean(),
+        })),
+        practiceExams: z.array(z.object({
+          libraryExamId: z.number(),
+          title: z.string(),
+          examType: z.string(),
+          schoolYear: z.string(),
+          questionCount: z.number(),
+          difficultyLabel: z.string(),
+        })),
+      })),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
+      seedFormulaCards(db);
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const stuProfile = profileOf(student);
+      const grade: GradeCode =
+        stuProfile.grade === "10" || stuProfile.grade === "11" || stuProfile.grade === "12"
+          ? stuProfile.grade
+          : "12";
+      const schoolName = (student.schoolName ?? "").trim();
+      const province = (student.province ?? "").trim();
+      const stuSchoolKey = normalizeSchoolKey(schoolName);
+      const stuProvKey = normalizeSchoolKey(province);
+      const recentScore = student.recentMathScore ?? student.latestMathScore ?? null;
+      const upcoming = predictUpcomingExam(grade, schoolName, now, {
+        examKind: student.upcomingExamKind ?? "",
+        examDate: student.upcomingExamDate ?? "",
+      });
+
+      // 1) Nạp toàn bộ đề thư viện qua TƯỜNG LỬA KHỐI CỨNG
+      const ownerIds = [...(await studentTeacherIds(ctx, student.id))];
+      const rawLibExams = await db
+        .select()
+        .from(schema.libraryExams)
+        .where(
+          and(
+            eq(schema.libraryExams.status, "published"),
+            eq(schema.libraryExams.visibility, "public"),
+            inArray(schema.libraryExams.ownerId, ownerIds.length ? ownerIds : [0]),
+          ),
+        )
+        .orderBy(desc(schema.libraryExams.schoolYear), desc(schema.libraryExams.updatedAt));
+
+      const rawLibQs = rawLibExams.length
+        ? await db
+            .select({
+              id: schema.libraryExamQuestions.id,
+              examId: schema.libraryExamQuestions.examId,
+              level: schema.libraryExamQuestions.level,
+              promptTex: schema.libraryExamQuestions.promptTex,
+              bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+            })
+            .from(schema.libraryExamQuestions)
+            .where(inArray(schema.libraryExamQuestions.examId, rawLibExams.map((e) => e.id)))
+        : [];
+
+      const qsByExam = new Map<number, typeof rawLibQs>();
+      const bIds: number[] = [];
+      for (const q of rawLibQs) {
+        const list = qsByExam.get(q.examId) ?? [];
+        list.push(q);
+        qsByExam.set(q.examId, list);
+        if (q.bankQuestionId !== null) bIds.push(q.bankQuestionId);
+      }
+      const bMeta = new Map<number, { grade: string; lesson: string }>();
+      if (bIds.length) {
+        const rows = await db
+          .select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+          .from(schema.bankQuestions)
+          .where(inArray(schema.bankQuestions.id, [...new Set(bIds)]));
+        for (const r of rows) bMeta.set(r.id, { grade: r.grade, lesson: r.lesson });
+      }
+
+      type SafeExamItem = {
+        libraryExamId: number;
+        title: string;
+        examType: string;
+        school: string;
+        province: string;
+        schoolYear: string;
+        questionCount: number;
+        difficultyLabel: string;
+        term: PrecisionTermCode | "";
+        coveredCodes: string[];
+        isMySchool: boolean;
+        isMyProvince: boolean;
+      };
+
+      const safeExams: SafeExamItem[] = [];
+      for (const row of rawLibExams) {
+        const qs = qsByExam.get(row.id) ?? [];
+        const bankGrades = qs
+          .map((q) => (q.bankQuestionId !== null ? gradeOfBankGrade(bMeta.get(q.bankQuestionId)?.grade ?? "") : null))
+          .filter((g): g is string => g !== null);
+        let resolvedGrade: string | null = null;
+        if (bankGrades.length) {
+          const counts = new Map<string, number>();
+          for (const g of bankGrades) counts.set(g, (counts.get(g) ?? 0) + 1);
+          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        }
+        if (!resolvedGrade) resolvedGrade = gradeOfExamType(row.examType);
+        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
+          resolvedGrade = row.inferredGrade;
+        }
+        if (!resolvedGrade) {
+          const inf = inferExamGradeFromContent(row.title, row.examType, qs.slice(0, 12).map((q) => q.promptTex));
+          if (inf.grade) resolvedGrade = inf.grade;
+        }
+        const isVact = isVactExamContent(row.title, row.examType);
+        if (
+          !passesStudentGradeFirewall({
+            studentGrade: grade,
+            examGrade: resolvedGrade,
+            isVact,
+            examInterests: stuProfile.examInterests,
+          })
+        ) {
+          continue;
+        }
+        const term = (row.inferredTerm as PrecisionTermCode | "") || inferExamTermFromContent(row.title, row.examType);
+        const ranking = rankExam({
+          id: row.id,
+          examType: row.examType,
+          questionCount: qs.length,
+          levels: qs.map((q) => q.level),
+          bestScore: null,
+          attemptCount: 0,
+        });
+        const codeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
+        for (const q of qs) {
+          if (q.bankQuestionId !== null) {
+            const bm = bMeta.get(q.bankQuestionId);
+            if (bm) {
+              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
+              if (code) codeSet.add(code);
+            }
+          }
+        }
+        const rSchoolKey = normalizeSchoolKey(row.school);
+        const rProvKey = normalizeSchoolKey(row.province);
+        const isMySchool = Boolean(stuSchoolKey && rSchoolKey && (rSchoolKey.includes(stuSchoolKey) || stuSchoolKey.includes(rSchoolKey)));
+        const isMyProvince = Boolean(stuProvKey && rProvKey && (rProvKey.includes(stuProvKey) || stuProvKey.includes(rProvKey)));
+        safeExams.push({
+          libraryExamId: row.id,
+          title: row.title,
+          examType: row.examType,
+          school: row.school,
+          province: row.province,
+          schoolYear: row.schoolYear,
+          questionCount: qs.length,
+          difficultyLabel: ranking.difficultyLabel,
+          term,
+          coveredCodes: filterCodesToGrade(grade, [...codeSet]),
+          isMySchool,
+          isMyProvince,
+        });
+      }
+
+      // 2) Nhóm đề trường & sở theo kỳ thi (chỉ thêm THPT/VACT cho khối 12)
+      const termOrder: Array<{ term: PrecisionTermCode; label: string }> = [
+        { term: "GK1", label: "Giữa học kỳ I" },
+        { term: "HK1", label: "Cuối học kỳ I" },
+        { term: "GK2", label: "Giữa học kỳ II" },
+        { term: "HK2", label: "Cuối học kỳ II" },
+      ];
+      if (grade === "12") {
+        termOrder.push({ term: "THPT", label: "Thi thử Tốt nghiệp THPT" });
+        if (stuProfile.examInterests.some((i) => i === "vact" || i === "dgnl")) {
+          termOrder.push({ term: "VACT", label: "Đánh giá năng lực V-ACT" });
+        }
+      }
+
+      const pastSchoolExamsByTerm = termOrder.map(({ term, label }) => {
+        const list = safeExams
+          .filter((e) => e.term === term)
+          .sort(
+            (a, b) =>
+              (Number(b.isMySchool) - Number(a.isMySchool)) ||
+              (Number(b.isMyProvince) - Number(a.isMyProvince)) ||
+              b.schoolYear.localeCompare(a.schoolYear),
+          )
+          .slice(0, 12)
+          .map(({ term: _t, coveredCodes: _c, ...rest }) => rest);
+        return {
+          term,
+          label,
+          isUpcoming: term === upcoming.examKind,
+          exams: list,
+        };
+      });
+
+      // 3) Dữ liệu chương: BKT mastery + Công thức + Video (Thích/Lưu/Xem) + 2–3 đề rèn
+      const skillRows = await db
+        .select()
+        .from(schema.studentSkillMastery)
+        .where(eq(schema.studentSkillMastery.studentId, student.id));
+      const skillByCode = new Map(skillRows.map((r) => [r.knowledgeCode, r]));
+
+      const allowedTiers = new Set(allowedFormulaTiersForScore(recentScore));
+      const plusStatus = getStudentPlusStatus(db, student.id, nowMs);
+      const lockAdvanced = plusStatus.billingEnabled && plusStatus.limits.lockAdvancedFormulas && !plusStatus.isPlus;
+
+      const gradeCards = await db
+        .select()
+        .from(schema.formulaCards)
+        .where(eq(schema.formulaCards.grade, grade));
+      const fMasteryRows = await db
+        .select()
+        .from(schema.studentFormulaMastery)
+        .where(eq(schema.studentFormulaMastery.studentId, student.id));
+      const fMasteryBySlug = new Map(fMasteryRows.map((r) => [r.cardSlug, r]));
+
+      // Video công khai + trạng thái Thích / Lưu / Tiến độ của học sinh
+      const videoRows = await db
+        .select({
+          id: schema.solutionVideos.id,
+          title: schema.solutionVideos.title,
+          kind: schema.solutionVideos.kind,
+          track: schema.solutionVideos.track,
+          summary: schema.solutionVideos.summary,
+          videoBlobKey: schema.solutionVideos.videoBlobKey,
+          videoUrl: schema.solutionVideos.videoUrl,
+          lessonGrade: schema.bankLessons.grade,
+          lessonTitle: schema.bankLessons.title,
+          lessonChapter: schema.bankLessons.chapter,
+        })
+        .from(schema.solutionVideos)
+        .leftJoin(schema.bankLessons, eq(schema.solutionVideos.bankLessonId, schema.bankLessons.id))
+        .where(eq(schema.solutionVideos.visibility, "public"));
+
+      const allVideoLikes = await db
+        .select({ videoId: schema.studentVideoMarks.videoId })
+        .from(schema.studentVideoMarks)
+        .where(eq(schema.studentVideoMarks.liked, true));
+      const likeCountByVideo = new Map<number, number>();
+      for (const l of allVideoLikes) likeCountByVideo.set(l.videoId, (likeCountByVideo.get(l.videoId) ?? 0) + 1);
+
+      const myMarks = await db
+        .select()
+        .from(schema.studentVideoMarks)
+        .where(eq(schema.studentVideoMarks.studentId, student.id));
+      const myMarkByVideo = new Map(myMarks.map((m) => [m.videoId, m]));
+
+      const myProg = await db
+        .select()
+        .from(schema.studentVideoProgress)
+        .where(eq(schema.studentVideoProgress.studentId, student.id));
+      const myProgByVideo = new Map(myProg.map((p) => [p.videoId, p]));
+
+      const videosByChapter = new Map<number, typeof videoRows>();
+      for (const v of videoRows) {
+        const vGrade =
+          gradeOfBankGrade(v.lessonGrade ?? "") ??
+          gradeOfBankGrade(v.track ?? "") ??
+          (inferExamGradeFromContent(v.title, v.track ?? "").grade || null);
+        if (vGrade !== grade) continue;
+        let chNum: number | null = null;
+        if (v.lessonGrade && v.lessonTitle) {
+          const code = knowledgeCodeFromBankLesson(v.lessonGrade, v.lessonTitle);
+          if (code) chNum = chapterOfLessonCode(grade, code);
+        }
+        if (chNum === null && v.lessonChapter) {
+          const m = /chương\s*(\d+|i{1,3}|iv|v|vi{0,3}|ix)/i.exec(v.lessonChapter);
+          if (m) {
+            const raw = m[1]!.toUpperCase();
+            const roman: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9 };
+            chNum = roman[raw] ?? (Number(raw) || null);
+          }
+        }
+        if (chNum !== null) {
+          const list = videosByChapter.get(chNum) ?? [];
+          list.push(v);
+          videosByChapter.set(chNum, list);
+        }
+      }
+
+      const chapters = await Promise.all(
+        PRECISION_CHAPTERS[grade].map(async (ch) => {
+          const lessonCodes = ch.lessons.map((l) => l.code);
+          const codeSet = new Set(lessonCodes);
+
+          // BKT mastery trung bình của chương
+          const effVals: number[] = [];
+          for (const code of lessonCodes) {
+            const sm = skillByCode.get(code);
+            if (!sm) continue;
+            const lastMs = sm.lastPracticedAt ? sm.lastPracticedAt.getTime() : null;
+            const eff = effectiveMastery(sm.pMastery, {
+              pBase: 0.15,
+              daysSincePractice: lastMs !== null ? daysBetween(lastMs, nowMs) : 30,
+              halfLifeDays: sm.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS,
+            });
+            effVals.push(eff);
+          }
+          const masteryPercent =
+            effVals.length > 0
+              ? Math.round((effVals.reduce((s, v) => s + v, 0) / effVals.length) * 100)
+              : null;
+          const status: "strong" | "learning" | "weak" | "not_started" =
+            masteryPercent === null
+              ? "not_started"
+              : masteryPercent >= 75
+                ? "strong"
+                : masteryPercent >= 45
+                  ? "learning"
+                  : "weak";
+
+          // Thẻ công thức thuộc chương lọc theo năng lực
+          const formulas = gradeCards
+            .filter((c) => codeSet.has(c.knowledgeCode) && allowedTiers.has(c.tier))
+            .map((c) => {
+              const fm = fMasteryBySlug.get(c.slug);
+              const lastMs = fm?.lastPracticedAt ? fm.lastPracticedAt.getTime() : null;
+              const pEffective = fm
+                ? Number(
+                    effectiveMastery(fm.pMastery, {
+                      pBase: 0.15,
+                      daysSincePractice: lastMs !== null ? daysBetween(lastMs, nowMs) : 30,
+                      halfLifeDays: fm.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS,
+                    }).toFixed(4),
+                  )
+                : 0.15;
+              const locked = lockAdvanced && (c.tier === "fast_trick" || c.tier === "param_m");
+              return {
+                slug: c.slug,
+                knowledgeCode: c.knowledgeCode,
+                tier: c.tier,
+                title: c.title,
+                formulaTex: locked ? "" : c.formulaTex,
+                tipTex: locked ? "" : c.tipTex,
+                pEffective,
+                locked,
+              };
+            });
+
+          // Video thuộc chương kèm Thích / Lưu / Xem
+          const chVidsRaw = videosByChapter.get(ch.chapterNumber) ?? [];
+          const videos = await Promise.all(
+            chVidsRaw.slice(0, 8).map(async (v) => {
+              const mark = myMarkByVideo.get(v.id);
+              const prog = myProgByVideo.get(v.id);
+              return {
+                id: v.id,
+                title: v.title,
+                kind: v.kind,
+                summary: v.summary,
+                lessonTitle: v.lessonTitle ?? null,
+                url: v.videoBlobKey
+                  ? await ctx.blobs.getUrl(v.videoBlobKey, { expiresInSeconds: 3600 })
+                  : v.videoUrl ?? null,
+                likeCount: likeCountByVideo.get(v.id) ?? 0,
+                liked: Boolean(mark?.liked),
+                saved: Boolean(mark?.saved),
+                watched: Boolean(prog && prog.watchCount > 0),
+                completed: Boolean(prog?.completedAt),
+              };
+            }),
+          );
+
+          // 2–3 đề rèn chương
+          const chTitleNorm = normalizeSearchText(ch.title);
+          const practiceExams = safeExams
+            .map((e) => {
+              const overlap = e.coveredCodes.filter((c) => codeSet.has(c)).length;
+              const titleHit = normalizeSearchText(e.title).includes(chTitleNorm.slice(0, 14)) ? 2 : 0;
+              return { e, score: overlap * 3 + titleHit };
+            })
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 3)
+            .map(({ e }) => ({
+              libraryExamId: e.libraryExamId,
+              title: e.title,
+              examType: e.examType,
+              schoolYear: e.schoolYear,
+              questionCount: e.questionCount,
+              difficultyLabel: e.difficultyLabel,
+            }));
+
+          return {
+            chapterNumber: ch.chapterNumber,
+            title: ch.title,
+            lessonCodes,
+            masteryPercent,
+            status,
+            formulas,
+            videos,
+            practiceExams,
+          };
+        }),
+      );
+
+      return {
+        studentGrade: grade,
+        schoolName,
+        province,
+        upcomingTerm: upcoming.examKind,
+        pastSchoolExamsByTerm,
+        chapters,
+      };
     },
   }),
 } satisfies ActionsModule;

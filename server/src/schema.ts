@@ -175,6 +175,14 @@ export const students = sqliteTable("students", {
   weakDomainsJson: text("weak_domains_json").notNull().default("[]"),
   intakeCompleted: integer("intake_completed", { mode: "boolean" }).notNull().default(false),
   intakeAiNote: text("intake_ai_note").notNull().default(""),
+  // Cam kết lộ trình 3 tab & neo tiến độ học trên lớp (migration 0066).
+  commitmentCompleted: integer("commitment_completed", { mode: "boolean" }).notNull().default(false),
+  targetMathScore: real("target_math_score"),
+  currentAlgebraCode: text("current_algebra_code").notNull().default(""),
+  currentGeometryCode: text("current_geometry_code").notNull().default(""),
+  progressAnchoredAt: integer("progress_anchored_at", { mode: "timestamp_ms" }),
+  upcomingExamKind: text("upcoming_exam_kind").notNull().default(""),
+  upcomingExamDate: text("upcoming_exam_date").notNull().default(""),
   lastPushReminderDate: text("last_push_reminder_date"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -930,6 +938,12 @@ export const libraryExams = sqliteTable("library_exams", {
   // forkedFromKind: "library" (đề thư viện) | "generated" (đề đã tạo).
   forkedFromExamId: integer("forked_from_exam_id"),
   forkedFromKind: text("forked_from_kind", { enum: ["library", "generated"] }),
+  // Bộ nhớ đệm suy luận khối lớp, kỳ thi, độ khó & mã bài (migration 0066)
+  // dùng cho tường lửa khối cứng và chuỗi dự đoán cấu trúc 3 bậc.
+  inferredGrade: text("inferred_grade").notNull().default(""),
+  inferredTerm: text("inferred_term").notNull().default(""),
+  inferredDifficulty: real("inferred_difficulty"),
+  coveredCodesJson: text("covered_codes_json").notNull().default("[]"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
@@ -1338,6 +1352,26 @@ export const stepTutorSessions = sqliteTable("step_tutor_sessions", {
   understood: integer("understood").notNull().default(0),
   offTopicStrikes: integer("off_topic_strikes").notNull().default(0),
   lockedUntil: integer("locked_until"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+// Khung cấu trúc đề thi do học sinh chụp tờ đề cương / dán tin nhắn giáo viên dặn (migration 0066).
+export const studentExamBlueprints = sqliteTable("student_exam_blueprints", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  schoolName: text("school_name").notNull().default(""),
+  grade: text("grade").notNull(),
+  examKind: text("exam_kind").notNull(),
+  examDate: text("exam_date").notNull().default(""),
+  durationMinutes: integer("duration_minutes").notNull().default(60),
+  knowledgeCodesJson: text("knowledge_codes_json").notNull().default("[]"),
+  mcCount: integer("mc_count").notNull().default(12),
+  tfCount: integer("tf_count").notNull().default(2),
+  saCount: integer("sa_count").notNull().default(4),
+  essayCount: integer("essay_count").notNull().default(0),
+  essayNote: text("essay_note").notNull().default(""),
+  confirmCount: integer("confirm_count").notNull().default(1),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });

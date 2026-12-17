@@ -140,3 +140,10 @@ export type StudentPlusAdminOverview = ShimApiResponse<typeof api, "getStudentPl
 export type AskSolutionStepTutorRequest = ShimApiRequest<typeof api, "askSolutionStepTutor">;
 export type AskSolutionStepTutorResponse = ShimApiResponse<typeof api, "askSolutionStepTutor">;
 export type MarkStepTutorUnderstoodResponse = ShimApiResponse<typeof api, "markStepTutorUnderstood">;
+
+// ===== Lộ trình 3 Tab Học sinh (migration 0066) =====
+export type SaveStudentCommitmentProfileRequest = ShimApiRequest<typeof api, "saveStudentCommitmentProfile">;
+export type SaveStudentCommitmentProfileResponse = ShimApiResponse<typeof api, "saveStudentCommitmentProfile">;
+export type ParseClassroomBlueprintResponse = ShimApiResponse<typeof api, "parseClassroomBlueprintWithAi">;
+export type StudentTodayHubResponse = ShimApiResponse<typeof api, "getStudentTodayHub">;
+export type StudentReviewHubResponse = ShimApiResponse<typeof api, "getStudentReviewHub">;
