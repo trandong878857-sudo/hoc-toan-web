@@ -65,6 +65,17 @@ import {
 import { aiAttemptTimeoutMs, aiRouter, filterEnabledAiProviders, type AiProvider, type AiProviderEnabledMap } from "./aiRouter";
 import { runAdaptiveMetaBackfill } from "./adaptive/metaBackfill";
 import { buildDiagnosisPrompt, diagnoseWrongAnswer, validateDiagnosisEntries, type DiagnosisQuestionType } from "./adaptive/wrongDiagnosis";
+import {
+  selectPreExamFormulaCards,
+  type FormulaMasterySnapshot,
+  type FormulaSeedCard,
+} from "./adaptive/formulaSeedData";
+import {
+  formatFormulaCardSummary,
+  hasParamMInPrompt,
+  seedFormulaCards,
+  shouldEnrichFormulaSummary,
+} from "./adaptive/formulaService";
 
 // Gợi ý hôm nay + mở khóa mềm (recommendationPlan.ts): chỉ thêm
 // trường optional vào payload cũ — mobile cũ bỏ qua vẫn chạy.
@@ -6452,6 +6463,7 @@ const examShareLinkConfigInput = z.object({
   showAnswers: z.boolean().default(true),
   hideWrongAnswers: z.boolean().default(false),
   accessMode: z.enum(["open", "registered"]).default("open"),
+  formulaGateMode: z.enum(["off", "recommended", "required"]).optional(),
 });
 
 const examShareLinkConfigPatchInput = z.object({
@@ -6467,6 +6479,7 @@ const examShareLinkConfigPatchInput = z.object({
   showAnswers: z.boolean().optional(),
   hideWrongAnswers: z.boolean().optional(),
   accessMode: z.enum(["open", "registered"]).optional(),
+  formulaGateMode: z.enum(["off", "recommended", "required"]).optional(),
 });
 
 function shareLinkTimeMs(value: number | string | null | undefined): number | null {
@@ -6893,6 +6906,7 @@ function shareLinkResponse(link: ExamShareLinkRow, examTitle: string, started: n
     hasPassword: Boolean(link.passwordHash),
     resultVisibility: link.resultVisibility, showAnswers: link.showAnswers, hideWrongAnswers: link.hideWrongAnswers,
     accessMode: link.accessMode,
+    formulaGateMode: link.formulaGateMode ?? "recommended",
     started, submitted, createdAt: link.createdAt.getTime(),
   };
 }
@@ -6906,6 +6920,7 @@ const examShareLinkResponseSchema = z.object({
   hasPassword: z.boolean(),
   resultVisibility: z.enum(["immediate", "after_close", "never"]), showAnswers: z.boolean(), hideWrongAnswers: z.boolean(),
   accessMode: z.enum(["open", "registered"]),
+  formulaGateMode: z.enum(["off", "recommended", "required"]),
   started: z.number(), submitted: z.number(), createdAt: z.number(),
 });
 
@@ -9383,6 +9398,29 @@ async function recordAdaptiveAttempts(
       const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
         .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
       if (!formulaSummaryTex) formulaSummaryTex = node?.formulaSummaryTex ?? "";
+      if (shouldEnrichFormulaSummary(formulaSummaryTex)) {
+        try {
+          seedFormulaCards(db);
+          const matchedCards = await db
+            .select({
+              knowledgeCode: schema.formulaCards.knowledgeCode,
+              tier: schema.formulaCards.tier,
+              title: schema.formulaCards.title,
+              formulaTex: schema.formulaCards.formulaTex,
+              tipTex: schema.formulaCards.tipTex,
+            })
+            .from(schema.formulaCards)
+            .where(inArray(schema.formulaCards.knowledgeCode, knowledgeCodes));
+          const bestCard =
+            matchedCards.find((c) => c.knowledgeCode === primaryCode && c.tier === "core") ??
+            matchedCards.find((c) => c.knowledgeCode === primaryCode) ??
+            matchedCards.find((c) => c.tier === "core") ??
+            matchedCards[0];
+          if (bestCard) formulaSummaryTex = formatFormulaCardSummary(bestCard);
+        } catch {
+          // Không để lỗi tra cứu thẻ công thức chặn kết quả chấm bài
+        }
+      }
       drill = await findAdaptiveDrill(
         ctx, primaryCode, item.questionId,
         meta?.difficultyLevel ?? item.difficultyLevel ?? 2,
@@ -18634,6 +18672,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         passwordHash, resultVisibility: args.config.resultVisibility,
         showAnswers: args.config.showAnswers, hideWrongAnswers: args.config.hideWrongAnswers,
         accessMode: args.config.accessMode,
+        formulaGateMode: args.config.formulaGateMode ?? "recommended",
       }).returning({ id: schema.examShareLinks.id });
       if (!inserted) throw new Error("Không tạo được link chia sẻ — hãy thử lại.");
       if (acting.isOwner) await logTeacherWork(ctx, "Tạo link chia sẻ đề", libraryExam ? `${libraryExam.title} (thư viện đề)` : `${generatedExam!.title} (mã ${generatedExam!.versionCode})`);
@@ -18771,6 +18810,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (config.showAnswers !== undefined) patch.showAnswers = config.showAnswers;
       if (config.hideWrongAnswers !== undefined) patch.hideWrongAnswers = config.hideWrongAnswers;
       if (config.accessMode !== undefined) patch.accessMode = config.accessMode;
+      if (config.formulaGateMode !== undefined) patch.formulaGateMode = config.formulaGateMode;
       if (config.password !== undefined) {
         patch.passwordHash = config.password ? await hashLinkPassword(config.password) : null;
       }
@@ -18846,6 +18886,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       hasPassword: z.boolean(), resultVisibility: z.enum(["immediate", "after_close", "never"]),
       showAnswers: z.boolean(), hideWrongAnswers: z.boolean(), maxTabSwitches: z.number().nullable(),
       accessMode: z.enum(["open", "registered"]),
+      formulaGateMode: z.enum(["off", "recommended", "required"]),
       openAt: z.number().nullable(), closeAt: z.number().nullable(), windowOpen: z.boolean(),
     }),
     async handler(ctx, args) {
@@ -18855,6 +18896,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         hasPassword: false, resultVisibility: "immediate" as const, showAnswers: true, hideWrongAnswers: false,
         maxTabSwitches: null as number | null,
         accessMode: "open" as const,
+        formulaGateMode: "recommended" as const,
         openAt: null as number | null, closeAt: null as number | null, windowOpen: false,
       };
       const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.token, args.token)).limit(1);
@@ -18877,6 +18919,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           hasPassword: Boolean(link.passwordHash), resultVisibility: link.resultVisibility,
           showAnswers: link.showAnswers, hideWrongAnswers: link.hideWrongAnswers,
           maxTabSwitches: link.maxTabSwitches, accessMode: link.accessMode,
+          formulaGateMode: link.formulaGateMode ?? "recommended",
           openAt: openAtMs, closeAt: closeAtMs,
           windowOpen: link.enabled && (openAtMs === null || now >= openAtMs) && (closeAtMs === null || now <= closeAtMs),
         };
@@ -18895,6 +18938,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         hasPassword: Boolean(link.passwordHash), resultVisibility: link.resultVisibility,
         showAnswers: link.showAnswers, hideWrongAnswers: link.hideWrongAnswers,
         maxTabSwitches: link.maxTabSwitches, accessMode: link.accessMode,
+        formulaGateMode: link.formulaGateMode ?? "recommended",
         openAt: openAtMs, closeAt: closeAtMs,
         windowOpen: link.enabled && (openAtMs === null || now >= openAtMs) && (closeAtMs === null || now <= closeAtMs),
       };
@@ -20391,9 +20435,33 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const drill: Array<{ questionId: number; promptTex: string; options: string[]; difficultyLevel: number }> = [];
       if (!args.isCorrect && !rapid && knowledgeCodes.length) {
         const primaryCode = knowledgeCodes[0] as string;
+        formulaSummaryTex = meta?.formulaSummaryTex ?? "";
         const [node] = await db.select({ formulaSummaryTex: schema.knowledgeNodes.formulaSummaryTex })
           .from(schema.knowledgeNodes).where(eq(schema.knowledgeNodes.code, primaryCode)).limit(1);
         if (!formulaSummaryTex) formulaSummaryTex = node?.formulaSummaryTex ?? "";
+        if (shouldEnrichFormulaSummary(formulaSummaryTex)) {
+          try {
+            seedFormulaCards(db);
+            const matchedCards = await db
+              .select({
+                knowledgeCode: schema.formulaCards.knowledgeCode,
+                tier: schema.formulaCards.tier,
+                title: schema.formulaCards.title,
+                formulaTex: schema.formulaCards.formulaTex,
+                tipTex: schema.formulaCards.tipTex,
+              })
+              .from(schema.formulaCards)
+              .where(inArray(schema.formulaCards.knowledgeCode, knowledgeCodes));
+            const bestCard =
+              matchedCards.find((c) => c.knowledgeCode === primaryCode && c.tier === "core") ??
+              matchedCards.find((c) => c.knowledgeCode === primaryCode) ??
+              matchedCards.find((c) => c.tier === "core") ??
+              matchedCards[0];
+            if (bestCard) formulaSummaryTex = formatFormulaCardSummary(bestCard);
+          } catch {
+            // Không để lỗi tra cứu thẻ công thức chặn kết quả chấm bài
+          }
+        }
         const targetLevel = Math.max(1, (meta?.difficultyLevel ?? 2) - 1);
         const candidates = await db.select().from(schema.questionAdaptiveMeta)
           .where(and(
@@ -21121,6 +21189,490 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ].map(escape).join(","))].join("\n");
       }
       return { format: args.format, count: records.length, anonymized: true, content };
+    },
+  }),
+
+  // ===== Khảo công thức 90 giây trước giờ làm đề & Sổ tay công thức 3 tầng =====
+  getPreExamFormulaDrill: defineAction({
+    description: "Lấy bộ 5–8 thẻ khảo công thức 90 giây sát nhất với đề thi (theo link token, đề đã tạo hoặc đề thư viện), ưu tiên công thức sắp quên trên đường cong Ebbinghaus. KHÔNG trả đáp án trước và KHÔNG khởi động đồng hồ thi.",
+    request: z.object({
+      token: z.string().trim().min(8).max(80).optional(),
+      examId: z.number().int().positive().optional(),
+      libraryExamId: z.number().int().positive().optional(),
+      limit: z.number().int().min(3).max(10).optional(),
+      sessionToken: z.string().trim().min(20).max(200).optional(),
+      accessCode: z.string().trim().min(4).max(20).optional(),
+    }),
+    response: z.object({
+      mode: z.enum(["lesson_periodic", "thpt_graduation", "vact_dgnl"]),
+      formulaGateMode: z.enum(["off", "recommended", "required"]),
+      cards: z.array(z.object({
+        slug: z.string(),
+        knowledgeCode: z.string(),
+        grade: z.string(),
+        tier: z.enum(["core", "fast_trick", "param_m"]),
+        title: z.string(),
+        quizPromptTex: z.string(),
+        shuffledOptions: z.array(z.string()),
+      })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      seedFormulaCards(db);
+
+      let formulaGateMode: "off" | "recommended" | "required" = "recommended";
+      let title = "";
+      let examType = "";
+      let examGrade = "";
+      let questionSource: "bank" | "library" = "bank";
+      let questions: { questionId: number; promptTex: string; lesson: string; grade: string; bankQuestionId?: number | null }[] = [];
+
+      if (args.token) {
+        const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.token, args.token)).limit(1);
+        if (!link) throw new Error("Link làm bài không tồn tại.");
+        formulaGateMode = link.formulaGateMode ?? "recommended";
+        const gated = gateExamRows(await loadShareLinkRows(ctx, link));
+        if (link.libraryExamId !== null) {
+          questionSource = "library";
+          const [libExam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, link.libraryExamId)).limit(1);
+          title = libExam?.title ?? "";
+          examType = libExam?.examType ?? "";
+          const libQRows = gated.ok.length
+            ? await db
+                .select({ id: schema.libraryExamQuestions.id, bankQuestionId: schema.libraryExamQuestions.bankQuestionId })
+                .from(schema.libraryExamQuestions)
+                .where(inArray(schema.libraryExamQuestions.id, gated.ok.map((r) => r.questionId)))
+            : [];
+          const bankIdByLibId = new Map(libQRows.map((r) => [r.id, r.bankQuestionId]));
+          questions = gated.ok.map((r) => ({
+            questionId: r.questionId,
+            promptTex: r.promptTex,
+            lesson: r.lesson,
+            grade: "",
+            bankQuestionId: bankIdByLibId.get(r.questionId) ?? null,
+          }));
+        } else if (link.examId !== null) {
+          questionSource = "bank";
+          const [genExam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, link.examId)).limit(1);
+          title = genExam?.title ?? "";
+          examGrade = genExam?.grade ?? "";
+          examType = genExam?.title ?? "";
+          questions = gated.ok.map((r) => ({
+            questionId: r.questionId,
+            promptTex: r.promptTex,
+            lesson: r.lesson,
+            grade: examGrade,
+          }));
+        }
+      } else if (args.examId !== undefined) {
+        questionSource = "bank";
+        const [genExam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
+        if (!genExam) throw new Error("Không tìm thấy đề thi.");
+        title = genExam.title;
+        examGrade = genExam.grade;
+        examType = genExam.title;
+        const rows = await loadExamRows(ctx, genExam.id);
+        questions = rows.map((r) => ({
+          questionId: r.bankQuestionId,
+          promptTex: r.promptTex,
+          lesson: r.lesson,
+          grade: examGrade,
+        }));
+      } else if (args.libraryExamId !== undefined) {
+        questionSource = "library";
+        const [libExam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.libraryExamId)).limit(1);
+        if (!libExam) throw new Error("Không tìm thấy đề trong thư viện.");
+        title = libExam.title;
+        examType = libExam.examType;
+        const libRows = await db
+          .select({
+            id: schema.libraryExamQuestions.id,
+            promptTex: schema.libraryExamQuestions.promptTex,
+            notes: schema.libraryExamQuestions.notes,
+            bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+          })
+          .from(schema.libraryExamQuestions)
+          .where(eq(schema.libraryExamQuestions.examId, libExam.id));
+        questions = libRows.map((r) => ({
+          questionId: r.id,
+          promptTex: r.promptTex,
+          lesson: r.notes ?? "",
+          grade: "",
+          bankQuestionId: r.bankQuestionId,
+        }));
+      } else {
+        throw new Error("Cần cung cấp token, examId hoặc libraryExamId để lấy bộ khảo công thức.");
+      }
+
+      // Thu thập mã kiến thức của đề: ưu tiên question_adaptive_meta.knowledgeCodesJson,
+      // fallback về knowledgeCodeFromBankLesson(grade, lesson).
+      const knowledgeCodeSet = new Set<string>();
+      const qIds = questions.map((q) => q.questionId);
+      const metaByQid = new Map<number, string[]>();
+      if (qIds.length > 0) {
+        const metaRows = await db
+          .select({
+            questionId: schema.questionAdaptiveMeta.questionId,
+            knowledgeCodesJson: schema.questionAdaptiveMeta.knowledgeCodesJson,
+          })
+          .from(schema.questionAdaptiveMeta)
+          .where(and(
+            eq(schema.questionAdaptiveMeta.questionSource, questionSource),
+            inArray(schema.questionAdaptiveMeta.questionId, qIds),
+          ));
+        for (const m of metaRows) {
+          const parsed = parseKnowledgeCodes(m.knowledgeCodesJson);
+          if (parsed.length) metaByQid.set(m.questionId, parsed);
+        }
+      }
+
+      // Nếu là đề thư viện có bankQuestionId, đọc thêm grade/lesson từ bankQuestions để suy mã bài chính xác
+      const linkedBankIds = [...new Set(questions.map((q) => q.bankQuestionId).filter((id): id is number => typeof id === "number"))];
+      const bankInfoById = new Map<number, { grade: string; lesson: string }>();
+      if (linkedBankIds.length > 0) {
+        const bankRows = await db
+          .select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+          .from(schema.bankQuestions)
+          .where(inArray(schema.bankQuestions.id, linkedBankIds));
+        for (const b of bankRows) {
+          bankInfoById.set(b.id, { grade: b.grade, lesson: b.lesson });
+          if (!examGrade && b.grade) examGrade = b.grade;
+        }
+      }
+
+      for (const q of questions) {
+        const fromMeta = metaByQid.get(q.questionId);
+        if (fromMeta && fromMeta.length > 0) {
+          for (const c of fromMeta) knowledgeCodeSet.add(c);
+          continue;
+        }
+        const linked = q.bankQuestionId ? bankInfoById.get(q.bankQuestionId) : undefined;
+        const g = linked?.grade || q.grade || examGrade;
+        const l = linked?.lesson || q.lesson;
+        const inferred = knowledgeCodeFromBankLesson(g, l);
+        if (inferred) knowledgeCodeSet.add(inferred);
+      }
+
+      const hasParamMQuestions = questions.some((q) => hasParamMInPrompt(q.promptTex));
+
+      // Đọc trạng thái nhớ công thức nếu học sinh đã đăng nhập (không chặn khách ẩn danh)
+      const masteryBySlug = new Map<string, FormulaMasterySnapshot>();
+      let loggedStudentId: number | null = null;
+      if (args.sessionToken) {
+        try {
+          const stu = await studentBySession(ctx, args.sessionToken);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+      if (loggedStudentId === null && args.accessCode) {
+        try {
+          const stu = await studentByCode(ctx, args.accessCode);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+      if (loggedStudentId !== null) {
+        const rows = await db
+          .select()
+          .from(schema.studentFormulaMastery)
+          .where(eq(schema.studentFormulaMastery.studentId, loggedStudentId));
+        for (const r of rows) {
+          masteryBySlug.set(r.cardSlug, {
+            pMastery: r.pMastery,
+            pInit: 0.15,
+            halfLifeDays: r.halfLifeDays,
+            lastPracticedAtMs: r.lastPracticedAt ? r.lastPracticedAt.getTime() : null,
+          });
+        }
+      }
+
+      const rawCards = await db.select().from(schema.formulaCards);
+      const allCards = rawCards.map((c) => ({
+        ...c,
+        grade: (
+          c.grade === "10" || c.grade === "11" || c.grade === "12" || c.grade === "V-ACT"
+            ? c.grade
+            : "12"
+        ) as FormulaSeedCard["grade"],
+      }));
+      const selected = selectPreExamFormulaCards(allCards, {
+        examType,
+        title,
+        examGrade,
+        knowledgeCodes: [...knowledgeCodeSet],
+        hasParamMQuestions,
+        masteryBySlug,
+        limit: args.limit ?? 6,
+      });
+
+      return {
+        mode: selected.mode,
+        formulaGateMode,
+        cards: selected.cards.map((card) => {
+          const opts = safeStringArray(card.quizOptionsJson);
+          return {
+            slug: card.slug,
+            knowledgeCode: card.knowledgeCode,
+            grade: card.grade,
+            tier: card.tier,
+            title: card.title,
+            quizPromptTex: card.quizPromptTex,
+            shuffledOptions: shuffled(opts),
+          };
+        }),
+      };
+    },
+  }),
+
+  submitFormulaDrillAnswer: defineAction({
+    description: "Chấm nhanh một thẻ khảo công thức 90 giây, trả lại công thức chuẩn + mẹo nhớ và cập nhật đường cong quên Ebbinghaus cho học sinh đã đăng nhập.",
+    request: z.object({
+      slug: z.string().trim().min(2).max(160),
+      selectedOptionTex: z.string().max(4000),
+      timeSpentMs: z.number().int().min(0).max(600_000).default(3000),
+      sessionToken: z.string().trim().min(20).max(200).optional(),
+      accessCode: z.string().trim().min(4).max(20).optional(),
+    }),
+    response: z.object({
+      correct: z.boolean(),
+      correctOptionTex: z.string(),
+      title: z.string(),
+      formulaTex: z.string(),
+      tipTex: z.string(),
+      tier: z.enum(["core", "fast_trick", "param_m"]),
+      halfLifeDays: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      seedFormulaCards(db);
+      const [card] = await db
+        .select()
+        .from(schema.formulaCards)
+        .where(eq(schema.formulaCards.slug, args.slug))
+        .limit(1);
+      if (!card) throw new Error("Không tìm thấy thẻ công thức.");
+
+      const quizOptions = safeStringArray(card.quizOptionsJson);
+      const correctOptionTex = quizOptions[card.correctIndex] ?? quizOptions[0] ?? "";
+      const correct = args.selectedOptionTex.trim() === correctOptionTex.trim();
+
+      let loggedStudentId: number | null = null;
+      if (args.sessionToken) {
+        try {
+          const stu = await studentBySession(ctx, args.sessionToken);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+      if (loggedStudentId === null && args.accessCode) {
+        try {
+          const stu = await studentByCode(ctx, args.accessCode);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+
+      let halfLifeDays = DEFAULT_HALF_LIFE_DAYS;
+      const isRapidWrong = !correct && args.timeSpentMs < 1200;
+
+      if (loggedStudentId !== null) {
+        const [existing] = await db
+          .select()
+          .from(schema.studentFormulaMastery)
+          .where(and(
+            eq(schema.studentFormulaMastery.studentId, loggedStudentId),
+            eq(schema.studentFormulaMastery.cardSlug, card.slug),
+          ))
+          .limit(1);
+
+        if (isRapidWrong) {
+          halfLifeDays = existing?.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+        } else {
+          const prevP = existing?.pMastery ?? 0.2;
+          const prevHL = existing?.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+          const nextP = correct
+            ? Math.min(0.98, prevP + 0.22 * (1 - prevP))
+            : Math.max(0.1, prevP * 0.65);
+          const nextHL = updateHalfLife(prevHL, correct);
+          const streakCorrect = correct ? (existing?.streakCorrect ?? 0) + 1 : 0;
+          const streakWrong = correct ? 0 : (existing?.streakWrong ?? 0) + 1;
+          const now = new Date();
+
+          if (existing) {
+            await db
+              .update(schema.studentFormulaMastery)
+              .set({
+                pMastery: nextP,
+                halfLifeDays: nextHL,
+                lastPracticedAt: now,
+                streakCorrect,
+                streakWrong,
+                updatedAt: now,
+              })
+              .where(eq(schema.studentFormulaMastery.id, existing.id));
+          } else {
+            await db.insert(schema.studentFormulaMastery).values({
+              studentId: loggedStudentId,
+              cardSlug: card.slug,
+              pMastery: nextP,
+              halfLifeDays: nextHL,
+              lastPracticedAt: now,
+              streakCorrect,
+              streakWrong,
+              updatedAt: now,
+            });
+          }
+          halfLifeDays = nextHL;
+        }
+      }
+
+      return {
+        correct,
+        correctOptionTex,
+        title: card.title,
+        formulaTex: card.formulaTex,
+        tipTex: card.tipTex,
+        tier: card.tier,
+        halfLifeDays,
+      };
+    },
+  }),
+
+  listFormulaHandbook: defineAction({
+    description: "Lấy Sổ tay Công thức 3 tầng lọc theo khối lớp, tầng và từ khóa, kèm độ nhớ hiệu dụng Ebbinghaus (pEffective) và trạng thái mastered/fading/need_review.",
+    request: z.object({
+      grade: z.enum(["10", "11", "12", "V-ACT"]).optional(),
+      tier: z.enum(["core", "fast_trick", "param_m"]).optional(),
+      search: z.string().trim().max(120).optional(),
+      sessionToken: z.string().trim().min(20).max(200).optional(),
+      accessCode: z.string().trim().min(4).max(20).optional(),
+    }),
+    response: z.object({
+      cards: z.array(z.object({
+        slug: z.string(),
+        knowledgeCode: z.string(),
+        grade: z.string(),
+        tier: z.enum(["core", "fast_trick", "param_m"]),
+        sourceBook: z.enum(["LD", "TTY", "BOTH"]),
+        title: z.string(),
+        formulaTex: z.string(),
+        tipTex: z.string(),
+        quizPromptTex: z.string(),
+        shuffledOptions: z.array(z.string()),
+        pEffective: z.number(),
+        halfLifeDays: z.number(),
+        lastPracticedAt: z.number().nullable(),
+        status: z.enum(["mastered", "fading", "need_review"]),
+      })),
+      counts: z.object({
+        total: z.number(),
+        mastered: z.number(),
+        fading: z.number(),
+        needReview: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      seedFormulaCards(db);
+
+      let loggedStudentId: number | null = null;
+      if (args.sessionToken) {
+        try {
+          const stu = await studentBySession(ctx, args.sessionToken);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+      if (loggedStudentId === null && args.accessCode) {
+        try {
+          const stu = await studentByCode(ctx, args.accessCode);
+          loggedStudentId = stu.id;
+        } catch {
+          loggedStudentId = null;
+        }
+      }
+
+      const masteryBySlug = new Map<string, typeof schema.studentFormulaMastery.$inferSelect>();
+      if (loggedStudentId !== null) {
+        const rows = await db
+          .select()
+          .from(schema.studentFormulaMastery)
+          .where(eq(schema.studentFormulaMastery.studentId, loggedStudentId));
+        for (const r of rows) masteryBySlug.set(r.cardSlug, r);
+      }
+
+      const allCards = await db.select().from(schema.formulaCards).orderBy(asc(schema.formulaCards.id));
+      const q = args.search ? normalizeSearchText(args.search) : "";
+      const nowMs = Date.now();
+
+      let mastered = 0;
+      let fading = 0;
+      let needReview = 0;
+
+      const filtered = allCards.filter((card) => {
+        if (args.grade && card.grade !== args.grade) return false;
+        if (args.tier && card.tier !== args.tier) return false;
+        if (q) {
+          const hay = normalizeSearchText(
+            `${card.title} ${card.knowledgeCode} ${card.formulaTex} ${card.tipTex} ${card.slug}`,
+          );
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const cards = filtered.map((card) => {
+        const m = masteryBySlug.get(card.slug);
+        const lastMs = m?.lastPracticedAt ? m.lastPracticedAt.getTime() : null;
+        const hl = m?.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+        const pEffective = m
+          ? Number(
+              effectiveMastery(m.pMastery, {
+                pBase: 0.15,
+                daysSincePractice: lastMs !== null ? daysBetween(lastMs, nowMs) : 30,
+                halfLifeDays: hl,
+              }).toFixed(4),
+            )
+          : 0.15;
+        const status: "mastered" | "fading" | "need_review" =
+          pEffective >= 0.75 ? "mastered" : pEffective >= 0.45 ? "fading" : "need_review";
+        if (status === "mastered") mastered += 1;
+        else if (status === "fading") fading += 1;
+        else needReview += 1;
+
+        return {
+          slug: card.slug,
+          knowledgeCode: card.knowledgeCode,
+          grade: card.grade,
+          tier: card.tier,
+          sourceBook: card.sourceBook,
+          title: card.title,
+          formulaTex: card.formulaTex,
+          tipTex: card.tipTex,
+          quizPromptTex: card.quizPromptTex,
+          shuffledOptions: shuffled(safeStringArray(card.quizOptionsJson)),
+          pEffective,
+          halfLifeDays: hl,
+          lastPracticedAt: lastMs,
+          status,
+        };
+      });
+
+      return {
+        cards,
+        counts: {
+          total: cards.length,
+          mastered,
+          fading,
+          needReview,
+        },
+      };
     },
   }),
 } satisfies ActionsModule;

@@ -1002,6 +1002,9 @@ export const examShareLinks = sqliteTable("exam_share_links", {
   // không cần đăng nhập) — mặc định; "registered" = chỉ học sinh đã đăng
   // ký email mới vào được (đăng nhập email + OTP như trước).
   accessMode: text("access_mode", { enum: ["open", "registered"] }).notNull().default("open"),
+  // Cổng khảo công thức 90 giây trước giờ làm đề: "off" = tắt,
+  // "recommended" = gợi ý (mặc định), "required" = bắt buộc hoàn thành trước khi bấm bắt đầu.
+  formulaGateMode: text("formula_gate_mode", { enum: ["off", "recommended", "required"] }).notNull().default("recommended"),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
@@ -1285,3 +1288,37 @@ export const socraticSessions = sqliteTable("socratic_sessions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+
+// ===== Thẻ Công Thức Thông Minh 3 Tầng & Quên lãng Ebbinghaus =====
+// Lưu bộ 79+ thẻ công thức (core | fast_trick | param_m) đồng bộ từ
+// server/src/adaptive/formulaSeedData.ts theo slug idempotent.
+export const formulaCards = sqliteTable("formula_cards", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  slug: text("slug").notNull().unique(),
+  knowledgeCode: text("knowledge_code").notNull(),
+  grade: text("grade").notNull(),
+  tier: text("tier", { enum: ["core", "fast_trick", "param_m"] }).notNull(),
+  sourceBook: text("source_book", { enum: ["LD", "TTY", "BOTH"] }).notNull(),
+  title: text("title").notNull(),
+  formulaTex: text("formula_tex").notNull(),
+  tipTex: text("tip_tex").notNull(),
+  quizPromptTex: text("quiz_prompt_tex").notNull(),
+  quizOptionsJson: text("quiz_options_json").notNull(),
+  correctIndex: integer("correct_index").notNull().default(0),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+// Trạng thái ghi nhớ từng thẻ công thức của mỗi học sinh theo đường cong quên Ebbinghaus.
+export const studentFormulaMastery = sqliteTable("student_formula_mastery", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  cardSlug: text("card_slug").notNull(),
+  pMastery: real("p_mastery").notNull().default(0.2),
+  halfLifeDays: real("half_life_days").notNull().default(7),
+  lastPracticedAt: integer("last_practiced_at", { mode: "timestamp_ms" }),
+  streakCorrect: integer("streak_correct").notNull().default(0),
+  streakWrong: integer("streak_wrong").notNull().default(0),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  uniqueIndex("student_formula_mastery_student_slug_unique").on(table.studentId, table.cardSlug),
+]);

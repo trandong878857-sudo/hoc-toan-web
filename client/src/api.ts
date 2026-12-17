@@ -116,3 +116,14 @@ export type BulkUpdateLibraryExamsRequest = ShimApiRequest<typeof api, "bulkUpda
 export type BulkUpdateLibraryExamsResponse = ShimApiResponse<typeof api, "bulkUpdateLibraryExams">;
 export type BulkUpdateBankQuestionsRequest = ShimApiRequest<typeof api, "bulkUpdateBankQuestions">;
 export type BulkUpdateBankQuestionsResponse = ShimApiResponse<typeof api, "bulkUpdateBankQuestions">;
+
+// ===== Khảo công thức 90 giây & Sổ tay công thức 3 tầng =====
+export type ExamFormulaGateMode = "off" | "recommended" | "required";
+export type PreExamFormulaDrillRequest = ShimApiRequest<typeof api, "getPreExamFormulaDrill">;
+export type PreExamFormulaDrillResponse = ShimApiResponse<typeof api, "getPreExamFormulaDrill">;
+export type PreExamFormulaDrillCard = PreExamFormulaDrillResponse["cards"][number];
+export type SubmitFormulaDrillAnswerRequest = ShimApiRequest<typeof api, "submitFormulaDrillAnswer">;
+export type SubmitFormulaDrillAnswerResponse = ShimApiResponse<typeof api, "submitFormulaDrillAnswer">;
+export type FormulaHandbookRequest = ShimApiRequest<typeof api, "listFormulaHandbook">;
+export type FormulaHandbookResponse = ShimApiResponse<typeof api, "listFormulaHandbook">;
+export type FormulaHandbookCard = FormulaHandbookResponse["cards"][number];

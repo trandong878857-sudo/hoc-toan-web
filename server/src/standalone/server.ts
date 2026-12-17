@@ -24,6 +24,7 @@ import { convertDocToDocxIfNeeded } from "../docConvert";
 import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texShuffler";
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
+import { seedFormulaCards } from "../adaptive/formulaService";
 import {
   createOwnerSession,
   isOwnerConfigured,
@@ -48,6 +49,7 @@ const ACTION_TIMEOUT_MS = 3_600_000;
 
 const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
+seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
 

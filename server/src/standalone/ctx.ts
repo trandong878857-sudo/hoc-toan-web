@@ -57,6 +57,53 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
   } catch {
     // Cột province đã tồn tại trong bảng teachers
   }
+  try {
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS formula_cards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL UNIQUE,
+        knowledge_code TEXT NOT NULL,
+        grade TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        source_book TEXT NOT NULL,
+        title TEXT NOT NULL,
+        formula_tex TEXT NOT NULL,
+        tip_tex TEXT NOT NULL,
+        quiz_prompt_tex TEXT NOT NULL,
+        quiz_options_json TEXT NOT NULL,
+        correct_index INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+  } catch {
+    // Bảng formula_cards đã tồn tại
+  }
+  try {
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS student_formula_mastery (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        card_slug TEXT NOT NULL,
+        p_mastery REAL NOT NULL DEFAULT 0.2,
+        half_life_days REAL NOT NULL DEFAULT 7,
+        last_practiced_at INTEGER,
+        streak_correct INTEGER NOT NULL DEFAULT 0,
+        streak_wrong INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+    sqlite.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS student_formula_mastery_student_slug_unique
+      ON student_formula_mastery(student_id, card_slug)
+    `);
+  } catch {
+    // Bảng student_formula_mastery đã tồn tại
+  }
+  try {
+    sqlite.exec("ALTER TABLE exam_share_links ADD COLUMN formula_gate_mode TEXT NOT NULL DEFAULT 'recommended'");
+  } catch {
+    // Cột formula_gate_mode đã tồn tại trong bảng exam_share_links
+  }
   const db = drizzle(sqlite, { schema });
   const blobs = createBlobClient({
     dir: blobsDir,
