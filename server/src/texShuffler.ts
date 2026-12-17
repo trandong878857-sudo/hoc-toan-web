@@ -1572,7 +1572,8 @@ function executeTexShuffleCore(
 
       const working = part.questions.map((q, qi) => {
         const origAns = (overrideKeys[qi] ?? q.answer ?? "").trim();
-        let perm: number[] = [];
+        // Không trộn (gồm phần Tự luận khóa cứng): perm đồng nhất, không để rỗng.
+        let perm: number[] = (part.kind === "truefalse" ? q.statements : q.options).map((_, i) => i);
         let newOpts = [...q.options];
         let newRawOpts = [...q.rawOptionsTex];
         let newStmts = [...q.statements];

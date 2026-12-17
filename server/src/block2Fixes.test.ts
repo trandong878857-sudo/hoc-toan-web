@@ -8,7 +8,7 @@ describe("KHỐI 2 — Sanitizer công thức, TikZ Preamble & khôi phục hìn
     const s1 = sanitizeTexMathDelimiters("Hàm số đồng biến trên khoảng $(-2; 2).");
     expect(s1).toBe("Hàm số đồng biến trên khoảng $(-2; 2)$.");
 
-    const s2 = sanitizeTexMathDelimiters(String.raw`Đường thẳng d \parallel c và \displaystyle\lim_{x \to 1} \frac{x^2-1}{x-1} = 2.`);
+    const s2 = sanitizeTexMathDelimiters(`Đường thẳng d \\parallel c và \\displaystyle\\lim_{x \\to 1} \\frac{x^2-1}{x-1} = 2.`);
     expect(s2).toContain(String.raw`$d \parallel c$`);
     expect(s2).toContain(" và ");
     expect(s2).toContain(String.raw`$\displaystyle\lim_{x \to 1} \frac{x^2-1}{x-1} = 2$`);
