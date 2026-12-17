@@ -358,10 +358,19 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const readStoredStudentSession = (): string => {
     try { return window.localStorage.getItem("ht-student-session") ?? ""; } catch { return ""; }
   };
+  const readStoredStudentCode = (): string => {
+    try { return window.localStorage.getItem("ht-student-code") ?? ""; } catch { return ""; }
+  };
   const [sessionToken, setSessionToken] = useState(() => initialSessionToken || readStoredStudentSession());
+  const [studentAccessCode, setStudentAccessCode] = useState(() => initialAccessCode || readStoredStudentCode());
+  useEffect(() => {
+    if (initialSessionToken && initialSessionToken !== sessionToken) setSessionToken(initialSessionToken);
+  }, [initialSessionToken, sessionToken]);
+  useEffect(() => {
+    if (initialAccessCode && initialAccessCode !== studentAccessCode) setStudentAccessCode(initialAccessCode);
+  }, [initialAccessCode, studentAccessCode]);
   // Học sinh đã đăng nhập trong app mà mở link thi thì phiên có sẵn được
-  // truyền vào qua props — không bắt nhập lại họ tên/lớp. Lấy tên để chào
-  // (phiên từ props không kèm tên như lúc đăng nhập trong trang thi).
+  // truyền vào qua props hoặc localStorage — không bắt nhập lại họ tên/lớp.
   const sessionName = useQuery({
     queryKey: ["exam-student-name", sessionToken],
     queryFn: () => api.getStudentDashboardBySession({ sessionToken }),
@@ -372,15 +381,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     const name = sessionName.data?.student?.name;
     if (typeof name === "string" && name) setStudentName(name);
   }, [sessionName.data]);
-  // Học sinh đăng nhập bằng MÃ HỌC SINH (không có phiên email): mã cũng là
-  // danh tính — lấy từ props (app đã đăng nhập) hoặc localStorage (đăng
-  // nhập trước đó), để trang thi nhận ra em mà không bắt nhập họ tên/lớp.
-  // Link "registered" vẫn bắt đăng nhập email nên mã chỉ có tác dụng ở
-  // link "open".
-  const readStoredStudentCode = (): string => {
-    try { return window.localStorage.getItem("ht-student-code") ?? ""; } catch { return ""; }
-  };
-  const studentAccessCode = initialAccessCode || readStoredStudentCode();
+  // Phiên email hết hạn trên /thi/<token>: dọn token cũ để không kẹt.
+  useEffect(() => {
+    if (!sessionName.isError || !sessionToken) return;
+    setSessionToken("");
+    try { window.localStorage.removeItem("ht-student-session"); } catch { /* bỏ qua */ }
+  }, [sessionName.isError, sessionToken]);
   // Lấy tên để chào khi chỉ có mã (không có phiên email).
   const codeName = useQuery({
     queryKey: ["exam-student-name-code", studentAccessCode],
@@ -392,27 +398,38 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     const name = codeName.data?.student?.name;
     if (typeof name === "string" && name) setStudentName(name);
   }, [codeName.data]);
-  // Hồ sơ học sinh đã biết (qua phiên email hoặc qua mã): tên + lớp lấy từ
-  // hồ sơ thầy đã nhập. Nếu thiếu tên hoặc lớp thì KHÔNG bỏ qua form —
-  // hiện form nhập đã điền sẵn phần có để em bổ sung phần thiếu (tránh bỏ
-  // qua rồi mới báo lỗi khi bấm bắt đầu). Chưa tải được hồ sơ thì giữ
-  // nguyên cách cũ, để máy chủ xử lý.
+  useEffect(() => {
+    if (!codeName.isError || !studentAccessCode || sessionToken) return;
+    setStudentAccessCode("");
+    try { window.localStorage.removeItem("ht-student-code"); } catch { /* bỏ qua */ }
+  }, [codeName.isError, studentAccessCode, sessionToken]);
+  // Hồ sơ học sinh đã đăng nhập (phiên email hoặc mã học sinh): luôn đi thẳng
+  // vào bài làm, tuyệt đối không bật màn "1 / 2 Nhập thông tin để làm bài"
+  // kể cả khi student.className rỗng "" — tự dùng nhãn mặc định `Khối ${grade}`.
   const knownStudent = sessionName.data?.student ?? codeName.data?.student ?? null;
-  const studentComplete = knownStudent
-    ? (knownStudent.name.trim() !== "" && knownStudent.className.trim() !== "")
-    : !(sessionName.isError || codeName.isError);
-  // Điền sẵn tên/lớp từ hồ sơ vào form nhập (mỗi ô chỉ điền một lần, không
-  // đè lên chữ em đã gõ).
+  const knownStudentProfile = sessionName.data?.profile ?? codeName.data?.profile ?? null;
+  const derivedStudentName =
+    knownStudent?.name?.trim() || knownStudent?.email?.split("@")[0] || studentName || "Học sinh";
+  const derivedStudentClass =
+    knownStudent?.className?.trim() ||
+    (knownStudentProfile?.grade
+      ? `Khối ${knownStudentProfile.grade}${knownStudent?.schoolName?.trim() ? ` · ${knownStudent.schoolName.trim()}` : ""}`
+      : "") ||
+    knownStudent?.schoolName?.trim() ||
+    "Học sinh";
+  // Điền sẵn tên/lớp từ hồ sơ vào form nhập (chỉ dùng nếu rơi về chế độ khách).
   const prefilledNameRef = useRef(false);
   const prefilledClassRef = useRef(false);
   useEffect(() => {
     const s = knownStudent;
     if (!s) return;
     if (!prefilledNameRef.current && s.name && !guestNameInput) { setGuestNameInput(s.name); prefilledNameRef.current = true; }
-    if (!prefilledClassRef.current && s.className && !guestClassInput) { setGuestClassInput(s.className); prefilledClassRef.current = true; }
-  }, [knownStudent, guestNameInput, guestClassInput]);
-  // Chờ hồ sơ học sinh tải xong mới quyết định có hiện form nhập hay không
-  // (tránh form hiện rồi biến mất khi hồ sơ về).
+    if (!prefilledClassRef.current && (s.className || derivedStudentClass) && !guestClassInput) {
+      setGuestClassInput(s.className || derivedStudentClass);
+      prefilledClassRef.current = true;
+    }
+  }, [knownStudent, derivedStudentClass, guestNameInput, guestClassInput]);
+  // Chờ hồ sơ học sinh tải xong mới quyết định (tránh chớp form nhập).
   const studentInfoPending = (sessionToken !== "" && sessionName.isPending) || (studentAccessCode !== "" && !sessionToken && codeName.isPending);
   // Giáo viên/chủ sở hữu đã đăng nhập thì tự nhận danh tính khách với tên
   // giáo viên (lớp "Giáo viên") — không hiện form nhập thông tin. Học sinh
@@ -705,14 +722,22 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     if (failedSavesRef.current.size === 0 && saveRetryTimersRef.current.size === 0) setUnsavedWarning(null);
   };
 
+  const hasValidStudentSession = sessionToken !== "" && !sessionName.isError;
+  const hasValidStudentCode = isOpen && studentAccessCode !== "" && !codeName.isError;
+  const loggedInStudentNow = hasValidStudentSession || hasValidStudentCode;
+
   const start = useMutation({
     mutationFn: () => api.startExamAttempt({
       token,
       password: examPassword ? examPassword : undefined,
       sessionToken: sessionRef.current || undefined,
       accessCode: studentAccessCode || undefined,
-      guestName: isOpen ? (guestRef.current?.name ?? guestNameInput.trim()) : undefined,
-      guestClass: isOpen ? (guestRef.current?.className ?? guestClassInput.trim()) : undefined,
+      guestName: isOpen
+        ? (loggedInStudentNow ? derivedStudentName : (guestRef.current?.name ?? guestNameInput.trim()))
+        : undefined,
+      guestClass: isOpen
+        ? (loggedInStudentNow ? derivedStudentClass : (guestRef.current?.className ?? guestClassInput.trim()))
+        : undefined,
       guestToken: isOpen ? (guestRef.current?.token || undefined) : undefined,
     }),
     onSuccess: (data) => {
@@ -790,19 +815,19 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     if (info.isPending || studentInfoPending) return;
     if (attempt || result || start.isPending) return;
     if (info.data.hasPassword && !passwordGiven) { autoStartedForRef.current = null; return; }
-    const loggedInNow = sessionToken !== "" || (isOpen && studentAccessCode !== "");
-    const identifiedNow = (loggedInNow && (!isOpen || studentComplete)) || guest !== null;
+    const loggedInNow = hasValidStudentSession || hasValidStudentCode;
+    const identifiedNow = loggedInNow || guest !== null;
     if (!identifiedNow) return;
     const profileNow = sessionName.data?.profile ?? codeName.data?.profile ?? null;
-    const registeredNow = sessionToken !== "" || studentAccessCode !== "";
-    if (registeredNow && profileNow !== null && !profileNow.profileCompleted) return;
+    const registeredNow = hasValidStudentSession || (studentAccessCode !== "" && !codeName.isError);
+    if (registeredNow && profileNow !== null && !profileNow.profileCompleted && !profileNow.commitmentCompleted) return;
     if (isOpen && guest && guest.token !== "" && !loggedInNow && !guestConfirmed) return;
     if (needsFormulaGate) return;
     if (!autoStartKey || autoStartedForRef.current === autoStartKey) return;
     autoStartedForRef.current = autoStartKey;
     start.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoStartKey, guestConfirmed, needsFormulaGate, passwordGiven, studentInfoPending, info.data, start.isPending, attempt, result, isOpen, studentComplete, sessionToken, studentAccessCode, guest, sessionName.data, codeName.data]);
+  }, [autoStartKey, guestConfirmed, needsFormulaGate, passwordGiven, studentInfoPending, info.data, start.isPending, attempt, result, isOpen, hasValidStudentSession, hasValidStudentCode, sessionToken, studentAccessCode, guest, sessionName.data, codeName.data]);
 
   const submit = useMutation({
     mutationFn: async (opts?: { force?: boolean }) => {
@@ -1015,9 +1040,8 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   // BẮT ĐẦU / LÀM TIẾP: xem lại kết quả đã nộp (resultBlock) vẫn được.
   // Hồ sơ chưa tải được (knownStudentProfile null, vd phiên đã hết hạn)
   // thì không chặn — máy chủ xử lý khi bắt đầu.
-  const knownStudentProfile = sessionName.data?.profile ?? codeName.data?.profile ?? null;
-  const registeredStudent = sessionToken !== "" || studentAccessCode !== "";
-  const needsProfileBeforeExam = registeredStudent && knownStudentProfile !== null && !knownStudentProfile.profileCompleted && !attempt && !result;
+  const registeredStudent = hasValidStudentSession || (studentAccessCode !== "" && !codeName.isError);
+  const needsProfileBeforeExam = registeredStudent && knownStudentProfile !== null && !knownStudentProfile.profileCompleted && !knownStudentProfile.commitmentCompleted && !attempt && !result;
   const goCompleteProfile = () => {
     try { window.sessionStorage.setItem("ht-pending-exam-token", token); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
     window.location.assign("/");
@@ -1052,8 +1076,8 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   // để em bổ sung — chỉ link "open" mới có form này, link "registered"
   // vẫn bắt phiên email. Giáo viên/chủ sở hữu đã đăng nhập thì danh tính
   // khách tự nhận từ teacherGuest nên cũng qua thẳng, không hiện form.
-  const loggedInStudent = sessionToken !== "" || (isOpen && studentAccessCode !== "");
-  const identified = (loggedInStudent && (!isOpen || studentComplete)) || guest !== null || teacherGuest !== null;
+  const loggedInStudent = hasValidStudentSession || hasValidStudentCode;
+  const identified = loggedInStudent || guest !== null || teacherGuest !== null;
   if (!identified) {
     if (isOpen && !wantLogin) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Nhập thông tin để làm bài</h1><p>Đề “{exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Link này ai cũng làm được — nhập họ tên và lớp của em rồi bấm tiếp tục (không cần đăng nhập).</p><form onSubmit={(event) => { event.preventDefault(); const name = guestNameInput.trim(); const className = guestClassInput.trim(); if (!name || !className) return; setGuest({ name, className, token: "" }); setStudentName(name); }}><label className="field"><span>Họ và tên của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} required maxLength={100} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></label><label className="field"><span>Lớp của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestClassInput} onChange={(e) => setGuestClassInput(e.target.value)} required maxLength={60} autoComplete="off" placeholder="Ví dụ: 12A1" /></label><button className="primary big" disabled={!guestNameInput.trim() || !guestClassInput.trim()}>Tiếp tục</button></form><div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(true)}>Em đã có tài khoản? Đăng nhập để bài làm được lưu vào hồ sơ của em</button></div></section></>);
     return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Đăng nhập để làm bài</h1><p>Đề “{exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Nhập email đã đăng ký với giáo viên — hệ thống gửi một mã đăng nhập 6 số về email đó, nhập mã là vào làm bài.</p>{!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><label className="field"><span>Email của em <span className="required-mark" aria-hidden="true">*</span></span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></label><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của em. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}<button className="primary big" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{String(verify.error)}</p> : null}{resendCode.error ? <p className="error">{String(resendCode.error)}</p> : null}<button className="primary big" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>}</section>{isOpen ? <div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(false)}>← Nhập họ tên thay vì đăng nhập</button></div> : null}</>);
@@ -1078,7 +1102,14 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     // câu đầu nhóm, số câu theo thứ tự hiển thị khi đối chiếu.
     const reviewStemStarts = stemGroupStarts(reviewRows, (row) => row.question?.sharedStemTex ?? "");
     return shell(<>{brand}<section className="exam-link-card exam-link-result">
-      <span className="step-no">Kết quả</span>
+      <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+        <span className="step-no">Kết quả</span>
+        {registeredStudent ? (
+          <button type="button" className="secondary" onClick={() => window.location.assign("/")}>
+            ← Quay về góc học tập
+          </button>
+        ) : null}
+      </div>
       <h1>{exam.examTitle}</h1>
       <p>{studentName ? `${studentName} · ` : ""}{exam.grade}{"submittedAt" in result && result.submittedAt ? ` · Nộp lúc ${fmtDateTime(result.submittedAt)}` : ""}{"tabSwitchCount" in result && result.tabSwitchCount > 0 ? ` · Chuyển tab ${result.tabSwitchCount} lần` : ""}</p>
       {result.scoreHidden ? <>
@@ -1181,6 +1212,13 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           </fieldset></Fragment>;
         })}</div> : showAnswers ? <p className="form-note">Bài này không có phần chấm theo từng câu để đối chiếu.</p> : <p className="form-note">Giáo viên đã tắt phần xem đáp án — em chỉ xem được điểm tổng.</p>}
       </>}
+      {registeredStudent ? (
+        <div className="row-actions" style={{ marginTop: 18 }}>
+          <button type="button" className="primary big" onClick={() => window.location.assign("/")}>
+            ← Quay về góc học tập
+          </button>
+        </div>
+      ) : null}
     </section>
     <StudentPlusModal
       sessionToken={sessionToken || undefined}

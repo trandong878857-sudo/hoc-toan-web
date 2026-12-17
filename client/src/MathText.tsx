@@ -24,7 +24,12 @@ const mathJaxDocument = mathjax.document("", {
   OutputJax: new SVG({ fontCache: "local" }),
 });
 
-const nakedCommand = /\\(?:displaystyle|d?frac|tfrac|sqrt|sin|cos|tan|cot|log|ln|lim|sum|prod|int|vec|overline|underline|widehat|widetilde|mathbb|mathcal|mathrm|mathbf|operatorname|infty|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|rho|sigma|Sigma|phi|varphi|omega|Omega|leq|geq|neq|approx|times|cdot|pm|mp|in|notin|subset|subseteq|cup|cap|parallel|equiv|perp|big|Big|bigg|Bigg|left|right|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow|forall|exists|varnothing|emptyset|angle|triangle|begin)\b/g;
+const VI_DIACRITIC_RE = /[\u00C0-\u024F\u1E00-\u1EFF]/;
+const MATH_FUNC_WORDS = new Set([
+  "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
+  "sinh", "cosh", "tanh", "log", "ln", "lg", "lim", "max", "min", "sup", "inf",
+  "det", "gcd", "lcm", "mod", "deg", "exp",
+]);
 
 function isEscaped(value: string, index: number) {
   let slashes = 0;
@@ -39,65 +44,272 @@ function findClosing(value: string, from: number, closing: string) {
   return -1;
 }
 
-function splitNakedMath(value: string): MathSegment[] {
-  const segments: MathSegment[] = [];
-  let cursor = 0;
-  nakedCommand.lastIndex = 0;
-  let match = nakedCommand.exec(value);
-  while (match) {
-    let start = match.index;
-    // Nếu ngay trước lệnh quan hệ (\parallel, \equiv, \perp, \in, \notin, \subset, \leq, \geq, \neq, \approx, \to)
-    // có 1 ký hiệu biến đơn (vd: "d \parallel c") thì gộp luôn biến đó vào cùng công thức toán.
-    if (/^\\(?:parallel|equiv|perp|in|notin|subset|subseteq|cup|cap|leq|geq|neq|approx|to|rightarrow|Rightarrow|Leftrightarrow|cdot|times)\b/.test(match[0])) {
-      const before = value.slice(cursor, start);
-      const leadVar = /(?:^|[\s(])([A-Za-z](?:_[A-Za-z0-9]|\^[A-Za-z0-9])?\s*)$/.exec(before);
-      if (leadVar?.[1]) {
-        start -= leadVar[1].length;
-      }
-    }
-    if (start > cursor) segments.push({ kind: "text", value: value.slice(cursor, start), display: false });
+/** Chuyển lệnh khoảng trắng TeX (\quad, \qquad) còn sót ngoài toán thành khoảng trắng rộng, tuyệt đối không in thô. */
+function cleanStrayTeXSpacingInText(text: string): string {
+  return text
+    .replace(/\\qquad\b/g, "\u2003\u2003")
+    .replace(/\\quad\b/g, "\u2003");
+}
 
-    let end = nakedCommand.lastIndex;
+/** Đọc 1 token toán tiếp theo tại vị trí `pos` (trả về vị trí kết thúc mới, hoặc -1 nếu là chữ tiếng Việt/không phải toán). */
+function readMathTokenForward(value: string, pos: number): number {
+  const n = value.length;
+  if (pos >= n) return -1;
+  const ch = value[pos]!;
+  if (VI_DIACRITIC_RE.test(ch)) return -1;
+
+  // Lệnh LaTeX (vd \frac, \mathbb, \in, \quad, \, ...)
+  if (ch === "\\") {
+    // Khối môi trường toán \begin{cases}...\end{cases}, \begin{array}...\end{array}...
+    const beginEnv = /^\\begin\{([A-Za-z*]+)\}/.exec(value.slice(pos));
+    if (beginEnv?.[1]) {
+      const endTag = `\\end{${beginEnv[1]}}`;
+      const endIdx = value.indexOf(endTag, pos + beginEnv[0].length);
+      if (endIdx >= 0) return endIdx + endTag.length;
+    }
+    const cmd = /^\\(?:[A-Za-z]+|[,;:! ])/.exec(value.slice(pos))?.[0];
+    if (!cmd) return -1;
+    // Không nuốt lệnh định dạng văn bản thuần
+    if (/^\\(?:textbf|textit|emph|newline)$/.test(cmd)) return -1;
+    let end = pos + cmd.length;
+    // Nuốt luôn các nhóm {...} đi kèm lệnh (vd \frac{a}{b}, \mathbb{N})
+    while (end < n && value[end] === "{") {
+      let depth = 0;
+      let i = end;
+      while (i < n) {
+        if (value[i] === "{" && !isEscaped(value, i)) depth += 1;
+        else if (value[i] === "}" && !isEscaped(value, i)) {
+          depth -= 1;
+          if (depth === 0) { i += 1; break; }
+        }
+        i += 1;
+      }
+      if (depth !== 0) break;
+      end = i;
+    }
+    return end;
+  }
+
+  // Nhóm ngoặc nhọn {...}
+  if (ch === "{") {
     let depth = 0;
-    let sawGroup = false;
-    while (end < value.length) {
-      const char = value[end];
-      if (char === "{") { depth += 1; sawGroup = true; end += 1; continue; }
-      if (char === "}") { depth = Math.max(0, depth - 1); end += 1; continue; }
-      if (depth > 0) { end += 1; continue; }
-      if (char === "_" || char === "^") {
-        end += 1;
-        if (value[end] === "{") continue;
-        if (end < value.length) end += 1;
-        continue;
+    let i = pos;
+    while (i < n) {
+      if (value[i] === "{" && !isEscaped(value, i)) depth += 1;
+      else if (value[i] === "}" && !isEscaped(value, i)) {
+        depth -= 1;
+        if (depth === 0) return i + 1;
       }
-      if (char === "\\") {
-        const command = value.slice(end).match(/^\\[A-Za-z]+|^\\[,;:! ]/u)?.[0];
-        if (command) { end += command.length; continue; }
-      }
-      if (char === " ") {
-        // Tiếp nối khi sau khoảng trắng vẫn là lệnh toán hoặc toán tử / biến đơn (vd: "\parallel c", "\lim_{x\to 1} \frac{...}{...}")
-        const rest = value.slice(end + 1);
-        if (/^(?:\\[A-Za-z]+|[=+\-*/<>|()[\]]|[A-Za-z0-9](?:[_^](?:\{[^{}]+\}|[A-Za-z0-9]))?(?=$|[\s.,;:?!)=+\-*/<>]))/.test(rest)) {
-          end += 1;
+      i += 1;
+    }
+    return -1;
+  }
+
+  // Chỉ số dưới/trên: _n, _{n+1}, ^2, ^{*}, ^*
+  if (ch === "_" || ch === "^") {
+    if (pos + 1 >= n) return -1;
+    if (value[pos + 1] === "{") return readMathTokenForward(value, pos + 1);
+    const sub = /^[A-Za-z0-9*+-]/.exec(value.slice(pos + 1))?.[0];
+    return sub ? pos + 1 + sub.length : -1;
+  }
+
+  // Số (kèm phần thập phân kiểu 1.5 hoặc 1,5 khi theo sau là chữ số)
+  if (/[0-9]/.test(ch)) {
+    const m = /^\d+(?:[.,]\d+)?/.exec(value.slice(pos))?.[0];
+    return m ? pos + m.length : pos + 1;
+  }
+
+  // Chữ cái ASCII: chỉ nhận biến 1 chữ cái (vd x, u, n, d), tổ hợp biến có _/^ (vd u_n, a_1, x^2),
+  // hoặc hàm toán chuẩn (sin, cos, lim, log...). Từ nhiều chữ cái thường (như "thay", "chia", "khi") bị loại!
+  if (/[A-Za-z]/.test(ch)) {
+    // Bỏ qua URL như https://...
+    if (/^(?:https?|mailto):/i.test(value.slice(pos))) return -1;
+    const word = /^[A-Za-z]+/.exec(value.slice(pos))?.[0] ?? "";
+    const afterWordPos = pos + word.length;
+    const nextChar = value[afterWordPos] ?? "";
+    // Không nối liền với ký tự tiếng Việt có dấu (vd "giá" = g + i + á)
+    if (VI_DIACRITIC_RE.test(nextChar)) return -1;
+    if (word.length === 1) {
+      return afterWordPos;
+    }
+    if (MATH_FUNC_WORDS.has(word.toLowerCase())) {
+      return afterWordPos;
+    }
+    // Cho phép dạng tích 2 biến/ký hiệu ngắn ngay kèm chỉ số/mũ hoặc liền sau số/ngoặc đóng (vd "2ab", "(n-1)d")
+    if (word.length <= 2 && (nextChar === "_" || nextChar === "^")) {
+      return afterWordPos;
+    }
+    return -1;
+  }
+
+  // Toán tử & dấu ngoặc toán
+  if (/[=+\-*/<>()[\]|!]/.test(ch)) {
+    return pos + 1;
+  }
+
+  return -1;
+}
+
+/** Kiểm tra một đoạn ứng viên toán trần có đủ tín hiệu mạnh để bọc KaTeX (tránh bọc nhầm văn bản thường). */
+function hasStrongMathSignal(candidate: string): boolean {
+  if (/\\[A-Za-z]+/.test(candidate)) {
+    // Nếu chỉ có \quad / \qquad mà không có toán gì khác -> không phải công thức
+    const withoutSpaceCmds = candidate.replace(/\\q?quad\b/g, "").trim();
+    if (!withoutSpaceCmds) return false;
+    return true;
+  }
+  // Có chỉ số dưới hoặc số mũ thật (vd u_n, u_1, x^2, a_{n+1})
+  if (/[A-Za-z0-9)\]}][_^](?:\{[^{}]+\}|[A-Za-z0-9*+-])/.test(candidate)) return true;
+  // Có dấu "=" với cả 2 vế là biểu thức toán (vd 3(n-1)+2=3n-1, d = 3, x = 1)
+  if (/=/.test(candidate)) {
+    const sides = candidate.split("=").map((s) => s.trim());
+    if (sides.length >= 2 && sides.every((s) => s.length > 0 && /[A-Za-z0-9]/.test(s))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Cân bằng ngoặc tròn/vuông cơ bản ở 2 đầu đoạn toán trần (tránh nuốt dấu "(" hoặc ")" lạc của câu văn). */
+function trimUnbalancedBoundaryParens(text: string): { lead: string; core: string; trail: string } {
+  let start = 0;
+  let end = text.length;
+  // Tỉa dấu câu kết thúc hoặc \quad dư ở cuối
+  while (end > start) {
+    const slice = text.slice(start, end);
+    const trailingSpaceCmd = /(\s*\\q?quad\s*)+$/.exec(slice);
+    if (trailingSpaceCmd) {
+      end -= trailingSpaceCmd[0].length;
+      continue;
+    }
+    if (/[.,;:?!\s]$/.test(slice)) {
+      end -= 1;
+      continue;
+    }
+    break;
+  }
+  while (start < end) {
+    const slice = text.slice(start, end);
+    const leadingSpaceCmd = /^(\s*\\q?quad\s*)+/.exec(slice);
+    if (leadingSpaceCmd) {
+      start += leadingSpaceCmd[0].length;
+      continue;
+    }
+    if (/^\s/.test(slice)) {
+      start += 1;
+      continue;
+    }
+    break;
+  }
+  // Cân bằng ngoặc () dư ở đầu/cuối
+  let open = 0;
+  let minOpen = 0;
+  for (let i = start; i < end; i++) {
+    if (text[i] === "(") open++;
+    else if (text[i] === ")") {
+      open--;
+      if (open < minOpen) minOpen = open;
+    }
+  }
+  while (minOpen < 0 && end > start && text[end - 1] === ")") {
+    end -= 1;
+    minOpen += 1;
+    open += 1;
+  }
+  while (open > 0 && start < end && text[start] === "(") {
+    start += 1;
+    open -= 1;
+  }
+  return {
+    lead: text.slice(0, start),
+    core: text.slice(start, end),
+    trail: text.slice(end),
+  };
+}
+
+function splitNakedMath(value: string): MathSegment[] {
+  if (!value) return [];
+  // Đường nhanh: không có dấu hiệu lệnh TeX, chỉ số/mũ hay dấu "="
+  if (!/[\\_ ^ =]/.test(value) || (!value.includes("\\") && !/[_^=]/.test(value))) {
+    return [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
+  }
+
+  const segments: MathSegment[] = [];
+  const pushText = (t: string) => {
+    if (!t) return;
+    const cleaned = cleanStrayTeXSpacingInText(t);
+    const prev = segments[segments.length - 1];
+    if (prev && prev.kind === "text") prev.value += cleaned;
+    else segments.push({ kind: "text", value: cleaned, display: false });
+  };
+
+  let cursor = 0;
+  const n = value.length;
+
+  while (cursor < n) {
+    // Bỏ qua URL
+    if (/^(?:https?|mailto):\/\//i.test(value.slice(cursor))) {
+      let urlEnd = cursor;
+      while (urlEnd < n && !/\s/.test(value[urlEnd]!)) urlEnd++;
+      pushText(value.slice(cursor, urlEnd));
+      cursor = urlEnd;
+      continue;
+    }
+
+    // Thử đọc 1 chuỗi toán liên tiếp bắt đầu tại cursor
+    const firstEnd = readMathTokenForward(value, cursor);
+    // Chỉ bắt đầu span tại biên từ (tránh cắt giữa chữ tiếng Việt như "biểu" hay "điều")
+    const prevChar = cursor > 0 ? value[cursor - 1]! : " ";
+    const atWordBoundary = cursor === 0 || !/[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]/.test(prevChar);
+    if (firstEnd > cursor && atWordBoundary) {
+      let end = firstEnd;
+      while (end < n) {
+        // Cho phép khoảng trắng hoặc dấu phẩy ngăn giữa các token toán (vd "u_n = u_1 + (n-1)d \quad (n \in \mathbb{N}^*)")
+        let probe = end;
+        while (probe < n && value[probe] === " ") probe += 1;
+        // Nếu gặp dấu phẩy/chấm phẩy giữa 2 phần tử toán (vd "n = 1, 2" hoặc "(1; 2)")
+        if (probe < n && (value[probe] === "," || value[probe] === ";")) {
+          const afterPunct = probe + 1;
+          let probe2 = afterPunct;
+          while (probe2 < n && value[probe2] === " ") probe2 += 1;
+          const nextTok = readMathTokenForward(value, probe2);
+          if (nextTok > probe2) {
+            end = nextTok;
+            continue;
+          }
+        }
+        const nextTok = readMathTokenForward(value, probe);
+        if (nextTok > probe) {
+          end = nextTok;
           continue;
         }
         break;
       }
-      if (/[=+\-*/<>()[\]|]/.test(char ?? "")) { end += 1; continue; }
-      if (!sawGroup && /[A-Za-z0-9]/u.test(char ?? "")) { end += 1; continue; }
-      if (sawGroup && /[A-Za-z0-9]/u.test(char ?? "") && /[\s=+\-*/<>()[\]]$/.test(value.slice(start, end))) { end += 1; continue; }
-      break;
+
+      const rawSlice = value.slice(cursor, end);
+      const { lead, core, trail } = trimUnbalancedBoundaryParens(rawSlice);
+      if (core && hasStrongMathSignal(core)) {
+        if (lead) pushText(lead);
+        segments.push({
+          kind: "math",
+          value: core,
+          display: core.includes("\\begin"),
+        });
+        if (trail) pushText(trail);
+        cursor = end;
+        continue;
+      }
     }
-    while (end > start && /\s/.test(value[end - 1] ?? "")) end -= 1;
-    const candidate = value.slice(start, end);
-    segments.push({ kind: "math", value: candidate, display: candidate.includes("\\begin") });
-    cursor = end;
-    nakedCommand.lastIndex = end;
-    match = nakedCommand.exec(value);
+
+    pushText(value[cursor]!);
+    cursor += 1;
   }
-  if (cursor < value.length) segments.push({ kind: "text", value: value.slice(cursor), display: false });
-  return segments.length ? segments : [{ kind: "text", value, display: false }];
+
+  return segments.length ? segments : [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
+}
+
+export function parseMathTextSegments(value: string, allowTables = true): MathSegment[] {
+  return splitTikzBlocks(value, allowTables);
 }
 
 const TIKZ_BLOCK = /@@TIKZ@@([\s\S]*?)@@\/TIKZ@@/g;

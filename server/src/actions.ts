@@ -19597,7 +19597,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       // nhập thì vẫn như trước (studentId null). Phiên/mã không giải được
       // (hết hạn) thì coi như khách, không chặn làm bài.
       if (link.accessMode === "open") {
-        let loggedIn: { id: number; name: string; className: string } | null = null;
+        let loggedIn: StudentRow | null = null;
         if (args.sessionToken) {
           try { loggedIn = await studentBySession(ctx, args.sessionToken); } catch { loggedIn = null; }
         }
@@ -19606,8 +19606,19 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         if (!loggedIn && args.accessCode) {
           try { loggedIn = await studentByCode(ctx, args.accessCode); } catch { loggedIn = null; }
         }
-        const guestName = args.guestName?.trim() || loggedIn?.name || "";
-        const guestClass = args.guestClass?.trim() || loggedIn?.className || "";
+        const fallbackName = loggedIn
+          ? (loggedIn.name.trim() || loggedIn.email?.split("@")[0] || "Học sinh")
+          : "";
+        const fallbackClass = loggedIn
+          ? (loggedIn.className.trim() ||
+              (loggedIn.grade
+                ? `Khối ${loggedIn.grade}${loggedIn.schoolName?.trim() ? ` · ${loggedIn.schoolName.trim()}` : ""}`
+                : "") ||
+              loggedIn.schoolName?.trim() ||
+              "Học sinh")
+          : "";
+        const guestName = args.guestName?.trim() || fallbackName;
+        const guestClass = args.guestClass?.trim() || fallbackClass;
         // Làm tiếp lượt đang dở: chỉ cần mã khách là đủ — kiểm tra trước
         // khi bắt nhập họ tên/lớp (lượt đã có sẵn họ tên/lớp lúc tạo).
         if (args.guestToken) {

@@ -15,6 +15,44 @@ export type AdaptiveInfo = NonNullable<
   ApiResponse<typeof api, "submitQuiz">["results"][number]["adaptive"]
 >;
 
+const VI_DIACRITIC_RE = /[\u00C0-\u024F\u1E00-\u1EFF]/;
+const MATH_FUNC_NAMES = new Set([
+  "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim", "max", "min", "mod", "exp", "det",
+]);
+
+/**
+ * Chuẩn hóa chuỗi "Công thức cần nhớ" (`formulaSummaryTex`):
+ * Nếu một dòng công thức bị AI/dữ liệu chỉ bọc `$` một phần
+ * (vd: `u_n = u_1 + (n-1)d = 2 + 3(n-1) = 3n - 1 \quad $(n \in \mathbb{N}^*)$`)
+ * hoặc để trần hoàn toàn mà không có từ tiếng Việt bên ngoài `\text{...}`,
+ * tự động gộp và bọc trọn `$...$` để KaTeX vẽ liền mạch 100%.
+ */
+export function normalizeFormulaSummaryTex(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  return trimmed
+    .split("\n")
+    .map((line) => {
+      const s = line.trim();
+      if (!s) return "";
+      if (/^Mẹo\s*:/i.test(s)) return s;
+      // Kiểm tra xem ngoài \text{...} có từ tiếng Việt hoặc từ chữ thường dài không
+      const withoutTextCmd = s.replace(/\\text\{[^{}]*\}/g, "");
+      if (VI_DIACRITIC_RE.test(withoutTextCmd)) return s;
+      const withoutCommands = withoutTextCmd.replace(/\\[A-Za-z]+/g, " ");
+      const plainWords = withoutCommands.match(/[A-Za-z]{2,}/g) ?? [];
+      const hasProseWord = plainWords.some((w) => !MATH_FUNC_NAMES.has(w.toLowerCase()));
+      if (hasProseWord) return s;
+      // Là dòng công thức thuần nhưng thiếu dấu $ hoặc chỉ bọc $ một phần -> gộp thành 1 biểu thức $...$
+      const hasMath = /[_^=\\]/.test(s);
+      if (!hasMath) return s;
+      const stripped = s.replace(/^\$\$?|\$\$?$/g, "").replace(/\$/g, "").trim();
+      return stripped ? `$${stripped}$` : s;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 type DrillResult = ApiResponse<typeof api, "adaptiveSubmitDrill">;
 type SocraticTurn = ApiResponse<typeof api, "adaptiveSocraticTurn">;
 
@@ -169,30 +207,38 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
       <span>Lượt này chưa tính vào mức vững, đáp án và lời giải đang khóa — em đọc lại đề rồi làm lại tử tế nhé.</span>
     </div>;
   }
+  const diagExtra = adaptive.diagnosis as (typeof adaptive.diagnosis & { summary?: string }) | null;
+  const prerequisiteLabel = (adaptive as AdaptiveInfo & { prerequisiteLabel?: string }).prerequisiteLabel;
   return <div className="adaptive-help">
     {adaptive.diagnosis ? <div className="adaptive-distractor adaptive-diagnosis">
-      <b>{adaptive.diagnosis.title}</b>
+      <b><MathText>{adaptive.diagnosis.title}</MathText></b>
       <MathText>{adaptive.diagnosis.reason}</MathText>
+      {diagExtra?.summary ? <span><MathText>{diagExtra.summary}</MathText></span> : null}
       {adaptive.diagnosis.wrongStatements.length ? <ul>
         {adaptive.diagnosis.wrongStatements.map((item) => <li key={item.index}>
           <b>{item.letter})</b> em chọn {item.submitted}, đúng là {item.expected}
         </li>)}
       </ul> : null}
       {adaptive.diagnosis.misconception
-        ? <span>Lỗi thường gặp: {adaptive.diagnosis.misconception}</span>
+        ? <span>Lỗi thường gặp: <MathText>{adaptive.diagnosis.misconception}</MathText></span>
         : null}
-      {adaptive.diagnosis.hint ? <span>Gợi ý sửa: {adaptive.diagnosis.hint}</span> : null}
+      {adaptive.diagnosis.hint
+        ? <span>Gợi ý sửa: <MathText>{adaptive.diagnosis.hint}</MathText></span>
+        : null}
+      {prerequisiteLabel
+        ? <span>Kiến thức nền liên quan: <MathText>{prerequisiteLabel}</MathText></span>
+        : null}
     </div> : adaptive.distractorReason ? <div className="adaptive-distractor">
       <b>Vì sao phương án {adaptive.distractorReason.option} dễ nhầm?</b>
       <MathText>{adaptive.distractorReason.reason}</MathText>
       {adaptive.distractorReason.misconception
-        ? <span>Lỗi thường gặp: {adaptive.distractorReason.misconception}</span>
+        ? <span>Lỗi thường gặp: <MathText>{adaptive.distractorReason.misconception}</MathText></span>
         : null}
     </div> : null}
     {adaptive.formulaSummaryTex ? (() => {
       const raw = adaptive.formulaSummaryTex.trim();
       const tipMatch = raw.match(/\nMẹo:\s*([\s\S]+)$/i);
-      const mainFormula = tipMatch ? raw.slice(0, tipMatch.index).trim() : raw;
+      const mainFormula = normalizeFormulaSummaryTex(tipMatch ? raw.slice(0, tipMatch.index).trim() : raw);
       const tipText = (tipMatch?.[1] ?? "").trim();
       return <div className="adaptive-formula">
         <b>Công thức cần nhớ</b>
