@@ -121,6 +121,19 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 function statusForError(err: unknown): number {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.startsWith("Chỉ chủ sở hữu")) return 403;
+  const lower = msg.toLocaleLowerCase("vi");
+  if (
+    lower.includes("phiên đăng nhập đã hết hạn") ||
+    lower.includes("phiên không hợp lệ") ||
+    lower.includes("phiên hết hạn") ||
+    lower.includes("phiên giáo viên đã hết hạn") ||
+    lower.includes("mã học sinh không đúng") ||
+    lower.includes("chưa đăng nhập") ||
+    lower.includes("hãy đăng nhập trước") ||
+    lower.includes("không tìm thấy hồ sơ học sinh cho phiên đăng nhập này")
+  ) {
+    return 401;
+  }
   return 500;
 }
 
