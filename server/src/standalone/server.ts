@@ -1187,6 +1187,8 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
 
 const server = Bun.serve({
   port: PORT,
+  // Ảnh bài làm Tự luận (tối đa 3 ảnh/câu, mỗi ảnh <=10MB) + video: cần body >= 15MB.
+  maxRequestBodySize: 128 * 1024 * 1024,
   hostname: "0.0.0.0",
   async fetch(req) {
     const url = new URL(req.url);
