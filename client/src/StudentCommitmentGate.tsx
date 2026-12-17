@@ -1,0 +1,784 @@
+import { useMemo, useState, type ChangeEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type ApiResponse } from "./api";
+import {
+  DEFAULT_PROVINCE,
+  ProvinceSelect,
+  SchoolCombobox,
+  catalogSchoolNames,
+  schoolOptionsFor,
+} from "./ExamLibrary";
+import { CHAPTERS, currentSchoolWeek, nextMilestone, weekPlan, type GradeCode } from "./schoolYear";
+import { formatActionError, toast } from "./Toast";
+
+type StudentProfile = ApiResponse<typeof api, "getStudentDashboard">["profile"];
+
+const TRACK_CHAPTERS: Record<GradeCode, { algebra: number[]; geometry: number[] }> = {
+  "10": { algebra: [1, 2, 5, 6, 8, 9], geometry: [3, 4, 7] },
+  "11": { algebra: [1, 2, 3, 5, 6, 8, 9], geometry: [4, 7] },
+  "12": { algebra: [1, 3, 4, 6], geometry: [2, 5] },
+};
+
+const START_ANCHORS: Record<GradeCode, { algebra: string; geometry: string }> = {
+  "10": { algebra: "10.1", geometry: "10.5" },
+  "11": { algebra: "11.1", geometry: "11.10" },
+  "12": { algebra: "12.1", geometry: "12.6" },
+};
+
+function isStartOfYearClient(now: Date = new Date()): boolean {
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  return m === 8 || (m === 9 && d <= 14);
+}
+
+function lessonsForTrack(grade: GradeCode, track: "algebra" | "geometry"): Array<{ code: string; label: string }> {
+  const chNums = TRACK_CHAPTERS[grade][track];
+  const out: Array<{ code: string; label: string }> = [];
+  for (const chNum of chNums) {
+    const ch = CHAPTERS[grade][chNum];
+    if (!ch) continue;
+    for (const l of ch.lessons) {
+      out.push({
+        code: `${grade}.${l.n}`,
+        label: `C${chNum} · Bài ${l.n}: ${l.title}`,
+      });
+    }
+  }
+  return out;
+}
+
+function estimateDefaultAnchor(grade: GradeCode): { algebra: string; geometry: string } {
+  const wk = currentSchoolWeek(new Date());
+  if (!wk) return START_ANCHORS[grade];
+  const plan = weekPlan(grade, wk.semester, wk.week);
+  if (!plan) return START_ANCHORS[grade];
+  const algSet = new Set(lessonsForTrack(grade, "algebra").map((i) => i.code));
+  const geoSet = new Set(lessonsForTrack(grade, "geometry").map((i) => i.code));
+  let alg = "";
+  let geo = "";
+  for (const item of plan.lessons) {
+    if (algSet.has(item.code)) alg = item.code;
+    if (geoSet.has(item.code)) geo = item.code;
+  }
+  return {
+    algebra: alg || START_ANCHORS[grade].algebra,
+    geometry: geo || START_ANCHORS[grade].geometry,
+  };
+}
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function milestoneIdToExamKind(id: "gk1" | "ck1" | "gk2" | "ck2"): "GK1" | "HK1" | "GK2" | "HK2" {
+  if (id === "gk1") return "GK1";
+  if (id === "ck1") return "HK1";
+  if (id === "gk2") return "GK2";
+  return "HK2";
+}
+
+function compressImageFileToDataUrl(file: File, maxWidth = 1280): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Không đọc được tệp ảnh."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Tệp không phải ảnh hợp lệ."));
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ===== Hộp chụp / dán cấu trúc đề cương cô dặn (parseClassroomBlueprintWithAi) =====
+export function BlueprintCaptureModal({
+  open,
+  onClose,
+  accessCode,
+  sessionToken,
+  defaultExamKind,
+  defaultExamDate,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  accessCode?: string;
+  sessionToken?: string;
+  defaultExamKind?: "KTTX" | "GK1" | "HK1" | "GK2" | "HK2" | "THPT";
+  defaultExamDate?: string;
+  onSaved?: (summaryLine: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [textNote, setTextNote] = useState("");
+  const [imageDataUrl, setImageDataUrl] = useState("");
+  const [imageName, setImageName] = useState("");
+  const [examKind, setExamKind] = useState<"KTTX" | "GK1" | "HK1" | "GK2" | "HK2" | "THPT">(
+    defaultExamKind ?? "HK1",
+  );
+  const [examDate, setExamDate] = useState(defaultExamDate ?? "");
+
+  const parseMutation = useMutation({
+    mutationFn: () =>
+      api.parseClassroomBlueprintWithAi({
+        accessCode: accessCode || undefined,
+        sessionToken: sessionToken || undefined,
+        imageDataUrl: imageDataUrl || undefined,
+        textNote: textNote.trim() || undefined,
+        examKind,
+        examDate: examDate.trim() || undefined,
+      }),
+    onSuccess: async (res) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["student-today-hub"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-review-hub"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
+      ]);
+      toast.success("Đã cập nhật cấu trúc đề trường em", res.summaryLine);
+      setTextNote("");
+      setImageDataUrl("");
+      setImageName("");
+      onSaved?.(res.summaryLine);
+      onClose();
+    },
+    onError: (err) => toast.fromError(err, "Chưa đọc được cấu trúc đề cương"),
+  });
+
+  if (!open) return null;
+
+  const onPickFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      setImageDataUrl(dataUrl);
+      setImageName(file.name);
+    } catch (err) {
+      toast.fromError(err, "Không nạp được ảnh");
+    }
+  };
+
+  return (
+    <div
+      className="profile-onboarding-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gửi cấu trúc đề cương thầy cô dặn"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !parseMutation.isPending) onClose();
+      }}
+    >
+      <section className="profile-onboarding-panel blueprint-modal-panel">
+        <div className="blueprint-modal-head">
+          <h2>📸 Gửi cấu trúc đề cương cô dặn</h2>
+          <button type="button" className="text-button" onClick={onClose} disabled={parseMutation.isPending}>
+            Đóng
+          </button>
+        </div>
+        <p className="form-note">
+          Chụp tờ đề cương hoặc dán 1 dòng tin nhắn Zalo thầy cô dặn — hệ thống tự dựng đúng khung ôn thi cho em.
+        </p>
+
+        <div className="blueprint-inline-grid">
+          <label className="field">
+            <span>Kỳ kiểm tra</span>
+            <select
+              value={examKind}
+              onChange={(e) => setExamKind(e.target.value as typeof examKind)}
+            >
+              <option value="KTTX">Kiểm tra thường xuyên (15p)</option>
+              <option value="GK1">Giữa học kỳ I</option>
+              <option value="HK1">Cuối học kỳ I</option>
+              <option value="GK2">Giữa học kỳ II</option>
+              <option value="HK2">Cuối học kỳ II</option>
+              <option value="THPT">Thi thử Tốt nghiệp THPT</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Ngày thi (nếu đã có)</span>
+            <input
+              type="date"
+              value={examDate}
+              onChange={(e) => setExamDate(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <label className="blueprint-upload-box">
+          <input type="file" accept="image/*" capture="environment" onChange={(e) => void onPickFile(e)} />
+          <span>{imageName ? `✓ Đã chọn ảnh: ${imageName}` : "📷 Chụp hoặc chọn ảnh tờ đề cương"}</span>
+        </label>
+        {imageDataUrl ? (
+          <div className="blueprint-thumb-row">
+            <img src={imageDataUrl} alt="Ảnh đề cương" />
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setImageDataUrl("");
+                setImageName("");
+              }}
+            >
+              Bỏ ảnh
+            </button>
+          </div>
+        ) : null}
+
+        <label className="field">
+          <span>Hoặc dán tin nhắn Zalo / ghi chú ngắn</span>
+          <textarea
+            rows={3}
+            value={textNote}
+            onChange={(e) => setTextNote(e.target.value)}
+            placeholder="Vd: Thi HK1 60 phút, 12 TN + 2 Đ/S + 4 TLN, ôn Giới hạn dãy số và Quan hệ song song..."
+          />
+        </label>
+
+        {parseMutation.error ? (
+          <p className="error">{formatActionError(parseMutation.error)}</p>
+        ) : null}
+
+        <div className="row-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={parseMutation.isPending || (!imageDataUrl && textNote.trim().length < 5)}
+            onClick={() => parseMutation.mutate()}
+          >
+            {parseMutation.isPending ? "Đang đọc cấu trúc bằng AI…" : "✨ Đọc cấu trúc & Lưu ngay"}
+          </button>
+          <button type="button" className="text-button" onClick={onClose} disabled={parseMutation.isPending}>
+            Hủy
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ===== Cổng Cam Kết Đầu Vào Bắt Buộc 1 Lần (và Form Sửa Hồ Sơ duy nhất — 0 lặp ô điểm) =====
+export function StudentCommitmentGate({
+  profile,
+  studentName,
+  accessCode,
+  sessionToken,
+  mode,
+  onDone,
+}: {
+  profile: StudentProfile;
+  studentName?: string;
+  accessCode?: string;
+  sessionToken?: string;
+  mode: "mandatory" | "edit";
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const initialGrade: GradeCode =
+    profile.grade === "10" || profile.grade === "11" || profile.grade === "12"
+      ? profile.grade
+      : "11";
+  const [name, setName] = useState(studentName ?? "");
+  const [grade, setGrade] = useState<GradeCode>(initialGrade);
+  const [province, setProvince] = useState(profile.province || DEFAULT_PROVINCE);
+  const [school, setSchool] = useState(profile.schoolName || "");
+
+  const initialScore = profile.recentMathScore ?? profile.latestMathScore;
+  const [scoreText, setScoreText] = useState(
+    initialScore === null || initialScore === undefined ? "" : String(initialScore).replace(".", ","),
+  );
+  const [targetText, setTargetText] = useState(() => {
+    if (profile.targetMathScore !== null && profile.targetMathScore !== undefined) {
+      return String(profile.targetMathScore).replace(".", ",");
+    }
+    if (initialScore !== null && initialScore !== undefined) {
+      return String(Math.min(10, Math.round((initialScore + 1.5) * 2) / 2)).replace(".", ",");
+    }
+    return "8";
+  });
+
+  const startOfYear = useMemo(() => isStartOfYearClient(), []);
+  const estimated = useMemo(() => estimateDefaultAnchor(grade), [grade]);
+  const [algebraCode, setAlgebraCode] = useState(
+    profile.currentAlgebraCode || estimated.algebra,
+  );
+  const [geometryCode, setGeometryCode] = useState(
+    profile.currentGeometryCode || estimated.geometry,
+  );
+  const [interests, setInterests] = useState<string[]>(profile.examInterests ?? []);
+
+  const predictedMilestone = useMemo(
+    () => nextMilestone(grade, new Date(), school),
+    [grade, school],
+  );
+  const [upcomingExamKind, setUpcomingExamKind] = useState<"GK1" | "HK1" | "GK2" | "HK2">(() => {
+    const k = (profile.upcomingExamKind ?? "").toUpperCase();
+    if (k === "GK1" || k === "HK1" || k === "GK2" || k === "HK2") return k;
+    return predictedMilestone ? milestoneIdToExamKind(predictedMilestone.id) : "HK1";
+  });
+  const [upcomingExamDate, setUpcomingExamDate] = useState(
+    profile.upcomingExamDate ||
+      (predictedMilestone
+        ? toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start)
+        : ""),
+  );
+  const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const libraryList = useQuery({
+    queryKey: ["exam-library-provinces", accessCode, sessionToken],
+    queryFn: () =>
+      api.listExamLibrary({
+        accessCode: accessCode || undefined,
+        sessionToken: sessionToken || undefined,
+        limit: 1,
+      }),
+    retry: false,
+  });
+  const schoolOptions = useMemo(
+    () => (libraryList.data ? schoolOptionsFor(libraryList.data, province) : []),
+    [libraryList.data, province],
+  );
+  const catalogNames = useMemo(
+    () => (libraryList.data ? catalogSchoolNames(libraryList.data) : new Set<string>()),
+    [libraryList.data],
+  );
+
+  const algebraOptions = useMemo(() => lessonsForTrack(grade, "algebra"), [grade]);
+  const geometryOptions = useMemo(() => lessonsForTrack(grade, "geometry"), [grade]);
+
+  const handleGradeChange = (nextGrade: GradeCode) => {
+    setGrade(nextGrade);
+    const est = estimateDefaultAnchor(nextGrade);
+    setAlgebraCode(est.algebra);
+    setGeometryCode(est.geometry);
+    const ms = nextMilestone(nextGrade, new Date(), school);
+    if (ms) {
+      setUpcomingExamKind(milestoneIdToExamKind(ms.id));
+      setUpcomingExamDate(toIsoDate(ms.mathExamDate ?? ms.start));
+    }
+  };
+
+  const handleProvinceChange = (next: string) => {
+    setProvince(next);
+    if (
+      school &&
+      catalogNames.has(school) &&
+      libraryList.data &&
+      !schoolOptionsFor(libraryList.data, next).includes(school)
+    ) {
+      setSchool("");
+    }
+  };
+
+  const parsedRecent = (() => {
+    const raw = scoreText.trim().replace(",", ".");
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  })();
+
+  const parsedTarget = (() => {
+    const raw = targetText.trim().replace(",", ".");
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  })();
+
+  const targetPresets = useMemo(() => {
+    const base = parsedRecent !== null ? parsedRecent : 6.0;
+    const candidates = [
+      Math.min(10, Math.round((base + 1.0) * 2) / 2),
+      Math.min(10, Math.round((base + 1.5) * 2) / 2),
+      Math.min(10, Math.round((base + 2.0) * 2) / 2),
+      9.0,
+    ];
+    return [...new Set(candidates.filter((v) => v >= 5 && v <= 10))].sort((a, b) => a - b);
+  }, [parsedRecent]);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!province.trim() || province.trim().length < 2) {
+        throw new Error("Em hãy chọn Tỉnh / Thành phố của trường mình.");
+      }
+      if (!school.trim() || school.trim().length < 2) {
+        throw new Error("Em hãy chọn hoặc nhập tên Trường đang học.");
+      }
+      if (parsedRecent === null || parsedRecent < 0 || parsedRecent > 10) {
+        throw new Error("Em hãy nhập điểm kiểm tra Toán gần nhất (từ 0 đến 10).");
+      }
+      if (parsedTarget === null || parsedTarget < 0 || parsedTarget > 10) {
+        throw new Error("Em hãy chọn mục tiêu điểm cam kết (từ 0 đến 10).");
+      }
+      const res = await api.saveStudentCommitmentProfile({
+        accessCode: accessCode || undefined,
+        sessionToken: sessionToken || undefined,
+        grade,
+        province: province.trim(),
+        schoolName: school.trim(),
+        recentMathScore: parsedRecent,
+        targetMathScore: parsedTarget,
+        currentAlgebraCode: startOfYear ? undefined : algebraCode,
+        currentGeometryCode: startOfYear ? undefined : geometryCode,
+        upcomingExamKind,
+        upcomingExamDate: upcomingExamDate.trim() || undefined,
+        examInterests: (grade === "12" ? interests : []) as ("tn" | "vact" | "dgnl")[],
+      });
+      if (mode === "edit" && name.trim() && name.trim() !== (studentName ?? "").trim()) {
+        await api.saveStudentProfile({
+          accessCode: accessCode || undefined,
+          sessionToken: sessionToken || undefined,
+          grade,
+          latestMathScore: parsedRecent,
+          province: province.trim(),
+          schoolName: school.trim(),
+          purpose: (profile.purpose as "midterm" | "final" | "exam" | "reference") || "midterm",
+          examInterests: (grade === "12" ? interests : []) as ("tn" | "vact" | "dgnl")[],
+          name: name.trim(),
+        });
+      }
+      return res;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-today-hub"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-review-hub"] }),
+        queryClient.invalidateQueries({ queryKey: ["exam-library"] }),
+        queryClient.invalidateQueries({ queryKey: ["formula-handbook"] }),
+      ]);
+      toast.success(
+        mode === "mandatory" ? "Đã chốt lộ trình học tập!" : "Đã cập nhật hồ sơ & tiến độ",
+        `Hệ thống chỉ hiển thị đề và công thức đúng Toán ${grade} phù hợp mục tiêu ${parsedTarget?.toString().replace(".", ",")}đ.`,
+      );
+      onDone();
+    },
+    onError: (err) => setFormError(formatActionError(err)),
+  });
+
+  const hasSchoolVerifiedDate = Boolean(predictedMilestone?.schoolOverride || predictedMilestone?.note);
+
+  return (
+    <div
+      className="profile-onboarding-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === "mandatory" ? "Cam kết lộ trình học Toán" : "Cập nhật hồ sơ & tiến độ trên lớp"}
+    >
+      <section className="profile-onboarding-panel commitment-panel">
+        <header className="commitment-head">
+          <span className="commitment-kicker">
+            {mode === "mandatory" ? "THIẾT LẬP 1 LẦN · 30 GIÂY" : "HỒ SƠ & TIẾN ĐỘ TRÊN LỚP"}
+          </span>
+          <h2>
+            {mode === "mandatory"
+              ? "Chốt vị trí học để AI lọc đúng 100% đề của lớp em"
+              : "Cập nhật hồ sơ học tập của em"}
+          </h2>
+          <p className="form-note">
+            Điền gọn 1 lần để khóa đúng khối, bám đúng tiến độ trường và không bao giờ hiện nhầm đề khối khác.
+          </p>
+        </header>
+
+        <div className="profile-form-fields">
+          {mode === "edit" ? (
+            <label className="field">
+              <span>Họ tên của em</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Nguyễn Văn A"
+              />
+            </label>
+          ) : null}
+
+          <div className="field">
+            <span>
+              Khối lớp đang học <strong className="required-mark">*</strong>
+            </span>
+            <div className="commitment-grade-row" role="radiogroup" aria-label="Khối lớp đang học">
+              {(["10", "11", "12"] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  className={grade === g ? "active" : ""}
+                  aria-pressed={grade === g}
+                  onClick={() => handleGradeChange(g)}
+                >
+                  Toán Lớp {g}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {grade === "12" ? (
+            <div className="field">
+              <span>Kỳ thi quan tâm (Lớp 12)</span>
+              <div className="commitment-chip-row">
+                {[
+                  { id: "tn", label: "Tốt nghiệp THPT" },
+                  { id: "vact", label: "Đánh giá năng lực V-ACT" },
+                ].map((opt) => {
+                  const active = interests.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={active ? "active" : ""}
+                      onClick={() =>
+                        setInterests((prev) =>
+                          prev.includes(opt.id)
+                            ? prev.filter((x) => x !== opt.id)
+                            : [...prev, opt.id],
+                        )
+                      }
+                    >
+                      {active ? "✓ " : ""}{opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="commitment-two-col">
+            <div className="field">
+              <span>
+                Tỉnh / Thành phố <strong className="required-mark">*</strong>
+              </span>
+              {libraryList.data ? (
+                <ProvinceSelect
+                  list={libraryList.data}
+                  value={province}
+                  onChange={handleProvinceChange}
+                  ariaLabel="Chọn tỉnh / thành phố"
+                />
+              ) : (
+                <input
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  placeholder="Ví dụ: Tây Ninh"
+                />
+              )}
+            </div>
+            <div className="field">
+              <span>
+                Trường đang học <strong className="required-mark">*</strong>
+              </span>
+              {libraryList.data ? (
+                <SchoolCombobox
+                  value={school}
+                  onChange={setSchool}
+                  options={schoolOptions}
+                  ariaLabel="Chọn trường đang học"
+                  placeholder="Chọn hoặc gõ tên trường…"
+                />
+              ) : (
+                <input
+                  value={school}
+                  onChange={(e) => setSchool(e.target.value)}
+                  placeholder="Tên trường của em"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* DUY NHẤT 1 ô điểm kiểm tra gần nhất + Mục tiêu cam kết */}
+          <div className="commitment-score-box">
+            <div className="commitment-two-col">
+              <label className="field">
+                <span>
+                  Điểm kiểm tra Toán gần nhất (0–10) <strong className="required-mark">*</strong>
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.25}
+                  inputMode="decimal"
+                  value={scoreText}
+                  onChange={(e) => setScoreText(e.target.value)}
+                  placeholder="Ví dụ: 6,5"
+                />
+              </label>
+              <label className="field">
+                <span>
+                  Mục tiêu điểm cam kết <strong className="required-mark">*</strong>
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.25}
+                  inputMode="decimal"
+                  value={targetText}
+                  onChange={(e) => setTargetText(e.target.value)}
+                  placeholder="Ví dụ: 8,0"
+                />
+              </label>
+            </div>
+            <div className="commitment-chip-row">
+              {targetPresets.map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={parsedTarget === val ? "active" : ""}
+                  onClick={() => setTargetText(String(val).replace(".", ","))}
+                >
+                  {parsedRecent !== null
+                    ? `${String(parsedRecent).replace(".", ",")} → ${String(val).replace(".", ",")}đ`
+                    : `Mục tiêu ${String(val).replace(".", ",")}đ`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!startOfYear ? (
+            <div className="commitment-two-col">
+              <label className="field">
+                <span>Đại số / Giải tích trên lớp đang học</span>
+                <select value={algebraCode} onChange={(e) => setAlgebraCode(e.target.value)}>
+                  {algebraOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Hình học trên lớp đang học</span>
+                <select value={geometryCode} onChange={(e) => setGeometryCode(e.target.value)}>
+                  {geometryOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <p className="gate-note">
+              Đầu năm học mới — hệ thống tự neo từ Bài 1 Đại số &amp; Bài 1 Hình học Toán {grade}.
+            </p>
+          )}
+
+          <div className="commitment-exam-box">
+            <div className="commitment-two-col">
+              <label className="field">
+                <span>Kỳ kiểm tra sắp tới</span>
+                <select
+                  value={upcomingExamKind}
+                  onChange={(e) => setUpcomingExamKind(e.target.value as typeof upcomingExamKind)}
+                >
+                  <option value="GK1">Giữa học kỳ I</option>
+                  <option value="HK1">Cuối học kỳ I</option>
+                  <option value="GK2">Giữa học kỳ II</option>
+                  <option value="HK2">Cuối học kỳ II</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Ngày thi dự kiến</span>
+                <input
+                  type="date"
+                  value={upcomingExamDate}
+                  onChange={(e) => setUpcomingExamDate(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="commitment-chip-row">
+              {hasSchoolVerifiedDate && predictedMilestone ? (
+                <button
+                  type="button"
+                  className="active"
+                  onClick={() => {
+                    setUpcomingExamKind(milestoneIdToExamKind(predictedMilestone.id));
+                    setUpcomingExamDate(toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start));
+                  }}
+                >
+                  ✓ Áp dụng lịch {school || "trường em"} ({toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start).slice(5).split("-").reverse().join("/")})
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  if (predictedMilestone) {
+                    setUpcomingExamKind(milestoneIdToExamKind(predictedMilestone.id));
+                    setUpcomingExamDate(toIsoDate(predictedMilestone.start));
+                  }
+                }}
+              >
+                Trường chưa báo — Tự dự đoán sớm 1 tuần
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!profile.grade) {
+                    toast.info(
+                      "Lưu nhanh khối trước",
+                      "Em bấm Chốt mục tiêu trước hoặc vào thẳng nút Gửi cấu trúc cô dặn ở màn Hôm nay nhé.",
+                    );
+                  }
+                  setBlueprintOpen(true);
+                }}
+              >
+                📸 Chụp cấu trúc cô giao
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {formError ? <p className="error">{formError}</p> : null}
+
+        <div className="row-actions commitment-submit-row">
+          <button
+            type="button"
+            className="primary"
+            disabled={saveMutation.isPending}
+            onClick={() => {
+              setFormError("");
+              saveMutation.mutate();
+            }}
+          >
+            {saveMutation.isPending
+              ? "Đang chốt lộ trình…"
+              : mode === "mandatory"
+                ? "🚀 Chốt mục tiêu & Vào học ngay"
+                : "Lưu thay đổi"}
+          </button>
+          {mode === "edit" ? (
+            <button type="button" className="text-button" onClick={onDone} disabled={saveMutation.isPending}>
+              Đóng
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      <BlueprintCaptureModal
+        open={blueprintOpen}
+        onClose={() => setBlueprintOpen(false)}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        defaultExamKind={upcomingExamKind}
+        defaultExamDate={upcomingExamDate}
+      />
+    </div>
+  );
+}
