@@ -1096,7 +1096,7 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"),
   });
   const verify = useMutation({
-    mutationFn: (code?: string) => api.verifyTeacherLoginCode({ email: sentTo, code: code ?? otp }),
+    mutationFn: () => api.verifyTeacherLoginCode({ email: sentTo, code: otp }),
     onSuccess: async (result) => { await clearOwnerSession(); setTeacherToken(result.sessionToken); toast.success(`Chào ${result.teacher.name}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt."); let postRedirect: string | null = null; try { postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch {} window.location.href = postRedirect || "/"; },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
   });
@@ -1130,8 +1130,8 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
           {register.error ? <p className="error">{formatActionError(register.error)}</p> : null}
           <button type="submit" className="primary" disabled={register.isPending || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang đăng ký…" : "Đăng ký & gửi mã xác thực"}</button>
           <div className="row-actions">{onSwitchLogin ? <button type="button" className="text-button" onClick={onSwitchLogin}>Đã có tài khoản? Đăng nhập</button> : <><a className="text-button" href="/">← Về trang chính</a><a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập</a></>}</div>
-        </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(undefined); }}>
-          <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><OtpSixDigitsInput value={otp} onChange={setOtp} onComplete={(code) => verify.mutate(code)} disabled={verify.isPending} hasError={verify.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></Field>
+        </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
+          <div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>
           {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy thử gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}
           {verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}
           {resend.error ? <p className="error">{formatActionError(resend.error)}</p> : null}
@@ -1377,7 +1377,7 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
     onError: (error) => toast.fromError(error, "Không gửi được mã"),
   });
   const verify = useMutation({
-    mutationFn: (code?: string) => api.verifyEmailLoginCode({ email: email.trim(), code: code ?? otp }),
+    mutationFn: () => api.verifyEmailLoginCode({ email: email.trim(), code: otp }),
     onSuccess: (result) => { finishLogin(result.sessionToken, "email_code"); },
     onError: (error) => toast.fromError(error, "Mã chưa đúng"),
   });
@@ -1404,8 +1404,8 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
       {requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}
       <button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button>
       <div className="row-actions"><button type="button" className="text-button" onClick={() => setTab("login")}>Quay lại đăng nhập bằng mật khẩu</button></div>
-    </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(undefined); }}>
-      <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><OtpSixDigitsInput value={otp} onChange={setOtp} onComplete={(code) => verify.mutate(code)} disabled={verify.isPending} hasError={verify.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></Field>
+    </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
+      <div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>
       {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động — liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang nếu chưa nhận được thư.</small>}
       {verify.error ? <p className="error">{String(verify.error)}</p> : null}
       <button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button>
@@ -1493,6 +1493,16 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
   </div>;
   return <div className="order-panel buy-panel">
     <h2>Chuyển khoản theo mã đơn</h2>
+    {order.sepayPgCheckout ? (
+      <form action={order.sepayPgCheckout.checkoutUrl} method="POST" style={{ marginBottom: 12 }}>
+        {Object.entries(order.sepayPgCheckout.fields).map(([field, val]) => (
+          <input key={field} type="hidden" name={field} value={String(val)} />
+        ))}
+        <button type="submit" className="primary" style={{ width: "100%", padding: "11px 16px", fontWeight: 800 }}>
+          💳 Thanh toán ngay qua cổng SePay ({money.format(order.amountVnd)})
+        </button>
+      </form>
+    ) : null}
     {order.qrPayload ? <QrCodeImage payload={order.qrPayload} alt={`Mã QR chuyển khoản ${money.format(order.amountVnd)} cho khóa ${courseTitle}`} /> : <p className="error">Hãy chuyển khoản theo thông tin bên dưới và ghi đúng mã đơn; đơn vị vận hành sẽ đối chiếu, xác nhận thủ công rồi gửi mã kích hoạt qua email.</p>}
     <dl className="buy-details">
       <div><dt>Số tiền</dt><dd><b>{money.format(order.amountVnd)}</b></dd></div>
@@ -3577,7 +3587,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"),
   });
   const verify = useMutation({
-    mutationFn: (code?: string) => api.verifyEmailLoginCode({ email: sentTo, code: (code ?? otp).trim() }),
+    mutationFn: () => api.verifyEmailLoginCode({ email: sentTo, code: otp.trim() }),
     onError: (error) => toast.fromError(error, "Mã đăng nhập chưa đúng"),
     onSuccess: (result) => {
       // Tài khoản chưa có mật khẩu thì nhắc đặt trước khi vào (bỏ qua được).
@@ -3627,7 +3637,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
     onCancel={() => { const token = pendingStudentSession; setPendingStudentSession(null); if (!token) return; toast.success("Đăng nhập thành công", "Chào em — chúc em học tốt."); onSession(token); void api.logStudentLogin({ sessionToken: token, method: "email_code", device: collectDeviceInfo() }).catch(() => undefined); }}
     busy={setStudentPasswordAfterCode.isPending}
-  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><RegisterStepper current={1} /><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><TermsConsent />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(undefined); }}><Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><OtpSixDigitsInput value={otp} onChange={setOtp} onComplete={(code) => verify.mutate(code)} disabled={verify.isPending} hasError={verify.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></Field>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
+  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><RegisterStepper current={1} /><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><TermsConsent />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
   const dashboard = sessionToken ? sessionDashboard : codeDashboard;
   if (dashboard.isPending) return <div className="loading full">Đang mở hồ sơ học tập…</div>;
   if (dashboard.error || !dashboard.data) return <section className="student-gate"><div><h1>Không mở được hồ sơ</h1><p>{formatActionError(dashboard.error)}</p><button className="secondary" onClick={onLogout}>Đăng nhập lại</button></div></section>;
@@ -4951,7 +4961,7 @@ function PasswordResetForm({ audience, initialEmail, onDone, onCancel }: {
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"),
   });
   const reset = useMutation({
-    mutationFn: (otpCode?: string) => api.resetPasswordWithCode({ email: sentTo, code: (otpCode ?? code).trim(), newPassword, audience }),
+    mutationFn: () => api.resetPasswordWithCode({ email: sentTo, code: code.trim(), newPassword, audience }),
     onSuccess: (result) => { toast.success("Đã đặt mật khẩu mới", `Chào ${result.account.name} — bạn đã đăng nhập.`); onDone(result.sessionToken, result.account.name); },
     onError: (error) => toast.fromError(error, "Không đặt lại được mật khẩu"),
   });
@@ -4960,7 +4970,7 @@ function PasswordResetForm({ audience, initialEmail, onDone, onCancel }: {
     if (newPassword.length < 6) { setFormError("Mật khẩu phải từ 6 ký tự trở lên."); return; }
     if (newPassword !== confirm) { setFormError("Hai lần nhập mật khẩu chưa khớp."); return; }
     setFormError("");
-    reset.mutate(undefined);
+    reset.mutate();
   };
   if (step === "email") return <form onSubmit={(event) => { event.preventDefault(); request.mutate(); }}>
     <Field required label="Email đã đăng ký"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
@@ -4970,7 +4980,7 @@ function PasswordResetForm({ audience, initialEmail, onDone, onCancel }: {
     <div className="row-actions"><button type="button" className="text-button" onClick={onCancel}>Quay lại đăng nhập</button></div>
   </form>;
   return <form onSubmit={submitCode}>
-    <Field required label={`Mã 6 số đã gửi tới ${sentTo}`}><OtpSixDigitsInput value={code} onChange={setCode} onComplete={(otpCode) => { if (newPassword.length >= 6 && newPassword === confirm) { setFormError(""); reset.mutate(otpCode); } }} disabled={reset.isPending} hasError={reset.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></Field>
+    <div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={code} onChange={(next) => { setCode(next); if (reset.error) reset.reset(); }} onComplete={() => { if (!reset.isPending && newPassword.length >= 6 && newPassword === confirm) reset.mutate(); }} disabled={reset.isPending} error={Boolean(reset.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>
     {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã.</small>}
     <PasswordField label="Mật khẩu mới (từ 6 ký tự)" value={newPassword} onChange={(value) => { setNewPassword(value); setFormError(""); }} placeholder="Đặt mật khẩu mới" autoComplete="new-password" showNote />
     <PasswordField label="Nhập lại mật khẩu mới" value={confirm} onChange={(value) => { setConfirm(value); setFormError(""); }} placeholder="Nhập lại mật khẩu mới" autoComplete="new-password" />
@@ -5043,7 +5053,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"),
   });
   const verifyTeacherCode = useMutation({
-    mutationFn: (code?: string) => api.verifyTeacherLoginCode({ email: teacherSentTo, code: code ?? teacherOtp }),
+    mutationFn: () => api.verifyTeacherLoginCode({ email: teacherSentTo, code: teacherOtp }),
     onSuccess: async (result) => {
       await clearOwnerSession();
       // Tài khoản chưa có mật khẩu thì nhắc đặt trước khi vào (bỏ qua được).
@@ -5079,8 +5089,8 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     <small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>
     {requestTeacherCode.error ? <p className="error">{formatActionError(requestTeacherCode.error)}</p> : null}
     <button className="primary" disabled={requestTeacherCode.isPending || !teacherEmail.trim()}>{requestTeacherCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setView("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { onIntentChange?.("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div>
-  </form> : <form onSubmit={(event) => { event.preventDefault(); verifyTeacherCode.mutate(undefined); }}>
-    <Field required label={`Mã 6 số đã gửi tới ${teacherSentTo}`}><OtpSixDigitsInput value={teacherOtp} onChange={setTeacherOtp} onComplete={(code) => verifyTeacherCode.mutate(code)} disabled={verifyTeacherCode.isPending} hasError={verifyTeacherCode.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${teacherSentTo}`} /></Field>
+  </form> : <form onSubmit={(event) => { event.preventDefault(); verifyTeacherCode.mutate(); }}>
+    <div className="field"><span>Mã 6 số đã gửi tới {teacherSentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={teacherOtp} onChange={(next) => { setTeacherOtp(next); if (verifyTeacherCode.error) verifyTeacherCode.reset(); }} onComplete={() => { if (!verifyTeacherCode.isPending) verifyTeacherCode.mutate(); }} disabled={verifyTeacherCode.isPending} error={Boolean(verifyTeacherCode.error)} ariaLabel={`Mã 6 số đã gửi tới ${teacherSentTo}`} /></div>
     {teacherDelivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã.</small>}
     {verifyTeacherCode.error ? <p className="error">{formatActionError(verifyTeacherCode.error)}</p> : null}
     {resendTeacherCode.error ? <p className="error">{formatActionError(resendTeacherCode.error)}</p> : null}
@@ -5728,7 +5738,7 @@ function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher =
   </section>;
 }
 
-function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; province?: string; school?: string; status: string } | null }) {
+function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktopRail, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onCollapseDesktopRail?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; province?: string; school?: string; status: string } | null }) {
   // Khung phải giữ trạng thái RIÊNG: bấm một biểu tượng pill thì kết quả
   // của nó mở rộng NGAY BÊN DƯỚI thanh pill trong chính khung phải —
   // khung giữa không đổi. Áp dụng cho cả 3 thẻ cũ (thêm câu hỏi, giao
@@ -5822,6 +5832,16 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onNavigate, activ
   };
   const searchResults = search.data?.results ?? [];
   return <section className="muse-panel teacher-panel" aria-label="Panel giáo viên: thao tác nhanh">
+    {onCollapseDesktopRail ? (
+      <button
+        type="button"
+        className="teacher-rail-collapse-btn"
+        title="Thu gọn cột phải để mở rộng khung làm việc trên máy tính"
+        onClick={onCollapseDesktopRail}
+      >
+        ⇔ Mở rộng khung làm việc
+      </button>
+    ) : null}
     {onClosePanel ? <button type="button" className="profile-panel-close" aria-label="Đóng panel hồ sơ" onClick={onClosePanel}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg></button> : null}
     <div className="muse-profile">
       {isTeacher ? <><TeacherAvatarGraphic kind="mascot" preset="mint" url={null} size={68} />
@@ -5993,7 +6013,7 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     }
   }, [workspace.error, queryClient]);
-  const [teacherSection, setTeacherSection] = useState<TeacherSection>(() => { try { const detail = readHistoryDetail(); if (detail?.kind === "course") return "studio"; const fromPath = sectionForPath(window.location.pathname); if (fromPath) { try { window.localStorage.setItem("ht-teacher-section", fromPath); } catch { /* giữ trong phiên */ } return fromPath; } const saved = window.localStorage.getItem("ht-teacher-section"); const legacy = legacyTeacherSection(saved); if (legacy) return legacy; return TEACHER_SECTIONS.includes(saved as TeacherSection) ? (saved as TeacherSection) : "matrices"; } catch { return "matrices"; } });
+  const [teacherSection, setTeacherSection] = useState<TeacherSection>(() => { try { const qs = new URLSearchParams(window.location.search); if (qs.get("tron-de") === "1") { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch { /* giữ trong phiên */ } return "docx-shuffle"; } const detail = readHistoryDetail(); if (detail?.kind === "course") return "studio"; const fromPath = sectionForPath(window.location.pathname); if (fromPath) { try { window.localStorage.setItem("ht-teacher-section", fromPath); } catch { /* giữ trong phiên */ } return fromPath; } const saved = window.localStorage.getItem("ht-teacher-section"); const legacy = legacyTeacherSection(saved); if (legacy) return legacy; return TEACHER_SECTIONS.includes(saved as TeacherSection) ? (saved as TeacherSection) : "matrices"; } catch { return "matrices"; } });
   const [bankTab, setBankTab] = useState<BankTab>(() => { try { return bankTabForPath(window.location.pathname) ?? legacyBankTab(window.localStorage.getItem("ht-teacher-section")) ?? bankTabForSection(teacherSection) ?? "questions"; } catch { return bankTabForSection(teacherSection) ?? "questions"; } });
   const [studentTab, setStudentTab] = useState<StudentTab>("tasks");
   const pickTeacherSection = (next: TeacherSection, pushUrl = true) => {
@@ -6093,6 +6113,35 @@ export function App() {
   // (lớp phủ) hoặc phím Escape. Màn hình rộng không dùng trạng thái này
   // (panel nằm yên ở khung phải như cũ).
   const [teacherPanelOpen, setTeacherPanelOpen] = useState(false);
+  // Thu gọn / mở rộng cột phải trên Laptop / PC (>= 1101px) để tăng diện tích khung giữa;
+  // tự động thu gọn khi mở form "Bảng đặc tả ma trận", vẫn có nút bấm mở lại bất cứ lúc nào.
+  const [rightRailCollapsed, setRightRailCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("ht-teacher-rail-collapsed") === "1"; } catch { return false; }
+  });
+  const rightRailCollapsedRef = useRef(rightRailCollapsed);
+  rightRailCollapsedRef.current = rightRailCollapsed;
+  const autoExpandedByMatrixRef = useRef(false);
+  const toggleRightRail = (next: boolean) => {
+    autoExpandedByMatrixRef.current = false;
+    setRightRailCollapsed(next);
+    try { window.localStorage.setItem("ht-teacher-rail-collapsed", next ? "1" : "0"); } catch { /* giữ trong phiên */ }
+  };
+  useEffect(() => {
+    const onMatrixFormToggle = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      if (detail?.open) {
+        if (!rightRailCollapsedRef.current) {
+          autoExpandedByMatrixRef.current = true;
+          setRightRailCollapsed(true);
+        }
+      } else if (autoExpandedByMatrixRef.current) {
+        autoExpandedByMatrixRef.current = false;
+        setRightRailCollapsed(false);
+      }
+    };
+    window.addEventListener("ht-matrix-form-open", onMatrixFormToggle);
+    return () => window.removeEventListener("ht-matrix-form-open", onMatrixFormToggle);
+  }, []);
   useEffect(() => {
     if (!teacherPanelOpen) return;
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setTeacherPanelOpen(false); };
@@ -6302,15 +6351,29 @@ export function App() {
   return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" />
     <div className="teacher-shell">
       <div className="narrow-avatar-bar"><TeacherAvatarLaunchButton onOpen={() => setTeacherPanelOpen(true)} /></div>
-      <div className="teacher-layout">
+      <div className={`teacher-layout${rightRailCollapsed ? " teacher-layout--wide" : ""}`}>
         <nav className="teacher-nav" aria-label="Các mảng quản trị">
           {navItems.map((item) => { const itemActive = teacherSection === item.key || (item.key === "bank-questions" && (teacherSection === "bank-lessons" || teacherSection === "bank-questions")) || (item.key === "studio" && teacherSection === "students"); return <div className="student-nav-group teacher-nav-group" key={`${item.key}-${item.label}`}>
             <button type="button" className={itemActive ? "active" : ""} aria-pressed={itemActive} aria-current={itemActive ? "page" : undefined} title={item.label} onClick={() => pickTeacherSection(item.key)}><span className="nav-rail-icon" aria-hidden="true">{item.icon}</span><span className="student-nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>{item.badge ? <span className="student-nav-badge">{item.badge}</span> : null}{railBadgeCount(item.badge) ? <span className="nav-rail-count" aria-hidden="true">{railBadgeCount(item.badge)}</span> : null}</button>
           </div>; })}
         </nav>
-        <main className="teacher-center">{centerContent}</main>
+        <main className="teacher-center">
+          {rightRailCollapsed ? (
+            <div className="teacher-wide-restore-bar">
+              <button
+                type="button"
+                className="teacher-wide-restore-btn"
+                title="Mở lại cột phải (hồ sơ & công cụ nhanh)"
+                onClick={() => toggleRightRail(false)}
+              >
+                ⇤ Hiện cột phải
+              </button>
+            </div>
+          ) : null}
+          {centerContent}
+        </main>
         <aside className={`teacher-rail-right${teacherPanelOpen ? " panel-popover-open" : ""}`} aria-label="Panel giáo viên: bao quát công việc và hôm nay">
-          <TeacherRightPanel isTeacher={isTeacher} teacher={data.teacher} onOpenSearchResult={openSearchResult} onClosePanel={() => setTeacherPanelOpen(false)} onNavigate={(section) => { setTeacherPanelOpen(false); pickTeacherSection(section); }} activeSection={teacherSection} />
+          <TeacherRightPanel isTeacher={isTeacher} teacher={data.teacher} onOpenSearchResult={openSearchResult} onClosePanel={() => setTeacherPanelOpen(false)} onCollapseDesktopRail={() => toggleRightRail(true)} onNavigate={(section) => { setTeacherPanelOpen(false); pickTeacherSection(section); }} activeSection={teacherSection} />
         </aside>
       </div>
       {teacherPanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setTeacherPanelOpen(false)} /> : null}

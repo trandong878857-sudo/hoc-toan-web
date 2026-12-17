@@ -94,6 +94,192 @@ type ActiveAttempt = {
   resumed: boolean;
 };
 
+interface EssayPhotoItem {
+  key: string;
+  url: string;
+}
+
+function parseEssayAnswerClient(raw: string): { text: string; photos: EssayPhotoItem[] } {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return { text: "", photos: [] };
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as { __essay?: unknown; text?: unknown; photos?: unknown };
+      if (obj && obj.__essay) {
+        const text = typeof obj.text === "string" ? obj.text : "";
+        const photos = Array.isArray(obj.photos)
+          ? obj.photos
+              .filter((p): p is { key?: unknown; url?: unknown } => Boolean(p && typeof p === "object"))
+              .map((p) => ({ key: String(p.key ?? ""), url: String(p.url ?? "") }))
+              .filter((p) => p.url.length > 0)
+              .slice(0, 3)
+          : [];
+        return { text, photos };
+      }
+    } catch {
+      // Fallback sang chữ thuần
+    }
+  }
+  return { text: raw, photos: [] };
+}
+
+function serializeEssayAnswerClient(text: string, photos: EssayPhotoItem[]): string {
+  if (!photos.length) return text;
+  return JSON.stringify({ __essay: 1, text, photos: photos.slice(0, 3) });
+}
+
+async function compressEssayPhotoFile(file: File): Promise<{ base64: string; mimeType: "image/jpeg" }> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Không đọc được tệp ảnh."));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Tệp không phải ảnh hợp lệ."));
+    el.src = dataUrl;
+  });
+  const maxDim = 1600;
+  let w = img.naturalWidth || img.width;
+  let h = img.naturalHeight || img.height;
+  if (w > maxDim || h > maxDim) {
+    const scale = maxDim / Math.max(w, h);
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx2d = canvas.getContext("2d");
+  if (!ctx2d) throw new Error("Trình duyệt không hỗ trợ nén ảnh.");
+  ctx2d.fillStyle = "#ffffff";
+  ctx2d.fillRect(0, 0, w, h);
+  ctx2d.drawImage(img, 0, 0, w, h);
+  for (const quality of [0.82, 0.68, 0.54, 0.42]) {
+    const out = canvas.toDataURL("image/jpeg", quality);
+    const b64 = out.replace(/^data:image\/jpeg;base64,/, "");
+    const approxBytes = Math.ceil((b64.length * 3) / 4);
+    if (approxBytes <= 1_150_000 || quality === 0.42) {
+      return { base64: b64, mimeType: "image/jpeg" };
+    }
+  }
+  throw new Error("Ảnh quá lớn — hãy chọn ảnh nhẹ hơn.");
+}
+
+function EssayStudentAnswerInput({
+  attemptId,
+  questionId,
+  rawValue,
+  sessionToken,
+  guestToken,
+  onChange,
+}: {
+  attemptId: number;
+  questionId: number;
+  rawValue: string;
+  sessionToken?: string;
+  guestToken?: string;
+  onChange: (nextRaw: string) => void;
+}) {
+  const parsed = parseEssayAnswerClient(rawValue);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFiles = async (fileList: FileList | null) => {
+    if (!fileList || !fileList.length) return;
+    const remaining = 3 - parsed.photos.length;
+    if (remaining <= 0) {
+      setUploadError("Đã đạt tối đa 3 ảnh cho câu này.");
+      return;
+    }
+    const chosen = Array.from(fileList).slice(0, remaining);
+    setUploadError("");
+    setUploading(true);
+    try {
+      const nextPhotos = [...parsed.photos];
+      for (const file of chosen) {
+        const compressed = await compressEssayPhotoFile(file);
+        const uploaded = await api.uploadAttemptEssayPhoto({
+          attemptId,
+          questionId,
+          imageBase64: compressed.base64,
+          mimeType: compressed.mimeType,
+          sessionToken: sessionToken || undefined,
+          guestToken: guestToken || undefined,
+        });
+        nextPhotos.push({ key: uploaded.key, url: uploaded.url });
+      }
+      onChange(serializeEssayAnswerClient(parsed.text, nextPhotos));
+    } catch (err) {
+      setUploadError(formatActionError(err));
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const removePhoto = (idx: number) => {
+    const nextPhotos = parsed.photos.filter((_, i) => i !== idx);
+    onChange(serializeEssayAnswerClient(parsed.text, nextPhotos));
+  };
+
+  return (
+    <div className="essay-upload-box">
+      <div className="essay-upload-actions">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => { void handleFiles(e.target.files); }}
+        />
+        <button
+          type="button"
+          className="secondary essay-upload-btn"
+          disabled={uploading || parsed.photos.length >= 3}
+          onClick={() => fileRef.current?.click()}
+        >
+          {uploading ? "Đang tải ảnh…" : `📷 Chụp / tải ảnh bài làm (${parsed.photos.length}/3 ảnh)`}
+        </button>
+      </div>
+      {uploadError ? <p className="error" style={{ margin: "6px 0 0" }}>{uploadError}</p> : null}
+      {parsed.photos.length > 0 ? (
+        <div className="essay-photo-grid">
+          {parsed.photos.map((photo, idx) => (
+            <div key={photo.key || photo.url} className="essay-photo-thumb">
+              <a href={photo.url} target="_blank" rel="noreferrer" title="Bấm để xem ảnh lớn">
+                <img src={photo.url} alt={`Ảnh bài làm ${idx + 1}`} />
+              </a>
+              <button
+                type="button"
+                className="essay-photo-remove"
+                aria-label={`Xóa ảnh bài làm ${idx + 1}`}
+                onClick={() => removePhoto(idx)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <details className="essay-text-toggle" open={parsed.text.trim().length > 0}>
+        <summary>Gõ lời giải bằng chữ (tùy chọn)</summary>
+        <textarea
+          rows={5}
+          value={parsed.text}
+          onChange={(e) => onChange(serializeEssayAnswerClient(e.target.value, parsed.photos))}
+          placeholder="Nhập vắn tắt lời giải hoặc đáp số bằng chữ / LaTeX…"
+        />
+      </details>
+    </div>
+  );
+}
+
 export function PublicExamPage({ token, sessionToken: initialSessionToken, accessCode: initialAccessCode }: { token: string; sessionToken?: string; accessCode?: string }) {
   const info = useQuery({ queryKey: ["public-exam", token], queryFn: () => api.getPublicExamByToken({ token }), retry: false });
   // Giáo viên/chủ sở hữu đã đăng nhập mà mở link thi thì cũng không bắt
@@ -266,7 +452,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"),
   });
   const verify = useMutation({
-    mutationFn: (code?: string) => api.verifyEmailLoginCode({ email: sentTo, code: (code ?? otp).trim() }),
+    mutationFn: () => api.verifyEmailLoginCode({ email: sentTo, code: otp.trim() }),
     onError: (error) => toast.fromError(error, "Mã đăng nhập chưa đúng"),
     onSuccess: (result) => { setSessionToken(result.sessionToken); setStudentName(result.student.name); try { window.localStorage.setItem("ht-student-session", result.sessionToken); } catch { /* bỏ qua */ } toast.success("Đăng nhập thành công", `Chào ${result.student.name} — em có thể bắt đầu làm bài.`); },
   });
@@ -705,12 +891,13 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   };
 
   // Một câu được tính "đã làm" khi có đáp án đã lưu: TN = đã chọn phương
-  // án, Đ/S = đã đánh ít nhất một ý, TLN/tự luận = đã nhập chữ. Cùng một
-  // phép kiểm cho cả số đếm "Đã làm x/y câu" lẫn từng ô trong bảng đáp án
-  // (đáp án khôi phục sau khi tải lại trang cũng qua answers nên tự hiện
-  // là đã làm).
+  // án, Đ/S = đã đánh ít nhất một ý, TLN/tự luận = đã nhập chữ hoặc gửi ảnh.
   const isAnswered = (questionId: number): boolean => {
     const value = answers[questionId] ?? "";
+    if (value.trim().startsWith("{")) {
+      const parsed = parseEssayAnswerClient(value);
+      return parsed.photos.length > 0 || parsed.text.trim().length > 0;
+    }
     return value.trim() !== "" && value.split(",").some((part) => part !== "");
   };
 
@@ -828,7 +1015,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const identified = (loggedInStudent && (!isOpen || studentComplete)) || guest !== null || teacherGuest !== null;
   if (!identified) {
     if (isOpen && !wantLogin) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Nhập thông tin để làm bài</h1><p>Đề “{exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Link này ai cũng làm được — nhập họ tên và lớp của em rồi bấm tiếp tục (không cần đăng nhập).</p><form onSubmit={(event) => { event.preventDefault(); const name = guestNameInput.trim(); const className = guestClassInput.trim(); if (!name || !className) return; setGuest({ name, className, token: "" }); setStudentName(name); }}><label className="field"><span>Họ và tên của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} required maxLength={100} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></label><label className="field"><span>Lớp của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestClassInput} onChange={(e) => setGuestClassInput(e.target.value)} required maxLength={60} autoComplete="off" placeholder="Ví dụ: 12A1" /></label><button className="primary big" disabled={!guestNameInput.trim() || !guestClassInput.trim()}>Tiếp tục</button></form><div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(true)}>Em đã có tài khoản? Đăng nhập để bài làm được lưu vào hồ sơ của em</button></div></section></>);
-    return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Đăng nhập để làm bài</h1><p>Đề “{exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Nhập email đã đăng ký với giáo viên — hệ thống gửi một mã đăng nhập 6 số về email đó, nhập mã là vào làm bài.</p>{!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><label className="field"><span>Email của em <span className="required-mark" aria-hidden="true">*</span></span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></label><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của em. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}<button className="primary big" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(undefined); }}><label className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={setOtp} onComplete={(code) => verify.mutate(code)} disabled={verify.isPending} hasError={verify.isError} autoFocus ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></label>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{String(verify.error)}</p> : null}{resendCode.error ? <p className="error">{String(resendCode.error)}</p> : null}<button className="primary big" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>}</section>{isOpen ? <div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(false)}>← Nhập họ tên thay vì đăng nhập</button></div> : null}</>);
+    return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Đăng nhập để làm bài</h1><p>Đề “{exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Nhập email đã đăng ký với giáo viên — hệ thống gửi một mã đăng nhập 6 số về email đó, nhập mã là vào làm bài.</p>{!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><label className="field"><span>Email của em <span className="required-mark" aria-hidden="true">*</span></span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></label><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của em. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}<button className="primary big" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{String(verify.error)}</p> : null}{resendCode.error ? <p className="error">{String(resendCode.error)}</p> : null}<button className="primary big" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>}</section>{isOpen ? <div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(false)}>← Nhập họ tên thay vì đăng nhập</button></div> : null}</>);
   }
 
   // Hồ sơ bắt buộc trước khi làm bài (xem needsProfileBeforeExam ở trên):
@@ -857,7 +1044,21 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         <div className="exam-link-score-hidden"><b>Điểm chưa hiển thị</b><span>{result.visibleAfter ? `Giáo viên đặt hiện điểm sau ${fmtDateTime(result.visibleAfter)} — quay lại sau thời điểm đó và bấm “Xem lại kết quả”.` : "Giáo viên chưa cho xem điểm của bài này — điểm chỉ hiện trong trang quản lý của giáo viên."}</span></div>
         {resultAttemptId !== null ? <button className="secondary" disabled={loadingResult} onClick={() => { void refreshResult(resultAttemptId); }}>{loadingResult ? "Đang tải…" : "Xem lại kết quả"}</button> : null}
       </> : <>
-        <div className="exam-link-score"><span>Điểm của em</span><strong>{fmtScore(result.score)}{typeof result.total === "number" ? ` / ${fmtScore(result.total)}` : ""}</strong></div>
+        {result.essayStatus === "pending_essay" ? (
+          <div className="exam-link-essay-pending-banner" role="status">
+            Điểm trắc nghiệm: <b>{fmtScore(result.objectiveScore ?? result.score)}/{fmtScore(result.objectiveTotal ?? result.total)}đ</b> · Tự luận: Đã gửi ảnh bài làm, chờ giáo viên chấm.
+          </div>
+        ) : (
+          <div className="exam-link-score">
+            <span>{result.essayStatus === "graded" ? "Tổng điểm (đã chấm Tự luận)" : "Điểm của em"}</span>
+            <strong>{fmtScore(result.score)}{typeof result.total === "number" ? ` / ${fmtScore(result.total)}` : ""}</strong>
+            {result.essayStatus === "graded" && typeof result.objectiveScore === "number" && typeof result.essayScore === "number" ? (
+              <small style={{ display: "block", marginTop: 4, color: "var(--dim)", fontWeight: 600 }}>
+                Trắc nghiệm: {fmtScore(result.objectiveScore)}/{fmtScore(result.objectiveTotal)}đ · Tự luận: {fmtScore(result.essayScore)}/{fmtScore(result.essayTotal)}đ
+              </small>
+            ) : null}
+          </div>
+        )}
         {showAnswers && reviewRows.length ? <div className="exam-link-review">{reviewRows.map((row, rowIndex) => {
           const item = row.item;
           const hideThisAnswer = exam.hideWrongAnswers && item?.correct === false;
@@ -868,7 +1069,15 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           <fieldset className={`generated-question ${item?.correct === true ? "correct" : item?.correct === false ? "wrong" : ""}`}>
             <legend><span>Câu {row.position}</span>{row.question ? <small>{TYPE_LABELS[row.question.questionType]} · Mức {row.question.level}</small> : null}</legend>
             {row.question ? <MathText>{row.question.promptTex}</MathText> : null}
-            {item ? <div className="generated-solution"><b>{item.correct === null || item.correct === undefined ? "Câu tự luận — giáo viên đối chiếu đáp án" : item.correct ? "Chính xác" : "Chưa đúng"}</b>
+            {item ? <div className="generated-solution">
+              <b>
+                {item.correct === null || item.correct === undefined
+                  ? (item.essayGraded
+                      ? `Tự luận: ${fmtScore(item.pointsHundredths)}/${fmtScore(item.maxPointsHundredths)}đ`
+                      : "Tự luận — Đã gửi bài làm, chờ giáo viên chấm")
+                  : item.correct ? "Chính xác" : "Chưa đúng"}
+              </b>
+              {item.essayGraded && item.essayComment ? <p className="form-note" style={{ margin: "4px 0" }}><b>Nhận xét của giáo viên:</b> {item.essayComment}</p> : null}
               {!hideThisAnswer && !rapidLocked && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
               {!hideThisAnswer && !rapidLocked && item.explanationTex ? <MathText>{item.explanationTex}</MathText> : null}
               {!hideThisAnswer && item.correct === false ? <AdaptiveWrongHelp questionId={item.questionId} adaptive={item.adaptive} accessCode={studentAccessCode || undefined} sessionToken={sessionToken || undefined} /> : null}
@@ -951,7 +1160,16 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           <MathText>{question.promptTex}</MathText>
           {question.questionType === "true_false" && question.options.length === 4 ? <div className="tf-picks">{question.options.map((statement, statementIndex) => { const letter = STATEMENT_LETTERS[statementIndex] ?? ""; const pick = tfPicks[statementIndex] ?? ""; return <div className="tf-pick-row" key={statementIndex}><span className="tf-pick-statement"><b>{letter})</b> <MathText>{statement}</MathText></span><div className="tf-toggle"><button type="button" className={pick === "Đ" ? "active-true" : ""} aria-pressed={pick === "Đ"} aria-label={`Câu ${index + 1} ý ${letter}: Đúng`} onClick={() => setTfPick(question.questionId, statementIndex, "Đ")}>Đúng</button><button type="button" className={pick === "S" ? "active-false" : ""} aria-pressed={pick === "S"} aria-label={`Câu ${index + 1} ý ${letter}: Sai`} onClick={() => setTfPick(question.questionId, statementIndex, "S")}>Sai</button></div></div>; })}</div>
           : question.options.length ? <div className="generated-options">{question.options.map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={`exam-link-${question.questionId}`} checked={value === String(optionIndex)} onChange={() => saveAnswer(question.questionId, String(optionIndex))} /><span><b>{String.fromCharCode(65 + optionIndex)}.</b> <MathText>{option}</MathText></span></label>)}</div>
-          : question.questionType === "essay" ? <textarea rows={7} value={value} onChange={(e) => saveAnswer(question.questionId, e.target.value)} placeholder="Trình bày bài làm bằng TeX hoặc văn bản…" />
+          : question.questionType === "essay" ? (
+              <EssayStudentAnswerInput
+                attemptId={attempt.attemptId}
+                questionId={question.questionId}
+                rawValue={value}
+                sessionToken={sessionToken || undefined}
+                guestToken={guest?.token || undefined}
+                onChange={(nextRaw) => saveAnswer(question.questionId, nextRaw)}
+              />
+            )
           : <ShortAnswerBoxes value={value} onChange={(next) => saveAnswer(question.questionId, next)} ariaLabel={`Đáp án của câu ${index + 1}`} />}
         </fieldset></Fragment>;
       })}

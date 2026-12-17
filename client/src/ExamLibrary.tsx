@@ -353,7 +353,11 @@ function QuestionFields({ value, onChange, index }: { value: QuestionShape; onCh
   return <div className="library-qfields">
     <div className="library-qfields-row">
       <label className="library-field"><span>Dạng câu</span>
-        <select aria-label={`Dạng câu của câu ${index + 1}`} value={value.questionType} onChange={(e) => set({ questionType: e.target.value as QuestionType })}>
+        <select aria-label={`Dạng câu của câu ${index + 1}`} value={value.questionType} onChange={(e) => {
+          const nextType = e.target.value as QuestionType;
+          if (nextType === "essay") set({ questionType: nextType, options: [], answerTex: "" });
+          else set({ questionType: nextType });
+        }}>
           <option value="multiple_choice">Trắc nghiệm 4 phương án</option>
           <option value="true_false">Đúng / Sai (4 ý)</option>
           <option value="short_answer">Trả lời ngắn</option>
@@ -397,9 +401,20 @@ function QuestionFields({ value, onChange, index }: { value: QuestionShape; onCh
     {value.questionType === "short_answer" ? <label className="library-field"><span>Đáp án <span className="required-mark" aria-hidden="true">*</span></span>
       <input aria-label={`Đáp án của câu ${index + 1}`} value={value.answerTex} onChange={(e) => set({ answerTex: e.target.value })} placeholder="Đáp số ngắn gọn để máy tự chấm" />
     </label> : null}
-    <label className="library-field"><span>Lời giải / hướng dẫn chấm (TeX)</span>
-      <textarea aria-label={`Lời giải câu ${index + 1}`} rows={2} value={value.explanationTex} onChange={(e) => set({ explanationTex: e.target.value })} spellCheck={false} />
+    <label className="library-field">
+      <span>
+        {value.questionType === "essay" ? <>Đáp án &amp; Thang điểm chấm <span className="required-mark" aria-hidden="true">*</span></> : "Lời giải (TeX)"}
+      </span>
+      <textarea
+        aria-label={`Lời giải câu ${index + 1}`}
+        rows={value.questionType === "essay" ? 4 : 2}
+        value={value.explanationTex}
+        onChange={(e) => set({ explanationTex: e.target.value })}
+        placeholder={value.questionType === "essay" ? "Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" : ""}
+        spellCheck={false}
+      />
     </label>
+    {value.questionType === "essay" ? <p className="form-note" style={{ marginTop: -4 }}>Ghi vắn tắt các ý và thang điểm (vd: Tìm đúng q = 3: 0,5đ) để in lời giải và hỗ trợ AI chấm bài.</p> : null}
     {value.notes ? <p className="form-note">Ghi chú khi tách câu: <MathText>{value.notes}</MathText></p> : null}
   </div>;
 }
@@ -1199,8 +1214,8 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
           {question.options.map((option, optionIndex) => <li key={optionIndex}><b>{question.questionType === "multiple_choice" ? `${OPTION_LETTERS[optionIndex] ?? optionIndex + 1}.` : `${STATEMENT_LETTERS[optionIndex] ?? optionIndex + 1})`}</b><MathText>{option}</MathText></li>)}
         </ol> : null}
         {canViewAnswers ? <>
-          {question.answerTex ? <p className="library-answer"><b>Đáp án:</b>{" "}<MathText>{question.questionType === "true_false" ? normalizeTrueFalseAnswer(question.answerTex).split("").map((ch, i) => `${STATEMENT_LETTERS[i] ?? ""}) ${ch === "Đ" ? "Đúng" : ch === "S" ? "Sai" : "Chưa chọn"}`).join(" · ") : question.answerTex}</MathText></p> : <p className="library-answer missing"><b>Đáp án:</b> chưa có — sửa câu để bổ sung trước khi đưa vào ngân hàng.</p>}
-          {question.explanationTex ? <div className="library-explanation"><b>Lời giải:</b><MathText>{question.explanationTex}</MathText></div> : null}
+          {question.questionType === "essay" ? null : question.answerTex ? <p className="library-answer"><b>Đáp án:</b>{" "}<MathText>{question.questionType === "true_false" ? normalizeTrueFalseAnswer(question.answerTex).split("").map((ch, i) => `${STATEMENT_LETTERS[i] ?? ""}) ${ch === "Đ" ? "Đúng" : ch === "S" ? "Sai" : "Chưa chọn"}`).join(" · ") : question.answerTex}</MathText></p> : <p className="library-answer missing"><b>Đáp án:</b> chưa có — sửa câu để bổ sung trước khi đưa vào ngân hàng.</p>}
+          {question.explanationTex ? <div className="library-explanation"><b>{question.questionType === "essay" ? "Đáp án & Thang điểm chấm:" : "Lời giải:"}</b><MathText>{question.explanationTex}</MathText></div> : null}
           {question.notes ? <p className="form-note">Ghi chú khi tách câu: <MathText>{question.notes}</MathText></p> : null}
         </> : null}
         {canManage ? <>
@@ -1230,8 +1245,75 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       </Fragment>;
       })}
       {!data.questions.length ? <div className="chart-empty"><b>Đề này chưa có câu hỏi nào.</b><span>Giáo viên có thể xóa đề và nhập lại từ file.</span></div> : null}
+      {canManage ? <QuickAddLibraryEssay examId={exam.id} onAdded={() => { void invalidate(); }} /> : null}
     </div>
   </section>;
+}
+
+function QuickAddLibraryEssay({ examId, onAdded }: { examId: number; onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [promptTex, setPromptTex] = useState("");
+  const [rubricTex, setRubricTex] = useState("");
+  const [level, setLevel] = useState(3);
+  const add = useMutation({
+    mutationFn: () =>
+      api.saveExamLibraryQuestion({
+        examId,
+        questionType: "essay",
+        level,
+        promptTex: promptTex.trim(),
+        options: [],
+        answerTex: "",
+        explanationTex: rubricTex.trim(),
+        notes: "",
+        section: "PHẦN IV. Tự luận",
+      }),
+    onSuccess: () => {
+      setOpen(false);
+      setPromptTex("");
+      setRubricTex("");
+      setLevel(3);
+      toast.success("Đã thêm câu Tự luận", "Câu Tự luận đã được chèn vào cuối đề thư viện.");
+      onAdded();
+    },
+    onError: (err) => toast.fromError(err, "Chưa thêm được câu Tự luận"),
+  });
+  if (!open) {
+    return (
+      <div className="quick-add-essay-box">
+        <button type="button" className="secondary" onClick={() => setOpen(true)}>+ Thêm câu Tự luận</button>
+      </div>
+    );
+  }
+  return (
+    <div className="data-panel quick-add-essay-panel">
+      <header className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <b>Thêm câu Tự luận vào cuối đề</b>
+        <button type="button" className="text-button" onClick={() => setOpen(false)}>Đóng</button>
+      </header>
+      <label className="library-field">
+        <span>Mức độ</span>
+        <select value={level} onChange={(e) => setLevel(Number(e.target.value))}>
+          {[1, 2, 3, 4].map((lv) => <option key={lv} value={lv}>Mức {lv} · {LEVEL_NAMES[lv]}</option>)}
+        </select>
+      </label>
+      <label className="library-field">
+        <span>Đề bài Tự luận (TeX) <span className="required-mark" aria-hidden="true">*</span></span>
+        <textarea rows={3} value={promptTex} onChange={(e) => setPromptTex(e.target.value)} placeholder="Nhập đề bài Tự luận (hỗ trợ LaTeX $...$)…" spellCheck={false} />
+      </label>
+      <label className="library-field">
+        <span>Đáp án &amp; Thang điểm chấm <span className="required-mark" aria-hidden="true">*</span></span>
+        <textarea rows={4} value={rubricTex} onChange={(e) => setRubricTex(e.target.value)} placeholder="Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" spellCheck={false} />
+      </label>
+      <p className="form-note" style={{ marginTop: -4 }}>Ghi vắn tắt các ý và thang điểm (vd: Tìm đúng q = 3: 0,5đ) để in lời giải và hỗ trợ AI chấm bài.</p>
+      <div className="row-actions">
+        <button type="button" className="primary" disabled={add.isPending || !promptTex.trim() || !rubricTex.trim()} onClick={() => add.mutate()}>
+          {add.isPending ? "Đang thêm…" : "Lưu câu Tự luận vào đề"}
+        </button>
+        <button type="button" className="text-button" onClick={() => setOpen(false)}>Hủy</button>
+      </div>
+    </div>
+  );
 }
 
 export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, profileCompleted, onRequireProfile, showProfileNudge, canImport = true, codeOnlyImport = false }: { mode: "teacher" | "student"; codeOnlyImport?: boolean; accessCode?: string; sessionToken?: string; onEditProfile?: (options?: { editSchool?: boolean }) => void; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; showProfileNudge?: boolean; canImport?: boolean }) {

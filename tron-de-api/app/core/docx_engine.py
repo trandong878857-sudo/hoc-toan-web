@@ -1294,8 +1294,9 @@ def shuffle_docx(
                     if sp in q.items:
                         q.items.remove(sp)
 
+        # Quy tắc khóa cứng: Phần Tự luận luôn giữ nguyên thứ tự gốc (không trộn)
         if part.kind == "essay":
-            do_all = only is not None and part.number in only
+            do_all = False
         else:
             do_all = only is None or part.number in only
 

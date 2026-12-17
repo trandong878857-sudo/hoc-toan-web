@@ -136,6 +136,23 @@ interface ShuffleResponse {
   results: ShuffleVersionResult[];
 }
 
+interface SepayPgCheckout {
+  checkoutUrl: string;
+  fields: Record<string, string | number>;
+  env: "sandbox" | "production";
+}
+
+interface SepayPgPublicStatus {
+  env: "sandbox" | "production";
+  merchantId: string;
+  secretKeyMasked: string;
+  hasSecretKey: boolean;
+  configured: boolean;
+  source: "admin" | "file" | "env" | "none";
+  checkoutUrl: string | null;
+  ipnPath: string;
+}
+
 interface ActiveOrder {
   orderCode: string;
   packageId: string;
@@ -143,6 +160,7 @@ interface ActiveOrder {
   credits: number;
   amountVnd: number;
   qrPayload: string | null;
+  sepayPgCheckout?: SepayPgCheckout | null;
   bankName: string;
   accountNumber: string;
   accountHolder: string;
@@ -158,6 +176,7 @@ interface AdminOverview {
     maxFreeAccountsPerIp30d: number;
     packages: CreditPackage[];
   };
+  sepayPg?: SepayPgPublicStatus;
   sepayLogs?: { id: number; sepayTransactionId: string; receivedAt: number; status: string; note: string }[]; bank: {
     bankName: string;
     bankBin: string;
@@ -311,6 +330,14 @@ function normalizeTruthChars(ans: string): string[] {
   return chars.slice(0, 4);
 }
 
+function sanitizeUiMessage(raw: string): string {
+  return raw
+    .replace(/%%\s*HTGRAPH_\d+\s*%%/g, "hình vẽ")
+    .replace(/\bstemTex\b|\boptionsTex\b|\bstatementsTex\b/g, "nội dung câu hỏi")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 const CARD_STYLE: CSSProperties = {
   background: "var(--surface)",
   border: "1px solid var(--border)",
@@ -318,6 +345,11 @@ const CARD_STYLE: CSSProperties = {
   padding: "18px 20px",
   boxShadow: "var(--shadow)",
   marginBottom: 16,
+  width: "100%",
+  maxWidth: "100%",
+  minWidth: 0,
+  boxSizing: "border-box",
+  overflowX: "hidden",
 };
 
 const METRIC_STYLE: CSSProperties = {
@@ -439,6 +471,10 @@ export function DocxShufflePanel() {
   const [texSource, setTexSource] = useState<string>("");
   const [texFileName, setTexFileName] = useState<string>("de-goc.tex");
   const [texConfirmed, setTexConfirmed] = useState<boolean>(false);
+  const [texDragging, setTexDragging] = useState<boolean>(false);
+  const [texEditorOpen, setTexEditorOpen] = useState<boolean>(false);
+  const [texGuideOpen, setTexGuideOpen] = useState<boolean>(false);
+  const lastAnalyzedTexRef = useRef<string>("");
 
   const [dragging, setDragging] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -481,7 +517,12 @@ export function DocxShufflePanel() {
   // Khối Admin (Owner)
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
   const [adminData, setAdminData] = useState<AdminOverview | null>(null);
+  const [adminLoading, setAdminLoading] = useState<boolean>(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
   const [adminSaving, setAdminSaving] = useState<boolean>(false);
+  const [sepayPgEnvDraft, setSepayPgEnvDraft] = useState<"sandbox" | "production">("sandbox");
+  const [sepayPgMerchantDraft, setSepayPgMerchantDraft] = useState<string>("");
+  const [sepayPgSecretDraft, setSepayPgSecretDraft] = useState<string>("");
   const [grantEmail, setGrantEmail] = useState<string>("");
   const [grantDelta, setGrantDelta] = useState<number>(10);
 
@@ -518,22 +559,153 @@ export function DocxShufflePanel() {
     void refreshStatus();
   }, [refreshStatus]);
 
+  const buildFallbackAdminOverview = useCallback((): AdminOverview => ({
+    settings: {
+      billingEnabled: statusInfo.billingEnabled,
+      sepayAutoEnabled: true,
+      courseSalesEnabled: true,
+      freeCreditsOnSignup: statusInfo.freeCreditsOnSignup,
+      freeMaxVersions: statusInfo.maxVersionsAllowed || 4,
+      paidMaxVersions: 50,
+      maxFreeAccountsPerIp30d: 2,
+      packages: statusInfo.packages.length > 0 ? statusInfo.packages : FALLBACK_PACKAGES,
+    },
+    sepayPg: {
+      env: sepayPgEnvDraft,
+      merchantId: sepayPgMerchantDraft,
+      secretKeyMasked: "",
+      hasSecretKey: false,
+      configured: false,
+      source: "none",
+      checkoutUrl: null,
+      ipnPath: "/api/sepay/ipn",
+    },
+    sepayLogs: [],
+    bank: {
+      bankName: "",
+      bankBin: "",
+      bankAccountNumber: "",
+      bankAccountHolder: "",
+      sepayConfigured: statusInfo.sepayConfigured,
+    },
+    orders: [],
+    teachers: [],
+  }), [statusInfo, sepayPgEnvDraft, sepayPgMerchantDraft]);
+
   const loadAdminOverview = useCallback(async () => {
+    setAdminLoading(true);
+    setAdminError(null);
     try {
       const r = await fetch("/api/docx-shuffle/admin/overview", { headers: authHeaders() });
-      if (!r.ok) return;
-      const d = (await r.json()) as AdminOverview;
+      const rawText = await r.text();
+      let parsed: any = null;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!r.ok || !parsed?.settings) {
+        const msg = String(parsed?.error ?? `Không tải được cấu hình quản trị (HTTP ${r.status}).`);
+        setAdminError(msg);
+        setAdminData((prev) => prev ?? buildFallbackAdminOverview());
+        return;
+      }
+      const d = parsed as AdminOverview;
       setAdminData(d);
-    } catch {
-      // bỏ qua lỗi mạng tạm
+      if (d.sepayPg) {
+        setSepayPgEnvDraft(d.sepayPg.env);
+        setSepayPgMerchantDraft(d.sepayPg.merchantId ?? "");
+        setSepayPgSecretDraft("");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Lỗi kết nối khi tải cấu hình quản trị.";
+      setAdminError(msg);
+      setAdminData((prev) => prev ?? buildFallbackAdminOverview());
+    } finally {
+      setAdminLoading(false);
     }
-  }, []);
+  }, [buildFallbackAdminOverview]);
 
   useEffect(() => {
     if (adminOpen && statusInfo.isOwner) {
       void loadAdminOverview();
     }
   }, [adminOpen, statusInfo.isOwner, loadAdminOverview]);
+
+  // Xử lý người dùng quay về từ cổng thanh toán SePay PG (?order=...&payment=success|error|cancel)
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const payment = (params.get("payment") ?? "").trim().toLowerCase();
+    const orderCode = (params.get("order") ?? "").trim().toUpperCase();
+    if (!payment && !orderCode) return;
+
+    // Dọn gọn query trên thanh địa chỉ ngay khi đã đọc
+    try {
+      params.delete("payment");
+      params.delete("order");
+      params.delete("tron-de");
+      const nextQuery = params.toString();
+      const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", nextUrl);
+    } catch {
+      // ignore
+    }
+
+    if (payment === "cancel") {
+      toast.info(
+        "Đã hủy thanh toán qua cổng SePay",
+        orderCode ? `Đơn ${orderCode} chưa bị trừ tiền. Bạn có thể nạp lại bất cứ lúc nào.` : "Bạn có thể nạp lại bất cứ lúc nào.",
+      );
+      return;
+    }
+    if (payment === "error") {
+      toast.error(
+        "Thanh toán qua cổng SePay chưa thành công",
+        orderCode ? `Giao dịch cho đơn ${orderCode} gặp lỗi. Vui lòng thử lại hoặc quét mã VietQR dự phòng.` : "Vui lòng thử lại sau.",
+      );
+      return;
+    }
+
+    if (payment === "success" && orderCode) {
+      const checkOrderPaid = async () => {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          if (cancelled) return;
+          try {
+            const r = await fetch(`/api/docx-shuffle/orders/${encodeURIComponent(orderCode)}`, {
+              headers: authHeaders(),
+            });
+            if (r.ok) {
+              const d: any = await r.json();
+              if (d?.status === "paid") {
+                await refreshStatus();
+                toast.success(
+                  `Thanh toán SePay thành công (+${Number(d?.credits) || 0} lượt)!`,
+                  `Đơn ${orderCode} đã được cộng lượt vào tài khoản (số dư hiện tại: ${d?.walletCredits ?? ""} lượt).`,
+                );
+                return;
+              }
+            }
+          } catch {
+            // thử lại
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        if (!cancelled) {
+          await refreshStatus();
+          toast.info(
+            "Đã ghi nhận quay về từ cổng SePay",
+            `Đơn ${orderCode} đang chờ IPN SePay xác nhận — số dư lượt sẽ tự động cập nhật sau vài giây.`,
+          );
+        }
+      };
+      void checkOrderPaid();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshStatus]);
 
   const initFromAnalysis = useCallback((data: AnalyzeResponse, isTex: boolean) => {
     const initAns: Record<string, string[]> = {};
@@ -608,12 +780,14 @@ export function DocxShufflePanel() {
   );
 
   const runAnalyzeTex = useCallback(
-    async (rawTex: string, fName: string) => {
+    async (rawTex: string, fName: string, silent = false) => {
       if (!rawTex.trim()) {
-        toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán mã nguồn LaTeX vào ô bên dưới.");
+        if (!silent) {
+          toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán mã nguồn LaTeX vào ô bên dưới.");
+        }
         return;
       }
-      setAnalysis(null);
+      lastAnalyzedTexRef.current = rawTex;
       setAnalyzeError(null);
       setShuffleResult(null);
       setJobUnlocked(false);
@@ -626,28 +800,46 @@ export function DocxShufflePanel() {
         });
         const payload: any = await r.json();
         if (!r.ok) {
-          const msg = String(payload?.error ?? `Không đọc được cấu trúc .tex (${r.status}).`);
+          const msg = sanitizeUiMessage(String(payload?.error ?? `Không đọc được cấu trúc .tex (${r.status}).`));
           setAnalyzeError(msg);
-          toast.error("Tiền xử lý .tex thất bại", msg);
+          if (!silent) toast.error("Tiền xử lý .tex thất bại", msg);
           return;
         }
         const parsed = payload as AnalyzeResponse;
         setAnalysis(parsed);
         initFromAnalysis(parsed, true);
-        toast.success(
-          "Đã đọc đề LaTeX",
-          `Nhận diện ${parsed.total_questions} câu — hãy xem trước công thức và xác nhận đáp án bên dưới.`,
-        );
+        if (!silent) {
+          toast.success(
+            "Đã đọc đề LaTeX",
+            `Nhận diện ${parsed.total_questions} câu — hãy xem trước công thức và xác nhận đáp án bên dưới.`,
+          );
+        }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Không phân tích được đề LaTeX.";
+        const msg = sanitizeUiMessage(err instanceof Error ? err.message : "Không phân tích được đề LaTeX.");
         setAnalyzeError(msg);
-        toast.error("Lỗi phân tích .tex", msg);
+        if (!silent) toast.error("Lỗi phân tích .tex", msg);
       } finally {
         setAnalyzing(false);
       }
     },
     [initFromAnalysis],
   );
+
+  // Tự động chạy phân tích bằng Code sau khi gõ/dán vào ô mã nguồn 350ms (im lặng, không bắn toast)
+  useEffect(() => {
+    if (sourceMode !== "tex") return;
+    if (!texSource.trim()) {
+      lastAnalyzedTexRef.current = "";
+      setAnalysis(null);
+      setAnalyzeError(null);
+      return;
+    }
+    if (texSource === lastAnalyzedTexRef.current) return;
+    const timer = window.setTimeout(() => {
+      void runAnalyzeTex(texSource, texFileName, true);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [sourceMode, texSource, texFileName, runAnalyzeTex]);
 
   const runAiPreprocessTex = useCallback(
     async (mode: "auto" | "solve_missing" | "full_normalize") => {
@@ -675,6 +867,7 @@ export function DocxShufflePanel() {
         const parsed = payload as AnalyzeResponse;
         if (parsed.normalized_tex && parsed.normalized_tex.trim()) {
           setOriginalTexBeforeAi((prev) => prev ?? texSource);
+          lastAnalyzedTexRef.current = parsed.normalized_tex;
           setTexSource(parsed.normalized_tex);
         }
         setAnalysis(parsed);
@@ -729,9 +922,10 @@ export function DocxShufflePanel() {
       return;
     }
     const text = await chosen.text();
+    lastAnalyzedTexRef.current = text;
     setTexSource(text);
     setTexFileName(chosen.name);
-    await runAnalyzeTex(text, chosen.name);
+    await runAnalyzeTex(text, chosen.name, false);
   };
 
   useEffect(() => {
@@ -809,8 +1003,13 @@ export function DocxShufflePanel() {
 
     setShuffling(true);
     try {
+      const essayPartNums = new Set(
+        analysis.parts
+          .filter((p) => p.kind === "essay")
+          .map((p) => PART_NUM_BY_KEY[p.part] ?? p.part),
+      );
       const activePartNums = Object.entries(selectedParts)
-        .filter(([, on]) => on)
+        .filter(([num, on]) => on && !essayPartNums.has(num))
         .map(([num]) => Number(num));
 
       const akPayload: Record<string, string[]> = {};
@@ -1019,16 +1218,25 @@ export function DocxShufflePanel() {
     if (!adminData) return;
     setAdminSaving(true);
     try {
+      const payload = {
+        ...adminData.settings,
+        sepayPg: {
+          env: sepayPgEnvDraft,
+          merchantId: sepayPgMerchantDraft.trim(),
+          ...(sepayPgSecretDraft.trim() ? { secretKey: sepayPgSecretDraft.trim() } : {}),
+        },
+      };
       const r = await fetch("/api/docx-shuffle/admin/settings", {
         method: "POST",
         headers: { ...authHeaders(), "content-type": "application/json" },
-        body: JSON.stringify(adminData.settings),
+        body: JSON.stringify(payload),
       });
       if (!r.ok) {
         toast.error("Không lưu được cấu hình", "Vui lòng kiểm tra lại các thông số.");
         return;
       }
-      toast.success("Đã lưu cấu hình thu phí", "Áp dụng ngay cho toàn bộ giáo viên và mặt tiền.");
+      setSepayPgSecretDraft("");
+      toast.success("Đã lưu cấu hình thu phí & SePay PG", "Áp dụng ngay cho toàn bộ giáo viên và mặt tiền.");
       await refreshStatus();
       await loadAdminOverview();
     } finally {
@@ -1079,7 +1287,17 @@ export function DocxShufflePanel() {
   };
 
   return (
-    <section className="studio-home" style={{ maxWidth: 1060, margin: "0 auto" }}>
+    <section
+      className="studio-home"
+      style={{
+        maxWidth: "100%",
+        width: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
+        overflowX: "hidden",
+        margin: "0 auto",
+      }}
+    >
       <header className="studio-heading" style={{ marginBottom: 14 }}>
         <div>
           <span>Công cụ ra đề kiểm tra · Word & LaTeX</span>
@@ -1177,8 +1395,39 @@ export function DocxShufflePanel() {
       ) : null}
 
       {/* BẢNG ĐIỀU KHIỂN TOÀN QUYỀN CHO ADMIN (OWNER) */}
-      {statusInfo.isOwner && adminOpen && adminData ? (
+      {statusInfo.isOwner && adminOpen ? (
+        adminLoading && !adminData ? (
+          <div style={{ ...CARD_STYLE, border: "2px solid var(--accent)", textAlign: "center", padding: "24px 16px" }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>⏳ Đang tải cấu hình quản trị...</div>
+            <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 4 }}>
+              Đang lấy bảng giá gói nạp, trạng thái SePay PG và danh sách đơn gần đây.
+            </div>
+          </div>
+        ) : adminData ? (
         <div style={{ ...CARD_STYLE, border: "2px solid var(--accent)" }}>
+          {adminError ? (
+            <div
+              style={{
+                marginBottom: 12,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(220, 38, 38, 0.08)",
+                border: "1px solid rgba(220, 38, 38, 0.35)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ fontSize: 12.5, color: "var(--text)" }}>
+                <b>⚠ Không tải đủ dữ liệu quản trị:</b> {adminError} (Đang hiển thị khung chỉnh giá dự phòng từ trạng thái hiện tại.)
+              </div>
+              <button type="button" className="secondary" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void loadAdminOverview()} disabled={adminLoading}>
+                {adminLoading ? "Đang thử lại..." : "Thử lại"}
+              </button>
+            </div>
+          ) : null}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 17 }}>⚙ Quản trị Thu phí, Gói nạp SePay & Chống tạo nick ảo</h2>
@@ -1189,12 +1438,23 @@ export function DocxShufflePanel() {
                     ? `${adminData.bank.bankName} · ${adminData.bank.bankAccountNumber} (${adminData.bank.bankAccountHolder})`
                     : "Chưa cài đặt (vào tab Bán khóa học để điền STK nhận tiền)"}
                 </b>{" "}
-                · Webhook SePay: <b>{adminData.bank.sepayConfigured ? "Đã kết nối tự động" : "Chưa bật (duyệt tay)"}</b>
+                · Webhook SePay: <b>{adminData.bank.sepayConfigured ? "Đã kết nối tự động" : "Chưa bật (duyệt tay)"}</b>{" "}
+                · SePay PG:{" "}
+                <b>
+                  {adminData.sepayPg?.configured
+                    ? `Đã bật (${adminData.sepayPg.env === "production" ? "Production" : "Sandbox"})`
+                    : "Chưa cấu hình"}
+                </b>
               </div>
             </div>
-            <button type="button" className="primary" onClick={() => void handleSaveAdminSettings()} disabled={adminSaving}>
-              {adminSaving ? "Đang lưu..." : "Lưu cấu hình Admin"}
-            </button>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button type="button" className="secondary" onClick={() => void loadAdminOverview()} disabled={adminLoading} style={{ fontSize: 12.5 }}>
+                {adminLoading ? "Đang tải..." : "↻ Tải lại"}
+              </button>
+              <button type="button" className="primary" onClick={() => void handleSaveAdminSettings()} disabled={adminSaving}>
+                {adminSaving ? "Đang lưu..." : "Lưu cấu hình Admin"}
+              </button>
+            </div>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 14 }}>
@@ -1325,6 +1585,64 @@ export function DocxShufflePanel() {
             </div>
           </div>
 
+          {/* Cấu hình cổng thanh toán SePay Payment Gateway (sepay-pg-node) */}
+          <div style={{ marginBottom: 14, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                💳 Cổng thanh toán SePay Payment Gateway (sepay-pg-node):
+              </div>
+              <div style={{ fontSize: 12, color: "var(--dim)" }}>
+                URL IPN dán vào my.sepay.vn:{" "}
+                <code style={{ padding: "2px 6px", borderRadius: 5, background: "var(--surface-2)", fontWeight: 700 }}>
+                  {typeof window !== "undefined" ? `${window.location.origin}${adminData.sepayPg?.ipnPath ?? "/api/sepay/ipn"}` : "/api/sepay/ipn"}
+                </code>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+              <div style={METRIC_STYLE}>
+                <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                  Môi trường SePay PG
+                </label>
+                <select
+                  value={sepayPgEnvDraft}
+                  onChange={(e) => setSepayPgEnvDraft(e.target.value === "production" ? "production" : "sandbox")}
+                  style={{ ...INPUT_STYLE, fontWeight: 700 }}
+                >
+                  <option value="sandbox">Sandbox (Thử nghiệm)</option>
+                  <option value="production">Production (Chạy thật)</option>
+                </select>
+              </div>
+              <div style={METRIC_STYLE}>
+                <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                  Merchant ID (SP-LIVE-... / SP-TEST-...)
+                </label>
+                <input
+                  type="text"
+                  value={sepayPgMerchantDraft}
+                  onChange={(e) => setSepayPgMerchantDraft(e.target.value)}
+                  placeholder="Nhập Merchant ID từ my.sepay.vn"
+                  style={{ ...INPUT_STYLE, fontFamily: "monospace", fontSize: 12.5 }}
+                />
+              </div>
+              <div style={METRIC_STYLE}>
+                <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
+                  Secret Key {adminData.sepayPg?.hasSecretKey ? `(đang lưu: ${adminData.sepayPg.secretKeyMasked})` : "(chưa lưu)"}
+                </label>
+                <input
+                  type="password"
+                  value={sepayPgSecretDraft}
+                  onChange={(e) => setSepayPgSecretDraft(e.target.value)}
+                  placeholder={
+                    adminData.sepayPg?.hasSecretKey
+                      ? `${adminData.sepayPg.secretKeyMasked} — để trống nếu giữ nguyên`
+                      : "Nhập Secret Key từ my.sepay.vn"
+                  }
+                  style={{ ...INPUT_STYLE, fontFamily: "monospace", fontSize: 12.5 }}
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Cộng / tặng lượt trực tiếp cho Giáo viên */}
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid var(--border)" }}>
             <span style={{ fontSize: 13, fontWeight: 700 }}>Cộng / Trừ lượt cho GV:</span>
@@ -1397,15 +1715,16 @@ export function DocxShufflePanel() {
             </div>
           ) : null}
         </div>
+        ) : null
       ) : null}
 
       {/* CHỌN ĐỊNH DẠNG ĐỀ NGUỒN: WORD (.DOC, .DOCX) HOẶC LATEX (.TEX) */}
       <nav className="bank-tabs" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", marginBottom: 14 }}>
         <button type="button" className={sourceMode === "docx" ? "active" : ""} onClick={() => switchSourceMode("docx")}>
-          📄 Trộn file Word (.doc, .docx) — Giữ 100% MathType & Hình
+          📄 Đề Word (.doc, .docx)
         </button>
         <button type="button" className={sourceMode === "tex" ? "active" : ""} onClick={() => switchSourceMode("tex")}>
-          ∑ Trộn file LaTeX (.tex) — ex_test & Ma trận (Xuất .tex + Word MathType)
+          ∑ Đề LaTeX (.tex)
         </button>
       </nav>
 
@@ -1513,20 +1832,27 @@ export function DocxShufflePanel() {
 
           {sourceMode === "tex" ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="secondary" onClick={() => texInputRef.current?.click()} disabled={analyzing || shuffling}>
-                📂 Chọn tệp .tex từ máy
+              <button
+                type="button"
+                className="secondary"
+                style={{ fontSize: 12.5, padding: "6px 11px" }}
+                disabled={analyzing || shuffling}
+                onClick={() => {
+                  lastAnalyzedTexRef.current = SAMPLE_TEX_DEMO;
+                  setTexSource(SAMPLE_TEX_DEMO);
+                  setTexFileName("de-mau-ex-test.tex");
+                  void runAnalyzeTex(SAMPLE_TEX_DEMO, "de-mau-ex-test.tex", false);
+                }}
+              >
+                ⚡ Nạp mẫu thử
               </button>
               <button
                 type="button"
                 className="secondary"
-                disabled={analyzing || shuffling}
-                onClick={() => {
-                  setTexSource(SAMPLE_TEX_DEMO);
-                  setTexFileName("de-mau-ex-test.tex");
-                  void runAnalyzeTex(SAMPLE_TEX_DEMO, "de-mau-ex-test.tex");
-                }}
+                style={{ fontSize: 12.5, padding: "6px 11px" }}
+                onClick={() => setTexEditorOpen((v) => !v)}
               >
-                ⚡ Nạp thử mẫu ex_test
+                {texEditorOpen ? "▲ Ẩn ô mã nguồn LaTeX" : "📝 Xem / dán mã nguồn LaTeX trực tiếp"}
               </button>
             </div>
           ) : null}
@@ -1608,48 +1934,72 @@ export function DocxShufflePanel() {
             </div>
           )
         ) : (
-          <div style={{ display: "grid", gap: 8 }}>
-            <textarea
-              rows={6}
-              value={texSource}
-              onChange={(e) => setTexSource(e.target.value)}
-              placeholder="Dán trực tiếp mã nguồn đề LaTeX (.tex) vào đây hoặc bấm 'Chọn tệp .tex từ máy' ở trên..."
-              style={{
-                ...INPUT_STYLE,
-                fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
-                fontSize: 12.5,
-                resize: "vertical",
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, maxWidth: "100%" }}>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setTexDragging(true);
               }}
-            />
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              <span style={{ fontSize: 12, color: "var(--dim)" }}>
-                Tệp hiện tại: <b>{texFileName}</b> ({formatBytes(texSource.length)})
-              </span>
-              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={analyzing || aiPreprocessing || !texSource.trim()}
-                  onClick={() => void runAnalyzeTex(texSource, texFileName)}
-                >
-                  {analyzing ? "Đang đọc cấu trúc LaTeX..." : "Phân tích nhanh (Code) →"}
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={aiPreprocessing || analyzing || !texSource.trim()}
-                  onClick={() => void runAiPreprocessTex("full_normalize")}
-                  style={{
-                    borderColor: "#d97706",
-                    color: "#b45309",
-                    background: "rgba(217, 119, 6, 0.08)",
-                    fontWeight: 700,
-                  }}
-                >
-                  {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ Chuẩn hóa & Giải bằng AI"}
-                </button>
-              </div>
+              onDragLeave={() => setTexDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setTexDragging(false);
+                void handleSelectTexFile(e.dataTransfer.files?.[0] ?? null);
+              }}
+              onClick={() => texInputRef.current?.click()}
+              style={{
+                border: `2px dashed ${texDragging ? "var(--accent)" : "var(--border)"}`,
+                borderRadius: 12,
+                padding: texSource.trim() ? "14px 16px" : "26px 20px",
+                textAlign: "center",
+                background: texDragging ? "var(--surface-2)" : "var(--bg)",
+                cursor: "pointer",
+                transition: "border-color 150ms, background 150ms",
+              }}
+            >
+              {texSource.trim() ? (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", textAlign: "left" }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>∑ {texFileName}</div>
+                    <div style={{ fontSize: 12, color: "var(--dim)", marginTop: 2 }}>
+                      Dung lượng: {formatBytes(texSource.length)}
+                      {analyzing ? " · Đang tự động phân tích..." : " · Kéo thả tệp .tex mới vào đây hoặc bấm để đổi tệp"}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent)" }}>Chọn tệp .tex khác</span>
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 26, marginBottom: 6 }}>∑</div>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
+                    Kéo thả tệp đề LaTeX (.tex) vào đây hoặc bấm để chọn tệp
+                  </div>
+                  <div style={{ fontSize: 13, color: "var(--dim)", maxWidth: 620, margin: "0 auto" }}>
+                    Tự động phân tích ngay khi nạp tệp — hỗ trợ gói <code>ex_test</code> (<code>\begin&#123;ex&#125;</code>, <code>\True</code>, <code>\choiceTF</code>, <code>\shortans</code>, hình TikZ) và LaTeX tự do.
+                  </div>
+                </>
+              )}
             </div>
+
+            {texEditorOpen ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, maxWidth: "100%" }}>
+                <textarea
+                  rows={8}
+                  value={texSource}
+                  onChange={(e) => setTexSource(e.target.value)}
+                  placeholder="Dán trực tiếp mã nguồn đề LaTeX (.tex) vào đây — hệ thống tự động phân tích ngay sau khi dán..."
+                  style={{
+                    ...INPUT_STYLE,
+                    fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
+                    fontSize: 12.5,
+                    resize: "vertical",
+                  }}
+                />
+                <div style={{ fontSize: 12, color: "var(--dim)" }}>
+                  {analyzing ? "⏳ Đang tự động cập nhật xem trước..." : "Mẹo: chỉnh sửa hoặc dán mã trực tiếp, hệ thống tự động đọc lại cấu trúc sau 0,35 giây."}
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 
@@ -1665,7 +2015,7 @@ export function DocxShufflePanel() {
               fontSize: 13,
             }}
           >
-            <b>Không tiền xử lý được đề:</b> {analyzeError}
+            <b>Không tiền xử lý được đề:</b> {sanitizeUiMessage(analyzeError)}
             {sourceMode === "tex" && texSource.trim() ? (
               <div style={{ marginTop: 10 }}>
                 <button
@@ -1675,7 +2025,7 @@ export function DocxShufflePanel() {
                   onClick={() => void runAiPreprocessTex("full_normalize")}
                   style={{ fontWeight: 700 }}
                 >
-                  {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ Dùng AI chuẩn hóa cấu trúc đề & gợi ý đáp án"}
+                  {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ Chuẩn hóa cấu trúc & Đề xuất đáp án"}
                 </button>
               </div>
             ) : null}
@@ -1684,7 +2034,7 @@ export function DocxShufflePanel() {
 
         {/* KẾT QUẢ TIỀN XỬ LÝ & XÁC NHẬN ĐÁP ÁN */}
         {analysis ? (
-          <div style={{ marginTop: 16 }}>
+          <div style={{ marginTop: 16, minWidth: 0, maxWidth: "100%" }}>
             {sourceMode === "tex" ? (() => {
               const hasStructuralIssue =
                 (analysis.warnings ?? []).some(
@@ -1695,82 +2045,105 @@ export function DocxShufflePanel() {
                     w.includes("không đủ 4 phương án") ||
                     w.includes("không đủ 4 mệnh đề"),
                 ) || analysis.total_questions === 0;
-              const prioritizeNormalize = Boolean(analysis.needs_ai_normalize) && (hasStructuralIssue || missingAnswerCount === 0);
+              const needsGuidanceBar = hasStructuralIssue || missingAnswerCount > 0;
+              if (!needsGuidanceBar && originalTexBeforeAi === null) return null;
+
+              const issueSummary = hasStructuralIssue && missingAnswerCount > 0
+                ? `Đã nhận diện ${analysis.total_questions} câu — đề có cấu trúc lệch mẫu/ngữ liệu ngoài câu và còn thiếu ${missingAnswerCount} đáp án.`
+                : hasStructuralIssue
+                  ? `Đã nhận diện ${analysis.total_questions} câu — phát hiện ngữ liệu dùng chung ngoài câu hoặc cấu trúc lệch mẫu.`
+                  : `Đã nhận diện ${analysis.total_questions} câu — còn thiếu đáp án ở ${missingAnswerCount} câu.`;
+
               return (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                  padding: "12px 14px",
-                  borderRadius: 10,
-                  background: "rgba(217, 119, 6, 0.08)",
-                  border: "1.5px solid rgba(217, 119, 6, 0.45)",
-                  marginBottom: 14,
-                }}
-              >
-                {prioritizeNormalize ? (
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#92400e" }}>
-                    ⚠️ Đề có ngữ liệu chung ngoài câu hoặc cấu trúc gõ tự do — nên chuẩn hóa bằng AI trước khi trộn
-                  </div>
-                ) : null}
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <b style={{ fontSize: 13 }}>🤖 Trợ lý AI LaTeX</b>
-                  {prioritizeNormalize ? (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={aiPreprocessing || analyzing}
-                      onClick={() => void runAiPreprocessTex("full_normalize")}
-                      style={{ fontWeight: 700 }}
-                    >
-                      {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ AI chuẩn hóa cấu trúc & giải đáp án"}
-                    </button>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    padding: "12px 14px",
+                    borderRadius: 10,
+                    background: needsGuidanceBar ? "rgba(217, 119, 6, 0.08)" : "var(--surface-2)",
+                    border: needsGuidanceBar ? "1.5px solid rgba(217, 119, 6, 0.45)" : "1px solid var(--border)",
+                    marginBottom: 14,
+                    minWidth: 0,
+                    maxWidth: "100%",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {needsGuidanceBar ? (
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#92400e", overflowWrap: "anywhere" }}>
+                      ⚠️ {issueSummary} Bạn có thể sửa tay theo quy ước chuẩn hoặc để AI hỗ trợ 1 chạm:
+                    </div>
                   ) : (
-                    <>
-                      {missingAnswerCount > 0 ? (
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--success, #1f8a70)" }}>
+                      ✓ Đã chuẩn hóa xong {analysis.total_questions} câu và đầy đủ đáp án — hãy rà soát lại bên dưới trước khi trộn.
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {needsGuidanceBar ? (
+                      <>
                         <button
                           type="button"
                           className="primary"
                           disabled={aiPreprocessing || analyzing}
-                          onClick={() => void runAiPreprocessTex("solve_missing")}
+                          onClick={() => void runAiPreprocessTex(hasStructuralIssue ? "full_normalize" : "auto")}
                           style={{ fontWeight: 700 }}
                         >
-                          {aiPreprocessing ? "AI đang giải..." : `🤖 AI giải gợi ý ${missingAnswerCount} câu khuyết`}
+                          {aiPreprocessing ? "Đang xử lý bằng AI..." : "✨ Chuẩn hóa cấu trúc & Đề xuất đáp án"}
                         </button>
-                      ) : null}
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{ fontSize: 12, padding: "5px 10px" }}
+                          onClick={() => setTexGuideOpen((v) => !v)}
+                        >
+                          {texGuideOpen ? "Ẩn quy ước chuẩn ▲" : "📖 Xem 3 quy ước sửa tay ▼"}
+                        </button>
+                      </>
+                    ) : null}
+                    {originalTexBeforeAi !== null ? (
                       <button
                         type="button"
                         className="secondary"
+                        style={{ fontSize: 12.5 }}
                         disabled={aiPreprocessing || analyzing}
-                        onClick={() => void runAiPreprocessTex("full_normalize")}
+                        onClick={() => {
+                          const orig = originalTexBeforeAi;
+                          lastAnalyzedTexRef.current = orig;
+                          setTexSource(orig);
+                          setOriginalTexBeforeAi(null);
+                          void runAnalyzeTex(orig, texFileName, false);
+                        }}
                       >
-                        {aiPreprocessing ? "AI đang chuẩn hóa..." : "✨ AI chuẩn hóa lại cấu trúc đề"}
+                        ↩ Hoàn tác mã .tex gốc
                       </button>
-                    </>
-                  )}
-                  {originalTexBeforeAi !== null ? (
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={aiPreprocessing || analyzing}
-                      onClick={() => {
-                        const orig = originalTexBeforeAi;
-                        setTexSource(orig);
-                        setOriginalTexBeforeAi(null);
-                        void runAnalyzeTex(orig, texFileName);
+                    ) : null}
+                    {typeof analysis.ai_remaining_quota === "number" ? (
+                      <span style={{ fontSize: 12, color: "var(--dim)" }}>
+                        Còn {analysis.ai_remaining_quota} lượt AI hôm nay
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {needsGuidanceBar && texGuideOpen ? (
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        lineHeight: 1.55,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        background: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        color: "var(--text)",
                       }}
                     >
-                      ↩ Hoàn tác mã .tex gốc
-                    </button>
-                  ) : null}
-                  {typeof analysis.ai_remaining_quota === "number" ? (
-                    <span style={{ fontSize: 12, color: "var(--dim)" }}>
-                      Còn {analysis.ai_remaining_quota} lượt AI hôm nay
-                    </span>
+                      <div>1. Mỗi câu bọc trong <code>\begin&#123;ex&#125; ... \end&#123;ex&#125;</code> (hoặc mở đầu rõ <code>Câu 1.</code>), không để giả thiết chung/hình vẽ nằm ngoài câu hỏi.</div>
+                      <div>2. Đánh dấu đáp án đúng bằng <code>\True</code> trước phương án (trắc nghiệm <code>\choice</code>, Đúng/Sai <code>\choiceTF</code>) hoặc <code>\shortans&#123;...&#125;</code> cho trả lời ngắn.</div>
+                      <div>3. Bấm <b>"📝 Xem / dán mã nguồn LaTeX trực tiếp"</b> ở trên để chỉnh tay — hệ thống tự cập nhật xem trước ngay.</div>
+                    </div>
                   ) : null}
                 </div>
-              </div>
               );
             })() : null}
 
@@ -1801,7 +2174,7 @@ export function DocxShufflePanel() {
               </div>
             </div>
 
-            {analysis.warnings && analysis.warnings.length > 0 ? (
+            {sourceMode === "docx" && analysis.warnings && analysis.warnings.length > 0 ? (
               <div
                 style={{
                   padding: "10px 14px",
@@ -1815,13 +2188,25 @@ export function DocxShufflePanel() {
                 <div style={{ fontWeight: 700, marginBottom: 4 }}>Lưu ý tiền xử lý:</div>
                 <ul style={{ margin: 0, paddingLeft: 18 }}>
                   {analysis.warnings.map((w, idx) => (
-                    <li key={idx}>{w}</li>
+                    <li key={idx}>{sanitizeUiMessage(w)}</li>
                   ))}
                 </ul>
               </div>
             ) : null}
 
-            <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "14px 16px", background: "var(--bg)" }}>
+            <div
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                padding: "14px 16px",
+                background: "var(--bg)",
+                width: "100%",
+                maxWidth: "100%",
+                minWidth: 0,
+                boxSizing: "border-box",
+                overflowX: "hidden",
+              }}
+            >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>
@@ -2054,7 +2439,7 @@ export function DocxShufflePanel() {
 
                     {/* XEM TRƯỚC TRỰC TIẾP ĐỀ GỐC (RENDER CÔNG THỨC + TIKZ BẰNG MATHTEXT VỚI FILE .TEX) */}
                     {isExpanded ? (
-                      <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+                      <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8, minWidth: 0, maxWidth: "100%" }}>
                         {part.questions.map((q, qi) => {
                           const currentAns = partAns[qi] ?? "";
                           return (
@@ -2066,9 +2451,14 @@ export function DocxShufflePanel() {
                                 background: "var(--surface)",
                                 border: "1px solid var(--border)",
                                 fontSize: 13.5,
+                                minWidth: 0,
+                                maxWidth: "100%",
+                                boxSizing: "border-box",
+                                overflowWrap: "anywhere",
+                                wordBreak: "break-word",
                               }}
                             >
-                              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 4 }}>
                                 <b>
                                   Câu {q.index}
                                   {q.answer_source === "ai_suggested" || analysis.ai_solved_keys?.[part.part]?.includes(q.index) ? (
@@ -2088,9 +2478,25 @@ export function DocxShufflePanel() {
                                     </span>
                                   ) : null}
                                 </b>
-                                <span style={{ fontSize: 12, fontWeight: 700, color: currentAns ? "var(--success, #1f8a70)" : "var(--danger, #b74336)" }}>
-                                  Đáp án: {currentAns || "Chưa chọn"}
-                                </span>
+                                {part.kind === "essay" ? (
+                                  <span
+                                    style={{
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      color: "var(--dim)",
+                                      background: "var(--surface-2)",
+                                      border: "1px solid var(--border)",
+                                      borderRadius: 999,
+                                      padding: "1px 9px",
+                                    }}
+                                  >
+                                    Tự luận
+                                  </span>
+                                ) : (
+                                  <span style={{ fontSize: 12, fontWeight: 700, color: currentAns ? "var(--success, #1f8a70)" : "var(--danger, #b74336)" }}>
+                                    Đáp án: {currentAns || "Chưa chọn"}
+                                  </span>
+                                )}
                               </div>
                               {q.answer_source === "ai_suggested" && q.ai_hint ? (
                                 <div
@@ -2101,12 +2507,13 @@ export function DocxShufflePanel() {
                                     border: "1px solid rgba(217, 119, 6, 0.4)",
                                     fontSize: 12.5,
                                     marginBottom: 6,
+                                    overflowWrap: "anywhere",
                                   }}
                                 >
-                                  🤖 Gợi ý phép tính AI: {q.ai_hint}
+                                  🤖 Gợi ý phép tính AI: {sanitizeUiMessage(q.ai_hint)}
                                 </div>
                               ) : null}
-                              <div>
+                              <div style={{ minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
                                 {sourceMode === "tex" ? (
                                   <MathText>{q.stem}</MathText>
                                 ) : (
@@ -2114,7 +2521,7 @@ export function DocxShufflePanel() {
                                 )}
                               </div>
                               {q.options.length > 0 ? (
-                                <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 6, fontSize: 13 }}>
+                                <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))", gap: 6, fontSize: 13, minWidth: 0, maxWidth: "100%" }}>
                                   {q.options.map((opt, oi) => {
                                     const letter = MCQ_LETTERS[oi] ?? "?";
                                     const isCorrect = currentAns.toUpperCase() === letter;
@@ -2126,6 +2533,10 @@ export function DocxShufflePanel() {
                                           borderRadius: 6,
                                           background: isCorrect ? "rgba(31, 138, 112, 0.13)" : "var(--surface-2)",
                                           border: `1px solid ${isCorrect ? "var(--success, #1f8a70)" : "transparent"}`,
+                                          minWidth: 0,
+                                          maxWidth: "100%",
+                                          overflowWrap: "anywhere",
+                                          wordBreak: "break-word",
                                         }}
                                       >
                                         <b>{letter}.</b> {sourceMode === "tex" ? <MathText>{opt}</MathText> : opt}
@@ -2135,11 +2546,22 @@ export function DocxShufflePanel() {
                                 </div>
                               ) : null}
                               {q.statements.length > 0 ? (
-                                <div style={{ marginTop: 8, display: "grid", gap: 4, fontSize: 13 }}>
+                                <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, fontSize: 13, minWidth: 0, maxWidth: "100%" }}>
                                   {q.statements.map((st, si) => {
                                     const truthCh = normalizeTruthChars(currentAns)[si] ?? "";
                                     return (
-                                      <div key={si} style={{ padding: "4px 8px", borderRadius: 6, background: "var(--surface-2)" }}>
+                                      <div
+                                        key={si}
+                                        style={{
+                                          padding: "4px 8px",
+                                          borderRadius: 6,
+                                          background: "var(--surface-2)",
+                                          minWidth: 0,
+                                          maxWidth: "100%",
+                                          overflowWrap: "anywhere",
+                                          wordBreak: "break-word",
+                                        }}
+                                      >
                                         <b>{SUB_LABELS[si] ?? "-"}</b>{" "}
                                         {truthCh ? (
                                           <span
@@ -2319,6 +2741,28 @@ export function DocxShufflePanel() {
               <span style={{ fontWeight: 700 }}>Phần trộn:</span>
               {analysis.parts.map((p) => {
                 const pNum = PART_NUM_BY_KEY[p.part] ?? p.part;
+                if (p.kind === "essay") {
+                  return (
+                    <span
+                      key={p.part}
+                      title="Phần Tự luận luôn khóa cố định thứ tự gốc"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "3px 9px",
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: "var(--surface-2)",
+                        border: "1px solid var(--border)",
+                        color: "var(--dim)",
+                      }}
+                    >
+                      🔒 P.{p.part} Tự luận · Giữ nguyên thứ tự gốc (không trộn)
+                    </span>
+                  );
+                }
                 return (
                   <label key={p.part} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
                     <input
@@ -2685,9 +3129,36 @@ export function DocxShufflePanel() {
             </div>
 
             {creatingOrder ? (
-              <div style={{ textAlign: "center", padding: "28px 0", color: "var(--dim)" }}>Đang tạo mã VietQR...</div>
+              <div style={{ textAlign: "center", padding: "28px 0", color: "var(--dim)" }}>Đang tạo đơn thanh toán...</div>
             ) : activeOrder ? (
               <div style={{ textAlign: "center" }}>
+                {activeOrder.sepayPgCheckout ? (
+                  <form
+                    action={activeOrder.sepayPgCheckout.checkoutUrl}
+                    method="POST"
+                    style={{ marginBottom: 14 }}
+                  >
+                    {Object.entries(activeOrder.sepayPgCheckout.fields).map(([field, val]) => (
+                      <input key={field} type="hidden" name={field} value={String(val)} />
+                    ))}
+                    <button
+                      type="submit"
+                      className="primary"
+                      style={{
+                        width: "100%",
+                        padding: "12px 16px",
+                        fontSize: 15,
+                        fontWeight: 800,
+                        borderRadius: 10,
+                      }}
+                    >
+                      💳 Thanh toán ngay qua cổng SePay ({formatVnd(activeOrder.amountVnd)})
+                    </button>
+                    <div style={{ fontSize: 11.5, color: "var(--dim)", marginTop: 5 }}>
+                      Cổng thanh toán chính thức SePay ({activeOrder.sepayPgCheckout.env === "production" ? "Production" : "Sandbox"}) — tự động cộng lượt ngay khi hoàn tất.
+                    </div>
+                  </form>
+                ) : null}
                 {activeOrder.qrPayload ? (
                   <div style={{ display: "inline-block", padding: 10, background: "#fff", borderRadius: 12, border: "1px solid var(--border)" }}>
                     <QrCodeImage
@@ -2696,20 +3167,29 @@ export function DocxShufflePanel() {
                     />
                   </div>
                 ) : null}
-                <div style={{ marginTop: 10, fontSize: 13.5, display: "grid", gap: 4 }}>
-                  <div>
-                    Ngân hàng: <b>{activeOrder.bankName}</b> · STK: <b>{activeOrder.accountNumber}</b>
+                {activeOrder.accountNumber ? (
+                  <div style={{ marginTop: 10, fontSize: 13.5, display: "grid", gap: 4 }}>
+                    <div>
+                      Ngân hàng: <b>{activeOrder.bankName}</b> · STK: <b>{activeOrder.accountNumber}</b>
+                    </div>
+                    <div>
+                      Chủ TK: <b>{activeOrder.accountHolder}</b> · Số tiền: <b style={{ color: "var(--accent)" }}>{formatVnd(activeOrder.amountVnd)}</b>
+                    </div>
+                    <div>
+                      Nội dung chuyển khoản bắt buộc:{" "}
+                      <code style={{ padding: "2px 8px", borderRadius: 6, background: "var(--surface-2)", fontWeight: 800, fontSize: 14 }}>
+                        {activeOrder.orderCode}
+                      </code>
+                    </div>
                   </div>
-                  <div>
-                    Chủ TK: <b>{activeOrder.accountHolder}</b> · Số tiền: <b style={{ color: "var(--accent)" }}>{formatVnd(activeOrder.amountVnd)}</b>
-                  </div>
-                  <div>
-                    Nội dung chuyển khoản bắt buộc:{" "}
+                ) : (
+                  <div style={{ marginTop: 8, fontSize: 13 }}>
+                    Mã đơn hàng:{" "}
                     <code style={{ padding: "2px 8px", borderRadius: 6, background: "var(--surface-2)", fontWeight: 800, fontSize: 14 }}>
                       {activeOrder.orderCode}
                     </code>
                   </div>
-                </div>
+                )}
                 <div
                   style={{
                     marginTop: 12,
@@ -2721,7 +3201,7 @@ export function DocxShufflePanel() {
                   }}
                 >
                   {activeOrder.sepayConfigured
-                    ? "⏳ Đang chờ ngân hàng xác nhận tự động qua SePay... Ngay khi chuyển khoản xong (3–5 giây), hộp thoại sẽ tự đóng và tải ngay bộ đề về máy!"
+                    ? "⏳ Đang chờ SePay xác nhận tự động... Ngay khi thanh toán xong (3–5 giây), tài khoản sẽ được cộng lượt và mở khóa tải ngay!"
                     : "Sau khi chuyển khoản đúng mã đơn trên, quản trị viên sẽ xác nhận cộng lượt ngay cho tài khoản của bạn."}
                 </div>
               </div>

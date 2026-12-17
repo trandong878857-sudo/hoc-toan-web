@@ -839,7 +839,7 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
       if (missing.length) return `Chưa chọn Đúng/Sai cho ý ${missing.join(", ")} — hãy chọn Đúng hoặc Sai cho đủ cả 4 ý trước khi lưu.`;
     }
     if (questionType === "short_answer" && !answerTex.trim()) return "Hãy nhập đáp án đúng cho câu trả lời ngắn để hệ thống tự chấm.";
-    if (questionType === "essay" && !explanationTex.trim()) return "Câu tự luận cần có hướng dẫn giải / hướng dẫn chấm.";
+    if (questionType === "essay" && !explanationTex.trim()) return "Hãy nhập Đáp án & Thang điểm chấm cho câu tự luận.";
     return "";
   };
   const submitWith = (chosenStatus: QuestionStatus) => {
@@ -881,12 +881,12 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
   };
   return <form className="bank-editor" onSubmit={(event) => { event.preventDefault(); submitWith(isExisting && initial ? initial.status : status); }}>
     <header><div><span>{initial ? `Câu #${initial.id}` : draftReview ? `Bản nháp từ ${draftReview.source}` : "Câu hỏi mới"}</span><h2>{draftReview ? "Kiểm tra & phê duyệt" : isExisting ? "Sửa câu hỏi" : "Soạn câu hỏi"}</h2></div><button type="button" className="text-button" onClick={requestClose}>Đóng</button></header>
-    {isExisting ? <p className="form-note">Bạn đang sửa một câu hỏi đã có trong ngân hàng. Bấm <b>“Lưu thay đổi”</b> để lưu tại chỗ rồi quay lại đúng nhóm đang xem — trạng thái duyệt của câu được giữ nguyên, không cần lưu nháp hay chốt duyệt lại.</p> : null}
-    {draftReview ? <div className="draft-notes"><b>Hệ thống đã đọc {draftReview.source}, tự nhận diện dạng câu hỏi và soạn sẵn bản nháp bên dưới.</b><p>Bản nháp chưa được dùng để sinh đề. Hãy kiểm tra lại đề bài, đáp án và lời giải, chọn đúng bài học rồi bấm “Duyệt & đưa vào ngân hàng”.{draft?.notes ? <span className="draft-note-detail">{" "}Lưu ý từ hệ thống: <MathText>{draft.notes}</MathText></span> : null}</p></div> : null}
+    {isExisting ? <p className="form-note">Sửa trực tiếp và bấm <b>Lưu thay đổi</b> (giữ nguyên trạng thái duyệt).</p> : null}
+    {draftReview ? <div className="draft-notes"><b>Bản nháp từ {draftReview.source}</b><p>Kiểm tra nhanh nội dung, chọn bài học rồi bấm Duyệt.{draft?.notes ? <span className="draft-note-detail">{" "}<MathText>{draft.notes}</MathText></span> : null}</p></div> : null}
     <div className="bank-form-grid">
       <label><span>Khối lớp</span><select value={effectiveGrade} onChange={(e) => { const nextGrade = e.target.value; setGrade(nextGrade); setLesson(lessons.find((item) => item.grade === nextGrade)?.title ?? ""); }} disabled={!availableGrades.length}>{availableGrades.length ? availableGrades.map((item) => <option key={item} value={item}>{item}</option>) : <option value="">Chưa có khối/danh mục nào — hãy thêm bài học trước</option>}</select></label>
       <label><span>Bài học — sổ theo chương <span className="required-mark" aria-hidden="true">*</span></span><select value={effectiveLesson} onChange={(e) => setLesson(e.target.value)} required disabled={!lessonOptions.length}>{lessonOptions.length ? null : <option value="">Chưa có bài học cho khối này</option>}<LessonOptions lessons={lessonOptions} /></select>{effectiveLesson && lessonOptions.find((item) => item.title === effectiveLesson)?.chapter ? <small className="chapter-hint">Thuộc {lessonOptions.find((item) => item.title === effectiveLesson)?.chapter} · {effectiveGrade}</small> : null}</label>
-      <label><span>Dạng câu hỏi</span><select value={questionType} onChange={(e) => setQuestionType(e.target.value as QuestionType)}><option value="multiple_choice">Trắc nghiệm 4 phương án</option><option value="true_false">Đúng / Sai (4 ý)</option><option value="short_answer">Trả lời ngắn</option><option value="essay">Tự luận</option></select></label>
+      <label><span>Dạng câu hỏi</span><select value={questionType} onChange={(e) => { const nextType = e.target.value as QuestionType; setQuestionType(nextType); if (nextType === "essay") { setOptions(["", "", "", ""]); setAnswerTex(""); } }}><option value="multiple_choice">Trắc nghiệm 4 phương án</option><option value="true_false">Đúng / Sai (4 ý)</option><option value="short_answer">Trả lời ngắn</option><option value="essay">Tự luận</option></select></label>
       <label><span>Mức độ</span><select value={level} onChange={(e) => setLevel(Number(e.target.value))}>{[1, 2, 3, 4].map((item) => <option key={item} value={item}>{levelLabel(item)}</option>)}</select></label>
       {isExisting ? <label><span>Trạng thái — giữ nguyên khi lưu</span><select value={status} disabled aria-label="Trạng thái của câu hỏi — giữ nguyên khi lưu thay đổi"><option value={status}>{status === "approved" ? "Hoàn thiện — dùng để sinh đề" : "Nháp — chưa hoàn thiện"}</option></select></label> : <label><span>Trạng thái</span><select value={status} onChange={(e) => setStatus(e.target.value as QuestionStatus)} aria-label="Trạng thái của câu hỏi"><option value="approved">Hoàn thiện — dùng để sinh đề</option><option value="draft">Nháp — chưa hoàn thiện</option></select></label>}
       {/* Nháp chưa hoàn thiện nên chưa có Công khai/Riêng tư: khóa ô chọn,
@@ -905,7 +905,8 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
     {questionType === "multiple_choice" ? <fieldset className="bank-options"><legend>Phương án — bấm nút tròn bên trái để chọn đáp án đúng <span className="required-mark" aria-hidden="true">*</span></legend>{options.map((option, index) => { const letter = OPTION_LETTERS[index] ?? "A"; return <div className={`bank-option-row${correctLetter === letter ? " is-correct" : ""}`} key={index}><label className="correct-pick"><input type="radio" name="mc-correct" checked={correctLetter === letter} onChange={() => setCorrectLetter(letter)} aria-label={`Chọn phương án ${letter} là đáp án đúng`} /><span className={correctLetter === letter ? "picked" : ""}>{letter}</span></label><input value={option} onChange={(e) => updateOption(index, e.target.value)} onPaste={(e) => void onOptionPaste(e, index)} aria-label={`Phương án ${letter}`} placeholder={`Nội dung phương án ${letter}…`} /></div>; })}<small>Phương án được đánh dấu tròn là đáp án đúng — khi sinh đề, thứ tự phương án vẫn hoán vị được mà đáp án bám theo đúng phương án này. Phương án cũng dán hình được bằng Ctrl+V.</small>{optionUploading ? <small>Đang tải hình lên…</small> : null}{optionError ? <p className="error">{optionError}</p> : null}</fieldset> : null}
     {questionType === "true_false" ? <fieldset className="bank-options"><legend>4 ý a, b, c, d — chọn Đúng/Sai cho từng ý <span className="required-mark" aria-hidden="true">*</span></legend>{options.map((statement, index) => { const letter = STATEMENT_LETTERS[index] ?? ""; const pick = tfAnswers[index] ?? null; return <div className="tf-row" key={index}><span className="tf-letter">{letter})</span><input value={statement} onChange={(e) => updateOption(index, e.target.value)} onPaste={(e) => void onOptionPaste(e, index)} aria-label={`Ý ${letter}`} placeholder={`Mệnh đề ý ${letter}…`} /><div className={`tf-toggle${pick === null ? " unpicked" : ""}`} role="radiogroup" aria-label={`Ý ${letter} đúng hay sai`}><button type="button" className={pick === true ? "active-true" : ""} aria-pressed={pick === true} onClick={() => setTfAnswer(index, true)}>Đúng</button><button type="button" className={pick === false ? "active-false" : ""} aria-pressed={pick === false} onClick={() => setTfAnswer(index, false)}>Sai</button></div>{pick === null ? <small className="tf-unpicked-note">Chưa chọn Đúng/Sai cho ý này</small> : null}</div>; })}<small>Học sinh phải chọn Đúng/Sai cho cả 4 ý; câu được tính đúng khi khớp cả 4 ý. Ý cũng dán hình được bằng Ctrl+V.</small>{optionUploading ? <small>Đang tải hình lên…</small> : null}{optionError ? <p className="error">{optionError}</p> : null}</fieldset> : null}
     {questionType === "short_answer" ? <><TexEditor label="Đáp án đúng (để tự chấm)" value={answerTex} onChange={setAnswerTex} required rows={2} placeholder="Ví dụ: $x=2$ hoặc 2026 — học sinh nhập khớp đáp án này (không phân biệt khoảng trắng) là đúng" /><div className="sa-preview"><span>Kết quả hiện trong 4 ô như phiếu trả lời ngắn của Bộ:</span><ShortAnswerBoxes value={answerTex} ariaLabel="Đáp án đúng hiện trong 4 ô" /></div></> : null}
-    <TexEditor label={questionType === "essay" ? "Hướng dẫn giải / hướng dẫn chấm TeX" : "Lời giải TeX"} value={explanationTex} onChange={setExplanationTex} rows={5} placeholder={questionType === "essay" ? "Trình bày hướng dẫn giải và thang điểm từng ý…" : "Trình bày lời giải chi tiết…"} />
+    <TexEditor label={questionType === "essay" ? "Đáp án & Thang điểm chấm" : "Lời giải TeX"} required={questionType === "essay"} value={explanationTex} onChange={setExplanationTex} rows={5} placeholder={questionType === "essay" ? "Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" : "Trình bày lời giải chi tiết…"} />
+    {questionType === "essay" ? <p className="form-note" style={{ marginTop: -6 }}>Ghi vắn tắt các ý và thang điểm (vd: Tìm đúng q = 3: 0,5đ) để in lời giải và hỗ trợ AI chấm bài.</p> : null}
     <label className="tex-field"><span>Thẻ tìm kiếm</span><input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="hàm số, lượng giác, vận dụng" /></label>
     {!lessonOptions.length ? <p className="form-note">Chưa có bài học nào cho {effectiveGrade || "khối lớp này"} — bấm “+ Thêm bài học” ở phía trên để tạo bài đầu tiên rồi nhập câu hỏi.</p> : null}
     {formError ? <p className="error">{formError}</p> : null}
@@ -1950,6 +1951,18 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
   const grand = calcSpec(specRows, points, typeTotals);
   const totalQuestions = specRows.reduce((sum, row) => sum + TYPE_ORDER.reduce((rowSum, type) => rowSum + row.counts[type].reduce((a, b) => a + b, 0), 0), 0);
   const totalAssignedPoints = TYPE_ORDER.reduce((sum, type) => sum + (points[type] || 0), 0);
+  const [showEssayColsManual, setShowEssayColsManual] = useState(false);
+  const hasEssayPoints = (points.essay || 0) > 0;
+  const hasEssayCount = typeTotals.essay > 0;
+  const showEssayCols = hasEssayPoints || hasEssayCount || showEssayColsManual;
+  const visibleTypes: QuestionType[] = showEssayCols ? TYPE_ORDER : TYPE_ORDER.filter((t) => t !== "essay");
+  // Tự mở rộng khung làm việc trên Laptop/PC khi mở form Bảng đặc tả ma trận
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("ht-matrix-form-open", { detail: { open: true } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent("ht-matrix-form-open", { detail: { open: false } }));
+    };
+  }, []);
   const patchLesson = (index: number, lesson: string) => {
     manualCountsEditedRef.current = true;
     updateSpecRows((current) => current.map((row, i) => i === index ? { ...row, lesson } : row));
@@ -2060,7 +2073,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
     }
   };
   useEffect(() => { persistInlineEditRef.current = persistInlineEdit; });
-  const orderedCellKeys = specRows.flatMap((_row, i) => TYPE_ORDER.flatMap((type) => [0, 1, 2, 3].map((level) => `${i}|${type}|${level}`)));
+  const orderedCellKeys = specRows.flatMap((_row, i) => visibleTypes.flatMap((type) => [0, 1, 2, 3].map((level) => `${i}|${type}|${level}`)));
   const nextCellKey = (key: string): string | null => orderedCellKeys[orderedCellKeys.indexOf(key) + 1] ?? null;
   const prevCellKey = (key: string): string | null => {
     const idx = orderedCellKeys.indexOf(key);
@@ -2093,7 +2106,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
   const visibleDisplayRows = displayGroups.flatMap((g) => g.rows);
   const navigateGridCell = (fromGridRow: number, fromGridCol: number, dRow: number, dCol: number) => {
     const totalRows = visibleDisplayRows.length;
-    const totalCols = 16;
+    const totalCols = visibleTypes.length * 4;
     if (!totalRows) return;
     let nextRow = fromGridRow + dRow;
     let nextCol = fromGridCol + dCol;
@@ -2112,7 +2125,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
     const duplicate = row.lesson !== "" && specRows.some((other, i) => i !== index && other.lesson === row.lesson);
     return <tr className="spec-lesson-row" key={`table-${index}`}>
       <td className="spec-lesson-cell"><select value={row.lesson} onChange={(event) => patchLesson(index, event.target.value)} required aria-label={`Bài học — dòng ${index + 1} (bảng đặc tả)`} disabled={!lessonOptions.length}><option value="">— Tự chọn bài học —</option><LessonOptions lessons={lessonOptions} /></select>{duplicate ? <small className="spec-dup-note">Bài này đã có một dòng khác trong bảng — khi lưu, hai dòng sẽ được cộng gộp theo từng ô.</small> : null}</td>
-      {TYPE_ORDER.map((type, typeIdx) => [0, 1, 2, 3].map((level) => {
+      {visibleTypes.map((type, typeIdx) => [0, 1, 2, 3].map((level) => {
         const gridCol = typeIdx * 4 + level;
         const cKey = `${index}|${type}|${level}`;
         return <td className="spec-cell" key={`${type}-${level}`}><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (bảng đặc tả)`} cellKey={cKey} gridRow={gridRow} gridCol={gridCol} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(cKey)} prevKey={prevCellKey(cKey)} onNavigateCell={(dR, dC) => navigateGridCell(gridRow, gridCol, dR, dC)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></td>;
@@ -2130,7 +2143,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
     return <div className="spec-card" key={`stack-${index}`}>
       <label><span>Bài học — sổ theo chương của {grade} <span className="required-mark" aria-hidden="true">*</span></span><select value={row.lesson} onChange={(event) => patchLesson(index, event.target.value)} required aria-label={`Bài học — dòng ${index + 1} (thẻ thu gọn)`} disabled={!lessonOptions.length}><option value="">— Tự chọn bài học —</option><LessonOptions lessons={lessonOptions} /></select></label>
       {duplicate ? <p className="spec-dup-note">Bài này đã có một dòng khác trong bảng — khi lưu, hai dòng sẽ được cộng gộp theo từng ô.</p> : null}
-      {TYPE_ORDER.map((type, typeIdx) => <fieldset key={type}><legend>{TYPE_FULL_LABELS[type]}</legend><div className="spec-level-grid">{[0, 1, 2, 3].map((level) => {
+      {visibleTypes.map((type, typeIdx) => <fieldset key={type}><legend>{TYPE_FULL_LABELS[type]}</legend><div className="spec-level-grid">{[0, 1, 2, 3].map((level) => {
         const gridCol = typeIdx * 4 + level;
         const cKey = `${index}|${type}|${level}`;
         return <label key={level}><span>{LEVEL_SHORT[level]}</span><CountCell value={row.counts[type][level] ?? 0} label={`${row.lesson || `Dòng ${index + 1}`} — ${TYPE_FULL_LABELS[type]} — mức ${LEVEL_SHORT[level]} (thẻ thu gọn)`} cellKey={cKey} gridRow={gridRow} gridCol={gridCol} editingKey={editingCellKey} onSetEditing={setEditingCellKey} nextKey={nextCellKey(cKey)} prevKey={prevCellKey(cKey)} onChange={(value) => patchCount(index, type, level, value)} onCommitSave={persistInlineEdit} /></label>;
@@ -2168,6 +2181,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
                 onClick={() => {
                   const nextPts = { ...preset.points };
                   setPoints(nextPts);
+                  if ((nextPts.essay || 0) === 0) setShowEssayColsManual(false);
                   if (!initial && !manualCountsEditedRef.current) {
                     applySmartSuggestion(grade, periodCode, nextPts);
                   }
@@ -2183,15 +2197,25 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
         {TYPE_ORDER.map((type, partIndex) => <label key={type}><span>Phần {ROMAN_PARTS[partIndex]} · {TYPE_FULL_LABELS[type]}</span><input type="number" min={0} max={100} step={0.25} value={points[type]} aria-label={`Điểm Phần ${ROMAN_PARTS[partIndex]} — ${TYPE_FULL_LABELS[type]}`} onChange={(e) => setPoints((current) => ({ ...current, [type]: Math.max(0, Number(e.target.value) || 0) }))} /></label>)}
         <div className="section-points-total"><span>Đã phân bổ (thang {fmtPoints(FULL_MARKS)}đ)</span><strong>{fmtPoints(totalAssignedPoints)}/{fmtPoints(FULL_MARKS)}đ</strong>{totalAssignedPoints < FULL_MARKS ? <small>Còn {fmtPoints(FULL_MARKS - totalAssignedPoints)}đ chưa gán vào phần nào</small> : totalAssignedPoints > FULL_MARKS ? <small>Vượt {fmtPoints(totalAssignedPoints - FULL_MARKS)}đ so với thang {fmtPoints(FULL_MARKS)}đ</small> : null}</div>
       </div>
-      <p className="form-note">Điểm của mỗi phần được tự chia cho bốn mức theo tỉ lệ số lệnh hỏi của mức đó trong phần; bảng dưới chỉ hiện tổng gộp ở cột <b>Tổng</b> cho gọn. Câu Đúng/Sai tính theo số ý: 1 câu = 4 lệnh hỏi.</p>
-      {unallocated.length ? <p className="error">Phần {unallocated.map((type) => TYPE_FULL_LABELS[type]).join(", ")} đã gán điểm nhưng bảng chưa có câu nào thuộc phần này — điểm đó chưa gắn vào câu hỏi nào. Hãy thêm câu của phần này vào bảng, hoặc gán điểm phần này về 0 nếu đề không thi phần đó.</p> : null}
-      {unpointed.length ? <p className="error">Phần {unpointed.map((type) => TYPE_FULL_LABELS[type]).join(", ")} đã có câu trong bảng nhưng chưa gán điểm — các câu này đang tính 0 điểm. Hãy nhập điểm cho phần này ở mục “Chia điểm từng phần” phía trên.</p> : null}
+      <p className="form-note">Điểm mỗi phần tự chia theo tỉ lệ số lệnh hỏi (1 câu Đúng/Sai = 4 lệnh).</p>
+      {unallocated.length ? <p className="error">Phần {unallocated.map((type) => TYPE_FULL_LABELS[type]).join(", ")} đã gán điểm nhưng chưa có câu trong bảng — hãy thêm câu hoặc đặt điểm về 0.</p> : null}
+      {unpointed.length ? <p className="error">Phần {unpointed.map((type) => TYPE_FULL_LABELS[type]).join(", ")} có câu nhưng chưa gán điểm — hãy nhập điểm phía trên.</p> : null}
     </div>
     {!lessonOptions.length ? <div className="form-note"><p><b>{grade} chưa có bài học nào trong danh mục.</b> Bạn vẫn lưu được ma trận trống này rồi bổ sung dòng sau; để sinh đề cần thêm bài học và câu hỏi đã duyệt. Thêm bài học ngay tại đây:</p><div className="row-actions"><label><span>Tên bài học mới <span className="required-mark" aria-hidden="true">*</span></span><input value={newLessonTitle} onChange={(e) => setNewLessonTitle(e.target.value)} placeholder="Tên bài học, ví dụ: Bài 1. Mệnh đề" aria-label="Tên bài học mới" /></label><button type="button" className="secondary" disabled={addLessonInline.isPending || newLessonTitle.trim().length < 2} onClick={() => addLessonInline.mutate()}>{addLessonInline.isPending ? "Đang thêm…" : "+ Thêm bài học"}</button></div>{addLessonInline.error ? <p className="error">{String(addLessonInline.error)}</p> : null}</div> : <>
       <div className="spec-quick-guide" role="note">
         <span style={{ flex: 1 }}>
           💡 <b>Cách điền nhanh:</b> Rê chuột vào ô bất kỳ — bấm chọn rồi gõ số luôn (hoặc nhấp đúp) để sửa số câu · Phím <b>Tab / Mũi tên</b> để chuyển ô · <b>Enter</b> hoặc bấm ra ngoài tự lưu.
         </span>
+        {!hasEssayPoints && !hasEssayCount ? (
+          <button
+            type="button"
+            className="secondary"
+            style={{ padding: "5px 12px", fontSize: 12.5, fontWeight: 700, borderRadius: 999, whiteSpace: "nowrap" }}
+            onClick={() => setShowEssayColsManual((v) => !v)}
+          >
+            {showEssayCols ? "− Ẩn Phần IV · Tự luận" : "+ Thêm Phần IV · Tự luận"}
+          </button>
+        ) : null}
         <button
           type="button"
           className="secondary"
@@ -2206,15 +2230,15 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
       </div>
       <div className="spec-desktop"><div className="spec-table-scroll"><table ref={specTableRef} className="spec-table">
         <thead>
-          <tr><th rowSpan={3} className="spec-content-head">Chủ đề / Nội dung</th><th colSpan={16}>Dạng thức câu hỏi</th><th rowSpan={3} className="spec-num">Tổng</th><th rowSpan={3}><span className="sr-only">Thao tác dòng</span></th></tr>
-          <tr>{TYPE_ORDER.map((type) => <th key={type} colSpan={4}>{TYPE_FULL_LABELS[type]}</th>)}</tr>
-          <tr>{TYPE_ORDER.flatMap((type) => [0, 1, 2, 3].map((level) => <th key={`${type}-${level}`}>{LEVEL_SHORT[level]}</th>))}</tr>
+          <tr><th rowSpan={3} className="spec-content-head">Chủ đề / Nội dung</th><th colSpan={visibleTypes.length * 4}>Dạng thức câu hỏi</th><th rowSpan={3} className="spec-num">Tổng</th><th rowSpan={3}><span className="sr-only">Thao tác dòng</span></th></tr>
+          <tr>{visibleTypes.map((type) => <th key={type} colSpan={4}>{TYPE_FULL_LABELS[type]}</th>)}</tr>
+          <tr>{visibleTypes.flatMap((type) => [0, 1, 2, 3].map((level) => <th key={`${type}-${level}`}>{LEVEL_SHORT[level]}</th>))}</tr>
         </thead>
         <tbody>
           {displayGroups.map((group) => <Fragment key={`chapter-${group.chapter}`}>
             <tr className="spec-chapter-row">
               <td className="spec-chapter-name">{group.chapter || "Bài học chưa rõ chương"}</td>
-              {TYPE_ORDER.map((type) => [0, 1, 2, 3].map((level) => <td className="spec-num strong" key={`${type}-${level}`}>{group.rows.reduce((sum, row) => sum + (row.counts[type][level] ?? 0), 0) || ""}</td>))}
+              {visibleTypes.map((type) => [0, 1, 2, 3].map((level) => <td className="spec-num strong" key={`${type}-${level}`}>{group.rows.reduce((sum, row) => sum + (row.counts[type][level] ?? 0), 0) || ""}</td>))}
               <SpecTotalsCells calc={calcSpec(group.rows, points, typeTotals)} />
               <td className="spec-actions"><button type="button" className="icon-button" aria-label={`Thêm dòng bài học mới (tự chọn bài) trong ${group.chapter || "nhóm này"}`} onClick={() => { const last = group.rows[group.rows.length - 1]; addRow(last ? specRows.indexOf(last) : specRows.length - 1); }}>+</button></td>
             </tr>
@@ -2224,7 +2248,7 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
         <tfoot>
           <tr className="spec-total-row">
             <th>Tổng số lệnh hỏi</th>
-            {TYPE_ORDER.map((type) => [0, 1, 2, 3].map((level) => <td className="spec-num strong" key={`${type}-${level}`}>{specRows.reduce((sum, row) => sum + (row.counts[type][level] ?? 0), 0) || ""}</td>))}
+            {visibleTypes.map((type) => [0, 1, 2, 3].map((level) => <td className="spec-num strong" key={`${type}-${level}`}>{specRows.reduce((sum, row) => sum + (row.counts[type][level] ?? 0), 0) || ""}</td>))}
             <SpecTotalsCells calc={grand} />
             <td />
           </tr>
@@ -2238,9 +2262,13 @@ function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Ma
         <div className="spec-mobile-total"><b>Tổng số lệnh hỏi: {grand.totalCommands}</b><span>Tổng điểm đã phân bổ: {fmtPoints(grand.totalPoints)}đ{grand.totalPoints < FULL_MARKS ? ` · còn ${fmtPoints(FULL_MARKS - grand.totalPoints)}đ chưa phân bổ` : ""}</span></div>
       </div>
     </>}
-    <p className="form-note">Bấm <b>+ Thêm dòng bài học</b> sẽ thêm một dòng trống ở nhóm “Dòng mới” cuối bảng — bấm vào ô bài học của dòng đó và <b>tự chọn bài</b> theo Khối → Chương → Bài, kể cả bài không theo thứ tự số bài. Chưa chọn bài thì chưa lưu được ma trận.</p>
-    <button type="button" className="secondary" disabled={!lessonOptions.length} onClick={() => addRow(specRows.length - 1)}>+ Thêm dòng bài học (tự chọn bài)</button>
-    <p className="form-note">Hệ thống bốc câu ngẫu nhiên thuần bằng code (không dùng AI) đúng từng ô của bảng: đúng bài, đúng dạng, đúng mức, chỉ lấy câu đã duyệt. Đề xếp theo Phần I → II → III → IV, mức tăng dần; hoán vị không đẩy câu khó lên trước câu dễ cùng phần. Mỗi mã đề tải được .tex/.pdf, hoặc mở cho học sinh làm ngay trong app.</p>
+    <div className="row-actions" style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+      <button type="button" className="secondary" disabled={!lessonOptions.length} onClick={() => addRow(specRows.length - 1)}>+ Thêm dòng bài học (tự chọn bài)</button>
+      <details className="micro-help-details">
+        <summary>? Cách máy bốc &amp; trộn câu</summary>
+        <p className="form-note">Hệ thống bốc câu ngẫu nhiên thuần bằng code đúng bài, dạng, mức từ câu đã duyệt; trộn trắc nghiệm theo nhóm mức và giữ nguyên thứ tự phần Tự luận ở cuối đề.</p>
+      </details>
+    </div>
     <div className="matrix-total"><span>Tổng số câu · lệnh hỏi · điểm đã gắn vào bảng</span><strong>{totalQuestions} câu · {grand.totalCommands} lệnh · {fmtPoints(grand.totalPoints)}đ{grand.totalPoints < FULL_MARKS ? ` · còn ${fmtPoints(FULL_MARKS - grand.totalPoints)}đ chưa phân bổ` : ""}</strong></div>
     {save.error ? <p className="error">{String(save.error)}</p> : null}
     {!flatRows.length ? <p className="form-note">Ma trận chưa có dòng câu hỏi nào — lưu trống vẫn được, nhưng chưa sinh đề được cho tới khi thêm dòng bài học và số câu.</p> : null}<button className="primary" disabled={save.isPending || title.trim().length < 3}>{save.isPending ? "Đang lưu…" : "Lưu ma trận"}</button>
@@ -2428,6 +2456,29 @@ export function ExamPlayer({ examId, onBack, accessCode, sessionToken, onResult,
   const detail = useQuery({ queryKey: ["generated-exam", examId], queryFn: () => api.getGeneratedExam({ id: examId }) });
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [swapFor, setSwapFor] = useState<number | null>(null);
+  const [addEssayOpen, setAddEssayOpen] = useState(false);
+  const [essayPrompt, setEssayPrompt] = useState("");
+  const [essayRubric, setEssayRubric] = useState("");
+  const [essayLevel, setEssayLevel] = useState(3);
+  const appendEssay = useMutation({
+    mutationFn: () =>
+      api.appendEssayQuestionToGeneratedExam({
+        examId,
+        promptTex: essayPrompt.trim(),
+        explanationTex: essayRubric.trim(),
+        level: essayLevel,
+      }),
+    onSuccess: async (res) => {
+      setAddEssayOpen(false);
+      setEssayPrompt("");
+      setEssayRubric("");
+      setEssayLevel(3);
+      await queryClient.invalidateQueries({ queryKey: ["generated-exam", examId] });
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      toast.success("Đã thêm câu Tự luận", `Đã chèn Câu ${res.position} vào cuối đề.`);
+    },
+    onError: (err) => toast.fromError(err, "Chưa thêm được câu Tự luận"),
+  });
   // Thời gian từng câu cho RTE (từ lần trả lời trước tới lần này).
   const lastAnswerAt = useRef(Date.now());
   const timePerQuestion = useRef<Record<number, number>>({});
@@ -2459,7 +2510,37 @@ export function ExamPlayer({ examId, onBack, accessCode, sessionToken, onResult,
       return { ...current, [questionId]: next.join(",") };
     });
   };
-  return <section className="exam-player"><button className="text-button" onClick={onBack}>← Quay lại</button><header><div><span>{detail.data.exam.grade} · Mã {detail.data.exam.versionCode}</span><h1>{detail.data.exam.title}</h1><p>{detail.data.exam.durationMinutes} phút · {detail.data.questions.length} câu</p></div>{submit.data ? <strong>{submit.data.objectiveScore}/{submit.data.objectiveTotal} câu tự chấm</strong> : null}</header>{detail.data.excludedCount ? <p className="exam-excluded-note">Lưu ý: {detail.data.excludedCount} câu của đề này đang tạm ẩn vì chưa đạt chuẩn nội dung — hãy báo giáo viên để kiểm tra lại trong ngân hàng câu hỏi.</p> : null}<form onSubmit={(event) => { event.preventDefault(); submit.mutate(); }}>{detail.data.questions.map((question, questionIndex) => { const result = resultById.get(question.bankQuestionId); const tfPicks = (answers[question.bankQuestionId] ?? "").split(","); const group = stemStarts.get(questionIndex); const groupStart = group ? detail.data.questions[group.start]?.position ?? question.position : question.position; const groupEnd = group ? detail.data.questions[group.end]?.position ?? question.position : question.position; return <Fragment key={question.id}>{group ? <SharedStemBlock stem={group.stem} start={groupStart} end={groupEnd} /> : null}<fieldset className={`generated-question ${result?.correct === true ? "correct" : result?.correct === false ? "wrong" : ""}`}><legend><span>Câu {question.position}</span><small>{typeLabels[question.questionType]} · Mức {question.level} · {question.lesson}</small></legend><MathText>{question.promptTex}</MathText>{question.questionType === "true_false" && question.options.length === 4 ? <div className="tf-picks">{question.options.map((statement, index) => { const letter = STATEMENT_LETTERS[index] ?? ""; const pick = tfPicks[index] ?? ""; return <div className="tf-pick-row" key={index}><span className="tf-pick-statement"><b>{letter})</b> <MathText>{statement}</MathText></span><div className="tf-toggle"><button type="button" disabled={Boolean(submit.data)} className={pick === "Đ" ? "active-true" : ""} aria-pressed={pick === "Đ"} aria-label={`Câu ${question.position} ý ${letter}: Đúng`} onClick={() => setTfPick(question.bankQuestionId, index, "Đ")}>Đúng</button><button type="button" disabled={Boolean(submit.data)} className={pick === "S" ? "active-false" : ""} aria-pressed={pick === "S"} aria-label={`Câu ${question.position} ý ${letter}: Sai`} onClick={() => setTfPick(question.bankQuestionId, index, "S")}>Sai</button></div></div>; })}</div> : question.options.length ? <div className="generated-options">{question.options.map((option, index) => <label key={index}><input type="radio" name={`exam-${question.id}`} checked={answers[question.bankQuestionId] === String(index)} disabled={Boolean(submit.data)} onChange={() => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: String(index) })); }} /><span><b>{String.fromCharCode(65 + index)}.</b> <MathText>{option}</MathText></span></label>)}</div> : question.questionType === "essay" ? <textarea rows={7} disabled={Boolean(submit.data)} value={answers[question.bankQuestionId] ?? ""} onChange={(e) => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: e.target.value })); }} placeholder="Trình bày bài làm bằng TeX hoặc văn bản…" /> : <ShortAnswerBoxes value={answers[question.bankQuestionId] ?? ""} disabled={Boolean(submit.data)} onChange={(value) => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: value })); }} ariaLabel={`Đáp án của câu ${question.position}`} />}{result ? <div className="generated-solution"><b>{result.correct === null ? "Câu tự luận — giáo viên đối chiếu đáp án" : result.correct ? "Chính xác" : "Chưa đúng"}</b>{result.correct === false && result.adaptive?.isRapidGuess ? null : <><div className="solution-answer"><strong>Đáp án:</strong> <MathText>{result.answerTex || "—"}</MathText></div>{result.explanationTex ? <MathText>{result.explanationTex}</MathText> : null}</>}{result.correct === false ? <AdaptiveWrongHelp questionId={question.bankQuestionId} adaptive={result.adaptive} accessCode={accessCode} sessionToken={sessionToken} /> : null}</div> : null}{canSwap ? <div className="question-swap-row"><button type="button" className="secondary" onClick={() => setSwapFor(swapFor === question.id ? null : question.id)}>{swapFor === question.id ? "Đóng bảng đổi câu" : "Đổi câu này"}</button></div> : null}{canSwap && swapFor === question.id ? <SwapPanel examId={examId} question={question} published={detail.data.exam.published} onSwapped={(oldBankQuestionId) => { setAnswers((current) => { const next = { ...current }; delete next[oldBankQuestionId]; return next; }); }} onClose={() => setSwapFor(null)} /> : null}</fieldset></Fragment>; })}{submit.error ? <p className="error">{String(submit.error)}</p> : null}{submit.data ? <div className="exam-result"><div><span>Kết quả phần tự chấm</span><strong>{fmtShareScore(submit.data.scoreHundredths)} / {fmtShareScore(submit.data.totalHundredths)} điểm</strong><span>đúng {submit.data.objectiveScore}/{submit.data.objectiveTotal} câu</span></div><button type="button" className="secondary" onClick={() => { setAnswers({}); timePerQuestion.current = {}; lastAnswerAt.current = Date.now(); submit.reset(); }}>Làm lại</button></div> : <button className="primary" disabled={submit.isPending}>{submit.isPending ? "Đang chấm…" : "Nộp bài và xem đáp án"}</button>}</form></section>;
+  return <section className="exam-player"><button className="text-button" onClick={onBack}>← Quay lại</button><header><div><span>{detail.data.exam.grade} · Mã {detail.data.exam.versionCode}</span><h1>{detail.data.exam.title}</h1><p>{detail.data.exam.durationMinutes} phút · {detail.data.questions.length} câu</p></div>{submit.data ? <strong>{submit.data.objectiveScore}/{submit.data.objectiveTotal} câu tự chấm</strong> : null}</header>{detail.data.excludedCount ? <p className="exam-excluded-note">Lưu ý: {detail.data.excludedCount} câu của đề này đang tạm ẩn vì chưa đạt chuẩn nội dung — hãy báo giáo viên để kiểm tra lại trong ngân hàng câu hỏi.</p> : null}<form onSubmit={(event) => { event.preventDefault(); submit.mutate(); }}>{detail.data.questions.map((question, questionIndex) => { const result = resultById.get(question.bankQuestionId); const tfPicks = (answers[question.bankQuestionId] ?? "").split(","); const group = stemStarts.get(questionIndex); const groupStart = group ? detail.data.questions[group.start]?.position ?? question.position : question.position; const groupEnd = group ? detail.data.questions[group.end]?.position ?? question.position : question.position; return <Fragment key={question.id}>{group ? <SharedStemBlock stem={group.stem} start={groupStart} end={groupEnd} /> : null}<fieldset className={`generated-question ${result?.correct === true ? "correct" : result?.correct === false ? "wrong" : ""}`}><legend><span>Câu {question.position}</span><small>{typeLabels[question.questionType]} · Mức {question.level} · {question.lesson}</small></legend><MathText>{question.promptTex}</MathText>{question.questionType === "true_false" && question.options.length === 4 ? <div className="tf-picks">{question.options.map((statement, index) => { const letter = STATEMENT_LETTERS[index] ?? ""; const pick = tfPicks[index] ?? ""; return <div className="tf-pick-row" key={index}><span className="tf-pick-statement"><b>{letter})</b> <MathText>{statement}</MathText></span><div className="tf-toggle"><button type="button" disabled={Boolean(submit.data)} className={pick === "Đ" ? "active-true" : ""} aria-pressed={pick === "Đ"} aria-label={`Câu ${question.position} ý ${letter}: Đúng`} onClick={() => setTfPick(question.bankQuestionId, index, "Đ")}>Đúng</button><button type="button" disabled={Boolean(submit.data)} className={pick === "S" ? "active-false" : ""} aria-pressed={pick === "S"} aria-label={`Câu ${question.position} ý ${letter}: Sai`} onClick={() => setTfPick(question.bankQuestionId, index, "S")}>Sai</button></div></div>; })}</div> : question.options.length ? <div className="generated-options">{question.options.map((option, index) => <label key={index}><input type="radio" name={`exam-${question.id}`} checked={answers[question.bankQuestionId] === String(index)} disabled={Boolean(submit.data)} onChange={() => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: String(index) })); }} /><span><b>{String.fromCharCode(65 + index)}.</b> <MathText>{option}</MathText></span></label>)}</div> : question.questionType === "essay" ? <textarea rows={7} disabled={Boolean(submit.data)} value={answers[question.bankQuestionId] ?? ""} onChange={(e) => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: e.target.value })); }} placeholder="Trình bày bài làm bằng TeX hoặc văn bản…" /> : <ShortAnswerBoxes value={answers[question.bankQuestionId] ?? ""} disabled={Boolean(submit.data)} onChange={(value) => { markAnswerTime(question.bankQuestionId); setAnswers((current) => ({ ...current, [question.bankQuestionId]: value })); }} ariaLabel={`Đáp án của câu ${question.position}`} />}{result ? <div className="generated-solution"><b>{result.correct === null ? "Câu tự luận — giáo viên đối chiếu đáp án" : result.correct ? "Chính xác" : "Chưa đúng"}</b>{result.correct === false && result.adaptive?.isRapidGuess ? null : <><div className="solution-answer"><strong>Đáp án:</strong> <MathText>{result.answerTex || "—"}</MathText></div>{result.explanationTex ? <MathText>{result.explanationTex}</MathText> : null}</>}{result.correct === false ? <AdaptiveWrongHelp questionId={question.bankQuestionId} adaptive={result.adaptive} accessCode={accessCode} sessionToken={sessionToken} /> : null}</div> : null}{canSwap ? <div className="question-swap-row"><button type="button" className="secondary" onClick={() => setSwapFor(swapFor === question.id ? null : question.id)}>{swapFor === question.id ? "Đóng bảng đổi câu" : "Đổi câu này"}</button></div> : null}{canSwap && swapFor === question.id ? <SwapPanel examId={examId} question={question} published={detail.data.exam.published} onSwapped={(oldBankQuestionId) => { setAnswers((current) => { const next = { ...current }; delete next[oldBankQuestionId]; return next; }); }} onClose={() => setSwapFor(null)} /> : null}</fieldset></Fragment>; })}{submit.error ? <p className="error">{String(submit.error)}</p> : null}{submit.data ? <div className="exam-result"><div><span>Kết quả phần tự chấm</span><strong>{fmtShareScore(submit.data.scoreHundredths)} / {fmtShareScore(submit.data.totalHundredths)} điểm</strong><span>đúng {submit.data.objectiveScore}/{submit.data.objectiveTotal} câu</span></div><button type="button" className="secondary" onClick={() => { setAnswers({}); timePerQuestion.current = {}; lastAnswerAt.current = Date.now(); submit.reset(); }}>Làm lại</button></div> : <button className="primary" disabled={submit.isPending}>{submit.isPending ? "Đang chấm…" : "Nộp bài và xem đáp án"}</button>}</form>
+    {canSwap ? (
+      <div className="quick-add-essay-box">
+        {!addEssayOpen ? (
+          <button type="button" className="secondary" onClick={() => setAddEssayOpen(true)}>+ Thêm câu Tự luận</button>
+        ) : (
+          <div className="data-panel quick-add-essay-panel">
+            <header className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <b>Thêm câu Tự luận vào cuối đề</b>
+              <button type="button" className="text-button" onClick={() => setAddEssayOpen(false)}>Đóng</button>
+            </header>
+            <label className="tex-field">
+              <span>Mức độ</span>
+              <select value={essayLevel} onChange={(e) => setEssayLevel(Number(e.target.value))}>
+                {[1, 2, 3, 4].map((lv) => <option key={lv} value={lv}>{levelLabel(lv)}</option>)}
+              </select>
+            </label>
+            <TexEditor label="Đề bài Tự luận" required value={essayPrompt} onChange={setEssayPrompt} rows={4} placeholder="Nhập đề bài Tự luận (hỗ trợ LaTeX $...$)…" />
+            <TexEditor label="Đáp án & Thang điểm chấm" required value={essayRubric} onChange={setEssayRubric} rows={4} placeholder="Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" />
+            <p className="form-note" style={{ marginTop: -4 }}>Ghi vắn tắt các ý và thang điểm (vd: Tìm đúng q = 3: 0,5đ) để in lời giải và hỗ trợ AI chấm bài.</p>
+            <div className="row-actions">
+              <button type="button" className="primary" disabled={appendEssay.isPending || essayPrompt.trim().length < 3 || essayRubric.trim().length < 2} onClick={() => appendEssay.mutate()}>
+                {appendEssay.isPending ? "Đang thêm…" : "Lưu câu Tự luận vào đề"}
+              </button>
+              <button type="button" className="text-button" onClick={() => setAddEssayOpen(false)}>Hủy</button>
+            </div>
+          </div>
+        )}
+      </div>
+    ) : null}
+  </section>;
 }
 
 type BankExam = BankData["exams"][number];
@@ -2506,38 +2587,133 @@ function downloadBase64Docx(filename: string, base64: string) {
   URL.revokeObjectURL(url);
 }
 
-function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam; onOpen: () => void; onJumpToRoot?: (id: number) => void; highlighted?: boolean }) {
+function downloadBase64Zip(filename: string, base64: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  const blob = new Blob([bytes], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+type ExamInlinePanelKind = "key" | "links" | "code" | "shuffle";
+type ExamViewMode = "row" | "grid";
+
+const EXAMS_VIEW_STORAGE_KEY = "ht-generated-exams-view";
+
+function ExamItem({
+  exam,
+  viewMode,
+  isChild = false,
+  childCount = 0,
+  childrenExpanded = false,
+  onToggleChildren,
+  selected,
+  onToggleSelect,
+  activePanel,
+  onTogglePanel,
+  onOpen,
+  onJumpToRoot,
+  highlighted,
+}: {
+  exam: BankExam;
+  viewMode: ExamViewMode;
+  isChild?: boolean;
+  childCount?: number;
+  childrenExpanded?: boolean;
+  onToggleChildren?: () => void;
+  selected: boolean;
+  onToggleSelect: () => void;
+  activePanel: ExamInlinePanelKind | null;
+  onTogglePanel: (kind: ExamInlinePanelKind | null) => void;
+  onOpen: () => void;
+  onJumpToRoot?: (id: number) => void;
+  highlighted?: boolean;
+}) {
   const queryClient = useQueryClient();
-  const [showShuffle, setShowShuffle] = useState(false);
-  const [showKey, setShowKey] = useState(false);
-  const [showShareLinks, setShowShareLinks] = useState(false);
-  const [showShareCode, setShowShareCode] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const [showOtherWordFormats, setShowOtherWordFormats] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [count, setCount] = useState(4);
   const [firstCode, setFirstCode] = useState("");
   const [shuffleQuestions, setShuffleQuestions] = useState(true);
   const [shuffleOptions, setShuffleOptions] = useState(true);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!downloadMenuOpen && !moreMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(event.target as Node)) {
+        setDownloadMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setDownloadMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [downloadMenuOpen, moreMenuOpen]);
+
+  const showKey = activePanel === "key";
+  const showShuffle = activePanel === "shuffle";
+  const showShareLinks = activePanel === "links";
+  const showShareCode = activePanel === "code";
+
   const answerKey = useQuery({ queryKey: ["exam-answer-key", exam.id], queryFn: () => api.getExamAnswerKey({ id: exam.id }), enabled: showKey });
-  const publish = useMutation({ mutationFn: (published: boolean) => api.setExamPublished({ id: exam.id, published }), onSuccess: async (_result, published) => { await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); toast.success(published ? "Đã mở đề cho học sinh" : "Đã đóng đề", published ? "Học sinh đăng nhập sẽ thấy đề trong mục “Đề luyện đang mở”." : "Học sinh sẽ không thấy đề này nữa cho tới khi mở lại."); }, onError: (error) => toast.fromError(error, "Không đổi được trạng thái đề") });
-  // Câu lỗi bị cổng chuẩn hoá loại khỏi bản xuất: báo rõ từng câu + lý do,
-  // không để giáo viên tưởng bản xuất đã gồm đủ câu như trong app.
+  const publish = useMutation({
+    mutationFn: (published: boolean) => api.setExamPublished({ id: exam.id, published }),
+    onSuccess: async (_result, published) => {
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      toast.success(
+        published ? "Đã mở đề cho học sinh" : "Đã đóng đề",
+        published ? "Học sinh đăng nhập sẽ thấy đề trong mục “Đề luyện đang mở”." : "Học sinh sẽ không thấy đề này nữa cho tới khi mở lại.",
+      );
+    },
+    onError: (error) => toast.fromError(error, "Không đổi được trạng thái đề"),
+  });
   const reportExcluded = (excluded: { id: number; lesson: string; errors: string[] }[]) => {
     if (!excluded.length) return;
-    toast.error(`Đã loại ${excluded.length} câu chưa đạt chuẩn khỏi bản xuất`, excluded.map((item) => `#${item.id} (${item.lesson}): ${item.errors[0] ?? "chưa đạt chuẩn"}`).join(" · "));
+    toast.error(
+      `Đã loại ${excluded.length} câu chưa đạt chuẩn khỏi bản xuất`,
+      excluded.map((item) => `#${item.id} (${item.lesson}): ${item.errors[0] ?? "chưa đạt chuẩn"}`).join(" · "),
+    );
   };
-  const exportTex = useMutation({ mutationFn: (includeAnswers: boolean) => api.exportExamTex({ id: exam.id, includeAnswers }), onSuccess: (result) => { const blob = new Blob([result.tex], { type: "application/x-tex;charset=utf-8" }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = result.filename; link.click(); URL.revokeObjectURL(url); toast.success("Đã tải file .tex của đề", `File ${result.filename} đã được tải xuống.`); reportExcluded(result.excluded); }, onError: (error) => toast.fromError(error, "Không xuất được file .tex") });
-  const exportPdf = useMutation({ mutationFn: (includeAnswers: boolean) => api.exportExamPdf({ id: exam.id, includeAnswers }), onSuccess: (result) => { downloadBase64Pdf(result.filename, result.pdfBase64); toast.success("Đã tải file PDF của đề", `File ${result.filename} (${result.pageCount} trang) đã được tải xuống.`); reportExcluded(result.excluded); }, onError: (error) => toast.fromError(error, "Không xuất được file PDF") });
+  const exportTex = useMutation({
+    mutationFn: (includeAnswers: boolean) => api.exportExamTex({ id: exam.id, includeAnswers }),
+    onSuccess: (result) => {
+      const blob = new Blob([result.tex], { type: "application/x-tex;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = result.filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success("Đã tải file .tex của đề", `File ${result.filename} đã được tải xuống.`);
+      reportExcluded(result.excluded);
+    },
+    onError: (error) => toast.fromError(error, "Không xuất được file .tex"),
+  });
+  const exportPdf = useMutation({
+    mutationFn: (includeAnswers: boolean) => api.exportExamPdf({ id: exam.id, includeAnswers }),
+    onSuccess: (result) => {
+      downloadBase64Pdf(result.filename, result.pdfBase64);
+      toast.success("Đã tải file PDF của đề", `File ${result.filename} (${result.pageCount} trang) đã được tải xuống.`);
+      reportExcluded(result.excluded);
+    },
+    onError: (error) => toast.fromError(error, "Không xuất được file PDF"),
+  });
   const exportWord = useMutation({
-    // Hai lượt khi cần: lượt đầu máy chủ vẽ hình TikZ bằng bộ vẽ của app;
-    // hình nào còn ở pendingTikz thì thử TikZJax ngay trong trình duyệt
-    // rồi gọi lượt hai kèm ảnh PNG đã vẽ. TikZJax không chạy được (mất
-    // mạng/không vẽ nổi) thì tải luôn file lượt đầu — các hình đó đã có
-    // khung “[Chưa có hình]” trong file và được báo ở thông báo dưới đây.
-    // format: "tex" = công thức dạng mã TeX $...$ trong file Word —
-    // giáo viên mở bằng Word rồi chạy macro Toggle TeX một lần để
-    // MathType thật chuyển toàn bộ thành đối tượng MathType (đường
-    // xuất chính từ 05/11/2026); "omml" = phương trình gốc của Word
-    // (nút “Word (Equation)”, mở/sửa ngay trong Word).
     mutationFn: async (vars: { includeAnswers: boolean; format: "mathtype" | "tex" | "omml" }) => {
       const first = await api.exportExamWord({ id: exam.id, includeAnswers: vars.includeAnswers, format: vars.format });
       if (!first.pendingTikz.length) return { result: first, tikzMissing: 0 };
@@ -2551,17 +2727,14 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
       downloadBase64Docx(result.filename, result.docxBase64);
       const notes: string[] = [];
       if (result.format === "omml") {
-        notes.push(`${result.ommlCount} công thức là phương trình gốc của Word — mở file là đọc/sửa được ngay trong Word. Muốn đổi cả loạt sang đối tượng MathType: trong Word, mở tab MathType → Convert Equations → chọn “Microsoft Office 2007 and newer (OMML) equations” → Convert; đối tượng MathType khi đó do chính MathType sinh ra.`);
+        notes.push(`${result.ommlCount} công thức phương trình gốc của Word (Equation).`);
       } else if (result.format === "tex") {
-        notes.push(`File chứa ${result.texCount} công thức ở dạng mã TeX $...$ — CHƯA phải bản gửi học sinh. Mở file bằng Word rồi chạy macro Toggle TeX một lần (macro quét từng đoạn $...$ và gọi lệnh Toggle TeX của MathType) để chuyển toàn bộ thành đối tượng MathType thật, sau đó kiểm tra còn 0 dấu $ sót lại rồi mới gửi.`);
+        notes.push(`${result.texCount} công thức dạng mã TeX $...$ (chạy Toggle TeX trong Word/MathType).`);
       } else {
-        notes.push(`${result.mathtypeCount} công thức là đối tượng MathType thật (Equation.DSMT4) — mở trực tiếp trong Microsoft Word hoặc LibreOffice, nhấp đúp vào công thức để sửa ngay bằng MathType mà không cần chạy macro Toggle TeX.`);
+        notes.push(`${result.mathtypeCount} công thức MathType thật (Equation.DSMT4) mở/sửa trực tiếp.`);
       }
-      if (result.tikzRenderedCount) notes.push(`${result.tikzRenderedCount} hình TikZ đã vẽ thành ảnh thật trong file.`);
-      if (result.ommlFallbackCount) notes.push(`${result.ommlFallbackCount} công thức không tạo được ảnh xem trước nên tạm để dạng Equation của Word (vẫn đọc và sửa được trong Word) — xuất lại thường sẽ hết.`);
-      if (result.texFallbackCount) notes.push(`${result.texFallbackCount} công thức chưa chuyển được nên giữ dạng mã TeX $...$ — trong Word dùng MathType → Toggle TeX để biến thành công thức MathType.`);
-      if (result.missingImages.length) notes.push(`${result.missingImages.length} hình không tải được nên đã ghi chú trong file: ${result.missingImages.join(", ")}.`);
-      if (tikzMissing) notes.push(`${tikzMissing} hình TikZ chưa vẽ được (đã thử cả bộ vẽ của app lẫn TikZJax) — trong file đang là khung “[Chưa có hình]”, hãy bổ sung file ảnh cho các hình này rồi xuất lại.`);
+      if (result.tikzRenderedCount) notes.push(`${result.tikzRenderedCount} hình TikZ đã vẽ thành ảnh thật.`);
+      if (tikzMissing) notes.push(`${tikzMissing} hình TikZ chưa vẽ được.`);
       toast.success("Đã tải file Word của đề", notes.join(" "));
       reportExcluded(result.excluded);
     },
@@ -2569,13 +2742,25 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
   });
   const shuffle = useMutation({
     mutationFn: () => api.shuffleExamVersions({ examId: exam.id, count, firstCode: firstCode.trim() ? Number(firstCode) : undefined, shuffleQuestions, shuffleOptions }),
-    onSuccess: async (result) => { await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); setShowShuffle(false); toast.success(`Đã trộn thành ${result.codes.length} mã đề`, `Các mã mới: ${result.codes.join(", ")}. Mỗi mã có đáp án riêng — bấm “Bảng đáp án” ở từng mã để đối chiếu.`); },
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      onTogglePanel(null);
+      toast.success(`Đã trộn thành ${result.codes.length} mã đề`, `Các mã mới: ${result.codes.join(", ")}.`);
+    },
     onError: (error) => toast.fromError(error, "Không trộn được đề"),
   });
   const remove = useMutation({
     mutationFn: () => api.deleteGeneratedExam({ id: exam.id }),
-    onSuccess: async () => { setConfirmDelete(false); await queryClient.invalidateQueries({ queryKey: ["question-bank"] }); await queryClient.invalidateQueries({ queryKey: ["published-exams"] }); toast.success(`Đã xóa đề mã ${exam.versionCode}`, "Đề, các câu đã sinh của đề và bảng đáp án của nó đã bị xóa. Ngân hàng câu hỏi gốc và các đề khác không bị ảnh hưởng."); },
-    onError: (error) => { setConfirmDelete(false); toast.fromError(error, `Không xóa được đề mã ${exam.versionCode}`); },
+    onSuccess: async () => {
+      setConfirmDelete(false);
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      await queryClient.invalidateQueries({ queryKey: ["published-exams"] });
+      toast.success(`Đã xóa đề mã ${exam.versionCode}`, "Đề và bảng đáp án của đề này đã bị xóa.");
+    },
+    onError: (error) => {
+      setConfirmDelete(false);
+      toast.fromError(error, `Không xóa được đề mã ${exam.versionCode}`);
+    },
   });
   const sendToDedicatedShuffler = useMutation({
     mutationFn: () => api.exportExamTex({ id: exam.id, includeAnswers: true }),
@@ -2597,70 +2782,218 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
       } catch {
         window.location.assign("/tron-de");
       }
-      toast.success(
-        "Đã chuyển đề gốc sang Máy trộn (.zip)",
-        `Đề “${exam.title}” đã nạp sẵn sang chế độ trộn LaTeX/Word MathType — kiểm tra đáp án rồi xuất gói .zip tới 50 mã đề.`,
-      );
+      toast.success("Đã chuyển đề gốc sang Máy trộn (.zip)", `Đề “${exam.title}” đã nạp sẵn để xuất gói .zip tới 50 mã đề.`);
     },
     onError: (error) => toast.fromError(error, "Không chuyển được đề sang Máy trộn"),
   });
+
   const busy = exportTex.isPending || exportPdf.isPending || exportWord.isPending || sendToDedicatedShuffler.isPending;
-  return <article id={`exam-card-${exam.id}`} className={highlighted ? "exam-card-highlight" : undefined}>
-    <div><div className="exam-card-flags"><span className={exam.published ? "published-dot" : "draft-dot"}>{exam.published ? "Đang mở cho học sinh" : "Bản nháp"}</span><ExamLineageBadge exam={exam} onJumpToRoot={onJumpToRoot} /></div><h3>{exam.title}</h3><p>{exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu · Mã {exam.versionCode}</p></div>
-    <div className="exam-actions">
-      <button className="primary" onClick={onOpen}>Mở đề</button>
-      <button className="secondary" onClick={() => publish.mutate(!exam.published)}>{exam.published ? "Đóng đề" : "Mở cho học sinh"}</button>
-      <button className="secondary" onClick={() => setShowShareLinks((value) => !value)} aria-expanded={showShareLinks}>{showShareLinks ? "Ẩn link thi" : "Xuất bản link thi"}</button>
-      <button className="secondary" onClick={() => setShowShareCode((value) => !value)} aria-expanded={showShareCode}>{showShareCode ? "Ẩn chia sẻ đề" : "Chia sẻ đề"}</button>
-      <button className="secondary" onClick={() => setShowShuffle((value) => !value)} aria-expanded={showShuffle} title="Tạo các mã đề thi online trong CSDL (giữ phân tầng mức độ 1–2 / 3–4 để giao link thi & chấm điểm BKT/IRT)">Trộn thi online</button>
-      <button className="secondary" disabled={busy} onClick={() => sendToDedicatedShuffler.mutate()} title="Đưa đề gốc sang Máy trộn chuyên dụng (/tron-de) để xuất 1 gói .zip tới 50 mã đề giấy (.tex + Word MathType + Bảng đáp án + CSV) không làm phình danh sách đề online">{sendToDedicatedShuffler.isPending ? "Đang chuyển…" : "Trộn in giấy (.zip)"}</button>
-      <button className="secondary" disabled={busy} onClick={() => exportPdf.mutate(false)}>{exportPdf.isPending ? "Đang tạo PDF…" : "Tải PDF"}</button>
-      <button className="secondary" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "mathtype" })} title="Xuất file Word với công thức chuẩn đối tượng MathType (Equation.DSMT4) — mở sắc nét trong cả Microsoft Word lẫn LibreOffice, nhấp đúp sửa ngay bằng MathType không cần macro">{exportWord.isPending ? "Đang tạo Word…" : "Word (MathType)"}</button>
-      <button className="secondary" disabled={busy} onClick={() => exportTex.mutate(false)}>Tải .tex</button>
-      <button className="text-button" disabled={busy} onClick={() => exportPdf.mutate(true)}>PDF kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "mathtype" })} title="Xuất file Word chuẩn đối tượng MathType (Equation.DSMT4) kèm đáp án và lời giải chi tiết">Word (MathType) kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "omml" })} title="File Word với công thức là phương trình gốc của Word (Equation)">Word (Equation)</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "omml" })} title="Như “Word (Equation)” nhưng kèm đáp án và lời giải">Word (Equation) kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: false, format: "tex" })} title="File Word với công thức ở dạng mã TeX $...$ dành cho macro Toggle TeX">Word (TeX + Toggle TeX)</button>
-      <button className="text-button" disabled={busy} onClick={() => exportWord.mutate({ includeAnswers: true, format: "tex" })} title="Như “Word (TeX + Toggle TeX)” nhưng kèm đáp án và lời giải">Word (TeX + Toggle TeX) kèm đáp án</button>
-      <button className="text-button" disabled={busy} onClick={() => exportTex.mutate(true)}>TeX kèm đáp án</button>
-      <button className="text-button" onClick={() => setShowKey((value) => !value)} aria-expanded={showKey}>{showKey ? "Ẩn đáp án" : "Bảng đáp án"}</button>
-      <button className="text-button danger-text" onClick={() => setConfirmDelete(true)} aria-label={`Xóa đề mã ${exam.versionCode}`}>Xóa đề</button>
+
+  const compactActions = (
+    <div className="exam-compact-actions" ref={menuWrapRef}>
+      <button type="button" className="primary exam-btn-sm" onClick={onOpen}>Mở đề</button>
+      <div className="exam-dropdown-wrap">
+        <button
+          type="button"
+          className="secondary exam-btn-sm"
+          disabled={busy}
+          aria-expanded={downloadMenuOpen}
+          onClick={() => {
+            setMoreMenuOpen(false);
+            setDownloadMenuOpen((v) => !v);
+          }}
+        >
+          {busy ? "Đang xuất…" : "Tải xuống ▾"}
+        </button>
+        {downloadMenuOpen ? (
+          <div className="exam-dropdown-menu" role="menu">
+            <div className="exam-menu-group-label">Tải đề in</div>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportPdf.mutate(false); }}>📄 PDF</button>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: false, format: "mathtype" }); }}>📘 Word (MathType)</button>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportTex.mutate(false); }}>∑ LaTeX (.tex)</button>
+            <div className="exam-menu-divider" />
+            <div className="exam-menu-group-label">Tải kèm đáp án &amp; lời giải</div>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportPdf.mutate(true); }}>📄 PDF kèm giải</button>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: true, format: "mathtype" }); }}>📘 Word (MathType) kèm giải</button>
+            <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportTex.mutate(true); }}>∑ LaTeX kèm giải</button>
+            <div className="exam-menu-divider" />
+            <button
+              type="button"
+              className="exam-menu-subtoggle"
+              aria-expanded={showOtherWordFormats}
+              onClick={() => setShowOtherWordFormats((v) => !v)}
+            >
+              <span>Định dạng Word khác</span>
+              <span>{showOtherWordFormats ? "▴" : "▾"}</span>
+            </button>
+            {showOtherWordFormats ? (
+              <div className="exam-menu-sublist">
+                <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: false, format: "omml" }); }}>Word (Equation)</button>
+                <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: true, format: "omml" }); }}>Word (Equation) kèm giải</button>
+                <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: false, format: "tex" }); }}>Word (TeX + Toggle TeX)</button>
+                <button type="button" role="menuitem" onClick={() => { setDownloadMenuOpen(false); exportWord.mutate({ includeAnswers: true, format: "tex" }); }}>Word (TeX + Toggle TeX) kèm giải</button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <div className="exam-dropdown-wrap">
+        <button
+          type="button"
+          className="secondary exam-btn-sm exam-btn-icon"
+          aria-label={`Thao tác khác cho đề mã ${exam.versionCode}`}
+          aria-expanded={moreMenuOpen}
+          title="Thao tác khác"
+          onClick={() => {
+            setDownloadMenuOpen(false);
+            setMoreMenuOpen((v) => !v);
+          }}
+        >
+          ⋯
+        </button>
+        {moreMenuOpen ? (
+          <div className="exam-dropdown-menu" role="menu">
+            <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onTogglePanel(showKey ? null : "key"); }}>
+              {showKey ? "✓ Ẩn bảng đáp án" : "📋 Bảng đáp án"}
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onTogglePanel(showShareLinks ? null : "links"); }}>
+              {showShareLinks ? "✓ Ẩn link thi online" : "🔗 Link thi online"}
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onTogglePanel(showShareCode ? null : "code"); }}>
+              {showShareCode ? "✓ Ẩn chia sẻ mã GV" : "🤝 Chia sẻ mã GV"}
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onTogglePanel(showShuffle ? null : "shuffle"); }}>
+              {showShuffle ? "✓ Ẩn trộn thi online" : "🔀 Trộn thi online"}
+            </button>
+            <button type="button" role="menuitem" disabled={busy} onClick={() => { setMoreMenuOpen(false); sendToDedicatedShuffler.mutate(); }}>
+              📦 Trộn in giấy (.zip)
+            </button>
+            <div className="exam-menu-divider" />
+            <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); publish.mutate(!exam.published); }}>
+              {exam.published ? "🔒 Đóng đề (Về nháp)" : "🟢 Mở cho học sinh"}
+            </button>
+            <button type="button" role="menuitem" className="danger-text" onClick={() => { setMoreMenuOpen(false); setConfirmDelete(true); }}>
+              🗑 Xóa đề
+            </button>
+          </div>
+        ) : null}
+      </div>
     </div>
-    {confirmDelete ? <div className="discard-backdrop"><div className="discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby={`delete-exam-title-${exam.id}`} aria-describedby={`delete-exam-desc-${exam.id}`}>
-      <h3 id={`delete-exam-title-${exam.id}`}>Xóa đề mã {exam.versionCode}?</h3>
-      <p id={`delete-exam-desc-${exam.id}`}>Đề “{exam.title}” (mã {exam.versionCode}) cùng các câu đã sinh của đề này và bảng đáp án của nó sẽ bị xóa hẳn. Ngân hàng câu hỏi gốc và các đề khác không bị ảnh hưởng.{exam.lineageKind === "root" ? " Các bản trộn từ đề gốc này vẫn giữ nhãn “Trộn từ mã " + exam.versionCode + "” nhưng sẽ mất link tới đề gốc." : ""}{exam.published ? " Đề này đang mở cho học sinh nên hệ thống sẽ chặn xóa và cho biết lý do — hãy đóng đề trước nếu bạn vẫn muốn xóa." : ""}</p>
-      <div className="form-actions">
-        <button type="button" className="secondary" disabled={remove.isPending} onClick={() => setConfirmDelete(false)}>Hủy</button>
-        <button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? "Đang xóa…" : `Xóa đề mã ${exam.versionCode}`}</button>
+  );
+
+  const inlinePanels = (
+    <>
+      {confirmDelete ? <div className="discard-backdrop"><div className="discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby={`delete-exam-title-${exam.id}`} aria-describedby={`delete-exam-desc-${exam.id}`}>
+        <h3 id={`delete-exam-title-${exam.id}`}>Xóa đề mã {exam.versionCode}?</h3>
+        <p id={`delete-exam-desc-${exam.id}`}>Đề “{exam.title}” (mã {exam.versionCode}) cùng các câu đã sinh của đề này và bảng đáp án của nó sẽ bị xóa hẳn. Ngân hàng câu hỏi gốc và các đề khác không bị ảnh hưởng.{exam.lineageKind === "root" ? " Các bản trộn từ đề gốc này vẫn giữ nhãn “Trộn từ mã " + exam.versionCode + "” nhưng sẽ mất link tới đề gốc." : ""}{exam.published ? " Đề này đang mở cho học sinh nên hệ thống sẽ chặn xóa — hãy đóng đề trước." : ""}</p>
+        <div className="form-actions">
+          <button type="button" className="secondary" disabled={remove.isPending} onClick={() => setConfirmDelete(false)}>Hủy</button>
+          <button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? "Đang xóa…" : `Xóa đề mã ${exam.versionCode}`}</button>
+        </div>
+      </div></div> : null}
+      {showShuffle ? <form className="shuffle-panel exam-inline-drawer" onSubmit={(event) => { event.preventDefault(); shuffle.mutate(); }}>
+        <div className="exam-drawer-head">
+          <h4>Trộn đề mã {exam.versionCode} thành nhiều mã thi online</h4>
+          <button type="button" className="text-button" onClick={() => onTogglePanel(null)}>Đóng</button>
+        </div>
+        <p className="form-note">Trộn thuần bằng code giữ nhóm mức (1–2 / 3–4) trong từng phần; 4 ý Đúng/Sai chỉ hoán vị trong cặp (a, b) và (c, d).</p>
+        <div className="shuffle-grid">
+          <label><span>Số mã đề (1–12)</span><input type="number" min={1} max={12} value={count} onChange={(e) => setCount(Math.max(1, Math.min(12, Number(e.target.value) || 1)))} aria-label={`Số mã đề trộn từ đề mã ${exam.versionCode}`} /></label>
+          <label><span>Mã bắt đầu (trống = ngẫu nhiên)</span><input type="number" min={1} max={999} value={firstCode} onChange={(e) => setFirstCode(e.target.value)} placeholder="201" aria-label={`Mã đề bắt đầu khi trộn từ đề mã ${exam.versionCode}`} /></label>
+        </div>
+        <div className="matrix-checks">
+          <label><input type="checkbox" checked={shuffleQuestions} onChange={(e) => setShuffleQuestions(e.target.checked)} /> Hoán vị thứ tự câu theo nhóm mức</label>
+          <label><input type="checkbox" checked={shuffleOptions} onChange={(e) => setShuffleOptions(e.target.checked)} /> Hoán vị phương án / ý trong câu</label>
+        </div>
+        {shuffle.error ? <p className="error">{String(shuffle.error)}</p> : null}
+        <button className="primary" disabled={shuffle.isPending || (!shuffleQuestions && !shuffleOptions)}>{shuffle.isPending ? "Đang trộn…" : `Trộn thành ${count} mã đề`}</button>
+      </form> : null}
+      {showKey ? <div className="answer-key exam-inline-drawer">
+        <div className="exam-drawer-head">
+          <h4>Bảng đáp án — Mã {exam.versionCode}</h4>
+          <button type="button" className="text-button" onClick={() => onTogglePanel(null)}>Đóng</button>
+        </div>
+        {answerKey.isPending ? <p className="form-note">Đang tải đáp án…</p> : answerKey.error ? <p className="error">{String(answerKey.error)}</p> : answerKey.data ? <>
+          <p className="answer-key-lineage">{lineageNoteText(answerKey.data.lineageKind, answerKey.data.sourceVersionCode)}{answerKey.data.lineageKind === "shuffled" && answerKey.data.sourceExamId !== null && onJumpToRoot ? <> <button type="button" className="text-button lineage-jump" onClick={() => onJumpToRoot(answerKey.data!.sourceExamId!)}>Nhảy tới đề gốc mã {answerKey.data.sourceVersionCode}</button></> : null}</p>
+          <div className="answer-key-grid">{answerKey.data.answers.map((item) => <div key={item.position} className="answer-key-cell"><span>Câu {item.position} · {typeLabels[item.questionType]} · M{item.level}</span><strong>{item.answer || "—"}</strong><small>{item.lesson}</small></div>)}</div>
+          {answerKey.data.excluded.length ? <div className="answer-key-warning"><b>{answerKey.data.excluded.length} câu trong đề chưa đạt chuẩn nên không có đáp án trong bảng này:</b><ul>{answerKey.data.excluded.map((item) => <li key={item.id}>Câu #{item.id} · {item.lesson} — {item.errors.join("; ")}</li>)}</ul></div> : null}
+          {!answerKey.data.answers.length && !answerKey.data.excluded.length ? <p className="form-note">Đề chưa có câu hỏi.</p> : null}
+        </> : null}
+      </div> : null}
+      {showShareLinks ? <div className="exam-inline-drawer"><ExamShareLinksPanel source={{ kind: "generated", exam }} /></div> : null}
+      {showShareCode ? <div className="exam-inline-drawer"><ExamShareCodePanel kind="generated" examId={exam.id} shareCode={exam.shareCode ?? null} /></div> : null}
+    </>
+  );
+
+  if (viewMode === "grid") {
+    return (
+      <article
+        id={`exam-card-${exam.id}`}
+        className={`exam-grid-card${selected ? " is-selected" : ""}${highlighted ? " exam-card-highlight" : ""}${isChild ? " is-child" : ""}`}
+      >
+        <div className="exam-grid-card-top">
+          <div className="exam-card-flags">
+            <span className={exam.published ? "published-dot" : "draft-dot"}>{exam.published ? "Đang mở" : "Bản nháp"}</span>
+            <ExamLineageBadge exam={exam} onJumpToRoot={onJumpToRoot} />
+          </div>
+          <label className="exam-check-wrap" title="Tích chọn đề này">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelect}
+              aria-label={`Chọn đề ${exam.title} mã ${exam.versionCode}`}
+            />
+          </label>
+        </div>
+        <button type="button" className="exam-title-link" onClick={onOpen}>{exam.title}</button>
+        <p className="exam-meta-line">
+          <span>Mã <b>{exam.versionCode}</b></span> · <span>{exam.grade}</span> · <span>{exam.durationMinutes} phút</span> · <span>{exam.questionCount} câu</span>
+        </p>
+        {childCount > 0 && onToggleChildren ? (
+          <button type="button" className="exam-children-pill" aria-expanded={childrenExpanded} onClick={onToggleChildren}>
+            {childrenExpanded ? `▾ Thu gọn ${childCount} mã trộn` : `▸ ${childCount} mã trộn`}
+          </button>
+        ) : null}
+        <div className="exam-grid-card-foot">{compactActions}</div>
+        {inlinePanels}
+      </article>
+    );
+  }
+
+  return (
+    <div
+      id={`exam-card-${exam.id}`}
+      className={`exam-row-wrap${selected ? " is-selected" : ""}${highlighted ? " exam-card-highlight" : ""}${isChild ? " is-child" : ""}`}
+    >
+      <div className="exam-gmail-row">
+        <label className="exam-check-wrap" title="Tích chọn đề này">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={onToggleSelect}
+            aria-label={`Chọn đề ${exam.title} mã ${exam.versionCode}`}
+          />
+        </label>
+        <div className="exam-row-badges">
+          <span className={exam.published ? "published-dot" : "draft-dot"}>{exam.published ? "Đang mở" : "Bản nháp"}</span>
+          <ExamLineageBadge exam={exam} onJumpToRoot={onJumpToRoot} />
+        </div>
+        <div className="exam-row-main">
+          <button type="button" className="exam-title-link" onClick={onOpen}>{exam.title}</button>
+          <span className="exam-row-meta">
+            Mã <b>{exam.versionCode}</b> · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu
+          </span>
+          {childCount > 0 && onToggleChildren ? (
+            <button type="button" className="exam-children-pill" aria-expanded={childrenExpanded} onClick={onToggleChildren}>
+              {childrenExpanded ? `▾ ${childCount} mã trộn` : `▸ ${childCount} mã trộn`}
+            </button>
+          ) : null}
+        </div>
+        {compactActions}
       </div>
-    </div></div> : null}
-    {showShuffle ? <form className="shuffle-panel" onSubmit={(event) => { event.preventDefault(); shuffle.mutate(); }}>
-      <h4>Trộn đề này thành nhiều mã đề</h4>
-      <p className="form-note">Trộn thuần bằng code nên đáp án khớp tuyệt đối: câu chỉ đổi chỗ trong cùng một phần và cùng nhóm mức (1–2 hoặc 3–4) — áp dụng cho cả <b>Phần III trả lời ngắn</b>: các câu trả lời ngắn cũng đổi vị trí trong nhóm mức của chúng, và vì đáp án là một giá trị bám theo câu hỏi nên bảng đáp án của từng mã đề tự cập nhật theo vị trí mới. Phương án trắc nghiệm trộn cả 4, còn 4 ý của câu Đúng/Sai chỉ trộn trong cặp (a, b) và (c, d). Học sinh không bao giờ gặp câu khó trước câu dễ cùng phần.</p>
-      <div className="shuffle-grid">
-        <label><span>Số mã đề (1–12)</span><input type="number" min={1} max={12} value={count} onChange={(e) => setCount(Math.max(1, Math.min(12, Number(e.target.value) || 1)))} aria-label={`Số mã đề trộn từ đề mã ${exam.versionCode}`} /></label>
-        <label><span>Mã bắt đầu (trống = ngẫu nhiên)</span><input type="number" min={1} max={999} value={firstCode} onChange={(e) => setFirstCode(e.target.value)} placeholder="201" aria-label={`Mã đề bắt đầu khi trộn từ đề mã ${exam.versionCode}`} /></label>
-      </div>
-      <div className="matrix-checks">
-        <label><input type="checkbox" checked={shuffleQuestions} onChange={(e) => setShuffleQuestions(e.target.checked)} /> Hoán vị thứ tự câu theo nhóm mức</label>
-        <label><input type="checkbox" checked={shuffleOptions} onChange={(e) => setShuffleOptions(e.target.checked)} /> Hoán vị phương án / ý trong câu</label>
-      </div>
-      {shuffle.error ? <p className="error">{String(shuffle.error)}</p> : null}
-      <button className="primary" disabled={shuffle.isPending || (!shuffleQuestions && !shuffleOptions)}>{shuffle.isPending ? "Đang trộn…" : `Trộn thành ${count} mã đề`}</button>
-    </form> : null}
-    {showKey ? <div className="answer-key">
-      <h4>Bảng đáp án — Mã {exam.versionCode}</h4>
-      {answerKey.isPending ? <p className="form-note">Đang tải đáp án…</p> : answerKey.error ? <p className="error">{String(answerKey.error)}</p> : answerKey.data ? <>
-        <p className="answer-key-lineage">{lineageNoteText(answerKey.data.lineageKind, answerKey.data.sourceVersionCode)}{answerKey.data.lineageKind === "shuffled" && answerKey.data.sourceExamId !== null && onJumpToRoot ? <> <button type="button" className="text-button lineage-jump" onClick={() => onJumpToRoot(answerKey.data!.sourceExamId!)}>Nhảy tới đề gốc mã {answerKey.data.sourceVersionCode}</button></> : null}</p>
-        <div className="answer-key-grid">{answerKey.data.answers.map((item) => <div key={item.position} className="answer-key-cell"><span>Câu {item.position} · {typeLabels[item.questionType]} · M{item.level}</span><strong>{item.answer || "—"}</strong><small>{item.lesson}</small></div>)}</div>
-        {answerKey.data.excluded.length ? <div className="answer-key-warning"><b>{answerKey.data.excluded.length} câu trong đề chưa đạt chuẩn nên không có đáp án trong bảng này:</b><ul>{answerKey.data.excluded.map((item) => <li key={item.id}>Câu #{item.id} · {item.lesson} — {item.errors.join("; ")}</li>)}</ul><span>Hãy sửa các câu này trong Ngân hàng câu hỏi rồi mở lại bảng đáp án.</span></div> : null}
-        {!answerKey.data.answers.length && !answerKey.data.excluded.length ? <p className="form-note">Đề chưa có câu hỏi.</p> : null}
-      </> : null}
-    </div> : null}
-    {showShareLinks ? <ExamShareLinksPanel source={{ kind: "generated", exam }} /> : null}
-    {showShareCode ? <ExamShareCodePanel kind="generated" examId={exam.id} shareCode={exam.shareCode ?? null} /> : null}
-  </article>;
+      {inlinePanels}
+    </div>
+  );
 }
 
 // Đợt 2 (05/12): 2 panel chia sẻ đề (ExamShareLinksPanel,
@@ -2670,6 +3003,7 @@ function ExamCard({ exam, onOpen, onJumpToRoot, highlighted }: { exam: BankExam;
 // ExamLibrary cũng cần 2 panel này).
 
 function Exams({ data }: { data: BankData }) {
+  const queryClient = useQueryClient();
   // AUD-40: mở/đóng đề đã tạo qua entry pushState riêng (như chi tiết đề
   // thư viện) để Back về đúng danh sách và F5 mở lại đúng đề.
   const [openExam, setOpenExam] = useState<number | null>(() => { try { const detail = readHistoryDetail(); return detail?.kind === "generated-exam" ? detail.id : null; } catch { return null; } });
@@ -2683,22 +3017,108 @@ function Exams({ data }: { data: BankData }) {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  const [viewMode, setViewMode] = useState<ExamViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(EXAMS_VIEW_STORAGE_KEY);
+      return saved === "grid" ? "grid" : "row";
+    } catch {
+      return "row";
+    }
+  });
+  const pickViewMode = (mode: ExamViewMode) => {
+    setViewMode(mode);
+    try { window.localStorage.setItem(EXAMS_VIEW_STORAGE_KEY, mode); } catch { /* ignore */ }
+  };
+
   const [lineageFilter, setLineageFilter] = useState<"all" | "root" | "shuffled">("all");
+  const [searchText, setSearchText] = useState("");
   const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [expandedRoots, setExpandedRoots] = useState<Set<number>>(new Set());
+  const [activePanel, setActivePanel] = useState<{ examId: number; kind: ExamInlinePanelKind } | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [zipMenuOpen, setZipMenuOpen] = useState(false);
+  const [zipFormat, setZipFormat] = useState<"word_mathtype" | "pdf" | "tex">("word_mathtype");
+  const [zipIncludeAnswers, setZipIncludeAnswers] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
+
+  const bulkAction = useMutation({
+    mutationFn: (vars: { ids: number[]; operation: "publish" | "unpublish" | "delete" }) =>
+      api.bulkUpdateGeneratedExams(vars),
+    onSuccess: async (res, vars) => {
+      setConfirmBulkDelete(false);
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      await queryClient.invalidateQueries({ queryKey: ["published-exams"] });
+      if (vars.operation === "delete" && res.succeededIds.length) {
+        const deleted = new Set(res.succeededIds);
+        setSelectedIds((prev) => new Set(Array.from(prev).filter((id) => !deleted.has(id))));
+      }
+      const verb = vars.operation === "publish" ? "Đã mở cho học sinh" : vars.operation === "unpublish" ? "Đã đóng về bản nháp" : "Đã xóa";
+      const skippedText = res.skipped.length
+        ? ` Bỏ qua ${res.skipped.length} đề: ${res.skipped.slice(0, 4).map((s) => `Mã ${s.versionCode} (${s.reason})`).join("; ")}${res.skipped.length > 4 ? "…" : ""}`
+        : "";
+      if (res.succeededIds.length > 0) {
+        toast.success(`${verb} ${res.succeededIds.length} đề`, skippedText.trim() || "Danh sách đã được cập nhật.");
+      } else if (res.skipped.length > 0) {
+        toast.error(`Không thể thực hiện trên ${res.skipped.length} đề đã chọn`, skippedText.trim());
+      }
+    },
+    onError: (error) => {
+      setConfirmBulkDelete(false);
+      toast.fromError(error, "Không thực hiện được thao tác hàng loạt");
+    },
+  });
+
+  const bulkZip = useMutation({
+    mutationFn: (vars: { ids: number[]; format: "word_mathtype" | "pdf" | "tex"; includeAnswers: boolean }) =>
+      api.exportGeneratedExamsZip(vars),
+    onSuccess: (res) => {
+      setZipMenuOpen(false);
+      downloadBase64Zip(res.filename, res.zipBase64);
+      const skipNote = res.skipped.length ? ` (bỏ qua ${res.skipped.length} đề chưa đủ điều kiện)` : "";
+      toast.success(`Đã tải gói .zip (${res.includedCount} đề)`, `${res.filename}${skipNote}`);
+    },
+    onError: (error) => toast.fromError(error, "Không tạo được gói .zip"),
+  });
+
+  const bulkSendToShuffler = useMutation({
+    mutationFn: (exam: BankExam) => api.exportExamTex({ id: exam.id, includeAnswers: true }).then((r) => ({ r, exam })),
+    onSuccess: ({ r, exam }) => {
+      try {
+        window.sessionStorage.setItem(
+          "ht-prefill-shuffle-tex",
+          JSON.stringify({ fileName: r.filename, texSource: r.tex, customTitle: exam.title, examCodePrefix: "201" }),
+        );
+        window.localStorage.setItem("ht-teacher-section", "docx-shuffle");
+        window.history.pushState({ section: "docx-shuffle" }, "", "/tron-de");
+        window.dispatchEvent(new PopStateEvent("popstate", { state: { section: "docx-shuffle" } }));
+      } catch {
+        window.location.assign("/tron-de");
+      }
+      toast.success("Đã chuyển sang Máy trộn (.zip)", `Đề “${exam.title}” đã nạp sẵn.`);
+    },
+    onError: (error) => toast.fromError(error, "Không chuyển được đề sang Máy trộn"),
+  });
+
   const jumpToRoot = (rootId: number) => {
     setLineageFilter("all");
+    setSearchText("");
     setHighlightId(rootId);
     window.setTimeout(() => { document.getElementById(`exam-card-${rootId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120);
     window.setTimeout(() => setHighlightId((current) => current === rootId ? null : current), 2600);
   };
-  if (openExam) return <ExamPlayer examId={openExam} onBack={closeGeneratedExam} canSwap />;
+
+  const queryNorm = searchText.trim().toLocaleLowerCase("vi");
+  const matchesSearch = (exam: BankExam) => {
+    if (!queryNorm) return true;
+    const hay = `${exam.title} ${exam.versionCode} ${exam.grade} ${exam.sourceVersionCode ?? ""}`.toLocaleLowerCase("vi");
+    return hay.includes(queryNorm);
+  };
+
   const rootCount = data.exams.filter((exam) => exam.lineageKind === "root").length;
   const shuffledCount = data.exams.length - rootCount;
-  // Nhóm các bản trộn gọn dưới đề gốc của chúng: thứ tự nhóm theo vị trí
-  // của đề gốc trong danh sách hiện có, trong nhóm đề gốc đứng trước rồi
-  // tới các bản trộn theo đúng thứ tự hiện có — không đổi mã, không xáo
-  // thứ tự mã sẵn có. Bản trộn mất gốc (gốc đã xóa / đề cũ không truy được
-  // gốc) đứng riêng ở cuối, giữ nguyên nhãn của chúng.
+
   const examById = new Map(data.exams.map((exam) => [exam.id, exam]));
   const groups: { root: BankExam; children: BankExam[] }[] = [];
   const groupByRootId = new Map<number, { root: BankExam; children: BankExam[] }>();
@@ -2715,29 +3135,322 @@ function Exams({ data }: { data: BankData }) {
     if (group && examById.get(exam.sourceExamId!)?.lineageKind === "root") group.children.push(exam);
     else orphans.push(exam);
   }
-  const visibleGroups = lineageFilter === "shuffled" ? [] : groups;
-  const visibleOrphans = lineageFilter === "root" ? [] : orphans;
+
+  const filteredGroups = groups
+    .map((group) => {
+      const rootHit = matchesSearch(group.root);
+      const matchingChildren = group.children.filter(matchesSearch);
+      if (rootHit) return { root: group.root, children: queryNorm ? matchingChildren.length ? matchingChildren : group.children : group.children };
+      if (matchingChildren.length) return { root: group.root, children: matchingChildren };
+      return null;
+    })
+    .filter((g): g is { root: BankExam; children: BankExam[] } => Boolean(g));
+  const filteredOrphans = orphans.filter(matchesSearch);
+  const filteredRoots = groups.map((g) => g.root).filter(matchesSearch);
+  const filteredShuffled = data.exams.filter((e) => e.lineageKind !== "root" && matchesSearch(e));
+
   const showGrouped = lineageFilter === "all";
-  return <section>
-    <header className="bank-section-head"><div><span>Mỗi mã đề là một bản hoán vị độc lập, kèm đáp án riêng</span><h2>Đề đã tạo</h2></div></header>
-    {data.exams.length ? <div className="status-chips exam-lineage-filter" role="group" aria-label="Lọc đề theo dòng dõi">
-      <button type="button" className={lineageFilter === "all" ? "active" : ""} aria-pressed={lineageFilter === "all"} onClick={() => setLineageFilter("all")}>Tất cả ({data.exams.length})</button>
-      <button type="button" className={lineageFilter === "root" ? "active" : ""} aria-pressed={lineageFilter === "root"} onClick={() => setLineageFilter("root")}>Chỉ gốc ({rootCount})</button>
-      <button type="button" className={lineageFilter === "shuffled" ? "active" : ""} aria-pressed={lineageFilter === "shuffled"} onClick={() => setLineageFilter("shuffled")}>Chỉ trộn ({shuffledCount})</button>
-    </div> : null}
-    {showGrouped ? <div className="exam-groups">
-      {visibleGroups.map((group) => <div className="exam-group" key={group.root.id}>
-        <ExamCard exam={group.root} onOpen={() => openGeneratedExam(group.root.id)} onJumpToRoot={jumpToRoot} highlighted={highlightId === group.root.id} />
-        {group.children.length ? <div className="exam-group-children" aria-label={`Các bản trộn của đề gốc mã ${group.root.versionCode}`}>{group.children.map((exam) => <ExamCard key={exam.id} exam={exam} onOpen={() => openGeneratedExam(exam.id)} onJumpToRoot={jumpToRoot} highlighted={highlightId === exam.id} />)}</div> : null}
-      </div>)}
-      {visibleOrphans.length ? <div className="exam-group orphans"><p className="exam-group-label">Bản trộn không còn đề gốc trong danh sách</p>{visibleOrphans.map((exam) => <ExamCard key={exam.id} exam={exam} onOpen={() => openGeneratedExam(exam.id)} onJumpToRoot={jumpToRoot} highlighted={highlightId === exam.id} />)}</div> : null}
-    </div> : <div className="exam-list">
-      {lineageFilter === "root" ? groups.map((group) => <ExamCard key={group.root.id} exam={group.root} onOpen={() => openGeneratedExam(group.root.id)} onJumpToRoot={jumpToRoot} highlighted={highlightId === group.root.id} />) : null}
-      {lineageFilter === "shuffled" ? data.exams.filter((exam) => exam.lineageKind !== "root").map((exam) => <ExamCard key={exam.id} exam={exam} onOpen={() => openGeneratedExam(exam.id)} onJumpToRoot={jumpToRoot} highlighted={highlightId === exam.id} />) : null}
-    </div>}
+  const visibleFlatList: BankExam[] = showGrouped
+    ? [
+        ...filteredGroups.flatMap((g) => [g.root, ...(expandedRoots.has(g.root.id) || Boolean(queryNorm) ? g.children : [])]),
+        ...filteredOrphans,
+      ]
+    : lineageFilter === "root"
+      ? filteredRoots
+      : filteredShuffled;
+
+  const visibleIds = visibleFlatList.map((e) => e.id);
+  const selectedVisibleCount = visibleIds.filter((id) => selectedIds.has(id)).length;
+  const allVisibleSelected = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someVisibleSelected;
+  }, [someVisibleSelected]);
+
+  const validSelectedIds = Array.from(selectedIds).filter((id) => examById.has(id));
+  const singleSelectedExam = validSelectedIds.length === 1 ? examById.get(validSelectedIds[0]!) ?? null : null;
+  const selectedPublishedCount = validSelectedIds.filter((id) => examById.get(id)?.published).length;
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of visibleIds) next.delete(id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of visibleIds) next.add(id);
+        return next;
+      });
+    }
+  };
+
+  const toggleRootChildren = (rootId: number) => {
+    setExpandedRoots((prev) => {
+      const next = new Set(prev);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  };
+
+  const toggleExamPanel = (examId: number, kind: ExamInlinePanelKind | null) => {
+    setActivePanel((cur) => {
+      if (!kind) return cur?.examId === examId ? null : cur;
+      if (cur?.examId === examId && cur.kind === kind) return null;
+      return { examId, kind };
+    });
+    if (kind) {
+      window.setTimeout(() => {
+        document.getElementById(`exam-card-${examId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
+    }
+  };
+
+  if (openExam) return <ExamPlayer examId={openExam} onBack={closeGeneratedExam} canSwap />;
+
+  const renderExamNode = (exam: BankExam, opts?: { isChild?: boolean; childCount?: number; childrenExpanded?: boolean; onToggleChildren?: () => void }) => (
+    <ExamItem
+      key={exam.id}
+      exam={exam}
+      viewMode={viewMode}
+      isChild={opts?.isChild}
+      childCount={opts?.childCount}
+      childrenExpanded={opts?.childrenExpanded}
+      onToggleChildren={opts?.onToggleChildren}
+      selected={selectedIds.has(exam.id)}
+      onToggleSelect={() => toggleSelect(exam.id)}
+      activePanel={activePanel?.examId === exam.id ? activePanel.kind : null}
+      onTogglePanel={(kind) => toggleExamPanel(exam.id, kind)}
+      onOpen={() => openGeneratedExam(exam.id)}
+      onJumpToRoot={jumpToRoot}
+      highlighted={highlightId === exam.id}
+    />
+  );
+
+  return <section className="generated-exams-section">
+    <header className="bank-section-head">
+      <div>
+        <span>Mỗi mã đề là một bản hoán vị độc lập, kèm đáp án riêng</span>
+        <h2>Đề đã tạo</h2>
+      </div>
+    </header>
+
+    {data.exams.length ? (
+      <div className="exams-toolbar">
+        <div className="status-chips exam-lineage-filter" role="group" aria-label="Lọc đề theo dòng dõi">
+          <button type="button" className={lineageFilter === "all" ? "active" : ""} aria-pressed={lineageFilter === "all"} onClick={() => setLineageFilter("all")}>Tất cả ({data.exams.length})</button>
+          <button type="button" className={lineageFilter === "root" ? "active" : ""} aria-pressed={lineageFilter === "root"} onClick={() => setLineageFilter("root")}>Chỉ gốc ({rootCount})</button>
+          <button type="button" className={lineageFilter === "shuffled" ? "active" : ""} aria-pressed={lineageFilter === "shuffled"} onClick={() => setLineageFilter("shuffled")}>Chỉ trộn ({shuffledCount})</button>
+        </div>
+
+        <div className="exams-toolbar-right">
+          <input
+            type="search"
+            className="exams-search-input"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            placeholder="Tìm nhanh tên đề, mã đề, khối…"
+            aria-label="Tìm nhanh đề đã tạo"
+          />
+          <div className="exams-view-toggle" role="group" aria-label="Chế độ hiển thị danh sách đề">
+            <button
+              type="button"
+              className={viewMode === "row" ? "active" : ""}
+              aria-pressed={viewMode === "row"}
+              onClick={() => pickViewMode("row")}
+            >
+              ☰ Hàng ngang
+            </button>
+            <button
+              type="button"
+              className={viewMode === "grid" ? "active" : ""}
+              aria-pressed={viewMode === "grid"}
+              onClick={() => pickViewMode("grid")}
+            >
+              ⊞ Ô lưới
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+
+    {visibleFlatList.length > 0 ? (
+      <div className="exams-select-all-row">
+        <label className="exams-select-all-label">
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={allVisibleSelected}
+            onChange={toggleSelectAllVisible}
+          />
+          <span>Chọn tất cả ({visibleFlatList.length} đề đang lọc)</span>
+        </label>
+        {validSelectedIds.length > 0 ? (
+          <button type="button" className="text-button" onClick={() => setSelectedIds(new Set())}>
+            Bỏ chọn ({validSelectedIds.length})
+          </button>
+        ) : null}
+      </div>
+    ) : null}
+
+    {/* THANH CÔNG CỤ THAO TÁC NỔI (STICKY BULK ACTION BAR) — TÁCH BẠCH NHÓM GỘP CHUNG VS ĐƠN LẺ */}
+    {validSelectedIds.length > 0 ? (
+      <div className="exams-bulk-bar" role="region" aria-label="Thanh thao tác đề đã chọn">
+        <div className="exams-bulk-group">
+          <span className="exams-bulk-count">Đã chọn <b>{validSelectedIds.length}</b> đề</span>
+          <button
+            type="button"
+            className="secondary exam-btn-sm"
+            disabled={bulkAction.isPending}
+            onClick={() => bulkAction.mutate({ ids: validSelectedIds, operation: "publish" })}
+          >
+            🟢 Mở cho học sinh
+          </button>
+          <button
+            type="button"
+            className="secondary exam-btn-sm"
+            disabled={bulkAction.isPending}
+            onClick={() => bulkAction.mutate({ ids: validSelectedIds, operation: "unpublish" })}
+          >
+            🔒 Đóng đề (Về nháp)
+          </button>
+          <div className="exam-dropdown-wrap">
+            <button
+              type="button"
+              className="primary exam-btn-sm"
+              disabled={bulkZip.isPending}
+              aria-expanded={zipMenuOpen}
+              onClick={() => setZipMenuOpen((v) => !v)}
+            >
+              {bulkZip.isPending ? "Đang đóng gói .zip…" : `📦 Tải gói .zip (${validSelectedIds.length} đề) ▾`}
+            </button>
+            {zipMenuOpen ? (
+              <div className="exam-dropdown-menu exams-zip-popover">
+                <div className="exam-menu-group-label">Chọn định dạng gói .zip</div>
+                <label className="exams-zip-opt">
+                  <input type="radio" name="bulk-zip-fmt" checked={zipFormat === "word_mathtype"} onChange={() => setZipFormat("word_mathtype")} />
+                  <span>Word MathType (.docx)</span>
+                </label>
+                <label className="exams-zip-opt">
+                  <input type="radio" name="bulk-zip-fmt" checked={zipFormat === "pdf"} onChange={() => setZipFormat("pdf")} />
+                  <span>PDF in giấy (.pdf)</span>
+                </label>
+                <label className="exams-zip-opt">
+                  <input type="radio" name="bulk-zip-fmt" checked={zipFormat === "tex"} onChange={() => setZipFormat("tex")} />
+                  <span>LaTeX gốc (.tex)</span>
+                </label>
+                <label className="exams-zip-opt exams-zip-check">
+                  <input type="checkbox" checked={zipIncludeAnswers} onChange={(e) => setZipIncludeAnswers(e.target.checked)} />
+                  <span>Kèm đáp án &amp; lời giải chi tiết</span>
+                </label>
+                <button
+                  type="button"
+                  className="primary exam-btn-sm"
+                  style={{ width: "100%", marginTop: 6 }}
+                  disabled={bulkZip.isPending}
+                  onClick={() => bulkZip.mutate({ ids: validSelectedIds, format: zipFormat, includeAnswers: zipIncludeAnswers })}
+                >
+                  {bulkZip.isPending ? "Đang xuất…" : `Tải ngay (${validSelectedIds.length} đề)`}
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="secondary exam-btn-sm danger-text"
+            disabled={bulkAction.isPending}
+            onClick={() => setConfirmBulkDelete(true)}
+          >
+            🗑 Xóa ({validSelectedIds.length} đề)
+          </button>
+        </div>
+
+        {/* NHÓM CHỨC NĂNG ĐƠN LẺ — CHỈ HIỆN KHI TÍCH ĐÚNG 1 ĐỀ */}
+        {singleSelectedExam ? (
+          <div className="exams-bulk-single">
+            <span className="exams-bulk-single-label">Mã {singleSelectedExam.versionCode}:</span>
+            <button type="button" className="secondary exam-btn-sm" onClick={() => openGeneratedExam(singleSelectedExam.id)}>Mở đề</button>
+            <button type="button" className="secondary exam-btn-sm" onClick={() => toggleExamPanel(singleSelectedExam.id, "key")}>Bảng đáp án</button>
+            <button type="button" className="secondary exam-btn-sm" onClick={() => toggleExamPanel(singleSelectedExam.id, "links")}>Link thi online</button>
+            <button type="button" className="secondary exam-btn-sm" onClick={() => toggleExamPanel(singleSelectedExam.id, "code")}>Chia sẻ mã GV</button>
+            <button type="button" className="secondary exam-btn-sm" onClick={() => toggleExamPanel(singleSelectedExam.id, "shuffle")}>Trộn thi online</button>
+            <button type="button" className="secondary exam-btn-sm" disabled={bulkSendToShuffler.isPending} onClick={() => bulkSendToShuffler.mutate(singleSelectedExam)}>Trộn in giấy (.zip)</button>
+          </div>
+        ) : null}
+      </div>
+    ) : null}
+
+    {confirmBulkDelete ? (
+      <div className="discard-backdrop">
+        <div className="discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="bulk-del-title">
+          <h3 id="bulk-del-title">Xóa {validSelectedIds.length} đề đã chọn?</h3>
+          <p>
+            Các đề đã chọn cùng bảng đáp án tương ứng sẽ bị xóa khỏi danh sách (ngân hàng câu hỏi gốc không bị ảnh hưởng).
+            {selectedPublishedCount > 0
+              ? ` Lưu ý: Có ${selectedPublishedCount} đề đang mở cho học sinh — hệ thống sẽ tự động bỏ qua các đề đang mở và báo rõ sau khi xóa.`
+              : ""}
+          </p>
+          <div className="form-actions">
+            <button type="button" className="secondary" disabled={bulkAction.isPending} onClick={() => setConfirmBulkDelete(false)}>Hủy</button>
+            <button type="button" className="danger" disabled={bulkAction.isPending} onClick={() => bulkAction.mutate({ ids: validSelectedIds, operation: "delete" })}>
+              {bulkAction.isPending ? "Đang xóa…" : `Xác nhận xóa (${validSelectedIds.length} đề)`}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+
+    {showGrouped ? (
+      <div className={viewMode === "grid" ? "exams-grid-list" : "exams-gmail-list"}>
+        {filteredGroups.map((group) => {
+          const isOpen = expandedRoots.has(group.root.id) || Boolean(queryNorm);
+          return (
+            <Fragment key={group.root.id}>
+              {renderExamNode(group.root, {
+                childCount: group.children.length,
+                childrenExpanded: isOpen,
+                onToggleChildren: group.children.length ? () => toggleRootChildren(group.root.id) : undefined,
+              })}
+              {isOpen && group.children.length > 0 ? (
+                viewMode === "grid" ? (
+                  group.children.map((child) => renderExamNode(child, { isChild: true }))
+                ) : (
+                  <div className="exams-gmail-children" aria-label={`Các bản trộn của đề gốc mã ${group.root.versionCode}`}>
+                    {group.children.map((child) => renderExamNode(child, { isChild: true }))}
+                  </div>
+                )
+              ) : null}
+            </Fragment>
+          );
+        })}
+        {filteredOrphans.length ? (
+          <>
+            <p className="exam-group-label exams-orphan-heading">Bản trộn không còn đề gốc trong danh sách</p>
+            {filteredOrphans.map((exam) => renderExamNode(exam))}
+          </>
+        ) : null}
+      </div>
+    ) : (
+      <div className={viewMode === "grid" ? "exams-grid-list" : "exams-gmail-list"}>
+        {(lineageFilter === "root" ? filteredRoots : filteredShuffled).map((exam) => renderExamNode(exam))}
+      </div>
+    )}
+
     {!data.exams.length ? <div className="inline-empty"><b>Chưa có đề.</b><span>Vào Ma trận đề, chọn “Sinh đề từ ma trận” để hệ thống bốc câu ngẫu nhiên theo ma trận.</span></div> : null}
-    {data.exams.length && lineageFilter === "root" && !rootCount ? <div className="inline-empty"><b>Chưa có đề gốc nào.</b><span>Đề gốc là đề sinh trực tiếp từ ma trận.</span></div> : null}
-    {data.exams.length && lineageFilter === "shuffled" && !shuffledCount ? <div className="inline-empty"><b>Chưa có bản trộn nào.</b><span>Bấm “Trộn mã đề” ở một đề gốc để tạo bản trộn.</span></div> : null}
+    {data.exams.length && !visibleFlatList.length ? <div className="inline-empty"><b>Không tìm thấy đề phù hợp.</b><span>Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc Tất cả / Chỉ gốc / Chỉ trộn.</span></div> : null}
   </section>;
 }
 

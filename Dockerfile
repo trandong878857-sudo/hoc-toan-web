@@ -29,8 +29,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     texlive-latex-recommended \
     texlive-latex-extra \
     texlive-pictures \
+    texlive-science \
     texlive-lang-other \
     texlive-fonts-recommended \
+    cm-super \
     lmodern \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*

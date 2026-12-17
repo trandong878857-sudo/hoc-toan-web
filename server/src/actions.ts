@@ -1,9 +1,25 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
-import { canonicalEmailForFreeGrant, getOrInitTeacherShuffleWallet, getShuffleBillingSettings, tryFulfillSepayShuffleOrder } from "./shuffleService";
+import {
+  canonicalEmailForFreeGrant,
+  getEffectiveSepayPgConfig,
+  getOrInitTeacherShuffleWallet,
+  getShuffleBillingSettings,
+  tryFulfillSepayPgShuffleOrder,
+  tryFulfillSepayShuffleOrder,
+} from "./shuffleService";
 import { Privileged } from "../.generated/privileged.contract";
 import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
-import { extractOrderCodeFromSepayPayload, loadSepayWebhookSecret, parseSepayWebhookPayload, SEPAY_WEBHOOK_PATH, verifySepaySignature } from "./sepay";
-export { SEPAY_WEBHOOK_PATH } from "./sepay";
+import {
+  buildSepayPgCheckout,
+  extractOrderCodeFromSepayPayload,
+  loadSepayWebhookSecret,
+  parseSepayPgIpnPayload,
+  parseSepayWebhookPayload,
+  SEPAY_WEBHOOK_PATH,
+  verifySepayPgIpnRequest,
+  verifySepaySignature,
+} from "./sepay";
+export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
 import { buildVietQrPayload, normalizeBankAccount, randomOrderCode, VIETQR_BANKS } from "./vietqr";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or } from "drizzle-orm";
 import * as schema from "./schema";
@@ -3156,11 +3172,11 @@ function levelBand(level: number): number {
 
 // Hoán vị phần tử CHỈ giữa các vị trí có cùng khóa nhóm; vị trí thuộc nhóm
 // khác giữ nguyên. Đây là cơ chế giữ cấu trúc mức độ của đề khi trộn.
-function permuteWithinGroups<T>(items: T[], groupKey: (item: T) => string): T[] {
+function permuteWithinGroups<T>(items: T[], groupKey: (item: T, index: number) => string): T[] {
   const result = [...items];
   const positionsByKey = new Map<string, number[]>();
   items.forEach((item, index) => {
-    const key = groupKey(item);
+    const key = groupKey(item, index);
     const positions = positionsByKey.get(key) ?? [];
     positions.push(index);
     positionsByKey.set(key, positions);
@@ -3173,14 +3189,15 @@ function permuteWithinGroups<T>(items: T[], groupKey: (item: T) => string): T[] 
   return result;
 }
 
-// Hoán vị THỨ TỰ CÂU của một đề: áp cho CẢ BỐN phần — Phần I trắc nghiệm,
-// Phần II Đúng/Sai, Phần III trả lời ngắn và Phần IV tự luận. Câu chỉ đổi chỗ
-// trong cùng phần + cùng nhóm mức (1–2 hoặc 3–4). Riêng phần trả lời ngắn:
-// đáp án là một giá trị bám theo câu hỏi (bankQuestionId) chứ không bám theo
-// vị trí, nên khi câu đổi vị trí, đáp án của từng mã đề tự cập nhật theo vị
-// trí mới ở mọi đường xuất (bảng đáp án, .tex, .pdf, chấm điểm).
+// Hoán vị THỨ TỰ CÂU của một đề: chỉ áp cho 3 phần trắc nghiệm (Phần I, II, III).
+// Quy tắc khóa cứng: câu Tự luận ("essay") LUÔN giữ nguyên vị trí gốc ở cuối đề,
+// không hoán vị khi sinh đề hay trộn đề.
 function permuteQuestionsWithinLevelBands<T extends { questionType: string; level: number }>(items: T[]): T[] {
-  return permuteWithinGroups(items, (item) => `${sectionIndex(item.questionType)}:${levelBand(item.level)}`);
+  return permuteWithinGroups(items, (item, index) =>
+    item.questionType === "essay"
+      ? `essay:fixed:${index}`
+      : `${sectionIndex(item.questionType)}:${levelBand(item.level)}`,
+  );
 }
 
 // Điểm từng phần của ma trận: giáo viên gán tổng điểm cho mỗi phần/dạng
@@ -6297,9 +6314,94 @@ interface ShareAttemptResultItem {
   maxPointsHundredths: number;
   answerTex: string;
   explanationTex: string;
+  // Tự luận: đánh dấu câu tự luận, trạng thái giáo viên đã chấm hay chưa, nhận xét ngắn.
+  isEssay?: boolean;
+  essayGraded?: boolean;
+  essayComment?: string;
   // Thích ứng (migration 0058): chỉ có ở lượt nộp của học sinh đã đăng
   // nhập sau đợt nối submit; lượt khách/kết quả cũ không có trường này.
   adaptive?: AdaptiveResultInfo;
+}
+
+interface ParsedEssayPhoto {
+  key: string;
+  url: string;
+}
+
+function parseEssaySelectedValue(raw: string): { text: string; photos: ParsedEssayPhoto[] } {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return { text: "", photos: [] };
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as { __essay?: unknown; text?: unknown; photos?: unknown };
+      if (obj && obj.__essay) {
+        const text = typeof obj.text === "string" ? obj.text : "";
+        const photos = Array.isArray(obj.photos)
+          ? obj.photos
+              .filter((p): p is { key?: unknown; url?: unknown } => Boolean(p && typeof p === "object"))
+              .map((p) => ({
+                key: typeof p.key === "string" ? p.key : "",
+                url: typeof p.url === "string" ? p.url : "",
+              }))
+              .filter((p) => p.url.length > 0)
+              .slice(0, 3)
+          : [];
+        return { text, photos };
+      }
+    } catch {
+      // Fallback sang văn bản thuần
+    }
+  }
+  return { text: raw, photos: [] };
+}
+
+function summarizeAttemptEssay(results: ShareAttemptResultItem[]): {
+  hasEssay: boolean;
+  essayStatus: "none" | "pending_essay" | "graded";
+  objectiveScore: number | null;
+  objectiveTotal: number | null;
+  essayScore: number | null;
+  essayTotal: number | null;
+} {
+  const essayItems = results.filter((item) => item.isEssay || item.correct === null);
+  const objectiveItems = results.filter((item) => !item.isEssay && item.correct !== null);
+  const objectiveScore = objectiveItems.length > 0 ? objectiveItems.reduce((s, i) => s + (i.pointsHundredths ?? 0), 0) : null;
+  const objectiveTotal = objectiveItems.length > 0 ? objectiveItems.reduce((s, i) => s + (i.maxPointsHundredths ?? 0), 0) : null;
+  if (essayItems.length === 0) {
+    return { hasEssay: false, essayStatus: "none", objectiveScore, objectiveTotal, essayScore: null, essayTotal: null };
+  }
+  const allGraded = essayItems.every((i) => i.essayGraded === true);
+  const essayTotal = essayItems.reduce((s, i) => s + (i.maxPointsHundredths ?? 0), 0);
+  const essayScore = allGraded ? essayItems.reduce((s, i) => s + (i.pointsHundredths ?? 0), 0) : null;
+  return {
+    hasEssay: true,
+    essayStatus: allGraded ? "graded" : "pending_essay",
+    objectiveScore,
+    objectiveTotal,
+    essayScore,
+    essayTotal: essayTotal > 0 ? essayTotal : null,
+  };
+}
+
+async function readBlobAsVisionImage(ctx: Ctx, blobKey: string): Promise<{ dataBase64: string; mimeType: "image/jpeg" | "image/png" } | null> {
+  if (!blobKey) return null;
+  try {
+    const anyBlobs = ctx.blobs as unknown as {
+      resolve?: (key: string) => { path: string; meta: { contentType: string } } | null;
+    };
+    if (typeof anyBlobs.resolve === "function") {
+      const resolved = anyBlobs.resolve(blobKey);
+      if (resolved) {
+        const { readFileSync } = await import("node:fs");
+        const buf = readFileSync(resolved.path);
+        const mimeType: "image/jpeg" | "image/png" = resolved.meta.contentType === "image/png" ? "image/png" : "image/jpeg";
+        return { dataBase64: buf.toString("base64"), mimeType };
+      }
+    }
+  } catch {
+    // fallback qua null
+  }
+  return null;
 }
 
 const shareAttemptResultSchema = z.object({
@@ -6312,6 +6414,9 @@ const shareAttemptResultSchema = z.object({
   maxPointsHundredths: z.number().optional(),
   answerTex: z.string(),
   explanationTex: z.string(),
+  isEssay: z.boolean().optional(),
+  essayGraded: z.boolean().optional(),
+  essayComment: z.string().optional(),
   adaptive: adaptiveResultSchema.optional(),
 });
 
@@ -6459,7 +6564,16 @@ function gradeShareRow(row: ExamRowFull, order: number[], value: string): ShareA
     }
   }
   const displayPattern = row.questionType === "true_false" ? trueFalsePattern(displayAnswer) : null;
-  return { questionId: row.questionId, correct, pointsHundredths, maxPointsHundredths, answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer, explanationTex: displayExplanation };
+  const isEssay = row.questionType === "essay";
+  return {
+    questionId: row.questionId,
+    correct,
+    pointsHundredths,
+    maxPointsHundredths,
+    answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer,
+    explanationTex: displayExplanation,
+    ...(isEssay ? { isEssay: true, essayGraded: false, essayComment: "" } : {}),
+  };
 }
 
 async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamShareLinkRow, questionTimesMs?: Record<string, number>): Promise<{ scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[]; adaptiveItems: AdaptiveAttemptItem[] }> {
@@ -6480,15 +6594,41 @@ async function gradeShareAttempt(ctx: Ctx, attempt: ExamAttemptRow, link: ExamSh
     if (questionId !== null) answerMap.set(questionId, item.selectedValue);
   }
   const results = rows.map((row) => gradeShareRow(row, orders.get(row.questionId) ?? [], answerMap.get(row.questionId) ?? ""));
-  // Thang Bộ GD: điểm = tổng điểm từng câu, tổng tối đa = tổng điểm tối
-  // đa của đề (đề 12 TN + 2 Đ/S + 6 TLN = 800, không ép về 1000).
-  // Lượt chỉ có tự luận (không câu khách quan nào, correct toàn null)
-  // thì KHÔNG có điểm: trả null thay vì 0/1000 — 0 do "không có gì để
-  // chấm" khác 0 do "làm sai hết" (computeExamReport đã xử lý null đúng
-  // ở submittedWithoutScore).
-  const objectiveTotal = results.filter((item) => item.correct !== null).length;
-  const scoreHundredths = objectiveTotal > 0 ? results.reduce((sum, item) => sum + item.pointsHundredths, 0) : null;
-  const totalHundredths = objectiveTotal > 0 ? results.reduce((sum, item) => sum + item.maxPointsHundredths, 0) : null;
+  // Phân bổ điểm tối đa cho từng câu Tự luận theo Ma trận (hoặc phần điểm còn lại tới 10đ)
+  const essayItems = results.filter((item) => item.isEssay);
+  const objectiveItems = results.filter((item) => !item.isEssay && item.correct !== null);
+  const objectiveMaxTotal = objectiveItems.reduce((sum, item) => sum + item.maxPointsHundredths, 0);
+  if (essayItems.length > 0) {
+    let essaySectionHundredths = 0;
+    if (link.examId !== null) {
+      const [genExam] = await db.select({ matrixId: schema.generatedExams.matrixId }).from(schema.generatedExams).where(eq(schema.generatedExams.id, link.examId)).limit(1);
+      if (genExam?.matrixId) {
+        const [mat] = await db.select({ sectionPointsJson: schema.examMatrices.sectionPointsJson }).from(schema.examMatrices).where(eq(schema.examMatrices.id, genExam.matrixId)).limit(1);
+        if (mat?.sectionPointsJson) {
+          const pts = parseSectionPoints(mat.sectionPointsJson);
+          if (pts.essay > 0) essaySectionHundredths = Math.round(pts.essay * 100);
+        }
+      }
+    }
+    if (essaySectionHundredths <= 0) {
+      const remaining = Math.max(0, 1000 - objectiveMaxTotal);
+      essaySectionHundredths = remaining >= essayItems.length * 50 ? remaining : essayItems.length * 100;
+    }
+    const basePerEssay = Math.floor(essaySectionHundredths / essayItems.length);
+    let remainder = essaySectionHundredths - basePerEssay * essayItems.length;
+    for (const item of essayItems) {
+      const extra = remainder > 0 ? 1 : 0;
+      if (remainder > 0) remainder -= 1;
+      item.maxPointsHundredths = Math.max(25, basePerEssay + extra);
+      item.pointsHundredths = 0;
+      item.essayGraded = false;
+      item.correct = null;
+    }
+  }
+  // Thang Bộ GD: điểm tự chấm chỉ cộng các câu trắc nghiệm (tự luận chờ giáo viên chấm -> correct = null)
+  const objectiveTotal = objectiveItems.length;
+  const scoreHundredths = objectiveTotal > 0 ? objectiveItems.reduce((sum, item) => sum + item.pointsHundredths, 0) : null;
+  const totalHundredths = objectiveTotal > 0 ? objectiveMaxTotal : null;
   // Dữ kiện thích ứng cho finalizeExamAttempt: nguồn câu (bank/library),
   // mã kiến thức dự phòng suy từ bài học, phương án đã chọn theo thứ tự
   // GỐC (để tra distractor). Link thi không đo thời gian từng câu nên
@@ -6566,6 +6706,9 @@ function parseStoredShareResults(fresh: Pick<ExamAttemptRow, "resultsJson">): Sh
       maxPointsHundredths: item.maxPointsHundredths ?? 0,
       answerTex: item.answerTex ?? "",
       explanationTex: item.explanationTex ?? "",
+      ...(item.isEssay !== undefined ? { isEssay: item.isEssay } : {}),
+      ...(item.essayGraded !== undefined ? { essayGraded: item.essayGraded } : {}),
+      ...(item.essayComment !== undefined ? { essayComment: item.essayComment } : {}),
       ...(item.adaptive ? { adaptive: item.adaptive } : {}),
     }));
   } catch { /* resultsJson hỏng thì trả rỗng, không chặn kết quả */ }
@@ -8429,13 +8572,28 @@ async function orderCheckoutResponse(
     const [row] = await db.select({ codePlain: schema.activationCodes.codePlain }).from(schema.activationCodes).where(eq(schema.activationCodes.id, order.activationCodeId)).limit(1);
     activationCode = row?.codePlain ?? null;
   }
+  let sepayPgCheckout: ReturnType<typeof buildSepayPgCheckout> = null;
+  if (order.orderCode && order.status === "pending") {
+    const pgCfg = getEffectiveSepayPgConfig(db);
+    if (pgCfg.configured) {
+      const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
+      sepayPgCheckout = buildSepayPgCheckout({
+        config: pgCfg,
+        orderCode: order.orderCode,
+        amountVnd: order.amountVnd,
+        description: `Thanh toan don hang ${order.orderCode}`,
+        origin,
+        returnQueryPrefix: "/?course-order=1",
+      });
+    }
+  }
   return {
     orderId: order.id, orderCode: order.orderCode ?? "", amountVnd: order.amountVnd,
     status: order.status, expiresAt: order.expiresAt?.toISOString() ?? null,
     claimedPaidAt: order.claimedPaidAt?.toISOString() ?? null, activationCode,
     learnerEmail: order.learnerEmail,
     paymentInstructions: await getPaymentInstructions(ctx, course.ownerId),
-    bank, qrPayload,
+    bank, qrPayload, sepayPgCheckout,
   };
 }
 
@@ -10311,6 +10469,14 @@ export const Actions = {
       paymentInstructions: z.string(),
       bank: z.object({ bankName: z.string(), bankBin: z.string(), accountNumber: z.string(), accountHolder: z.string() }).nullable(),
       qrPayload: z.string().nullable(),
+      sepayPgCheckout: z
+        .object({
+          checkoutUrl: z.string(),
+          fields: z.record(z.string(), z.union([z.string(), z.number()])),
+          env: z.enum(["sandbox", "production"]),
+        })
+        .nullable()
+        .optional(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -14451,6 +14617,297 @@ export const Actions = {
     },
   }),
 
+  bulkUpdateGeneratedExams: defineAction({
+    description: "Thao tác hàng loạt (mở cho học sinh, đóng về nháp, hoặc xóa) trên nhiều đề đã tạo với kiểm tra quyền sở hữu và bỏ qua an toàn các đề đang mở/có bài làm khi xóa.",
+    request: z.object({
+      ids: z.array(z.number().int().positive()).min(1).max(100),
+      operation: z.enum(["publish", "unpublish", "delete"]),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      succeededIds: z.array(z.number()),
+      skipped: z.array(z.object({ id: z.number(), versionCode: z.string(), reason: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const uniqueIds = Array.from(new Set(args.ids));
+      const exams = await db.select().from(schema.generatedExams).where(inArray(schema.generatedExams.id, uniqueIds));
+      const byId = new Map(exams.map((item) => [item.id, item]));
+      const succeededIds: number[] = [];
+      const skipped: { id: number; versionCode: string; reason: string }[] = [];
+
+      for (const id of uniqueIds) {
+        const exam = byId.get(id);
+        if (!exam) {
+          skipped.push({ id, versionCode: `#${id}`, reason: "Đề không tồn tại hoặc đã bị xóa." });
+          continue;
+        }
+        if (!acting.isOwner && exam.ownerId !== acting.teacherId) {
+          skipped.push({ id: exam.id, versionCode: exam.versionCode, reason: "Không thuộc quyền sở hữu." });
+          continue;
+        }
+
+        if (args.operation === "publish") {
+          const gate = gateExamRows(await loadExamRows(ctx, exam.id));
+          if (gate.excluded.length) {
+            skipped.push({
+              id: exam.id,
+              versionCode: exam.versionCode,
+              reason: `Còn ${gate.excluded.length} câu chưa đạt chuẩn nhất quán.`,
+            });
+            continue;
+          }
+          await db.update(schema.generatedExams).set({ published: true }).where(eq(schema.generatedExams.id, exam.id));
+          succeededIds.push(exam.id);
+        } else if (args.operation === "unpublish") {
+          await db.update(schema.generatedExams).set({ published: false }).where(eq(schema.generatedExams.id, exam.id));
+          succeededIds.push(exam.id);
+        } else {
+          if (exam.published) {
+            skipped.push({
+              id: exam.id,
+              versionCode: exam.versionCode,
+              reason: "Đang mở cho học sinh — hãy đóng đề trước khi xóa.",
+            });
+            continue;
+          }
+          const linkedTasks = await db
+            .select({ id: schema.learningTasks.id })
+            .from(schema.learningTasks)
+            .where(eq(schema.learningTasks.examId, exam.id));
+          if (linkedTasks.length) {
+            const taskIds = linkedTasks.map((item) => item.id);
+            const completed = await db
+              .select({ id: schema.taskAssignments.id })
+              .from(schema.taskAssignments)
+              .where(and(inArray(schema.taskAssignments.taskId, taskIds), eq(schema.taskAssignments.status, "completed")))
+              .limit(1);
+            if (completed.length) {
+              skipped.push({
+                id: exam.id,
+                versionCode: exam.versionCode,
+                reason: "Đã có học sinh hoàn thành bài làm.",
+              });
+              continue;
+            }
+          }
+          await db.update(schema.generatedExams).set({ sourceExamId: null }).where(eq(schema.generatedExams.sourceExamId, exam.id));
+          await db.delete(schema.generatedExamQuestions).where(eq(schema.generatedExamQuestions.examId, exam.id));
+          await db.delete(schema.generatedExams).where(eq(schema.generatedExams.id, exam.id));
+          succeededIds.push(exam.id);
+        }
+      }
+
+      if (succeededIds.length) {
+        if (acting.isOwner) {
+          const verb = args.operation === "publish" ? "Mở hàng loạt đề" : args.operation === "unpublish" ? "Đóng hàng loạt đề" : "Xóa hàng loạt đề";
+          await logTeacherWork(ctx, verb, `${succeededIds.length} đề (#${succeededIds.slice(0, 8).join(", #")})`);
+        }
+        ctx.invalidateQueries();
+      }
+      return { ok: true as const, succeededIds, skipped };
+    },
+  }),
+
+  appendEssayQuestionToGeneratedExam: defineAction({
+    description: "Thêm trực tiếp một câu Tự luận vào cuối một đề đã tạo mà không cần quay lại sửa Ma trận.",
+    request: z.object({
+      examId: z.number().int().positive(),
+      promptTex: z.string().trim().min(3).max(24000),
+      explanationTex: z.string().trim().min(2).max(8000),
+      level: z.number().int().min(1).max(4).default(3),
+      lesson: z.string().trim().max(140).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ bankQuestionId: z.number(), position: z.number() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
+      assertRowOwnerOrAdmin(exam, acting);
+      let lessonTitle = (args.lesson ?? "").trim();
+      if (!lessonTitle) {
+        const [firstLesson] = await db
+          .select({ title: schema.bankLessons.title })
+          .from(schema.bankLessons)
+          .where(eq(schema.bankLessons.grade, exam.grade))
+          .orderBy(asc(schema.bankLessons.id))
+          .limit(1);
+        lessonTitle = firstLesson?.title ?? "Tự luận tổng hợp";
+      }
+      const [insertedQ] = await db.insert(schema.bankQuestions).values({
+        grade: exam.grade,
+        lesson: lessonTitle,
+        questionType: "essay",
+        level: args.level,
+        promptTex: args.promptTex,
+        optionsJson: "[]",
+        answerTex: "",
+        explanationTex: args.explanationTex,
+        tags: "tu-luan",
+        status: "approved",
+        visibility: "private",
+        sharedStemTex: "",
+        ownerId: acting.teacherId,
+      }).returning({ id: schema.bankQuestions.id });
+      if (!insertedQ) throw new Error("Không thể tạo câu tự luận.");
+      const [lastPos] = await db
+        .select({ position: schema.generatedExamQuestions.position })
+        .from(schema.generatedExamQuestions)
+        .where(eq(schema.generatedExamQuestions.examId, exam.id))
+        .orderBy(desc(schema.generatedExamQuestions.position))
+        .limit(1);
+      const nextPosition = (lastPos?.position ?? 0) + 1;
+      await db.insert(schema.generatedExamQuestions).values({
+        examId: exam.id,
+        bankQuestionId: insertedQ.id,
+        position: nextPosition,
+        optionOrderJson: "[]",
+      });
+      ctx.invalidateQueries();
+      return { bankQuestionId: insertedQ.id, position: nextPosition };
+    },
+  }),
+
+  exportGeneratedExamsZip: defineAction({
+    description: "Đóng gói tải về 1 file .zip chứa nhiều đề đã tạo theo định dạng đã chọn (PDF / Word MathType / LaTeX .tex, có hoặc không kèm đáp án & lời giải).",
+    privileged: [Privileged.texToPdf],
+    request: z.object({
+      ids: z.array(z.number().int().positive()).min(1).max(40),
+      format: z.enum(["pdf", "word_mathtype", "tex"]).default("word_mathtype"),
+      includeAnswers: z.boolean().default(false),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      filename: z.string(),
+      zipBase64: z.string(),
+      includedCount: z.number(),
+      skipped: z.array(z.object({ id: z.number(), versionCode: z.string(), reason: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const uniqueIds = Array.from(new Set(args.ids));
+      const exams = await db.select().from(schema.generatedExams).where(inArray(schema.generatedExams.id, uniqueIds));
+      const byId = new Map(exams.map((item) => [item.id, item]));
+      const org = await resolveHeaderOrg(ctx, acting);
+      const encoder = new TextEncoder();
+      const entries: { name: string; data: Uint8Array }[] = [];
+      const usedNames = new Set<string>();
+      const skipped: { id: number; versionCode: string; reason: string }[] = [];
+
+      const uniqueEntryName = (base: string, ext: string) => {
+        let candidate = `${base}.${ext}`;
+        let k = 2;
+        while (usedNames.has(candidate)) {
+          candidate = `${base}-${k}.${ext}`;
+          k += 1;
+        }
+        usedNames.add(candidate);
+        return candidate;
+      };
+
+      for (const id of uniqueIds) {
+        const exam = byId.get(id);
+        if (!exam) {
+          skipped.push({ id, versionCode: `#${id}`, reason: "Không tìm thấy đề." });
+          continue;
+        }
+        if (!acting.isOwner && exam.ownerId !== acting.teacherId) {
+          skipped.push({ id: exam.id, versionCode: exam.versionCode, reason: "Không thuộc quyền sở hữu." });
+          continue;
+        }
+        const gate = gateExamRows(await loadExamRows(ctx, exam.id));
+        const rows = gate.ok;
+        if (!rows.length) {
+          skipped.push({ id: exam.id, versionCode: exam.versionCode, reason: "Không có câu đạt chuẩn để xuất." });
+          continue;
+        }
+        const safeCode = exam.versionCode.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || String(exam.id);
+        const suffix = args.includeAnswers ? "-dap-an" : "";
+
+        try {
+          if (args.format === "tex") {
+            const tex = buildExamTex({ ...exam, province: org.province, school: org.school }, rows, args.includeAnswers);
+            entries.push({ name: uniqueEntryName(`de-ma-${safeCode}${suffix}`, "tex"), data: encoder.encode(tex) });
+          } else if (args.format === "pdf") {
+            const tex = buildExamTex({ ...exam, province: org.province, school: org.school }, rows, args.includeAnswers);
+            const result = await ctx.executePrivileged(Privileged.texToPdf, { tex });
+            entries.push({
+              name: uniqueEntryName(`de-ma-${safeCode}${suffix}`, "pdf"),
+              data: new Uint8Array(Buffer.from(result.pdfBase64, "base64")),
+            });
+          } else {
+            const sections: WordSection[] = groupIntoSections(rows).map((section) => ({
+              title: SECTION_TITLES[section.questionType],
+              rows: section.rows.map((row) => ({
+                questionType: row.questionType,
+                promptTex: row.promptTex,
+                shownOptions: displayedOptions(row),
+                answerText: displayedAnswer(row),
+                explanationTex: row.explanationTex,
+              })),
+            }));
+            const tikzSources: string[] = [];
+            for (const sec of sections) {
+              for (const r of sec.rows) {
+                tikzSources.push(r.promptTex, ...r.shownOptions);
+                if (args.includeAnswers && r.explanationTex) tikzSources.push(r.explanationTex);
+              }
+            }
+            const providedTikz = await compileTikzBlocksToPngMap(tikzSources);
+            const builder = new ExamWordBuilder(providedTikz, "mathtype");
+            const parts = builder.buildDocument(
+              {
+                title: exam.title,
+                grade: exam.grade,
+                durationMinutes: exam.durationMinutes,
+                versionCode: exam.versionCode,
+                province: org.province,
+                school: org.school,
+              },
+              sections,
+              args.includeAnswers,
+            );
+            const docxEntries: { name: string; data: Uint8Array }[] = [
+              { name: "[Content_Types].xml", data: encoder.encode(parts.contentTypesXml) },
+              { name: "_rels/.rels", data: encoder.encode(parts.rootRelsXml) },
+              { name: "word/document.xml", data: encoder.encode(parts.documentXml) },
+              { name: "word/_rels/document.xml.rels", data: encoder.encode(parts.relsXmlFor(new Map())) },
+              { name: "word/styles.xml", data: encoder.encode(parts.stylesXml) },
+              ...parts.embeddings.map((emb) => ({ name: emb.name, data: new Uint8Array(Buffer.from(emb.dataBase64, "base64")) })),
+              ...parts.mediaParts.map((media) => ({ name: media.name, data: new Uint8Array(Buffer.from(media.dataBase64, "base64")) })),
+            ];
+            entries.push({
+              name: uniqueEntryName(`de-ma-${safeCode}${suffix}`, "docx"),
+              data: buildZipBuffer(docxEntries),
+            });
+          }
+        } catch (err) {
+          skipped.push({
+            id: exam.id,
+            versionCode: exam.versionCode,
+            reason: err instanceof Error ? err.message : "Lỗi xuất tệp.",
+          });
+        }
+      }
+
+      if (!entries.length) {
+        throw new Error(skipped[0]?.reason ?? "Không xuất được đề nào vào gói .zip.");
+      }
+      const zipBytes = buildZipBuffer(entries);
+      const formatTag = args.format === "pdf" ? "pdf" : args.format === "tex" ? "tex" : "word-mathtype";
+      return {
+        filename: `goi-${entries.length}-de-${formatTag}${args.includeAnswers ? "-kem-dap-an" : ""}.zip`,
+        zipBase64: Buffer.from(zipBytes).toString("base64"),
+        includedCount: entries.length,
+        skipped,
+      };
+    },
+  }),
+
   // ===== Đổi câu hỏi trong đề đã tạo =====
   // Giáo viên không ưng một câu đã bốc theo ma trận thì đổi ngay tại chỗ
   // bằng một câu khác trong ngân hàng — cùng bài học, cùng dạng, cùng mức
@@ -16547,16 +17004,22 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.examId)).limit(1);
       assertRowOwnerOrAdmin(exam, acting);
+      const isEssay = args.questionType === "essay";
+      if (isEssay && !args.explanationTex.trim()) {
+        throw new Error("Câu tự luận cần nhập Đáp án & Thang điểm chấm.");
+      }
+      const normalizedOptions = isEssay ? [] : args.options.map((item) => item.trim()).filter((item) => item.length > 0);
+      const normalizedAnswer = isEssay ? "" : args.answerTex;
       const values = {
         questionType: args.questionType, level: args.level, promptTex: args.promptTex,
-        optionsJson: JSON.stringify(args.options.map((item) => item.trim()).filter((item) => item.length > 0)),
-        answerTex: args.answerTex, explanationTex: args.explanationTex, notes: args.notes,
+        optionsJson: JSON.stringify(normalizedOptions),
+        answerTex: normalizedAnswer, explanationTex: args.explanationTex, notes: args.notes,
         ...(args.section !== undefined ? { section: args.section } : {}),
         ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}),
       };
       const consistencyIssues = validateBankQuestion({
         grade: "", lesson: "", questionType: args.questionType, level: args.level,
-        promptTex: args.promptTex, options: safeStringArray(values.optionsJson), answerTex: args.answerTex, explanationTex: args.explanationTex,
+        promptTex: args.promptTex, options: normalizedOptions, answerTex: normalizedAnswer, explanationTex: args.explanationTex,
       }).filter((issue) => issue.category !== "lesson")
         .map((issue) => ({ id: args.id ?? 0, detail: issue.detail }));
       if (args.id) {
@@ -18823,8 +19286,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const gated = gateExamRows(await loadShareLinkRows(ctx, link));
         if (!gated.ok.length) throw new Error("Đề chưa có câu hỏi đạt chuẩn để làm bài.");
         const rowById = new Map(gated.ok.map((row) => [row.questionId, row]));
-        let questionIds = gated.ok.map((row) => row.questionId);
-        if (link.shuffleQuestions) questionIds = shuffled(questionIds);
+        const objectiveIds = gated.ok.filter((row) => row.questionType !== "essay").map((row) => row.questionId);
+        const essayIds = gated.ok.filter((row) => row.questionType === "essay").map((row) => row.questionId);
+        // Quy tắc khóa cứng: chỉ trộn các câu trắc nghiệm; câu Tự luận giữ nguyên vị trí gốc ở cuối đề.
+        const questionIds = link.shuffleQuestions
+          ? [...shuffled(objectiveIds), ...essayIds]
+          : [...objectiveIds, ...essayIds];
         const optionOrders: Record<string, number[]> = {};
         for (const row of gated.ok) {
           optionOrders[String(row.questionId)] = link.shuffleOptions
@@ -18960,6 +19427,42 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     },
   }),
 
+  uploadAttemptEssayPhoto: defineAction({
+    description: "Học sinh tải ảnh bài làm Tự luận (< 1,5MB, tối đa 3 ảnh/câu) lên kho blobs trong khi lượt làm bài đang mở.",
+    request: z.object({
+      attemptId: z.number().int().positive(),
+      questionId: z.number().int().positive(),
+      imageBase64: z.string().min(60).max(2_400_000),
+      mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]).default("image/jpeg"),
+      sessionToken: z.string().trim().min(20).max(200).optional(),
+      guestToken: z.string().trim().min(20).max(200).optional(),
+    }),
+    response: z.object({ key: z.string(), url: z.string() }),
+    async handler(ctx, args) {
+      const { attempt, link } = await loadShareAttemptByAccess(ctx, args.attemptId, {
+        sessionToken: args.sessionToken,
+        guestToken: args.guestToken,
+      });
+      if (attempt.status !== "in_progress") throw new Error("Bài làm đã nộp — không thể thêm ảnh mới.");
+      if (Date.now() >= attempt.deadlineAt.getTime()) {
+        await finalizeExamAttempt(ctx, attempt, link, "auto_submitted");
+        throw new Error("Đã hết giờ làm bài.");
+      }
+      if (!parseAttemptQuestionOrder(attempt.questionOrderJson).includes(args.questionId)) {
+        throw new Error("Câu hỏi không thuộc lượt làm bài của bạn.");
+      }
+      const rawB64 = args.imageBase64.replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
+      const bytes = Buffer.from(rawB64, "base64");
+      if (bytes.length < 32) throw new Error("Tệp ảnh không hợp lệ.");
+      if (bytes.length > 1_500_000) throw new Error("Ảnh quá lớn — hãy nén xuống dưới 1,2 MB.");
+      const ext = args.mimeType === "image/png" ? "png" : args.mimeType === "image/webp" ? "webp" : "jpg";
+      const rand = Math.random().toString(36).slice(2, 10);
+      const blobKey = `attempt-essays/${attempt.id}/${args.questionId}/${Date.now()}-${rand}.${ext}`;
+      const stored = await ctx.blobs.put(blobKey, bytes, { contentType: args.mimeType, public: true });
+      return { key: stored.key, url: stored.url };
+    },
+  }),
+
   submitExamAttempt: defineAction({
     description: "Học sinh nộp lượt làm bài qua link chia sẻ và nhận điểm + kết quả từng câu đã lọc theo chế độ hiển thị của lượt làm bài.",
     request: z.object({ attemptId: z.number().int().positive(), sessionToken: z.string().trim().min(20).max(200).optional(), guestToken: z.string().trim().min(20).max(200).optional(), questionTimesMs: z.record(z.string(), z.number()).optional() }),
@@ -18967,13 +19470,32 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       submitted: z.boolean(), autoSubmitted: z.boolean(),
       score: z.number().nullable(), total: z.number().nullable(),
       results: z.array(shareAttemptResultSchema), scoreHidden: z.boolean(), visibleAfter: z.number().nullable(),
+      essayStatus: z.enum(["none", "pending_essay", "graded"]).optional(),
+      objectiveScore: z.number().nullable().optional(),
+      objectiveTotal: z.number().nullable().optional(),
+      essayScore: z.number().nullable().optional(),
+      essayTotal: z.number().nullable().optional(),
     }),
     async handler(ctx, args) {
       const { attempt, link } = await loadShareAttemptByAccess(ctx, args.attemptId, { sessionToken: args.sessionToken, guestToken: args.guestToken });
       const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
       const respond = (graded: { scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }, submitted: boolean, autoSubmitted: boolean) => {
         const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
-        return { submitted, autoSubmitted, score: filtered.score, total: filtered.total, results: filtered.results, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter };
+        const essaySummary = summarizeAttemptEssay(graded.results);
+        return {
+          submitted,
+          autoSubmitted,
+          score: filtered.score,
+          total: filtered.total,
+          results: filtered.results,
+          scoreHidden: filtered.scoreHidden,
+          visibleAfter: filtered.visibleAfter,
+          essayStatus: essaySummary.essayStatus,
+          objectiveScore: filtered.scoreHidden ? null : essaySummary.objectiveScore,
+          objectiveTotal: filtered.scoreHidden ? null : essaySummary.objectiveTotal,
+          essayScore: filtered.scoreHidden ? null : essaySummary.essayScore,
+          essayTotal: filtered.scoreHidden ? null : essaySummary.essayTotal,
+        };
       };
       if (attempt.status !== "in_progress") {
         const graded = await finalizeExamAttempt(ctx, attempt, link, attempt.status === "submitted" ? "submitted" : "auto_submitted");
@@ -18996,19 +19518,34 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       submittedAt: z.number().nullable(), tabSwitchCount: z.number(),
       score: z.number().nullable(), total: z.number().nullable(),
       results: z.array(shareAttemptResultSchema), scoreHidden: z.boolean(), visibleAfter: z.number().nullable(),
+      essayStatus: z.enum(["none", "pending_essay", "graded"]).optional(),
+      objectiveScore: z.number().nullable().optional(),
+      objectiveTotal: z.number().nullable().optional(),
+      essayScore: z.number().nullable().optional(),
+      essayTotal: z.number().nullable().optional(),
     }),
     async handler(ctx, args) {
       const { attempt, link } = await loadShareAttemptByAccess(ctx, args.attemptId, { sessionToken: args.sessionToken, guestToken: args.guestToken });
       if (attempt.status === "in_progress") {
-        return { status: "in_progress" as const, submittedAt: null, tabSwitchCount: attempt.tabSwitchCount, score: null, total: null, results: [], scoreHidden: false, visibleAfter: null };
+        return {
+          status: "in_progress" as const, submittedAt: null, tabSwitchCount: attempt.tabSwitchCount,
+          score: null, total: null, results: [], scoreHidden: false, visibleAfter: null,
+          essayStatus: "none" as const, objectiveScore: null, objectiveTotal: null, essayScore: null, essayTotal: null,
+        };
       }
       const graded = await finalizeExamAttempt(ctx, attempt, link, attempt.status === "submitted" ? "submitted" : "auto_submitted");
       const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
       const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
+      const essaySummary = summarizeAttemptEssay(graded.results);
       return {
         status: attempt.status, submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
         tabSwitchCount: attempt.tabSwitchCount, score: filtered.score, total: filtered.total,
         results: filtered.results, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter,
+        essayStatus: essaySummary.essayStatus,
+        objectiveScore: filtered.scoreHidden ? null : essaySummary.objectiveScore,
+        objectiveTotal: filtered.scoreHidden ? null : essaySummary.objectiveTotal,
+        essayScore: filtered.scoreHidden ? null : essaySummary.essayScore,
+        essayTotal: filtered.scoreHidden ? null : essaySummary.essayTotal,
       };
     },
   }),
@@ -19200,7 +19737,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   getExamLinkResults: defineAction({
-    description: "Giáo viên xem bảng kết quả của một link chia sẻ đề: từng học sinh, trạng thái, điểm, số lần chuyển tab.",
+    description: "Giáo viên xem bảng kết quả của một link chia sẻ đề: từng học sinh, trạng thái, điểm, trạng thái chấm Tự luận và số lần chuyển tab.",
     request: z.object({ linkId: z.number().int().positive(), teacherToken: z.string().optional() }),
     response: z.object({ results: z.array(z.object({
       attemptId: z.number(), studentId: z.number().nullable(), studentName: z.string(), studentEmail: z.string().nullable(),
@@ -19208,6 +19745,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       status: z.enum(["in_progress", "submitted", "auto_submitted"]),
       score: z.number().nullable(), total: z.number().nullable(), tabSwitchCount: z.number(),
       startedAt: z.number(), submittedAt: z.number().nullable(),
+      essayStatus: z.enum(["none", "pending_essay", "graded"]).optional(),
+      objectiveScore: z.number().nullable().optional(),
+      objectiveTotal: z.number().nullable().optional(),
+      essayScore: z.number().nullable().optional(),
+      essayTotal: z.number().nullable().optional(),
     })) }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
@@ -19223,6 +19765,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return { results: attempts.map((attempt) => {
         const student = attempt.studentId !== null ? studentById.get(attempt.studentId) : undefined;
         const isGuest = attempt.studentId === null;
+        const storedResults = attempt.status === "in_progress" ? [] : parseStoredShareResults(attempt);
+        const essaySummary = summarizeAttemptEssay(storedResults);
         return {
           attemptId: attempt.id, studentId: attempt.studentId,
           studentName: isGuest ? (attempt.guestName ?? "") : (student?.name ?? ""),
@@ -19232,8 +19776,257 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           status: attempt.status, score: attempt.scoreHundredths, total: attempt.totalHundredths,
           tabSwitchCount: attempt.tabSwitchCount,
           startedAt: attempt.startedAt.getTime(), submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
+          essayStatus: essaySummary.essayStatus,
+          objectiveScore: essaySummary.objectiveScore,
+          objectiveTotal: essaySummary.objectiveTotal,
+          essayScore: essaySummary.essayScore,
+          essayTotal: essaySummary.essayTotal,
         };
       }) };
+    },
+  }),
+
+  getExamAttemptEssayDetail: defineAction({
+    description: "Giáo viên xem chi tiết bài làm Tự luận (ảnh bài viết + chữ + biểu điểm) của một học sinh để chấm điểm.",
+    request: z.object({ attemptId: z.number().int().positive(), teacherToken: z.string().optional() }),
+    response: z.object({
+      attemptId: z.number(),
+      studentName: z.string(),
+      studentClass: z.string().nullable(),
+      essayStatus: z.enum(["none", "pending_essay", "graded"]),
+      objectiveScore: z.number().nullable(),
+      objectiveTotal: z.number().nullable(),
+      totalScore: z.number().nullable(),
+      totalMax: z.number().nullable(),
+      essays: z.array(z.object({
+        questionId: z.number(),
+        position: z.number(),
+        promptTex: z.string(),
+        explanationTex: z.string(),
+        maxPointsHundredths: z.number(),
+        awardedPointsHundredths: z.number().nullable(),
+        graded: z.boolean(),
+        comment: z.string(),
+        studentText: z.string(),
+        photos: z.array(z.object({ key: z.string(), url: z.string() })),
+      })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [attempt] = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.id, args.attemptId)).limit(1);
+      if (!attempt) throw new Error("Không tìm thấy bài nộp.");
+      const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, attempt.linkId)).limit(1);
+      assertRowOwnerOrAdmin(link, acting);
+      let studentName = attempt.guestName ?? "";
+      let studentClass = attempt.guestClass ?? null;
+      if (attempt.studentId !== null) {
+        const [stu] = await db.select({ name: schema.students.name, className: schema.students.className }).from(schema.students).where(eq(schema.students.id, attempt.studentId)).limit(1);
+        if (stu) {
+          studentName = stu.name;
+          studentClass = stu.className;
+        }
+      }
+      const allRows = await loadShareLinkRows(ctx, link);
+      const rowById = new Map(allRows.map((r) => [r.questionId, r]));
+      const orderedIds = parseAttemptQuestionOrder(attempt.questionOrderJson);
+      const storedResults = parseStoredShareResults(attempt);
+      const resultById = new Map(storedResults.map((r) => [r.questionId, r]));
+      const answerMap = await loadShareAttemptAnswers(ctx, attempt.id, link);
+
+      const essays: {
+        questionId: number;
+        position: number;
+        promptTex: string;
+        explanationTex: string;
+        maxPointsHundredths: number;
+        awardedPointsHundredths: number | null;
+        graded: boolean;
+        comment: string;
+        studentText: string;
+        photos: ParsedEssayPhoto[];
+      }[] = [];
+
+      const seq = orderedIds.length ? orderedIds : allRows.map((r) => r.questionId);
+      seq.forEach((qid, idx) => {
+        const row = rowById.get(qid);
+        if (!row || row.questionType !== "essay") return;
+        const res = resultById.get(qid);
+        const parsedAns = parseEssaySelectedValue(answerMap[String(qid)] ?? "");
+        const maxPts = res?.maxPointsHundredths && res.maxPointsHundredths > 0 ? res.maxPointsHundredths : 100;
+        essays.push({
+          questionId: qid,
+          position: idx + 1,
+          promptTex: row.promptTex,
+          explanationTex: row.explanationTex,
+          maxPointsHundredths: maxPts,
+          awardedPointsHundredths: res?.essayGraded ? (res.pointsHundredths ?? 0) : null,
+          graded: Boolean(res?.essayGraded),
+          comment: res?.essayComment ?? "",
+          studentText: parsedAns.text,
+          photos: parsedAns.photos,
+        });
+      });
+
+      const summary = summarizeAttemptEssay(storedResults);
+      return {
+        attemptId: attempt.id,
+        studentName,
+        studentClass,
+        essayStatus: summary.essayStatus,
+        objectiveScore: summary.objectiveScore,
+        objectiveTotal: summary.objectiveTotal,
+        totalScore: attempt.scoreHundredths,
+        totalMax: attempt.totalHundredths,
+        essays,
+      };
+    },
+  }),
+
+  aiGradeEssayAnswer: defineAction({
+    description: "AI Vision đọc ảnh bài làm viết tay và/hoặc lời giải chữ của học sinh, đối chiếu biểu điểm và gợi ý điểm + nhận xét ngắn từng ý.",
+    request: z.object({
+      attemptId: z.number().int().positive(),
+      questionId: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      suggestedPointsHundredths: z.number(),
+      maxPointsHundredths: z.number(),
+      comment: z.string(),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [attempt] = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.id, args.attemptId)).limit(1);
+      if (!attempt) throw new Error("Không tìm thấy bài nộp.");
+      const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, attempt.linkId)).limit(1);
+      assertRowOwnerOrAdmin(link, acting);
+      const allRows = await loadShareLinkRows(ctx, link);
+      const row = allRows.find((r) => r.questionId === args.questionId);
+      if (!row) throw new Error("Không tìm thấy câu hỏi Tự luận.");
+      const storedResults = parseStoredShareResults(attempt);
+      const resItem = storedResults.find((r) => r.questionId === args.questionId);
+      const maxPtsHundredths = resItem?.maxPointsHundredths && resItem.maxPointsHundredths > 0 ? resItem.maxPointsHundredths : 100;
+      const maxPtsFloat = Number((maxPtsHundredths / 100).toFixed(2));
+      const answerMap = await loadShareAttemptAnswers(ctx, attempt.id, link);
+      const parsedAns = parseEssaySelectedValue(answerMap[String(args.questionId)] ?? "");
+
+      const images: { dataBase64: string; mimeType: "image/jpeg" | "image/png" }[] = [];
+      for (const photo of parsedAns.photos.slice(0, 3)) {
+        const img = await readBlobAsVisionImage(ctx, photo.key);
+        if (img) images.push(img);
+      }
+      if (!images.length && !parsedAns.text.trim()) {
+        return {
+          suggestedPointsHundredths: 0,
+          maxPointsHundredths: maxPtsHundredths,
+          comment: "Học sinh bỏ trống bài làm Tự luận (0đ).",
+        };
+      }
+
+      const aiSchema = z.object({
+        score: z.number().min(0).max(maxPtsFloat),
+        comment: z.string().max(600),
+      });
+      const prompt = [
+        `Bạn là giáo viên Toán THPT chấm câu Tự luận (điểm tối đa: ${maxPtsFloat} điểm).`,
+        `Đề bài:\n${row.promptTex}`,
+        `Biểu điểm & đáp án chuẩn:\n${row.explanationTex || "(Chưa có biểu điểm chi tiết, hãy chấm chặt chẽ theo chuẩn Toán THPT)"}`,
+        parsedAns.text.trim() ? `Bài làm gõ chữ của học sinh:\n${parsedAns.text}` : "",
+        images.length ? `Kèm theo ${images.length} ảnh chụp bài viết tay của học sinh.` : "",
+        `Yêu cầu: Chấm điểm từ 0 đến ${maxPtsFloat} (làm tròn bước 0.25 nếu hợp lý), viết nhận xét tiếng Việt cực kỳ súc tích (1–2 dòng ngắn) nêu rõ ý đúng/sai và điểm từng ý. Không bịa nội dung nếu chữ mờ.`,
+      ].filter(Boolean).join("\n\n");
+
+      const deadlineAt = Date.now() + 90_000;
+      let graded: { score: number; comment: string } | null = null;
+      if (images.length > 0) {
+        const gemini = await runGeminiChain(ctx, { prompt, schema: aiSchema, images, deadlineAt });
+        if (gemini.kind === "success") graded = gemini.data;
+        else {
+          const openrouter = await runOpenRouterChain(ctx, { prompt, schema: aiSchema, images, deadlineAt });
+          if (openrouter.kind === "success") graded = openrouter.data;
+        }
+        if (!graded) {
+          throw new Error("Chưa gọi được AI Vision đọc ảnh bài làm — hãy kiểm tra key Gemini API hoặc OpenRouter trong Cài đặt AI.");
+        }
+      } else {
+        graded = await aiComplete(ctx, { prompt, schema: aiSchema, deadlineMs: 90_000 });
+      }
+      const clampedHundredths = Math.max(0, Math.min(maxPtsHundredths, Math.round(graded.score * 100)));
+      return {
+        suggestedPointsHundredths: clampedHundredths,
+        maxPointsHundredths: maxPtsHundredths,
+        comment: graded.comment.trim(),
+      };
+    },
+  }),
+
+  saveTeacherEssayGrades: defineAction({
+    description: "Giáo viên chốt điểm Tự luận + nhận xét cho một học sinh, tự cộng vào điểm trắc nghiệm ra Tổng điểm.",
+    request: z.object({
+      attemptId: z.number().int().positive(),
+      grades: z.array(z.object({
+        questionId: z.number().int().positive(),
+        pointsHundredths: z.number().int().min(0).max(1000),
+        comment: z.string().max(600).default(""),
+      })).min(1).max(20),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      score: z.number(),
+      total: z.number(),
+      objectiveScore: z.number().nullable(),
+      objectiveTotal: z.number().nullable(),
+      essayScore: z.number(),
+      essayTotal: z.number(),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [attempt] = await db.select().from(schema.examAttempts).where(eq(schema.examAttempts.id, args.attemptId)).limit(1);
+      if (!attempt) throw new Error("Không tìm thấy bài nộp.");
+      const [link] = await db.select().from(schema.examShareLinks).where(eq(schema.examShareLinks.id, attempt.linkId)).limit(1);
+      assertRowOwnerOrAdmin(link, acting);
+      if (attempt.status === "in_progress") throw new Error("Học sinh chưa nộp bài.");
+
+      const stored = parseStoredShareResults(attempt);
+      const gradeMap = new Map(args.grades.map((g) => [g.questionId, g]));
+      for (const item of stored) {
+        const g = gradeMap.get(item.questionId);
+        if (!g) continue;
+        const cap = item.maxPointsHundredths > 0 ? item.maxPointsHundredths : 100;
+        item.isEssay = true;
+        item.essayGraded = true;
+        item.correct = null; // Giữ correct = null để không làm lệch thống kê BKT/IRT
+        item.pointsHundredths = Math.max(0, Math.min(cap, g.pointsHundredths));
+        item.essayComment = g.comment.trim();
+      }
+      const summary = summarizeAttemptEssay(stored);
+      const objectiveScore = summary.objectiveScore ?? 0;
+      const objectiveTotal = summary.objectiveTotal ?? 0;
+      const essayItems = stored.filter((i) => i.isEssay || i.correct === null);
+      const essayScore = essayItems.reduce((s, i) => s + (i.pointsHundredths ?? 0), 0);
+      const essayTotal = essayItems.reduce((s, i) => s + (i.maxPointsHundredths ?? 0), 0);
+      const combinedScore = Math.min(1000, objectiveScore + essayScore);
+      const combinedTotal = Math.min(1000, objectiveTotal + essayTotal);
+
+      await db.update(schema.examAttempts).set({
+        scoreHundredths: combinedScore,
+        totalHundredths: combinedTotal,
+        resultsJson: JSON.stringify(stored),
+      }).where(eq(schema.examAttempts.id, attempt.id));
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        score: combinedScore,
+        total: combinedTotal,
+        objectiveScore: summary.objectiveScore,
+        objectiveTotal: summary.objectiveTotal,
+        essayScore,
+        essayTotal,
+      };
     },
   }),
   // ===== Hệ học tập thích ứng (migration 0058) =====
@@ -20463,4 +21256,138 @@ const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
   await updateSepayLog(ctx, txId, { status: "fulfilled", note: result.alreadyPaid ? `Đơn #${order.id} đã được cấp mã trước đó.` : `Đã cấp mã kích hoạt cho đơn #${order.id}.` });
   console.log(`[sepay] Đã khớp giao dịch ${txId} → đơn #${order.id} (${orderCode}), ${totalReceived.toLocaleString("vi-VN")}đ.`);
   return { status: 200, body: { success: true, message: "fulfilled" } };
+}
+
+/**
+ * Xử lý IPN / callback chính thức từ cổng thanh toán SePay Payment Gateway (`sepay-pg-node`).
+ * Chống trùng lặp (idempotent), hỗ trợ cả đơn nạp lượt máy trộn đề lẫn đơn mua khóa học.
+ */
+export async function handleSepayPgIpn(
+  ctx: Ctx,
+  opts: {
+    rawBody: string;
+    secretKeyHeader: string | null;
+    authorizationHeader: string | null;
+    signatureHeader: string | null;
+    timestampHeader: string | null;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(opts.rawBody);
+  } catch {
+    return { status: 400, body: { success: false, message: "invalid json" } };
+  }
+
+  const db = ctx.db<typeof schema>();
+  const pgConfig = getEffectiveSepayPgConfig(db);
+  const webhookSecret = loadSepayWebhookSecret();
+
+  const check = verifySepayPgIpnRequest({
+    rawBody: opts.rawBody,
+    parsedBody: parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null,
+    secretKeyHeader: opts.secretKeyHeader,
+    authorizationHeader: opts.authorizationHeader,
+    signatureHeader: opts.signatureHeader,
+    timestampHeader: opts.timestampHeader,
+    pgConfig,
+    webhookSecret,
+  });
+  if (!check.ok) {
+    console.warn(`[sepay-pg] IPN bị từ chối (${check.reason}) — không xử lý.`);
+    return { status: check.reason === "unconfigured" ? 503 : 401, body: { success: false, message: "unauthorized" } };
+  }
+
+  const payload = parseSepayPgIpnPayload(parsed);
+  if (!payload) {
+    return { status: 400, body: { success: false, message: "invalid ipn payload" } };
+  }
+
+  const txId = payload.transactionId;
+  const [existingLog] = await db
+    .select()
+    .from(schema.sepayWebhookLogs)
+    .where(eq(schema.sepayWebhookLogs.sepayTransactionId, txId))
+    .limit(1);
+  if (existingLog && (existingLog.status === "fulfilled" || existingLog.status === "duplicate")) {
+    return { status: 200, body: { success: true, message: "duplicate" } };
+  }
+  if (!existingLog) {
+    await db
+      .insert(schema.sepayWebhookLogs)
+      .values({
+        sepayTransactionId: txId,
+        orderId: null,
+        status: "received",
+        amount: payload.amountVnd,
+        note: `SePay PG IPN (${payload.notificationType}) cho đơn ${payload.orderInvoiceNumber}`,
+        payloadJson: opts.rawBody,
+      })
+      .onConflictDoNothing();
+  }
+
+  if (!payload.isPaid) {
+    await updateSepayLog(ctx, txId, {
+      status: "ignored_status",
+      note: `SePay PG IPN trạng thái ${payload.notificationType}/${payload.orderStatus} — chưa thanh toán hoàn tất.`,
+    });
+    return { status: 200, body: { success: true, message: "ignored" } };
+  }
+
+  const orderCode = payload.orderInvoiceNumber;
+  if (!getShuffleBillingSettings(db).sepayAutoEnabled) {
+    await updateSepayLog(ctx, txId, {
+      status: "paused_manual",
+      note: `Admin đang tắt tự động duyệt SePay (IPN đơn ${orderCode}) — chờ xác nhận thủ công.`,
+    });
+    return { status: 200, body: { success: true, message: "paused_manual" } };
+  }
+
+  // 1) Kiểm tra đơn mua khóa học trước
+  const [courseOrder] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+  if (courseOrder) {
+    await updateSepayLog(ctx, txId, { orderId: courseOrder.id });
+    if (courseOrder.status === "paid") {
+      await updateSepayLog(ctx, txId, { status: "duplicate", note: `Đơn khóa học #${courseOrder.id} đã trả trước đó.` });
+      return { status: 200, body: { success: true, message: "duplicate" } };
+    }
+    if (payload.amountVnd < courseOrder.amountVnd) {
+      await updateSepayLog(ctx, txId, {
+        status: "underpaid",
+        note: `SePay PG đơn #${courseOrder.id}: nhận ${payload.amountVnd.toLocaleString("vi-VN")}đ / ${courseOrder.amountVnd.toLocaleString("vi-VN")}đ.`,
+      });
+      return { status: 200, body: { success: true, message: "underpaid" } };
+    }
+    const result = await fulfillOrderPaid(ctx, courseOrder, "sepay", txId);
+    await updateSepayLog(ctx, txId, {
+      status: result.alreadyPaid ? "duplicate" : "fulfilled",
+      note: result.alreadyPaid
+        ? `Đơn khóa học #${courseOrder.id} đã được cấp mã trước đó.`
+        : `SePay PG đã cấp mã kích hoạt cho đơn #${courseOrder.id} (${orderCode}).`,
+    });
+    return { status: 200, body: { success: true, message: result.alreadyPaid ? "duplicate" : "fulfilled" } };
+  }
+
+  // 2) Kiểm tra đơn nạp lượt máy trộn đề
+  const shuffleFulfill = tryFulfillSepayPgShuffleOrder(db, {
+    orderCode,
+    txId,
+    paidAmountVnd: payload.amountVnd,
+  });
+  if (shuffleFulfill.matched && shuffleFulfill.logStatus) {
+    await updateSepayLog(ctx, txId, {
+      status: shuffleFulfill.logStatus,
+      note: shuffleFulfill.note ?? "",
+    });
+    return {
+      status: 200,
+      body: { success: true, message: shuffleFulfill.message ?? shuffleFulfill.logStatus },
+    };
+  }
+
+  await updateSepayLog(ctx, txId, {
+    status: "no_match",
+    note: `SePay PG IPN: không tìm thấy đơn nào mang mã ${orderCode}.`,
+  });
+  return { status: 200, body: { success: true, message: "no_match" } };
 }

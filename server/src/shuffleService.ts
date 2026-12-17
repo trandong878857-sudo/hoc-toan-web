@@ -4,6 +4,16 @@
 
 import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
+import {
+  buildSepayPgCheckout,
+  loadSepayPgConfig,
+  saveSepayPgConfigToFile,
+  toSepayPgPublicStatus,
+  type SepayPgCheckoutData,
+  type SepayPgConfig,
+  type SepayPgEnv,
+  type SepayPgPublicStatus,
+} from "./sepay";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
 
 export interface ShuffleCreditPackage {
@@ -204,6 +214,15 @@ export function ensureShuffleSchema(db: unknown): void {
   try {
     d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN course_sales_enabled INTEGER NOT NULL DEFAULT 1`);
   } catch {}
+  try {
+    d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_pg_env TEXT NOT NULL DEFAULT ''`);
+  } catch {}
+  try {
+    d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_merchant_id TEXT NOT NULL DEFAULT ''`);
+  } catch {}
+  try {
+    d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_secret_key TEXT NOT NULL DEFAULT ''`);
+  } catch {}
 
   const now = Date.now();
   const defaultPkgs = JSON.stringify(DEFAULT_SHUFFLE_PACKAGES);
@@ -348,6 +367,61 @@ export function updateShuffleBillingSettings(
     WHERE id = 1
   `);
   return next;
+}
+
+export function getEffectiveSepayPgConfig(db: unknown): SepayPgConfig {
+  ensureShuffleSchema(db);
+  let row: { sepay_pg_env?: string; sepay_merchant_id?: string; sepay_secret_key?: string } | undefined;
+  try {
+    row = dbAll<{
+      sepay_pg_env?: string;
+      sepay_merchant_id?: string;
+      sepay_secret_key?: string;
+    }>(db, sql`SELECT sepay_pg_env, sepay_merchant_id, sepay_secret_key FROM shuffle_billing_settings WHERE id = 1 LIMIT 1`)[0];
+  } catch {
+    row = undefined;
+  }
+  return loadSepayPgConfig({
+    env: row?.sepay_pg_env ?? "",
+    merchantId: row?.sepay_merchant_id ?? "",
+    secretKey: row?.sepay_secret_key ?? "",
+  });
+}
+
+export function getEffectiveSepayPgPublicStatus(db: unknown): SepayPgPublicStatus {
+  return toSepayPgPublicStatus(getEffectiveSepayPgConfig(db));
+}
+
+export function updateSepayPgConfig(
+  db: unknown,
+  patch: { env?: SepayPgEnv; merchantId?: string; secretKey?: string },
+): SepayPgPublicStatus {
+  ensureShuffleSchema(db);
+  const cur = getEffectiveSepayPgConfig(db);
+  const nextEnv: SepayPgEnv = patch.env === "production" || patch.env === "sandbox" ? patch.env : cur.env;
+  const nextMerchantId = patch.merchantId !== undefined ? patch.merchantId.trim() : cur.merchantId;
+  // Chỉ cập nhật secretKey khi Admin nhập giá trị mới khác rỗng (tránh ghi đè bằng chuỗi ẩn/rỗng)
+  const nextSecretKey =
+    patch.secretKey !== undefined && patch.secretKey.trim() && !patch.secretKey.includes("••••")
+      ? patch.secretKey.trim()
+      : cur.secretKey;
+
+  const d = db as AnyDrizzleDb;
+  const now = Date.now();
+  d.run(sql`
+    UPDATE shuffle_billing_settings
+    SET sepay_pg_env = ${nextEnv},
+        sepay_merchant_id = ${nextMerchantId},
+        sepay_secret_key = ${nextSecretKey},
+        updated_at = ${now}
+    WHERE id = 1
+  `);
+  saveSepayPgConfigToFile({
+    env: nextEnv,
+    merchantId: nextMerchantId,
+    secretKey: nextSecretKey,
+  });
+  return getEffectiveSepayPgPublicStatus(db);
 }
 
 export function getOrInitTeacherShuffleWallet(
@@ -530,6 +604,8 @@ export function createShuffleCreditOrder(
     bankAccountNumber: string;
     bankAccountHolder: string;
     sepayConfigured: boolean;
+    origin?: string;
+    sepayPgConfig?: SepayPgConfig;
   },
 ) {
   ensureShuffleSchema(db);
@@ -557,6 +633,19 @@ export function createShuffleCreditOrder(
     }
   }
 
+  const pgCfg = opts.sepayPgConfig ?? getEffectiveSepayPgConfig(db);
+  const sepayPgCheckout: SepayPgCheckoutData | null =
+    pgCfg.configured && opts.origin
+      ? buildSepayPgCheckout({
+          config: pgCfg,
+          orderCode,
+          amountVnd: pkg.amountVnd,
+          description: `Thanh toan don hang ${orderCode}`,
+          origin: opts.origin,
+          returnQueryPrefix: "/?tron-de=1",
+        })
+      : null;
+
   const d = db as AnyDrizzleDb;
   d.run(sql`
     INSERT INTO shuffle_credit_orders (
@@ -574,11 +663,12 @@ export function createShuffleCreditOrder(
     amountVnd: pkg.amountVnd,
     status: "pending" as const,
     qrPayload,
+    sepayPgCheckout,
     bankName: opts.bankName,
     bankBin: cleanBin,
     accountNumber: cleanAcc,
     accountHolder: opts.bankAccountHolder,
-    sepayConfigured: opts.sepayConfigured,
+    sepayConfigured: opts.sepayConfigured || Boolean(sepayPgCheckout),
     expiresAt: new Date(expiresAt).toISOString(),
   };
 }
@@ -722,6 +812,98 @@ export function tryFulfillSepayShuffleOrder(
   };
 }
 
+export function tryFulfillSepayPgShuffleOrder(
+  db: unknown,
+  opts: {
+    orderCode: string;
+    txId: string;
+    paidAmountVnd: number;
+  },
+): {
+  matched: boolean;
+  logStatus?: "duplicate" | "expired" | "underpaid" | "fulfilled";
+  message?: string;
+  note?: string;
+} {
+  ensureShuffleSchema(db);
+  const row = dbAll<{
+    id: number;
+    order_code: string;
+    teacher_id: number;
+    teacher_email: string;
+    credits: number;
+    amount_vnd: number;
+    received_vnd: number;
+    status: string;
+    expires_at: number;
+  }>(db, sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
+
+  if (!row) return { matched: false };
+
+  if (row.status === "paid") {
+    return {
+      matched: true,
+      logStatus: "duplicate",
+      message: "duplicate",
+      note: `Đơn trộn đề ${row.order_code} đã thanh toán trước đó (SePay PG).`,
+    };
+  }
+  const paidVnd = Math.max(0, Math.floor(opts.paidAmountVnd));
+  if (paidVnd < row.amount_vnd) {
+    const d = db as AnyDrizzleDb;
+    const nextReceived = Math.max(row.received_vnd, paidVnd);
+    d.run(sql`
+      UPDATE shuffle_credit_orders
+      SET received_vnd = ${nextReceived}
+      WHERE id = ${row.id} AND status != 'paid'
+    `);
+    return {
+      matched: true,
+      logStatus: "underpaid",
+      message: "underpaid",
+      note: `Đơn trộn đề ${row.order_code} (SePay PG): nhận ${paidVnd}đ / ${row.amount_vnd}đ.`,
+    };
+  }
+
+  getOrInitTeacherShuffleWallet(db, { teacherId: row.teacher_id, email: row.teacher_email });
+  const d = db as AnyDrizzleDb;
+  const now = Date.now();
+  const res = d.run(sql`
+    UPDATE shuffle_credit_orders
+    SET received_vnd = ${paidVnd},
+        status = 'paid',
+        paid_via = 'sepay_pg',
+        sepay_tx_id = ${opts.txId},
+        paid_at = ${now}
+    WHERE id = ${row.id} AND status != 'paid'
+  `) as { changes?: number } | undefined;
+
+  // Chống cộng trùng lượt nếu 2 IPN chạm DB cùng lúc
+  if (res && typeof res.changes === "number" && res.changes === 0) {
+    return {
+      matched: true,
+      logStatus: "duplicate",
+      message: "duplicate",
+      note: `Đơn trộn đề ${row.order_code} đã được xử lý đồng thời (chống trùng).`,
+    };
+  }
+
+  d.run(sql`
+    UPDATE teacher_shuffle_wallets
+    SET credits = credits + ${row.credits},
+        total_purchased = total_purchased + ${row.credits},
+        updated_at = ${now}
+    WHERE teacher_id = ${row.teacher_id}
+  `);
+
+  return {
+    matched: true,
+    logStatus: "fulfilled",
+    message: "fulfilled",
+    note: `SePay PG đã cộng +${row.credits} lượt trộn đề cho đơn ${row.order_code} (${row.teacher_email}).`,
+  };
+}
+
 export function adminAdjustTeacherCredits(
   db: unknown,
   opts: { teacherId: number; teacherEmail: string; delta: number },
@@ -809,30 +991,42 @@ export function getShuffleAdminOverview(db: unknown): {
   }>(db, sql`SELECT * FROM teacher_shuffle_wallets ORDER BY updated_at DESC LIMIT 200`);
 
   let sepayLogs: SepayWebhookLogItem[] = [];
-  const hasSepayLogsTable = Boolean(
-    dbAll<{ name: string }>(
-      db,
-      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sepay_webhook_logs' LIMIT 1`,
-    )[0],
-  );
-  if (hasSepayLogsTable) {
-    const rawLogs = dbAll<{
-      id: number;
-      sepay_transaction_id: string;
-      received_at: number | string;
-      status: string;
-      note: string;
-    }>(db, sql`SELECT id, sepay_transaction_id, received_at, status, note FROM sepay_webhook_logs ORDER BY id DESC LIMIT 40`);
-    sepayLogs = rawLogs.map((l) => {
-      const ts = typeof l.received_at === "number" ? (l.received_at < 1e12 ? l.received_at * 1000 : l.received_at) : Date.parse(String(l.received_at)) || Date.now();
-      return {
-        id: l.id,
-        sepayTransactionId: l.sepay_transaction_id,
-        receivedAt: ts,
-        status: l.status,
-        note: l.note,
-      };
-    });
+  try {
+    const hasSepayLogsTable = Boolean(
+      dbAll<{ name: string }>(
+        db,
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sepay_webhook_logs' LIMIT 1`,
+      )[0],
+    );
+    if (hasSepayLogsTable) {
+      const rawLogs = dbAll<{
+        id: number;
+        sepay_transaction_id: string;
+        received_at: number | string;
+        status: string;
+        note: string;
+      }>(
+        db,
+        sql`SELECT id, sepay_transaction_id, created_at AS received_at, status, note FROM sepay_webhook_logs ORDER BY id DESC LIMIT 40`,
+      );
+      sepayLogs = rawLogs.map((l) => {
+        const ts =
+          typeof l.received_at === "number"
+            ? l.received_at < 1e12
+              ? l.received_at * 1000
+              : l.received_at
+            : Date.parse(String(l.received_at)) || Date.now();
+        return {
+          id: l.id,
+          sepayTransactionId: l.sepay_transaction_id,
+          receivedAt: ts,
+          status: l.status,
+          note: l.note,
+        };
+      });
+    }
+  } catch {
+    sepayLogs = [];
   }
 
   return {

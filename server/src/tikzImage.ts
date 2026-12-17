@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 
 /** Doi pipeline render thi tang so nay de moi hinh ve lai tu dau. */
-export const TIKZ_RENDER_VERSION = "tikz-v1";
+export const TIKZ_RENDER_VERSION = "tikz-v2";
 
 /** Thu vien TikZ dung trong preamble cua de (EXAM_TEX_PREAMBLE) — hinh
  *  nao cung nap du bo nay de khop ban in PDF. */
@@ -23,14 +23,14 @@ export function isSafeTikzCode(code: string): boolean {
 }
 
 /** Dung tai lieu LaTeX standalone day du tu mot khoi \begin{tikzpicture}
- *  ... \end{tikzpicture}. Goi vietnam (T5) de nhan tieng Viet ra du dau,
- *  nhu preamble cua de. Goi tkz-tab / pgfplots chi nap khi ma dung toi. */
+ *  ... \end{tikzpicture}. Nap san xcolor, pgfplots (compat=1.18), mathrsfs
+ *  va tu nap tkz-tab / tkz-euclide khi ma dung lenh \tkz... */
 export function buildTikzFigureTex(code: string): string {
+  const usesTkzTab = /\\tkzTab/i.test(code);
+  const usesTkzEuclide = /\\tkz(?!Tab)[A-Za-z]/.test(code);
   const extra = [
-    /\\tkz[A-Za-z]/.test(code) ? "\\usepackage{tkz-tab}" : "",
-    /\\addplot\b|\\begin\{axis\}/.test(code)
-      ? "\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}"
-      : "",
+    usesTkzTab || (!usesTkzEuclide && /\\tkz[A-Za-z]/.test(code)) ? "\\usepackage{tkz-tab}" : "",
+    usesTkzEuclide ? "\\usepackage{tkz-euclide}" : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -38,7 +38,11 @@ export function buildTikzFigureTex(code: string): string {
     "\\documentclass[tikz,border=4pt]{standalone}",
     "\\usepackage[utf8]{vietnam}",
     "\\usepackage{amsmath,amssymb}",
+    "\\usepackage{mathrsfs}",
+    "\\usepackage{xcolor}",
     "\\usepackage{tikz}",
+    "\\usepackage{pgfplots}",
+    "\\pgfplotsset{compat=1.18}",
     `\\usetikzlibrary{${TIKZ_LIBRARIES}}`,
     extra,
     "\\begin{document}",

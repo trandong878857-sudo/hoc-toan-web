@@ -1,20 +1,23 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
 import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
-import { Actions, handleSepayWebhook, SEPAY_WEBHOOK_PATH } from "../actions";
+import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
 import * as schema from "../schema";
-import { loadSepayWebhookSecret } from "../sepay";
+import { isSepayPgIpnBody, loadSepayWebhookSecret } from "../sepay";
 import {
   adminAdjustTeacherCredits,
   adminMarkShuffleOrderPaid,
   createShuffleCreditOrder,
   ensureShuffleSchema,
+  getEffectiveSepayPgConfig,
+  getEffectiveSepayPgPublicStatus,
   getOrInitTeacherShuffleWallet,
   getShuffleAdminOverview,
   getShuffleBillingSettings,
   getShuffleOrderStatus,
   isShuffleJobUnlocked,
   unlockShuffleJobForDownload,
+  updateSepayPgConfig,
   updateShuffleBillingSettings,
 } from "../shuffleService";
 import { convertDocToDocxIfNeeded } from "../docConvert";
@@ -458,6 +461,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       docxAvailable = false;
     }
     const bank = await getOwnerBankInfo();
+    const pgConfig = getEffectiveSepayPgConfig(db);
     return json({
       available: docxAvailable,
       texAvailable: true,
@@ -471,7 +475,8 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       maxVersionsAllowed,
       freeCreditsOnSignup: billingCfg.freeCreditsOnSignup,
       packages: billingCfg.packages,
-      sepayConfigured: bank.sepayConfigured && billingCfg.sepayAutoEnabled,
+      sepayConfigured: (bank.sepayConfigured || pgConfig.configured) && billingCfg.sepayAutoEnabled,
+      sepayPgConfigured: pgConfig.configured,
       sepayEnvConfigured: bank.sepayConfigured,
       sepayAutoEnabled: billingCfg.sepayAutoEnabled,
       courseSalesEnabled: billingCfg.courseSalesEnabled,
@@ -686,7 +691,9 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
           ? body.examCodePrefix
           : typeof body?.exam_code_prefix === "string"
             ? body.exam_code_prefix
-            : "101",
+            : typeof body?.exam_code === "string"
+              ? body.exam_code
+              : "101",
       );
       fd.append(
         "title",
@@ -694,7 +701,9 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
           ? body.customTitle
           : typeof body?.custom_title === "string"
             ? body.custom_title
-            : "",
+            : typeof body?.title === "string"
+              ? body.title
+              : "",
       );
       if (Array.isArray(body?.shuffleParts) && body.shuffleParts.length === 0) {
         fd.append("shuffle_questions", "false");
@@ -723,7 +732,13 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         body?.stripMarks === false || body?.strip_marks === false ? "false" : "true",
       );
       if (Array.isArray(body?.shuffleParts) && body.shuffleParts.length > 0) {
-        fd.append("shuffle_parts", body.shuffleParts.map((x: unknown) => Number(x)).filter((x: number) => Number.isInteger(x) && x > 0).join(","));
+        fd.append(
+          "shuffle_parts",
+          body.shuffleParts
+            .map((x: unknown) => Number(x))
+            .filter((x: number) => Number.isInteger(x) && x > 0)
+            .join(","),
+        );
       }
       if (body?.answerKey && typeof body.answerKey === "object") {
         fd.append("answer_key", JSON.stringify(body.answerKey));
@@ -1002,7 +1017,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     }
   }
 
-  // 7. Tạo đơn nạp lượt VietQR / SePay & Kiểm tra trạng thái đơn
+  // 7. Tạo đơn nạp lượt VietQR / SePay PG & Kiểm tra trạng thái đơn
   if (req.method === "POST" && pathname === "/api/docx-shuffle/orders/create") {
     if (auth.isOwner) return json({ error: "Tài khoản Chủ sở hữu đã miễn phí không giới hạn, không cần nạp lượt." }, 400);
     let body: any = {};
@@ -1013,12 +1028,18 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     }
     const packageId = typeof body?.packageId === "string" ? body.packageId : "pack10";
     const bank = await getOwnerBankInfo();
-    if (!bank.bankAccountNumber) {
+    const pgConfig = getEffectiveSepayPgConfig(db);
+    if (!bank.bankAccountNumber && !pgConfig.configured) {
       return json(
-        { error: "Quản trị viên chưa cấu hình số tài khoản ngân hàng nhận thanh toán (trong mục Bán khóa học)." },
+        { error: "Quản trị viên chưa cấu hình tài khoản ngân hàng VietQR hoặc cổng thanh toán SePay." },
         503,
       );
     }
+    const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+    const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+    const origin =
+      (process.env.PUBLIC_ORIGIN ?? "").trim().replace(/\/+$/, "") ||
+      (fwdHost ? `${fwdProto || url.protocol.replace(":", "")}://${fwdHost}` : url.origin);
     try {
       const order = createShuffleCreditOrder(db, {
         teacherId: auth.teacherId,
@@ -1028,7 +1049,9 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         bankName: bank.bankName,
         bankAccountNumber: bank.bankAccountNumber,
         bankAccountHolder: bank.bankAccountHolder,
-        sepayConfigured: bank.sepayConfigured && billingCfg.sepayAutoEnabled,
+        sepayConfigured: (bank.sepayConfigured || pgConfig.configured) && billingCfg.sepayAutoEnabled,
+        origin,
+        sepayPgConfig: pgConfig,
       });
       return json(order, 200);
     } catch (err) {
@@ -1056,6 +1079,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/overview") {
       const overview = getShuffleAdminOverview(db);
       const bank = await getOwnerBankInfo();
+      const sepayPg = getEffectiveSepayPgPublicStatus(db);
       const teachersList = await db
         .select({
           id: schema.teachers.id,
@@ -1070,6 +1094,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
         orders: overview.orders,
         sepayLogs: overview.sepayLogs,
         bank,
+        sepayPg,
         teachers: teachersList.map((t) => ({
           id: t.id,
           name: t.name,
@@ -1099,7 +1124,19 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
           typeof body?.maxFreeAccountsPerIp30d === "number" ? body.maxFreeAccountsPerIp30d : undefined,
         packages: Array.isArray(body?.packages) ? body.packages : undefined,
       });
-      return json({ settings: updated }, 200);
+      let sepayPg = getEffectiveSepayPgPublicStatus(db);
+      if (body?.sepayPg && typeof body.sepayPg === "object") {
+        const envVal =
+          body.sepayPg.env === "production" || body.sepayPg.env === "sandbox" ? body.sepayPg.env : undefined;
+        const merchantIdVal = typeof body.sepayPg.merchantId === "string" ? body.sepayPg.merchantId : undefined;
+        const secretKeyVal = typeof body.sepayPg.secretKey === "string" ? body.sepayPg.secretKey : undefined;
+        sepayPg = updateSepayPgConfig(db, {
+          env: envVal,
+          merchantId: merchantIdVal,
+          secretKey: secretKeyVal,
+        });
+      }
+      return json({ settings: updated, sepayPg }, 200);
     }
 
     if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/grant-credits") {
@@ -1166,9 +1203,37 @@ const server = Bun.serve({
     if (req.method === "POST" && pathname === "/actions") {
       return handleActions(req);
     }
+    if (req.method === "POST" && pathname === SEPAY_PG_IPN_PATH) {
+      const rawBody = await req.text();
+      const ctx = makeCtx(rt);
+      const result = await handleSepayPgIpn(ctx, {
+        rawBody,
+        secretKeyHeader: req.headers.get("x-secret-key"),
+        authorizationHeader: req.headers.get("authorization"),
+        signatureHeader: req.headers.get("x-sepay-signature"),
+        timestampHeader: req.headers.get("x-sepay-timestamp"),
+      });
+      return json(result.body, result.status);
+    }
     if (req.method === "POST" && pathname === SEPAY_WEBHOOK_PATH) {
       const rawBody = await req.text();
       const ctx = makeCtx(rt);
+      let parsedBody: unknown = null;
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        parsedBody = null;
+      }
+      if (req.headers.get("x-secret-key") || isSepayPgIpnBody(parsedBody)) {
+        const result = await handleSepayPgIpn(ctx, {
+          rawBody,
+          secretKeyHeader: req.headers.get("x-secret-key"),
+          authorizationHeader: req.headers.get("authorization"),
+          signatureHeader: req.headers.get("x-sepay-signature"),
+          timestampHeader: req.headers.get("x-sepay-timestamp"),
+        });
+        return json(result.body, result.status);
+      }
       const result = await handleSepayWebhook(ctx, rawBody, req.headers.get("x-sepay-signature"), req.headers.get("x-sepay-timestamp"));
       return json(result.body, result.status);
     }

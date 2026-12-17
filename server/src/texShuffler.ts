@@ -875,10 +875,110 @@ function splitQuestionsInSectionChunk(
   return { leadChunk: chunk, questions: [] };
 }
 
+const FORBIDDEN_PREAMBLE_DEF_RE =
+  /\\(input|include|includeonly|openin|openout|read|write|immediate|catcode|csname|endinput|usepackage|documentclass|InputIfFileExists|lstinputlisting|verbatiminput)(?![A-Za-z])/i;
+
+function readBalancedGroup(src: string, openPos: number, openCh: string, closeCh: string): { text: string; end: number } | null {
+  if (src[openPos] !== openCh) return null;
+  let depth = 0;
+  for (let i = openPos; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === openCh) depth += 1;
+    else if (ch === closeCh) {
+      depth -= 1;
+      if (depth === 0) return { text: src.slice(openPos, i + 1), end: i + 1 };
+    }
+  }
+  return null;
+}
+
+/**
+ * Trích các định nghĩa màu & style TikZ an toàn từ preamble của đề gốc
+ * (\definecolor, \colorlet, \tikzset, \tikzstyle) để chèn kèm vào từng khối
+ * \begin{tikzpicture}...\end{tikzpicture}, giúp biên dịch độc lập không bị lỗi "Undefined color".
+ */
+export function extractSafePreambleDefs(preamble: string): string {
+  if (!preamble.trim()) return "";
+  const cleaned = stripTexComments(preamble);
+  const defs: string[] = [];
+  const seen = new Set<string>();
+  const addDef = (snippet: string) => {
+    const trimmed = snippet.trim();
+    if (!trimmed || FORBIDDEN_PREAMBLE_DEF_RE.test(trimmed)) return;
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    defs.push(trimmed);
+  };
+
+  // 1) \definecolor{name}{model}{spec} (hoặc \definecolor[type]{name}{model}{spec})
+  const defColorRe = /\\definecolor(?:\[[^\]]*\])?\{[^{}]+\}\{[^{}]+\}\{[^{}]+\}/g;
+  for (const m of cleaned.matchAll(defColorRe)) {
+    if (m[0]) addDef(m[0]);
+  }
+
+  // 2) \colorlet{name}{spec}
+  const colorletRe = /\\colorlet\{[^{}]+\}\{[^{}]+\}/g;
+  for (const m of cleaned.matchAll(colorletRe)) {
+    if (m[0]) addDef(m[0]);
+  }
+
+  // 3) \tikzset{...} (hỗ trợ ngoặc nhọn lồng nhau)
+  const tikzsetRe = /\\tikzset\s*\{/g;
+  for (const m of cleaned.matchAll(tikzsetRe)) {
+    const start = m.index ?? 0;
+    const openBrace = start + m[0].length - 1;
+    const grp = readBalancedGroup(cleaned, openBrace, "{", "}");
+    if (grp) addDef(cleaned.slice(start, grp.end));
+  }
+
+  // 4) \tikzstyle{name}=[...];
+  const tikzstyleRe = /\\tikzstyle\{[^{}]+\}\s*=\s*\[/g;
+  for (const m of cleaned.matchAll(tikzstyleRe)) {
+    const start = m.index ?? 0;
+    const openBracket = start + m[0].length - 1;
+    const grp = readBalancedGroup(cleaned, openBracket, "[", "]");
+    if (grp) {
+      let end = grp.end;
+      if (cleaned[end] === ";") end += 1;
+      addDef(cleaned.slice(start, end));
+    }
+  }
+
+  return defs.join("\n");
+}
+
+/**
+ * Chèn các định nghĩa màu/style an toàn vào ngay sau \begin{tikzpicture}[...]
+ * của mỗi khối TikZ (chỉ chèn những dòng mà khối hình chưa có sẵn).
+ */
+export function injectPreambleDefsIntoTikzBlocks(tex: string, preambleDefs: string): string {
+  const defLines = preambleDefs
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!defLines.length || !tex.includes("\\begin{tikzpicture}")) return tex;
+
+  return tex.replace(/\\begin\{tikzpicture\}(?:\s*\[[^\]]*\])?[\s\S]*?\\end\{tikzpicture\}/g, (block) => {
+    const openMatch = /^\\begin\{tikzpicture\}(?:\s*\[[^\]]*\])?/.exec(block);
+    if (!openMatch) return block;
+    const missing = defLines.filter((line) => !block.includes(line));
+    if (!missing.length) return block;
+    const head = openMatch[0];
+    const rest = block.slice(head.length);
+    return `${head}\n${missing.join("\n")}${rest.startsWith("\n") ? rest : `\n${rest}`}`;
+  });
+}
+
 /** Phân tích file .tex bất kỳ để hiển thị Tiền xử lý & Bảng xác nhận đáp án trên Web */
 export function analyzeTexExam(texSource: string, fileName = "de-goc.tex"): TexAnalyzeResponse {
   const cleaned = stripTexComments(texSource);
-  const { preamble, body } = splitPreambleAndBody(cleaned);
+  const { preamble, body: rawBody } = splitPreambleAndBody(cleaned);
+  const safePreambleDefs = extractSafePreambleDefs(preamble);
+  const body = safePreambleDefs ? injectPreambleDefsIntoTikzBlocks(rawBody, safePreambleDefs) : rawBody;
   const hasExTest = /ex_test|\\begin\{ex\}|\\choiceTF|\\shortans/.test(cleaned);
 
   const detectedCode = extractTexExamCode(texSource);
@@ -1466,18 +1566,13 @@ function executeTexShuffleCore(
 
     for (const part of analyzed.parts) {
       const pNum = partNumByKey[part.part] ?? 1;
-      const doPart = part.kind === "essay" ? Boolean(onlySet?.has(pNum)) : onlySet === null || onlySet.has(pNum);
+      // Quy tắc khóa cứng: Phần Tự luận (essay) luôn giữ nguyên thứ tự gốc, không bao giờ trộn
+      const doPart = part.kind === "essay" ? false : onlySet === null || onlySet.has(pNum);
       const overrideKeys = opts.answerKey?.[part.part] ?? opts.answerKey?.[String(pNum)] ?? [];
 
       const working = part.questions.map((q, qi) => {
         const origAns = (overrideKeys[qi] ?? q.answer ?? "").trim();
-        // Không trộn vẫn báo hoán vị đồng nhất để báo cáo/đáp án không
-        // hiểu nhầm là thiếu dữ liệu (shuffleParts: [] giữ nguyên gốc).
-        let perm: number[] = part.kind === "mcq"
-          ? q.options.map((_, idx) => idx)
-          : part.kind === "truefalse"
-            ? q.statements.map((_, idx) => idx)
-            : [];
+        let perm: number[] = [];
         let newOpts = [...q.options];
         let newRawOpts = [...q.rawOptionsTex];
         let newStmts = [...q.statements];

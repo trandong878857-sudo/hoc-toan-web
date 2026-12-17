@@ -24,7 +24,7 @@ const mathJaxDocument = mathjax.document("", {
   OutputJax: new SVG({ fontCache: "local" }),
 });
 
-const nakedCommand = /\\(?:d?frac|tfrac|sqrt|sin|cos|tan|cot|log|ln|lim|sum|prod|int|vec|overline|underline|mathbb|mathcal|mathrm|mathbf|operatorname|infty|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|rho|sigma|Sigma|phi|varphi|omega|Omega|leq|geq|neq|approx|times|cdot|pm|mp|in|notin|subset|subseteq|cup|cap|Rightarrow|Leftrightarrow|begin)\b/g;
+const nakedCommand = /\\(?:displaystyle|d?frac|tfrac|sqrt|sin|cos|tan|cot|log|ln|lim|sum|prod|int|vec|overline|underline|widehat|widetilde|mathbb|mathcal|mathrm|mathbf|operatorname|infty|alpha|beta|gamma|delta|Delta|theta|lambda|mu|pi|rho|sigma|Sigma|phi|varphi|omega|Omega|leq|geq|neq|approx|times|cdot|pm|mp|in|notin|subset|subseteq|cup|cap|parallel|equiv|perp|big|Big|bigg|Bigg|left|right|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow|forall|exists|varnothing|emptyset|angle|triangle|begin)\b/g;
 
 function isEscaped(value: string, index: number) {
   let slashes = 0;
@@ -45,7 +45,16 @@ function splitNakedMath(value: string): MathSegment[] {
   nakedCommand.lastIndex = 0;
   let match = nakedCommand.exec(value);
   while (match) {
-    const start = match.index;
+    let start = match.index;
+    // Nếu ngay trước lệnh quan hệ (\parallel, \equiv, \perp, \in, \notin, \subset, \leq, \geq, \neq, \approx, \to)
+    // có 1 ký hiệu biến đơn (vd: "d \parallel c") thì gộp luôn biến đó vào cùng công thức toán.
+    if (/^\\(?:parallel|equiv|perp|in|notin|subset|subseteq|cup|cap|leq|geq|neq|approx|to|rightarrow|Rightarrow|Leftrightarrow|cdot|times)\b/.test(match[0])) {
+      const before = value.slice(cursor, start);
+      const leadVar = /(?:^|[\s(])([A-Za-z](?:_[A-Za-z0-9]|\^[A-Za-z0-9])?\s*)$/.exec(before);
+      if (leadVar?.[1]) {
+        start -= leadVar[1].length;
+      }
+    }
     if (start > cursor) segments.push({ kind: "text", value: value.slice(cursor, start), display: false });
 
     let end = nakedCommand.lastIndex;
@@ -63,14 +72,26 @@ function splitNakedMath(value: string): MathSegment[] {
         continue;
       }
       if (char === "\\") {
-        const command = value.slice(end).match(/^\\[A-Za-z]+/u)?.[0];
+        const command = value.slice(end).match(/^\\[A-Za-z]+|^\\[,;:! ]/u)?.[0];
         if (command) { end += command.length; continue; }
       }
+      if (char === " ") {
+        // Tiếp nối khi sau khoảng trắng vẫn là lệnh toán hoặc toán tử / biến đơn (vd: "\parallel c", "\lim_{x\to 1} \frac{...}{...}")
+        const rest = value.slice(end + 1);
+        if (/^(?:\\[A-Za-z]+|[=+\-*/<>|()[\]]|[A-Za-z0-9](?:[_^](?:\{[^{}]+\}|[A-Za-z0-9]))?(?=$|[\s.,;:?!)=+\-*/<>]))/.test(rest)) {
+          end += 1;
+          continue;
+        }
+        break;
+      }
+      if (/[=+\-*/<>()[\]|]/.test(char ?? "")) { end += 1; continue; }
       if (!sawGroup && /[A-Za-z0-9]/u.test(char ?? "")) { end += 1; continue; }
+      if (sawGroup && /[A-Za-z0-9]/u.test(char ?? "") && /[\s=+\-*/<>()[\]]$/.test(value.slice(start, end))) { end += 1; continue; }
       break;
     }
+    while (end > start && /\s/.test(value[end - 1] ?? "")) end -= 1;
     const candidate = value.slice(start, end);
-    segments.push({ kind: "math", value: candidate, display: candidate.includes("\\begin"), });
+    segments.push({ kind: "math", value: candidate, display: candidate.includes("\\begin") });
     cursor = end;
     nakedCommand.lastIndex = end;
     match = nakedCommand.exec(value);

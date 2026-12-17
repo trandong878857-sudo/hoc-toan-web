@@ -51,15 +51,34 @@ function mixHex(a: string, b: string, pctA: number): string {
   return `rgb(${mix(r1, r2)}, ${mix(g1, g2)}, ${mix(b1, b2)})`;
 }
 // "orange!12" -> orange pha 12% với trắng; "red!80!black" -> 80% đỏ + 20% đen.
-function tikzColor(spec: string, fallback = "#374151"): string {
+function tikzColor(spec: string, fallback = "#374151", customColors?: Map<string, string>): string {
+  const lookup = (name: string) => customColors?.get(name) ?? BASE_COLORS[name];
   const parts = spec.split("!").map((part) => part.trim());
-  const base = BASE_COLORS[parts[0] ?? ""];
+  const base = lookup(parts[0] ?? "");
   if (!base) return fallback;
   if (parts.length === 1) return base;
   const pct = Number(parts[1]);
   if (!Number.isFinite(pct)) return base;
-  const other = parts[2] ? (BASE_COLORS[parts[2]] ?? "#ffffff") : "#ffffff";
+  const other = parts[2] ? (lookup(parts[2]) ?? "#ffffff") : "#ffffff";
   return mixHex(base, other, pct);
+}
+function parseCustomColorDef(model: string, spec: string): string | null {
+  const m = model.trim();
+  const s = spec.trim();
+  if (m === "HTML" && /^[0-9A-Fa-f]{6}$/.test(s)) return `#${s}`;
+  if (m === "RGB") {
+    const nums = s.split(",").map((v) => Math.max(0, Math.min(255, Math.round(Number(v.trim())))));
+    if (nums.length === 3 && nums.every(Number.isFinite)) {
+      return `#${nums.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  if (m === "rgb") {
+    const nums = s.split(",").map((v) => Math.max(0, Math.min(255, Math.round(Number(v.trim()) * 255))));
+    if (nums.length === 3 && nums.every(Number.isFinite)) {
+      return `#${nums.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  return null;
 }
 function colorFromOptions(options: string, fallback?: string): string | undefined {
   const match = options.match(/(?:^|[,\s])(orange|blue|red|green|gray|grey|black|white|yellow|purple|brown|cyan|magenta)(!\d+(?:!(?:black|white|gray|grey|red|blue|green|orange))?)?/);
@@ -654,13 +673,33 @@ function parseTikz(raw: string): { els: El[]; labels: LabelEl[]; unsupported: bo
     if (match[1] && match[2] !== undefined) ctx.macros.set(match[1], match[2]);
   }
   code = code.replace(/\\newcommand\{\\[A-Za-z]+\}\s*\{[^{}]*\}/g, "");
+  // Strip các định nghĩa màu/style được chèn từ preamble để bộ vẽ SVG fallback không vấp,
+  // đồng thời giữ nguyên trong `code` gốc gửi lên server (getTikzImage) để pdflatex render 100% đúng màu.
+  const customColors = new Map<string, string>();
+  code = code.replace(/\\definecolor(?:\[[^\]]*\])?\{([^{}]+)\}\{([^{}]+)\}\{([^{}]+)\}/g, (_m, name: string, model: string, spec: string) => {
+    const hex = parseCustomColorDef(model, spec);
+    if (hex) customColors.set(name.trim(), hex);
+    return "";
+  });
+  code = code.replace(/\\colorlet\{([^{}]+)\}\{([^{}]+)\}/g, (_m, name: string, spec: string) => {
+    const resolved = tikzColor(spec.trim(), "", customColors);
+    if (resolved) customColors.set(name.trim(), resolved);
+    return "";
+  });
+  for (const m of code.matchAll(/\\tikzset\s*\{/g)) {
+    const openBrace = (m.index ?? 0) + m[0].length - 1;
+    const grp = readBalanced(code, openBrace, "{", "}");
+    if (grp) {
+      code = code.slice(0, m.index ?? 0) + " ".repeat(grp.end - (m.index ?? 0)) + code.slice(grp.end);
+    }
+  }
   for (const match of code.matchAll(/\\tikzstyle\{([^}]+)\}\s*=\s*\[/g)) {
     const name = match[1];
     const openAt = (match.index ?? 0) + match[0].length - 1;
     const group = readBalanced(code, openAt, "[", "]");
     if (name && group) ctx.styles.set(name, group.content);
   }
-  code = code.replace(/\\tikzstyle\{[^}]+\}\s*=\s*\[[^\]]*\]/g, "");
+  code = code.replace(/\\tikzstyle\{[^}]+\}\s*=\s*\[[^\]]*\];?/g, "");
   code = code.replace(/\\begin\{tikzpicture\}(?:\[[^\]]*\])?/g, "").replace(/\\end\{tikzpicture\}/g, "");
   processChunk(code, ctx);
   return { els: ctx.els, labels: ctx.labels, unsupported: ctx.unsupported };

@@ -5,9 +5,10 @@
 // QuestionBank → ExamLibrary → QuestionBank. Hành vi giữ y hệt, chỉ đổi
 // chỗ ở; ExamShareLinkSource/BankExam định nghĩa lại tại đây từ cùng kiểu
 // ApiResponse để file này không import ngược QuestionBank.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, examShareUrl, type ApiResponse, type ExamShareLinkConfig, type ExamShareLinkConfigPatch, type ExamShareLinkItem, type ExamShareResultVisibility } from "./api";
+import { MathText } from "./MathText";
 import { qrcodegen } from "./qrcodegen";
 import { formatActionError, toast } from "./Toast";
 
@@ -209,18 +210,326 @@ function ShareLinkConfigForm({ draft, onChange, editing, onSubmit, submitting, s
 
 const attemptStatusLabel = (status: string): string => status === "submitted" ? "Đã nộp" : status === "in_progress" ? "Đang làm" : status === "auto_submitted" ? "Tự nộp" : status === "expired" ? "Hết hạn" : status;
 
+function EssayGradingModal({
+  attemptId,
+  linkId,
+  onClose,
+}: {
+  attemptId: number;
+  linkId: number;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const detail = useQuery({
+    queryKey: ["exam-attempt-essay-detail", attemptId],
+    queryFn: () => api.getExamAttemptEssayDetail({ attemptId }),
+  });
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [photoIdx, setPhotoIdx] = useState(0);
+  const [rotation, setRotation] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [drafts, setDrafts] = useState<Record<number, { scoreText: string; comment: string }>>({});
+
+  useEffect(() => {
+    const essays = detail.data?.essays;
+    if (!essays) return;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const e of essays) {
+        if (!next[e.questionId]) {
+          next[e.questionId] = {
+            scoreText: e.awardedPointsHundredths !== null ? String(Number((e.awardedPointsHundredths / 100).toFixed(2))) : "",
+            comment: e.comment ?? "",
+          };
+        }
+      }
+      return next;
+    });
+  }, [detail.data]);
+
+  useEffect(() => {
+    setPhotoIdx(0);
+    setRotation(0);
+    setZoomed(false);
+  }, [activeIdx]);
+
+  const essays = detail.data?.essays ?? [];
+  const current = essays[activeIdx] ?? essays[0] ?? null;
+
+  const aiSuggest = useMutation({
+    mutationFn: (questionId: number) => api.aiGradeEssayAnswer({ attemptId, questionId }),
+    onSuccess: (res, questionId) => {
+      setDrafts((prev) => ({
+        ...prev,
+        [questionId]: {
+          scoreText: String(Number((res.suggestedPointsHundredths / 100).toFixed(2))),
+          comment: res.comment,
+        },
+      }));
+      toast.success("AI đã gợi ý điểm", `Đề xuất ${fmtShareScore(res.suggestedPointsHundredths)}/${fmtShareScore(res.maxPointsHundredths)}đ — thầy/cô kiểm tra lại trước khi chốt.`);
+    },
+    onError: (err) => toast.fromError(err, "AI chưa gợi ý được điểm"),
+  });
+
+  const saveAll = useMutation({
+    mutationFn: () => {
+      const grades = essays.map((e) => {
+        const d = drafts[e.questionId] ?? { scoreText: "0", comment: "" };
+        const parsed = Number(String(d.scoreText).replace(",", "."));
+        const rawH = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : 0;
+        const clampedH = Math.max(0, Math.min(e.maxPointsHundredths, rawH));
+        return {
+          questionId: e.questionId,
+          pointsHundredths: clampedH,
+          comment: d.comment.trim(),
+        };
+      });
+      return api.saveTeacherEssayGrades({ attemptId, grades });
+    },
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: ["exam-link-results", linkId] });
+      await queryClient.invalidateQueries({ queryKey: ["exam-attempt-essay-detail", attemptId] });
+      toast.success("Đã chốt điểm Tự luận", `Tổng điểm mới: ${fmtShareScore(res.score)} / ${fmtShareScore(res.total)}đ.`);
+      onClose();
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được điểm Tự luận"),
+  });
+
+  const objScore = detail.data?.objectiveScore ?? 0;
+  const objTotal = detail.data?.objectiveTotal ?? 0;
+  const essayDraftSum = essays.reduce((sum, e) => {
+    const d = drafts[e.questionId];
+    const parsed = Number(String(d?.scoreText ?? "").replace(",", "."));
+    const h = Number.isFinite(parsed) && parsed >= 0 ? Math.min(e.maxPointsHundredths, Math.round(parsed * 100)) : 0;
+    return sum + h;
+  }, 0);
+  const essayMaxSum = essays.reduce((sum, e) => sum + e.maxPointsHundredths, 0);
+  const previewTotal = Math.min(1000, objScore + essayDraftSum);
+  const previewMax = Math.min(1000, objTotal + essayMaxSum);
+
+  return (
+    <div className="essay-grading-backdrop" role="dialog" aria-modal="true" aria-label="Chấm bài Tự luận">
+      <div className="essay-grading-modal">
+        <header className="essay-grading-head">
+          <div>
+            <b>Chấm Tự luận · {detail.data?.studentName || "Học sinh"}{detail.data?.studentClass ? ` (${detail.data.studentClass})` : ""}</b>
+            <small>
+              Trắc nghiệm: <b>{fmtShareScore(objScore)}/{fmtShareScore(objTotal)}đ</b> · Tự luận: <b>{fmtShareScore(essayDraftSum)}/{fmtShareScore(essayMaxSum)}đ</b> · Tổng: <b>{fmtShareScore(previewTotal)}/{fmtShareScore(previewMax)}đ</b>
+            </small>
+          </div>
+          <button type="button" className="text-button" onClick={onClose}>Đóng ✕</button>
+        </header>
+
+        {detail.isPending ? (
+          <div className="loading" style={{ padding: 24 }}>Đang tải bài làm Tự luận…</div>
+        ) : detail.error || !detail.data ? (
+          <p className="error" style={{ padding: 16 }}>{String(detail.error ?? "Không tải được bài làm.")}</p>
+        ) : !current ? (
+          <p className="form-note" style={{ padding: 16 }}>Bài nộp này không có câu Tự luận.</p>
+        ) : (
+          <>
+            {essays.length > 1 ? (
+              <div className="essay-grading-tabs">
+                {essays.map((e, i) => (
+                  <button
+                    key={e.questionId}
+                    type="button"
+                    className={i === activeIdx ? "primary" : "secondary"}
+                    onClick={() => setActiveIdx(i)}
+                  >
+                    Câu {e.position} ({drafts[e.questionId]?.scoreText ? `${drafts[e.questionId]?.scoreText}đ` : `/${fmtShareScore(e.maxPointsHundredths)}đ`})
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="essay-grading-grid">
+              {/* Cột trái: Ảnh bài làm của học sinh (phóng to / xoay 90° chỉ 1 chạm) */}
+              <div className="essay-grading-left">
+                <div className="essay-photo-toolbar">
+                  <span>Ảnh bài làm ({current.photos.length})</span>
+                  {current.photos.length > 0 ? (
+                    <div className="row-actions" style={{ gap: 6 }}>
+                      <button type="button" className="secondary" onClick={() => setZoomed((z) => !z)}>
+                        {zoomed ? "Thu nhỏ" : "🔍 Phóng to"}
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setRotation((r) => (r + 90) % 360)}>
+                        ↻ Xoay 90°
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {current.photos.length > 0 ? (
+                  <>
+                    <div className={`essay-photo-stage${zoomed ? " is-zoomed" : ""}`}>
+                      <img
+                        src={current.photos[photoIdx]?.url ?? current.photos[0]?.url}
+                        alt={`Bài làm câu ${current.position}`}
+                        style={{ transform: `rotate(${rotation}deg)` }}
+                        onClick={() => setZoomed((z) => !z)}
+                      />
+                    </div>
+                    {current.photos.length > 1 ? (
+                      <div className="essay-photo-strip">
+                        {current.photos.map((p, idx) => (
+                          <button
+                            key={p.key || idx}
+                            type="button"
+                            className={`essay-strip-btn${idx === photoIdx ? " active" : ""}`}
+                            onClick={() => { setPhotoIdx(idx); setRotation(0); }}
+                          >
+                            <img src={p.url} alt={`Trang ${idx + 1}`} />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="form-note">Học sinh không gửi ảnh chụp cho câu này.</p>
+                )}
+                {current.studentText.trim() ? (
+                  <div className="essay-student-text-box">
+                    <b>Lời giải gõ chữ của học sinh:</b>
+                    <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{current.studentText}</div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Cột phải: Đề bài + Biểu điểm chuẩn + Chấm điểm + AI gợi ý */}
+              <div className="essay-grading-right">
+                <div className="essay-rubric-card">
+                  <b>Câu {current.position} (tối đa {fmtShareScore(current.maxPointsHundredths)}đ)</b>
+                  <div style={{ marginTop: 6 }}><MathText>{current.promptTex}</MathText></div>
+                </div>
+
+                <div className="essay-rubric-card rubric">
+                  <b>Biểu điểm &amp; Đáp án chuẩn</b>
+                  <div style={{ marginTop: 6 }}>
+                    {current.explanationTex ? <MathText>{current.explanationTex}</MathText> : <span className="form-note">Chưa nhập biểu điểm.</span>}
+                  </div>
+                </div>
+
+                <div className="essay-score-form">
+                  <label className="essay-score-field">
+                    <span>Điểm câu {current.position} (tối đa {fmtShareScore(current.maxPointsHundredths)}đ)</span>
+                    <div className="essay-score-input-row">
+                      <input
+                        type="number"
+                        min={0}
+                        max={Number((current.maxPointsHundredths / 100).toFixed(2))}
+                        step={0.25}
+                        value={drafts[current.questionId]?.scoreText ?? ""}
+                        placeholder="0"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const maxF = current.maxPointsHundredths / 100;
+                          const num = Number(raw);
+                          const val = raw !== "" && Number.isFinite(num) && num > maxF ? String(Number(maxF.toFixed(2))) : raw;
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [current.questionId]: {
+                              scoreText: val,
+                              comment: prev[current.questionId]?.comment ?? "",
+                            },
+                          }));
+                        }}
+                      />
+                      <span>/ {fmtShareScore(current.maxPointsHundredths)}đ</span>
+                    </div>
+                  </label>
+
+                  <label className="essay-score-field">
+                    <span>Nhận xét ngắn (1–2 dòng)</span>
+                    <textarea
+                      rows={2}
+                      maxLength={600}
+                      value={drafts[current.questionId]?.comment ?? ""}
+                      placeholder="Vd: Tìm đúng q = 3 (+0,5đ), thiếu điều kiện kết luận."
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [current.questionId]: {
+                            scoreText: prev[current.questionId]?.scoreText ?? "",
+                            comment: text,
+                          },
+                        }));
+                      }}
+                    />
+                  </label>
+
+                  <div className="row-actions" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={aiSuggest.isPending}
+                      onClick={() => aiSuggest.mutate(current.questionId)}
+                    >
+                      {aiSuggest.isPending ? "Đang phân tích ảnh…" : "✨ AI chấm gợi ý"}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={saveAll.isPending}
+                      onClick={() => saveAll.mutate()}
+                    >
+                      {saveAll.isPending ? "Đang lưu…" : "Chốt điểm"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ShareLinkResults({ linkId }: { linkId: number }) {
   const results = useQuery({ queryKey: ["exam-link-results", linkId], queryFn: () => api.getExamLinkResults({ linkId }) });
+  const [gradingAttemptId, setGradingAttemptId] = useState<number | null>(null);
   if (results.isPending) return <div className="loading">Đang tải kết quả…</div>;
   if (results.error || !results.data) return <p className="error">{String(results.error)}</p>;
   const rows = results.data.results ?? [];
   if (!rows.length) return <p className="form-note">Chưa có học sinh nào mở link này để làm bài.</p>;
   const submitted = rows.filter((row) => row.status === "submitted" || row.status === "auto_submitted").length;
+  const pendingEssays = rows.filter((row) => row.essayStatus === "pending_essay").length;
   return <>
-    <p className="form-note">{rows.length} lượt làm bài · {submitted} lượt đã nộp.</p>
+    <p className="form-note">
+      {rows.length} lượt làm bài · {submitted} lượt đã nộp
+      {pendingEssays > 0 ? <> · <b style={{ color: "#c2410c" }}>{pendingEssays} bài chờ chấm Tự luận</b></> : null}.
+    </p>
     <div className="share-results-wrap"><table className="share-results-table"><thead><tr><th>Học sinh</th><th>Lớp</th><th>Email</th><th>Trạng thái</th><th>Điểm</th><th>Chuyển tab</th><th>Bắt đầu</th><th>Nộp bài</th></tr></thead><tbody>
-      {rows.map((row, index) => <tr key={`${row.attemptId}-${index}`}><td>{row.studentName}{row.isGuest ? " (khách)" : ""}</td><td>{row.studentClass ?? "—"}</td><td>{row.studentEmail ?? "—"}</td><td>{attemptStatusLabel(row.status)}</td><td>{typeof row.score === "number" && typeof row.total === "number" ? `${fmtShareScore(row.score)}/${fmtShareScore(row.total)}` : "—"}</td><td>{row.tabSwitchCount}</td><td>{fmtShareDateTime(row.startedAt)}</td><td>{fmtShareDateTime(row.submittedAt)}</td></tr>)}
+      {rows.map((row, index) => <tr key={`${row.attemptId}-${index}`}>
+        <td>
+          <span>{row.studentName}{row.isGuest ? " (khách)" : ""}</span>
+          {row.essayStatus === "pending_essay" ? (
+            <button type="button" className="essay-pending-badge" onClick={() => setGradingAttemptId(row.attemptId)}>Chờ chấm TL</button>
+          ) : row.essayStatus === "graded" ? (
+            <button type="button" className="essay-graded-badge" onClick={() => setGradingAttemptId(row.attemptId)}>Đã chấm TL</button>
+          ) : null}
+        </td>
+        <td>{row.studentClass ?? "—"}</td>
+        <td>{row.studentEmail ?? "—"}</td>
+        <td>{attemptStatusLabel(row.status)}</td>
+        <td>
+          {typeof row.score === "number" && typeof row.total === "number"
+            ? `${fmtShareScore(row.score)}/${fmtShareScore(row.total)}${row.essayStatus === "pending_essay" ? " (TN)" : ""}`
+            : "—"}
+        </td>
+        <td>{row.tabSwitchCount}</td>
+        <td>{fmtShareDateTime(row.startedAt)}</td>
+        <td>{fmtShareDateTime(row.submittedAt)}</td>
+      </tr>)}
     </tbody></table></div>
+    {gradingAttemptId !== null ? (
+      <EssayGradingModal
+        attemptId={gradingAttemptId}
+        linkId={linkId}
+        onClose={() => setGradingAttemptId(null)}
+      />
+    ) : null}
   </>;
 }
 
