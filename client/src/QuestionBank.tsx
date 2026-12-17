@@ -11,6 +11,7 @@ import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_M
 import { BASIC_CLASS_PRESETS, ClassSelect, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
 import { formatActionError, toast } from "./Toast";
 import { ExamShareCodePanel, ExamShareLinksPanel, fmtShareScore } from "./ExamSharePanels";
+import { lessonsForExamPeriod, nextMilestone, type GradeCode } from "./schoolYear";
 import { ExamLibrary } from "./ExamLibrary";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp"; // Đợt 2 (05/12): tab "Thư viện đề" gộp vào mục Ngân hàng — ExamLibrary ở file riêng nên không tạo vòng import tròn (panel chia sẻ đã tách sang ./ExamSharePanels)
 
@@ -182,6 +183,25 @@ function detectCurrentSchoolPeriod(now = new Date()): {
   const month = now.getMonth() + 1;
   const day = now.getDate();
   const schoolYear = now.getMonth() >= 7 ? `${year} – ${year + 1}` : `${year - 1} – ${year}`;
+
+  // Trong năm học 2026–2027 (Khung Tây Ninh QĐ 14919/QĐ-UBND), bám đúng mốc trong schoolYear.ts.
+  const is20262027 = now >= new Date(2026, 7, 1) && now <= new Date(2027, 6, 31);
+  if (is20262027) {
+    const upcoming = nextMilestone(null, now);
+    const mapped: "GK1" | "HK1" | "GK2" | "HK2" =
+      upcoming?.id === "gk1" ? "GK1"
+      : upcoming?.id === "ck1" ? "HK1"
+      : upcoming?.id === "gk2" ? "GK2"
+      : "HK2";
+    const meta = {
+      GK1: { label: "Kiểm tra Giữa học kỳ I", defaultTitle: `Đề kiểm tra Giữa kỳ I — Năm học ${schoolYear}` },
+      HK1: { label: "Kiểm tra Cuối học kỳ I", defaultTitle: `Đề kiểm tra Học kỳ I — Năm học ${schoolYear}` },
+      GK2: { label: "Kiểm tra Giữa học kỳ II", defaultTitle: `Đề kiểm tra Giữa kỳ II — Năm học ${schoolYear}` },
+      HK2: { label: "Kiểm tra Cuối học kỳ II", defaultTitle: `Đề kiểm tra Học kỳ II — Năm học ${schoolYear}` },
+    }[mapped];
+    return { code: mapped, label: meta.label, defaultTitle: meta.defaultTitle, durationMinutes: 90, schoolYear };
+  }
+
   if (month >= 8 && (month < 11 || (month === 11 && day <= 15))) {
     return {
       code: "GK1",
@@ -230,35 +250,68 @@ function getPeriodOptionList(schoolYear: string): { code: SchoolPeriodCode; labe
   ];
 }
 
+function isChuyenDeLesson(lesson: BankLesson): boolean {
+  return /chuyên\s*đề/i.test(lesson.chapter ?? "") || /chuyên\s*đề/i.test(lesson.title ?? "");
+}
+
+function parseGradeCodeFromBank(grade: string | undefined): GradeCode | null {
+  const m = (grade ?? "").match(/\b(10|11|12)\b/);
+  return (m?.[1] as GradeCode | undefined) ?? null;
+}
+
+function parseLessonNumberFromTitle(title: string): number | null {
+  const m = title.match(/(?:^|\b)(?:Bài|B)\s*(\d+)\b/i);
+  return m?.[1] ? Number(m[1]) : null;
+}
+
 function selectLessonsForPeriod(gradeLessons: BankLesson[], period: SchoolPeriodCode): BankLesson[] {
-  const ordered = chapterGroups(gradeLessons).flatMap((g) => g.lessons);
-  const n = ordered.length;
-  if (n === 0) return [];
+  const orderedAll = chapterGroups(gradeLessons).flatMap((g) => g.lessons);
+  if (orderedAll.length === 0) return [];
   const effective: SchoolPeriodCode = period === "CUSTOM" ? detectCurrentSchoolPeriod().code : period;
+
+  // Tuyệt đối không đưa bài Chuyên đề vào phạm vi ôn / ma trận GK & CK.
+  const isTermExam = effective === "GK1" || effective === "HK1" || effective === "GK2" || effective === "HK2";
+  const ordered = isTermExam ? orderedAll.filter((item) => !isChuyenDeLesson(item)) : orderedAll;
+  const pool = ordered.length > 0 ? ordered : orderedAll;
+  const n = pool.length;
+
+  if (isTermExam) {
+    const gradeCode = parseGradeCodeFromBank(pool[0]?.grade);
+    if (gradeCode) {
+      const ppctRefs = lessonsForExamPeriod(gradeCode, effective);
+      const targetNumbers = new Set(ppctRefs.map((ref) => ref.lesson));
+      const matched = pool.filter((item) => {
+        const num = parseLessonNumberFromTitle(item.title);
+        return num !== null && targetNumbers.has(num);
+      });
+      if (matched.length > 0) return matched;
+    }
+  }
+
   if (effective === "GK1") {
-    return ordered.slice(0, Math.max(2, Math.min(n, Math.ceil(n * 0.28))));
+    return pool.slice(0, Math.max(2, Math.min(n, Math.ceil(n * 0.28))));
   }
   if (effective === "HK1") {
-    return ordered.slice(0, Math.max(3, Math.min(n, Math.ceil(n * 0.5))));
+    return pool.slice(0, Math.max(3, Math.min(n, Math.ceil(n * 0.5))));
   }
   if (effective === "GK2") {
     const start = Math.min(n - 1, Math.floor(n * 0.5));
     const end = Math.max(start + 2, Math.min(n, Math.ceil(n * 0.75)));
-    return ordered.slice(start, end);
+    return pool.slice(start, end);
   }
   if (effective === "HK2") {
     const start = Math.min(n - 1, Math.floor(n * 0.5));
-    return ordered.slice(start);
+    return pool.slice(start);
   }
   if (effective === "TX") {
-    return ordered.slice(0, Math.min(n, 3));
+    return pool.slice(0, Math.min(n, 3));
   }
   // THPT: lấy đại diện toàn khối (tối đa 8 bài rải đều nếu danh mục dài)
-  if (n <= 8) return ordered;
+  if (n <= 8) return pool;
   const picked: BankLesson[] = [];
   for (let i = 0; i < 8; i += 1) {
     const idx = Math.min(n - 1, Math.round((i * (n - 1)) / 7));
-    const item = ordered[idx];
+    const item = pool[idx];
     if (item && !picked.some((p) => p.id === item.id)) picked.push(item);
   }
   return picked;

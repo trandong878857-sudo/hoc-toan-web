@@ -4528,3 +4528,36 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-size: .83rem;
   padding: 7px 10px;
 }
+
+/* Nhãn Nước rút ôn thi & ghi chú lịch trường trên StudentMilestones */
+.milestone-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.milestone-sprint-card {
+  border-color: color-mix(in srgb, #ea580c 45%, var(--border));
+  background: color-mix(in srgb, #ea580c 5%, var(--surface));
+}
+.milestone-sprint-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 800;
+  background: #ffedd5;
+  color: #c2410c;
+}
+[data-theme="dark"] .milestone-sprint-badge {
+  background: rgba(234, 88, 12, 0.22);
+  color: #fdba74;
+}
+.milestone-school-note {
+  font-size: .84rem;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.4;
+}

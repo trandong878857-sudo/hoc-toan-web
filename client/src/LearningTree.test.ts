@@ -1,7 +1,7 @@
 // Kiểm cây học tập — đối chiếu dữ liệu thật khóa 18 ngày 10/12/2026:
 // 20 bài (B1–B8, B9 tách đôi Phần 1/Phần 2, B10–B19), chỉ 2 bài B9 có
-// video; tuần 14 HK1 học C3 · B9; CK1 còn 25 ngày, V-ACT đợt 1 còn 108,
-// tốt nghiệp còn 183 ngày.
+// video; tuần 14 HK1 học C3 · B9–B10; CK1 (28/12) còn 18 ngày, V-ACT đợt 1
+// còn 108 ngày, tốt nghiệp còn 183 ngày.
 import { describe, expect, it } from "bun:test";
 import {
   bestAttempt,
@@ -78,8 +78,8 @@ describe("groupCourseLessons", () => {
 });
 
 describe("currentLessonCodes", () => {
-  it("10/12/2026 tuần 14 HK1 → bài 12.9", () => {
-    expect(currentLessonCodes("12", new Date(2026, 11, 10))).toEqual(["12.9"]);
+  it("10/12/2026 tuần 14 HK1 → bài 12.9, 12.10", () => {
+    expect(currentLessonCodes("12", new Date(2026, 11, 10))).toEqual(["12.9", "12.10"]);
   });
   it("ngoài năm học → []", () => {
     expect(currentLessonCodes("12", new Date(2026, 7, 1))).toEqual([]);
@@ -116,7 +116,7 @@ describe("treeFlags", () => {
     const flags = treeFlags("12", new Date(2026, 11, 10));
     expect(flags.map((f) => f.id)).toEqual(["ck1", "gk2", "vact-1", "ck2", "tot-nghiep"]);
     expect(flags[0]!.afterChapter).toBe(3);
-    expect(flags[0]!.daysLeft).toBe(25);
+    expect(flags[0]!.daysLeft).toBe(18);
     expect(flags[1]!.afterChapter).toBe(4);
     expect(flags[2]!.afterChapter).toBe(6);
     expect(flags[2]!.daysLeft).toBe(108);
