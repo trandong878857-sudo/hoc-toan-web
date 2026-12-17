@@ -25,6 +25,7 @@ import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texSh
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import { seedFormulaCards } from "../adaptive/formulaService";
+import { ensureStudentPlusSchema } from "../studentPlusService";
 import {
   createOwnerSession,
   isOwnerConfigured,
@@ -49,6 +50,7 @@ const ACTION_TIMEOUT_MS = 3_600_000;
 
 const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
+ensureStudentPlusSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
@@ -1189,8 +1191,6 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
 
 const server = Bun.serve({
   port: PORT,
-  // Ảnh bài làm Tự luận (tối đa 3 ảnh/câu, mỗi ảnh <=10MB) + video: cần body >= 15MB.
-  maxRequestBodySize: 128 * 1024 * 1024,
   hostname: "0.0.0.0",
   async fetch(req) {
     const url = new URL(req.url);

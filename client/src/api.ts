@@ -127,3 +127,11 @@ export type SubmitFormulaDrillAnswerResponse = ShimApiResponse<typeof api, "subm
 export type FormulaHandbookRequest = ShimApiRequest<typeof api, "listFormulaHandbook">;
 export type FormulaHandbookResponse = ShimApiResponse<typeof api, "listFormulaHandbook">;
 export type FormulaHandbookCard = FormulaHandbookResponse["cards"][number];
+
+// ===== Thu phí Học sinh Plus =====
+export type StudentPlusStatus = ShimApiResponse<typeof api, "getStudentPlusStatus">;
+export type StudentPlusPackageItem = StudentPlusStatus["packages"][number];
+export type UnlockQuestionExplanationResponse = ShimApiResponse<typeof api, "unlockQuestionExplanation">;
+export type CreateStudentPlusOrderResponse = ShimApiResponse<typeof api, "createStudentPlusOrder">;
+export type StudentPlusOrderStatusResponse = ShimApiResponse<typeof api, "getStudentPlusOrderStatus">;
+export type StudentPlusAdminOverview = ShimApiResponse<typeof api, "getStudentPlusAdminOverview">;

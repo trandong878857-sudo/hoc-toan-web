@@ -7,6 +7,23 @@ import {
   tryFulfillSepayPgShuffleOrder,
   tryFulfillSepayShuffleOrder,
 } from "./shuffleService";
+import {
+  adminMarkStudentPlusOrderPaid,
+  checkAndConsumeAiTurnQuota,
+  checkAndConsumeEssayAiGradeQuota,
+  checkAndConsumeSelfExamQuota,
+  checkAndUnlockExplanationQuota,
+  createStudentPlusOrder,
+  ensureStudentPlusSchema,
+  generateUniqueOrderCodeAcrossAllTables,
+  getStudentPlusAdminOverview,
+  getStudentPlusOrderStatus,
+  getStudentPlusStatus,
+  grantStudentPlusDays,
+  tryFulfillSepayPgStudentPlusOrder,
+  tryFulfillSepayStudentPlusOrder,
+  updateStudentPlusSettings,
+} from "./studentPlusService";
 import { Privileged } from "../.generated/privileged.contract";
 import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
 import {
@@ -20,7 +37,7 @@ import {
   verifySepaySignature,
 } from "./sepay";
 export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
-import { buildVietQrPayload, normalizeBankAccount, randomOrderCode, VIETQR_BANKS } from "./vietqr";
+import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or } from "drizzle-orm";
 import * as schema from "./schema";
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
@@ -6425,6 +6442,8 @@ const shareAttemptResultSchema = z.object({
   maxPointsHundredths: z.number().optional(),
   answerTex: z.string(),
   explanationTex: z.string(),
+  explanationLocked: z.boolean().optional(),
+  questionKey: z.string().optional(),
   isEssay: z.boolean().optional(),
   essayGraded: z.boolean().optional(),
   essayComment: z.string().optional(),
@@ -6826,6 +6845,30 @@ function filterShareAttemptResults(attempt: ExamAttemptRow, closeAtMs: number | 
     return { ...rest, answerTex: "", explanationTex: "" };
   });
   return { score: scoreHundredths, total: totalHundredths, results: filtered, scoreHidden: false, visibleAfter: null };
+}
+
+function applySelfServiceExplanationGate(
+  db: unknown,
+  link: ExamShareLinkRow,
+  attempt: ExamAttemptRow,
+  results: ShareAttemptResultItem[],
+): ShareAttemptResultItem[] {
+  // Mọi lượt làm bài qua link giáo viên giao (isSelfService === false) không bao giờ bị khóa lời giải.
+  if (!link.isSelfService || attempt.studentId === null) return results;
+  const plusStatus = getStudentPlusStatus(db, attempt.studentId);
+  if (plusStatus.isPlus) return results;
+  const unlockedSet = new Set(plusStatus.quotasToday.unlockedExplanationKeys);
+  const keyPrefix = link.libraryExamId !== null ? "library" : "bank";
+  return results.map((item) => {
+    const questionKey = `${keyPrefix}:${item.questionId}`;
+    if (!item.explanationTex.trim()) {
+      return { ...item, explanationLocked: false, questionKey };
+    }
+    if (unlockedSet.has(questionKey)) {
+      return { ...item, explanationLocked: false, questionKey };
+    }
+    return { ...item, explanationTex: "", explanationLocked: true, questionKey };
+  });
 }
 
 // Dựng danh sách câu hỏi hiển thị cho một lượt làm bài: đúng thứ tự câu đã
@@ -10549,7 +10592,7 @@ export const Actions = {
         .orderBy(desc(schema.orders.createdAt));
       const reusable = pendings.find((row) => row.orderCode && normalizeEmail(row.learnerEmail) === learnerEmail && row.expiresAt && row.expiresAt.getTime() > now.getTime());
       if (reusable) return orderCheckoutResponse(ctx, course, reusable);
-      const orderCode = randomOrderCode();
+      const orderCode = generateUniqueOrderCodeAcrossAllTables(db);
       const expiresAt = new Date(now.getTime() + ORDER_EXPIRY_MS);
       const [inserted] = await db.insert(schema.orders).values({
         courseId: args.courseId, learnerName, learnerEmail, amountVnd: course.priceVnd,
@@ -18730,10 +18773,18 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         eq(schema.examShareLinks.showAnswers, true),
         eq(schema.examShareLinks.hideWrongAnswers, false),
       )).orderBy(asc(schema.examShareLinks.id)).limit(1);
-      if (existing) return { linkId: existing.id, token: existing.token };
+      if (existing) {
+        if (!existing.isSelfService) {
+          try {
+            await db.update(schema.examShareLinks).set({ isSelfService: true }).where(eq(schema.examShareLinks.id, existing.id));
+          } catch { /* bỏ qua */ }
+        }
+        return { linkId: existing.id, token: existing.token };
+      }
       const newToken = randomLinkToken();
       const [inserted] = await db.insert(schema.examShareLinks).values({
         examId: null, libraryExamId: exam.id, token: newToken, enabled: true, ownerId: linkOwnerId,
+        isSelfService: true,
         shuffleQuestions: true, shuffleOptions: true,
         monitorTabSwitch: true, maxTabSwitches: null,
         openAt: null, closeAt: null,
@@ -19403,6 +19454,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         if (!guestName) throw new Error("Hãy nhập họ và tên để làm bài.");
         if (!guestClass) throw new Error("Hãy nhập lớp để làm bài.");
         await assertLinkOpenForNewAttempt();
+        if (link.isSelfService && loggedIn) {
+          const examQuota = checkAndConsumeSelfExamQuota(db, loggedIn.id);
+          if (!examQuota.allowed) {
+            throw new Error(
+              `Hôm nay em đã dùng hết ${examQuota.limit} lượt tự luyện đề miễn phí. Nâng cấp Học sinh Plus để luyện đề không giới hạn hoặc quay lại vào ngày mai nhé.`,
+            );
+          }
+        }
         const guestToken = randomLinkToken();
         const created = await buildNewAttempt({ studentId: loggedIn?.id ?? null, guestName, guestClass, guestTokenHash: await sha256Hex(guestToken) });
         return { alreadySubmitted: false, attemptId: created.attemptId, deadlineAt: created.deadlineMs, questions: created.questions, savedAnswers: {}, tabSwitchCount: 0, resumed: false, guestToken, guestName, guestClass };
@@ -19415,6 +19474,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         .orderBy(desc(schema.examAttempts.id)).limit(1);
       if (existing) return resume(existing);
       await assertLinkOpenForNewAttempt();
+      if (link.isSelfService) {
+        const examQuota = checkAndConsumeSelfExamQuota(db, student.id);
+        if (!examQuota.allowed) {
+          throw new Error(
+            `Hôm nay em đã dùng hết ${examQuota.limit} lượt tự luyện đề miễn phí. Nâng cấp Học sinh Plus để luyện đề không giới hạn hoặc quay lại vào ngày mai nhé.`,
+          );
+        }
+      }
       const created = await buildNewAttempt({ studentId: student.id, guestName: null, guestClass: null, guestTokenHash: null });
       return { alreadySubmitted: false, attemptId: created.attemptId, deadlineAt: created.deadlineMs, questions: created.questions, savedAnswers: {}, tabSwitchCount: 0, resumed: false, guestToken: null, guestName: null, guestClass: null };
     },
@@ -19523,15 +19590,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const { attempt, link } = await loadShareAttemptByAccess(ctx, args.attemptId, { sessionToken: args.sessionToken, guestToken: args.guestToken });
       const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
+      const db = ctx.db<typeof schema>();
       const respond = (graded: { scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }, submitted: boolean, autoSubmitted: boolean) => {
         const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
+        const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
         const essaySummary = summarizeAttemptEssay(graded.results);
         return {
           submitted,
           autoSubmitted,
           score: filtered.score,
           total: filtered.total,
-          results: filtered.results,
+          results: gatedResults,
           scoreHidden: filtered.scoreHidden,
           visibleAfter: filtered.visibleAfter,
           essayStatus: essaySummary.essayStatus,
@@ -19580,11 +19649,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const graded = await finalizeExamAttempt(ctx, attempt, link, attempt.status === "submitted" ? "submitted" : "auto_submitted");
       const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
       const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
+      const db = ctx.db<typeof schema>();
+      const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
       const essaySummary = summarizeAttemptEssay(graded.results);
       return {
         status: attempt.status, submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
         tabSwitchCount: attempt.tabSwitchCount, score: filtered.score, total: filtered.total,
-        results: filtered.results, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter,
+        results: gatedResults, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter,
         essayStatus: essaySummary.essayStatus,
         objectiveScore: filtered.scoreHidden ? null : essaySummary.objectiveScore,
         objectiveTotal: filtered.scoreHidden ? null : essaySummary.objectiveTotal,
@@ -20303,6 +20374,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      const aiQuota = checkAndConsumeAiTurnQuota(db, student.id);
+      if (!aiQuota.allowed) {
+        throw new Error(
+          aiQuota.isPlus
+            ? `Em đã dùng hết trần ${aiQuota.limit} lượt trợ lý AI hôm nay — ngày mai hệ thống sẽ làm mới lại nhé.`
+            : `Hôm nay em đã dùng hết ${aiQuota.limit} lượt ôn nhanh / hỏi AI miễn phí. Nâng cấp Học sinh Plus để mở tới ${getStudentPlusStatus(db, student.id).limits.plusAiTurnsPerDay} lượt/ngày nhé.`,
+        );
+      }
       const [row] = await db.select().from(schema.bankQuestions)
         .where(eq(schema.bankQuestions.id, args.questionId)).limit(1);
       if (!row || row.questionType !== "multiple_choice" || row.status !== "approved") {
@@ -20803,6 +20882,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const distractor = meta
         ? reasonForOption(parseDistractorReasons(meta.distractorReasonsJson), args.selectedOption ?? session.selectedOption)
         : null;
+      const aiQuota = checkAndConsumeAiTurnQuota(db, student.id);
+      if (!aiQuota.allowed) {
+        throw new Error(
+          aiQuota.isPlus
+            ? `Em đã dùng hết trần ${aiQuota.limit} lượt trợ lý AI hôm nay — ngày mai hệ thống sẽ làm mới lại nhé.`
+            : `Hôm nay em đã dùng hết ${aiQuota.limit} lượt hỏi gia sư AI miễn phí. Nâng cấp Học sinh Plus để mở tới ${getStudentPlusStatus(db, student.id).limits.plusAiTurnsPerDay} lượt/ngày nhé.`,
+        );
+      }
       const turn = usedTurns + 1;
       const result = await aiComplete(ctx, {
         prompt: buildSocraticPrompt({
@@ -21032,6 +21119,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      const essayQuota = checkAndConsumeEssayAiGradeQuota(db, student.id);
+      if (!essayQuota.allowed) {
+        throw new Error(
+          essayQuota.isPlus
+            ? `Em đã dùng hết trần ${essayQuota.limit} lượt AI chấm ảnh bài làm hôm nay — ngày mai hệ thống sẽ làm mới lại nhé.`
+            : `Hôm nay em đã dùng hết ${essayQuota.limit} lượt AI miễn phí. Nâng cấp Học sinh Plus để mở tới ${getStudentPlusStatus(db, student.id).limits.plusEssayAiGradesPerDay} lượt AI chấm bài mỗi ngày nhé.`,
+        );
+      }
       const scanSchema = z.object({
         summary: z.string().max(1500),
         questions: z.array(z.object({
@@ -21568,6 +21663,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         halfLifeDays: z.number(),
         lastPracticedAt: z.number().nullable(),
         status: z.enum(["mastered", "fading", "need_review"]),
+        locked: z.boolean().optional(),
       })),
       counts: z.object({
         total: z.number(),
@@ -21627,6 +21723,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         return true;
       });
 
+      const plusStatus = getStudentPlusStatus(db, loggedStudentId);
+      const lockAdvanced = plusStatus.billingEnabled && plusStatus.limits.lockAdvancedFormulas && !plusStatus.isPlus;
+
       const cards = filtered.map((card) => {
         const m = masteryBySlug.get(card.slug);
         const lastMs = m?.lastPracticedAt ? m.lastPracticedAt.getTime() : null;
@@ -21646,6 +21745,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         else if (status === "fading") fading += 1;
         else needReview += 1;
 
+        const locked = lockAdvanced && (card.tier === "fast_trick" || card.tier === "param_m");
+
         return {
           slug: card.slug,
           knowledgeCode: card.knowledgeCode,
@@ -21653,14 +21754,15 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           tier: card.tier,
           sourceBook: card.sourceBook,
           title: card.title,
-          formulaTex: card.formulaTex,
-          tipTex: card.tipTex,
+          formulaTex: locked ? "" : card.formulaTex,
+          tipTex: locked ? "" : card.tipTex,
           quizPromptTex: card.quizPromptTex,
           shuffledOptions: shuffled(safeStringArray(card.quizOptionsJson)),
           pEffective,
           halfLifeDays: hl,
           lastPracticedAt: lastMs,
           status,
+          locked,
         };
       });
 
@@ -21673,6 +21775,385 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           needReview,
         },
       };
+    },
+  }),
+
+  // ===== Phân hệ Thu phí Học sinh Plus =====
+  getStudentPlusStatus: defineAction({
+    description: "Lấy trạng thái Học sinh Plus, nguồn quyền lợi (free_global/enrolled_class/subscription/none), hạn mức sử dụng trong ngày (giờ VN) và danh sách gói nâng cấp.",
+    request: z.object({ ...studentCredsInput }),
+    response: z.object({
+      billingEnabled: z.boolean(),
+      isPlus: z.boolean(),
+      source: z.enum(["free_global", "enrolled_class", "subscription", "none"]),
+      expiresAt: z.number().nullable(),
+      quotasToday: z.object({
+        dateVn: z.string(),
+        selfExamsStarted: z.number(),
+        unlockedExplanationsCount: z.number(),
+        unlockedExplanationKeys: z.array(z.string()),
+        aiTurnsUsed: z.number(),
+        essayAiGradesUsed: z.number(),
+      }),
+      limits: z.object({
+        freeExamsPerDay: z.number(),
+        freeExplanationsPerDay: z.number(),
+        freeAiTurnsPerDay: z.number(),
+        lockAdvancedFormulas: z.boolean(),
+        plusAiTurnsPerDay: z.number(),
+        plusEssayAiGradesPerDay: z.number(),
+      }),
+      packages: z.array(z.object({
+        id: z.string(),
+        label: z.string(),
+        days: z.number(),
+        amountVnd: z.number(),
+        badge: z.string(),
+        enabled: z.boolean(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      let studentId: number | null = null;
+      if (args.sessionToken || args.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, args);
+          studentId = stu.id;
+        } catch {
+          studentId = null;
+        }
+      }
+      return getStudentPlusStatus(db, studentId);
+    },
+  }),
+
+  unlockQuestionExplanation: defineAction({
+    description: "Mở khóa lời giải chi tiết một câu hỏi trong đề tự luyện (trừ 1 lượt trong free_explanations_per_day; mở lại cùng câu trong ngày không trừ thêm lượt).",
+    request: z.object({
+      ...studentCredsInput,
+      questionKey: z.string().trim().min(3).max(80),
+    }),
+    response: z.object({
+      unlocked: z.boolean(),
+      questionKey: z.string(),
+      explanationTex: z.string(),
+      alreadyUnlocked: z.boolean(),
+      usedToday: z.number(),
+      limitPerDay: z.number(),
+      isPlus: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const match = /^(library|bank|lesson):(\d+)$/.exec(args.questionKey);
+      if (!match) throw new Error("Mã câu hỏi không hợp lệ.");
+      const kind = match[1];
+      const qId = Number(match[2]);
+
+      let explanationTex = "";
+      if (kind === "library") {
+        const [row] = await db
+          .select({ explanationTex: schema.libraryExamQuestions.explanationTex })
+          .from(schema.libraryExamQuestions)
+          .where(eq(schema.libraryExamQuestions.id, qId))
+          .limit(1);
+        if (!row) throw new Error("Không tìm thấy câu hỏi.");
+        explanationTex = row.explanationTex ?? "";
+      } else if (kind === "bank") {
+        const [row] = await db
+          .select({ explanationTex: schema.bankQuestions.explanationTex })
+          .from(schema.bankQuestions)
+          .where(eq(schema.bankQuestions.id, qId))
+          .limit(1);
+        if (!row) throw new Error("Không tìm thấy câu hỏi.");
+        explanationTex = row.explanationTex ?? "";
+      } else {
+        const [row] = await db
+          .select({ explanation: schema.questions.explanation })
+          .from(schema.questions)
+          .where(eq(schema.questions.id, qId))
+          .limit(1);
+        if (!row) throw new Error("Không tìm thấy câu hỏi.");
+        explanationTex = row.explanation ?? "";
+      }
+
+      const quota = checkAndUnlockExplanationQuota(db, student.id, args.questionKey);
+      if (!quota.allowed) {
+        throw new Error(
+          `Hôm nay em đã dùng hết ${quota.limit} lượt xem lời giải chi tiết miễn phí. Nâng cấp Học sinh Plus để xem lời giải không giới hạn nhé.`,
+        );
+      }
+      return {
+        unlocked: true,
+        questionKey: args.questionKey,
+        explanationTex,
+        alreadyUnlocked: quota.alreadyUnlocked,
+        usedToday: quota.used,
+        limitPerDay: quota.limit,
+        isPlus: quota.isPlus,
+      };
+    },
+  }),
+
+  createStudentPlusOrder: defineAction({
+    description: "Tạo đơn nâng cấp Học sinh Plus (trả kèm mã VietQR tài khoản Owner và form checkout SePay Payment Gateway với returnQueryPrefix '/?plus=1').",
+    request: z.object({
+      ...studentCredsInput,
+      packageId: z.string().trim().min(1).max(40),
+    }),
+    response: z.object({
+      orderCode: z.string(),
+      packageId: z.string(),
+      packageLabel: z.string(),
+      durationDays: z.number(),
+      amountVnd: z.number(),
+      status: z.enum(["pending", "paid", "expired"]),
+      qrPayload: z.string().nullable(),
+      sepayPgCheckout: z.object({
+        checkoutUrl: z.string(),
+        fields: z.record(z.string(), z.union([z.string(), z.number()])),
+        env: z.enum(["sandbox", "production"]),
+      }).nullable(),
+      bankName: z.string(),
+      bankBin: z.string(),
+      accountNumber: z.string(),
+      accountHolder: z.string(),
+      sepayConfigured: z.boolean(),
+      expiresAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const bankRow = await getBankSettingsRow(ctx, 0);
+      const pgCfg = getEffectiveSepayPgConfig(db);
+      const sepayWebhookReady = Boolean(loadSepayWebhookSecret());
+      if (!bankSettingsComplete(bankRow) && !pgCfg.configured) {
+        throw new Error("Hệ thống chưa cấu hình tài khoản ngân hàng VietQR hoặc cổng thanh toán SePay.");
+      }
+      const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
+      return createStudentPlusOrder(db, {
+        studentId: student.id,
+        studentEmail: student.email ?? "",
+        studentName: student.name,
+        packageId: args.packageId,
+        bankBin: bankRow?.bankBin ?? "",
+        bankName: bankRow?.bankName ?? "",
+        bankAccountNumber: bankRow?.bankAccountNumber ?? "",
+        bankAccountHolder: bankRow?.bankAccountHolder ?? "",
+        sepayConfigured: (sepayWebhookReady || pgCfg.configured) && getShuffleBillingSettings(db).sepayAutoEnabled,
+        origin,
+        sepayPgConfig: pgCfg,
+      });
+    },
+  }),
+
+  getStudentPlusOrderStatus: defineAction({
+    description: "Kiểm tra trạng thái đơn thanh toán Học sinh Plus theo orderCode.",
+    request: z.object({
+      ...studentCredsInput,
+      orderCode: z.string().trim().min(4).max(40),
+    }),
+    response: z.object({
+      found: z.boolean(),
+      status: z.enum(["pending", "paid", "expired"]).optional(),
+      packageLabel: z.string().optional(),
+      durationDays: z.number().optional(),
+      amountVnd: z.number().optional(),
+      paidAt: z.number().nullable().optional(),
+      expiresAt: z.number().nullable().optional(),
+      subscriptionExpiresAt: z.number().nullable().optional(),
+      isPlus: z.boolean().optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const isOwner = ctx.viewer?.isOwner === true;
+      let studentId: number | undefined;
+      if (!isOwner) {
+        const student = await studentByCreds(ctx, args);
+        studentId = student.id;
+      }
+      return getStudentPlusOrderStatus(db, { orderCode: args.orderCode, studentId, isOwner });
+    },
+  }),
+
+  getStudentPlusAdminOverview: defineAction({
+    description: "Owner xem toàn cảnh Thu phí Học sinh Plus: cấu hình hạn mức, gói giá, đơn hàng và danh sách thuê bao đang hoạt động.",
+    request: z.object({}),
+    response: z.object({
+      settings: z.object({
+        billingEnabled: z.boolean(),
+        autoFreeForEnrolled: z.boolean(),
+        freeExamsPerDay: z.number(),
+        freeExplanationsPerDay: z.number(),
+        freeAiTurnsPerDay: z.number(),
+        lockAdvancedFormulas: z.boolean(),
+        plusAiTurnsPerDay: z.number(),
+        plusEssayAiGradesPerDay: z.number(),
+        packages: z.array(z.object({
+          id: z.string(),
+          label: z.string(),
+          days: z.number(),
+          amountVnd: z.number(),
+          badge: z.string(),
+          enabled: z.boolean(),
+        })),
+        updatedAt: z.number(),
+      }),
+      orders: z.array(z.object({
+        id: z.number(),
+        orderCode: z.string(),
+        studentId: z.number(),
+        studentEmail: z.string(),
+        studentName: z.string(),
+        packageId: z.string(),
+        packageLabel: z.string(),
+        durationDays: z.number(),
+        amountVnd: z.number(),
+        receivedVnd: z.number(),
+        status: z.enum(["pending", "paid", "expired"]),
+        paidVia: z.string().nullable(),
+        sepayTxId: z.string().nullable(),
+        expiresAt: z.number(),
+        paidAt: z.number().nullable(),
+        createdAt: z.number(),
+      })),
+      subscriptions: z.array(z.object({
+        studentId: z.number(),
+        studentName: z.string(),
+        studentEmail: z.string(),
+        expiresAt: z.number(),
+        active: z.boolean(),
+        totalDaysPurchased: z.number(),
+        updatedAt: z.number(),
+      })),
+      stats: z.object({
+        paidOrdersCount: z.number(),
+        pendingOrdersCount: z.number(),
+        paidRevenueVnd: z.number(),
+        activeSubscriptionsCount: z.number(),
+      }),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return getStudentPlusAdminOverview(db);
+    },
+  }),
+
+  updateStudentPlusSettings: defineAction({
+    description: "Owner cập nhật cấu hình Thu phí Học sinh Plus (bật/tắt thu phí, miễn phí cho lớp đã ghi danh, hạn mức ngày và các gói giá).",
+    request: z.object({
+      billingEnabled: z.boolean().optional(),
+      autoFreeForEnrolled: z.boolean().optional(),
+      freeExamsPerDay: z.number().int().min(0).max(100).optional(),
+      freeExplanationsPerDay: z.number().int().min(0).max(200).optional(),
+      freeAiTurnsPerDay: z.number().int().min(0).max(100).optional(),
+      lockAdvancedFormulas: z.boolean().optional(),
+      plusAiTurnsPerDay: z.number().int().min(1).max(500).optional(),
+      plusEssayAiGradesPerDay: z.number().int().min(1).max(200).optional(),
+      packages: z.array(z.object({
+        id: z.string().trim().min(1).max(40),
+        label: z.string().trim().min(1).max(120),
+        days: z.number().int().min(1).max(3650),
+        amountVnd: z.number().int().min(1000).max(50_000_000),
+        badge: z.string().trim().max(60).default(""),
+        enabled: z.boolean().default(true),
+      })).optional(),
+    }),
+    response: z.object({
+      settings: z.object({
+        billingEnabled: z.boolean(),
+        autoFreeForEnrolled: z.boolean(),
+        freeExamsPerDay: z.number(),
+        freeExplanationsPerDay: z.number(),
+        freeAiTurnsPerDay: z.number(),
+        lockAdvancedFormulas: z.boolean(),
+        plusAiTurnsPerDay: z.number(),
+        plusEssayAiGradesPerDay: z.number(),
+        packages: z.array(z.object({
+          id: z.string(),
+          label: z.string(),
+          days: z.number(),
+          amountVnd: z.number(),
+          badge: z.string(),
+          enabled: z.boolean(),
+        })),
+        updatedAt: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const settings = updateStudentPlusSettings(db, args);
+      ctx.invalidateQueries();
+      return { settings };
+    },
+  }),
+
+  adminGrantStudentPlusDays: defineAction({
+    description: "Owner cộng hoặc trừ số ngày Học sinh Plus theo studentId hoặc email học sinh.",
+    request: z.object({
+      studentId: z.number().int().positive().optional(),
+      email: z.string().trim().email().max(200).optional(),
+      deltaDays: z.number().int().min(-3650).max(3650),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      studentId: z.number(),
+      studentName: z.string(),
+      studentEmail: z.string(),
+      expiresAt: z.number(),
+      totalDaysPurchased: z.number(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      let target: { id: number; name: string; email: string | null } | undefined;
+      if (args.studentId) {
+        const [row] = await db
+          .select({ id: schema.students.id, name: schema.students.name, email: schema.students.email })
+          .from(schema.students)
+          .where(eq(schema.students.id, args.studentId))
+          .limit(1);
+        target = row;
+      } else if (args.email) {
+        const targetEmail = normalizeEmail(args.email);
+        const rows = await db
+          .select({ id: schema.students.id, name: schema.students.name, email: schema.students.email })
+          .from(schema.students);
+        target = rows.find((r) => r.email && normalizeEmail(r.email) === targetEmail);
+      } else {
+        throw new Error("Hãy nhập email hoặc ID học sinh.");
+      }
+      if (!target) throw new Error("Không tìm thấy học sinh phù hợp.");
+      const updated = grantStudentPlusDays(db, {
+        studentId: target.id,
+        deltaDays: args.deltaDays,
+        countAsPurchase: false,
+      });
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        studentId: target.id,
+        studentName: target.name,
+        studentEmail: target.email ?? "",
+        expiresAt: updated.expiresAt,
+        totalDaysPurchased: updated.totalDaysPurchased,
+      };
+    },
+  }),
+
+  adminMarkStudentPlusOrderPaid: defineAction({
+    description: "Owner đánh dấu thủ công một đơn Học sinh Plus đã thanh toán và tự động cộng ngày Plus cho học sinh.",
+    request: z.object({ orderCode: z.string().trim().min(4).max(40) }),
+    response: z.object({ ok: z.boolean(), daysAdded: z.number(), expiresAt: z.number() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const result = adminMarkStudentPlusOrderPaid(db, args.orderCode);
+      ctx.invalidateQueries();
+      return result;
     },
   }),
 } satisfies ActionsModule;
@@ -21763,6 +22244,23 @@ const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
         return {
           status: 200,
           body: { success: true, message: shuffleFulfill.message ?? shuffleFulfill.logStatus },
+        };
+      }
+      const plusFulfill = tryFulfillSepayStudentPlusOrder(db, {
+        orderCode,
+        txId,
+        transferAmount: payload.transferAmount,
+        incomingAccountNumber: payload.accountNumber,
+        ownerBankAccountNumber: ownerBankForShuffle?.bankAccountNumber ?? "",
+      });
+      if (plusFulfill.matched && plusFulfill.logStatus) {
+        await updateSepayLog(ctx, txId, {
+          status: plusFulfill.logStatus,
+          note: plusFulfill.note ?? "",
+        });
+        return {
+          status: 200,
+          body: { success: true, message: plusFulfill.message ?? plusFulfill.logStatus },
         };
       }
     await updateSepayLog(ctx, txId, { status: "no_match", note: `Không có đơn nào mang mã ${orderCode}.` });
@@ -21934,6 +22432,23 @@ export async function handleSepayPgIpn(
     return {
       status: 200,
       body: { success: true, message: shuffleFulfill.message ?? shuffleFulfill.logStatus },
+    };
+  }
+
+  // 3) Kiểm tra đơn Học sinh Plus
+  const plusFulfill = tryFulfillSepayPgStudentPlusOrder(db, {
+    orderCode,
+    txId,
+    paidAmountVnd: payload.amountVnd,
+  });
+  if (plusFulfill.matched && plusFulfill.logStatus) {
+    await updateSepayLog(ctx, txId, {
+      status: plusFulfill.logStatus,
+      note: plusFulfill.note ?? "",
+    });
+    return {
+      status: 200,
+      body: { success: true, message: plusFulfill.message ?? plusFulfill.logStatus },
     };
   }
 

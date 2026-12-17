@@ -588,7 +588,22 @@ function generateShuffleOrderCode(db: unknown): string {
         dbAll<{ id: number }>(db, sql`SELECT id FROM orders WHERE order_code = ${candidate} LIMIT 1`)[0],
       );
     }
-    if (!inShuffle && !inCourseOrders) return candidate;
+    let inStudentPlusOrders = false;
+    const hasStudentPlusOrdersTable = Boolean(
+      dbAll<{ name: string }>(
+        db,
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'student_plus_orders' LIMIT 1`,
+      )[0],
+    );
+    if (hasStudentPlusOrdersTable) {
+      inStudentPlusOrders = Boolean(
+        dbAll<{ id: number }>(
+          db,
+          sql`SELECT id FROM student_plus_orders WHERE order_code = ${candidate} LIMIT 1`,
+        )[0],
+      );
+    }
+    if (!inShuffle && !inCourseOrders && !inStudentPlusOrders) return candidate;
   }
   throw new Error("Không tạo được mã đơn nạp lượt duy nhất, vui lòng thử lại.");
 }

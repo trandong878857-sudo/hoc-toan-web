@@ -1005,6 +1005,9 @@ export const examShareLinks = sqliteTable("exam_share_links", {
   // Cổng khảo công thức 90 giây trước giờ làm đề: "off" = tắt,
   // "recommended" = gợi ý (mặc định), "required" = bắt buộc hoàn thành trước khi bấm bắt đầu.
   formulaGateMode: text("formula_gate_mode", { enum: ["off", "recommended", "required"] }).notNull().default("recommended"),
+  // Đánh dấu link tự luyện từ Thư viện đề (true) so với link giáo viên tự tạo (false).
+  // Mọi link giáo viên tạo (isSelfService = false) không bao giờ bị chặn hay trừ hạn mức Học sinh Plus.
+  isSelfService: integer("is_self_service", { mode: "boolean" }).notNull().default(false),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
