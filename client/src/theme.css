@@ -5895,7 +5895,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .review-bkt-wrap {
   display: grid;
   gap: 3px;
-  width: 92px;
+  width: 112px;
   text-align: right;
 }
 .review-bkt-wrap small {

@@ -24191,16 +24191,40 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           const lessonCodes = ch.lessons.map((l) => l.code);
           const codeSet = new Set(lessonCodes);
 
-          // BKT mastery trung bình của chương
+          // BKT mastery trung bình của chương: CHỈ tính khi học sinh có lượt làm bài
+          // hoặc khảo công thức thật sự ở chương này (bỏ qua các dòng khởi tạo pInit mặc định chưa luyện).
           const effVals: number[] = [];
           for (const code of lessonCodes) {
             const sm = skillByCode.get(code);
             if (!sm) continue;
-            const lastMs = sm.lastPracticedAt ? sm.lastPracticedAt.getTime() : null;
+            const practicedSkill =
+              Boolean(sm.lastPracticedAt) ||
+              (sm.streakCorrect ?? 0) > 0 ||
+              (sm.streakWrong ?? 0) > 0;
+            if (!practicedSkill) continue;
+            const lastMs = sm.lastPracticedAt ? sm.lastPracticedAt.getTime() : nowMs;
             const eff = effectiveMastery(sm.pMastery, {
               pBase: 0.15,
-              daysSincePractice: lastMs !== null ? daysBetween(lastMs, nowMs) : 30,
+              daysSincePractice: daysBetween(lastMs, nowMs),
               halfLifeDays: sm.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS,
+            });
+            effVals.push(eff);
+          }
+          // Nếu học sinh đã khảo công thức thật ở chương này cũng ghi nhận tiến độ ôn tập
+          for (const c of gradeCards) {
+            if (!codeSet.has(c.knowledgeCode)) continue;
+            const fm = fMasteryBySlug.get(c.slug);
+            if (!fm) continue;
+            const practicedFormula =
+              Boolean(fm.lastPracticedAt) ||
+              (fm.streakCorrect ?? 0) > 0 ||
+              (fm.streakWrong ?? 0) > 0;
+            if (!practicedFormula) continue;
+            const lastMs = fm.lastPracticedAt ? fm.lastPracticedAt.getTime() : nowMs;
+            const eff = effectiveMastery(fm.pMastery, {
+              pBase: 0.15,
+              daysSincePractice: daysBetween(lastMs, nowMs),
+              halfLifeDays: fm.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS,
             });
             effVals.push(eff);
           }

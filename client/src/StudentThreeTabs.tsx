@@ -1380,7 +1380,11 @@ export function StudentReviewTab({
                         />
                       </div>
                       <small>
-                        {ch.masteryPercent !== null ? `${ch.masteryPercent}%` : "Chưa luyện"}
+                        {ch.masteryPercent === null || ch.status === "not_started"
+                          ? "Chưa luyện"
+                          : ch.status === "strong"
+                            ? `Đã vững ${ch.masteryPercent}%`
+                            : `Đang ôn ${ch.masteryPercent}%`}
                       </small>
                     </div>
                     <span className="review-chevron">{isOpen ? "▴" : "▾"}</span>

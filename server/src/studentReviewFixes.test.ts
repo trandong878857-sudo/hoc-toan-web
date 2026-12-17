@@ -130,6 +130,13 @@ describe("Student Review Hub grade firewall & chapter focused practice", () => {
       { id: 8, examId: 1003, position: 4, questionType: "multiple_choice", level: 2, promptTex: "C3-4", optionsJson: '["A","B","C","D"]', answerTex: "B", bankQuestionId: 204 },
     ]);
 
+    // Seed unpracticed default BKT row (pInit ~16%, lastPracticedAt=null) on Chapter 1
+    // and real practiced BKT row on Chapter 3
+    await db.insert(schema.studentSkillMastery).values([
+      { studentId: 1, knowledgeCode: "11.1", pMastery: 0.16, pInit: 0.16, lastPracticedAt: null, streakCorrect: 0, streakWrong: 0 },
+      { studentId: 1, knowledgeCode: "11.8", pMastery: 0.86, pInit: 0.15, lastPracticedAt: new Date(), streakCorrect: 3, streakWrong: 0 },
+    ]);
+
     const ctx = fakeCtx(db);
 
     // 1) listExamLibrary for Grade 11 MUST NOT contain DĐGVT 20 (1001)
@@ -156,6 +163,10 @@ describe("Student Review Hub grade firewall & chapter focused practice", () => {
 
     const ch1 = review.chapters.find((c) => c.chapterNumber === 1)!;
     const ch3 = review.chapters.find((c) => c.chapterNumber === 3)!;
+    expect(ch1.masteryPercent).toBeNull();
+    expect(ch1.status).toBe("not_started");
+    expect(ch3.masteryPercent).not.toBeNull();
+    expect(ch3.status).toBe("strong");
     expect(ch1.practiceExams.map((e) => e.libraryExamId)).not.toContain(1003);
     expect(ch3.practiceExams.map((e) => e.libraryExamId)).toContain(1003);
     expect(ch3.bankQuestionCount).toBe(6);
