@@ -272,7 +272,24 @@ export function PreExamFormulaGate({
           <div className="formula-rescue-main">
             <b>Công thức chuẩn · {feedback.title}</b>
             <div style={{ marginTop: 6 }}>
-              <MathText>{feedback.formulaTex}</MathText>
+              {feedback.formulaRows && feedback.formulaRows.length > 0 ? (
+                <div className="formula-rows-table">
+                  {feedback.formulaRows.map((row, rIdx) => (
+                    <div key={rIdx} className="formula-row">
+                      {row.label ? (
+                        <div className="formula-row-label">
+                          <MathText>{row.label}</MathText>
+                        </div>
+                      ) : null}
+                      <div className="formula-row-math">
+                        <MathText>{row.tex}</MathText>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <MathText>{feedback.formulaTex}</MathText>
+              )}
             </div>
           </div>
           {feedback.tipTex ? (

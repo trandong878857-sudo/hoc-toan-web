@@ -6,6 +6,39 @@ import { PreExamFormulaGate, formulaTierMeta } from "./PreExamFormulaGate";
 import { openStudentPlusModal } from "./StudentPlusModal";
 import { formatActionError } from "./Toast";
 
+export interface FormulaDisplayRow {
+  label: string;
+  tex: string;
+}
+
+export function FormulaRowsTable({
+  rows,
+  formulaTex,
+}: {
+  rows?: FormulaDisplayRow[];
+  formulaTex: string;
+}) {
+  const effectiveRows: FormulaDisplayRow[] =
+    rows && rows.length > 0 ? rows : formulaTex ? [{ label: "", tex: formulaTex }] : [];
+  if (effectiveRows.length === 0) return null;
+  return (
+    <div className="formula-rows-table">
+      {effectiveRows.map((row, idx) => (
+        <div key={idx} className="formula-row">
+          {row.label ? (
+            <div className="formula-row-label">
+              <MathText>{row.label}</MathText>
+            </div>
+          ) : null}
+          <div className="formula-row-math">
+            <MathText>{row.tex}</MathText>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type FilterChipKey = "all" | "10" | "11" | "12" | "fast_trick" | "param_m";
 
 const FILTER_CHIPS: { key: FilterChipKey; label: string }[] = [
@@ -242,7 +275,7 @@ export function FormulaHandbook({
                 ) : (
                   <>
                     <div className="formula-card-math">
-                      <MathText>{card.formulaTex}</MathText>
+                      <FormulaRowsTable rows={card.formulaRows} formulaTex={card.formulaTex} />
                     </div>
                     {card.tipTex ? (
                       <div className="formula-tip-strip formula-tip-compact">

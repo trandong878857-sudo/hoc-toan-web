@@ -382,21 +382,47 @@ export function normalizeSchoolKey(raw: string): string {
     .trim();
 }
 
-export function isVactExamContent(title: string, examType: string): boolean {
-  const hay = normalizeVi(`${title} ${examType}`);
-  return /(?:^|[^a-z])(?:v-?act|đgnl|dgnl|đánh giá năng lực|danh gia nang luc)(?:$|[^a-z])/i.test(hay);
+export function stripDiacriticsLower(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
+export function isVactExamContent(title: string, examType: string): boolean {
+  const hay = stripDiacriticsLower(`${title} ${examType}`);
+  return /(?:^|[^a-z0-9])(?:v-?act|v\s+act|dgnl|danh\s*gia\s*nang\s*luc|hsa|tsa)(?:$|[^a-z0-9])/i.test(hay);
+}
+
+const COMPREHENSIVE_GRADE12_RE =
+  /(?:tot\s*nghiep|(?:^|[^a-z0-9])tn\s*thpt(?:$|[^a-z0-9])|thpt\s*quoc\s*gia|thpt\s*qg|thi\s*thu\s*thpt|(?:^|[^a-z0-9])kscl(?:$|[^a-z0-9])|khao\s*sat\s*chat\s*luong|(?:^|[^a-z0-9])ddgvt(?:$|[^a-z0-9])|de\s*minh\s*hoa\s*thpt)/i;
+
+const EXPLICIT_GRADE12_RE =
+  /(?:^|[^a-z0-9])(?:lop\s*12|toan\s*12|khoi\s*12|mon\s*toan\s*12|k12|12a\d*|gk[12]\s*12|hk[12]\s*12|ck[12]\s*12|12\s*(?:nang\s*cao|co\s*ban|kntt|ctst|cd))(?:$|[^a-z0-9])/i;
+
+const EXPLICIT_GRADE11_RE =
+  /(?:^|[^a-z0-9])(?:lop\s*11|toan\s*11|khoi\s*11|mon\s*toan\s*11|k11|11a\d*|gk[12]\s*11|hk[12]\s*11|ck[12]\s*11|11\s*(?:nang\s*cao|co\s*ban|kntt|ctst|cd))(?:$|[^a-z0-9])/i;
+
+const EXPLICIT_GRADE10_RE =
+  /(?:^|[^a-z0-9])(?:lop\s*10|toan\s*10|khoi\s*10|mon\s*toan\s*10|k10|10a\d*|gk[12]\s*10|hk[12]\s*10|ck[12]\s*10|10\s*(?:nang\s*cao|co\s*ban|kntt|ctst|cd))(?:$|[^a-z0-9])/i;
+
+const COMPREHENSIVE_PERIODIC_RE =
+  /(?:giua\s*(?:hoc\s*)?k[iy]|cuoi\s*(?:hoc\s*)?k[iy]|hoc\s*k[iy]|(?:^|[^a-z0-9])(?:gk\s*[12i]|hk\s*[12i]|ck\s*[12i])(?:$|[^a-z0-9])|tong\s*hop|thi\s*thu)/i;
+
 export function inferExamTermFromContent(title: string, examType: string): PrecisionTermCode | "" {
-  const hay = normalizeVi(`${examType} ${title}`);
+  const hay = stripDiacriticsLower(`${examType} ${title}`);
   if (isVactExamContent(title, examType)) return "VACT";
-  if (/(?:tốt nghiệp|tot nghiep|\btn\s*thpt\b|thpt\s*quốc\s*gia|thpt\s*qg|thi\s*thử\s*thpt|kscl\s*(?:lớp\s*)?12|đề\s*minh\s*họa)/i.test(hay)) {
+  if (COMPREHENSIVE_GRADE12_RE.test(hay)) {
     return "THPT";
   }
-  if (/(?:\bgk\s*1\b|\bgk\s*i\b|giữa\s*(?:học\s*)?k[ìỳ]\s*(?:1|i)\b|giữa\s*k[ìỳ]\s*1\b)/i.test(hay)) return "GK1";
-  if (/(?:\bgk\s*2\b|\bgk\s*ii\b|giữa\s*(?:học\s*)?k[ìỳ]\s*(?:2|ii)\b|giữa\s*k[ìỳ]\s*2\b)/i.test(hay)) return "GK2";
-  if (/(?:\bhk\s*1\b|\bck\s*1\b|\bhk\s*i\b|\bck\s*i\b|(?:cuối|học)\s*k[ìỳ]\s*(?:1|i)\b)/i.test(hay)) return "HK1";
-  if (/(?:\bhk\s*2\b|\bck\s*2\b|\bhk\s*ii\b|\bck\s*ii\b|(?:cuối|học)\s*k[ìỳ]\s*(?:2|ii)\b)/i.test(hay)) return "HK2";
+  if (/(?:(?:^|[^a-z0-9])gk\s*(?:1|i)(?:$|[^a-z0-9])|giua\s*(?:hoc\s*)?k[iy]\s*(?:1|i)(?:$|[^a-z0-9]))/i.test(hay)) return "GK1";
+  if (/(?:(?:^|[^a-z0-9])gk\s*(?:2|ii)(?:$|[^a-z0-9])|giua\s*(?:hoc\s*)?k[iy]\s*(?:2|ii)(?:$|[^a-z0-9]))/i.test(hay)) return "GK2";
+  if (/(?:(?:^|[^a-z0-9])(?:hk|ck)\s*(?:1|i)(?:$|[^a-z0-9])|(?:cuoi|hoc)\s*k[iy]\s*(?:1|i)(?:$|[^a-z0-9]))/i.test(hay)) return "HK1";
+  if (/(?:(?:^|[^a-z0-9])(?:hk|ck)\s*(?:2|ii)(?:$|[^a-z0-9])|(?:cuoi|hoc)\s*k[iy]\s*(?:2|ii)(?:$|[^a-z0-9]))/i.test(hay)) return "HK2";
   return "";
 }
 
@@ -443,28 +469,31 @@ export function inferExamGradeFromContent(
   title: string,
   examType: string,
   prompts: string[] = [],
-): { grade: GradeCode | ""; isVact: boolean; confidence: "high" | "medium" | "none" } {
+): { grade: GradeCode | ""; isVact: boolean; isComprehensive: boolean; confidence: "high" | "medium" | "none" } {
   const isVact = isVactExamContent(title, examType);
   if (isVact) {
-    return { grade: "12", isVact: true, confidence: "high" };
+    return { grade: "12", isVact: true, isComprehensive: true, confidence: "high" };
   }
 
-  const header = normalizeVi(`${title} ${examType}`);
-  // 1) Tín hiệu tường minh trong tiêu đề / loại kỳ thi
-  if (/(?:tốt\s*nghiệp|tot\s*nghiep|\btn\s*thpt\b|thpt\s*quốc\s*gia|thpt\s*qg|\bkscl\b|thi\s*thử\s*thpt|đề\s*minh\s*họa\s*thpt)/i.test(header)) {
-    return { grade: "12", isVact: false, confidence: "high" };
+  const header = stripDiacriticsLower(`${examType} ${title}`);
+  // 1) Khóa cứng đề tổng hợp Tốt nghiệp / KSCL / DĐGVT / Thi thử THPT -> Lớp 12
+  if (COMPREHENSIVE_GRADE12_RE.test(header)) {
+    return { grade: "12", isVact: false, isComprehensive: true, confidence: "high" };
   }
-  const explicit12 = /(?:lớp|toán|khối|môn\s*toán|gk[12]|hk[12]|ck[12]|k)\s*12\b|\b12\s*(?:nâng\s*cao|cơ\s*bản|kntt|ctst|cd)\b/i.test(header);
-  const explicit11 = /(?:lớp|toán|khối|môn\s*toán|gk[12]|hk[12]|ck[12]|k)\s*11\b|\b11\s*(?:nâng\s*cao|cơ\s*bản|kntt|ctst|cd)\b/i.test(header);
-  const explicit10 = /(?:lớp|toán|khối|môn\s*toán|gk[12]|hk[12]|ck[12]|k)\s*10\b|\b10\s*(?:nâng\s*cao|cơ\s*bản|kntt|ctst|cd)\b/i.test(header);
+  const isPeriodic = COMPREHENSIVE_PERIODIC_RE.test(header);
+  const explicit12 = EXPLICIT_GRADE12_RE.test(header);
+  const explicit11 = EXPLICIT_GRADE11_RE.test(header);
+  const explicit10 = EXPLICIT_GRADE10_RE.test(header);
 
-  const explicitMatches = [
+  if (explicit12) {
+    return { grade: "12", isVact: false, isComprehensive: isPeriodic, confidence: "high" };
+  }
+  const explicitLower = [
     explicit10 ? "10" : null,
     explicit11 ? "11" : null,
-    explicit12 ? "12" : null,
   ].filter((x): x is GradeCode => x !== null);
-  if (explicitMatches.length === 1) {
-    return { grade: explicitMatches[0]!, isVact: false, confidence: "high" };
+  if (explicitLower.length === 1) {
+    return { grade: explicitLower[0]!, isVact: false, isComprehensive: isPeriodic, confidence: "high" };
   }
 
   // 2) Quét từ khóa kiến thức đặc trưng trong tiêu đề + các câu hỏi đầu
@@ -478,30 +507,171 @@ export function inferExamGradeFromContent(
   const [topGrade, topScore] = ranked[0]!;
   const secondScore = ranked[1]![1];
   if (topScore >= 2 && topScore > secondScore) {
-    return { grade: topGrade, isVact: false, confidence: "high" };
+    return { grade: topGrade, isVact: false, isComprehensive: isPeriodic, confidence: "high" };
   }
   if (topScore >= 1 && topScore > secondScore) {
-    return { grade: topGrade, isVact: false, confidence: "medium" };
+    return { grade: topGrade, isVact: false, isComprehensive: isPeriodic, confidence: "medium" };
   }
-  return { grade: "", isVact: false, confidence: "none" };
+  return { grade: "", isVact: false, isComprehensive: isPeriodic, confidence: "none" };
+}
+
+function gradeRank(g: string | null | undefined): number {
+  if (g === "12") return 12;
+  if (g === "11") return 11;
+  if (g === "10") return 10;
+  return 0;
+}
+
+function maxGradeCode(a: string | null | undefined, b: string | null | undefined): GradeCode | "" {
+  const r = Math.max(gradeRank(a), gradeRank(b));
+  return r === 12 ? "12" : r === 11 ? "11" : r === 10 ? "10" : "";
+}
+
+export interface ResolvedExamGradeScope {
+  grade: GradeCode | "";
+  maxGrade: GradeCode | "";
+  isVact: boolean;
+  isComprehensive: boolean;
+  term: PrecisionTermCode | "";
+}
+
+/**
+ * Hàm phân loại Khối & Mức tổng hợp DUY NHẤT cho toàn hệ thống (listExamLibrary,
+ * getStudentTodayHub, getStudentReviewHub):
+ * 1) Kiểm tra loại kỳ thi & tiêu đề TRƯỚC KHI đếm bankGrades:
+ *    - V-ACT / ĐGNL / HSA / TSA / TN THPT / KSCL / DĐGVT / Lớp 12 -> KHÓA CỨNG grade = "12", isComprehensive = true.
+ * 2) Tính maxGrade trên toàn bộ bankGrades & knowledgeCodes của đề:
+ *    - Có BẤT KỲ câu "12.x" hoặc bank Lớp 12 -> maxGrade = "12", khóa grade = "12" (cấm rò sang Lớp 10–11).
+ *    - Có BẤT KỲ câu "11.x" hoặc bank Lớp 11 -> maxGrade >= "11" (cấm rò sang Lớp 10).
+ * 3) Nếu chưa khóa cứng, xét tiêu đề lớp 10/11 -> đa số bankGrades -> examTypeGrade -> cached inferredGrade -> nội dung câu hỏi.
+ */
+export function resolveExamGradeAndScope(opts: {
+  title: string;
+  examType: string;
+  examTypeGrade?: string | null;
+  inferredGrade?: string | null;
+  inferredTerm?: string | null;
+  bankGrades?: string[];
+  knowledgeCodes?: string[];
+  prompts?: string[];
+}): ResolvedExamGradeScope {
+  const header = stripDiacriticsLower(`${opts.examType} ${opts.title}`);
+  const isVact = isVactExamContent(opts.title, opts.examType);
+  const termFromContent = inferExamTermFromContent(opts.title, opts.examType);
+  const term = ((opts.inferredTerm ?? "").trim() as PrecisionTermCode | "") || termFromContent;
+  const isComprehensiveTitle =
+    isVact ||
+    COMPREHENSIVE_GRADE12_RE.test(header) ||
+    COMPREHENSIVE_PERIODIC_RE.test(header) ||
+    term === "THPT" ||
+    term === "VACT" ||
+    term === "GK1" ||
+    term === "HK1" ||
+    term === "GK2" ||
+    term === "HK2";
+
+  // Tính maxGrade từ toàn bộ câu hỏi đã gắn bank hoặc knowledgeCode
+  let highestItemGrade: GradeCode | "" = "";
+  const validBankGrades: GradeCode[] = [];
+  for (const bg of opts.bankGrades ?? []) {
+    if (bg === "10" || bg === "11" || bg === "12") {
+      validBankGrades.push(bg);
+      highestItemGrade = maxGradeCode(highestItemGrade, bg);
+    }
+  }
+  for (const rawCode of opts.knowledgeCodes ?? []) {
+    const m = /^(10|11|12)\.\d+/.exec(String(rawCode ?? "").trim());
+    if (m) {
+      highestItemGrade = maxGradeCode(highestItemGrade, m[1] as GradeCode);
+    }
+  }
+
+  // Bước 1: Khóa cứng từ tiêu đề / loại kỳ thi TRƯỚC KHI đếm bankGrades
+  if (isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) {
+    return {
+      grade: "12",
+      maxGrade: "12",
+      isVact,
+      isComprehensive: isComprehensiveTitle || isVact || COMPREHENSIVE_GRADE12_RE.test(header),
+      term: isVact ? "VACT" : term || (COMPREHENSIVE_GRADE12_RE.test(header) ? "THPT" : ""),
+    };
+  }
+
+  // Bước 2: Nếu đề chứa bất kỳ câu Lớp 12 nào -> khóa cứng grade = "12", maxGrade = "12"
+  if (highestItemGrade === "12") {
+    return {
+      grade: "12",
+      maxGrade: "12",
+      isVact: false,
+      isComprehensive: isComprehensiveTitle,
+      term,
+    };
+  }
+
+  // Bước 3: Kiểm tra tiêu đề chỉ rõ Lớp 11 hoặc Lớp 10
+  const explicit11 = EXPLICIT_GRADE11_RE.test(header);
+  const explicit10 = EXPLICIT_GRADE10_RE.test(header);
+  let resolvedGrade: GradeCode | "" = "";
+  if (explicit11 && !explicit10) {
+    resolvedGrade = "11";
+  } else if (explicit10 && !explicit11) {
+    resolvedGrade = highestItemGrade === "11" ? "11" : "10";
+  }
+
+  // Bước 4: Đa số bankGrades -> examTypeGrade -> cached inferredGrade -> suy từ nội dung
+  if (!resolvedGrade && validBankGrades.length > 0) {
+    const counts = new Map<GradeCode, number>();
+    for (const g of validBankGrades) counts.set(g, (counts.get(g) ?? 0) + 1);
+    resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+  }
+  if (!resolvedGrade && (opts.examTypeGrade === "10" || opts.examTypeGrade === "11" || opts.examTypeGrade === "12")) {
+    resolvedGrade = opts.examTypeGrade;
+  }
+  if (!resolvedGrade && (opts.inferredGrade === "10" || opts.inferredGrade === "11" || opts.inferredGrade === "12")) {
+    resolvedGrade = opts.inferredGrade;
+  }
+  if (!resolvedGrade) {
+    const inf = inferExamGradeFromContent(opts.title, opts.examType, opts.prompts ?? []);
+    if (inf.grade) resolvedGrade = inf.grade;
+  }
+
+  // Đề chứa câu Lớp 11 không bao giờ được gắn nhãn Lớp 10
+  const maxGrade = maxGradeCode(resolvedGrade, highestItemGrade);
+  if (maxGrade === "12") {
+    resolvedGrade = "12";
+  } else if (maxGrade === "11" && resolvedGrade === "10") {
+    resolvedGrade = "11";
+  }
+
+  return {
+    grade: resolvedGrade,
+    maxGrade,
+    isVact: false,
+    isComprehensive: isComprehensiveTitle,
+    term,
+  };
 }
 
 /**
  * TƯỜNG LỬA KHỐI CỨNG:
- * - Khi học sinh có studentGrade ("10"|"11"|"12"), CHỈ cho qua đề có examGrade === studentGrade.
- * - Học sinh lớp 10/11 tuyệt đối 0% nhận đề lớp 12, TN THPT hay V-ACT.
+ * - Khi học sinh có studentGrade ("10"|"11"|"12"), CHỈ cho qua đề có examGrade === studentGrade
+ *   VÀ maxGrade <= studentGrade (đề chứa câu 12.x không bao giờ vào Lớp 10/11; câu 11.x không bao giờ vào Lớp 10).
+ * - Học sinh lớp 10/11 tuyệt đối 0% nhận đề lớp 12, TN THPT, KSCL, DĐGVT hay V-ACT.
  * - Học sinh lớp 12 chỉ nhận đề V-ACT khi examInterests có "vact" hoặc "dgnl".
  */
 export function passesStudentGradeFirewall(opts: {
   studentGrade: string | null | undefined;
   examGrade: string | null | undefined;
+  maxGrade?: string | null | undefined;
   isVact: boolean;
   examInterests: string[];
 }): boolean {
   const sg = (opts.studentGrade ?? "").trim();
   if (sg !== "10" && sg !== "11" && sg !== "12") return true;
   const eg = (opts.examGrade ?? "").trim();
+  const mg = (opts.maxGrade ?? eg).trim();
   if (eg !== sg) return false;
+  if (gradeRank(mg) > gradeRank(sg)) return false;
   if (opts.isVact) {
     if (sg !== "12") return false;
     const interests = new Set(opts.examInterests.map((x) => x.toLowerCase().trim()));

@@ -4465,13 +4465,18 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   border: 1px solid var(--border);
   background: var(--surface);
   min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .formula-card-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .formula-card-badges {
   display: flex;
@@ -4514,19 +4519,70 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-size: .96rem;
   font-weight: 800;
   line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .formula-card-math {
-  padding: 10px 12px;
+  padding: 6px 12px;
   border-radius: 10px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   font-size: .92rem;
-  line-height: 1.6;
+  line-height: 1.55;
+}
+.formula-rows-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.formula-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+.formula-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 3px;
+}
+.formula-row:first-child {
+  padding-top: 3px;
+}
+.formula-row-label {
+  font-size: .8rem;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--accent) 82%, var(--text));
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.formula-row-math {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0;
+  font-size: .92rem;
+  line-height: 1.55;
 }
 .formula-tip-compact {
   font-size: .83rem;
   padding: 7px 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Nhãn Nước rút ôn thi & ghi chú lịch trường trên StudentMilestones */
@@ -5747,6 +5803,10 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   border: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
 }
 .review-term-accordion.is-upcoming {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -5867,10 +5927,15 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   border-top: 1px solid var(--border);
   display: grid;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .review-subblock {
   display: grid;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 .review-subblock h4 {
   margin: 0;
@@ -5879,28 +5944,79 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .review-formula-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .review-formula-card {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-2);
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .review-formula-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
-  font-size: .86rem;
+  gap: 8px;
+  font-size: .88rem;
+  min-width: 0;
+}
+.review-formula-head b {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+}
+.review-formula-head .formula-tier-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.review-formula-tex {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .review-formula-tip {
   margin: 0;
   font-size: .8rem;
+  line-height: 1.45;
   color: var(--dim);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.chapter-quick-practice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+}
+.chapter-bank-hint {
+  font-size: .78rem;
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .review-video-list {
   display: grid;

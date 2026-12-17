@@ -9,6 +9,12 @@
 // và kết nối trực tiếp với đường cong quên Ebbinghaus trong server/src/adaptive/forgetting.ts.
 
 import { daysBetween, DEFAULT_HALF_LIFE_DAYS, effectiveMastery } from "./forgetting";
+export {
+  FORMULA_ROWS_BY_SLUG,
+  getFormulaRowsForCard,
+  splitFormulaTexSmart,
+  type FormulaRow,
+} from "./formulaRows";
 
 export type FormulaTier = "core" | "fast_trick" | "param_m";
 export type FormulaSourceBook = "LD" | "TTY" | "BOTH";

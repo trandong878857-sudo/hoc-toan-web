@@ -96,6 +96,7 @@ import { aiAttemptTimeoutMs, aiRouter, filterEnabledAiProviders, type AiProvider
 import { runAdaptiveMetaBackfill } from "./adaptive/metaBackfill";
 import { buildDiagnosisPrompt, diagnoseWrongAnswer, validateDiagnosisEntries, type DiagnosisQuestionType } from "./adaptive/wrongDiagnosis";
 import {
+  getFormulaRowsForCard,
   selectPreExamFormulaCards,
   type FormulaMasterySnapshot,
   type FormulaSeedCard,
@@ -124,10 +125,12 @@ import {
   passesStudentGradeFirewall,
   PRECISION_CHAPTERS,
   predictUpcomingExam,
+  resolveExamGradeAndScope,
   TERM_LESSON_SCOPES,
   validCodesSetForGrade,
   type GradeCode,
   type PrecisionTermCode,
+  type ResolvedExamGradeScope,
 } from "./adaptive/precisionEngine";
 
 // Khóa chống lặp khi phân loại ngầm bằng AI các đề thư viện mơ hồ khối lớp (mỗi đề tối đa 1 lần / phiên chạy)
@@ -16504,35 +16507,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         }
       }
       const gradeByExam = new Map<number, string | null>();
+      const scopeByExam = new Map<number, ResolvedExamGradeScope>();
       const ambiguousForAi: Array<{ id: number; title: string; examType: string; prompts: string[] }> = [];
       for (const row of visible) {
         const bankGrades = (bankIdsByExam.get(row.id) ?? []).map((id) => gradeOfBankGrade(bankGradeById.get(id) ?? "")).filter((value): value is string => value !== null);
-        let resolvedGrade: string | null = null;
-        if (bankGrades.length) {
-          const counts = new Map<string, number>();
-          for (const value of bankGrades) counts.set(value, (counts.get(value) ?? 0) + 1);
-          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-        }
-        if (!resolvedGrade) {
-          resolvedGrade = gradeOfExamType(row.examType);
-        }
-        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
-          resolvedGrade = row.inferredGrade;
-        }
-        const prompts = promptsByExam.get(row.id) ?? [];
-        if (!resolvedGrade) {
-          const inferred = inferExamGradeFromContent(row.title, row.examType, prompts);
-          if (inferred.grade) {
-            resolvedGrade = inferred.grade;
-          } else {
-            ambiguousForAi.push({ id: row.id, title: row.title, examType: row.examType, prompts });
-          }
-        }
-        gradeByExam.set(row.id, resolvedGrade);
-
-        // Lưu cache inferred_grade / inferred_term / covered_codes_json nếu vừa suy ra mới
-        const inferredTerm = row.inferredTerm || inferExamTermFromContent(row.title, row.examType);
         const bankCodes = new Set<string>(metaCodesByExam.get(row.id) ?? []);
+        for (const cachedCode of parseKnowledgeCodes(row.coveredCodesJson)) {
+          bankCodes.add(cachedCode);
+        }
         for (const id of bankIdsByExam.get(row.id) ?? []) {
           const bl = bankLessonById.get(id);
           if (bl) {
@@ -16540,6 +16522,26 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
             if (code) bankCodes.add(code);
           }
         }
+        const prompts = promptsByExam.get(row.id) ?? [];
+        const scope = resolveExamGradeAndScope({
+          title: row.title,
+          examType: row.examType,
+          examTypeGrade: gradeOfExamType(row.examType),
+          inferredGrade: row.inferredGrade,
+          inferredTerm: row.inferredTerm,
+          bankGrades,
+          knowledgeCodes: [...bankCodes],
+          prompts,
+        });
+        const resolvedGrade = scope.grade || null;
+        if (!resolvedGrade) {
+          ambiguousForAi.push({ id: row.id, title: row.title, examType: row.examType, prompts });
+        }
+        gradeByExam.set(row.id, resolvedGrade);
+        scopeByExam.set(row.id, scope);
+
+        // Lưu cache inferred_grade / inferred_term / covered_codes_json nếu vừa suy ra mới hoặc sửa lệch
+        const inferredTerm = scope.term || row.inferredTerm || inferExamTermFromContent(row.title, row.examType);
         const nextCodesJson = bankCodes.size > 0 ? JSON.stringify([...bankCodes]) : (row.coveredCodesJson || "[]");
         if (
           (resolvedGrade && resolvedGrade !== row.inferredGrade) ||
@@ -16654,19 +16656,22 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // TƯỜNG LỬA KHỐI CỨNG (migration 0066): Khi học sinh có khối lớp (10/11/12),
       // CHỈ giữ đề khớp đúng studentGrade — kể cả đề chung province="" & school="".
       // Lớp 10/11 tuyệt đối 0% nhận đề 12, TN THPT hay V-ACT; Lớp 12 chỉ nhận V-ACT khi quan tâm vact/dgnl.
-      const filtered = visible.filter((row) =>
-        (!firewallStudentGrade ||
+      const filtered = visible.filter((row) => {
+        const sc = scopeByExam.get(row.id);
+        return (!firewallStudentGrade ||
           passesStudentGradeFirewall({
             studentGrade: firewallStudentGrade,
-            examGrade: gradeByExam.get(row.id) ?? null,
-            isVact: isVactExamContent(row.title, row.examType),
+            examGrade: sc?.grade || gradeByExam.get(row.id) || null,
+            maxGrade: sc?.maxGrade || gradeByExam.get(row.id) || null,
+            isVact: sc ? sc.isVact : isVactExamContent(row.title, row.examType),
             examInterests: studentFirewallProfile?.examInterests ?? [],
           }))
         && (!args.province || row.province === args.province || row.province === "")
         && (!args.school || row.school === args.school || row.school === "")
         && (!args.schoolYear || row.schoolYear === args.schoolYear)
         && (!args.examType || row.examType === args.examType)
-        && (!query || `${row.title} ${row.school} ${row.province} ${row.examType} ${row.schoolYear}`.toLocaleLowerCase("vi").includes(query)));
+        && (!query || `${row.title} ${row.school} ${row.province} ${row.examType} ${row.schoolYear}`.toLocaleLowerCase("vi").includes(query));
+      });
       const currentTerm: TermCode = args.currentTerm ?? currentTermFromMilestones(GENERIC_TERM_MILESTONES);
       // Học sinh: mặc định ẩn kỳ đã qua (qua GK1 ẩn GK1, qua HK1 ẩn
       // GK1+HK1); chọn chip kỳ cũ (examType là kỳ) hoặc
@@ -21706,6 +21711,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       correctOptionTex: z.string(),
       title: z.string(),
       formulaTex: z.string(),
+      formulaRows: z.array(z.object({ label: z.string(), tex: z.string() })),
       tipTex: z.string(),
       tier: z.enum(["core", "fast_trick", "param_m"]),
       halfLifeDays: z.number(),
@@ -21801,6 +21807,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         correctOptionTex,
         title: card.title,
         formulaTex: card.formulaTex,
+        formulaRows: getFormulaRowsForCard(card.slug, card.formulaTex),
         tipTex: card.tipTex,
         tier: card.tier,
         halfLifeDays,
@@ -21827,6 +21834,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         sourceBook: z.enum(["LD", "TTY", "BOTH"]),
         title: z.string(),
         formulaTex: z.string(),
+        formulaRows: z.array(z.object({ label: z.string(), tex: z.string() })),
         tipTex: z.string(),
         quizPromptTex: z.string(),
         shuffledOptions: z.array(z.string()),
@@ -21973,6 +21981,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           sourceBook: card.sourceBook,
           title: card.title,
           formulaTex: locked ? "" : card.formulaTex,
+          formulaRows: locked ? [] : getFormulaRowsForCard(card.slug, card.formulaTex),
           tipTex: locked ? "" : card.tipTex,
           quizPromptTex: card.quizPromptTex,
           shuffledOptions: shuffled(safeStringArray(card.quizOptionsJson)),
@@ -23070,6 +23079,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         tier: z.enum(["core", "fast_trick", "param_m"]),
         title: z.string(),
         formulaTex: z.string(),
+        formulaRows: z.array(z.object({ label: z.string(), tex: z.string() })),
         tipTex: z.string(),
         pEffective: z.number(),
         status: z.enum(["mastered", "fading", "need_review"]),
@@ -23241,32 +23251,45 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const bankGrades = qs
           .map((q) => (q.bankQuestionId !== null ? gradeOfBankGrade(bankMetaById.get(q.bankQuestionId)?.grade ?? "") : null))
           .filter((g): g is string => g !== null);
-        let resolvedGrade: string | null = null;
-        if (bankGrades.length) {
-          const counts = new Map<string, number>();
-          for (const g of bankGrades) counts.set(g, (counts.get(g) ?? 0) + 1);
-          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        const rawCodeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
+        for (const q of qs) {
+          if (q.bankQuestionId !== null) {
+            const bm = bankMetaById.get(q.bankQuestionId);
+            if (bm) {
+              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
+              if (code) rawCodeSet.add(code);
+            }
+          }
         }
-        if (!resolvedGrade) resolvedGrade = gradeOfExamType(row.examType);
-        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
-          resolvedGrade = row.inferredGrade;
+        const scope = resolveExamGradeAndScope({
+          title: row.title,
+          examType: row.examType,
+          examTypeGrade: gradeOfExamType(row.examType),
+          inferredGrade: row.inferredGrade,
+          inferredTerm: row.inferredTerm,
+          bankGrades,
+          knowledgeCodes: [...rawCodeSet],
+          prompts: qs.slice(0, 12).map((q) => q.promptTex),
+        });
+        if (scope.grade && scope.grade !== row.inferredGrade) {
+          void db
+            .update(schema.libraryExams)
+            .set({ inferredGrade: scope.grade, ...(scope.term ? { inferredTerm: scope.term } : {}) })
+            .where(eq(schema.libraryExams.id, row.id))
+            .catch(() => undefined);
         }
-        if (!resolvedGrade) {
-          const inf = inferExamGradeFromContent(row.title, row.examType, qs.slice(0, 12).map((q) => q.promptTex));
-          if (inf.grade) resolvedGrade = inf.grade;
-        }
-        const isVact = isVactExamContent(row.title, row.examType);
         if (
           !passesStudentGradeFirewall({
             studentGrade: grade,
-            examGrade: resolvedGrade,
-            isVact,
+            examGrade: scope.grade || null,
+            maxGrade: scope.maxGrade || null,
+            isVact: scope.isVact,
             examInterests: stuProfile.examInterests,
           })
         ) {
           continue;
         }
-        const term = (row.inferredTerm as PrecisionTermCode | "") || inferExamTermFromContent(row.title, row.examType);
+        const term = scope.term;
         const ranking = rankExam({
           id: row.id,
           examType: row.examType,
@@ -23279,19 +23302,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         let tfCount = 0;
         let saCount = 0;
         let essayCount = 0;
-        const codeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
         for (const q of qs) {
           if (q.questionType === "multiple_choice") mcCount += 1;
           else if (q.questionType === "true_false") tfCount += 1;
           else if (q.questionType === "short_answer") saCount += 1;
           else if (q.questionType === "essay") essayCount += 1;
-          if (q.bankQuestionId !== null) {
-            const bm = bankMetaById.get(q.bankQuestionId);
-            if (bm) {
-              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
-              if (code) codeSet.add(code);
-            }
-          }
         }
         const rSchoolKey = normalizeSchoolKey(row.school);
         const rProvKey = normalizeSchoolKey(row.province);
@@ -23303,7 +23318,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               : 0;
         safeLibPool.push({
           row,
-          grade: resolvedGrade as GradeCode,
+          grade: scope.grade as GradeCode,
           term,
           questionCount: qs.length,
           difficulty: ranking.difficulty,
@@ -23312,7 +23327,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           tfCount,
           saCount,
           essayCount,
-          coveredCodes: filterCodesToGrade(grade, [...codeSet]),
+          coveredCodes: filterCodesToGrade(grade, [...rawCodeSet]),
           schoolMatch,
         });
       }
@@ -23417,6 +23432,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             tier: c.tier,
             title: c.title,
             formulaTex: locked ? "" : c.formulaTex,
+            formulaRows: locked ? [] : getFormulaRowsForCard(c.slug, c.formulaTex),
             tipTex: locked ? "" : c.tipTex,
             pEffective,
             status,
@@ -23832,6 +23848,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           tier: z.enum(["core", "fast_trick", "param_m"]),
           title: z.string(),
           formulaTex: z.string(),
+          formulaRows: z.array(z.object({ label: z.string(), tex: z.string() })),
           tipTex: z.string(),
           pEffective: z.number(),
           locked: z.boolean(),
@@ -23857,6 +23874,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           questionCount: z.number(),
           difficultyLabel: z.string(),
         })),
+        bankQuestionCount: z.number(),
       })),
     }),
     async handler(ctx, args) {
@@ -23936,7 +23954,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         questionCount: number;
         difficultyLabel: string;
         term: PrecisionTermCode | "";
+        maxGrade: GradeCode | "";
+        isComprehensive: boolean;
         coveredCodes: string[];
+        questionCodes: string[];
         isMySchool: boolean;
         isMyProvince: boolean;
       };
@@ -23947,32 +23968,49 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const bankGrades = qs
           .map((q) => (q.bankQuestionId !== null ? gradeOfBankGrade(bMeta.get(q.bankQuestionId)?.grade ?? "") : null))
           .filter((g): g is string => g !== null);
-        let resolvedGrade: string | null = null;
-        if (bankGrades.length) {
-          const counts = new Map<string, number>();
-          for (const g of bankGrades) counts.set(g, (counts.get(g) ?? 0) + 1);
-          resolvedGrade = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        const codeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
+        const questionCodes: string[] = [];
+        for (const q of qs) {
+          if (q.bankQuestionId !== null) {
+            const bm = bMeta.get(q.bankQuestionId);
+            if (bm) {
+              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
+              if (code) {
+                codeSet.add(code);
+                questionCodes.push(code);
+              }
+            }
+          }
         }
-        if (!resolvedGrade) resolvedGrade = gradeOfExamType(row.examType);
-        if (!resolvedGrade && (row.inferredGrade === "10" || row.inferredGrade === "11" || row.inferredGrade === "12")) {
-          resolvedGrade = row.inferredGrade;
+        const scope = resolveExamGradeAndScope({
+          title: row.title,
+          examType: row.examType,
+          examTypeGrade: gradeOfExamType(row.examType),
+          inferredGrade: row.inferredGrade,
+          inferredTerm: row.inferredTerm,
+          bankGrades,
+          knowledgeCodes: [...codeSet],
+          prompts: qs.slice(0, 12).map((q) => q.promptTex),
+        });
+        if (scope.grade && scope.grade !== row.inferredGrade) {
+          void db
+            .update(schema.libraryExams)
+            .set({ inferredGrade: scope.grade, ...(scope.term ? { inferredTerm: scope.term } : {}) })
+            .where(eq(schema.libraryExams.id, row.id))
+            .catch(() => undefined);
         }
-        if (!resolvedGrade) {
-          const inf = inferExamGradeFromContent(row.title, row.examType, qs.slice(0, 12).map((q) => q.promptTex));
-          if (inf.grade) resolvedGrade = inf.grade;
-        }
-        const isVact = isVactExamContent(row.title, row.examType);
         if (
           !passesStudentGradeFirewall({
             studentGrade: grade,
-            examGrade: resolvedGrade,
-            isVact,
+            examGrade: scope.grade || null,
+            maxGrade: scope.maxGrade || null,
+            isVact: scope.isVact,
             examInterests: stuProfile.examInterests,
           })
         ) {
           continue;
         }
-        const term = (row.inferredTerm as PrecisionTermCode | "") || inferExamTermFromContent(row.title, row.examType);
+        const term = scope.term;
         const ranking = rankExam({
           id: row.id,
           examType: row.examType,
@@ -23981,16 +24019,6 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           bestScore: null,
           attemptCount: 0,
         });
-        const codeSet = new Set<string>(parseKnowledgeCodes(row.coveredCodesJson));
-        for (const q of qs) {
-          if (q.bankQuestionId !== null) {
-            const bm = bMeta.get(q.bankQuestionId);
-            if (bm) {
-              const code = knowledgeCodeFromBankLesson(bm.grade, bm.lesson);
-              if (code) codeSet.add(code);
-            }
-          }
-        }
         const rSchoolKey = normalizeSchoolKey(row.school);
         const rProvKey = normalizeSchoolKey(row.province);
         const isMySchool = Boolean(stuSchoolKey && rSchoolKey && (rSchoolKey.includes(stuSchoolKey) || stuSchoolKey.includes(rSchoolKey)));
@@ -24005,7 +24033,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           questionCount: qs.length,
           difficultyLabel: ranking.difficultyLabel,
           term,
+          maxGrade: scope.maxGrade,
+          isComprehensive: scope.isComprehensive,
           coveredCodes: filterCodesToGrade(grade, [...codeSet]),
+          questionCodes,
           isMySchool,
           isMyProvince,
         });
@@ -24035,7 +24066,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               b.schoolYear.localeCompare(a.schoolYear),
           )
           .slice(0, 12)
-          .map(({ term: _t, coveredCodes: _c, ...rest }) => rest);
+          .map(({ term: _t, coveredCodes: _c, questionCodes: _qc, maxGrade: _mg, isComprehensive: _ic, ...rest }) => rest);
         return {
           term,
           label,
@@ -24129,6 +24160,32 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
 
+      // Đếm số câu hỏi trong bank_questions đúng khối & đúng từng chương (cho nút Luyện nhanh 5/15 câu chương này)
+      const gradeBankRows = await db
+        .select({
+          grade: schema.bankQuestions.grade,
+          lesson: schema.bankQuestions.lesson,
+          questionType: schema.bankQuestions.questionType,
+        })
+        .from(schema.bankQuestions)
+        .where(
+          and(
+            eq(schema.bankQuestions.status, "approved"),
+            eq(schema.bankQuestions.visibility, "public"),
+          ),
+        );
+      const bankCountByChapter = new Map<number, number>();
+      for (const bq of gradeBankRows) {
+        if (bq.questionType === "essay") continue;
+        if (gradeOfBankGrade(bq.grade) !== grade) continue;
+        const code = knowledgeCodeFromBankLesson(bq.grade, bq.lesson);
+        if (!code) continue;
+        const chNum = chapterOfLessonCode(grade, code);
+        if (chNum !== null) {
+          bankCountByChapter.set(chNum, (bankCountByChapter.get(chNum) ?? 0) + 1);
+        }
+      }
+
       const chapters = await Promise.all(
         PRECISION_CHAPTERS[grade].map(async (ch) => {
           const lessonCodes = ch.lessons.map((l) => l.code);
@@ -24182,6 +24239,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
                 tier: c.tier,
                 title: c.title,
                 formulaTex: locked ? "" : c.formulaTex,
+                formulaRows: locked ? [] : getFormulaRowsForCard(c.slug, c.formulaTex),
                 tipTex: locked ? "" : c.tipTex,
                 pEffective,
                 locked,
@@ -24212,16 +24270,22 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             }),
           );
 
-          // 2–3 đề rèn chương
-          const chTitleNorm = normalizeSearchText(ch.title);
+          // 2–3 đề rèn chuyên đề chương:
+          // CẤM TUYỆT ĐỐI đề tổng hợp (TN THPT, V-ACT, KSCL, DĐGVT, GK, HK).
+          // CHỈ gắn đề có maxGrade === grade VÀ >= 80% số câu có mã bài thuộc đúng Chương này.
           const practiceExams = safeExams
             .map((e) => {
-              const overlap = e.coveredCodes.filter((c) => codeSet.has(c)).length;
-              const titleHit = normalizeSearchText(e.title).includes(chTitleNorm.slice(0, 14)) ? 2 : 0;
-              return { e, score: overlap * 3 + titleHit };
+              if (e.isComprehensive) return null;
+              if (e.maxGrade !== grade) return null;
+              const qCodes = e.questionCodes.length > 0 ? e.questionCodes : e.coveredCodes;
+              if (qCodes.length === 0) return null;
+              const matchedCount = qCodes.filter((c) => codeSet.has(c)).length;
+              const ratio = matchedCount / qCodes.length;
+              if (ratio < 0.8) return null;
+              return { e, ratio, matchedCount };
             })
-            .filter((x) => x.score > 0)
-            .sort((a, b) => b.score - a.score)
+            .filter((x): x is { e: SafeExamItem; ratio: number; matchedCount: number } => x !== null)
+            .sort((a, b) => (b.ratio - a.ratio) || (b.matchedCount - a.matchedCount))
             .slice(0, 3)
             .map(({ e }) => ({
               libraryExamId: e.libraryExamId,
@@ -24241,6 +24305,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             formulas,
             videos,
             practiceExams,
+            bankQuestionCount: bankCountByChapter.get(ch.chapterNumber) ?? 0,
           };
         }),
       );
@@ -24252,6 +24317,171 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         upcomingTerm: upcoming.examKind,
         pastSchoolExamsByTerm,
         chapters,
+      };
+    },
+  }),
+
+  startChapterFocusedPractice: defineAction({
+    description: "Sinh ngay gói luyện tập tập trung đúng 1 chương SGK (5 hoặc 15 câu) truy vấn trực tiếp từ bank_questions khớp cứng khối học sinh và danh sách bài của chương — 0% câu lạc chương, 0% câu khác khối.",
+    request: z.object({
+      ...studentCredsInput,
+      grade: z.enum(["10", "11", "12"]),
+      chapterNo: z.number().int().min(1).max(12),
+      count: z.union([z.literal(5), z.literal(15)]).default(5),
+    }),
+    response: z.object({
+      shareToken: z.string(),
+      examId: z.number(),
+      title: z.string(),
+      grade: z.enum(["10", "11", "12"]),
+      chapterNumber: z.number(),
+      chapterTitle: z.string(),
+      questionCount: z.number(),
+      durationMinutes: z.number(),
+      lessonCodes: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensurePrecisionSchema(db);
+
+      const stuProfile = profileOf(student);
+      const studentGrade: GradeCode =
+        stuProfile.grade === "10" || stuProfile.grade === "11" || stuProfile.grade === "12"
+          ? stuProfile.grade
+          : args.grade;
+      if (stuProfile.grade && stuProfile.grade !== args.grade) {
+        throw new Error(`Tài khoản của em đang khóa ở Toán Lớp ${studentGrade} — không thể tạo bài luyện của Lớp ${args.grade}.`);
+      }
+
+      const chapter = PRECISION_CHAPTERS[studentGrade].find((c) => c.chapterNumber === args.chapterNo);
+      if (!chapter) {
+        throw new Error(`Không tìm thấy Chương ${args.chapterNo} trong chương trình Toán Lớp ${studentGrade}.`);
+      }
+
+      const chapterCodeSet = new Set(chapter.lessons.map((l) => l.code));
+      const allBank = await db
+        .select()
+        .from(schema.bankQuestions)
+        .where(
+          and(
+            eq(schema.bankQuestions.status, "approved"),
+            eq(schema.bankQuestions.visibility, "public"),
+          ),
+        );
+
+      const matchedPool = allBank
+        .map((q) => {
+          if (q.questionType === "essay") return null;
+          if (gradeOfBankGrade(q.grade) !== studentGrade) return null;
+          const code = knowledgeCodeFromBankLesson(q.grade, q.lesson);
+          if (!code || !chapterCodeSet.has(code)) return null;
+          return { q, code };
+        })
+        .filter((x): x is { q: typeof allBank[number]; code: string } => x !== null);
+
+      if (matchedPool.length === 0) {
+        throw new Error(`Ngân hàng hiện chưa có câu hỏi trắc nghiệm nào cho Chương ${chapter.chapterNumber}: ${chapter.title} (Toán ${studentGrade}).`);
+      }
+
+      const recentScore = student.recentMathScore ?? student.latestMathScore ?? null;
+      const targetMaxLv = recentScore !== null && recentScore < 6.5 ? 2 : recentScore !== null && recentScore < 8.0 ? 3 : 4;
+      const targetIdealLv = recentScore !== null && recentScore < 6.5 ? 1.5 : recentScore !== null && recentScore < 8.0 ? 2.2 : 3.0;
+
+      // Ưu tiên câu phù hợp học lực và phân bổ đều các bài trong chương
+      const scored = matchedPool.map(({ q, code }) => {
+        const withinCap = q.level <= targetMaxLv ? 2.0 : 0;
+        const lvFit = Math.max(0, 1.5 - Math.abs(q.level - targetIdealLv) * 0.5);
+        const typeBonus = q.questionType === "multiple_choice" ? 0.35 : 0.15;
+        return { q, code, rank: withinCap + lvFit + typeBonus + Math.random() * 0.6 };
+      });
+      scored.sort((a, b) => b.rank - a.rank);
+
+      // Rút theo vòng từng bài trong chương để bao phủ đều các bài (vd Bài 8 và Bài 9)
+      const byLesson = new Map<string, typeof scored>();
+      for (const item of scored) {
+        const arr = byLesson.get(item.code) ?? [];
+        arr.push(item);
+        byLesson.set(item.code, arr);
+      }
+      const chosen: typeof scored = [];
+      const lessonKeys = chapter.lessons.map((l) => l.code).filter((c) => (byLesson.get(c)?.length ?? 0) > 0);
+      let cursor = 0;
+      while (chosen.length < args.count && lessonKeys.length > 0) {
+        const lk = lessonKeys[cursor % lessonKeys.length]!;
+        const bucket = byLesson.get(lk);
+        if (bucket && bucket.length > 0) {
+          chosen.push(bucket.shift()!);
+        } else {
+          lessonKeys.splice(cursor % lessonKeys.length, 1);
+          continue;
+        }
+        cursor += 1;
+      }
+
+      const nowMs = Date.now();
+      const durationMinutes = args.count <= 5 ? 10 : 25;
+      const title = `Luyện nhanh ${chosen.length} câu · Chương ${chapter.chapterNumber}: ${chapter.title} (Toán ${studentGrade})`;
+      const verCode = `${studentGrade}C${chapter.chapterNumber}${String(nowMs % 100).padStart(2, "0")}`;
+
+      const [createdExam] = await db
+        .insert(schema.generatedExams)
+        .values({
+          title,
+          grade: `Lớp ${studentGrade}`,
+          durationMinutes,
+          versionCode: verCode,
+          published: true,
+          ownerId: 0,
+          lineageKind: "root",
+          practiceStudentId: student.id,
+          practiceLesson: `CHAPTER:${studentGrade}:${chapter.chapterNumber}`,
+        })
+        .returning({ id: schema.generatedExams.id });
+
+      if (!createdExam) {
+        throw new Error("Không tạo được gói luyện tập chương — hãy thử lại.");
+      }
+
+      await db.insert(schema.generatedExamQuestions).values(
+        chosen.map((item, idx) => ({
+          examId: createdExam.id,
+          bankQuestionId: item.q.id,
+          position: idx + 1,
+          optionOrderJson: "[]",
+        })),
+      );
+
+      const shareToken = randomLinkToken();
+      await db.insert(schema.examShareLinks).values({
+        examId: createdExam.id,
+        libraryExamId: null,
+        token: shareToken,
+        enabled: true,
+        ownerId: 0,
+        isSelfService: true,
+        shuffleQuestions: true,
+        shuffleOptions: true,
+        monitorTabSwitch: false,
+        maxTabSwitches: null,
+        durationMinutes,
+        resultVisibility: "immediate",
+        showAnswers: true,
+        hideWrongAnswers: false,
+        accessMode: "open",
+        formulaGateMode: args.count <= 5 ? "off" : "recommended",
+      });
+
+      return {
+        shareToken,
+        examId: createdExam.id,
+        title,
+        grade: studentGrade,
+        chapterNumber: chapter.chapterNumber,
+        chapterTitle: chapter.title,
+        questionCount: chosen.length,
+        durationMinutes,
+        lessonCodes: [...new Set(chosen.map((c) => c.code))],
       };
     },
   }),

@@ -9,7 +9,9 @@ import {
   isStartOfSchoolYearWindow,
   passesStudentGradeFirewall,
   predictUpcomingExam,
+  resolveExamGradeAndScope,
 } from "./precisionEngine";
+import { FORMULA_SEED_CARDS, getFormulaRowsForCard } from "./formulaSeedData";
 
 describe("precisionEngine hard grade firewall & inference", () => {
   test("infers Grade 12 & V-ACT accurately from title, examType, and math prompts", () => {
@@ -151,5 +153,87 @@ describe("precisionEngine hard grade firewall & inference", () => {
       "11.16",
     ]);
     expect(inferExamTermFromContent("Đề thi giữa học kì 1 Toán 11", "GK1")).toBe("GK1");
+  });
+
+  test("locks DĐGVT / KSCL / Thi thử tốt nghiệp THPT to Grade 12 even when linked bank questions are Grade 11", () => {
+    const scope = resolveExamGradeAndScope({
+      title: "DĐGVT 20. KSCL lần 2 - Thi thử tốt nghiệp THPT năm 2026",
+      examType: "Thi thử",
+      bankGrades: ["11", "11", "11"],
+      knowledgeCodes: ["11.6", "11.8"],
+    });
+    expect(scope.grade).toBe("12");
+    expect(scope.maxGrade).toBe("12");
+    expect(scope.isComprehensive).toBe(true);
+    expect(
+      passesStudentGradeFirewall({
+        studentGrade: "11",
+        examGrade: scope.grade,
+        maxGrade: scope.maxGrade,
+        isVact: scope.isVact,
+        examInterests: [],
+      }),
+    ).toBe(false);
+    expect(
+      passesStudentGradeFirewall({
+        studentGrade: "10",
+        examGrade: scope.grade,
+        maxGrade: scope.maxGrade,
+        isVact: scope.isVact,
+        examInterests: [],
+      }),
+    ).toBe(false);
+  });
+
+  test("enforces maxGrade across bankGrades and knowledgeCodes (12.x never enters Grade 11; 11.x never enters Grade 10)", () => {
+    const has12Item = resolveExamGradeAndScope({
+      title: "Đề luyện tập tổng hợp",
+      examType: "Luyện tập",
+      bankGrades: ["11", "11", "11", "12"],
+      knowledgeCodes: ["11.1", "12.1"],
+    });
+    expect(has12Item.maxGrade).toBe("12");
+    expect(has12Item.grade).toBe("12");
+    expect(
+      passesStudentGradeFirewall({
+        studentGrade: "11",
+        examGrade: has12Item.grade,
+        maxGrade: has12Item.maxGrade,
+        isVact: false,
+        examInterests: [],
+      }),
+    ).toBe(false);
+
+    const has11Item = resolveExamGradeAndScope({
+      title: "Đề ôn tập Toán 10",
+      examType: "Luyện tập",
+      bankGrades: ["10", "10", "11"],
+      knowledgeCodes: ["10.1", "11.2"],
+    });
+    expect(has11Item.maxGrade).toBe("11");
+    expect(
+      passesStudentGradeFirewall({
+        studentGrade: "10",
+        examGrade: has11Item.grade,
+        maxGrade: has11Item.maxGrade,
+        isVact: false,
+        examInterests: [],
+      }),
+    ).toBe(false);
+  });
+
+  test("all 79 formula seed cards produce labeled formulaRows cleanly", () => {
+    expect(FORMULA_SEED_CARDS.length).toBe(79);
+    for (const card of FORMULA_SEED_CARDS) {
+      const rows = getFormulaRowsForCard(card.slug, card.formulaTex);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.tex.trim().length).toBeGreaterThan(0);
+      }
+    }
+    expect(getFormulaRowsForCard("11-6-cap-so-cong", "").length).toBe(3);
+    expect(getFormulaRowsForCard("11-7-cap-so-nhan-va-lui-vo-han", "").length).toBe(3);
+    expect(getFormulaRowsForCard("11-3-chu-ky-va-tap-gia-tri-ham-so-luong-giac", "").length).toBe(3);
+    expect(getFormulaRowsForCard("11-9-tu-phan-vi-va-mot-mau-ghep-nhom", "").length).toBe(2);
   });
 });

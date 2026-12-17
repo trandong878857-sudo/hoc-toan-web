@@ -8,6 +8,7 @@ import {
   type StudentTodayHubResponse,
 } from "./api";
 import { MathText } from "./MathText";
+import { FormulaRowsTable } from "./FormulaHandbook";
 import { formulaTierMeta, PreExamFormulaGate } from "./PreExamFormulaGate";
 import { SolutionVideoCenterPlayer } from "./QuestionBank";
 import { SolutionStepTutor } from "./SolutionStepTutor";
@@ -1161,6 +1162,15 @@ export function StudentReviewTab({
     onError: (err) => toast.fromError(err, "Chưa lưu được trạng thái video"),
   });
 
+  const startChapterPractice = useMutation({
+    mutationFn: (input: { grade: "10" | "11" | "12"; chapterNo: number; count: 5 | 15 }) =>
+      api.startChapterFocusedPractice({ ...creds, ...input }),
+    onSuccess: (res) => {
+      window.location.assign(`/thi/${res.shareToken}`);
+    },
+    onError: (err) => toast.fromError(err, "Chưa tạo được bài luyện chương"),
+  });
+
   if (watchingVideoId !== null) {
     return (
       <SolutionVideoCenterPlayer
@@ -1409,7 +1419,7 @@ export function StudentReviewTab({
                                 ) : (
                                   <>
                                     <div className="review-formula-tex">
-                                      <MathText>{f.formulaTex}</MathText>
+                                      <FormulaRowsTable rows={f.formulaRows} formulaTex={f.formulaTex} />
                                     </div>
                                     {f.tipTex ? (
                                       <p className="review-formula-tip">
@@ -1476,47 +1486,88 @@ export function StudentReviewTab({
                       </div>
                     ) : null}
 
-                    {/* 3) 2–3 Đề rèn chương (Làm trọn đề hoặc Chặng 5 câu) */}
-                    {ch.practiceExams.length > 0 ? (
+                    {/* 3) Luyện nhanh 5 / 15 câu trực tiếp từ ngân hàng chương + Đề chuyên đề chương (>=80% khớp chương) */}
+                    {ch.bankQuestionCount > 0 || ch.practiceExams.length > 0 ? (
                       <div className="review-subblock">
-                        <h4>📝 Đề rèn chương này</h4>
-                        <div className="review-exam-rows">
-                          {ch.practiceExams.map((ex) => (
-                            <article key={ex.libraryExamId} className="review-exam-row">
-                              <div className="review-exam-copy">
-                                <b>{ex.title}</b>
-                                <small>
-                                  {[ex.examType, ex.schoolYear, `${ex.questionCount} câu`, ex.difficultyLabel]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </small>
-                              </div>
-                              <div className="review-exam-actions">
-                                <button
-                                  type="button"
-                                  className="secondary"
-                                  onClick={() =>
-                                    setChunkExam({ id: ex.libraryExamId, title: ex.title })
-                                  }
-                                >
-                                  Chặng 5 câu
-                                </button>
-                                <button
-                                  type="button"
-                                  className="primary"
-                                  disabled={isStarting}
-                                  onClick={() => startExam(ex.libraryExamId)}
-                                >
-                                  Làm đề
-                                </button>
-                              </div>
-                            </article>
-                          ))}
-                        </div>
+                        <h4>📝 Luyện tập Chương {ch.chapterNumber}</h4>
+                        {ch.bankQuestionCount > 0 ? (
+                          <div className="chapter-quick-practice-row">
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={startChapterPractice.isPending}
+                              onClick={() =>
+                                startChapterPractice.mutate({
+                                  grade: hub.studentGrade,
+                                  chapterNo: ch.chapterNumber,
+                                  count: 5,
+                                })
+                              }
+                            >
+                              {startChapterPractice.isPending
+                                ? "Đang tạo đề…"
+                                : `⚡ Luyện nhanh 5 câu chương này`}
+                            </button>
+                            {ch.bankQuestionCount >= 10 ? (
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={startChapterPractice.isPending}
+                                onClick={() =>
+                                  startChapterPractice.mutate({
+                                    grade: hub.studentGrade,
+                                    chapterNo: ch.chapterNumber,
+                                    count: 15,
+                                  })
+                                }
+                              >
+                                🎯 Đề 15 câu chương này
+                              </button>
+                            ) : null}
+                            <span className="chapter-bank-hint">
+                              100% câu Toán {hub.studentGrade} · Chương {ch.chapterNumber} ({ch.bankQuestionCount} câu sẵn có)
+                            </span>
+                          </div>
+                        ) : null}
+                        {ch.practiceExams.length > 0 ? (
+                          <div className="review-exam-rows">
+                            {ch.practiceExams.map((ex) => (
+                              <article key={ex.libraryExamId} className="review-exam-row">
+                                <div className="review-exam-copy">
+                                  <b>{ex.title}</b>
+                                  <small>
+                                    {[ex.examType, ex.schoolYear, `${ex.questionCount} câu`, ex.difficultyLabel]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </small>
+                                </div>
+                                <div className="review-exam-actions">
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() =>
+                                      setChunkExam({ id: ex.libraryExamId, title: ex.title })
+                                    }
+                                  >
+                                    Chặng 5 câu
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="primary"
+                                    disabled={isStarting}
+                                    onClick={() => startExam(ex.libraryExamId)}
+                                  >
+                                    Làm đề
+                                  </button>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
 
-                    {ch.formulas.length === 0 && ch.videos.length === 0 && ch.practiceExams.length === 0 ? (
+                    {ch.formulas.length === 0 && ch.videos.length === 0 && ch.practiceExams.length === 0 && ch.bankQuestionCount === 0 ? (
                       <p className="review-empty-line">
                         Nội dung chương này đang được cập nhật thêm.
                       </p>
