@@ -181,10 +181,19 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
         ? <span>Lỗi thường gặp: {adaptive.distractorReason.misconception}</span>
         : null}
     </div> : null}
-    {adaptive.formulaSummaryTex ? <div className="adaptive-formula">
-      <b>Công thức cần nhớ</b>
-      <MathText>{adaptive.formulaSummaryTex}</MathText>
-    </div> : null}
+    {adaptive.formulaSummaryTex ? (() => {
+      const raw = adaptive.formulaSummaryTex.trim();
+      const tipMatch = raw.match(/\nMẹo:\s*([\s\S]+)$/i);
+      const mainFormula = tipMatch ? raw.slice(0, tipMatch.index).trim() : raw;
+      const tipText = (tipMatch?.[1] ?? "").trim();
+      return <div className="adaptive-formula">
+        <b>Công thức cần nhớ</b>
+        <MathText>{mainFormula}</MathText>
+        {tipText ? <div className="adaptive-formula-tip">
+          <span>💡 Mẹo tránh bẫy:</span> <MathText>{tipText}</MathText>
+        </div> : null}
+      </div>;
+    })() : null}
     <div className="row-actions">
       {adaptive.drill.length ? <button
         type="button" className="secondary" aria-expanded={drillOpen}

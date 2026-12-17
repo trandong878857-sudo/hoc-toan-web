@@ -22,6 +22,7 @@ import { ShortAnswerBoxes } from "./QuestionBank";
 import { formatActionError, toast } from "./Toast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
+import { PreExamFormulaGate } from "./PreExamFormulaGate";
 
 export function parseExamLinkToken(): string {
   try {
@@ -481,6 +482,11 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   };
   const queryClient = useQueryClient();
   const [submittedAttemptId, setSubmittedAttemptId] = useState<number | null>(() => loadSubmittedAttemptId());
+  const startedStorageKey = `ht-exam-started:${token}`;
+  const [hasLocalStarted, setHasLocalStarted] = useState<boolean>(() => {
+    try { return window.localStorage.getItem(startedStorageKey) === "1"; } catch { return false; }
+  });
+  const [formulaGateDone, setFormulaGateDone] = useState(false);
   const rememberSubmittedAttemptId = (attemptId: number) => {
     setSubmittedAttemptId(attemptId);
     try { window.localStorage.setItem(submittedStorageKey, String(attemptId)); } catch { /* bỏ qua */ }
@@ -704,6 +710,8 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         try { window.localStorage.setItem(guestStorageKey, JSON.stringify(identity)); } catch { /* bỏ qua */ }
       }
       autoSubmittedRef.current = false;
+      setHasLocalStarted(true);
+      try { window.localStorage.setItem(startedStorageKey, "1"); } catch { /* bỏ qua */ }
       // Lấy mốc hiện tại ngay khi bắt đầu — `now` khởi tạo từ lúc mở
       // trang nên lần vẽ đầu sẽ tính thừa cả thời gian chờ đăng nhập.
       setNow(Date.now());
@@ -739,6 +747,10 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   // còn "trần" (guest vẫn null, guestRef chưa đồng bộ) vì lần gọi start
   // đó gửi tên rỗng, máy chủ từ chối "Hãy nhập họ và tên" rồi hiện toast
   // lỗi dù ngay sau đó lượt làm vẫn mở được (lỗi gặp 06/12).
+  const isResumingAttempt = hasLocalStarted || (guest !== null && guest.token !== "") || submittedAttemptId !== null;
+  const effectiveFormulaGateMode = info.data?.found ? (info.data.formulaGateMode ?? "recommended") : "off";
+  const needsFormulaGate = !formulaGateDone && !isResumingAttempt && effectiveFormulaGateMode !== "off";
+
   const autoStartKey = sessionToken !== "" || studentAccessCode !== ""
     ? `session:${sessionToken}|code:${studentAccessCode}`
     : guest !== null
@@ -757,11 +769,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     const registeredNow = sessionToken !== "" || studentAccessCode !== "";
     if (registeredNow && profileNow !== null && !profileNow.profileCompleted) return;
     if (isOpen && guest && guest.token !== "" && !loggedInNow && !guestConfirmed) return;
+    if (needsFormulaGate) return;
     if (!autoStartKey || autoStartedForRef.current === autoStartKey) return;
     autoStartedForRef.current = autoStartKey;
     start.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoStartKey, guestConfirmed, passwordGiven, studentInfoPending, info.data, start.isPending, attempt, result, isOpen, studentComplete, sessionToken, studentAccessCode, guest, sessionName.data, codeName.data]);
+  }, [autoStartKey, guestConfirmed, needsFormulaGate, passwordGiven, studentInfoPending, info.data, start.isPending, attempt, result, isOpen, studentComplete, sessionToken, studentAccessCode, guest, sessionName.data, codeName.data]);
 
   const submit = useMutation({
     mutationFn: async (opts?: { force?: boolean }) => {
@@ -789,7 +802,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       saveRetryTimersRef.current.clear();
       return api.submitExamAttempt({ attemptId: attemptRef.current!.attemptId, ...attemptAccess(), questionTimesMs: { ...questionTimesRef.current } });
     },
-    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) { rememberSubmittedAttemptId(attemptRef.current.attemptId); clearExamDraft(attemptRef.current.attemptId); } unsyncedIdsRef.current.clear(); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
+    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) { rememberSubmittedAttemptId(attemptRef.current.attemptId); clearExamDraft(attemptRef.current.attemptId); } setHasLocalStarted(false); try { window.localStorage.removeItem(startedStorageKey); } catch { /* bỏ qua */ } unsyncedIdsRef.current.clear(); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
     onError: (error) => {
       autoSubmittedRef.current = false;
       const message = error instanceof Error ? error.message : String(error);
@@ -1099,6 +1112,20 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   // khách vừa nhập tên trong phiên này (token rỗng) cũng không cần hỏi.
   if (!attempt) {
     if (isOpen && guest && guest.token !== "" && !loggedInStudent && !guestConfirmed) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "3 / 3" : "2 / 2"}</span><h1>Em có phải {guest.name} (lớp {guest.className})?</h1><p>Trình duyệt này đã lưu bài làm dở của <b>{guest.name}</b> (lớp {guest.className}) cho đề “{exam.examTitle}”. Chỉ tiếp tục khi đúng là em — nếu không phải em, đừng mở bài này mà hãy nhập tên của em để làm bài mới.</p><button className="primary big" onClick={() => setGuestConfirmed(true)}>Đúng, làm tiếp bài của em</button><div className="row-actions"><button type="button" className="text-button" onClick={() => { setTeacherGuestSuppressed(true); clearGuest(); setGuestConfirmed(false); }}>Không phải em — nhập tên mới</button></div></section></>);
+    if (needsFormulaGate) {
+      return shell(<>
+        {brand}
+        <PreExamFormulaGate
+          token={token}
+          formulaGateMode={effectiveFormulaGateMode}
+          sessionToken={sessionToken || undefined}
+          accessCode={studentAccessCode || undefined}
+          mode="pre-exam"
+          onComplete={() => setFormulaGateDone(true)}
+          onSkip={() => setFormulaGateDone(true)}
+        />
+      </>);
+    }
     return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "3 / 3" : "2 / 2"}</span><h1>{exam.examTitle}</h1><p>{exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu</p><p>{start.error ? <span className="error">{formatActionError(start.error)}</span> : "Đang mở đề thi cho em — đồng hồ chỉ chạy khi đề đã mở xong, bài tự lưu sau mỗi câu, tải lại trang vẫn làm tiếp được."}</p><p className="gate-note">Đừng rời khỏi trang trong lúc làm bài: rời khỏi trang quá 3 giây sẽ bị ghi nhận{typeof exam.maxTabSwitches === "number" ? ` — vượt quá ${exam.maxTabSwitches} lần sẽ bị hệ thống tự nộp bài` : " và giáo viên sẽ thấy số lần này"}. Điểm hiển thị: {exam.resultVisibility === "immediate" ? "ngay sau khi nộp bài" : exam.resultVisibility === "after_close" ? "sau khi hết thời gian làm bài" : "không hiển thị cho học sinh (chỉ giáo viên xem)"}{exam.showAnswers ? " · kèm đáp án và lời giải" : " · không kèm đáp án"}.</p>{start.error ? <button className="primary big" disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Đang mở đề…" : "Thử mở đề lại"}</button> : <p className="loading">Đang mở đề…</p>}{isOpen && guest ? <div className="row-actions"><button type="button" className="text-button" onClick={() => { setTeacherGuestSuppressed(true); clearGuest(); }}>Dùng họ tên / lớp khác</button></div> : null}</section></>);
   }
 

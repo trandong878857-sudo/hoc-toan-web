@@ -10,6 +10,7 @@ import { HeatMap } from "./HeatMap";
 import { MasteryChallenge } from "./MasteryChallenge";
 import { AdaptiveForecast } from "./AdaptiveForecast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
+import { FormulaHandbook } from "./FormulaHandbook";
 import { PaperScanPanel } from "./PaperScanPanel";
 import { IntakeFields, PurposeExamFields, RegisterStepper, StudentIntakeStep2, parseIntakeScore, type IntakeValue } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
@@ -2725,7 +2726,7 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
   </section>;
 }
 
-type StudentSection = "overview" | "missions" | "videos" | "courses" | "weak" | "library" | "join";
+type StudentSection = "overview" | "missions" | "videos" | "courses" | "weak" | "library" | "formulas" | "join";
 type RailFilter = "tasks" | "scores" | "history" | "saved";
 
 // Đường dẫn đẹp cho từng tab học sinh (giống phía GV ở AUD-39/40):
@@ -2738,6 +2739,7 @@ const STUDENT_SECTION_PATHS: Record<StudentSection, string> = {
   overview: "/hoc/tong-quan",
   weak: "/hoc/tong-quan/cung-co",
   library: "/hoc/thu-vien",
+  formulas: "/hoc/so-tay-cong-thuc",
   videos: "/hoc/video",
   courses: "/hoc/vao-lop",
   join: "/hoc/nhap-ma",
@@ -2748,6 +2750,7 @@ const STUDENT_PATH_SECTIONS: Record<string, StudentSection> = {
   "/hoc/tong-quan": "overview",
   "/hoc/tong-quan/cung-co": "weak",
   "/hoc/thu-vien": "library",
+  "/hoc/so-tay-cong-thuc": "formulas",
   "/hoc/video": "videos",
   "/hoc/vao-lop": "courses",
   "/hoc/nhap-ma": "join",
@@ -2758,7 +2761,7 @@ const studentSectionForPath = (pathname: string): StudentSection | null => {
     return STUDENT_PATH_SECTIONS[clean] ?? null;
   } catch { return null; }
 };
-const isStudentSection = (value: unknown): value is StudentSection => typeof value === "string" && (value === "missions" || value === "overview" || value === "weak" || value === "library" || value === "videos" || value === "courses" || value === "join");
+const isStudentSection = (value: unknown): value is StudentSection => typeof value === "string" && (value === "missions" || value === "overview" || value === "weak" || value === "library" || value === "formulas" || value === "videos" || value === "courses" || value === "join");
 // Đổi URL theo tab học sinh đang mở (không tải lại trang). Entry ghi
 // khóa riêng `studentSection` (không dùng chung `section` của GV) để
 // listener popstate phía GV không nhầm tab HS thành mục GV. Đổi tab =
@@ -3392,8 +3395,8 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   // bộ tab của em thì rơi về mặc định.
   // Học sinh chưa vào lớp vẫn mở được Nhiệm vụ (hướng dẫn bắt đầu +
   // checklist) và Tổng quan (điểm bài thư viện) — review HS 12/12.
-  const FREE_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "videos", "join"];
-  const ENROLLED_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "videos", "courses"];
+  const FREE_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "formulas", "videos", "join"];
+  const ENROLLED_SECTIONS: StudentSection[] = ["missions", "overview", "weak", "library", "formulas", "videos", "courses"];
   const [section, setSection] = useState<StudentSection>(() => {
     if (initialSection) return initialSection;
     try {
@@ -3665,6 +3668,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       { key: "weak", label: "Nội dung cần củng cố", hint: "Chủ đề yếu · tỉ lệ sai", badge: data.weakTopics.length ? `${data.weakTopics.length} chủ đề` : undefined },
     ] },
     { key: "library", label: "Thư viện đề thi", hint: "Đề phù hợp với em", icon: navIcons.library },
+    { key: "formulas", label: "Sổ tay công thức", hint: "Công thức & khảo 90 giây", icon: navIcons.formula },
     { key: "videos", label: "Kho video", hint: "Bài giải & bài học", badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, icon: navIcons.video },
     { key: "courses", label: "Vào lớp", hint: "Khóa học của em", badge: enrolledIds.size ? `${enrolledIds.size} đã mở` : undefined, icon: navIcons.book },
   ] : [
@@ -3673,6 +3677,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       { key: "weak", label: "Nội dung cần củng cố", hint: "Chủ đề yếu · tỉ lệ sai", badge: data.weakTopics.length ? `${data.weakTopics.length} chủ đề` : undefined },
     ] },
     { key: "library", label: "Thư viện đề thi", hint: "Đề phù hợp với em", icon: navIcons.library },
+    { key: "formulas", label: "Sổ tay công thức", hint: "Công thức & khảo 90 giây", icon: navIcons.formula },
     { key: "videos", label: "Kho video", hint: "Bài giải & bài học", badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, icon: navIcons.video },
     { key: "join", label: "Nhập mã vào lớp", hint: "Mã lớp 6 ký tự", icon: navIcons.book },
   ];
@@ -3781,6 +3786,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         </div> : section === "missions" ? <StudentMissionsSection accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onOpen={onOpen} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} onGoSection={pickSection} enrolled={enrolled} hasAttempt={data.attempts.length > 0} />
         : section === "videos" ? <SolutionVideoLibrary accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} showEmpty selectedVideoId={activeVideoId} onSelectVideo={openVideoInCenter} watchingVideo={watchingVideo} onBackToNetwork={() => setWatchingVideo(false)} watchedIds={watchedVideoIds} completedIds={completedVideoIds} onGoLibrary={() => pickSection("library")} />
         : section === "library" ? <ExamLibrary mode="student" accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} onEditProfile={(options) => openProfileForm("edit", options)} profileCompleted={data.profile.profileCompleted} onRequireProfile={requireProfileForExam} showProfileNudge={enrolled || profileLoginCount >= 2} />
+        : section === "formulas" ? <FormulaHandbook accessCode={accessCode || undefined} sessionToken={sessionToken || undefined} />
         : section === "weak" ? <div className="student-subview">
           <section className="data-panel"><div className="panel-head"><h2>Nội dung cần củng cố</h2><span>Từ lỗi sai đã ghi nhận</span></div><WeakTopicChart topics={data.weakTopics} /></section>
           {data.weakTopics.length ? <section className="data-panel"><div className="panel-head"><h2>Tỉ lệ sai theo nội dung</h2><span>{data.weakTopics.length} nội dung cần ôn</span></div><div className="rail-list">{data.weakTopics.map((item) => <div className="rail-row" key={item.topic}><div><b>{item.topic}</b><small>Sai {item.wrong}/{item.total} câu đã ghi nhận</small></div><strong className="rail-rate">{Math.round((item.wrong / item.total) * 100)}%</strong></div>)}</div></section> : null}
@@ -3860,6 +3866,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       tabs={[
         { key: "missions", label: "Nhiệm vụ", icon: navIcons.missions, badge: pendingTasks.length ? `${pendingTasks.length} đang chờ` : undefined, active: section === "missions", onSelect: () => pickSection("missions") },
         { key: "library", label: "Thư viện", icon: navIcons.library, active: section === "library", onSelect: () => pickSection("library") },
+        { key: "formulas", label: "Công thức", icon: navIcons.formula, active: section === "formulas", onSelect: () => pickSection("formulas") },
         { key: "videos", label: "Video", icon: navIcons.video, badge: videoListNav.data?.videos.length ? `${videoListNav.data.videos.length} video` : undefined, active: section === "videos", onSelect: () => { setWatchingVideo(false); pickSection("videos"); } },
         { key: "overview", label: "Tổng quan", icon: navIcons.overview, badge: data.weakTopics.length ? `${data.weakTopics.length} cần ôn` : undefined, active: section === "overview" || section === "weak", onSelect: () => pickSection("overview") },
         enrolled
@@ -5365,6 +5372,7 @@ const navIcons = {
   pencil: navIcon(<><path d="M4.2 19.8 5.2 15.8 16.6 4.4a2.12 2.12 0 0 1 3 3L8.2 18.8z" /><path d="M14.6 6.4l3 3" /></>),
   key: navIcon(<><circle cx="8" cy="14.5" r="4.6" /><path d="M11.3 11.2 19.5 3" /><path d="M16.2 6.3l3 3" /><path d="M13.4 9.1l2.4 2.4" /></>),
   library: navIcon(<><path d="M6 3.5h13.5v17H6z" /><path d="M9.5 3.5v17" /><path d="M13 8h3.8M13 11.5h3.8M13 15h3.8" /></>),
+  formula: navIcon(<><path d="M17.5 5H7l5.5 7L7 19h10.5" /><path d="M17.5 5v2.2M17.5 16.8V19" /></>),
   profile: navIcon(<><circle cx="12" cy="8" r="3.6" /><path d="M5 20c.8-3.4 3.4-5.2 7-5.2s6.2 1.8 7 5.2" /></>),
 };
 // Số đầu tiên trong huy hiệu ("2 việc chờ" → "2") để hiện bong bóng số

@@ -7,7 +7,7 @@
 // ApiResponse để file này không import ngược QuestionBank.
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, examShareUrl, type ApiResponse, type ExamShareLinkConfig, type ExamShareLinkConfigPatch, type ExamShareLinkItem, type ExamShareResultVisibility } from "./api";
+import { api, examShareUrl, type ApiResponse, type ExamFormulaGateMode, type ExamShareLinkConfig, type ExamShareLinkConfigPatch, type ExamShareLinkItem, type ExamShareResultVisibility } from "./api";
 import { MathText } from "./MathText";
 import { qrcodegen } from "./qrcodegen";
 import { formatActionError, toast } from "./Toast";
@@ -65,6 +65,12 @@ const ACCESS_MODE_LABELS: Record<ExamShareAccessMode, string> = {
   registered: "Chỉ học sinh đã đăng ký email (đăng nhập OTP)",
 };
 
+const FORMULA_GATE_LABELS: Record<ExamFormulaGateMode, string> = {
+  recommended: "Khuyên dùng (có thể bỏ qua)",
+  required: "Bắt buộc thuộc mới mở đề",
+  off: "Tắt",
+};
+
 type ShareConfigDraft = {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
@@ -81,6 +87,7 @@ type ShareConfigDraft = {
   showAnswers: boolean;
   hideWrongAnswers: boolean;
   accessMode: ExamShareAccessMode;
+  formulaGateMode: ExamFormulaGateMode;
 };
 
 const defaultShareDraft = (): ShareConfigDraft => ({
@@ -97,6 +104,7 @@ const defaultShareDraft = (): ShareConfigDraft => ({
   showAnswers: true,
   hideWrongAnswers: false,
   accessMode: "open",
+  formulaGateMode: "recommended",
 });
 
 // ISO (máy chủ) → giá trị cho <input type="datetime-local"> theo giờ máy.
@@ -124,6 +132,7 @@ const draftFromConfig = (config?: ExamShareLinkConfig | null): ShareConfigDraft 
     showAnswers: config.showAnswers ?? true,
     hideWrongAnswers: config.hideWrongAnswers ?? false,
     accessMode: config.accessMode ?? "open",
+    formulaGateMode: config.formulaGateMode ?? "recommended",
   };
 };
 
@@ -140,6 +149,7 @@ const draftToConfig = (draft: ShareConfigDraft): ExamShareLinkConfig => ({
   showAnswers: draft.showAnswers,
   hideWrongAnswers: draft.showAnswers ? draft.hideWrongAnswers : false,
   accessMode: draft.accessMode,
+  formulaGateMode: draft.formulaGateMode,
 });
 
 // Máy chủ trả link dạng PHẲNG (không có object config lồng) — dựng lại
@@ -157,6 +167,7 @@ const configFromLink = (link: ExamShareLinkItem): ExamShareLinkConfig => ({
   showAnswers: link.showAnswers,
   hideWrongAnswers: link.hideWrongAnswers,
   accessMode: link.accessMode,
+  formulaGateMode: link.formulaGateMode ?? "recommended",
 });
 
 const configSummary = (config?: ExamShareLinkConfig | null): string => {
@@ -165,6 +176,7 @@ const configSummary = (config?: ExamShareLinkConfig | null): string => {
   parts.push(config.shuffleQuestions ? "Trộn thứ tự câu" : "Giữ thứ tự câu");
   parts.push(config.shuffleOptions ? "Trộn phương án" : "Giữ phương án");
   parts.push(config.monitorTabSwitch ? `Giám sát chuyển tab${config.maxTabSwitches ? ` (tối đa ${config.maxTabSwitches} lần)` : ""}` : "Không giám sát chuyển tab");
+  parts.push(`Khảo công thức: ${FORMULA_GATE_LABELS[config.formulaGateMode ?? "recommended"]}`);
   parts.push(`Hiện điểm: ${config.resultVisibility ? (RESULT_VISIBILITY_LABELS[config.resultVisibility] ?? config.resultVisibility) : "mặc định"}`);
   parts.push(config.accessMode === "registered" ? "Chỉ học sinh đã đăng ký email" : "Ai cũng được vào làm");
   if (config.durationMinutes) parts.push(`Thời gian làm bài: ${config.durationMinutes} phút`);
@@ -200,6 +212,17 @@ function ShareLinkConfigForm({ draft, onChange, editing, onSubmit, submitting, s
       <label><span>Mật khẩu đề thi (không bắt buộc)</span><input type="password" value={draft.password} onChange={(e) => set("password", e.target.value)} autoComplete="off" placeholder={editing ? "Để trống để giữ mật khẩu cũ" : "Để trống nếu không đặt mật khẩu"} /></label>
       {editing ? <label className="share-link-check"><input type="checkbox" checked={draft.clearPassword} onChange={(e) => set("clearPassword", e.target.checked)} /> Gỡ mật khẩu đã đặt</label> : null}
       <label><span>Ai được vào làm bài</span><select value={draft.accessMode} onChange={(e) => set("accessMode", e.target.value as ExamShareAccessMode)}>{(Object.keys(ACCESS_MODE_LABELS) as ExamShareAccessMode[]).map((value) => <option key={value} value={value}>{ACCESS_MODE_LABELS[value]}</option>)}</select></label>
+      <label style={{ gridColumn: "1 / -1" }}>
+        <span>Khảo công thức 90 giây trước khi tính giờ</span>
+        <select value={draft.formulaGateMode} onChange={(e) => set("formulaGateMode", e.target.value as ExamFormulaGateMode)}>
+          {(["recommended", "required", "off"] as ExamFormulaGateMode[]).map((value) => (
+            <option key={value} value={value}>{FORMULA_GATE_LABELS[value]}</option>
+          ))}
+        </select>
+        <small className="form-note" style={{ marginTop: 4 }}>
+          Tự lọc 6 công thức sát nội dung đề; đồng hồ làm bài chỉ bắt đầu đếm sau khi học sinh khảo xong.
+        </small>
+      </label>
       <label><span>Khi nào hiện điểm cho học sinh</span><select value={draft.resultVisibility} onChange={(e) => set("resultVisibility", e.target.value as ExamShareResultVisibility)}>{(Object.keys(RESULT_VISIBILITY_LABELS) as ExamShareResultVisibility[]).map((value) => <option key={value} value={value}>{RESULT_VISIBILITY_LABELS[value]}</option>)}</select></label>
       <label className="share-link-check"><input type="checkbox" checked={draft.showAnswers} onChange={(e) => set("showAnswers", e.target.checked)} /> Cho xem đáp án đúng và lời giải</label>
       <label className="share-link-check"><input type="checkbox" checked={draft.hideWrongAnswers} disabled={!draft.showAnswers} onChange={(e) => set("hideWrongAnswers", e.target.checked)} /> Ẩn đáp án của câu làm sai (chỉ hiện đáp án câu đúng)</label>
@@ -579,6 +602,7 @@ export function ExamShareLinksPanel({ source }: { source: ExamShareLinkSource })
         showAnswers: full.showAnswers,
         hideWrongAnswers: full.hideWrongAnswers,
         accessMode: full.accessMode,
+        formulaGateMode: full.formulaGateMode,
       };
       if (vars.draft.clearPassword) partial.password = null;
       else if (vars.draft.password) partial.password = vars.draft.password;

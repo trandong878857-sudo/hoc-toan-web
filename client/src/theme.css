@@ -4137,3 +4137,394 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .essay-score-field { display: grid; gap: 5px; font-size: .85rem; font-weight: 700; }
 .essay-score-input-row { display: flex; align-items: center; gap: 8px; }
 .essay-score-input-row input { width: 110px; font-size: 1.05rem; font-weight: 800; text-align: center; }
+
+/* ===== Khảo công thức 90 giây & Sổ tay công thức ===== */
+.formula-gate-card {
+  display: grid;
+  gap: 14px;
+  max-width: 680px;
+  margin-inline: auto;
+}
+.formula-gate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.formula-gate-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.formula-gate-progress b {
+  font-size: .95rem;
+  font-weight: 800;
+}
+.formula-skip-btn {
+  font-size: .86rem;
+  font-weight: 700;
+  color: var(--dim);
+}
+.formula-skip-btn:hover {
+  color: var(--accent);
+}
+.formula-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 750;
+  line-height: 1.2;
+}
+.formula-tier-core {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.formula-tier-fast {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+.formula-tier-param {
+  background: rgba(139, 92, 246, 0.15);
+  color: #6d28d9;
+}
+[data-theme="dark"] .formula-tier-fast { color: #fbbf24; }
+[data-theme="dark"] .formula-tier-param { color: #c4b5fd; }
+.formula-retry-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 750;
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+}
+[data-theme="dark"] .formula-retry-pill { color: #fca5a5; }
+.formula-gate-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.formula-gate-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+.formula-gate-prompt {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+.formula-gate-title {
+  color: var(--dim);
+  font-size: .8rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.formula-gate-options {
+  display: grid;
+  gap: 9px;
+}
+.formula-opt-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
+}
+.formula-opt-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.formula-opt-btn:disabled {
+  cursor: default;
+}
+.formula-opt-letter {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: .85rem;
+  font-weight: 800;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.formula-opt-content {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.formula-opt--picked {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+.formula-opt--correct {
+  border-color: #16a34a !important;
+  background: rgba(22, 163, 74, 0.13) !important;
+}
+.formula-opt--correct .formula-opt-letter {
+  background: #16a34a;
+  color: #ffffff;
+}
+.formula-opt--wrong {
+  border-color: #dc2626 !important;
+  background: rgba(220, 38, 38, 0.11) !important;
+}
+.formula-opt--wrong .formula-opt-letter {
+  background: #dc2626;
+  color: #ffffff;
+}
+.formula-opt--dim {
+  opacity: .56;
+}
+.formula-correct-toast {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(22, 163, 74, 0.13);
+  color: #15803d;
+  font-weight: 800;
+  font-size: .92rem;
+  text-align: center;
+}
+[data-theme="dark"] .formula-correct-toast { color: #86efac; }
+.formula-rescue-box {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--surface);
+}
+.formula-rescue-main b {
+  font-size: .9rem;
+  color: var(--accent);
+}
+.formula-tip-strip,
+.adaptive-formula-tip {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  color: #713f12;
+  font-size: .88rem;
+  line-height: 1.5;
+}
+.adaptive-formula-tip {
+  margin-top: 8px;
+}
+.adaptive-formula-tip > span {
+  font-weight: 800;
+}
+[data-theme="dark"] .formula-tip-strip,
+[data-theme="dark"] .adaptive-formula-tip {
+  background: rgba(234, 179, 8, 0.16);
+  border-color: rgba(234, 179, 8, 0.35);
+  color: #fef08a;
+}
+.formula-gate-done {
+  text-align: center;
+  justify-items: center;
+  padding-block: 28px;
+}
+.formula-done-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 1.5rem;
+  font-weight: 800;
+  background: rgba(22, 163, 74, 0.15);
+  color: #16a34a;
+}
+
+/* Sổ tay công thức (StudentPortal) */
+.formula-handbook {
+  display: grid;
+  gap: 14px;
+}
+.formula-handbook-drill-wrap {
+  padding-block: 4px;
+}
+.formula-handbook-hero {
+  display: grid;
+  gap: 12px;
+}
+.formula-handbook-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.formula-handbook-head h2 {
+  margin: 0;
+}
+.formula-handbook-sub {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: .88rem;
+}
+.formula-handbook-cta {
+  white-space: nowrap;
+}
+.formula-handbook-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.formula-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: .82rem;
+  color: var(--dim);
+}
+.formula-stat-pill b {
+  color: var(--text);
+}
+.formula-handbook-controls {
+  display: grid;
+  gap: 10px;
+}
+.formula-handbook-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.formula-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: .84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.formula-chip:hover {
+  border-color: var(--accent);
+}
+.formula-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.formula-handbook-search {
+  width: 100%;
+  max-width: 420px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: .9rem;
+}
+.formula-handbook-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.formula-handbook-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+}
+.formula-card {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+.formula-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.formula-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.formula-grade-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--dim);
+}
+.formula-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: .76rem;
+  font-weight: 750;
+}
+.formula-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: 0 0 8px;
+}
+.formula-status-mastered { color: #15803d; }
+.formula-status-dot.formula-status-mastered { background: #16a34a; }
+.formula-status-fading { color: #c2410c; }
+.formula-status-dot.formula-status-fading { background: #f97316; }
+.formula-status-review { color: var(--dim); }
+.formula-status-dot.formula-status-review { background: #9ca3af; }
+[data-theme="dark"] .formula-status-mastered { color: #86efac; }
+[data-theme="dark"] .formula-status-fading { color: #fdba74; }
+.formula-card-title {
+  margin: 0;
+  font-size: .96rem;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.formula-card-math {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: .92rem;
+  line-height: 1.6;
+}
+.formula-tip-compact {
+  font-size: .83rem;
+  padding: 7px 10px;
+}
