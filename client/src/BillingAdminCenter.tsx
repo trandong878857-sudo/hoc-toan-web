@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
 import { formatActionError, toast } from "./Toast";
 
-type BillingTab = "student_plus" | "teacher_shuffle" | "course_orders" | "sepay_logs";
+type BillingTab = "compliance" | "student_plus" | "teacher_shuffle" | "course_orders" | "sepay_logs";
 
 type ShufflePackageDraft = {
   id: string;
@@ -79,7 +79,116 @@ export function BillingAdminCenter({
   courseOrdersCount: number;
 }) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<BillingTab>("student_plus");
+  const [tab, setTab] = useState<BillingTab>("compliance");
+
+  // 0) Cấu hình Chế độ Thương mại & Pháp lý Bộ Công Thương
+  const complianceQuery = useQuery({
+    queryKey: ["public-compliance-config"],
+    queryFn: () => api.getPublicComplianceConfig({}),
+    retry: false,
+  });
+
+  const [commerceMode, setCommerceMode] = useState<"live" | "review" | "hidden">("review");
+  const [enableStudentPlusSales, setEnableStudentPlusSales] = useState(true);
+  const [enableTeacherPlanSales, setEnableTeacherPlanSales] = useState(true);
+  const [enableCourseSales, setEnableCourseSales] = useState(true);
+  const [entityType, setEntityType] = useState<"Hộ kinh doanh" | "Doanh nghiệp">("Hộ kinh doanh");
+  const [legalName, setLegalName] = useState("HỘ KINH DOANH HỌC GÌ HỌC ĐI");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [taxCode, setTaxCode] = useState("");
+  const [issueDate, setIssueDate] = useState("");
+  const [issuedBy, setIssuedBy] = useState("");
+  const [registeredAddress, setRegisteredAddress] = useState("");
+  const [representativeName, setRepresentativeName] = useState("");
+  const [representativeTitle, setRepresentativeTitle] = useState("Chủ hộ kinh doanh");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [hostingDisclosure, setHostingDisclosure] = useState("Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare");
+  const [compBankName, setCompBankName] = useState("");
+  const [compBankBranch, setCompBankBranch] = useState("");
+  const [compBankAccountNumber, setCompBankAccountNumber] = useState("");
+  const [compBankAccountHolder, setCompBankAccountHolder] = useState("");
+  const [bctVerified, setBctVerified] = useState(false);
+  const [bctProfileUrl, setBctProfileUrl] = useState("");
+  const [bctCustomHtml, setBctCustomHtml] = useState("");
+  const [compSyncedAt, setCompSyncedAt] = useState(-1);
+
+  useEffect(() => {
+    const c = complianceQuery.data;
+    if (!c || c.updatedAt === compSyncedAt) return;
+    setCommerceMode(c.commerceMode);
+    setEnableStudentPlusSales(c.enableStudentPlusSales);
+    setEnableTeacherPlanSales(c.enableTeacherPlanSales);
+    setEnableCourseSales(c.enableCourseSales);
+    setEntityType(c.entityType);
+    setLegalName(c.legalName);
+    setRegistrationNumber(c.registrationNumber);
+    setTaxCode(c.taxCode);
+    setIssueDate(c.issueDate);
+    setIssuedBy(c.issuedBy);
+    setRegisteredAddress(c.registeredAddress);
+    setRepresentativeName(c.representativeName);
+    setRepresentativeTitle(c.representativeTitle);
+    setContactPhone(c.contactPhone);
+    setContactEmail(c.contactEmail);
+    setHostingDisclosure(c.hostingDisclosure);
+    setCompBankName(c.bankName);
+    setCompBankBranch(c.bankBranch);
+    setCompBankAccountNumber(c.bankAccountNumber);
+    setCompBankAccountHolder(c.bankAccountHolder);
+    setBctVerified(c.bctVerified);
+    setBctProfileUrl(c.bctProfileUrl);
+    setBctCustomHtml(c.bctCustomHtml);
+    setCompSyncedAt(c.updatedAt);
+  }, [complianceQuery.data, compSyncedAt]);
+
+  const saveCompliance = useMutation({
+    mutationFn: (override?: {
+      commerceMode?: "live" | "review" | "hidden";
+      enableStudentPlusSales?: boolean;
+      enableTeacherPlanSales?: boolean;
+      enableCourseSales?: boolean;
+    }) =>
+      api.saveComplianceConfig({
+        commerceMode: override?.commerceMode ?? commerceMode,
+        enableStudentPlusSales: override?.enableStudentPlusSales ?? enableStudentPlusSales,
+        enableTeacherPlanSales: override?.enableTeacherPlanSales ?? enableTeacherPlanSales,
+        enableCourseSales: override?.enableCourseSales ?? enableCourseSales,
+        entityType,
+        legalName,
+        registrationNumber,
+        taxCode,
+        issueDate,
+        issuedBy,
+        registeredAddress,
+        representativeName,
+        representativeTitle,
+        contactPhone,
+        contactEmail,
+        hostingDisclosure,
+        bankName: compBankName,
+        bankBranch: compBankBranch,
+        bankAccountNumber: compBankAccountNumber,
+        bankAccountHolder: compBankAccountHolder,
+        bctVerified,
+        bctProfileUrl,
+        bctCustomHtml,
+      }),
+    onSuccess: async (saved) => {
+      setCompSyncedAt(-1);
+      await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] });
+      await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
+      await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
+      const modeLabel =
+        saved.commerceMode === "live"
+          ? "Mở bán chính thức (LIVE)"
+          : saved.commerceMode === "review"
+            ? "Chờ thẩm định Bộ Công Thương (REVIEW)"
+            : "Ẩn sạch bán hàng (HIDDEN)";
+      toast.success("Đã lưu cấu hình Pháp lý & Bán hàng", `Chế độ hiện tại: ${modeLabel}.`);
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Pháp lý"),
+  });
 
   // 1) Dữ liệu Học sinh Plus
   const plusOverview = useQuery({
@@ -302,6 +411,15 @@ export function BillingAdminCenter({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "compliance"}
+          className={tab === "compliance" ? "active" : ""}
+          onClick={() => setTab("compliance")}
+        >
+          🛡️ Pháp lý &amp; Công tắc bán hàng
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "student_plus"}
           className={tab === "student_plus" ? "active" : ""}
           onClick={() => setTab("student_plus")}
@@ -336,6 +454,326 @@ export function BillingAdminCenter({
           Cổng SePay &amp; Nhật ký ({sepayLogs.length})
         </button>
       </nav>
+
+      {/* ===== TAB 0: PHÁP LÝ & CÔNG TẮC BÁN HÀNG ===== */}
+      {tab === "compliance" ? (
+        complianceQuery.isPending ? (
+          <div className="loading">Đang tải cấu hình Pháp lý &amp; Thương mại…</div>
+        ) : complianceQuery.error ? (
+          <p className="error">{formatActionError(complianceQuery.error)}</p>
+        ) : (
+          <div className="billing-tab-stack">
+            {/* KHỐI 1: CÔNG TẮC TỔNG 3 CHẾ ĐỘ BÁN HÀNG */}
+            <div className="data-panel billing-card">
+              <div className="billing-card-head">
+                <h3>1. Công tắc tổng 3 chế độ bán hàng (1 chạm đổi toàn hệ thống)</h3>
+                <span className="compliance-mode-pill" data-mode={commerceMode}>
+                  {commerceMode === "live"
+                    ? "🟢 LIVE"
+                    : commerceMode === "review"
+                      ? "🟡 REVIEW BCT"
+                      : "🔴 HIDDEN"}
+                </span>
+              </div>
+              <div className="compliance-mode-grid" role="radiogroup" aria-label="Chế độ bán hàng toàn hệ thống">
+                {(
+                  [
+                    {
+                      mode: "live" as const,
+                      title: "🟢 Mở bán chính thức (LIVE)",
+                      desc: "Hiện đầy đủ Bảng giá, cho đặt gói và tạo mã thanh toán SePay / VietQR bình thường.",
+                    },
+                    {
+                      mode: "review" as const,
+                      title: "🟡 Chờ thẩm định Bộ Công Thương (REVIEW)",
+                      desc: "Vẫn hiện đầy đủ Bảng giá, Chân trang, 5 Chính sách, nút Đặt mua & ô đồng ý dữ liệu cá nhân để chuyên viên thẩm định; NHƯNG chặn tạo mã QR / thu tiền thật ở cả Frontend lẫn Backend. Học sinh & giáo viên dùng miễn phí.",
+                    },
+                    {
+                      mode: "hidden" as const,
+                      title: "🔴 Ẩn sạch toàn bộ bán hàng (HIDDEN)",
+                      desc: "Ẩn 100% đường dẫn Bảng giá, nút Nâng cấp Plus, mục Mua gói/Khóa học trả phí trên toàn giao diện và khóa toàn bộ API tạo đơn hàng ở Backend.",
+                    },
+                  ]
+                ).map((item) => {
+                  const active = commerceMode === item.mode;
+                  return (
+                    <button
+                      key={item.mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={saveCompliance.isPending}
+                      className={`compliance-mode-card${active ? " active" : ""}`}
+                      data-mode={item.mode}
+                      onClick={() => {
+                        setCommerceMode(item.mode);
+                        saveCompliance.mutate({ commerceMode: item.mode });
+                      }}
+                    >
+                      <strong>{item.title}</strong>
+                      <span>{item.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="compliance-preview-links">
+                <span>Kiểm tra nhanh trang công khai:</span>
+                <a href="/bang-gia" target="_blank" rel="noreferrer">/bang-gia</a>
+                <a href="/chinh-sach/bao-mat-du-lieu" target="_blank" rel="noreferrer">Bảo mật dữ liệu</a>
+                <a href="/chinh-sach/dieu-khoan-giao-dich" target="_blank" rel="noreferrer">Điều khoản giao dịch</a>
+                <a href="/chinh-sach/thanh-toan" target="_blank" rel="noreferrer">Thanh toán</a>
+                <a href="/chinh-sach/hoan-tien-huy-goi" target="_blank" rel="noreferrer">Hoàn tiền &amp; hủy gói</a>
+                <a href="/chinh-sach/giai-quyet-khieu-nai" target="_blank" rel="noreferrer">Giải quyết khiếu nại</a>
+              </div>
+            </div>
+
+            {/* KHỐI 2: 3 CÔNG TẮC CON */}
+            <div className="data-panel billing-card">
+              <h3>2. Công tắc con bật / tắt mở bán từng nhóm sản phẩm</h3>
+              <div className="billing-switches">
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={enableStudentPlusSales}
+                    disabled={saveCompliance.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setEnableStudentPlusSales(next);
+                      saveCompliance.mutate({ enableStudentPlusSales: next });
+                    }}
+                  />
+                  <span>Mở bán Gói Học Tốt Plus (Học sinh)</span>
+                </label>
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={enableTeacherPlanSales}
+                    disabled={saveCompliance.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setEnableTeacherPlanSales(next);
+                      saveCompliance.mutate({ enableTeacherPlanSales: next });
+                    }}
+                  />
+                  <span>Mở bán Gói Công cụ &amp; Lượt trộn đề (Giáo viên)</span>
+                </label>
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={enableCourseSales}
+                    disabled={saveCompliance.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setEnableCourseSales(next);
+                      saveCompliance.mutate({ enableCourseSales: next });
+                    }}
+                  />
+                  <span>Mở bán Khóa học trực tuyến</span>
+                </label>
+              </div>
+            </div>
+
+            {/* KHỐI 3: THÔNG TIN GPKD, NGÂN HÀNG SEPAY & LOGO BCT */}
+            <div className="data-panel billing-card">
+              <h3>3. Hồ sơ Pháp nhân GPKD, Tài khoản SePay &amp; Logo Bộ Công Thương</h3>
+              <p className="form-note">
+                Thông tin tại đây tự động hiển thị đồng bộ ở Chân trang pháp lý, Trang Bảng giá và cả 5 trang Chính sách.
+              </p>
+
+              <div className="compliance-form-grid">
+                <label>
+                  <span>Loại hình chủ thể</span>
+                  <select
+                    value={entityType}
+                    onChange={(e) =>
+                      setEntityType(e.target.value === "Doanh nghiệp" ? "Doanh nghiệp" : "Hộ kinh doanh")
+                    }
+                  >
+                    <option value="Hộ kinh doanh">Hộ kinh doanh</option>
+                    <option value="Doanh nghiệp">Doanh nghiệp</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Tên đầy đủ trên Giấy chứng nhận ĐKKD</span>
+                  <input
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                    placeholder="VD: HỘ KINH DOANH HỌC GÌ HỌC ĐI"
+                  />
+                </label>
+                <label>
+                  <span>Số Giấy chứng nhận ĐKKD / ĐKDN</span>
+                  <input
+                    value={registrationNumber}
+                    onChange={(e) => setRegistrationNumber(e.target.value)}
+                    placeholder="VD: 45A8012345"
+                  />
+                </label>
+                <label>
+                  <span>Mã số thuế</span>
+                  <input
+                    value={taxCode}
+                    onChange={(e) => setTaxCode(e.target.value)}
+                    placeholder="VD: 3901234567"
+                  />
+                </label>
+                <label>
+                  <span>Ngày cấp GPKD</span>
+                  <input
+                    value={issueDate}
+                    onChange={(e) => setIssueDate(e.target.value)}
+                    placeholder="VD: 15/06/2026"
+                  />
+                </label>
+                <label>
+                  <span>Nơi cấp GPKD</span>
+                  <input
+                    value={issuedBy}
+                    onChange={(e) => setIssuedBy(e.target.value)}
+                    placeholder="VD: Phòng Tài chính – Kế hoạch TP. Tây Ninh"
+                  />
+                </label>
+                <label className="compliance-field-wide">
+                  <span>Địa chỉ trụ sở theo ĐKKD</span>
+                  <input
+                    value={registeredAddress}
+                    onChange={(e) => setRegisteredAddress(e.target.value)}
+                    placeholder="Số nhà, đường, phường/xã, tỉnh/thành phố đúng trên GPKD"
+                  />
+                </label>
+                <label>
+                  <span>Người đại diện / Chịu trách nhiệm quản lý</span>
+                  <input
+                    value={representativeName}
+                    onChange={(e) => setRepresentativeName(e.target.value)}
+                    placeholder="Họ tên đầy đủ"
+                  />
+                </label>
+                <label>
+                  <span>Chức danh</span>
+                  <input
+                    value={representativeTitle}
+                    onChange={(e) => setRepresentativeTitle(e.target.value)}
+                    placeholder="Chủ hộ kinh doanh / Giám đốc"
+                  />
+                </label>
+                <label>
+                  <span>Điện thoại hỗ trợ &amp; khiếu nại</span>
+                  <input
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="VD: 09xx xxx xxx"
+                  />
+                </label>
+                <label>
+                  <span>Email hỗ trợ &amp; bảo vệ dữ liệu cá nhân</span>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="VD: hotro@hocgihocdi.online"
+                  />
+                </label>
+                <label className="compliance-field-wide">
+                  <span>Công bố hạ tầng lưu trữ / máy chủ</span>
+                  <input
+                    value={hostingDisclosure}
+                    onChange={(e) => setHostingDisclosure(e.target.value)}
+                    placeholder="Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare"
+                  />
+                </label>
+              </div>
+
+              <h4 className="compliance-subhead">Tài khoản ngân hàng nhận thanh toán SePay (hiển thị trên Chính sách thanh toán)</h4>
+              <p className="compliance-warning-note">
+                ⚠️ Lưu ý thẩm định: Chủ tài khoản ngân hàng nhận thanh toán PHẢI trùng khớp với chủ thể đứng tên trên Giấy chứng nhận ĐKKD / Hộ kinh doanh ở trên.
+              </p>
+              <div className="compliance-form-grid">
+                <label>
+                  <span>Tên ngân hàng</span>
+                  <input
+                    value={compBankName}
+                    onChange={(e) => setCompBankName(e.target.value)}
+                    placeholder="VD: Ngân hàng TMCP Quân Đội (MB Bank)"
+                  />
+                </label>
+                <label>
+                  <span>Chi nhánh (nếu có)</span>
+                  <input
+                    value={compBankBranch}
+                    onChange={(e) => setCompBankBranch(e.target.value)}
+                    placeholder="VD: Chi nhánh Tây Ninh"
+                  />
+                </label>
+                <label>
+                  <span>Số tài khoản</span>
+                  <input
+                    value={compBankAccountNumber}
+                    onChange={(e) => setCompBankAccountNumber(e.target.value)}
+                    placeholder="Số tài khoản nhận chuyển khoản VietQR / SePay"
+                  />
+                </label>
+                <label>
+                  <span>Chủ tài khoản (trùng chủ thể GPKD)</span>
+                  <input
+                    value={compBankAccountHolder}
+                    onChange={(e) => setCompBankAccountHolder(e.target.value)}
+                    placeholder="VD: HKD HOC GI HOC DI hoặc NGUYEN VAN A"
+                  />
+                </label>
+              </div>
+
+              <h4 className="compliance-subhead">Logo Xanh xác nhận Bộ Công Thương (online.gov.vn)</h4>
+              <div className="billing-switches">
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={bctVerified}
+                    onChange={(e) => setBctVerified(e.target.checked)}
+                  />
+                  <span>
+                    Đã được Bộ Công Thương phê duyệt hồ sơ Thông báo TMĐT (chỉ bật khi đã có đường dẫn <code>online.gov.vn</code> chính chủ)
+                  </span>
+                </label>
+              </div>
+              <div className="compliance-form-grid">
+                <label className="compliance-field-wide">
+                  <span>Đường dẫn hồ sơ trên Cổng Bộ Công Thương (online.gov.vn)</span>
+                  <input
+                    value={bctProfileUrl}
+                    onChange={(e) => setBctProfileUrl(e.target.value)}
+                    placeholder="http://online.gov.vn/Home/WebDetails/..."
+                  />
+                </label>
+                <label className="compliance-field-wide">
+                  <span>Mã HTML Logo Xanh do online.gov.vn cấp (tùy chọn — hệ thống tự lọc an toàn)</span>
+                  <textarea
+                    rows={3}
+                    value={bctCustomHtml}
+                    onChange={(e) => setBctCustomHtml(e.target.value)}
+                    placeholder='<a href="http://online.gov.vn/Home/WebDetails/..." target="_blank"><img src="..." alt="Đã thông báo Bộ Công Thương" /></a>'
+                  />
+                </label>
+              </div>
+              <p className="form-note">
+                Hệ thống tuyệt đối không hiển thị ảnh logo Bộ Công Thương mẫu/giả khi chưa bật xác nhận hoặc chưa có đường dẫn <code>online.gov.vn</code> hợp lệ.
+              </p>
+
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={saveCompliance.isPending}
+                  onClick={() => saveCompliance.mutate(undefined)}
+                >
+                  {saveCompliance.isPending ? "Đang lưu…" : "Lưu toàn bộ cấu hình Pháp lý & Bán hàng"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      ) : null}
 
       {/* ===== TAB 1: HỌC SINH PLUS ===== */}
       {tab === "student_plus" ? (

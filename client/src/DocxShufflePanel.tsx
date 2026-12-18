@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { getTeacherToken } from "./api";
 import { MathText } from "./MathText";
 import { QrCodeImage } from "./QrCode";
+import { PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE } from "./LegalFooter";
 import { toast } from "./Toast";
 
 type SourceMode = "docx" | "tex";
@@ -445,6 +446,8 @@ export function DocxShufflePanel() {
     pdfPreview: boolean;
     isOwner: boolean;
     billingEnabled: boolean;
+    commerceMode: "live" | "review" | "hidden";
+    reviewBlockMessage: string;
     credits: number;
     maxVersionsAllowed: number;
     freeCreditsOnSignup: number;
@@ -458,6 +461,8 @@ export function DocxShufflePanel() {
     pdfPreview: false,
     isOwner: false,
     billingEnabled: true,
+    commerceMode: "review",
+    reviewBlockMessage: REVIEW_BLOCK_FALLBACK_MESSAGE,
     credits: 0,
     maxVersionsAllowed: 4,
     freeCreditsOnSignup: 3,
@@ -513,6 +518,8 @@ export function DocxShufflePanel() {
   const [selectedPkgId, setSelectedPkgId] = useState<string>("pack10");
   const [creatingOrder, setCreatingOrder] = useState<boolean>(false);
   const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null);
+  const [payConsentChecked, setPayConsentChecked] = useState<boolean>(false);
+  const [payReviewNotice, setPayReviewNotice] = useState<boolean>(false);
 
   // Khối Admin (Owner)
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
@@ -542,6 +549,11 @@ export function DocxShufflePanel() {
         pdfPreview: Boolean(d?.pdfPreview),
         isOwner: Boolean(d?.isOwner),
         billingEnabled: d?.billingEnabled !== false,
+        commerceMode: d?.commerceMode === "live" || d?.commerceMode === "hidden" ? d.commerceMode : "review",
+        reviewBlockMessage:
+          typeof d?.reviewBlockMessage === "string" && d.reviewBlockMessage.trim()
+            ? d.reviewBlockMessage
+            : REVIEW_BLOCK_FALLBACK_MESSAGE,
         credits: typeof d?.credits === "number" ? d.credits : 0,
         maxVersionsAllowed: typeof d?.maxVersionsAllowed === "number" ? d.maxVersionsAllowed : 4,
         freeCreditsOnSignup: typeof d?.freeCreditsOnSignup === "number" ? d.freeCreditsOnSignup : 3,
@@ -1100,19 +1112,39 @@ export function DocxShufflePanel() {
   };
 
   const openPaymentModal = async (pkgId?: string) => {
+    if (statusInfo.commerceMode === "hidden") return;
     const chosenId = pkgId ?? selectedPkgId;
     setSelectedPkgId(chosenId);
     setPayModalOpen(true);
+    setActiveOrder(null);
+    setPayReviewNotice(false);
+    setPayConsentChecked(false);
+  };
+
+  const confirmTeacherPaymentOrder = async () => {
+    if (!payConsentChecked) return;
+    if (statusInfo.commerceMode === "review") {
+      setPayReviewNotice(true);
+      return;
+    }
+    if (statusInfo.commerceMode === "hidden") {
+      setPayModalOpen(false);
+      return;
+    }
     setCreatingOrder(true);
     setActiveOrder(null);
     try {
       const r = await fetch("/api/docx-shuffle/orders/create", {
         method: "POST",
         headers: { ...authHeaders(), "content-type": "application/json" },
-        body: JSON.stringify({ packageId: chosenId }),
+        body: JSON.stringify({ packageId: selectedPkgId }),
       });
       const d: any = await r.json();
       if (!r.ok) {
+        if (d?.reviewBlocked) {
+          setPayReviewNotice(true);
+          return;
+        }
         toast.error("Chưa tạo được mã QR thanh toán", String(d?.error ?? "Vui lòng thử lại sau."));
         return;
       }
@@ -3119,7 +3151,11 @@ export function DocxShufflePanel() {
                     type="button"
                     className={active ? "primary" : "secondary"}
                     style={{ padding: "9px 8px", display: "grid", gap: 2, textAlign: "center" }}
-                    onClick={() => void openPaymentModal(pkg.id)}
+                    onClick={() => {
+                      setSelectedPkgId(pkg.id);
+                      setActiveOrder(null);
+                      setPayReviewNotice(false);
+                    }}
                   >
                     <span style={{ fontWeight: 800, fontSize: 14 }}>+{pkg.credits} lượt</span>
                     <span style={{ fontSize: 12, opacity: 0.9 }}>{formatVnd(pkg.amountVnd)}</span>
@@ -3130,6 +3166,32 @@ export function DocxShufflePanel() {
 
             {creatingOrder ? (
               <div style={{ textAlign: "center", padding: "28px 0", color: "var(--dim)" }}>Đang tạo đơn thanh toán...</div>
+            ) : !activeOrder ? (
+              <div style={{ display: "grid", gap: 10 }}>
+                <PersonalDataConsentCheckbox
+                  id="teacher-shuffle-pay-consent"
+                  checked={payConsentChecked}
+                  onChange={(next) => {
+                    setPayConsentChecked(next);
+                    if (!next) setPayReviewNotice(false);
+                  }}
+                />
+                {payReviewNotice ? (
+                  <div className="pricing-review-notice-box" role="alert">
+                    <strong>Thông báo trạng thái thẩm định Bộ Công Thương</strong>
+                    <p>{statusInfo.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}</p>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!payConsentChecked || creatingOrder}
+                  style={{ width: "100%", padding: "11px 16px", fontWeight: 800 }}
+                  onClick={() => void confirmTeacherPaymentOrder()}
+                >
+                  Tiếp tục thanh toán
+                </button>
+              </div>
             ) : activeOrder ? (
               <div style={{ textAlign: "center" }}>
                 {activeOrder.sepayPgCheckout ? (

@@ -147,3 +147,7 @@ export type SaveStudentCommitmentProfileResponse = ShimApiResponse<typeof api, "
 export type ParseClassroomBlueprintResponse = ShimApiResponse<typeof api, "parseClassroomBlueprintWithAi">;
 export type StudentTodayHubResponse = ShimApiResponse<typeof api, "getStudentTodayHub">;
 export type StudentReviewHubResponse = ShimApiResponse<typeof api, "getStudentReviewHub">;
+
+// ===== Chế độ Thương mại & Tuân thủ Pháp lý Bộ Công Thương (migration 0069) =====
+export type PublicComplianceConfig = ShimApiResponse<typeof api, "getPublicComplianceConfig">;
+export type SaveComplianceConfigRequest = ShimApiRequest<typeof api, "saveComplianceConfig">;

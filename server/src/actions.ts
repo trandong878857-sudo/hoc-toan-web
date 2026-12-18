@@ -28,6 +28,7 @@ import {
   getQuickAskQuotaState,
   getStudentPlusAdminOverview,
   getStudentPlusOrderStatus,
+  getStudentPlusSettings,
   getStudentPlusStatus,
   grantStudentPlusDays,
   markStepTutorSessionUnderstood,
@@ -38,6 +39,13 @@ import {
   updateStudentPlusSettings,
   type StepTutorMessage,
 } from "./studentPlusService";
+import {
+  assertCompliancePaymentAllowed,
+  getSiteComplianceConfig,
+  HIDDEN_PAYMENT_BLOCK_MESSAGE,
+  REVIEW_PAYMENT_BLOCK_MESSAGE,
+  saveSiteComplianceConfig,
+} from "./complianceService";
 import {
   buildQuickAskHarvestPrompt,
   buildQuickAskPrompt,
@@ -10725,7 +10733,9 @@ export const Actions = {
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "paid")))
         .orderBy(desc(schema.orders.createdAt)).limit(5);
       const paidMine = paidRows.find((row) => normalizeEmail(row.learnerEmail) === learnerEmail && row.activationCodeId);
-      if (paidMine) return orderCheckoutResponse(ctx, course, paidMine);      if (!getShuffleBillingSettings(db).courseSalesEnabled) throw new Error("Hệ thống đang tạm dừng nhận đơn đăng ký mua khóa học mới. Em vui lòng quay lại sau hoặc liên hệ giáo viên nhé.");
+      if (paidMine) return orderCheckoutResponse(ctx, course, paidMine);
+      assertCompliancePaymentAllowed(db, "course");
+      if (!getShuffleBillingSettings(db).courseSalesEnabled) throw new Error("Hệ thống đang tạm dừng nhận đơn đăng ký mua khóa học mới. Em vui lòng quay lại sau hoặc liên hệ giáo viên nhé.");
       // Một đơn chờ cho mỗi (khóa, email): đơn chờ cũ còn hạn thì dùng
       // lại (cùng mã đơn + mã QR), không tạo đơn mới.
       const pendings = await db.select().from(schema.orders)
@@ -22739,6 +22749,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     request: z.object({ ...studentCredsInput }),
     response: z.object({
       billingEnabled: z.boolean(),
+      commerceMode: z.enum(["live", "review", "hidden"]).optional(),
       isPlus: z.boolean(),
       source: z.enum(["free_global", "enrolled_class", "subscription", "none"]),
       expiresAt: z.number().nullable(),
@@ -22892,6 +22903,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      assertCompliancePaymentAllowed(db, "student_plus");
       const bankRow = await getBankSettingsRow(ctx, 0);
       const pgCfg = getEffectiveSepayPgConfig(db);
       const sepayWebhookReady = Boolean(loadSepayWebhookSecret());
@@ -25780,6 +25792,179 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         formulaSummaryTex: finalFormulaTex,
         quota: nextQuota,
       };
+    },
+  }),
+
+  // ===== Quản trị Chế độ Thương mại & Tuân thủ Pháp lý Bộ Công Thương (migration 0069) =====
+  getPublicComplianceConfig: defineAction({
+    description: "Lấy cấu hình Chế độ Thương mại, thông tin pháp nhân GPKD công khai, thông tin tài khoản nhận thanh toán công khai và bảng giá thật đang áp dụng (không trả khóa bí mật).",
+    request: z.object({}),
+    response: z.object({
+      commerceMode: z.enum(["live", "review", "hidden"]),
+      enableStudentPlusSales: z.boolean(),
+      enableTeacherPlanSales: z.boolean(),
+      enableCourseSales: z.boolean(),
+      entityType: z.enum(["Hộ kinh doanh", "Doanh nghiệp"]),
+      legalName: z.string(),
+      registrationNumber: z.string(),
+      taxCode: z.string(),
+      issueDate: z.string(),
+      issuedBy: z.string(),
+      registeredAddress: z.string(),
+      representativeName: z.string(),
+      representativeTitle: z.string(),
+      contactPhone: z.string(),
+      contactEmail: z.string(),
+      hostingDisclosure: z.string(),
+      bankName: z.string(),
+      bankBranch: z.string(),
+      bankAccountNumber: z.string(),
+      bankAccountHolder: z.string(),
+      bctVerified: z.boolean(),
+      bctProfileUrl: z.string(),
+      bctCustomHtml: z.string(),
+      updatedAt: z.number(),
+      reviewBlockMessage: z.string(),
+      hiddenBlockMessage: z.string(),
+      pricing: z.object({
+        studentPlus: z.object({
+          billingEnabled: z.boolean(),
+          freeExamsPerDay: z.number(),
+          freeExplanationsPerDay: z.number(),
+          freeAiTurnsPerDay: z.number(),
+          plusAiTurnsPerDay: z.number(),
+          plusEssayAiGradesPerDay: z.number(),
+          freeDeepQuestionsPerDay: z.number(),
+          plusDeepQuestionsPerDay: z.number(),
+          freeQuickAskDailyLimit: z.number(),
+          plusQuickAskDailyLimit: z.number(),
+          lockAdvancedFormulas: z.boolean(),
+          packages: z.array(
+            z.object({
+              id: z.string(),
+              label: z.string(),
+              days: z.number(),
+              amountVnd: z.number(),
+              badge: z.string(),
+              enabled: z.boolean(),
+            }),
+          ),
+        }),
+        teacherPlan: z.object({
+          billingEnabled: z.boolean(),
+          freeCreditsOnSignup: z.number(),
+          freeMaxVersions: z.number(),
+          paidMaxVersions: z.number(),
+          packages: z.array(
+            z.object({
+              id: z.string(),
+              label: z.string(),
+              credits: z.number(),
+              amountVnd: z.number(),
+            }),
+          ),
+        }),
+      }),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const cfg = getSiteComplianceConfig(db);
+      const bankRow = await getBankSettingsRow(ctx, 0).catch(() => null);
+      const plusSettings = getStudentPlusSettings(db);
+      const shuffleSettings = getShuffleBillingSettings(db);
+      return {
+        ...cfg,
+        bankName: cfg.bankName || bankRow?.bankName || "",
+        bankAccountNumber: cfg.bankAccountNumber || bankRow?.bankAccountNumber || "",
+        bankAccountHolder: cfg.bankAccountHolder || bankRow?.bankAccountHolder || "",
+        reviewBlockMessage: REVIEW_PAYMENT_BLOCK_MESSAGE,
+        hiddenBlockMessage: HIDDEN_PAYMENT_BLOCK_MESSAGE,
+        pricing: {
+          studentPlus: {
+            billingEnabled: plusSettings.billingEnabled,
+            freeExamsPerDay: plusSettings.freeExamsPerDay,
+            freeExplanationsPerDay: plusSettings.freeExplanationsPerDay,
+            freeAiTurnsPerDay: plusSettings.freeAiTurnsPerDay,
+            plusAiTurnsPerDay: plusSettings.plusAiTurnsPerDay,
+            plusEssayAiGradesPerDay: plusSettings.plusEssayAiGradesPerDay,
+            freeDeepQuestionsPerDay: plusSettings.freeDeepQuestionsPerDay,
+            plusDeepQuestionsPerDay: plusSettings.plusDeepQuestionsPerDay,
+            freeQuickAskDailyLimit: plusSettings.freeQuickAskDailyLimit,
+            plusQuickAskDailyLimit: plusSettings.plusQuickAskDailyLimit,
+            lockAdvancedFormulas: plusSettings.lockAdvancedFormulas,
+            packages: plusSettings.packages.filter((p) => p.enabled),
+          },
+          teacherPlan: {
+            billingEnabled: shuffleSettings.billingEnabled,
+            freeCreditsOnSignup: shuffleSettings.freeCreditsOnSignup,
+            freeMaxVersions: shuffleSettings.freeMaxVersions,
+            paidMaxVersions: shuffleSettings.paidMaxVersions,
+            packages: shuffleSettings.packages,
+          },
+        },
+      };
+    },
+  }),
+
+  saveComplianceConfig: defineAction({
+    description: "Chỉ Chủ sở hữu/Admin: lưu cấu hình Chế độ Thương mại (live/review/hidden), công tắc mở bán từng nhóm, thông tin pháp nhân GPKD, tài khoản ngân hàng công khai và logo Bộ Công Thương.",
+    request: z.object({
+      commerceMode: z.enum(["live", "review", "hidden"]).optional(),
+      enableStudentPlusSales: z.boolean().optional(),
+      enableTeacherPlanSales: z.boolean().optional(),
+      enableCourseSales: z.boolean().optional(),
+      entityType: z.enum(["Hộ kinh doanh", "Doanh nghiệp"]).optional(),
+      legalName: z.string().max(220).optional(),
+      registrationNumber: z.string().max(100).optional(),
+      taxCode: z.string().max(60).optional(),
+      issueDate: z.string().max(60).optional(),
+      issuedBy: z.string().max(200).optional(),
+      registeredAddress: z.string().max(360).optional(),
+      representativeName: z.string().max(140).optional(),
+      representativeTitle: z.string().max(120).optional(),
+      contactPhone: z.string().max(60).optional(),
+      contactEmail: z.string().max(160).optional(),
+      hostingDisclosure: z.string().max(260).optional(),
+      bankName: z.string().max(140).optional(),
+      bankBranch: z.string().max(160).optional(),
+      bankAccountNumber: z.string().max(60).optional(),
+      bankAccountHolder: z.string().max(160).optional(),
+      bctVerified: z.boolean().optional(),
+      bctProfileUrl: z.string().max(500).optional(),
+      bctCustomHtml: z.string().max(2000).optional(),
+    }),
+    response: z.object({
+      commerceMode: z.enum(["live", "review", "hidden"]),
+      enableStudentPlusSales: z.boolean(),
+      enableTeacherPlanSales: z.boolean(),
+      enableCourseSales: z.boolean(),
+      entityType: z.enum(["Hộ kinh doanh", "Doanh nghiệp"]),
+      legalName: z.string(),
+      registrationNumber: z.string(),
+      taxCode: z.string(),
+      issueDate: z.string(),
+      issuedBy: z.string(),
+      registeredAddress: z.string(),
+      representativeName: z.string(),
+      representativeTitle: z.string(),
+      contactPhone: z.string(),
+      contactEmail: z.string(),
+      hostingDisclosure: z.string(),
+      bankName: z.string(),
+      bankBranch: z.string(),
+      bankAccountNumber: z.string(),
+      bankAccountHolder: z.string(),
+      bctVerified: z.boolean(),
+      bctProfileUrl: z.string(),
+      bctCustomHtml: z.string(),
+      updatedAt: z.number(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const saved = saveSiteComplianceConfig(db, args);
+      ctx.invalidateQueries();
+      return saved;
     },
   }),
 } satisfies ActionsModule;

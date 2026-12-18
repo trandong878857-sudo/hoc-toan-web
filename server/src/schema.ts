@@ -1423,3 +1423,34 @@ export const studentQuickAskMessages = sqliteTable("student_quick_ask_messages",
   harvestedBankId: integer("harvested_bank_id"),
   createdAt: integer("created_at").notNull(),
 });
+
+// Cấu hình Chế độ Thương mại & Tuân thủ Pháp lý Bộ Công Thương (migration 0069, 1 dòng id = 1).
+export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
+  id: integer("id").primaryKey(),
+  commerceMode: text("commerce_mode", { enum: ["live", "review", "hidden"] }).notNull().default("review"),
+  enableStudentPlusSales: integer("enable_student_plus_sales").notNull().default(1),
+  enableTeacherPlanSales: integer("enable_teacher_plan_sales").notNull().default(1),
+  enableCourseSales: integer("enable_course_sales").notNull().default(1),
+  entityType: text("entity_type").notNull().default("Hộ kinh doanh"),
+  legalName: text("legal_name").notNull().default("HỘ KINH DOANH HỌC GÌ HỌC ĐI"),
+  registrationNumber: text("registration_number").notNull().default(""),
+  taxCode: text("tax_code").notNull().default(""),
+  issueDate: text("issue_date").notNull().default(""),
+  issuedBy: text("issued_by").notNull().default(""),
+  registeredAddress: text("registered_address").notNull().default(""),
+  representativeName: text("representative_name").notNull().default(""),
+  representativeTitle: text("representative_title").notNull().default("Chủ hộ kinh doanh"),
+  contactPhone: text("contact_phone").notNull().default(""),
+  contactEmail: text("contact_email").notNull().default(""),
+  hostingDisclosure: text("hosting_disclosure")
+    .notNull()
+    .default("Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare"),
+  bankName: text("bank_name").notNull().default(""),
+  bankBranch: text("bank_branch").notNull().default(""),
+  bankAccountNumber: text("bank_account_number").notNull().default(""),
+  bankAccountHolder: text("bank_account_holder").notNull().default(""),
+  bctVerified: integer("bct_verified").notNull().default(0),
+  bctProfileUrl: text("bct_profile_url").notNull().default(""),
+  bctCustomHtml: text("bct_custom_html").notNull().default(""),
+  updatedAt: integer("updated_at").notNull().default(0),
+});

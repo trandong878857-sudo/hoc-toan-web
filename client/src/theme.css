@@ -7373,3 +7373,631 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   .quick-ask-textarea { flex: 1 1 100%; order: -1; }
   .quick-ask-send-btn { margin-left: auto; }
 }
+
+
+/* ===== Chế độ Thương mại, Chân trang Pháp lý BCT, Bảng giá & 5 Trang Chính sách (0069) ===== */
+.legal-consent-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.87rem;
+  line-height: 1.5;
+  color: var(--text);
+  cursor: pointer;
+}
+.legal-consent-box input[type="checkbox"] {
+  margin-top: 3px;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.legal-consent-box a {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Admin Compliance Tab */
+.billing-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.compliance-mode-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.compliance-mode-pill[data-mode="live"] {
+  background: color-mix(in srgb, #10b981 14%, var(--surface));
+  border-color: color-mix(in srgb, #10b981 45%, var(--border));
+  color: #047857;
+}
+.compliance-mode-pill[data-mode="review"] {
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  border-color: color-mix(in srgb, #f59e0b 48%, var(--border));
+  color: #b45309;
+}
+.compliance-mode-pill[data-mode="hidden"] {
+  background: color-mix(in srgb, #ef4444 14%, var(--surface));
+  border-color: color-mix(in srgb, #ef4444 45%, var(--border));
+  color: #b91c1c;
+}
+[data-theme="dark"] .compliance-mode-pill[data-mode="live"] { color: #6ee7b7; }
+[data-theme="dark"] .compliance-mode-pill[data-mode="review"] { color: #fcd34d; }
+[data-theme="dark"] .compliance-mode-pill[data-mode="hidden"] { color: #fca5a5; }
+
+.compliance-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.compliance-mode-card {
+  text-align: left;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.compliance-mode-card strong {
+  font-size: 0.93rem;
+}
+.compliance-mode-card span {
+  font-size: 0.82rem;
+  color: var(--dim);
+  line-height: 1.48;
+}
+.compliance-mode-card.active[data-mode="live"] {
+  border-color: #10b981;
+  background: color-mix(in srgb, #10b981 9%, var(--surface));
+}
+.compliance-mode-card.active[data-mode="review"] {
+  border-color: #f59e0b;
+  background: color-mix(in srgb, #f59e0b 10%, var(--surface));
+}
+.compliance-mode-card.active[data-mode="hidden"] {
+  border-color: #ef4444;
+  background: color-mix(in srgb, #ef4444 9%, var(--surface));
+}
+.compliance-preview-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 0.82rem;
+  color: var(--dim);
+}
+.compliance-preview-links a {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: underline;
+}
+.compliance-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+.compliance-form-grid label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.compliance-form-grid input,
+.compliance-form-grid select,
+.compliance-form-grid textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.compliance-field-wide {
+  grid-column: 1 / -1;
+}
+.compliance-subhead {
+  margin: 18px 0 6px;
+  font-size: 0.96rem;
+  color: var(--text);
+}
+.compliance-warning-note {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #f59e0b 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: var(--text);
+}
+
+/* Chân trang pháp lý cố định */
+.legal-footer {
+  margin-top: 40px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.legal-footer-inner {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 28px 20px 22px;
+  box-sizing: border-box;
+}
+.legal-footer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .legal-footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+.legal-footer-brand-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.legal-footer-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+}
+.legal-footer-legal-name {
+  display: block;
+  font-size: 0.98rem;
+  letter-spacing: 0.01em;
+}
+.legal-footer-entity-sub {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--dim);
+  margin-top: 2px;
+}
+.legal-footer-facts {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.legal-footer-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.legal-footer-facts dt {
+  font-weight: 700;
+  color: var(--dim);
+}
+.legal-footer-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+.legal-footer-facts a {
+  color: var(--accent);
+  font-weight: 650;
+}
+.legal-footer-nav h3 {
+  margin: 0 0 10px;
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+.legal-footer-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+.legal-footer-nav a {
+  font-size: 0.86rem;
+  color: var(--text);
+  text-decoration: none;
+}
+.legal-footer-nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.legal-footer-bct {
+  margin-top: 14px;
+}
+.legal-bct-verified-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #0284c7;
+  background: color-mix(in srgb, #0284c7 10%, var(--surface));
+  color: #0369a1;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+[data-theme="dark"] .legal-bct-verified-link {
+  color: #7dd3fc;
+}
+.legal-footer-bottom {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--dim);
+  line-height: 1.5;
+}
+
+/* Khung trang Bảng giá (/bang-gia) & 5 trang Chính sách (/chinh-sach/:slug) */
+.legal-page-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.legal-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.legal-top-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.96rem;
+}
+.legal-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.legal-top-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 14px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+.legal-main-wrap {
+  flex: 1 0 auto;
+  width: min(1100px, 100%);
+  margin: 0 auto;
+  padding: 24px 20px 10px;
+  box-sizing: border-box;
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+.legal-kicker {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 850;
+  letter-spacing: 0.07em;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  padding: 4px 10px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+.legal-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-sizing: border-box;
+}
+@media (max-width: 640px) {
+  .legal-card {
+    padding: 16px;
+  }
+}
+.legal-policy-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.legal-policy-switcher a {
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.legal-policy-switcher a.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.legal-entity-callout {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.legal-entity-callout-meta {
+  display: grid;
+  gap: 3px;
+  color: var(--dim);
+}
+.legal-article h1 {
+  margin: 4px 0 10px;
+  font-size: clamp(1.32rem, 2.6vw, 1.75rem);
+  line-height: 1.28;
+}
+.legal-article h2 {
+  margin: 22px 0 8px;
+  font-size: 1.08rem;
+  color: var(--text);
+}
+.legal-article p,
+.legal-article li {
+  font-size: 0.93rem;
+  line-height: 1.65;
+  color: var(--text);
+}
+.legal-article ul,
+.legal-article ol {
+  padding-left: 20px;
+  margin: 6px 0 12px;
+  display: grid;
+  gap: 6px;
+}
+.legal-lead {
+  color: var(--dim) !important;
+  font-size: 0.96rem !important;
+}
+.legal-bank-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  margin: 10px 0 14px;
+}
+.legal-bank-note {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+}
+.legal-bank-grid {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.legal-bank-grid > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 0.9rem;
+}
+.legal-bank-grid dt {
+  min-width: 150px;
+  color: var(--dim);
+  font-weight: 700;
+}
+.legal-bank-grid dd {
+  margin: 0;
+}
+
+/* Trang Bảng giá (/bang-gia) */
+.pricing-hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+}
+.pricing-hero h1 {
+  margin: 4px 0 8px;
+  font-size: clamp(1.36rem, 2.8vw, 1.85rem);
+  line-height: 1.25;
+}
+.pricing-disclosure {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: var(--dim);
+}
+.pricing-review-banner,
+.pricing-review-notice-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.pricing-review-notice-box p {
+  margin: 6px 0 0;
+}
+[data-theme="dark"] .pricing-review-banner,
+[data-theme="dark"] .pricing-review-notice-box {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.pricing-hidden-card {
+  max-width: 680px;
+  margin: 18px auto;
+}
+.pricing-hidden-message {
+  font-size: 1rem;
+  line-height: 1.6;
+  margin: 10px 0 18px;
+}
+.pricing-section {
+  display: grid;
+  gap: 12px;
+}
+.pricing-section-head h2 {
+  margin: 0 0 4px;
+  font-size: 1.2rem;
+}
+.pricing-section-head p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--dim);
+}
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 16px;
+}
+.pricing-grid-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pricing-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pricing-card-free {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.pricing-card-head h3 {
+  margin: 6px 0 6px;
+  font-size: 1.1rem;
+}
+.pricing-badge {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+.pricing-badge-free {
+  background: color-mix(in srgb, #10b981 14%, var(--surface));
+  color: #047857;
+}
+[data-theme="dark"] .pricing-badge-free {
+  color: #6ee7b7;
+}
+.pricing-amount {
+  font-size: 1.48rem;
+  font-weight: 850;
+  color: var(--accent);
+}
+.pricing-amount span {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--dim);
+}
+.pricing-card-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.52;
+  color: var(--dim);
+}
+.pricing-specs {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  flex: 1 0 auto;
+}
+.pricing-card-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.pricing-card-foot button {
+  width: 100%;
+}
+.pricing-confirm-summary {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+.pricing-confirm-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pricing-confirm-summary dt {
+  color: var(--dim);
+  font-weight: 650;
+}
+.pricing-confirm-summary dd {
+  margin: 0;
+  text-align: right;
+}
+.pricing-confirm-amount {
+  font-size: 1.05rem;
+  color: var(--accent);
+}
+.pricing-foot-note h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.pricing-foot-note ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}

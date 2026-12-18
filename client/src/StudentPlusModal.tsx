@@ -7,6 +7,11 @@ import {
   type StudentPlusStatus,
 } from "./api";
 import { QrCodeImage } from "./QrCode";
+import {
+  PersonalDataConsentCheckbox,
+  REVIEW_BLOCK_FALLBACK_MESSAGE,
+  usePublicComplianceConfig,
+} from "./LegalFooter";
 import { formatActionError, toast } from "./Toast";
 
 const OPEN_EVENT = "ht-open-student-plus";
@@ -42,7 +47,12 @@ export function studentPlusBadgeLabel(status: StudentPlusStatus | undefined): {
   kind: "plus" | "upgrade" | "hidden";
   text: string;
 } {
-  if (!status || !status.billingEnabled) return { kind: "hidden", text: "" };
+  if (!status || !status.billingEnabled || status.commerceMode === "hidden") {
+    return { kind: "hidden", text: "" };
+  }
+  if (status.commerceMode === "review") {
+    return { kind: "upgrade", text: "⚡ Học Tốt Plus" };
+  }
   if (status.isPlus) {
     if (status.source === "enrolled_class") {
       return { kind: "plus", text: "✨ Plus Lớp học" };
@@ -94,23 +104,31 @@ export function StudentPlusModal({
   const [paidDone, setPaidDone] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
   const [returnOrderCode, setReturnOrderCode] = useState<string | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [reviewNoticed, setReviewNoticed] = useState(false);
   const pollRef = useRef<number | null>(null);
 
+  const compliance = usePublicComplianceConfig();
   const statusQuery = useStudentPlusStatus({ sessionToken, accessCode, enabled: Boolean(sessionToken || accessCode) });
   const status = statusQuery.data;
+  const commerceMode = compliance.data?.commerceMode ?? status?.commerceMode ?? "review";
+  const salesHidden = commerceMode === "hidden" || compliance.data?.enableStudentPlusSales === false;
 
   // Lắng nghe sự kiện mở modal từ bất kỳ màn hình nào của học sinh
   useEffect(() => {
     const handler = (ev: Event) => {
+      if (salesHidden) return;
       const detail = (ev as CustomEvent<{ reason?: string }>).detail;
       setReason(detail?.reason ?? "");
       setOrder(null);
       setPaidDone(false);
+      setConsentChecked(false);
+      setReviewNoticed(false);
       setOpen(true);
     };
     window.addEventListener(OPEN_EVENT, handler);
     return () => window.removeEventListener(OPEN_EVENT, handler);
-  }, []);
+  }, [salesHidden]);
 
   // Tự xử lý khi quay về từ cổng SePay (?plus=1&order=HT...&payment=success|error|cancel)
   useEffect(() => {
@@ -204,7 +222,7 @@ export function StudentPlusModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!open) return null;
+  if (!open || salesHidden) return null;
 
   const copyField = async (text: string, key: string) => {
     if (!text) return;
@@ -387,27 +405,52 @@ export function StudentPlusModal({
             ) : enabledPackages.length === 0 ? (
               <p className="form-note">Hiện chưa có gói Học Tốt Plus nào đang mở bán.</p>
             ) : (
-              <div className="student-plus-pkg-grid">
-                {enabledPackages.map((pkg) => {
-                  const perDay = Math.max(100, Math.round(pkg.amountVnd / Math.max(1, pkg.days)));
-                  return (
-                    <article key={pkg.id} className="student-plus-pkg-card">
-                      {pkg.badge ? <span className="student-plus-pkg-badge">{pkg.badge}</span> : null}
-                      <h3>{pkg.label}</h3>
-                      <div className="student-plus-pkg-price">{vnd.format(pkg.amountVnd)}</div>
-                      <small>{pkg.days} ngày · chỉ ~{perDay.toLocaleString("vi-VN")}đ/ngày</small>
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={createOrder.isPending}
-                        onClick={() => createOrder.mutate(pkg.id)}
-                      >
-                        {createOrder.isPending ? "Đang tạo đơn…" : "Chọn gói này"}
-                      </button>
-                    </article>
-                  );
-                })}
-              </div>
+              <>
+                <PersonalDataConsentCheckbox
+                  id="student-plus-consent"
+                  checked={consentChecked}
+                  onChange={(next) => {
+                    setConsentChecked(next);
+                    if (!next) setReviewNoticed(false);
+                  }}
+                />
+
+                {reviewNoticed ? (
+                  <div className="pricing-review-notice-box" role="alert" style={{ marginBottom: 12 }}>
+                    <strong>Thông báo trạng thái thẩm định Bộ Công Thương</strong>
+                    <p>{compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}</p>
+                  </div>
+                ) : null}
+
+                <div className="student-plus-pkg-grid">
+                  {enabledPackages.map((pkg) => {
+                    const perDay = Math.max(100, Math.round(pkg.amountVnd / Math.max(1, pkg.days)));
+                    return (
+                      <article key={pkg.id} className="student-plus-pkg-card">
+                        {pkg.badge ? <span className="student-plus-pkg-badge">{pkg.badge}</span> : null}
+                        <h3>{pkg.label}</h3>
+                        <div className="student-plus-pkg-price">{vnd.format(pkg.amountVnd)}</div>
+                        <small>{pkg.days} ngày · chỉ ~{perDay.toLocaleString("vi-VN")}đ/ngày</small>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={!consentChecked || createOrder.isPending}
+                          onClick={() => {
+                            if (!consentChecked) return;
+                            if (commerceMode === "review") {
+                              setReviewNoticed(true);
+                              return;
+                            }
+                            createOrder.mutate(pkg.id);
+                          }}
+                        >
+                          {createOrder.isPending ? "Đang tạo đơn…" : "Chọn gói này"}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             <p className="gate-note" style={{ marginTop: 10 }}>

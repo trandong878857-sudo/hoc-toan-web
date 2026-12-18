@@ -11,6 +11,7 @@ import {
   type SepayPgConfig,
 } from "./sepay";
 import { getEffectiveSepayPgConfig } from "./shuffleService";
+import { getComplianceIfInitialized, type CommerceMode } from "./complianceService";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
 
 export interface StudentPlusPackage {
@@ -60,6 +61,7 @@ export type StudentPlusSource = "free_global" | "enrolled_class" | "subscription
 
 export interface StudentPlusStatusResult {
   billingEnabled: boolean;
+  commerceMode?: CommerceMode;
   isPlus: boolean;
   source: StudentPlusSource;
   expiresAt: number | null;
@@ -772,11 +774,17 @@ export function getStudentPlusStatus(
   const sub = studentId !== null ? getStudentPlusSubscription(db, studentId) : null;
   const subActive = Boolean(sub && sub.expiresAt > nowMs);
 
+  const compliance = getComplianceIfInitialized(db);
+  const commerceMode: CommerceMode = compliance?.commerceMode ?? "live";
+  const studentPlusSalesEnabled = compliance ? compliance.enableStudentPlusSales : true;
+  const hiddenByCompliance = commerceMode === "hidden" || !studentPlusSalesEnabled;
+  const reviewFreeByCompliance = commerceMode === "review";
+
   let isPlus = false;
   let source: StudentPlusSource = "none";
   let expiresAt: number | null = subActive ? sub!.expiresAt : null;
 
-  if (!settings.billingEnabled) {
+  if (!settings.billingEnabled || hiddenByCompliance || reviewFreeByCompliance) {
     isPlus = true;
     source = "free_global";
   } else if (studentId !== null && settings.autoFreeForEnrolled && studentHasEnrolledFreePlus(db, studentId)) {
@@ -789,7 +797,8 @@ export function getStudentPlusStatus(
   }
 
   return {
-    billingEnabled: settings.billingEnabled,
+    billingEnabled: hiddenByCompliance ? false : settings.billingEnabled,
+    commerceMode,
     isPlus,
     source,
     expiresAt,

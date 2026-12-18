@@ -1,5 +1,5 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { eq } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
 import * as schema from "../schema";
@@ -29,6 +29,12 @@ import { ensurePrecisionSchema } from "../adaptive/precisionEngine";
 import { ensureExamBundleSchema } from "../examShareBundleService";
 import { ensureStudentPlusSchema } from "../studentPlusService";
 import {
+  assertCompliancePaymentAllowed,
+  ensureComplianceSchema,
+  getSiteComplianceConfig,
+  REVIEW_PAYMENT_BLOCK_MESSAGE,
+} from "../complianceService";
+import {
   createOwnerSession,
   isOwnerConfigured,
   MIN_OWNER_PASSWORD_LENGTH,
@@ -53,6 +59,7 @@ const ACTION_TIMEOUT_MS = 3_600_000;
 const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
 ensureStudentPlusSchema(rt.db);
+ensureComplianceSchema(rt.db);
 ensurePrecisionSchema(rt.db);
 ensureExamBundleSchema(rt.db);
 seedFormulaCards(rt.db);
@@ -316,7 +323,12 @@ async function handleStatic(pathname: string): Promise<Response> {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const candidate = join(CLIENT_DIST, rel);
   const resolved = resolve(candidate);
-  if (!resolved.startsWith(resolve(CLIENT_DIST) + "/") && resolved !== resolve(CLIENT_DIST, "index.html")) {
+  const distRoot = resolve(CLIENT_DIST);
+  if (
+    !resolved.startsWith(distRoot + sep) &&
+    !resolved.startsWith(distRoot + "/") &&
+    resolved !== resolve(CLIENT_DIST, "index.html")
+  ) {
     return new Response("not found", { status: 404 });
   }
   const file = Bun.file(resolved);
@@ -428,8 +440,13 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
   // Endpoint công khai cho banner mặt tiền / form đăng ký giáo viên
   if (req.method === "GET" && pathname === "/api/docx-shuffle/public-config") {
     const cfg = getShuffleBillingSettings(db);
+    const compliance = getSiteComplianceConfig(db);
+    const salesVisible = compliance.commerceMode !== "hidden" && compliance.enableTeacherPlanSales;
     return json({
-      billingEnabled: cfg.billingEnabled,
+      billingEnabled: salesVisible && cfg.billingEnabled,
+      commerceMode: compliance.commerceMode,
+      enableTeacherPlanSales: compliance.enableTeacherPlanSales,
+      reviewBlockMessage: REVIEW_PAYMENT_BLOCK_MESSAGE,
       freeCreditsOnSignup: cfg.freeCreditsOnSignup,
       freeMaxVersions: cfg.freeMaxVersions,
       packages: cfg.packages,
@@ -483,6 +500,8 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     }
     const bank = await getOwnerBankInfo();
     const pgConfig = getEffectiveSepayPgConfig(db);
+    const compliance = getSiteComplianceConfig(db);
+    const salesVisible = compliance.commerceMode !== "hidden" && compliance.enableTeacherPlanSales;
     return json({
       available: docxAvailable,
       texAvailable: true,
@@ -490,7 +509,10 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       version,
       pdfPreview,
       isOwner: auth.isOwner,
-      billingEnabled: billingCfg.billingEnabled,
+      billingEnabled: salesVisible && billingCfg.billingEnabled,
+      commerceMode: compliance.commerceMode,
+      enableTeacherPlanSales: compliance.enableTeacherPlanSales,
+      reviewBlockMessage: REVIEW_PAYMENT_BLOCK_MESSAGE,
       credits: wallet.credits,
       totalPurchased: wallet.totalPurchased,
       maxVersionsAllowed,
@@ -1041,6 +1063,19 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
   // 7. Tạo đơn nạp lượt VietQR / SePay PG & Kiểm tra trạng thái đơn
   if (req.method === "POST" && pathname === "/api/docx-shuffle/orders/create") {
     if (auth.isOwner) return json({ error: "Tài khoản Chủ sở hữu đã miễn phí không giới hạn, không cần nạp lượt." }, 400);
+    try {
+      assertCompliancePaymentAllowed(db, "teacher_plan");
+    } catch (err) {
+      const compliance = getSiteComplianceConfig(db);
+      return json(
+        {
+          error: err instanceof Error ? err.message : REVIEW_PAYMENT_BLOCK_MESSAGE,
+          commerceMode: compliance.commerceMode,
+          reviewBlocked: compliance.commerceMode === "review",
+        },
+        403,
+      );
+    }
     let body: any = {};
     try {
       body = await req.json();

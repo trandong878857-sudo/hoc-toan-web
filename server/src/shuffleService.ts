@@ -15,6 +15,7 @@ import {
   type SepayPgPublicStatus,
 } from "./sepay";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
+import { getComplianceIfInitialized } from "./complianceService";
 
 export interface ShuffleCreditPackage {
   id: string;
@@ -515,6 +516,8 @@ export function isShuffleJobUnlocked(
 ): boolean {
   ensureShuffleSchema(db);
   if (opts.isOwner) return true;
+  const compliance = getComplianceIfInitialized(db);
+  if (compliance && (compliance.commerceMode !== "live" || !compliance.enableTeacherPlanSales)) return true;
   const settings = getShuffleBillingSettings(db);
   if (!settings.billingEnabled) return true;
   const row = dbAll<{ job_key: string }>(
@@ -529,6 +532,10 @@ export function unlockShuffleJobForDownload(
   opts: { isOwner: boolean; teacherId: number; email: string; jobKey: string },
 ): { unlocked: boolean; needPayment: boolean; creditsRemaining: number; charged: number } {
   ensureShuffleSchema(db);
+  const compliance = getComplianceIfInitialized(db);
+  if (compliance && (compliance.commerceMode !== "live" || !compliance.enableTeacherPlanSales)) {
+    return { unlocked: true, needPayment: false, creditsRemaining: 999_999, charged: 0 };
+  }
   const settings = getShuffleBillingSettings(db);
   if (opts.isOwner || !settings.billingEnabled) {
     return { unlocked: true, needPayment: false, creditsRemaining: 999_999, charged: 0 };

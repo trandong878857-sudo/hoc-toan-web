@@ -57,10 +57,23 @@ function makeDb() {
     exam_interests TEXT NOT NULL DEFAULT '[]', profile_completed INTEGER NOT NULL DEFAULT 0,
     push_reminder_enabled INTEGER NOT NULL DEFAULT 1, push_reminder_time TEXT NOT NULL DEFAULT '19:00',
     push_exam_reminders INTEGER NOT NULL DEFAULT 1, push_announcements INTEGER NOT NULL DEFAULT 1,
-    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', commitment_completed INTEGER NOT NULL DEFAULT 0, target_math_score REAL, current_algebra_code TEXT NOT NULL DEFAULT '', current_geometry_code TEXT NOT NULL DEFAULT '', progress_anchored_at INTEGER, upcoming_exam_kind TEXT NOT NULL DEFAULT '', upcoming_exam_date TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
+    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
   sqlite.exec(`CREATE TABLE student_sessions (
     id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
     expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
+  sqlite.exec(`CREATE TABLE site_compliance_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), commerce_mode TEXT NOT NULL DEFAULT 'live',
+    enable_student_plus_sales INTEGER NOT NULL DEFAULT 1, enable_teacher_plan_sales INTEGER NOT NULL DEFAULT 1,
+    enable_course_sales INTEGER NOT NULL DEFAULT 1, entity_type TEXT NOT NULL DEFAULT 'Hộ kinh doanh',
+    legal_name TEXT NOT NULL DEFAULT '', registration_number TEXT NOT NULL DEFAULT '', tax_code TEXT NOT NULL DEFAULT '',
+    issue_date TEXT NOT NULL DEFAULT '', issued_by TEXT NOT NULL DEFAULT '', registered_address TEXT NOT NULL DEFAULT '',
+    representative_name TEXT NOT NULL DEFAULT '', representative_title TEXT NOT NULL DEFAULT '',
+    contact_phone TEXT NOT NULL DEFAULT '', contact_email TEXT NOT NULL DEFAULT '',
+    hosting_disclosure TEXT NOT NULL DEFAULT '', bank_name TEXT NOT NULL DEFAULT '', bank_branch TEXT NOT NULL DEFAULT '',
+    bank_account_number TEXT NOT NULL DEFAULT '', bank_account_holder TEXT NOT NULL DEFAULT '',
+    bct_verified INTEGER NOT NULL DEFAULT 0, bct_profile_url TEXT NOT NULL DEFAULT '',
+    bct_custom_html TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)`);
+  sqlite.exec(`INSERT INTO site_compliance_settings (id, commerce_mode) VALUES (1, 'live')`);
   return drizzle(sqlite, { schema });
 }
 
