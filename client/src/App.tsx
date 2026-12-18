@@ -14,6 +14,7 @@ import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStude
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate } from "./StudentCommitmentGate";
 import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
+import { QUICK_ASK_DRAFT_KEY, QuickAskTab, type QuickAskDraftContext } from "./QuickAskTab";
 import { PaperScanPanel } from "./PaperScanPanel";
 import { RegisterStepper, StudentIntakeStep2 } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
@@ -2716,18 +2717,20 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
   </section>;
 }
 
-type StudentSection = "today" | "classroom" | "review";
+type StudentSection = "today" | "ask" | "classroom" | "review";
 type RailPanelMode = "activity" | "scan" | "push" | "appearance";
 
-// Đường dẫn gọn cho đúng 3 mục cổng học sinh (giữ alias URL cũ để bookmark không gãy).
+// Đường dẫn gọn cho 4 mục cổng học sinh (giữ alias URL cũ để bookmark không gãy).
 const STUDENT_SECTION_PATHS: Record<StudentSection, string> = {
   today: "/hoc/hom-nay",
+  ask: "/hoc/hoi-lien",
   classroom: "/hoc/tren-lop",
   review: "/hoc/on-tap",
 };
 const STUDENT_PATH_SECTIONS: Record<string, StudentSection> = {
   "/hoc": "today",
   "/hoc/hom-nay": "today",
+  "/hoc/hoi-lien": "ask",
   "/hoc/tong-quan": "today",
   "/hoc/tong-quan/cung-co": "today",
   "/hoc/tren-lop": "classroom",
@@ -2746,7 +2749,7 @@ const studentSectionForPath = (pathname: string): StudentSection | null => {
   } catch { return null; }
 };
 const normalizeStudentSection = (value: unknown): StudentSection | null => {
-  if (value === "today" || value === "classroom" || value === "review") return value;
+  if (value === "today" || value === "ask" || value === "classroom" || value === "review") return value;
   if (value === "missions" || value === "courses" || value === "join") return "classroom";
   if (value === "library" || value === "formulas" || value === "videos") return "review";
   if (value === "overview" || value === "weak") return "today";
@@ -3015,6 +3018,31 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     }
   }, [dashboardQuery.data, pendingExamToken]);
   const [reviewVideoId, setReviewVideoId] = useState<number | null>(null);
+  const [quickAskDraft, setQuickAskDraft] = useState<QuickAskDraftContext | null>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(QUICK_ASK_DRAFT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as QuickAskDraftContext & { ts?: number };
+      window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY);
+      if (parsed?.promptText && (!parsed.ts || Date.now() - parsed.ts < 5 * 60_000)) {
+        return parsed;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  useEffect(() => {
+    const onOpenQuickAsk = (ev: Event) => {
+      const detail = (ev as CustomEvent<QuickAskDraftContext>).detail;
+      if (!detail?.promptText) return;
+      try { window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch { /* ignore */ }
+      setQuickAskDraft(detail);
+      setReviewVideoId(null);
+      pickSection("ask");
+    };
+    window.addEventListener("ht-open-quick-ask", onOpenQuickAsk);
+    return () => window.removeEventListener("ht-open-quick-ask", onOpenQuickAsk);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const openVideoInReview = (videoId: number) => {
     setReviewVideoId(videoId);
     pickSection("review");
@@ -3101,10 +3129,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const enrolledIds = new Set(myEnrollments.data?.courseIds ?? []);
   const needsCommitment = !data.profile.commitmentCompleted;
 
-  // ĐÚNG 3 MỤC RỘNG THOÁNG — 0 tab con, 0 gộp giả tạo
+  // 4 MỤC CHÍNH RỘNG THOÁNG: Hôm nay · Hỏi liền · Trên lớp · Ôn tập
   type StudentNavItem = { key: StudentSection; label: string; hint: string; badge?: string; icon: ReactNode };
   const navItems: StudentNavItem[] = [
     { key: "today", label: "🎯 Hôm nay", hint: "Công thức & bài trúng đích", icon: navIcons.missions },
+    { key: "ask", label: "💬 Hỏi liền", hint: "Chụp ảnh / nói hỏi Gia sư AI", icon: navIcons.chat },
     { key: "classroom", label: "🏫 Trên lớp", hint: enrolled ? "Bài thầy giao & lớp học" : "Nhập mã vào lớp", badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, icon: navIcons.book },
     { key: "review", label: "📘 Ôn tập", hint: data.profile.grade ? `Đề trường & Toán ${data.profile.grade}` : "Đề trường & chương SGK", icon: navIcons.library },
   ];
@@ -3130,7 +3159,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   return <div className="student-shell">
     <div className="narrow-avatar-bar"><button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label={`Mở panel hồ sơ của ${data.student.name}`} onClick={() => { if (!profileFormOpen) setProfilePanelOpen(true); }}><span className="student-avatar-halo" aria-hidden="true" /><TrangNguyenAvatar size={48} /></button></div>
     <div className="student-layout">
-      <nav className="student-nav student-nav-three" aria-label="3 mục học tập chính">
+      <nav className="student-nav student-nav-three" aria-label="4 mục học tập chính">
         {navItems.map((item) => {
           const active = item.key === section;
           return <div className="student-nav-group" key={item.key}>
@@ -3151,6 +3180,14 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             onOpenVideo={openVideoInReview}
             onGoClassroom={() => pickSection("classroom")}
             onEditCommitment={() => setProfileFormOpen(true)}
+          />
+        ) : section === "ask" ? (
+          <QuickAskTab
+            accessCode={accessCode || undefined}
+            sessionToken={sessionToken || undefined}
+            studentGrade={data.profile.grade}
+            incomingContext={quickAskDraft}
+            onConsumedContext={() => setQuickAskDraft(null)}
           />
         ) : section === "classroom" ? (
           <StudentClassroomTab
@@ -3287,6 +3324,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     <BottomNav
       tabs={[
         { key: "today", label: "Hôm nay", icon: navIcons.missions, active: section === "today", onSelect: () => pickSection("today") },
+        { key: "ask", label: "Hỏi liền", icon: navIcons.chat, active: section === "ask", onSelect: () => pickSection("ask") },
         { key: "classroom", label: "Trên lớp", icon: navIcons.book, badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, active: section === "classroom", onSelect: () => pickSection("classroom") },
         { key: "review", label: "Ôn tập", icon: navIcons.library, active: section === "review", onSelect: () => pickSection("review") },
       ]}
@@ -4828,6 +4866,7 @@ const navIcons = {
   key: navIcon(<><circle cx="8" cy="14.5" r="4.6" /><path d="M11.3 11.2 19.5 3" /><path d="M16.2 6.3l3 3" /><path d="M13.4 9.1l2.4 2.4" /></>),
   library: navIcon(<><path d="M6 3.5h13.5v17H6z" /><path d="M9.5 3.5v17" /><path d="M13 8h3.8M13 11.5h3.8M13 15h3.8" /></>),
   formula: navIcon(<><path d="M17.5 5H7l5.5 7L7 19h10.5" /><path d="M17.5 5v2.2M17.5 16.8V19" /></>),
+  chat: navIcon(<><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7A2.5 2.5 0 0 1 17.5 16H10l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5z" /><path d="M8.5 9.5h7M8.5 12.5h4.5" /></>),
   profile: navIcon(<><circle cx="12" cy="8" r="3.6" /><path d="M5 20c.8-3.4 3.4-5.2 7-5.2s6.2 1.8 7 5.2" /></>),
 };
 // Số đầu tiên trong huy hiệu ("2 việc chờ" → "2") để hiện bong bóng số

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { MathText } from "./MathText";
+import { openQuickAskWithContext } from "./QuickAskTab";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { formatActionError } from "./Toast";
 
@@ -243,6 +244,26 @@ export function SolutionStepTutor({
         {typeof videoTimestampSec === "number"
           ? "Hỏi đúng khúc vừa dừng trong video — trợ giảng bung nhỏ từng phép biến đổi."
           : "Chọn dòng em chưa rõ rồi hỏi — trợ giảng chỉ giải thích sâu đúng bài này."}
+        {" "}
+        <button
+          type="button"
+          className="step-tutor-link-btn"
+          onClick={() => {
+            const snippet = focusedStep || (explanationTex ? explanationTex.slice(0, 260) : "");
+            openQuickAskWithContext({
+              promptText: snippet
+                ? `Em đang vướng bước giải này trong bài #${targetId}: "${snippet}". Gia sư giải thích sâu giúp em nhé!`
+                : `Em muốn hỏi sâu thêm về bài #${targetId}, Gia sư hướng dẫn em từng bước nhé!`,
+              contextKind: targetKind === "video" ? "general" : targetKind,
+              contextId: targetKind === "video" ? undefined : targetId,
+              contextLabel: typeof videoTimestampSec === "number"
+                ? `Video #${targetId} lúc ${formatVideoSec(videoTimestampSec)}`
+                : `Câu hỏi #${targetId}`,
+            });
+          }}
+        >
+          💬 Mở sang tab Hỏi liền →
+        </button>
       </p>
 
       {attachedFrame ? (

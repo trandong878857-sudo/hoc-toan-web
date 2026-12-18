@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { MathText } from "./MathText";
+import { openQuickAskWithContext } from "./QuickAskTab";
 import { openStudentPlusModal } from "./StudentPlusModal";
 
 // Gợi ý thích ứng dưới một câu làm sai (migration 0058 + nối submit):
@@ -253,6 +254,25 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
         type="button" className="secondary" aria-expanded={drillOpen}
         onClick={() => setDrillOpen((value) => !value)}
       >{drillOpen ? "Đóng ôn nhanh" : `Ôn nhanh ${adaptive.drill.length} câu tương tự`}</button> : null}
+      <button
+        type="button"
+        className="secondary"
+        onClick={() => {
+          const summaryParts: string[] = [];
+          if (adaptive.diagnosis?.title) summaryParts.push(adaptive.diagnosis.title);
+          if (adaptive.diagnosis?.misconception) summaryParts.push(`Lỗi thường gặp: ${adaptive.diagnosis.misconception}`);
+          else if (adaptive.distractorReason?.reason) summaryParts.push(adaptive.distractorReason.reason);
+          if (adaptive.formulaSummaryTex) summaryParts.push(`Công thức liên quan: ${adaptive.formulaSummaryTex.slice(0, 300)}`);
+          openQuickAskWithContext({
+            promptText: `Em đang làm sai câu #${questionId} và muốn hỏi sâu hơn: ${summaryParts.join(". ")}. Thầy giảng chậm từng bước giúp em nhé!`,
+            contextKind: questionSource ?? adaptive.questionSource,
+            contextId: questionId,
+            contextLabel: `Câu hỏi #${questionId} (vừa làm sai)`,
+          });
+        }}
+      >
+        💬 Hỏi sâu ở Hỏi liền →
+      </button>
     </div>
     {drillOpen ? <div className="adaptive-drill">
       {adaptive.drill.map((drill) => <DrillQuestion

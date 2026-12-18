@@ -36,6 +36,8 @@ export interface StudentPlusSettings {
   freeDeepQuestionsPerDay: number;
   plusDeepQuestionsPerDay: number;
   maxTurnsPerDeepQuestion: number;
+  freeQuickAskDailyLimit: number;
+  plusQuickAskDailyLimit: number;
   packages: StudentPlusPackage[];
   updatedAt: number;
 }
@@ -49,6 +51,9 @@ export interface StudentDailyQuotaUsage {
   essayAiGradesUsed: number;
   deepQuestionsCount: number;
   deepQuestionKeys: string[];
+  quickAskUsed: number;
+  quickAskOffTopicCount: number;
+  quickAskLockedUntil: number | null;
 }
 
 export type StudentPlusSource = "free_global" | "enrolled_class" | "subscription" | "none";
@@ -71,6 +76,8 @@ export interface StudentPlusStatusResult {
     freeDeepQuestionsPerDay: number;
     plusDeepQuestionsPerDay: number;
     maxTurnsPerDeepQuestion: number;
+    freeQuickAskDailyLimit: number;
+    plusQuickAskDailyLimit: number;
   };
   packages: StudentPlusPackage[];
 }
@@ -188,6 +195,8 @@ export function ensureStudentPlusSchema(db: unknown): void {
     sql`ALTER TABLE student_plus_settings ADD COLUMN free_deep_questions_per_day INTEGER NOT NULL DEFAULT 1`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN plus_deep_questions_per_day INTEGER NOT NULL DEFAULT 25`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN max_turns_per_deep_question INTEGER NOT NULL DEFAULT 8`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN free_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 3`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN plus_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 30`,
   ]) {
     try {
       d.run(alterSql);
@@ -251,10 +260,57 @@ export function ensureStudentPlusSchema(db: unknown): void {
     // Bỏ qua
   }
 
+  for (const quotaAlter of [
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN deep_question_keys_json TEXT NOT NULL DEFAULT '[]'`,
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_used INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_off_topic_count INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_locked_until INTEGER`,
+  ]) {
+    try {
+      d.run(quotaAlter);
+    } catch {
+      // Cột đã tồn tại
+    }
+  }
+
   try {
-    d.run(sql`ALTER TABLE student_daily_quota_usage ADD COLUMN deep_question_keys_json TEXT NOT NULL DEFAULT '[]'`);
+    d.run(sql`
+      CREATE TABLE IF NOT EXISTS student_quick_ask_threads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        student_id INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        context_kind TEXT NOT NULL DEFAULT 'general',
+        context_id INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+    d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_threads_student_idx ON student_quick_ask_threads (student_id, updated_at)`);
   } catch {
-    // Cột đã tồn tại
+    // Bỏ qua
+  }
+
+  try {
+    d.run(sql`
+      CREATE TABLE IF NOT EXISTS student_quick_ask_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        thread_id INTEGER NOT NULL REFERENCES student_quick_ask_threads(id) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        text_content TEXT NOT NULL DEFAULT '',
+        image_url TEXT,
+        has_audio INTEGER NOT NULL DEFAULT 0,
+        audio_duration_sec INTEGER,
+        formula_summary_tex TEXT NOT NULL DEFAULT '',
+        is_math_topic INTEGER NOT NULL DEFAULT 1,
+        multi_problem_noted INTEGER NOT NULL DEFAULT 0,
+        harvested_bank_id INTEGER,
+        created_at INTEGER NOT NULL
+      )
+    `);
+    d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_messages_thread_idx ON student_quick_ask_messages (thread_id, id)`);
+  } catch {
+    // Bỏ qua
   }
 
   try {
@@ -343,6 +399,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     free_deep_questions_per_day?: number;
     plus_deep_questions_per_day?: number;
     max_turns_per_deep_question?: number;
+    free_quick_ask_daily_limit?: number;
+    plus_quick_ask_daily_limit?: number;
     packages_json: string;
     updated_at: number;
   }>(db, sql`SELECT * FROM student_plus_settings WHERE id = 1 LIMIT 1`)[0];
@@ -362,6 +420,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
       freeDeepQuestionsPerDay: 1,
       plusDeepQuestionsPerDay: 25,
       maxTurnsPerDeepQuestion: 8,
+      freeQuickAskDailyLimit: 3,
+      plusQuickAskDailyLimit: 30,
       packages: DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p })),
       updatedAt: Date.now(),
     };
@@ -388,6 +448,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     freeDeepQuestionsPerDay: Math.max(0, Number(row.free_deep_questions_per_day ?? 1)),
     plusDeepQuestionsPerDay: Math.max(1, Number(row.plus_deep_questions_per_day ?? 25)),
     maxTurnsPerDeepQuestion: Math.max(1, Math.min(30, Number(row.max_turns_per_deep_question ?? 8))),
+    freeQuickAskDailyLimit: Math.max(0, Number(row.free_quick_ask_daily_limit ?? 3)),
+    plusQuickAskDailyLimit: Math.max(1, Number(row.plus_quick_ask_daily_limit ?? 30)),
     packages: normalizePackages(parsedPkgs),
     updatedAt: Number(row.updated_at ?? Date.now()),
   };
@@ -440,6 +502,14 @@ export function updateStudentPlusSettings(
       patch.maxTurnsPerDeepQuestion !== undefined
         ? Math.max(1, Math.min(30, Math.round(patch.maxTurnsPerDeepQuestion)))
         : current.maxTurnsPerDeepQuestion,
+    freeQuickAskDailyLimit:
+      patch.freeQuickAskDailyLimit !== undefined
+        ? Math.max(0, Math.min(100, Math.round(patch.freeQuickAskDailyLimit)))
+        : current.freeQuickAskDailyLimit,
+    plusQuickAskDailyLimit:
+      patch.plusQuickAskDailyLimit !== undefined
+        ? Math.max(1, Math.min(300, Math.round(patch.plusQuickAskDailyLimit)))
+        : current.plusQuickAskDailyLimit,
     packages: patch.packages ? normalizePackages(patch.packages) : current.packages,
     updatedAt: Date.now(),
   };
@@ -461,6 +531,8 @@ export function updateStudentPlusSettings(
         free_deep_questions_per_day = ${next.freeDeepQuestionsPerDay},
         plus_deep_questions_per_day = ${next.plusDeepQuestionsPerDay},
         max_turns_per_deep_question = ${next.maxTurnsPerDeepQuestion},
+        free_quick_ask_daily_limit = ${next.freeQuickAskDailyLimit},
+        plus_quick_ask_daily_limit = ${next.plusQuickAskDailyLimit},
         packages_json = ${pkgsJson},
         updated_at = ${next.updatedAt}
     WHERE id = 1
@@ -532,10 +604,14 @@ export function getStudentDailyQuotaUsage(
     ai_turns_used: number;
     essay_ai_grades_used: number;
     deep_question_keys_json?: string;
+    quick_ask_used?: number;
+    quick_ask_off_topic_count?: number;
+    quick_ask_locked_until?: number | null;
   }>(
     db,
     sql`
-      SELECT self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json
+      SELECT self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json,
+             quick_ask_used, quick_ask_off_topic_count, quick_ask_locked_until
       FROM student_daily_quota_usage
       WHERE student_id = ${studentId} AND date_vn = ${dateVn}
       LIMIT 1
@@ -551,6 +627,9 @@ export function getStudentDailyQuotaUsage(
       essayAiGradesUsed: 0,
       deepQuestionsCount: 0,
       deepQuestionKeys: [],
+      quickAskUsed: 0,
+      quickAskOffTopicCount: 0,
+      quickAskLockedUntil: null,
     };
   }
   const keys = parseUnlockedKeys(row.unlocked_explanations_json);
@@ -564,6 +643,9 @@ export function getStudentDailyQuotaUsage(
     essayAiGradesUsed: Math.max(0, Number(row.essay_ai_grades_used ?? 0)),
     deepQuestionsCount: deepKeys.length,
     deepQuestionKeys: deepKeys,
+    quickAskUsed: Math.max(0, Number(row.quick_ask_used ?? 0)),
+    quickAskOffTopicCount: Math.max(0, Number(row.quick_ask_off_topic_count ?? 0)),
+    quickAskLockedUntil: row.quick_ask_locked_until ? Number(row.quick_ask_locked_until) : null,
   };
 }
 
@@ -682,6 +764,9 @@ export function getStudentPlusStatus(
           essayAiGradesUsed: 0,
           deepQuestionsCount: 0,
           deepQuestionKeys: [],
+          quickAskUsed: 0,
+          quickAskOffTopicCount: 0,
+          quickAskLockedUntil: null,
         };
 
   const sub = studentId !== null ? getStudentPlusSubscription(db, studentId) : null;
@@ -721,9 +806,121 @@ export function getStudentPlusStatus(
       freeDeepQuestionsPerDay: settings.freeDeepQuestionsPerDay,
       plusDeepQuestionsPerDay: settings.plusDeepQuestionsPerDay,
       maxTurnsPerDeepQuestion: settings.maxTurnsPerDeepQuestion,
+      freeQuickAskDailyLimit: settings.freeQuickAskDailyLimit,
+      plusQuickAskDailyLimit: settings.plusQuickAskDailyLimit,
     },
     packages: settings.packages,
   };
+}
+
+export interface QuickAskQuotaState {
+  allowed: boolean;
+  reason?: "LOCKED_OFF_TOPIC" | "NEED_PLUS_UPGRADE" | "PLUS_DAILY_CAP";
+  isPlus: boolean;
+  billingEnabled: boolean;
+  used: number;
+  limit: number;
+  remaining: number;
+  offTopicCount: number;
+  lockedUntil: number | null;
+  lockRemainingSec: number;
+}
+
+export const QUICK_ASK_OFF_TOPIC_MAX_STRIKES = 5;
+export const QUICK_ASK_OFF_TOPIC_LOCK_MS = 15 * 60 * 1000;
+
+export function getQuickAskQuotaState(
+  db: unknown,
+  studentId: number,
+  nowMs: number = Date.now(),
+): QuickAskQuotaState {
+  const status = getStudentPlusStatus(db, studentId, nowMs);
+  const limit = status.isPlus ? status.limits.plusQuickAskDailyLimit : status.limits.freeQuickAskDailyLimit;
+  const used = status.quotasToday.quickAskUsed;
+  const remaining = Math.max(0, limit - used);
+  const offTopicCount = status.quotasToday.quickAskOffTopicCount;
+  const lockedUntil = status.quotasToday.quickAskLockedUntil;
+  const lockRemainingSec = lockedUntil && lockedUntil > nowMs ? Math.ceil((lockedUntil - nowMs) / 1000) : 0;
+
+  if (lockRemainingSec > 0) {
+    return {
+      allowed: false,
+      reason: "LOCKED_OFF_TOPIC",
+      isPlus: status.isPlus,
+      billingEnabled: status.billingEnabled,
+      used,
+      limit,
+      remaining,
+      offTopicCount,
+      lockedUntil,
+      lockRemainingSec,
+    };
+  }
+  if (used >= limit) {
+    return {
+      allowed: false,
+      reason: status.isPlus ? "PLUS_DAILY_CAP" : "NEED_PLUS_UPGRADE",
+      isPlus: status.isPlus,
+      billingEnabled: status.billingEnabled,
+      used,
+      limit,
+      remaining: 0,
+      offTopicCount,
+      lockedUntil: null,
+      lockRemainingSec: 0,
+    };
+  }
+  return {
+    allowed: true,
+    isPlus: status.isPlus,
+    billingEnabled: status.billingEnabled,
+    used,
+    limit,
+    remaining,
+    offTopicCount,
+    lockedUntil: null,
+    lockRemainingSec: 0,
+  };
+}
+
+/** Chỉ trừ 1 lượt Hỏi liền sau khi AI xác nhận đúng môn Toán và trả lời thành công. */
+export function consumeQuickAskQuota(
+  db: unknown,
+  studentId: number,
+  nowMs: number = Date.now(),
+): QuickAskQuotaState {
+  ensureStudentPlusSchema(db);
+  const dateVn = currentDateVn(nowMs);
+  ensureDailyQuotaRow(db, studentId, dateVn);
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    UPDATE student_daily_quota_usage
+    SET quick_ask_used = quick_ask_used + 1
+    WHERE student_id = ${studentId} AND date_vn = ${dateVn}
+  `);
+  return getQuickAskQuotaState(db, studentId, nowMs);
+}
+
+/** Ghi nhận 1 lần hỏi ngoài môn Toán (không trừ lượt; quá 5 lần/ngày khóa tạm 15 phút). */
+export function recordQuickAskOffTopicStrike(
+  db: unknown,
+  studentId: number,
+  nowMs: number = Date.now(),
+): QuickAskQuotaState {
+  ensureStudentPlusSchema(db);
+  const dateVn = currentDateVn(nowMs);
+  ensureDailyQuotaRow(db, studentId, dateVn);
+  const current = getStudentDailyQuotaUsage(db, studentId, dateVn);
+  const nextCount = current.quickAskOffTopicCount + 1;
+  const nextLock = nextCount >= QUICK_ASK_OFF_TOPIC_MAX_STRIKES ? nowMs + QUICK_ASK_OFF_TOPIC_LOCK_MS : current.quickAskLockedUntil;
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    UPDATE student_daily_quota_usage
+    SET quick_ask_off_topic_count = ${nextCount},
+        quick_ask_locked_until = ${nextLock}
+    WHERE student_id = ${studentId} AND date_vn = ${dateVn}
+  `);
+  return getQuickAskQuotaState(db, studentId, nowMs);
 }
 
 /**

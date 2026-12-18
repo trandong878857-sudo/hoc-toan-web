@@ -113,6 +113,8 @@ export function BillingAdminCenter({
   const [freeDeepQuestionsPerDay, setFreeDeepQuestionsPerDay] = useState(1);
   const [plusDeepQuestionsPerDay, setPlusDeepQuestionsPerDay] = useState(25);
   const [maxTurnsPerDeepQuestion, setMaxTurnsPerDeepQuestion] = useState(8);
+  const [freeQuickAskDailyLimit, setFreeQuickAskDailyLimit] = useState(3);
+  const [plusQuickAskDailyLimit, setPlusQuickAskDailyLimit] = useState(30);
   const [plusPackages, setPlusPackages] = useState<StudentPlusPackageItem[]>(DEFAULT_STUDENT_PLUS_PKGS);
   const [plusSyncedAt, setPlusSyncedAt] = useState(0);
 
@@ -135,6 +137,8 @@ export function BillingAdminCenter({
     setFreeDeepQuestionsPerDay(s.freeDeepQuestionsPerDay);
     setPlusDeepQuestionsPerDay(s.plusDeepQuestionsPerDay);
     setMaxTurnsPerDeepQuestion(s.maxTurnsPerDeepQuestion);
+    setFreeQuickAskDailyLimit(s.freeQuickAskDailyLimit ?? 3);
+    setPlusQuickAskDailyLimit(s.plusQuickAskDailyLimit ?? 30);
     setPlusPackages(s.packages.map((p) => ({ ...p })));
     setPlusSyncedAt(s.updatedAt);
   }, [plusOverview.data, plusSyncedAt]);
@@ -161,6 +165,8 @@ export function BillingAdminCenter({
         freeDeepQuestionsPerDay,
         plusDeepQuestionsPerDay,
         maxTurnsPerDeepQuestion,
+        freeQuickAskDailyLimit,
+        plusQuickAskDailyLimit,
         packages: override?.packages ?? plusPackages,
       }),
     onSuccess: async () => {
@@ -485,6 +491,26 @@ export function BillingAdminCenter({
                     max={20}
                     value={maxTurnsPerDeepQuestion}
                     onChange={(e) => setMaxTurnsPerDeepQuestion(Math.max(2, Math.min(20, Number(e.target.value) || 8)))}
+                  />
+                </label>
+                <label>
+                  <span>💬 Hỏi liền miễn phí / ngày</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={freeQuickAskDailyLimit}
+                    onChange={(e) => setFreeQuickAskDailyLimit(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                  />
+                </label>
+                <label>
+                  <span>💬 Trần Hỏi liền gói Plus / ngày</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={plusQuickAskDailyLimit}
+                    onChange={(e) => setPlusQuickAskDailyLimit(Math.max(1, Math.min(300, Number(e.target.value) || 1)))}
                   />
                 </label>
               </div>

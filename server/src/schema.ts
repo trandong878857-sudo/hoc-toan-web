@@ -1396,3 +1396,30 @@ export const examDirectShares = sqliteTable("exam_direct_shares", {
   status: text("status", { enum: ["pending", "claimed", "dismissed"] }).notNull().default("pending"),
   createdAt: integer("created_at").notNull(),
 });
+
+// Hội thoại "Hỏi liền" (Gia sư Toán AI đa phương thức của học sinh — migration 0068).
+export const studentQuickAskThreads = sqliteTable("student_quick_ask_threads", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  title: text("title").notNull().default(""),
+  contextKind: text("context_kind", { enum: ["general", "bank", "library", "lesson"] }).notNull().default("general"),
+  contextId: integer("context_id"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const studentQuickAskMessages = sqliteTable("student_quick_ask_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  threadId: integer("thread_id").notNull().references(() => studentQuickAskThreads.id, { onDelete: "cascade" }),
+  studentId: integer("student_id").notNull(),
+  role: text("role", { enum: ["student", "tutor"] }).notNull(),
+  textContent: text("text_content").notNull().default(""),
+  imageUrl: text("image_url"),
+  hasAudio: integer("has_audio").notNull().default(0),
+  audioDurationSec: integer("audio_duration_sec"),
+  formulaSummaryTex: text("formula_summary_tex").notNull().default(""),
+  isMathTopic: integer("is_math_topic").notNull().default(1),
+  multiProblemNoted: integer("multi_problem_noted").notNull().default(0),
+  harvestedBankId: integer("harvested_bank_id"),
+  createdAt: integer("created_at").notNull(),
+});

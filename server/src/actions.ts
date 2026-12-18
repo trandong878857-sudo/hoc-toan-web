@@ -20,21 +20,32 @@ import {
   checkAndConsumeSelfExamQuota,
   checkAndOpenDeepQuestionQuota,
   checkAndUnlockExplanationQuota,
+  consumeQuickAskQuota,
   createStudentPlusOrder,
   ensureStudentPlusSchema,
   generateUniqueOrderCodeAcrossAllTables,
   getOrCreateStepTutorSession,
+  getQuickAskQuotaState,
   getStudentPlusAdminOverview,
   getStudentPlusOrderStatus,
   getStudentPlusStatus,
   grantStudentPlusDays,
   markStepTutorSessionUnderstood,
+  recordQuickAskOffTopicStrike,
   saveStepTutorSession,
   tryFulfillSepayPgStudentPlusOrder,
   tryFulfillSepayStudentPlusOrder,
   updateStudentPlusSettings,
   type StepTutorMessage,
 } from "./studentPlusService";
+import {
+  buildQuickAskHarvestPrompt,
+  buildQuickAskPrompt,
+  precheckQuickAskText,
+  QUICK_ASK_REFUSAL_MESSAGE,
+  quickAskAiResponseSchema,
+  quickAskHarvestSchema,
+} from "./adaptive/quickAskTutor";
 import {
   buildStepTutorPrompt,
   parseVideoFrameDataUrl,
@@ -1351,7 +1362,12 @@ function geminiSchemaJson<T>(schemaForCall: z.ZodType<T>): string | undefined {
   }
 }
 
-type GeminiImage = { dataBase64: string; mimeType: "image/jpeg" | "image/png" };
+type GeminiImage = {
+  dataBase64: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "audio/webm" | "audio/mp4" | "audio/ogg" | "audio/mpeg" | "audio/wav";
+};
+const onlyJpegPngImages = (items: GeminiImage[]): { dataBase64: string; mimeType: "image/jpeg" | "image/png" }[] =>
+  items.filter((item): item is { dataBase64: string; mimeType: "image/jpeg" | "image/png" } => item.mimeType === "image/jpeg" || item.mimeType === "image/png");
 type GeminiKeyRow = typeof schema.geminiApiKeys.$inferSelect;
 type GeminiAttempt =
   | { ok: true; status: number; text: string }
@@ -1630,6 +1646,7 @@ export async function aiComplete<T>(ctx: Ctx, opts: {
     // hẳn Gemini Web (chỉ nhận chữ) và Groq (model text-only); hết
     // đường vision thì báo lỗi rõ, không tụt xuống model text-only.
     const hasImages = (opts.images?.length ?? 0) > 0;
+    const hasAudio = opts.images?.some((item) => item.mimeType.startsWith("audio/")) ?? false;
     const allProviders: {
       key: AiProvider; label: string; vision: boolean; noKeysNote: string; noKeysPart: string;
       run: (force: boolean) => Promise<VendorOutcome<T>>;
@@ -1649,7 +1666,11 @@ export async function aiComplete<T>(ctx: Ctx, opts: {
         return runOpenRouterChain(ctx, { ...chainOpts, force, modelOverride: visionModel });
       } },
     ];
-    const providers = hasImages ? allProviders.filter((provider) => provider.vision) : allProviders;
+    const providers = hasAudio
+      ? allProviders.filter((provider) => provider.key === "gemini")
+      : hasImages
+        ? allProviders.filter((provider) => provider.vision)
+        : allProviders;
     const outcomes = new Map<AiProvider, VendorOutcome<T>>();
     // Công tắc bật/tắt từng hãng: hãng đang tắt bị bỏ qua hoàn toàn
     // (không gọi, không chờ), vẫn ghi vào tiến trình/lỗi để giáo viên
@@ -1905,7 +1926,7 @@ async function callGroqOnce(ctx: Ctx, apiKey: string, model: string, prompt: str
   try {
     // Ngân sách fetch tính TẠI THỜI ĐIỂM lượt gọi thật sự chạy (sau khi
     // qua hàng đợi điều tiết), không phải lúc xếp hàng.
-    result = await callGroqThrottled(() => ctx.executePrivileged(Privileged.callGroq, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
+    result = await callGroqThrottled(() => ctx.executePrivileged(Privileged.callGroq, { apiKey, model, prompt: fullPrompt, images: onlyJpegPngImages(images), responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
   } catch (error) {
     return privilegedFailureAttempt("Groq", error);
   }
@@ -2126,7 +2147,7 @@ async function callOpenRouterOnce(ctx: Ctx, apiKey: string, model: string, promp
   try {
     // Ngân sách fetch tính TẠI THỜI ĐIỂM lượt gọi thật sự chạy (sau khi
     // qua hàng đợi điều tiết), không phải lúc xếp hàng.
-    result = await callOpenRouterThrottled(() => ctx.executePrivileged(Privileged.callOpenRouter, { apiKey, model, prompt: fullPrompt, images, responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
+    result = await callOpenRouterThrottled(() => ctx.executePrivileged(Privileged.callOpenRouter, { apiKey, model, prompt: fullPrompt, images: onlyJpegPngImages(images), responseSchemaJson, timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0) }));
   } catch (error) {
     return privilegedFailureAttempt("OpenRouter", error);
   }
@@ -2350,7 +2371,7 @@ async function callFreeLLMAPIOnce(ctx: Ctx, apiKey: string, baseUrl: string, mod
   let result: { ok: boolean; status: number; text: string; error: string };
   try {
     result = await ctx.executePrivileged(Privileged.callFreeLLMAPI, {
-      baseUrl, apiKey, model, prompt: fullPrompt, images,
+      baseUrl, apiKey, model, prompt: fullPrompt, images: onlyJpegPngImages(images),
       ...(responseSchemaJson ? { responseSchemaJson } : {}),
       timeoutMs: attemptTimeoutMs(deadlineAt, images.length > 0),
     });
@@ -22730,6 +22751,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         essayAiGradesUsed: z.number(),
         deepQuestionsCount: z.number(),
         deepQuestionKeys: z.array(z.string()),
+        quickAskUsed: z.number(),
+        quickAskOffTopicCount: z.number(),
+        quickAskLockedUntil: z.number().nullable(),
       }),
       limits: z.object({
         freeExamsPerDay: z.number(),
@@ -22743,6 +22767,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeDeepQuestionsPerDay: z.number(),
         plusDeepQuestionsPerDay: z.number(),
         maxTurnsPerDeepQuestion: z.number(),
+        freeQuickAskDailyLimit: z.number(),
+        plusQuickAskDailyLimit: z.number(),
       }),
       packages: z.array(z.object({
         id: z.string(),
@@ -22936,6 +22962,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeDeepQuestionsPerDay: z.number(),
         plusDeepQuestionsPerDay: z.number(),
         maxTurnsPerDeepQuestion: z.number(),
+        freeQuickAskDailyLimit: z.number(),
+        plusQuickAskDailyLimit: z.number(),
         packages: z.array(z.object({
           id: z.string(),
           label: z.string(),
@@ -23003,6 +23031,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       freeDeepQuestionsPerDay: z.number().int().min(0).max(50).optional(),
       plusDeepQuestionsPerDay: z.number().int().min(1).max(200).optional(),
       maxTurnsPerDeepQuestion: z.number().int().min(2).max(20).optional(),
+      freeQuickAskDailyLimit: z.number().int().min(0).max(100).optional(),
+      plusQuickAskDailyLimit: z.number().int().min(1).max(300).optional(),
       packages: z.array(z.object({
         id: z.string().trim().min(1).max(40),
         label: z.string().trim().min(1).max(120),
@@ -23027,6 +23057,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeDeepQuestionsPerDay: z.number(),
         plusDeepQuestionsPerDay: z.number(),
         maxTurnsPerDeepQuestion: z.number(),
+        freeQuickAskDailyLimit: z.number(),
+        plusQuickAskDailyLimit: z.number(),
         packages: z.array(z.object({
           id: z.string(),
           label: z.string(),
@@ -25213,6 +25245,540 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         questionCount: chosen.length,
         durationMinutes,
         lessonCodes: [...new Set(chosen.map((c) => c.code))],
+      };
+    },
+  }),
+
+  // ===== PHÂN HỆ TAB THỨ 4: "💬 HỎI LIỀN" ĐA PHƯƠNG THỨC + THU HOẠCH NGÂN HÀNG NHÁP (migration 0068) =====
+  getQuickAskState: defineAction({
+    description: "Lấy trạng thái hạn mức Hỏi liền hôm nay, danh sách cuộc hỏi của học sinh và tin nhắn của cuộc đang mở.",
+    request: z.object({
+      ...studentCredsInput,
+      threadId: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      quota: z.object({
+        allowed: z.boolean(),
+        reason: z.enum(["LOCKED_OFF_TOPIC", "NEED_PLUS_UPGRADE", "PLUS_DAILY_CAP"]).optional(),
+        isPlus: z.boolean(),
+        billingEnabled: z.boolean(),
+        used: z.number(),
+        limit: z.number(),
+        remaining: z.number(),
+        offTopicCount: z.number(),
+        lockedUntil: z.number().nullable(),
+        lockRemainingSec: z.number(),
+      }),
+      threads: z.array(z.object({
+        id: z.number(),
+        title: z.string(),
+        contextKind: z.enum(["general", "bank", "library", "lesson"]),
+        contextId: z.number().nullable(),
+        updatedAt: z.number(),
+      })),
+      activeThreadId: z.number().nullable(),
+      messages: z.array(z.object({
+        id: z.number(),
+        role: z.enum(["student", "tutor"]),
+        textContent: z.string(),
+        imageUrl: z.string().nullable(),
+        hasAudio: z.boolean(),
+        audioDurationSec: z.number().nullable(),
+        formulaSummaryTex: z.string(),
+        isMathTopic: z.boolean(),
+        multiProblemNoted: z.boolean(),
+        createdAt: z.number(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const quota = getQuickAskQuotaState(db, student.id);
+      const threads = await db
+        .select()
+        .from(schema.studentQuickAskThreads)
+        .where(eq(schema.studentQuickAskThreads.studentId, student.id))
+        .orderBy(desc(schema.studentQuickAskThreads.updatedAt), desc(schema.studentQuickAskThreads.id))
+        .limit(30);
+      const activeThread = args.threadId
+        ? threads.find((t) => t.id === args.threadId) ?? threads[0] ?? null
+        : threads[0] ?? null;
+      const msgRows = activeThread
+        ? await db
+            .select()
+            .from(schema.studentQuickAskMessages)
+            .where(eq(schema.studentQuickAskMessages.threadId, activeThread.id))
+            .orderBy(asc(schema.studentQuickAskMessages.id))
+            .limit(80)
+        : [];
+      return {
+        quota,
+        threads: threads.map((t) => ({
+          id: t.id,
+          title: t.title || "Cuộc hỏi mới",
+          contextKind: t.contextKind,
+          contextId: t.contextId ?? null,
+          updatedAt: t.updatedAt,
+        })),
+        activeThreadId: activeThread?.id ?? null,
+        messages: msgRows.map((m) => ({
+          id: m.id,
+          role: m.role,
+          textContent: m.textContent,
+          imageUrl: m.imageUrl ?? null,
+          hasAudio: Boolean(m.hasAudio),
+          audioDurationSec: m.audioDurationSec ?? null,
+          formulaSummaryTex: m.formulaSummaryTex ?? "",
+          isMathTopic: m.isMathTopic !== 0,
+          multiProblemNoted: Boolean(m.multiProblemNoted),
+          createdAt: m.createdAt,
+        })),
+      };
+    },
+  }),
+
+  createQuickAskThread: defineAction({
+    description: "Tạo một cuộc hỏi mới trong mục Hỏi liền (tùy chọn gắn ngữ cảnh từ câu làm sai).",
+    request: z.object({
+      ...studentCredsInput,
+      title: z.string().trim().max(140).optional(),
+      contextKind: z.enum(["general", "bank", "library", "lesson"]).default("general"),
+      contextId: z.number().int().positive().optional(),
+    }),
+    response: z.object({ threadId: z.number(), title: z.string() }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const now = Date.now();
+      const title = args.title?.trim() || "Cuộc hỏi Toán mới";
+      const [inserted] = await db
+        .insert(schema.studentQuickAskThreads)
+        .values({
+          studentId: student.id,
+          title,
+          contextKind: args.contextKind,
+          contextId: args.contextId ?? null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning({ id: schema.studentQuickAskThreads.id });
+      if (!inserted) throw new Error("Không tạo được cuộc hỏi mới.");
+      return { threadId: inserted.id, title };
+    },
+  }),
+
+  deleteQuickAskThread: defineAction({
+    description: "Xóa một cuộc hỏi trong lịch sử Hỏi liền của học sinh.",
+    request: z.object({
+      ...studentCredsInput,
+      threadId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      await db
+        .delete(schema.studentQuickAskThreads)
+        .where(and(eq(schema.studentQuickAskThreads.id, args.threadId), eq(schema.studentQuickAskThreads.studentId, student.id)));
+      return { ok: true as const };
+    },
+  }),
+
+  askQuickMathTutor: defineAction({
+    description: "Học sinh hỏi Gia sư Toán AI đa phương thức (Chữ + Ảnh cắt 1 câu + Ghi âm tối đa 30s), khóa 3 lớp (chỉ Toán, mỗi lượt 1 câu, hạn mức Admin Billing) và tự động thu hoạch câu hỏi hay vào Ngân hàng Nháp.",
+    privileged: [Privileged.callGeminiWebAsk, Privileged.callGemini, Privileged.callGroq, Privileged.callFreeLLMAPI, Privileged.callOpenRouter],
+    request: z.object({
+      ...studentCredsInput,
+      threadId: z.number().int().positive().optional(),
+      text: z.string().trim().max(3000).default(""),
+      imageBase64: z.string().max(4_000_000).optional(),
+      imageMimeType: z.enum(["image/jpeg", "image/png", "image/webp"]).optional(),
+      audioBase64: z.string().max(3_000_000).optional(),
+      audioMimeType: z.enum(["audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wav"]).optional(),
+      audioDurationSec: z.number().int().min(1).max(35).optional(),
+      contextKind: z.enum(["general", "bank", "library", "lesson"]).optional(),
+      contextId: z.number().int().positive().optional(),
+      contextLabel: z.string().trim().max(240).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      threadId: z.number().nullable(),
+      needPlusUpgrade: z.boolean(),
+      lockedOffTopic: z.boolean(),
+      isMathTopic: z.boolean(),
+      multiProblemDetected: z.boolean(),
+      studentMessageId: z.number().nullable(),
+      tutorMessageId: z.number().nullable(),
+      studentImageUrl: z.string().nullable(),
+      transcriptSummary: z.string(),
+      replyTex: z.string(),
+      formulaSummaryTex: z.string(),
+      quota: z.object({
+        allowed: z.boolean(),
+        reason: z.enum(["LOCKED_OFF_TOPIC", "NEED_PLUS_UPGRADE", "PLUS_DAILY_CAP"]).optional(),
+        isPlus: z.boolean(),
+        billingEnabled: z.boolean(),
+        used: z.number(),
+        limit: z.number(),
+        remaining: z.number(),
+        offTopicCount: z.number(),
+        lockedUntil: z.number().nullable(),
+        lockRemainingSec: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const hasImage = Boolean(args.imageBase64?.trim());
+      const hasAudio = Boolean(args.audioBase64?.trim());
+      if (!args.text.trim() && !hasImage && !hasAudio) {
+        throw new Error("Hãy nhập câu hỏi Toán, chọn ảnh bài tập hoặc ghi âm giọng nói trước khi gửi nhé.");
+      }
+
+      // Lớp 3: kiểm tra khóa spam ngoài Toán 15 phút & hạn mức ngày từ Admin Billing
+      const preQuota = getQuickAskQuotaState(db, student.id);
+      if (!preQuota.allowed) {
+        if (preQuota.reason === "LOCKED_OFF_TOPIC") {
+          const mins = Math.max(1, Math.ceil(preQuota.lockRemainingSec / 60));
+          return {
+            ok: false,
+            threadId: args.threadId ?? null,
+            needPlusUpgrade: false,
+            lockedOffTopic: true,
+            isMathTopic: false,
+            multiProblemDetected: false,
+            studentMessageId: null,
+            tutorMessageId: null,
+            studentImageUrl: null,
+            transcriptSummary: "",
+            replyTex: `Em đã gửi nội dung ngoài môn Toán quá nhiều lần hôm nay — mục Hỏi liền tạm nghỉ khoảng ${mins} phút rồi mở lại nhé.`,
+            formulaSummaryTex: "",
+            quota: preQuota,
+          };
+        }
+        const needPlus = preQuota.reason === "NEED_PLUS_UPGRADE";
+        return {
+          ok: false,
+          threadId: args.threadId ?? null,
+          needPlusUpgrade: needPlus,
+          lockedOffTopic: false,
+          isMathTopic: true,
+          multiProblemDetected: false,
+          studentMessageId: null,
+          tutorMessageId: null,
+          studentImageUrl: null,
+          transcriptSummary: "",
+          replyTex: needPlus
+            ? `Hôm nay em đã dùng hết ${preQuota.limit} lượt Hỏi liền miễn phí. Nâng cấp Học Tốt Plus để mở tới nhiều lượt hỏi bài mỗi ngày, hoặc quay lại vào ngày mai nhé!`
+            : `Hôm nay em đã đạt trần ${preQuota.limit} lượt Hỏi liền của gói Plus. Em nghỉ ngơi ôn lại các bài vừa hỏi và quay lại vào ngày mai nhé!`,
+          formulaSummaryTex: "",
+          quota: preQuota,
+        };
+      }
+
+      // Đảm bảo thread tồn tại và thuộc về đúng học sinh
+      const now = Date.now();
+      let threadId = args.threadId ?? null;
+      if (threadId !== null) {
+        const [found] = await db
+          .select({ id: schema.studentQuickAskThreads.id })
+          .from(schema.studentQuickAskThreads)
+          .where(and(eq(schema.studentQuickAskThreads.id, threadId), eq(schema.studentQuickAskThreads.studentId, student.id)))
+          .limit(1);
+        if (!found) threadId = null;
+      }
+      if (threadId === null) {
+        const initialTitle = args.contextLabel?.trim().slice(0, 90)
+          || args.text.trim().slice(0, 72)
+          || (hasImage ? "Hỏi bài qua ảnh chụp" : "Hỏi bài bằng giọng nói");
+        const [created] = await db
+          .insert(schema.studentQuickAskThreads)
+          .values({
+            studentId: student.id,
+            title: initialTitle,
+            contextKind: args.contextKind ?? "general",
+            contextId: args.contextId ?? null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning({ id: schema.studentQuickAskThreads.id });
+        if (!created) throw new Error("Không tạo được cuộc hội thoại Hỏi liền.");
+        threadId = created.id;
+      }
+
+      // Lớp 1 tiền lọc (chữ thuần rõ ràng ngoài Toán -> không tốn token AI, không trừ lượt, tính strike)
+      if (!hasImage && !hasAudio) {
+        const pre = precheckQuickAskText(args.text);
+        if (!pre.ok) {
+          const strikeQuota = recordQuickAskOffTopicStrike(db, student.id);
+          const [stuMsg] = await db.insert(schema.studentQuickAskMessages).values({
+            threadId,
+            studentId: student.id,
+            role: "student",
+            textContent: args.text,
+            isMathTopic: 0,
+            createdAt: now,
+          }).returning({ id: schema.studentQuickAskMessages.id });
+          const [tutMsg] = await db.insert(schema.studentQuickAskMessages).values({
+            threadId,
+            studentId: student.id,
+            role: "tutor",
+            textContent: pre.message,
+            isMathTopic: 0,
+            createdAt: Date.now(),
+          }).returning({ id: schema.studentQuickAskMessages.id });
+          await db.update(schema.studentQuickAskThreads).set({ updatedAt: Date.now() }).where(eq(schema.studentQuickAskThreads.id, threadId));
+          return {
+            ok: true,
+            threadId,
+            needPlusUpgrade: false,
+            lockedOffTopic: strikeQuota.reason === "LOCKED_OFF_TOPIC",
+            isMathTopic: false,
+            multiProblemDetected: false,
+            studentMessageId: stuMsg?.id ?? null,
+            tutorMessageId: tutMsg?.id ?? null,
+            studentImageUrl: null,
+            transcriptSummary: "",
+            replyTex: pre.message,
+            formulaSummaryTex: "",
+            quota: strikeQuota,
+          };
+        }
+      }
+
+      // Lưu ảnh đã cắt vào kho blobs để hiện lại trong lịch sử chat & tái sử dụng khi thu hoạch đề Nháp
+      let savedImageUrl: string | null = null;
+      const aiMedia: GeminiImage[] = [];
+      let rawImageB64 = "";
+      let rawImageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
+      if (hasImage && args.imageBase64) {
+        rawImageB64 = args.imageBase64.replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
+        rawImageMime = args.imageMimeType ?? "image/jpeg";
+        const bytes = Buffer.from(rawImageB64, "base64");
+        if (bytes.length < 32) throw new Error("Ảnh bài tập không hợp lệ.");
+        if (bytes.length > 2_500_000) throw new Error("Ảnh quá lớn — hãy cắt gọn 1 câu rồi gửi lại nhé.");
+        const ext = rawImageMime === "image/png" ? "png" : rawImageMime === "image/webp" ? "webp" : "jpg";
+        const rand = Math.random().toString(36).slice(2, 10);
+        const blobKey = `quick-ask/${student.id}/${Date.now()}-${rand}.${ext}`;
+        const stored = await ctx.blobs.put(blobKey, bytes, { contentType: rawImageMime, public: true });
+        savedImageUrl = stored.url;
+        aiMedia.push({ dataBase64: rawImageB64, mimeType: rawImageMime === "image/webp" ? "image/jpeg" : rawImageMime });
+      }
+      if (hasAudio && args.audioBase64) {
+        const rawAudioB64 = args.audioBase64.replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, "").trim();
+        const audioMime = args.audioMimeType ?? "audio/webm";
+        const audioBytes = Buffer.from(rawAudioB64, "base64");
+        if (audioBytes.length < 64) throw new Error("Đoạn ghi âm quá ngắn — hãy giữ nút ghi âm và nói rõ câu hỏi Toán nhé.");
+        if (audioBytes.length > 2_200_000) throw new Error("Đoạn ghi âm vượt giới hạn 30 giây — hãy thu ngắn gọn hơn nhé.");
+        aiMedia.push({ dataBase64: rawAudioB64, mimeType: audioMime });
+      }
+
+      const prevMsgs = await db
+        .select({ role: schema.studentQuickAskMessages.role, textContent: schema.studentQuickAskMessages.textContent })
+        .from(schema.studentQuickAskMessages)
+        .where(eq(schema.studentQuickAskMessages.threadId, threadId))
+        .orderBy(asc(schema.studentQuickAskMessages.id))
+        .limit(20);
+
+      const prompt = buildQuickAskPrompt({
+        studentGrade: student.grade ?? "",
+        history: prevMsgs.map((m) => ({ role: m.role, text: m.textContent })),
+        currentText: args.text,
+        hasImage,
+        hasAudio,
+        contextLabel: args.contextLabel,
+      });
+
+      const aiRes = await aiComplete(ctx, {
+        prompt,
+        schema: quickAskAiResponseSchema,
+        images: aiMedia.length ? aiMedia : undefined,
+        deadlineMs: hasImage || hasAudio ? 45_000 : 28_000,
+      });
+
+      const studentDisplayText = args.text.trim()
+        || (aiRes.transcriptSummary.trim() ? `🎤 ${aiRes.transcriptSummary.trim()}` : hasImage ? "📷 Em gửi ảnh bài tập cần hỏi" : "🎤 Em gửi câu hỏi bằng giọng nói");
+
+      const [stuMsg] = await db.insert(schema.studentQuickAskMessages).values({
+        threadId,
+        studentId: student.id,
+        role: "student",
+        textContent: studentDisplayText,
+        imageUrl: savedImageUrl,
+        hasAudio: hasAudio ? 1 : 0,
+        audioDurationSec: hasAudio ? (args.audioDurationSec ?? null) : null,
+        isMathTopic: aiRes.isMathTopic ? 1 : 0,
+        createdAt: now,
+      }).returning({ id: schema.studentQuickAskMessages.id });
+
+      const finalReplyTex = aiRes.isMathTopic ? aiRes.replyTex.trim() : QUICK_ASK_REFUSAL_MESSAGE;
+      const finalFormulaTex = aiRes.isMathTopic ? aiRes.formulaSummaryTex.trim() : "";
+
+      const [tutMsg] = await db.insert(schema.studentQuickAskMessages).values({
+        threadId,
+        studentId: student.id,
+        role: "tutor",
+        textContent: finalReplyTex,
+        formulaSummaryTex: finalFormulaTex,
+        isMathTopic: aiRes.isMathTopic ? 1 : 0,
+        multiProblemNoted: aiRes.multiProblemDetected ? 1 : 0,
+        createdAt: Date.now(),
+      }).returning({ id: schema.studentQuickAskMessages.id });
+
+      // Cập nhật tên cuộc hội thoại lần đầu nếu AI gợi ý ngắn gọn
+      const titlePatch = prevMsgs.length === 0 && aiRes.isMathTopic && aiRes.suggestedTitle.trim().length >= 3
+        ? { title: aiRes.suggestedTitle.trim().slice(0, 100), updatedAt: Date.now() }
+        : { updatedAt: Date.now() };
+      await db.update(schema.studentQuickAskThreads).set(titlePatch).where(eq(schema.studentQuickAskThreads.id, threadId));
+
+      // Không trừ lượt khi AI từ chối ngoài Toán; chỉ cộng strike (5 lần -> khóa 15 phút)
+      const nextQuota = aiRes.isMathTopic
+        ? consumeQuickAskQuota(db, student.id)
+        : recordQuickAskOffTopicStrike(db, student.id);
+
+      // ===== THU HOẠCH NGẦM BẤT ĐỒNG BỘ VÀO NGÂN HÀNG NHÁP (không làm chậm phản hồi học sinh) =====
+      const shouldTryHarvest = aiRes.isMathTopic && aiRes.harvestCandidate && (hasImage || args.text.trim().length >= 25);
+      if (shouldTryHarvest && tutMsg?.id) {
+        const tutorMsgIdForHarvest = tutMsg.id;
+        const harvestStudentText = args.text.trim() || aiRes.transcriptSummary.trim();
+        const harvestImage = hasImage && rawImageB64
+          ? [{ dataBase64: rawImageB64, mimeType: (rawImageMime === "image/webp" ? "image/jpeg" : rawImageMime) as "image/jpeg" | "image/png" }]
+          : undefined;
+        const harvestImageUrl = savedImageUrl;
+        void (async () => {
+          try {
+            const lessonRows = await db
+              .select({ grade: schema.bankLessons.grade, title: schema.bankLessons.title })
+              .from(schema.bankLessons)
+              .where(eq(schema.bankLessons.ownerId, 0))
+              .orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+            const lessonsByGrade = new Map<string, string[]>();
+            for (const row of lessonRows) {
+              const arr = lessonsByGrade.get(row.grade) ?? [];
+              arr.push(row.title);
+              lessonsByGrade.set(row.grade, arr);
+            }
+            const catalogSummary = [...lessonsByGrade.entries()]
+              .map(([g, ls]) => `${g}: ${ls.slice(0, 35).join(" | ")}`)
+              .join("\n");
+            const harvestPrompt = buildQuickAskHarvestPrompt({
+              studentText: harvestStudentText,
+              tutorReplyTex: finalReplyTex,
+              hasImage,
+              lessonCatalogSummary: catalogSummary || "Lớp 10 | Lớp 11 | Lớp 12 | Ôn thi ĐGNL",
+            });
+            const harvested = await aiComplete(ctx, {
+              prompt: harvestPrompt,
+              schema: quickAskHarvestSchema,
+              images: harvestImage,
+              deadlineMs: 35_000,
+            });
+            if (!harvested.shouldHarvest) return;
+            let promptTex = harvested.promptTex.trim();
+            if (promptTex.length < 15) return;
+            // Chống trùng lặp với bank_questions (so chuẩn hóa văn bản/LaTeX)
+            const candNorm = normalizedPromptForDuplicate(promptTex);
+            const existingBank = await db
+              .select({ id: schema.bankQuestions.id, promptTex: schema.bankQuestions.promptTex })
+              .from(schema.bankQuestions)
+              .orderBy(desc(schema.bankQuestions.id))
+              .limit(1200);
+            for (const ex of existingBank) {
+              const exNorm = normalizedPromptForDuplicate(ex.promptTex);
+              if (candNorm.text.length >= 12 && (candNorm.text === exNorm.text || promptSimilarity(candNorm, exNorm) >= 0.88)) {
+                return; // Đã trùng trong ngân hàng -> bỏ qua
+              }
+            }
+            // Giữ ảnh gốc học sinh chụp nếu bài có hình vẽ hình học/đồ thị để giáo viên đối chiếu
+            if (harvested.hasFigureInImage && harvestImageUrl && !promptTex.includes(harvestImageUrl)) {
+              promptTex = `${promptTex}\n\n![Hình minh họa học sinh chụp](${harvestImageUrl})`;
+            }
+            // Khớp tên bài học chuẩn với danh mục hiện có
+            const gradePool = lessonsByGrade.get(harvested.grade) ?? lessonsByGrade.get("Lớp 12") ?? [];
+            let matchedLesson = harvested.lesson.trim();
+            if (gradePool.length && !gradePool.includes(matchedLesson)) {
+              const normTarget = matchedLesson.toLocaleLowerCase("vi");
+              const partial = gradePool.find((l) => l.toLocaleLowerCase("vi").includes(normTarget) || normTarget.includes(l.toLocaleLowerCase("vi")));
+              matchedLesson = partial ?? gradePool[0] ?? matchedLesson;
+            }
+            if (!matchedLesson) matchedLesson = "Bài tập tổng hợp";
+
+            let options = harvested.options.map((o) => o.trim()).filter(Boolean).slice(0, 4);
+            let answerTex = harvested.answerTex.trim();
+            let qType = harvested.questionType;
+            if (qType === "multiple_choice") {
+              if (options.length !== 4 || !/^[A-D]$/i.test(answerTex)) {
+                qType = "essay";
+                options = [];
+                answerTex = "";
+              } else {
+                answerTex = answerTex.toUpperCase();
+              }
+            } else if (qType === "true_false") {
+              if (options.length !== 4 || !trueFalsePattern(answerTex)) {
+                qType = "essay";
+                options = [];
+                answerTex = "";
+              } else {
+                answerTex = trueFalsePattern(answerTex)!;
+              }
+            } else if (qType === "short_answer") {
+              options = [];
+              if (!answerTex) qType = "essay";
+            } else {
+              options = [];
+              answerTex = "";
+            }
+            const explanationTex = harvested.explanationTex.trim() || finalReplyTex;
+            // LUÔN LƯU TRẠNG THÁI AN TOÀN TUYỆT ĐỐI: Nháp + Riêng tư + thẻ tu-hoc-sinh-hoi
+            const [insertedDraft] = await db
+              .insert(schema.bankQuestions)
+              .values({
+                ownerId: 0,
+                grade: harvested.grade,
+                lesson: matchedLesson,
+                questionType: qType,
+                level: Math.max(2, Math.min(4, harvested.level)),
+                promptTex,
+                optionsJson: JSON.stringify(options),
+                answerTex,
+                explanationTex,
+                tags: "tu-hoc-sinh-hoi",
+                status: "draft",
+                visibility: "private",
+                sharedStemTex: "",
+              })
+              .returning({ id: schema.bankQuestions.id });
+            if (insertedDraft?.id) {
+              await db
+                .update(schema.studentQuickAskMessages)
+                .set({ harvestedBankId: insertedDraft.id })
+                .where(eq(schema.studentQuickAskMessages.id, tutorMsgIdForHarvest));
+            }
+          } catch {
+            // Hậu kiểm thu hoạch ngầm lỗi không bao giờ ảnh hưởng trải nghiệm học sinh
+          }
+        })();
+      }
+
+      return {
+        ok: true,
+        threadId,
+        needPlusUpgrade: false,
+        lockedOffTopic: nextQuota.reason === "LOCKED_OFF_TOPIC",
+        isMathTopic: aiRes.isMathTopic,
+        multiProblemDetected: aiRes.multiProblemDetected,
+        studentMessageId: stuMsg?.id ?? null,
+        tutorMessageId: tutMsg?.id ?? null,
+        studentImageUrl: savedImageUrl,
+        transcriptSummary: aiRes.transcriptSummary,
+        replyTex: finalReplyTex,
+        formulaSummaryTex: finalFormulaTex,
+        quota: nextQuota,
       };
     },
   }),

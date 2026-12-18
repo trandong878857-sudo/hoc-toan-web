@@ -32,7 +32,7 @@ export const Privileged = definePrivilegedContracts({
       prompt: z.string().min(1).max(400_000),
       images: z.array(z.object({
         dataBase64: z.string().max(20_000_000),
-        mimeType: z.enum(["image/jpeg", "image/png"]),
+        mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wav"]),
       })).max(4).default([]),
       // JSON Schema (đã rút gọn về tập Gemini chấp nhận) cho đầu ra có cấu
       // trúc; rỗng = chỉ ép kiểu JSON thuần.
@@ -81,7 +81,7 @@ export const Privileged = definePrivilegedContracts({
       prompt: z.string().min(1).max(400_000),
       images: z.array(z.object({
         dataBase64: z.string().max(20_000_000),
-        mimeType: z.enum(["image/jpeg", "image/png"]),
+        mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wav"]),
       })).max(4).default([]),
       // JSON Schema cho đầu ra có cấu trúc; phía action nhúng vào prompt
       // (Groq ở chế độ json_object không nhận schema riêng). Nhận vào để
@@ -116,7 +116,7 @@ export const Privileged = definePrivilegedContracts({
       prompt: z.string().min(1).max(400_000),
       images: z.array(z.object({
         dataBase64: z.string().max(20_000_000),
-        mimeType: z.enum(["image/jpeg", "image/png"]),
+        mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wav"]),
       })).max(4).default([]),
       // JSON Schema cho đầu ra có cấu trúc; phía action nhúng vào prompt
       // (chế độ json_object không nhận schema riêng). Nhận vào để chữ ký
