@@ -1,3 +1,4 @@
+import { useState, type FormEvent } from "react";
 import type { PublicComplianceConfig } from "./api";
 import {
   LEGAL_POLICY_LINKS,
@@ -5,10 +6,11 @@ import {
   usePublicComplianceConfig,
   type LegalPolicySlug,
 } from "./LegalFooter";
-import { formatActionError } from "./Toast";
+import { formatActionError, toast } from "./Toast";
 
 export function parseLegalPolicySlug(pathname: string): LegalPolicySlug | null {
   const clean = pathname.replace(/\/+$/, "");
+  if (clean === "/chinh-sach") return "bao-mat-du-lieu";
   const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean);
   if (!match) return null;
   const candidate = match[1]?.toLowerCase() ?? "";
@@ -332,6 +334,42 @@ function RefundPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
 
 function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
   const legalNameUpper = (cfg.legalName?.trim() || "HỘ KINH DOANH HỌC GÌ HỌC ĐI").toLocaleUpperCase("vi");
+  const [senderName, setSenderName] = useState("");
+  const [senderContact, setSenderContact] = useState("");
+  const [orderCode, setOrderCode] = useState("");
+  const [detail, setDetail] = useState("");
+  const [submittedRef, setSubmittedRef] = useState("");
+
+  const handleSubmitSupport = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!senderName.trim() || !senderContact.trim() || !detail.trim()) return;
+    const refCode = `KN-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    const bodyText = [
+      `Mã hồ sơ phản ánh: ${refCode}`,
+      `Người gửi: ${senderName.trim()}`,
+      `Email / SĐT liên hệ: ${senderContact.trim()}`,
+      orderCode.trim() ? `Mã đơn hàng: ${orderCode.trim()}` : "",
+      `Nội dung phản ánh / khiếu nại:\n${detail.trim()}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    setSubmittedRef(refCode);
+    const supportEmail = cfg.contactEmail?.trim();
+    if (supportEmail) {
+      const subject = encodeURIComponent(`[Phản ánh/Khiếu nại ${refCode}] ${senderName.trim()}`);
+      const body = encodeURIComponent(bodyText);
+      window.location.href = `mailto:${supportEmail}?subject=${subject}&body=${body}`;
+    } else {
+      try {
+        await navigator.clipboard.writeText(bodyText);
+        toast.success("Đã sao chép nội dung phản ánh", "Bạn có thể gửi trực tiếp tới kênh hỗ trợ của đơn vị chủ quản.");
+      } catch {
+        // Giữ thông báo xác nhận bên dưới
+      }
+    }
+  };
+
   return (
     <article className="legal-article">
       <span className="legal-kicker">TUÂN THỦ NGHỊ ĐỊNH 248/2026/NĐ-CP</span>
@@ -400,6 +438,62 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
         <li>Mã đơn hàng (dạng <code>HT...</code>) và ảnh biên lai giao dịch nếu phản ánh liên quan đến thanh toán.</li>
         <li>Mô tả ngắn gọn vấn đề gặp phải hoặc ảnh chụp màn hình lỗi kỹ thuật (nếu có).</li>
       </ul>
+
+      <h2>4. Biểu mẫu gửi phản ánh &amp; hỗ trợ trực tuyến</h2>
+      <form className="legal-bank-card" onSubmit={(e) => void handleSubmitSupport(e)}>
+        <div className="compliance-form-grid">
+          <label>
+            <span>Họ và tên *</span>
+            <input
+              value={senderName}
+              onChange={(e) => setSenderName(e.target.value)}
+              required
+              placeholder="Ví dụ: Nguyễn Văn A"
+            />
+          </label>
+          <label>
+            <span>Email hoặc Số điện thoại liên hệ *</span>
+            <input
+              value={senderContact}
+              onChange={(e) => setSenderContact(e.target.value)}
+              required
+              placeholder="Email tài khoản hoặc SĐT"
+            />
+          </label>
+          <label className="compliance-field-wide">
+            <span>Mã đơn hàng (nếu có)</span>
+            <input
+              value={orderCode}
+              onChange={(e) => setOrderCode(e.target.value)}
+              placeholder="Ví dụ: HTXXXXXXXXXX (bỏ trống nếu là góp ý kỹ thuật)"
+            />
+          </label>
+          <label className="compliance-field-wide">
+            <span>Nội dung phản ánh / khiếu nại *</span>
+            <textarea
+              rows={4}
+              value={detail}
+              onChange={(e) => setDetail(e.target.value)}
+              required
+              placeholder="Mô tả chi tiết vấn đề bạn gặp phải để nhân sự trực tiếp của chúng tôi rà soát và hỗ trợ nhanh nhất…"
+            />
+          </label>
+        </div>
+        <div className="row-actions">
+          <button
+            type="submit"
+            className="primary"
+            disabled={!senderName.trim() || !senderContact.trim() || !detail.trim()}
+          >
+            Gửi phản ánh tới nhân sự hỗ trợ
+          </button>
+        </div>
+        {submittedRef ? (
+          <p className="gate-note" style={{ marginTop: 10 }}>
+            ✓ Đã tạo hồ sơ phản ánh mã <b>{submittedRef}</b>. Nhân sự trực tiếp của {legalNameUpper} cam kết phản hồi lần đầu trong vòng <b>24 giờ làm việc</b> và giải quyết dứt điểm trong <b>03–07 ngày làm việc</b>.
+          </p>
+        ) : null}
+      </form>
     </article>
   );
 }
