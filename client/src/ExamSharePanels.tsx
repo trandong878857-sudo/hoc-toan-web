@@ -714,3 +714,230 @@ export function ExamShareCodePanel({ kind, examId, shareCode }: { kind: "library
     {setCode.error ? <p className="error">{formatActionError(setCode.error)}</p> : null}
   </section>;
 }
+
+export type BundleShareItem = { kind: "library" | "generated"; id: number; title: string };
+
+/**
+ * Modal chia sẻ gộp nhiều đề (N >= 1) cho giáo viên đồng nghiệp:
+ * - Cách 1: Mã gói đề gộp duy nhất `GOI-XXXXXX` + Sao chép nhanh.
+ * - Cách 2: Gửi thẳng qua Email giáo viên (1 hoặc nhiều email cách nhau dấu phẩy / xuống dòng)
+ *   để hiện ngay trong hộp thư "Đề đồng nghiệp gửi đến" của người nhận.
+ */
+export function BundleShareModal({
+  items,
+  onClose,
+}: {
+  items: BundleShareItem[];
+  onClose: () => void;
+}) {
+  const defaultTitle =
+    items.length === 1
+      ? (items[0]?.title ?? "Đề chia sẻ")
+      : `Gói ${items.length} đề chia sẻ`;
+  const [bundleTitle, setBundleTitle] = useState(defaultTitle);
+  const [bundle, setBundle] = useState<{ bundleId: number; code: string; title: string; examCount: number } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [emailInput, setEmailInput] = useState("");
+  const [sentEmails, setSentEmails] = useState<string[]>([]);
+  const [emailNotice, setEmailNotice] = useState<string>("");
+
+  const createBundle = useMutation({
+    mutationFn: (opts?: { emails?: string[] }) =>
+      api.createExamShareBundle({
+        items: items.map((it) => ({ kind: it.kind, id: it.id })),
+        title: bundleTitle.trim() || defaultTitle,
+        recipientEmails: opts?.emails,
+      }),
+    onSuccess: (res) => {
+      setBundle({ bundleId: res.bundleId, code: res.code, title: res.title, examCount: res.examCount });
+      if (res.sentEmails.length) {
+        setSentEmails((prev) => [...new Set([...prev, ...res.sentEmails])]);
+        setEmailInput("");
+        const bad = res.invalidEmails.length ? ` (bỏ qua email chưa đúng định dạng: ${res.invalidEmails.join(", ")})` : "";
+        const msg = `Đã gửi gói ${res.examCount} đề tới ${res.sentEmails.length} email đồng nghiệp${bad}.`;
+        setEmailNotice(msg);
+        toast.success("Đã gửi gói đề qua Email", msg);
+      } else if (res.invalidEmails.length) {
+        setEmailNotice(`Email chưa đúng định dạng: ${res.invalidEmails.join(", ")}`);
+      }
+    },
+    onError: (err) => toast.fromError(err, "Chưa tạo được mã gói đề chia sẻ"),
+  });
+
+  const sendEmailsMut = useMutation({
+    mutationFn: async (rawEmails: string[]) => {
+      if (!bundle) {
+        const created = await api.createExamShareBundle({
+          items: items.map((it) => ({ kind: it.kind, id: it.id })),
+          title: bundleTitle.trim() || defaultTitle,
+          recipientEmails: rawEmails,
+        });
+        setBundle({ bundleId: created.bundleId, code: created.code, title: created.title, examCount: created.examCount });
+        return { sentEmails: created.sentEmails, alreadySentEmails: [] as string[], invalidEmails: created.invalidEmails };
+      }
+      return api.sendExamShareBundleToEmails({ bundleId: bundle.bundleId, recipientEmails: rawEmails });
+    },
+    onSuccess: (res) => {
+      if (res.sentEmails.length) {
+        setSentEmails((prev) => [...new Set([...prev, ...res.sentEmails])]);
+        setEmailInput("");
+      }
+      const parts: string[] = [];
+      if (res.sentEmails.length) parts.push(`Đã gửi tới ${res.sentEmails.length} email (${res.sentEmails.join(", ")})`);
+      if (res.alreadySentEmails.length) parts.push(`đã gửi trước đó: ${res.alreadySentEmails.join(", ")}`);
+      if (res.invalidEmails.length) parts.push(`email không hợp lệ: ${res.invalidEmails.join(", ")}`);
+      const msg = parts.join(" · ") || "Chưa có email hợp lệ nào để gửi.";
+      setEmailNotice(msg);
+      if (res.sentEmails.length) toast.success("Đã gửi thẳng tới hộp thư đồng nghiệp", msg);
+      else toast.info("Kiểm tra lại danh sách email", msg);
+    },
+    onError: (err) => toast.fromError(err, "Chưa gửi được gói đề qua email"),
+  });
+
+  useEffect(() => {
+    if (items.length > 0 && !bundle && !createBundle.isPending && !createBundle.isError) {
+      createBundle.mutate({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const copyCode = async () => {
+    if (!bundle?.code) return;
+    try {
+      await navigator.clipboard.writeText(bundle.code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2400);
+      toast.success("Đã sao chép mã gói đề", `${bundle.code} (${bundle.examCount} đề)`);
+      return;
+    } catch { /* Clipboard bị chặn */ }
+    toast.info("Hãy bôi đen mã gói đề để sao chép", bundle.code);
+  };
+
+  const handleSendEmails = () => {
+    const parsed = emailInput
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parsed.length) {
+      setEmailNotice("Hãy nhập ít nhất 1 địa chỉ email giáo viên đồng nghiệp.");
+      return;
+    }
+    setEmailNotice("");
+    sendEmailsMut.mutate(parsed);
+  };
+
+  return (
+    <div className="bundle-modal-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="bundle-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bundle-share-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bundle-modal-head">
+          <div>
+            <span className="bundle-modal-kicker">Chia sẻ gộp nhiều đề cho giáo viên</span>
+            <h3 id="bundle-share-title">🤝 Chia sẻ {items.length} đề cho đồng nghiệp</h3>
+          </div>
+          <button type="button" className="text-button" onClick={onClose} aria-label="Đóng hộp thoại chia sẻ">✕ Đóng</button>
+        </div>
+
+        <div className="bundle-selected-summary">
+          <div className="bundle-selected-head">
+            <b>Danh sách đề trong gói ({items.length} đề)</b>
+            <small>Đầy đủ câu hỏi, hình ảnh, lời giải &amp; thang điểm; đồng nghiệp nhận bản sao độc lập.</small>
+          </div>
+          <ul className="bundle-selected-list">
+            {items.slice(0, 6).map((it) => (
+              <li key={`${it.kind}:${it.id}`}>
+                <span className="bundle-kind-pill">{it.kind === "generated" ? "Đề đã tạo" : "Thư viện"}</span>
+                <span>{it.title}</span>
+              </li>
+            ))}
+            {items.length > 6 ? <li className="bundle-more-note">… và {items.length - 6} đề khác</li> : null}
+          </ul>
+        </div>
+
+        <label className="bundle-field">
+          <span>Tên gói đề (tùy chọn)</span>
+          <input
+            value={bundleTitle}
+            onChange={(e) => setBundleTitle(e.target.value)}
+            maxLength={180}
+            placeholder={`Ví dụ: Bộ ${items.length} đề ôn giữa kỳ Toán 11`}
+          />
+        </label>
+
+        {/* Cách 1: Mã gói đề gộp GOI-XXXXXX */}
+        <section className="bundle-method-card">
+          <div className="bundle-method-head">
+            <b>Cách 1 · Mã gói đề gộp (1 mã duy nhất cho cả {items.length} đề)</b>
+            <small>Đồng nghiệp nhập mã này vào ô “Nhận đề chia sẻ” trong Thư viện đề là nhận trọn bộ {items.length} đề.</small>
+          </div>
+          {createBundle.isPending && !bundle ? (
+            <p className="form-note">Đang tạo mã gói đề…</p>
+          ) : bundle ? (
+            <div className="registration-link-row">
+              <input
+                className="share-link-url bundle-code-input"
+                readOnly
+                value={bundle.code}
+                aria-label="Mã gói đề chia sẻ"
+                onFocus={(e) => e.target.select()}
+              />
+              <button type="button" className="primary" onClick={() => { void copyCode(); }}>
+                {copied ? "Đã sao chép ✓" : "📋 Sao chép mã"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={createBundle.isPending}
+                onClick={() => createBundle.mutate({})}
+                title="Tạo mã gói mới với tên gói hiện tại"
+              >
+                {createBundle.isPending ? "Đang tạo…" : "Tạo mã mới"}
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="primary" onClick={() => createBundle.mutate({})}>
+              Tạo mã gói đề ({items.length} đề)
+            </button>
+          )}
+          {createBundle.error ? <p className="error">{formatActionError(createBundle.error)}</p> : null}
+        </section>
+
+        {/* Cách 2: Gửi thẳng qua Email giáo viên */}
+        <section className="bundle-method-card">
+          <div className="bundle-method-head">
+            <b>Cách 2 · Gửi thẳng qua Email giáo viên đồng nghiệp</b>
+            <small>Nhập 1 hoặc nhiều email (cách nhau dấu phẩy hoặc xuống dòng). Gói đề sẽ hiện ngay trong hộp thư “Đề đồng nghiệp gửi đến” của họ.</small>
+          </div>
+          <textarea
+            className="bundle-email-textarea"
+            rows={3}
+            value={emailInput}
+            onChange={(e) => setEmailInput(e.target.value)}
+            placeholder={"gv.a@truong.edu.vn, gv.b@truong.edu.vn\nhoặc mỗi email 1 dòng…"}
+            aria-label="Email giáo viên đồng nghiệp nhận gói đề"
+          />
+          <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <button
+              type="button"
+              className="primary"
+              disabled={sendEmailsMut.isPending || !emailInput.trim()}
+              onClick={handleSendEmails}
+            >
+              {sendEmailsMut.isPending ? "Đang gửi…" : `📨 Gửi thẳng ${items.length} đề qua Email`}
+            </button>
+            {sentEmails.length > 0 ? (
+              <span className="bundle-sent-badge">✓ Đã gửi {sentEmails.length} email</span>
+            ) : null}
+          </div>
+          {emailNotice ? <p className="form-note" role="status">{emailNotice}</p> : null}
+          {sendEmailsMut.error ? <p className="error">{formatActionError(sendEmailsMut.error)}</p> : null}
+        </section>
+      </div>
+    </div>
+  );
+}

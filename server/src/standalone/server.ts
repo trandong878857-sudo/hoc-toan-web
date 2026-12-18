@@ -26,6 +26,7 @@ import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreproces
 import { initRuntime, makeCtx } from "./ctx";
 import { seedFormulaCards } from "../adaptive/formulaService";
 import { ensurePrecisionSchema } from "../adaptive/precisionEngine";
+import { ensureExamBundleSchema } from "../examShareBundleService";
 import { ensureStudentPlusSchema } from "../studentPlusService";
 import {
   createOwnerSession,
@@ -53,6 +54,7 @@ const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
 ensureStudentPlusSchema(rt.db);
 ensurePrecisionSchema(rt.db);
+ensureExamBundleSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;

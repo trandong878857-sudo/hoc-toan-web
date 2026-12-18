@@ -5,7 +5,7 @@ import { api, type ApiResponse } from "./api";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { MathText } from "./MathText";
 import { SharedStemBlock, stemGroupStarts } from "./SharedStem";
-import { ExamShareCodePanel, ExamShareLinksPanel } from "./ExamSharePanels"; // Đợt 2 (05/12): tách khỏi QuestionBank để phá vòng import tròn
+import { BundleShareModal, ExamShareCodePanel, ExamShareLinksPanel, type BundleShareItem } from "./ExamSharePanels"; // Đợt 2 (05/12): tách khỏi QuestionBank để phá vòng import tròn
 import { FloatingBackButton } from "./FloatingBack";
 import { formatActionError, toast } from "./Toast";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
@@ -889,45 +889,143 @@ function StudentSchoolCard({ list, accessCode, sessionToken }: { list: LibraryLi
 // Trang chi tiết một đề: học sinh xem đề bài + phương án; giáo viên thấy
 // thêm đáp án/lời giải, sửa câu, duyệt đề và nút đưa từng câu vào ngân
 // hàng đề.
-// ===== Nhận đề chia sẻ từ giáo viên khác (đa giáo viên Giai đoạn 2 — fork) =====
-// Giáo viên nhập mã chia sẻ 6 ký tự mà giáo viên khác đã gửi, xem trước
-// (tên đề, tên người chia sẻ, số câu) rồi bấm nhận — app sao chép nguyên
-// đề + toàn bộ câu hỏi vào thư viện của mình.
-function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: number) => void }) {
+// ===== Nhận đề chia sẻ từ giáo viên khác (Mã đơn 6 ký tự, Mã gói GOI-XXXXXX & Hộp thư trực tiếp) =====
+function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: number | null) => void }) {
   const queryClient = useQueryClient();
   const [code, setCode] = useState("");
-  const [preview, setPreview] = useState<ApiResponse<typeof api, "previewExamByShareCode"> | null>(null);
-  const previewQuery = useMutation({
-    mutationFn: () => api.previewExamByShareCode({ code: code.trim() }),
-    onSuccess: (data) => setPreview(data),
-    onError: (error) => { setPreview(null); toast.fromError(error, "Không xem được đề chia sẻ"); },
+  const [preview, setPreview] = useState<ApiResponse<typeof api, "previewExamShareBundle"> | null>(null);
+  const incoming = useQuery({
+    queryKey: ["incoming-direct-shares"],
+    queryFn: () => api.listIncomingDirectShares({}),
+    retry: false,
   });
-  const fork = useMutation({
-    mutationFn: () => api.forkExamByShareCode({ code: code.trim() }),
+  const previewQuery = useMutation({
+    mutationFn: () => api.previewExamShareBundle({ code: code.trim() }),
+    onSuccess: (data) => setPreview(data),
+    onError: (error) => { setPreview(null); toast.fromError(error, "Không xem được đề / gói đề chia sẻ"); },
+  });
+  const claimCode = useMutation({
+    mutationFn: () => api.claimExamShareBundle({ code: code.trim() }),
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["exam-library"] });
-      toast.success("Đã nhận đề về thư viện", `Đề “${preview?.title ?? ""}” (${result.questionCount} câu) đã vào thư viện của bạn — giờ bạn tự tạo link thi cho học sinh của mình.`);
+      await queryClient.invalidateQueries({ queryKey: ["incoming-direct-shares"] });
+      toast.success("Đã nhận đề về thư viện", result.message);
       setCode("");
       setPreview(null);
-      onReceived(result.libraryExamId);
+      onReceived(result.totalCount === 1 ? result.firstLibraryExamId : null);
     },
     onError: (error) => toast.fromError(error, "Không nhận được đề chia sẻ"),
   });
+  const claimDirect = useMutation({
+    mutationFn: (directShareId: number) => api.claimExamShareBundle({ directShareId }),
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["exam-library"] });
+      await queryClient.invalidateQueries({ queryKey: ["incoming-direct-shares"] });
+      toast.success("Đã nhận trọn bộ vào kho đề", result.message);
+      if (result.totalCount === 1 && result.firstLibraryExamId) onReceived(result.firstLibraryExamId);
+    },
+    onError: (error) => toast.fromError(error, "Không nhận được gói đề đồng nghiệp gửi"),
+  });
+  const dismissDirect = useMutation({
+    mutationFn: (directShareId: number) => api.dismissDirectShare({ directShareId }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["incoming-direct-shares"] });
+      toast.info("Đã ẩn mục đề gửi đến");
+    },
+    onError: (error) => toast.fromError(error, "Không ẩn được mục này"),
+  });
+  const pendingShares = incoming.data?.shares ?? [];
+  const normalizedInput = code.trim().toUpperCase();
+  const canPreview = normalizedInput.length >= 6;
   return <section className="data-panel share-link-panel share-link-bright">
-    <div className="panel-head"><div><h3 className="share-link-title">Nhận đề chia sẻ từ giáo viên khác</h3><span className="share-link-desc">Nhập mã chia sẻ 6 ký tự mà giáo viên khác đã gửi cho bạn — app sao chép nguyên đề + toàn bộ câu hỏi vào thư viện của bạn. Bản sao độc lập với đề gốc.</span></div></div>
+    <div className="panel-head"><div>
+      <h3 className="share-link-title">Nhận đề chia sẻ từ giáo viên khác</h3>
+      <span className="share-link-desc">Nhập mã gói đề gộp (dạng <b>GOI-XXXXXX</b>) hoặc mã đề đơn 6 ký tự — hệ thống tự nhận diện và sao chép trọn bộ vào kho đề của bạn (tự bỏ qua đề đã có).</span>
+    </div></div>
+
+    {pendingShares.length > 0 ? (
+      <div className="direct-inbox-box" role="region" aria-label="Đề đồng nghiệp gửi đến">
+        <div className="direct-inbox-head">
+          <b>📬 Đề đồng nghiệp gửi đến ({pendingShares.length})</b>
+          {incoming.data?.myEmail ? <small>Hộp thư: {incoming.data.myEmail}</small> : null}
+        </div>
+        <div className="direct-inbox-list">
+          {pendingShares.map((item) => (
+            <div key={item.directShareId} className="direct-inbox-card">
+              <div className="direct-inbox-info">
+                <div className="direct-inbox-title-row">
+                  <b>{item.title}</b>
+                  <span className="bundle-kind-pill">{item.code}</span>
+                </div>
+                <small>
+                  Từ <b>{item.senderName}</b> · {item.examCount} đề · {item.totalQuestions} câu hỏi
+                </small>
+                <ul className="direct-inbox-exams">
+                  {item.exams.slice(0, 4).map((ex) => (
+                    <li key={`${ex.kind}:${ex.examId}`}>{ex.title} ({ex.questionCount} câu)</li>
+                  ))}
+                  {item.exams.length > 4 ? <li>… và {item.exams.length - 4} đề khác</li> : null}
+                </ul>
+              </div>
+              <div className="direct-inbox-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={claimDirect.isPending}
+                  onClick={() => claimDirect.mutate(item.directShareId)}
+                >
+                  {claimDirect.isPending ? "Đang nhận…" : `Nhận tất cả vào kho đề (${item.examCount})`}
+                </button>
+                <button
+                  type="button"
+                  className="text-button muted"
+                  disabled={dismissDirect.isPending}
+                  onClick={() => dismissDirect.mutate(item.directShareId)}
+                >
+                  Bỏ qua
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null}
+
     <div className="registration-link-row">
-      <input className="share-link-url" value={code} onChange={(e) => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")); setPreview(null); }} placeholder="Nhập mã chia sẻ, ví dụ AB12CD" aria-label="Mã chia sẻ đề" maxLength={6} />
-      <button type="button" className="secondary" disabled={previewQuery.isPending || code.trim().length !== 6} onClick={() => previewQuery.mutate()}>{previewQuery.isPending ? "Đang xem…" : "Xem trước đề"}</button>
+      <input
+        className="share-link-url"
+        value={code}
+        onChange={(e) => { setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "")); setPreview(null); }}
+        placeholder="Nhập mã gói GOI-XXXXXX hoặc mã 6 ký tự (vd AB12CD)"
+        aria-label="Mã chia sẻ đề hoặc mã gói đề"
+        maxLength={16}
+      />
+      <button type="button" className="secondary" disabled={previewQuery.isPending || !canPreview} onClick={() => previewQuery.mutate()}>
+        {previewQuery.isPending ? "Đang kiểm tra…" : "Xem trước"}
+      </button>
     </div>
     {previewQuery.error ? <p className="error">{formatActionError(previewQuery.error)}</p> : null}
     {preview ? <div className="share-link-card">
-      <div className="share-link-head"><div><b>{preview.title}</b><span>{preview.label} · {preview.questionCount} câu · Chia sẻ bởi {preview.ownerName}</span></div></div>
-      <p className="form-note">Nhận đề này về thư viện của bạn? Bạn sẽ tự tạo link thi cho học sinh của mình — kết quả học sinh làm link của bạn chỉ bạn thấy.</p>
+      <div className="share-link-head"><div>
+        <b>{preview.isBundle ? `📦 ${preview.title}` : preview.title}</b>
+        <span>{preview.examCount} đề · {preview.totalQuestions} câu · Chia sẻ bởi {preview.ownerName}</span>
+      </div></div>
+      <ul className="bundle-preview-list">
+        {preview.exams.map((ex) => (
+          <li key={`${ex.kind}:${ex.examId}`}>
+            <span>{ex.title}</span>
+            <small>{ex.label} · {ex.questionCount} câu{ex.alreadyReceived ? " · ✓ Đã có trong kho" : ""}</small>
+          </li>
+        ))}
+      </ul>
+      <p className="form-note">Hệ thống sẽ sao chép đầy đủ câu hỏi, hình ảnh, lời giải &amp; thang điểm vào thư viện của bạn (tự động bỏ qua các đề đã nhận trước đó).</p>
       <div className="row-actions">
-        <button type="button" className="primary" disabled={fork.isPending} onClick={() => fork.mutate()}>{fork.isPending ? "Đang nhận…" : "Nhận về thư viện"}</button>
+        <button type="button" className="primary" disabled={claimCode.isPending} onClick={() => claimCode.mutate()}>
+          {claimCode.isPending ? "Đang nhận…" : preview.examCount > 1 ? `Nhận tất cả (${preview.examCount} đề) về thư viện` : "Nhận về thư viện"}
+        </button>
         <button type="button" className="text-button" onClick={() => setPreview(null)}>Hủy</button>
       </div>
-      {fork.error ? <p className="error">{formatActionError(fork.error)}</p> : null}
+      {claimCode.error ? <p className="error">{formatActionError(claimCode.error)}</p> : null}
     </div> : null}
   </section>;
 }
@@ -1351,6 +1449,27 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const [selectedId, setSelectedId] = useState<number | null>(() => { try { const detail = readHistoryDetail(); return detail?.kind === "library-exam" ? detail.id : null; } catch { return null; } });
   const [showImport, setShowImport] = useState(false);
   const [showReceive, setShowReceive] = useState(false);
+  const [libraryViewMode, setLibraryViewMode] = useState<"row" | "grid">(() => {
+    try {
+      const saved = window.localStorage.getItem("ht-library-view-mode");
+      return saved === "grid" ? "grid" : "row";
+    } catch {
+      return "row";
+    }
+  });
+  const pickLibraryViewMode = (next: "row" | "grid") => {
+    setLibraryViewMode(next);
+    try { window.localStorage.setItem("ht-library-view-mode", next); } catch { /* ignore */ }
+  };
+  const [bundleShareItems, setBundleShareItems] = useState<BundleShareItem[] | null>(null);
+  const [assignExamId, setAssignExamId] = useState<number | null>(null);
+  const incomingShares = useQuery({
+    queryKey: ["incoming-direct-shares"],
+    queryFn: () => api.listIncomingDirectShares({}),
+    enabled: mode === "teacher",
+    retry: false,
+  });
+  const incomingShareCount = incomingShares.data?.shares.length ?? 0;
   // Chọn hàng loạt kiểu Gmail: chọn từng thẻ / tất cả trang hiện tại
   // (gửi ids), hoặc tất cả kết quả khớp bộ lọc (gửi filter lên máy chủ,
   // không giới hạn số lượng). Đổi bộ lọc thì bỏ chọn để số đếm luôn khớp
@@ -1517,10 +1636,10 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
         nút này — trước đây vẫn mở được form rồi mới lỗi ở bước cuối. Nút
         "Nhận đề chia sẻ" giữ cho mọi giáo viên (nhận đề chia sẻ là tính
         năng đa giáo viên, không cần quyền chủ sở hữu). */}
-    {mode === "teacher" ? <>{canImport ? <button type="button" className="primary" aria-expanded={showImport} onClick={() => setShowImport((value) => !value)}>{showImport ? "Đóng mục nhập đề" : "＋ Nhập đề thi mới"}</button> : null}<button type="button" className="secondary" aria-expanded={showReceive} onClick={() => setShowReceive((value) => !value)}>{showReceive ? "Đóng mục nhận đề" : "Nhận đề chia sẻ"}</button></> : null}
+    {mode === "teacher" ? <>{canImport ? <button type="button" className="primary" aria-expanded={showImport} onClick={() => setShowImport((value) => !value)}>{showImport ? "Đóng mục nhập đề" : "＋ Nhập đề thi mới"}</button> : null}<button type="button" className={incomingShareCount > 0 && !showReceive ? "primary" : "secondary"} aria-expanded={showReceive} onClick={() => setShowReceive((value) => !value)}>{showReceive ? "Đóng mục nhận đề" : incomingShareCount > 0 ? `📬 Nhận đề chia sẻ (${incomingShareCount})` : "Nhận đề chia sẻ"}</button></> : null}
     </header>
     {mode === "teacher" && canImport && showImport && data ? <LibraryImportPanel list={data} codeOnly={codeOnlyImport} onClose={() => setShowImport(false)} onSaved={(id) => { setShowImport(false); openDetail(id); }} /> : null}
-    {mode === "teacher" && showReceive ? <ReceiveSharedExamPanel onReceived={(id) => { setShowReceive(false); openDetail(id); }} /> : null}
+    {mode === "teacher" && showReceive ? <ReceiveSharedExamPanel onReceived={(id) => { setShowReceive(false); if (id) openDetail(id); }} /> : null}
     {/* Học sinh: dòng trạng thái mức của em ở đầu thư viện + chip nhắc nhẹ
         hoàn thiện hồ sơ (chỉ hiện khi hồ sơ chưa xong; HS free thì chỉ từ
         lần đăng nhập thứ 2 trở đi — lần đầu không nhắc gì). */}
@@ -1665,21 +1784,53 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
             {list.isFetching ? "Đang tải…" : "Xem thêm"}</button>
         </div> : null}
       </>
-      : <><div className="bulk-lib-select-row" role="group" aria-label="Chọn đề để xử lý hàng loạt">
-          <label className="bulk-lib-select-all">
-            <input type="checkbox" aria-label="Chọn tất cả đề trên trang hiện tại" checked={allPageSelected || selectAllFiltered}
-              ref={(el) => { if (el) el.indeterminate = !selectAllFiltered && selectedExamIds.size > 0 && !allPageSelected; }}
-              onChange={(e) => { setBulkAction(null); setDeleteConfirmText(""); if (e.target.checked) { setSelectAllFiltered(false); setSelectedExamIds(new Set(selectableExams.map((exam) => exam.id))); } else clearSelection(); }} />
-            <span>Chọn tất cả trang hiện tại ({selectableExams.length} đề)</span>
-          </label>
-          {selectAllFiltered
-            ? <span className="bulk-lib-banner" role="status">Đã chọn tất cả <b>{visibleExamCount} đề</b> khớp bộ lọc hiện tại — thao tác sẽ gửi bộ lọc lên máy chủ, không giới hạn số lượng.</span>
-            : allPageSelected
-              ? <span className="bulk-lib-banner" role="status">Đã chọn {selectedExamIds.size} đề trên trang này. <button type="button" className="text-button" onClick={() => { setSelectAllFiltered(true); setBulkAction(null); setDeleteConfirmText(""); }}>Chọn tất cả {visibleExamCount} đề khớp bộ lọc</button></span>
-              : null}
+      : <><div className="bulk-lib-select-row lib-top-controls" role="group" aria-label="Chọn đề để xử lý hàng loạt">
+          <div className="lib-select-left">
+            <label className="bulk-lib-select-all">
+              <input type="checkbox" aria-label="Chọn tất cả đề trên trang hiện tại" checked={allPageSelected || selectAllFiltered}
+                ref={(el) => { if (el) el.indeterminate = !selectAllFiltered && selectedExamIds.size > 0 && !allPageSelected; }}
+                onChange={(e) => { setBulkAction(null); setDeleteConfirmText(""); if (e.target.checked) { setSelectAllFiltered(false); setSelectedExamIds(new Set(selectableExams.map((exam) => exam.id))); } else clearSelection(); }} />
+              <span>Chọn tất cả trang hiện tại ({selectableExams.length} đề)</span>
+            </label>
+            {selectAllFiltered
+              ? <span className="bulk-lib-banner" role="status">Đã chọn tất cả <b>{visibleExamCount} đề</b> khớp bộ lọc hiện tại — thao tác sẽ gửi bộ lọc lên máy chủ, không giới hạn số lượng.</span>
+              : allPageSelected
+                ? <span className="bulk-lib-banner" role="status">Đã chọn {selectedExamIds.size} đề trên trang này. <button type="button" className="text-button" onClick={() => { setSelectAllFiltered(true); setBulkAction(null); setDeleteConfirmText(""); }}>Chọn tất cả {visibleExamCount} đề khớp bộ lọc</button></span>
+                : null}
+          </div>
+          <div className="exams-view-toggle" role="group" aria-label="Chế độ hiển thị Thư viện đề thi">
+            <button
+              type="button"
+              className={libraryViewMode === "row" ? "active" : ""}
+              aria-pressed={libraryViewMode === "row"}
+              onClick={() => pickLibraryViewMode("row")}
+            >
+              ☰ Hàng ngang
+            </button>
+            <button
+              type="button"
+              className={libraryViewMode === "grid" ? "active" : ""}
+              aria-pressed={libraryViewMode === "grid"}
+              onClick={() => pickLibraryViewMode("grid")}
+            >
+              ⊞ Ô lưới
+            </button>
+          </div>
         </div>
         {selectionCount > 0 ? <div className="bulk-lib-toolbar" role="group" aria-label="Thao tác với các đề đã chọn">
           <span className="bulk-lib-count" role="status">Đã chọn {selectionCount} đề{selectAllFiltered ? " (theo bộ lọc)" : ""}</span>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              const chosen = selectAllFiltered ? visibleExams : visibleExams.filter((ex) => selectedExamIds.has(ex.id));
+              if (chosen.length) {
+                setBundleShareItems(chosen.map((ex) => ({ kind: "library" as const, id: ex.id, title: ex.title })));
+              }
+            }}
+          >
+            🤝 Chia sẻ cho GV ({selectionCount} đề)
+          </button>
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("approve"); setDeleteConfirmText(""); }}>Duyệt</button>
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Công khai</button>
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("private"); setDeleteConfirmText(""); }}>🔒 Riêng tư</button>
@@ -1696,21 +1847,91 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
             <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction(null); setDeleteConfirmText(""); }}>Hủy</button>
           </div> : null}
         </div> : null}
+      {bundleShareItems ? <BundleShareModal items={bundleShareItems} onClose={() => setBundleShareItems(null)} /> : null}
       <div className="library-groups">
         {groupedExams.map((group) => <section className="library-group" key={group.examType} aria-label={`Đề loại ${group.examType}`}>
           <h3 className="library-group-head">{group.examType} ({group.exams.length})</h3>
-          <div className="library-grid">
-            {group.exams.map((exam: ExamSummary) => <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} key={exam.id}>
-              {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
-              <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-              <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
-              <b>{exam.title}</b>
-              {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
-              {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
-              <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>
-              <span className="library-card-meta">{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm${exam.averageScore !== null ? ` · điểm trung bình ${exam.averageScore.toFixed(2).replace(".", ",")}/10` : ""}` : "Chưa có lượt làm"}</span>
-              </button></div>)}
-          </div>
+          {libraryViewMode === "row" ? (
+            <div className="lib-teacher-rows" role="list">
+              {group.exams.map((exam: ExamSummary) => {
+                const checked = selectAllFiltered || selectedExamIds.has(exam.id);
+                const estMinutes = exam.questionCount <= 10 ? 20 : exam.questionCount <= 16 ? 45 : exam.questionCount <= 22 ? 60 : 90;
+                const sourceLabel = [exam.school, exam.province].filter(Boolean).join(" · ") || (exam.isFork ? "Bản sao nhận chia sẻ" : "Kho chung");
+                const isAssigning = assignExamId === exam.id;
+                return (
+                  <Fragment key={exam.id}>
+                    <div className={`lib-teacher-row${checked ? " is-selected" : ""}`} role="listitem">
+                      <div className="lib-row-check">
+                        {examSelectable(exam) ? (
+                          <input
+                            type="checkbox"
+                            className="bulk-check-input"
+                            aria-label={`Chọn đề ${exam.title}`}
+                            checked={checked}
+                            onChange={(e) => toggleExamSelected(exam, e.target.checked)}
+                          />
+                        ) : null}
+                      </div>
+                      <button type="button" className="lib-row-title-col" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
+                        <span className="lib-row-title">{exam.title}</span>
+                        <span className="lib-row-sub">
+                          <span className="library-chip strong">{exam.examType}</span>
+                          {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
+                          <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} />
+                          {exam.isFork ? <span className="library-chip">Bản sao</span> : null}
+                          {exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}
+                        </span>
+                      </button>
+                      <div className="lib-row-meta-col">
+                        <b>{exam.grade ? `Khối ${exam.grade}` : "Chung"}</b>
+                        <small>{exam.questionCount} câu · ~{estMinutes} phút</small>
+                      </div>
+                      <div className="lib-row-source-col" title={sourceLabel}>
+                        <span>{sourceLabel}</span>
+                        <small>{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm` : "Chưa có lượt làm"}</small>
+                      </div>
+                      <div className="lib-row-actions-col">
+                        <button type="button" className="secondary exam-btn-sm" onClick={() => openDetail(exam.id)}>Xem đề</button>
+                        <button
+                          type="button"
+                          className={isAssigning ? "primary exam-btn-sm" : "secondary exam-btn-sm"}
+                          aria-expanded={isAssigning}
+                          onClick={() => setAssignExamId((cur) => (cur === exam.id ? null : exam.id))}
+                        >
+                          Giao bài
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary exam-btn-sm"
+                          onClick={() => setBundleShareItems([{ kind: "library", id: exam.id, title: exam.title }])}
+                        >
+                          Chia sẻ
+                        </button>
+                      </div>
+                    </div>
+                    {isAssigning ? (
+                      <div className="lib-row-inline-panel">
+                        <ExamShareLinksPanel source={{ kind: "library", exam: { id: exam.id, title: exam.title, status: exam.status } }} />
+                      </div>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="library-grid">
+              {group.exams.map((exam: ExamSummary) => <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} key={exam.id}>
+                {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
+                <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
+                <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
+                <b>{exam.title}</b>
+                {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
+                {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
+                <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>
+                <span className="library-card-meta">{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm${exam.averageScore !== null ? ` · điểm trung bình ${exam.averageScore.toFixed(2).replace(".", ",")}/10` : ""}` : "Chưa có lượt làm"}</span>
+                </button></div>)}
+            </div>
+          )}
         </section>)}
       </div></>}
   </section>;

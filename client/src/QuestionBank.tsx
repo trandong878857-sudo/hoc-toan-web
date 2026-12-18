@@ -10,7 +10,7 @@ import { renderTikzFiguresPng } from "./tikzjax";
 import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_MESSAGE } from "./videoUpload";
 import { BASIC_CLASS_PRESETS, ClassSelect, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
 import { formatActionError, toast } from "./Toast";
-import { ExamShareCodePanel, ExamShareLinksPanel, fmtShareScore } from "./ExamSharePanels";
+import { BundleShareModal, ExamShareCodePanel, ExamShareLinksPanel, fmtShareScore, type BundleShareItem } from "./ExamSharePanels";
 import { lessonsForExamPeriod, nextMilestone, type GradeCode } from "./schoolYear";
 import { ExamLibrary } from "./ExamLibrary";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp"; // Đợt 2 (05/12): tab "Thư viện đề" gộp vào mục Ngân hàng — ExamLibrary ở file riêng nên không tạo vòng import tròn (panel chia sẻ đã tách sang ./ExamSharePanels)
@@ -65,11 +65,36 @@ const consistencyIssuesOf = (result: unknown): ConsistencyIssue[] => {
 // kết quả lọc (kể cả câu chưa tải). public/private chỉ áp câu Hoàn thiện,
 // câu Nháp bị skipped. Cast qua unknown vì action phía server đang làm
 // song song — khi server có type thật, bỏ cast này đi là xong.
-type BulkAction = "approve" | "public" | "private" | "delete";
-type BulkFilter = { search?: string; questionType?: QuestionType; level?: number; grade?: string; lesson?: string; status?: QuestionStatus; visibility?: Visibility };
+type BulkAction = "approve" | "public" | "private" | "delete" | "set_level";
+type BulkFilter = { search?: string; questionType?: QuestionType; level?: number; grade?: string; lesson?: string; status?: QuestionStatus; visibility?: Visibility; sourceTag?: "tu-hoc-sinh-hoi" };
 type BulkResult = { changed: number; skipped: number; total: number };
-const bulkUpdateBankQuestions = (args: { action: BulkAction; ids?: number[]; filter?: BulkFilter }): Promise<BulkResult> =>
+type BankViewMode = "table" | "tree";
+type BankSortBy = "newest" | "draft_first" | "grade_lesson" | "level";
+type BankTablePageData = {
+  questions: BankQuestion[];
+  total: number;
+  page: number;
+  pageSize: 30 | 50;
+  sortBy: BankSortBy;
+  isLoading: boolean;
+  isFetching: boolean;
+  error?: string;
+  onPageChange: (nextPage: number) => void;
+  onPageSizeChange: (nextSize: 30 | 50) => void;
+  onSortChange: (nextSort: BankSortBy) => void;
+};
+const bulkUpdateBankQuestions = (args: { action: BulkAction; targetLevel?: number; ids?: number[]; filter?: BulkFilter }): Promise<BulkResult> =>
   (api as unknown as { bulkUpdateBankQuestions: (a: typeof args) => Promise<BulkResult> }).bulkUpdateBankQuestions(args);
+const shortGradeLabel = (grade: string): string => {
+  const m = grade.match(/\b(10|11|12)\b/);
+  return m ? `K${m[1]}` : grade;
+};
+const questionHasMedia = (q: BankQuestion): boolean =>
+  /!\[[^\]]*\]\(|\\includegraphics|@@TIKZ@@|\\begin\{tikzpicture\}|<img\b/i.test(
+    `${q.sharedStemTex ?? ""} ${q.promptTex} ${q.options.join(" ")}`,
+  );
+const questionIsStudentAsked = (q: BankQuestion): boolean =>
+  q.tags.toLocaleLowerCase("vi").includes("tu-hoc-sinh-hoi");
 // Lựa chọn đang giữ ở QuestionLibrary, truyền xuống từng danh sách (cây bài
 // học / kết quả lọc). scopeKey phân biệt danh sách: chọn-tất-cả-theo-lọc của
 // bài này không làm các bài khác hiện đã chọn.
@@ -1133,33 +1158,308 @@ function LessonQuestionPages({ grade, lesson, onEdit, bulk }: { grade: string; l
 
 type LibraryResults = { questions: BankQuestion[]; total: number; hasMore: boolean; loadingMore: boolean; onLoadMore: () => void; error?: string };
 
-// Thư viện câu hỏi: mặc định duyệt theo CÂY Khối → Chương → Bài học, mọi nút
-// đều thu gọn và hiện số câu — bấm mở đúng nhóm cần xem. Khi có tìm kiếm
-// hoặc bộ lọc, chuyển sang danh sách kết quả phân trang (tải thêm từng đợt).
-// Nhập từ nguồn không còn ở đây: nằm trong mục Đề → Nhập đề.
-function QuestionLibrary({ data, filtersActive, results, onClearFilters, bulkFilter, bulkTotal }: { data: BankData; filtersActive: boolean; results: LibraryResults | null; onClearFilters: () => void; bulkFilter: BulkFilter | null; bulkTotal: number | null }) {
+function BankQuestionFlatRow({
+  question,
+  expanded,
+  onToggleExpand,
+  onEdit,
+  bulk,
+  shown,
+  scopeKey,
+}: {
+  question: BankQuestion;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onEdit: () => void;
+  bulk: BulkSelection;
+  shown: BankQuestion[];
+  scopeKey: string;
+}) {
+  const queryClient = useQueryClient();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteBankQuestion({ id }),
+    onSuccess: async () => {
+      setConfirmDelete(false);
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      toast.success("Đã xóa câu hỏi", "Câu hỏi đã được gỡ khỏi ngân hàng đề.");
+    },
+    onError: (error) => toast.fromError(error, "Không xóa được câu hỏi"),
+  });
+  const approve = useMutation({
+    mutationFn: (item: BankQuestion) =>
+      api.saveBankQuestion(
+        withExtraFields(
+          {
+            id: item.id,
+            grade: item.grade,
+            lesson: item.lesson,
+            questionType: item.questionType,
+            level: item.level,
+            promptTex: item.promptTex,
+            options: item.options,
+            answerTex: item.answerTex,
+            explanationTex: item.explanationTex,
+            tags: item.tags,
+            status: "approved",
+          },
+          { visibility: questionExt(item).visibility ?? "public" },
+        ),
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+      toast.success("Đã duyệt — câu đã Hoàn thiện", "Câu hỏi sẵn sàng dùng để sinh đề theo ma trận.");
+    },
+    onError: (error) => toast.fromError(error, "Không duyệt được câu hỏi"),
+  });
+
+  const q = questionExt(question);
+  const selected = bulk.isSelected(question.id, scopeKey);
+  const otherScope = Boolean(bulk.allFilterScope && bulk.allFilterScope !== scopeKey);
+  const hasMedia = questionHasMedia(question);
+  const isStudentAsked = questionIsStudentAsked(question);
+  const hasSolution = question.explanationTex.trim().length > 0;
+  const correctIndex = question.questionType === "multiple_choice" ? mcCorrectIndex(question.answerTex) : null;
+  const attempts = q.attempts ?? 0;
+
+  return (
+    <Fragment>
+      <tr
+        className={`bank-flat-row${selected ? " is-selected" : ""}${expanded ? " is-expanded" : ""}${question.status === "draft" ? " is-draft" : ""}`}
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("button, input, label, a, select")) return;
+          onToggleExpand();
+        }}
+      >
+        <td className="bank-col-check">
+          <input
+            type="checkbox"
+            className="bulk-check-input"
+            checked={selected}
+            disabled={otherScope}
+            onChange={() => bulk.toggle(question, shown, scopeKey)}
+            aria-label={`Chọn câu #${question.id}`}
+          />
+        </td>
+        <td className="bank-col-prompt">
+          <div className="bank-prompt-summary">
+            <div className="bank-prompt-clamp">
+              <MathText>{question.promptTex}</MathText>
+            </div>
+            {(hasMedia || isStudentAsked || q.consistencyIssue) ? (
+              <div className="bank-prompt-mini-badges">
+                {hasMedia ? <span className="bank-mini-badge media">📷 Có hình</span> : null}
+                {isStudentAsked ? <span className="bank-mini-badge student-asked">💬 HS hỏi</span> : null}
+                {q.consistencyIssue ? <span className="bank-mini-badge warn" title={q.consistencyIssue}>⚠ Cần xem lại</span> : null}
+              </div>
+            ) : null}
+          </div>
+        </td>
+        <td className="bank-col-lesson">
+          <span className="bank-lesson-chip" title={`${question.grade} · ${question.lesson}`}>
+            <b>{shortGradeLabel(question.grade)}</b> · {question.lesson}
+          </span>
+        </td>
+        <td className="bank-col-type">
+          <span className={`bank-type-pill type-${question.questionType}`}>{typeLabels[question.questionType]}</span>
+        </td>
+        <td className="bank-col-level">
+          <span className={`bank-level-pill level-${question.level}`}>M{question.level}</span>
+        </td>
+        <td className="bank-col-status">
+          <div className="bank-status-stack">
+            {question.status === "draft" ? (
+              <span className="bank-status-pill is-draft">Nháp</span>
+            ) : (
+              <span className="bank-status-pill is-approved">Hoàn thiện</span>
+            )}
+            {question.status === "approved" ? (
+              <span className={`bank-vis-pill vis-${q.visibility ?? "public"}`}>
+                {q.visibility === "private" ? "🔒 Riêng tư" : "🌐 Công khai"}
+              </span>
+            ) : null}
+            <span
+              className={`bank-sol-indicator${hasSolution ? " has-sol" : ""}`}
+              title={hasSolution ? "Đã có lời giải / hướng dẫn chấm" : "Chưa có lời giải chi tiết"}
+            >
+              {hasSolution ? "✓ Lời giải" : "Chưa lời giải"}
+            </span>
+          </div>
+        </td>
+        <td className="bank-col-actions">
+          <div className="bank-row-actions">
+            <button
+              type="button"
+              className="secondary bank-row-btn"
+              aria-expanded={expanded}
+              onClick={onToggleExpand}
+            >
+              {expanded ? "Ẩn ▴" : "Xem ▾"}
+            </button>
+            <button type="button" className="secondary bank-row-btn" onClick={onEdit}>
+              Sửa
+            </button>
+            {question.status === "draft" ? (
+              <button
+                type="button"
+                className="primary bank-row-btn"
+                disabled={approve.isPending}
+                onClick={() => approve.mutate(question)}
+              >
+                {approve.isPending ? "…" : "Duyệt"}
+              </button>
+            ) : null}
+            {confirmDelete ? (
+              <>
+                <button
+                  type="button"
+                  className="danger bank-row-btn"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(question.id)}
+                >
+                  Xóa thật
+                </button>
+                <button type="button" className="text-button bank-row-btn" onClick={() => setConfirmDelete(false)}>
+                  Hủy
+                </button>
+              </>
+            ) : (
+              <button type="button" className="text-button muted bank-row-btn" onClick={() => setConfirmDelete(true)}>
+                Xóa
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+      {expanded ? (
+        <tr className="bank-accordion-row">
+          <td colSpan={7}>
+            <div className="bank-accordion-body">
+              <div className="bank-accordion-head">
+                <div className="bank-accordion-meta">
+                  <b>#{question.id}</b>
+                  <span>{question.grade} · {question.lesson}</span>
+                  <span>{typeLabels[question.questionType]} · {levelLabel(question.level)}</span>
+                  {q.hasSolutionVideo ? <span className="bank-mini-badge media">🎬 Có video bài giải</span> : null}
+                  {attempts > 0 ? (
+                    <span>Đã làm {attempts} lượt{q.correctRate !== null && q.correctRate !== undefined ? ` · đúng ${Math.round(q.correctRate * 100)}%` : ""}</span>
+                  ) : null}
+                </div>
+                <div className="bank-row-actions">
+                  {question.status === "draft" ? (
+                    <button
+                      type="button"
+                      className="primary bank-row-btn"
+                      disabled={approve.isPending}
+                      onClick={() => approve.mutate(question)}
+                    >
+                      {approve.isPending ? "Đang duyệt…" : "✓ Duyệt hoàn thiện"}
+                    </button>
+                  ) : null}
+                  <button type="button" className="secondary bank-row-btn" onClick={onEdit}>
+                    ✎ Sửa câu hỏi
+                  </button>
+                  <button type="button" className="text-button bank-row-btn" onClick={onToggleExpand}>
+                    Thu gọn ▴
+                  </button>
+                </div>
+              </div>
+              <SharedStemBlock stem={question.sharedStemTex ?? ""} label="Đề chung" />
+              <div className="bank-accordion-prompt">
+                <MathText>{question.promptTex}</MathText>
+              </div>
+              {question.questionType === "multiple_choice" && question.options.length ? (
+                <McAnswerRows options={question.options} correctIndex={correctIndex} />
+              ) : null}
+              {question.questionType === "true_false" && question.options.length ? (
+                <TfAnswerRows options={question.options} answerTex={question.answerTex} />
+              ) : null}
+              {question.questionType === "essay" ? (
+                <div className="bank-answer">
+                  <b>Đáp án &amp; Thang điểm</b>
+                  <span>Tự luận — giáo viên / AI đối chiếu theo barem chấm bên dưới.</span>
+                </div>
+              ) : question.questionType === "short_answer" ? (
+                <div className="bank-answer">
+                  <b>Đáp án đúng</b>
+                  <ShortAnswerBoxes value={question.answerTex} ariaLabel="Đáp án đúng câu trả lời ngắn" />
+                </div>
+              ) : question.questionType === "multiple_choice" ? (
+                <div className="bank-answer">
+                  <b>Đáp án đúng</b>
+                  <span className="answer-line">
+                    <strong className="answer-letter">{correctIndex !== null ? (OPTION_LETTERS[correctIndex] ?? "?") : "?"}</strong>
+                    <MathText>{correctIndex !== null ? (question.options[correctIndex] ?? "") : (question.answerTex || "—")}</MathText>
+                  </span>
+                </div>
+              ) : null}
+              {question.explanationTex ? (
+                <div className="bank-explanation">
+                  <b>{question.questionType === "essay" ? "Đáp án & Thang điểm chấm" : "Lời giải chi tiết"}</b>
+                  <MathText>{question.explanationTex}</MathText>
+                </div>
+              ) : null}
+              {approve.error ? (
+                <p className="error">Không duyệt nhanh được câu này: {String(approve.error)} Hãy mở “Sửa” để kiểm tra lại.</p>
+              ) : null}
+              {question.tags ? (
+                <div className="bank-accordion-tags">Thẻ: <span>{question.tags}</span></div>
+              ) : null}
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </Fragment>
+  );
+}
+
+// Thư viện câu hỏi: mặc định Bảng hàng ngang đa chiều (12–15 câu/màn hình,
+// phân trang từ server, xổ accordion tại chỗ); có nút chuyển sang Cây bài học.
+function QuestionLibrary({
+  data,
+  viewMode,
+  onViewModeChange,
+  tableData,
+  filtersActive,
+  results,
+  onClearFilters,
+  bulkFilter,
+  bulkTotal,
+}: {
+  data: BankData;
+  viewMode: BankViewMode;
+  onViewModeChange: (next: BankViewMode) => void;
+  tableData: BankTablePageData;
+  filtersActive: boolean;
+  results: LibraryResults | null;
+  onClearFilters: () => void;
+  bulkFilter: BulkFilter | null;
+  bulkTotal: number | null;
+}) {
   const queryClient = useQueryClient();
   // Chọn hàng loạt kiểu Gmail: hoặc tập id tick tay, hoặc "tất cả khớp bộ
   // lọc" (gửi filter lên server, gồm câu chưa tải). Hai chế độ loại trừ nhau.
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [allFilter, setAllFilter] = useState<{ filter: BulkFilter; count: number | null; label: string; scopeKey: string } | null>(null);
   const [pendingAction, setPendingAction] = useState<BulkAction | null>(null);
+  const [pendingLevel, setPendingLevel] = useState<number>(2);
   const [deleteAck, setDeleteAck] = useState(false);
+  const [expandedRowIds, setExpandedRowIds] = useState<Set<number>>(new Set());
   // Câu đã hiện trên màn hình — để hộp xác nhận đếm được bao nhiêu Nháp /
   // Hoàn thiện trong phần tick tay.
   const knownRef = useRef(new Map<number, BankQuestion>());
   const clearSelection = () => { setSelectedIds(new Set()); setAllFilter(null); };
-  // Đổi bộ lọc là bỏ lựa chọn cũ (như Gmail) — tránh thao tác nhầm tập câu cũ.
-  const bulkFilterKey = JSON.stringify(bulkFilter);
+  // Đổi bộ lọc hoặc chế độ xem là bỏ lựa chọn cũ (như Gmail) — tránh thao tác nhầm.
+  const bulkFilterKey = JSON.stringify({ bulkFilter, viewMode });
   useEffect(() => { clearSelection(); }, [bulkFilterKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { for (const question of results?.questions ?? []) knownRef.current.set(question.id, question); }, [results?.questions]);
+  useEffect(() => { for (const question of tableData.questions) knownRef.current.set(question.id, question); }, [tableData.questions]);
   const bulk: BulkSelection = {
     isSelected: (id, scopeKey) => allFilter ? allFilter.scopeKey === scopeKey : selectedIds.has(id),
     toggle: (question, shown, scopeKey) => {
       if (allFilter) {
         if (allFilter.scopeKey !== scopeKey) return;
-        // Bỏ tick một câu trong chế độ chọn-tất-cả: quay về tick tay với
-        // các câu đang hiện còn lại (câu chưa tải không còn được chọn).
         setAllFilter(null);
         setSelectedIds(new Set(shown.map((item) => item.id).filter((id) => id !== question.id)));
         return;
@@ -1179,32 +1479,44 @@ function QuestionLibrary({ data, filtersActive, results, onClearFilters, bulkFil
   const selectedKnown = [...selectedIds].map((id) => knownRef.current.get(id)).filter((q): q is BankQuestion => Boolean(q));
   const selectedDrafts = selectedKnown.filter((q) => q.status === "draft").length;
   const bulkMut = useMutation({
-    mutationFn: (action: BulkAction) => bulkUpdateBankQuestions(allFilter ? { action, filter: allFilter.filter } : { action, ids: [...selectedIds] }),
-    onSuccess: async (result, action) => {
+    mutationFn: (vars: { action: BulkAction; targetLevel?: number }) =>
+      bulkUpdateBankQuestions(
+        allFilter
+          ? { action: vars.action, targetLevel: vars.targetLevel, filter: allFilter.filter }
+          : { action: vars.action, targetLevel: vars.targetLevel, ids: [...selectedIds] },
+      ),
+    onSuccess: async (result, vars) => {
       await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
       setPendingAction(null); setDeleteAck(false); clearSelection();
-      const verb = action === "approve" ? "Đã duyệt" : action === "public" ? "Đã chuyển 🌐 Công khai" : action === "private" ? "Đã chuyển 🔒 Riêng tư" : "Đã xóa";
-      const detail = `Máy chủ xét ${result.total} câu: đổi ${result.changed} câu${result.skipped ? `, bỏ qua ${result.skipped} câu (câu Nháp khi đặt Công khai/Riêng tư, hoặc câu đã đúng trạng thái)` : ""}.`;
+      const verb =
+        vars.action === "approve" ? "Đã duyệt"
+        : vars.action === "public" ? "Đã chuyển 🌐 Công khai"
+        : vars.action === "private" ? "Đã chuyển 🔒 Riêng tư"
+        : vars.action === "set_level" ? `Đã đổi sang M${vars.targetLevel ?? pendingLevel}`
+        : "Đã xóa";
+      const detail = `Máy chủ xét ${result.total} câu: đổi ${result.changed} câu${result.skipped ? `, bỏ qua ${result.skipped} câu (câu Nháp khi đặt Công khai/Riêng tư, câu đã nằm trong đề khi xóa, hoặc câu đã đúng trạng thái)` : ""}.`;
       if (result.changed) toast.success(`${verb} ${result.changed} câu`, detail);
       else toast.info("Không câu nào thay đổi", detail);
     },
     onError: (error) => { setPendingAction(null); setDeleteAck(false); toast.fromError(error, "Không thao tác hàng loạt được"); },
   });
-  const askBulk = (action: BulkAction) => { setDeleteAck(false); setPendingAction(action); };
+  const askBulk = (action: BulkAction, targetLevel?: number) => {
+    setDeleteAck(false);
+    if (targetLevel) setPendingLevel(targetLevel);
+    setPendingAction(action);
+  };
   const countText = selectionCount !== null ? `${selectionCount} câu` : "tất cả câu khớp bộ lọc (gồm câu chưa tải — số chính xác máy chủ sẽ báo sau khi chạy)";
   const confirmText = (action: BulkAction): string => {
     if (action === "approve") return `Duyệt ${countText} thành Hoàn thiện?${!allFilter && selectedDrafts ? ` Trong đó ${selectedDrafts} câu đang Nháp; câu đã Hoàn thiện sẽ được bỏ qua.` : " Câu đã Hoàn thiện sẽ được bỏ qua."} Duyệt xong mới chọn được 🌐 Công khai / 🔒 Riêng tư.`;
     if (action === "public") return `Chuyển ${countText} sang 🌐 Công khai? Chỉ câu Hoàn thiện mới đổi; câu Nháp bị bỏ qua${!allFilter && selectedDrafts ? ` (đang chọn ${selectedDrafts} câu Nháp)` : ""}.`;
     if (action === "private") return `Chuyển ${countText} sang 🔒 Riêng tư? Chỉ câu Hoàn thiện mới đổi; câu Nháp bị bỏ qua${!allFilter && selectedDrafts ? ` (đang chọn ${selectedDrafts} câu Nháp)` : ""}.`;
+    if (action === "set_level") return `Đổi mức độ của ${countText} sang ${levelLabel(pendingLevel)} (M${pendingLevel})?`;
     return `Xóa vĩnh viễn ${countText} khỏi ngân hàng? Câu đã xóa không khôi phục được.`;
   };
   const [editing, setEditing] = useState<BankQuestion | "new" | null>(null);
   const [openGrades, setOpenGrades] = useState<Set<string>>(new Set());
   const [openChapters, setOpenChapters] = useState<Set<string>>(new Set());
   const [openLessons, setOpenLessons] = useState<Set<string>>(new Set());
-  // Vị trí cuộn lúc mở khung sửa: lưu xong (hoặc hủy) thì trả về đúng vị trí
-  // đó. Các nhóm Khối → Chương → Bài đang mở nằm trong state của chính
-  // component này nên vẫn nguyên khi khung sửa đóng — không bị thu gọn lại.
   const scrollBeforeEdit = useRef(0);
   const beginEdit = (target: BankQuestion | "new") => { scrollBeforeEdit.current = window.scrollY; setEditing(target); };
   useEffect(() => {
@@ -1220,23 +1532,98 @@ function QuestionLibrary({ data, filtersActive, results, onClearFilters, bulkFil
   if (editing) return <BankQuestionForm initial={editing === "new" ? undefined : editing} lessons={data.lessons} onDone={() => setEditing(null)} onOpenQuestion={(question) => beginEdit(question)} />;
   const summary = data.summary;
   const toggle = (set: Set<string>, key: string, apply: (next: Set<string>) => void) => { const next = new Set(set); if (next.has(key)) next.delete(key); else next.add(key); apply(next); };
+  const toggleRowExpand = (id: number) => {
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const grades = [...new Set(summary.groups.map((group) => group.grade))].sort((a, b) => gradeRank(a) - gradeRank(b) || a.localeCompare(b, "vi"));
-  return <section className="bank-library"><header className="bank-section-head"><div><span>{summary.approved} câu Hoàn thiện{summary.draft ? ` · ${summary.draft} Nháp` : ""}</span></div><div className="question-actions"><button className="primary" onClick={() => beginEdit("new")}>+ Thêm câu hỏi</button></div></header>
+  const tableScopeKey = "table";
+  const tableQuestions = tableData.questions;
+  const tableSelectedOnPage = tableQuestions.filter((q) => bulk.isSelected(q.id, tableScopeKey)).length;
+  const tableAllOnPageSelected = tableQuestions.length > 0 && tableSelectedOnPage === tableQuestions.length;
+  const totalPages = Math.max(1, Math.ceil(tableData.total / tableData.pageSize));
+  const rangeStart = tableData.total === 0 ? 0 : (tableData.page - 1) * tableData.pageSize + 1;
+  const rangeEnd = Math.min(tableData.total, (tableData.page - 1) * tableData.pageSize + tableQuestions.length);
+
+  return <section className="bank-library">
+    <header className="bank-section-head">
+      <div><span>{summary.approved} câu Hoàn thiện{summary.draft ? ` · ${summary.draft} Nháp` : ""}</span></div>
+      <div className="question-actions bank-head-controls">
+        <div className="exams-view-toggle" role="group" aria-label="Chế độ xem Ngân hàng câu hỏi">
+          <button
+            type="button"
+            className={viewMode === "table" ? "active" : ""}
+            aria-pressed={viewMode === "table"}
+            onClick={() => onViewModeChange("table")}
+          >
+            ☰ Hàng ngang
+          </button>
+          <button
+            type="button"
+            className={viewMode === "tree" ? "active" : ""}
+            aria-pressed={viewMode === "tree"}
+            onClick={() => onViewModeChange("tree")}
+          >
+            🗂️ Cây bài học
+          </button>
+        </div>
+        <button className="primary" onClick={() => beginEdit("new")}>+ Thêm câu hỏi</button>
+      </div>
+    </header>
     {hasSelection ? <div className="bulk-bar" role="toolbar" aria-label="Thao tác hàng loạt với câu hỏi đã chọn">
       <span className="bulk-bar-count">{allFilter ? (allFilter.count !== null ? `Đã chọn tất cả ${allFilter.count} câu ${allFilter.label}` : `Đã chọn tất cả câu ${allFilter.label}`) : `Đã chọn ${selectedIds.size} câu`}</span>
       <button type="button" className="secondary" disabled={bulkMut.isPending} onClick={() => askBulk("approve")}>Duyệt</button>
       <button type="button" className="secondary" disabled={bulkMut.isPending} onClick={() => askBulk("public")}>🌐 Công khai</button>
       <button type="button" className="secondary" disabled={bulkMut.isPending} onClick={() => askBulk("private")}>🔒 Riêng tư</button>
+      <label className="bulk-level-picker">
+        <select
+          aria-label="Đổi mức độ hàng loạt"
+          value=""
+          disabled={bulkMut.isPending}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v >= 1 && v <= 4) askBulk("set_level", v);
+          }}
+        >
+          <option value="">Đổi mức ▾</option>
+          <option value="1">M1 · Nhận biết</option>
+          <option value="2">M2 · Thông hiểu</option>
+          <option value="3">M3 · Vận dụng</option>
+          <option value="4">M4 · Vận dụng cao</option>
+        </select>
+      </label>
       <button type="button" className="danger" disabled={bulkMut.isPending} onClick={() => askBulk("delete")}>Xóa</button>
       <button type="button" className="text-button" disabled={bulkMut.isPending} onClick={clearSelection}>Bỏ chọn</button>
     </div> : null}
     {pendingAction ? <div className="bulk-confirm-backdrop"><div className="bulk-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="bulk-confirm-title">
-      <h3 id="bulk-confirm-title">{pendingAction === "approve" ? "Duyệt hàng loạt" : pendingAction === "public" ? "Chuyển 🌐 Công khai" : pendingAction === "private" ? "Chuyển 🔒 Riêng tư" : "Xóa hàng loạt"}</h3>
+      <h3 id="bulk-confirm-title">
+        {pendingAction === "approve" ? "Duyệt hàng loạt"
+          : pendingAction === "public" ? "Chuyển 🌐 Công khai"
+          : pendingAction === "private" ? "Chuyển 🔒 Riêng tư"
+          : pendingAction === "set_level" ? `Đổi mức sang M${pendingLevel}`
+          : "Xóa hàng loạt"}
+      </h3>
       <p>{confirmText(pendingAction)}</p>
       {pendingAction === "delete" ? <label className="bulk-confirm-ack"><input type="checkbox" checked={deleteAck} onChange={(e) => setDeleteAck(e.target.checked)} /><span>Tôi hiểu {countText} sẽ bị xóa vĩnh viễn và không khôi phục được.</span></label> : null}
       <div className="form-actions">
         <button type="button" className="secondary" disabled={bulkMut.isPending} onClick={() => { setPendingAction(null); setDeleteAck(false); }}>Hủy</button>
-        <button type="button" className={pendingAction === "delete" ? "danger" : "primary"} disabled={bulkMut.isPending || (pendingAction === "delete" && !deleteAck)} onClick={() => bulkMut.mutate(pendingAction)}>{bulkMut.isPending ? "Đang xử lý…" : pendingAction === "approve" ? `Duyệt ${countText}` : pendingAction === "public" ? `🌐 Công khai ${countText}` : pendingAction === "private" ? `🔒 Riêng tư ${countText}` : `Xóa vĩnh viễn ${countText}`}</button>
+        <button
+          type="button"
+          className={pendingAction === "delete" ? "danger" : "primary"}
+          disabled={bulkMut.isPending || (pendingAction === "delete" && !deleteAck)}
+          onClick={() => bulkMut.mutate({ action: pendingAction, targetLevel: pendingAction === "set_level" ? pendingLevel : undefined })}
+        >
+          {bulkMut.isPending ? "Đang xử lý…"
+            : pendingAction === "approve" ? `Duyệt ${countText}`
+            : pendingAction === "public" ? `🌐 Công khai ${countText}`
+            : pendingAction === "private" ? `🔒 Riêng tư ${countText}`
+            : pendingAction === "set_level" ? `Đổi sang M${pendingLevel} (${countText})`
+            : `Xóa vĩnh viễn ${countText}`}
+        </button>
       </div>
     </div></div> : null}
     <div className="question-summary" aria-label="Quy mô ngân hàng câu hỏi">
@@ -1244,7 +1631,173 @@ function QuestionLibrary({ data, filtersActive, results, onClearFilters, bulkFil
       {summary.byType.map((item) => <div key={item.questionType}><span>{typeLabels[item.questionType]}</span><strong>{item.count}</strong></div>)}
       {summary.byLevel.map((item) => <div key={item.level}><span>{levelLabel(item.level)}</span><strong>{item.count}</strong></div>)}
     </div>
-    {filtersActive ? <>
+
+    {viewMode === "table" ? (
+      <div className="bank-table-panel">
+        <div className="bank-table-toolbar">
+          <div className="bank-sort-pills" role="group" aria-label="Sắp xếp danh sách câu hỏi">
+            <span className="bank-sort-label">Sắp xếp:</span>
+            {([
+              ["newest", "Mới nhất"],
+              ["draft_first", "Câu nháp lên đầu"],
+              ["grade_lesson", "Khối / Bài"],
+              ["level", "Mức độ"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`bank-sort-btn${tableData.sortBy === key ? " active" : ""}`}
+                aria-pressed={tableData.sortBy === key}
+                onClick={() => tableData.onSortChange(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="bank-page-meta">
+            <span>
+              {tableData.total > 0
+                ? `Hiện ${rangeStart}–${rangeEnd} / ${tableData.total} câu`
+                : "0 câu khớp bộ lọc"}
+              {tableData.isFetching && !tableData.isLoading ? " · đang tải…" : ""}
+            </span>
+            <label className="bank-pagesize-select">
+              <span>Mỗi trang</span>
+              <select
+                aria-label="Số câu mỗi trang"
+                value={tableData.pageSize}
+                onChange={(e) => tableData.onPageSizeChange((Number(e.target.value) === 50 ? 50 : 30))}
+              >
+                <option value={30}>30</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {tableAllOnPageSelected && !allFilter && tableData.total > tableQuestions.length ? (
+          <p className="bulk-all-banner">
+            Đã chọn {tableQuestions.length} câu trên trang hiện tại.{" "}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() =>
+                bulk.selectAllFilter(
+                  bulkFilter ?? {},
+                  tableData.total,
+                  filtersActive ? "khớp bộ lọc" : "trong ngân hàng",
+                  tableScopeKey,
+                )
+              }
+            >
+              Chọn tất cả {tableData.total} câu {filtersActive ? "khớp bộ lọc" : "trong ngân hàng"}
+            </button>
+          </p>
+        ) : null}
+
+        {tableData.error ? (
+          <p className="error">{tableData.error}</p>
+        ) : tableData.isLoading ? (
+          <div className="loading">Đang tải danh sách câu hỏi…</div>
+        ) : tableQuestions.length === 0 ? (
+          <div className="inline-empty">
+            <b>Chưa có câu hỏi phù hợp.</b>
+            <span>
+              {filtersActive ? "Hãy thử bỏ bớt bộ lọc hoặc thêm câu hỏi mới." : "Thêm câu đầu tiên bằng nút phía trên."}
+            </span>
+            {filtersActive ? (
+              <button type="button" className="secondary" onClick={onClearFilters}>Xóa bộ lọc</button>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <div className="bank-flat-table-wrap">
+              <table className="bank-flat-table">
+                <thead>
+                  <tr>
+                    <th className="bank-col-check">
+                      <input
+                        type="checkbox"
+                        className="bulk-check-input"
+                        checked={tableAllOnPageSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = tableSelectedOnPage > 0 && !tableAllOnPageSelected;
+                        }}
+                        onChange={(e) => bulk.selectShown(tableQuestions, e.target.checked, tableScopeKey)}
+                        aria-label={`Chọn tất cả ${tableQuestions.length} câu trang hiện tại`}
+                      />
+                    </th>
+                    <th className="bank-col-prompt">Tóm tắt đề bài</th>
+                    <th className="bank-col-lesson">Khối · Bài học</th>
+                    <th className="bank-col-type">Dạng câu</th>
+                    <th className="bank-col-level">Mức</th>
+                    <th className="bank-col-status">Trạng thái &amp; Phạm vi</th>
+                    <th className="bank-col-actions">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableQuestions.map((question) => (
+                    <BankQuestionFlatRow
+                      key={question.id}
+                      question={question}
+                      expanded={expandedRowIds.has(question.id)}
+                      onToggleExpand={() => toggleRowExpand(question.id)}
+                      onEdit={() => beginEdit(question)}
+                      bulk={bulk}
+                      shown={tableQuestions}
+                      scopeKey={tableScopeKey}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 ? (
+              <nav className="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi">
+                <button
+                  type="button"
+                  className="secondary bank-page-btn"
+                  disabled={tableData.page <= 1 || tableData.isFetching}
+                  onClick={() => tableData.onPageChange(tableData.page - 1)}
+                >
+                  ‹ Trước
+                </button>
+                <div className="bank-page-numbers">
+                  {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - tableData.page) <= 2)
+                    .map((p, idx, arr) => {
+                      const prev = arr[idx - 1];
+                      return (
+                        <Fragment key={p}>
+                          {prev !== undefined && p - prev > 1 ? <span className="bank-page-dots">…</span> : null}
+                          <button
+                            type="button"
+                            className={`bank-page-num${p === tableData.page ? " active" : ""}`}
+                            aria-current={p === tableData.page ? "page" : undefined}
+                            disabled={tableData.isFetching}
+                            onClick={() => tableData.onPageChange(p)}
+                          >
+                            {p}
+                          </button>
+                        </Fragment>
+                      );
+                    })}
+                </div>
+                <button
+                  type="button"
+                  className="secondary bank-page-btn"
+                  disabled={tableData.page >= totalPages || tableData.isFetching}
+                  onClick={() => tableData.onPageChange(tableData.page + 1)}
+                >
+                  Sau ›
+                </button>
+                <span className="bank-page-summary">Trang {tableData.page}/{totalPages}</span>
+              </nav>
+            ) : null}
+          </>
+        )}
+      </div>
+    ) : filtersActive ? <>
       <div className="results-head"><b>Kết quả tìm kiếm / lọc</b><span>Đang hiện {results?.questions.length ?? 0}/{results?.total ?? 0} câu khớp bộ lọc</span><button type="button" className="text-button" onClick={onClearFilters}>Xóa bộ lọc — duyệt theo cây</button></div>
       {results?.error ? <p className="error">{results.error}</p> : results && results.questions.length ? <><BulkSelectRow shown={results.questions} bulk={bulk} scopeKey="results" allFilter={bulkFilter} allFilterCount={bulkTotal} allFilterLabel="khớp bộ lọc" /><div className="bank-question-list">{results.questions.map((question) => <QuestionCard key={question.id} question={question} onEdit={() => beginEdit(question)} bulk={bulk} shown={results.questions} scopeKey="results" />)}</div><p className="load-more-line"><span>Đang hiện {results.questions.length}/{results.total} câu.</span>{results.hasMore ? <button type="button" className="secondary" onClick={results.onLoadMore} disabled={results.loadingMore}>{results.loadingMore ? "Đang tải thêm…" : `Tải thêm ${PAGE_SIZE} câu`}</button> : null}</p></> : <div className="inline-empty"><b>Chưa có câu hỏi phù hợp.</b><span>Thêm câu đầu tiên hoặc bỏ bớt bộ lọc.</span></div>}
     </> : <>
@@ -3225,6 +3778,7 @@ function Exams({ data }: { data: BankData }) {
   const validSelectedIds = Array.from(selectedIds).filter((id) => examById.has(id));
   const singleSelectedExam = validSelectedIds.length === 1 ? examById.get(validSelectedIds[0]!) ?? null : null;
   const selectedPublishedCount = validSelectedIds.filter((id) => examById.get(id)?.published).length;
+  const [bundleShareItems, setBundleShareItems] = useState<BundleShareItem[] | null>(null);
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
@@ -3424,6 +3978,19 @@ function Exams({ data }: { data: BankData }) {
           </div>
           <button
             type="button"
+            className="primary exam-btn-sm"
+            onClick={() => {
+              const items: BundleShareItem[] = validSelectedIds.flatMap((id) => {
+                const ex = examById.get(id);
+                return ex ? [{ kind: "generated" as const, id: ex.id, title: ex.versionCode ? `${ex.title} (Mã ${ex.versionCode})` : ex.title }] : [];
+              });
+              if (items.length) setBundleShareItems(items);
+            }}
+          >
+            🤝 Chia sẻ cho GV ({validSelectedIds.length} đề)
+          </button>
+          <button
+            type="button"
             className="secondary exam-btn-sm danger-text"
             disabled={bulkAction.isPending}
             onClick={() => setConfirmBulkDelete(true)}
@@ -3445,6 +4012,10 @@ function Exams({ data }: { data: BankData }) {
           </div>
         ) : null}
       </div>
+    ) : null}
+
+    {bundleShareItems ? (
+      <BundleShareModal items={bundleShareItems} onClose={() => setBundleShareItems(null)} />
     ) : null}
 
     {confirmBulkDelete ? (
@@ -4026,8 +4597,29 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   // Bài học đang lọc, mã hoá "khối\u0000tên bài" để phân biệt trùng tên giữa các khối.
   const [lessonFilter, setLessonFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | "">("");
-  // Bộ lọc công khai / riêng tư — lọc ngay trên máy khách (xem dưới).
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | Visibility>("all");
+  const [studentAskedOnly, setStudentAskedOnly] = useState(false);
+  const [bankViewMode, setBankViewMode] = useState<BankViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("ht-bank-view-mode");
+      return saved === "tree" ? "tree" : "table";
+    } catch {
+      return "table";
+    }
+  });
+  const pickBankViewMode = (next: BankViewMode) => {
+    setBankViewMode(next);
+    try { window.localStorage.setItem("ht-bank-view-mode", next); } catch { /* ignore */ }
+  };
+  const [bankSortBy, setBankSortBy] = useState<BankSortBy>("newest");
+  const [bankPageSize, setBankPageSize] = useState<30 | 50>(() => {
+    try {
+      return Number(window.localStorage.getItem("ht-bank-page-size")) === 50 ? 50 : 30;
+    } catch {
+      return 30;
+    }
+  });
+  const [bankPage, setBankPage] = useState(1);
   // Mục 17: trên mobile (≤768px) bộ lọc gộp sau nút "Lọc" (CSS ở cuối
   // theme.css); desktop giữ nguyên hàng lọc hiện tại.
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -4036,29 +4628,53 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   // câu hỏi nào (limit 0). Câu hỏi được tải riêng theo trang ở dưới.
   const bank = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }) });
   const lessonFilterTitle = lessonFilter.split("\u0000")[1] ?? "";
-  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || lessonFilter || statusFilter || visibilityFilter !== "all");
+  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || lessonFilter || statusFilter || visibilityFilter !== "all" || studentAskedOnly);
+  useEffect(() => {
+    setBankPage(1);
+  }, [search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, studentAskedOnly, bankSortBy, bankPageSize]);
+  const tablePage = useQuery({
+    queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
+    queryFn: () => api.listQuestionBank({
+      search,
+      questionType: questionType || undefined,
+      level: level || undefined,
+      grade: gradeFilter || undefined,
+      lesson: lessonFilterTitle || undefined,
+      status: statusFilter || undefined,
+      visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
+      sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
+      sortBy: bankSortBy,
+      limit: bankPageSize,
+      offset: (bankPage - 1) * bankPageSize,
+    }),
+    enabled: tab === "questions" && bankViewMode === "table",
+    placeholderData: (prev) => prev,
+  });
   const results = useInfiniteQuery({
-    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, lessonFilter, statusFilter],
-    queryFn: ({ pageParam }) => api.listQuestionBank({ search, questionType: questionType || undefined, level: level || undefined, grade: gradeFilter || undefined, lesson: lessonFilterTitle || undefined, status: statusFilter || undefined, limit: PAGE_SIZE, offset: pageParam }),
+    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, studentAskedOnly],
+    queryFn: ({ pageParam }) => api.listQuestionBank({
+      search,
+      questionType: questionType || undefined,
+      level: level || undefined,
+      grade: gradeFilter || undefined,
+      lesson: lessonFilterTitle || undefined,
+      status: statusFilter || undefined,
+      visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
+      sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
+      limit: PAGE_SIZE,
+      offset: pageParam,
+    }),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.offset + last.questions.length < last.questionTotal ? last.offset + last.questions.length : undefined),
-    enabled: tab === "questions" && filtersActive,
+    enabled: tab === "questions" && bankViewMode === "tree" && filtersActive,
   });
   if (bank.isPending) return <div className="loading">Đang mở thư viện…</div>;
   if (!bank.data || bank.error) return <p className="error">{String(bank.error)}</p>;
   const data = bank.data;
   const draftCount = data.summary.draft;
-  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); };
+  const studentAskedCount = data.summary.studentAskedCount ?? 0;
+  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); setStudentAskedOnly(false); };
   const resultQuestions = results.data?.pages.flatMap((page) => page.questions) ?? [];
-  // Lọc công khai / riêng tư ngay trên máy khách, kết hợp với các bộ lọc
-  // sẵn có: tổng số khi đang lọc theo loại là số câu đã tải khớp loại —
-  // bấm "Tải thêm" để tải thêm đợt rồi lọc tiếp.
-  const visibleQuestions = visibilityFilter === "all" ? resultQuestions : resultQuestions.filter((question) => question.status === "approved" && (questionExt(question).visibility ?? "public") === visibilityFilter);
-  // Bộ lọc gửi kèm khi "chọn tất cả kết quả lọc" (bulk): đủ mọi tiêu chí
-  // đang bật, kể cả visibility — máy chủ áp trên toàn bộ kết quả, không chỉ
-  // trang đã tải. bulkTotal là tổng máy chủ đếm được; khi đang lọc
-  // visibility phía client thì tổng thật chưa biết (null) vì
-  // listQuestionBank chưa nhận visibility.
   const bulkFilter: BulkFilter | null = filtersActive ? {
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(questionType ? { questionType } : {}),
@@ -4067,10 +4683,13 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     ...(lessonFilterTitle ? { lesson: lessonFilterTitle } : {}),
     ...(statusFilter ? { status: statusFilter } : {}),
     ...(visibilityFilter !== "all" ? { visibility: visibilityFilter } : {}),
+    ...(studentAskedOnly ? { sourceTag: "tu-hoc-sinh-hoi" as const } : {}),
   } : null;
-  const bulkTotal = visibilityFilter === "all" ? (results.data?.pages[0]?.questionTotal ?? null) : null;
+  const bulkTotal = bankViewMode === "table"
+    ? (tablePage.data?.questionTotal ?? null)
+    : (results.data?.pages[0]?.questionTotal ?? null);
   const lessonFilterOptions = gradeFilter ? data.lessons.filter((item) => item.grade === gradeFilter) : data.lessons;
-  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Kho video</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Nhập câu hỏi, duyệt bản nháp theo cây khối → chương → bài.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
+  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Kho video</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Quản lý câu hỏi dạng bảng hàng ngang hoặc theo cây Khối → Chương → Bài học.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
     <input aria-label="Tìm câu hỏi" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm theo nội dung câu hỏi, bài, TeX hoặc thẻ…" />
     <select aria-label="Lọc theo khối" value={gradeFilter} onChange={(e) => { setGradeFilter(e.target.value); setLessonFilter(""); }}><option value="">Tất cả khối</option>{gradeOptions(data.lessons).map((item) => <option key={item} value={item}>{item}</option>)}</select>
     <select aria-label="Lọc theo bài học" value={lessonFilter} onChange={(e) => { const value = e.target.value; setLessonFilter(value); const pickedGrade = value.split("\u0000")[0]; if (pickedGrade) setGradeFilter(pickedGrade); }}><option value="">Tất cả bài học</option>{gradeOptions(lessonFilterOptions).map((grade) => chapterGroups(lessonFilterOptions.filter((item) => item.grade === grade)).map((group) => <optgroup key={`${grade}|${group.chapter}`} label={group.chapter ? `${grade} — ${group.chapter}` : grade}>{group.lessons.map((item) => <option key={item.id} value={`${item.grade}\u0000${item.title}`}>{item.title}</option>)}</optgroup>))}</select>
@@ -4078,8 +4697,17 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     <select aria-label="Lọc mức độ" value={level} onChange={(e) => setLevel(e.target.value ? Number(e.target.value) : "")}><option value="">Tất cả mức</option>{[1, 2, 3, 4].map((item) => <option key={item} value={item}>{levelLabel(item)}</option>)}</select>
     <select aria-label="Lọc trạng thái" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as QuestionStatus | "")}><option value="">Tất cả trạng thái</option><option value="approved">Hoàn thiện</option><option value="draft">Nháp</option></select>
     <select aria-label="Lọc theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả loại</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select>
+    <button
+      type="button"
+      className={`bank-source-chip${studentAskedOnly ? " active" : ""}`}
+      aria-pressed={studentAskedOnly}
+      onClick={() => setStudentAskedOnly((v) => !v)}
+      title="Lọc nhanh các câu hỏi có nguồn từ học sinh hỏi (thẻ tu-hoc-sinh-hoi)"
+    >
+      💬 Từ HS hỏi{studentAskedCount > 0 ? ` (${studentAskedCount})` : ""}
+    </button>
     {filtersActive ? <button type="button" className="secondary" onClick={clearFilters}>Xóa bộ lọc</button> : null}
-  </div></> : null}{tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} results={filtersActive ? { questions: visibleQuestions, total: visibilityFilter === "all" ? (results.data?.pages[0]?.questionTotal ?? 0) : visibleQuestions.length, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
+  </div></> : null}{tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} viewMode={bankViewMode} onViewModeChange={pickBankViewMode} tableData={{ questions: tablePage.data?.questions ?? [], total: tablePage.data?.questionTotal ?? 0, page: bankPage, pageSize: bankPageSize, sortBy: bankSortBy, isLoading: tablePage.isPending && !tablePage.data, isFetching: tablePage.isFetching, error: tablePage.error ? String(tablePage.error) : undefined, onPageChange: (p) => { setBankPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }, onPageSizeChange: (sz) => { setBankPageSize(sz); try { window.localStorage.setItem("ht-bank-page-size", String(sz)); } catch { /* ignore */ } }, onSortChange: (s) => setBankSortBy(s) }} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} results={filtersActive ? { questions: resultQuestions, total: results.data?.pages[0]?.questionTotal ?? 0, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
 }
 
 export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamResult, showEmpty = false, hideList = false, profileCompleted, onRequireProfile, requestOpenExamId = null }: { accessCode?: string; sessionToken?: string; onOpenExam?: (examId: number | null) => void; onExamResult?: (info: { examTitle: string; score: number; total: number; wrongLessons: string[] }) => void; showEmpty?: boolean; hideList?: boolean; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; requestOpenExamId?: number | null } = {}) {

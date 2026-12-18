@@ -1375,3 +1375,24 @@ export const studentExamBlueprints = sqliteTable("student_exam_blueprints", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+// Gói chia sẻ gộp nhiều đề cho giáo viên (migration 0067, mã dạng GOI-XXXXXX).
+export const examShareBundles = sqliteTable("exam_share_bundles", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  code: text("code").notNull().unique(),
+  ownerTeacherId: integer("owner_teacher_id").notNull().default(0),
+  title: text("title").notNull().default(""),
+  examIdsJson: text("exam_ids_json").notNull().default("[]"),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at"),
+});
+
+// Hộp thư nhận đề chia sẻ trực tiếp qua Email giáo viên (migration 0067).
+export const examDirectShares = sqliteTable("exam_direct_shares", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  bundleId: integer("bundle_id").notNull().references(() => examShareBundles.id, { onDelete: "cascade" }),
+  senderTeacherId: integer("sender_teacher_id").notNull().default(0),
+  recipientEmail: text("recipient_email").notNull(),
+  status: text("status", { enum: ["pending", "claimed", "dismissed"] }).notNull().default("pending"),
+  createdAt: integer("created_at").notNull(),
+});

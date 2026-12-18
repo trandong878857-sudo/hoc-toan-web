@@ -1,5 +1,11 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
 import {
+  ensureExamBundleSchema,
+  parseBundleExamRefs,
+  randomBundleShareCode,
+  type ExamBundleRef,
+} from "./examShareBundleService";
+import {
   canonicalEmailForFreeGrant,
   getEffectiveSepayPgConfig,
   getOrInitTeacherShuffleWallet,
@@ -8901,6 +8907,7 @@ const bulkLibraryFilterSchema = z.object({
   status: z.enum(["draft", "published"]).optional(),
   visibility: z.enum(["public", "private"]).optional(),
 });
+const bulkBankActionSchema = z.enum(["approve", "public", "private", "delete", "set_level"]);
 const bulkBankFilterSchema = z.object({
   search: z.string().trim().max(120).optional(),
   questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]).optional(),
@@ -8909,9 +8916,11 @@ const bulkBankFilterSchema = z.object({
   lesson: z.string().trim().max(140).optional(),
   status: z.enum(["approved", "draft"]).optional(),
   visibility: z.enum(["public", "private"]).optional(),
+  sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
 });
 const bulkResultSchema = z.object({ ok: z.literal(true), changed: z.number(), skipped: z.number(), total: z.number() });
 type BulkStatusAction = z.infer<typeof bulkStatusActionSchema>;
+type BulkBankAction = z.infer<typeof bulkBankActionSchema>;
 type BulkResult = { ok: true; changed: number; skipped: number; total: number };
 
 // SQLite giới hạn số biến trong một câu lệnh — mọi truy vấn theo danh
@@ -9024,7 +9033,7 @@ async function bulkUpdateLibraryExamsImpl(
 async function bulkUpdateBankQuestionsImpl(
   ctx: Ctx,
   acting: { teacherId: number; isOwner: boolean },
-  args: { action: BulkStatusAction; ids?: number[]; filter?: z.infer<typeof bulkBankFilterSchema> },
+  args: { action: BulkBankAction; targetLevel?: number; ids?: number[]; filter?: z.infer<typeof bulkBankFilterSchema> },
 ): Promise<BulkResult> {
   const db = ctx.db<typeof schema>();
   const selectShape = {
@@ -9069,6 +9078,7 @@ async function bulkUpdateBankQuestionsImpl(
       && (!filter.lesson || row.lesson === filter.lesson)
       && (!filter.status || row.status === filter.status)
       && (!filter.visibility || row.visibility === filter.visibility)
+      && (!filter.sourceTag || row.tags.toLocaleLowerCase("vi").includes(filter.sourceTag))
       && (!query || `${row.grade} ${row.lesson} ${row.promptTex} ${row.optionsJson} ${row.tags}`.toLocaleLowerCase("vi").includes(query)));
     total = rows.length;
   } else {
@@ -9087,6 +9097,10 @@ async function bulkUpdateBankQuestionsImpl(
   } else if (args.action === "public" || args.action === "private") {
     // Chỉ câu hoàn thiện (đã duyệt) mới đổi công khai/riêng tư; nháp skipped.
     toChange = allowed.filter((row) => row.status === "approved" && row.visibility !== args.action);
+  } else if (args.action === "set_level") {
+    const targetLevel = args.targetLevel;
+    if (!targetLevel || targetLevel < 1 || targetLevel > 4) throw new Error("Hãy chọn mức độ hợp lệ (M1–M4).");
+    toChange = allowed.filter((row) => row.level !== targetLevel);
   } else {
     // Xóa thật như deleteBankQuestion: câu đã nằm trong một đề đã tạo
     // thì không xóa được — bỏ qua, đếm skipped thay vì chặn cả lô.
@@ -9105,6 +9119,8 @@ async function bulkUpdateBankQuestionsImpl(
     } else if (args.action === "approve") {
       // Duyệt chỉ đổi status, giữ nguyên visibility — không tự công khai.
       await db.update(schema.bankQuestions).set({ status: "approved", updatedAt: new Date() }).where(inArray(schema.bankQuestions.id, chunk));
+    } else if (args.action === "set_level") {
+      await db.update(schema.bankQuestions).set({ level: args.targetLevel!, updatedAt: new Date() }).where(inArray(schema.bankQuestions.id, chunk));
     } else {
       await db.update(schema.bankQuestions).set({ visibility: args.action, updatedAt: new Date() }).where(inArray(schema.bankQuestions.id, chunk));
     }
@@ -9117,7 +9133,13 @@ async function bulkUpdateBankQuestionsImpl(
     } catch { /* ảnh mồ côi dọn sau, không chặn kết quả xóa */ }
   }
   if (changeIds.length) {
-    const label = { approve: "Duyệt hàng loạt câu ngân hàng", public: "Công khai hàng loạt câu ngân hàng", private: "Chuyển hàng loạt câu ngân hàng về riêng tư", delete: "Xóa hàng loạt câu ngân hàng" }[args.action];
+    const label = {
+      approve: "Duyệt hàng loạt câu ngân hàng",
+      public: "Công khai hàng loạt câu ngân hàng",
+      private: "Chuyển hàng loạt câu ngân hàng về riêng tư",
+      set_level: `Đổi mức hàng loạt câu ngân hàng sang M${args.targetLevel ?? 1}`,
+      delete: "Xóa hàng loạt câu ngân hàng",
+    }[args.action];
     await logTeacherWork(ctx, label, `${changeIds.length} câu`, acting.teacherId);
   }
   ctx.invalidateQueries();
@@ -13966,6 +13988,9 @@ export const Actions = {
       // toàn bộ cùng lúc — mỗi lần chỉ trả tối đa `limit` câu bắt đầu từ `offset`.
       grade: z.string().trim().max(40).optional(), chapter: z.string().trim().max(140).optional(), lesson: z.string().trim().max(140).optional(),
       status: z.enum(["approved", "draft"]).optional(),
+      visibility: z.enum(["public", "private"]).optional(),
+      sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
+      sortBy: z.enum(["newest", "draft_first", "grade_lesson", "level"]).default("newest"),
       // Lọc đúng một câu theo ID — báo cáo kiểm tra nhất quán dùng để mở
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
       id: z.number().int().positive().optional(),
@@ -13978,7 +14003,7 @@ export const Actions = {
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
       summary: z.object({
-        total: z.number(), approved: z.number(), draft: z.number(),
+        total: z.number(), approved: z.number(), draft: z.number(), studentAskedCount: z.number(),
         byType: z.array(z.object({ questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), count: z.number() })),
         byLevel: z.array(z.object({ level: z.number(), count: z.number() })),
         groups: z.array(z.object({ grade: z.string(), chapter: z.string(), lesson: z.string(), count: z.number(), approvedCount: z.number(), draftCount: z.number() })),
@@ -14021,7 +14046,7 @@ export const Actions = {
       const lightSelect = {
         id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
         questionType: schema.bankQuestions.questionType, level: schema.bankQuestions.level, status: schema.bankQuestions.status,
-        visibility: schema.bankQuestions.visibility,
+        visibility: schema.bankQuestions.visibility, updatedAt: schema.bankQuestions.updatedAt,
         promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, tags: schema.bankQuestions.tags,
       };
       const lightRows = acting.isOwner
@@ -14037,7 +14062,24 @@ export const Actions = {
         && (!args.lesson || item.lesson === args.lesson)
         && (!args.chapter || (chapterByLesson.get(`${item.grade}\u0000${item.lesson}`) ?? "") === args.chapter)
         && (!args.status || item.status === args.status)
+        && (!args.visibility || (item.status === "approved" && item.visibility === args.visibility))
+        && (!args.sourceTag || item.tags.toLocaleLowerCase("vi").includes(args.sourceTag))
         && (!query || `${item.grade} ${item.lesson} ${item.promptTex} ${item.optionsJson} ${item.tags}`.toLocaleLowerCase("vi").includes(query)));
+      const gradeOrderScore = (g: string): number => {
+        const m = g.match(/\b(10|11|12)\b/);
+        return m ? Number(m[1]) : 99;
+      };
+      if (args.sortBy === "draft_first") {
+        filtered.sort((a, b) => (a.status === "draft" ? 0 : 1) - (b.status === "draft" ? 0 : 1)
+          || b.updatedAt.getTime() - a.updatedAt.getTime() || b.id - a.id);
+      } else if (args.sortBy === "grade_lesson") {
+        filtered.sort((a, b) => gradeOrderScore(a.grade) - gradeOrderScore(b.grade)
+          || a.grade.localeCompare(b.grade, "vi")
+          || a.lesson.localeCompare(b.lesson, "vi", { numeric: true })
+          || b.id - a.id);
+      } else if (args.sortBy === "level") {
+        filtered.sort((a, b) => a.level - b.level || b.updatedAt.getTime() - a.updatedAt.getTime() || b.id - a.id);
+      }
       const pageIds = filtered.slice(args.offset, args.offset + args.limit).map((item) => item.id);
       const pageRows = pageIds.length ? await db.select().from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, pageIds)) : [];
       const pageById = new Map(pageRows.map((item) => [item.id, item]));
@@ -14114,11 +14156,13 @@ export const Actions = {
       const byTypeMap = new Map<string, number>();
       const byLevelMap = new Map<number, number>();
       let approvedTotal = 0;
+      let studentAskedCount = 0;
       for (const item of lightRows) {
         const key = `${item.grade}\u0000${item.lesson}`;
         const bucket = countByLesson.get(key) ?? { count: 0, approvedCount: 0, draftCount: 0 };
         bucket.count += 1;
         if (item.status === "approved") { bucket.approvedCount += 1; approvedTotal += 1; } else bucket.draftCount += 1;
+        if (item.tags.toLocaleLowerCase("vi").includes("tu-hoc-sinh-hoi")) studentAskedCount += 1;
         countByLesson.set(key, bucket);
         byTypeMap.set(item.questionType, (byTypeMap.get(item.questionType) ?? 0) + 1);
         byLevelMap.set(item.level, (byLevelMap.get(item.level) ?? 0) + 1);
@@ -14152,6 +14196,7 @@ export const Actions = {
           total: lightRows.length,
           approved: approvedTotal,
           draft: lightRows.length - approvedTotal,
+          studentAskedCount,
           byType: (["multiple_choice", "true_false", "short_answer", "essay"] as const).map((questionType) => ({ questionType, count: byTypeMap.get(questionType) ?? 0 })),
           byLevel: [1, 2, 3, 4].map((level) => ({ level, count: byLevelMap.get(level) ?? 0 })),
           groups,
@@ -14392,9 +14437,10 @@ export const Actions = {
   }),
 
   bulkUpdateBankQuestions: defineAction({
-    description: "Thao tác hàng loạt kiểu Gmail trên ngân hàng câu hỏi: duyệt nháp thành hoàn thiện (giữ nguyên công khai/riêng tư), chuyển công khai/riêng tư (chỉ câu đã duyệt), hoặc xóa thật. Chọn bằng ids hoặc filter (chọn tất cả kết quả lọc, không trần số lượng). Chỉ chủ câu hoặc admin; câu của giáo viên khác và câu chưa đủ điều kiện bị bỏ qua, trả về changed/skipped/total.",
+    description: "Thao tác hàng loạt kiểu Gmail trên ngân hàng câu hỏi: duyệt nháp thành hoàn thiện (giữ nguyên công khai/riêng tư), chuyển công khai/riêng tư (chỉ câu đã duyệt), đổi mức độ (M1–M4), hoặc xóa thật. Chọn bằng ids hoặc filter (chọn tất cả kết quả lọc, không trần số lượng). Chỉ chủ câu hoặc admin; câu của giáo viên khác và câu chưa đủ điều kiện bị bỏ qua, trả về changed/skipped/total.",
     request: z.object({
-      action: bulkStatusActionSchema,
+      action: bulkBankActionSchema,
+      targetLevel: z.number().int().min(1).max(4).optional(),
       ids: z.array(z.number().int().positive()).max(100_000).optional(),
       filter: bulkBankFilterSchema.optional(),
       teacherToken: z.string().optional(),
@@ -20035,6 +20081,655 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (acting.isOwner) await logTeacherWork(ctx, "Nhận đề chia sẻ về thư viện", `${found.exam.title} · ${result.questionCount} câu`);
       ctx.invalidateQueries();
       return result;
+    },
+  }),
+
+  createExamShareBundle: defineAction({
+    description: "Tạo gói chia sẻ gộp nhiều đề cùng lúc (mã GOI-XXXXXX) từ Đề đã tạo hoặc Thư viện đề thi, kèm tùy chọn gửi thẳng vào hộp thư Email của giáo viên đồng nghiệp.",
+    request: z.object({
+      items: z.array(z.object({ kind: z.enum(["library", "generated"]), id: z.number().int().positive() })).min(1).max(200),
+      title: z.string().trim().max(180).optional(),
+      recipientEmails: z.array(z.string().trim().max(180)).max(100).optional(),
+      expiresInDays: z.number().int().min(1).max(365).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      bundleId: z.number(),
+      code: z.string(),
+      title: z.string(),
+      examCount: z.number(),
+      sentEmails: z.array(z.string()),
+      invalidEmails: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      const seen = new Set<string>();
+      const validRefs: ExamBundleRef[] = [];
+      let firstTitle = "";
+      for (const item of args.items) {
+        const key = `${item.kind}:${item.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (item.kind === "library") {
+          const [exam] = await db.select({
+            id: schema.libraryExams.id,
+            ownerId: schema.libraryExams.ownerId,
+            title: schema.libraryExams.title,
+            status: schema.libraryExams.status,
+            visibility: schema.libraryExams.visibility,
+          }).from(schema.libraryExams).where(eq(schema.libraryExams.id, item.id)).limit(1);
+          if (!exam) continue;
+          const canShare = acting.isOwner || exam.ownerId === acting.teacherId || (exam.status === "published" && exam.visibility === "public");
+          if (!canShare) throw new Error("Bạn không có quyền chia sẻ một số đề trong danh sách đã chọn.");
+          if (!firstTitle) firstTitle = exam.title;
+          validRefs.push({ kind: "library", id: exam.id });
+        } else {
+          const [exam] = await db.select({
+            id: schema.generatedExams.id,
+            ownerId: schema.generatedExams.ownerId,
+            title: schema.generatedExams.title,
+          }).from(schema.generatedExams).where(eq(schema.generatedExams.id, item.id)).limit(1);
+          if (!exam) continue;
+          if (!acting.isOwner && exam.ownerId !== acting.teacherId) {
+            throw new Error("Bạn chỉ có thể chia sẻ các Đề đã tạo thuộc quyền quản lý của mình.");
+          }
+          if (!firstTitle) firstTitle = exam.title;
+          validRefs.push({ kind: "generated", id: exam.id });
+        }
+      }
+      if (!validRefs.length) throw new Error("Không tìm thấy đề hợp lệ để tạo gói chia sẻ.");
+      let code = "";
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        const candidate = randomBundleShareCode();
+        const [exists] = await db.select({ id: schema.examShareBundles.id })
+          .from(schema.examShareBundles)
+          .where(eq(schema.examShareBundles.code, candidate)).limit(1);
+        if (!exists) { code = candidate; break; }
+      }
+      if (!code) throw new Error("Không sinh được mã gói đề. Hãy thử lại.");
+      const now = Date.now();
+      const expiresAt = args.expiresInDays ? now + args.expiresInDays * 24 * 60 * 60 * 1000 : now + 30 * 24 * 60 * 60 * 1000;
+      const bundleTitle = args.title?.trim() || (validRefs.length === 1 ? firstTitle : `Gói ${validRefs.length} đề chia sẻ`);
+      const [inserted] = await db.insert(schema.examShareBundles).values({
+        code,
+        ownerTeacherId: acting.teacherId,
+        title: bundleTitle,
+        examIdsJson: JSON.stringify(validRefs),
+        createdAt: now,
+        expiresAt,
+      }).returning({ id: schema.examShareBundles.id });
+      if (!inserted) throw new Error("Không tạo được gói chia sẻ đề.");
+      const sentEmails: string[] = [];
+      const invalidEmails: string[] = [];
+      if (args.recipientEmails?.length) {
+        const emailSet = new Set<string>();
+        for (const chunk of args.recipientEmails) {
+          for (const part of chunk.split(/[\s,;]+/)) {
+            const cleaned = part.trim().toLowerCase();
+            if (!cleaned) continue;
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+              if (!invalidEmails.includes(cleaned)) invalidEmails.push(cleaned);
+              continue;
+            }
+            if (emailSet.has(cleaned)) continue;
+            emailSet.add(cleaned);
+            await db.insert(schema.examDirectShares).values({
+              bundleId: inserted.id,
+              senderTeacherId: acting.teacherId,
+              recipientEmail: cleaned,
+              status: "pending",
+              createdAt: now,
+            });
+            sentEmails.push(cleaned);
+          }
+        }
+      }
+      await logTeacherWork(ctx, "Tạo gói chia sẻ nhiều đề", `${code} · ${validRefs.length} đề${sentEmails.length ? ` · gửi ${sentEmails.length} email` : ""}`, acting.teacherId);
+      ctx.invalidateQueries();
+      return { bundleId: inserted.id, code, title: bundleTitle, examCount: validRefs.length, sentEmails, invalidEmails };
+    },
+  }),
+
+  sendExamShareBundleToEmails: defineAction({
+    description: "Gửi thẳng gói chia sẻ đã tạo tới một hoặc nhiều email giáo viên đồng nghiệp (tạo thông báo trong hộp thư Nhận đề chia sẻ).",
+    request: z.object({
+      bundleId: z.number().int().positive(),
+      recipientEmails: z.array(z.string().trim().max(180)).min(1).max(100),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      sentEmails: z.array(z.string()),
+      alreadySentEmails: z.array(z.string()),
+      invalidEmails: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      const [bundle] = await db.select().from(schema.examShareBundles).where(eq(schema.examShareBundles.id, args.bundleId)).limit(1);
+      if (!bundle) throw new Error("Không tìm thấy gói chia sẻ này.");
+      if (!acting.isOwner && bundle.ownerTeacherId !== acting.teacherId) {
+        throw new Error("Bạn không có quyền gửi gói chia sẻ này.");
+      }
+      const existingRows = await db.select({ recipientEmail: schema.examDirectShares.recipientEmail, status: schema.examDirectShares.status })
+        .from(schema.examDirectShares)
+        .where(eq(schema.examDirectShares.bundleId, bundle.id));
+      const pendingEmails = new Set(existingRows.filter((r) => r.status === "pending").map((r) => r.recipientEmail.toLowerCase()));
+      const sentEmails: string[] = [];
+      const alreadySentEmails: string[] = [];
+      const invalidEmails: string[] = [];
+      const seen = new Set<string>();
+      const now = Date.now();
+      for (const chunk of args.recipientEmails) {
+        for (const part of chunk.split(/[\s,;]+/)) {
+          const cleaned = part.trim().toLowerCase();
+          if (!cleaned || seen.has(cleaned)) continue;
+          seen.add(cleaned);
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+            invalidEmails.push(cleaned);
+            continue;
+          }
+          if (pendingEmails.has(cleaned)) {
+            alreadySentEmails.push(cleaned);
+            continue;
+          }
+          await db.insert(schema.examDirectShares).values({
+            bundleId: bundle.id,
+            senderTeacherId: acting.teacherId,
+            recipientEmail: cleaned,
+            status: "pending",
+            createdAt: now,
+          });
+          sentEmails.push(cleaned);
+        }
+      }
+      if (sentEmails.length) {
+        await logTeacherWork(ctx, "Gửi gói đề qua email giáo viên", `${bundle.code} → ${sentEmails.length} email`, acting.teacherId);
+        ctx.invalidateQueries();
+      }
+      return { sentEmails, alreadySentEmails, invalidEmails };
+    },
+  }),
+
+  previewExamShareBundle: defineAction({
+    description: "Xem trước gói chia sẻ nhiều đề (GOI-XXXXXX) hoặc mã chia sẻ đơn 6 ký tự trước khi nhận vào kho đề.",
+    request: z.object({ code: z.string().trim().min(6).max(24), teacherToken: z.string().optional() }),
+    response: z.object({
+      isBundle: z.boolean(),
+      bundleId: z.number().nullable(),
+      code: z.string(),
+      title: z.string(),
+      ownerName: z.string(),
+      examCount: z.number(),
+      totalQuestions: z.number(),
+      exams: z.array(z.object({
+        kind: z.enum(["library", "generated"]),
+        examId: z.number(),
+        title: z.string(),
+        label: z.string(),
+        questionCount: z.number(),
+        alreadyReceived: z.boolean(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      const normalized = args.code.trim().toUpperCase().replace(/\s+/g, "");
+      const existingForks = await db.select({
+        forkedFromKind: schema.libraryExams.forkedFromKind,
+        forkedFromExamId: schema.libraryExams.forkedFromExamId,
+      }).from(schema.libraryExams).where(eq(schema.libraryExams.ownerId, acting.teacherId));
+      const existingKeySet = new Set(
+        existingForks
+          .filter((r) => r.forkedFromKind && r.forkedFromExamId !== null)
+          .map((r) => `${r.forkedFromKind}:${r.forkedFromExamId}`),
+      );
+      const [bundle] = await db.select().from(schema.examShareBundles).where(eq(schema.examShareBundles.code, normalized)).limit(1);
+      if (bundle) {
+        if (bundle.expiresAt !== null && bundle.expiresAt < Date.now()) {
+          throw new Error("Mã gói đề chia sẻ này đã hết hạn.");
+        }
+        const refs = parseBundleExamRefs(bundle.examIdsJson);
+        const ownerName = await ownerDisplayName(ctx, bundle.ownerTeacherId);
+        const exams: Array<{ kind: "library" | "generated"; examId: number; title: string; label: string; questionCount: number; alreadyReceived: boolean }> = [];
+        let totalQuestions = 0;
+        for (const ref of refs) {
+          if (ref.kind === "library") {
+            const [exam] = await db.select({ id: schema.libraryExams.id, title: schema.libraryExams.title, examType: schema.libraryExams.examType })
+              .from(schema.libraryExams).where(eq(schema.libraryExams.id, ref.id)).limit(1);
+            if (!exam) continue;
+            const [cnt] = await db.select({ total: count() }).from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.examId, exam.id));
+            const qCount = cnt?.total ?? 0;
+            totalQuestions += qCount;
+            exams.push({
+              kind: "library",
+              examId: exam.id,
+              title: exam.title,
+              label: exam.examType || "Thư viện đề",
+              questionCount: qCount,
+              alreadyReceived: existingKeySet.has(`library:${exam.id}`),
+            });
+          } else {
+            const [exam] = await db.select({ id: schema.generatedExams.id, title: schema.generatedExams.title, grade: schema.generatedExams.grade, versionCode: schema.generatedExams.versionCode })
+              .from(schema.generatedExams).where(eq(schema.generatedExams.id, ref.id)).limit(1);
+            if (!exam) continue;
+            const [cnt] = await db.select({ total: count() }).from(schema.generatedExamQuestions).where(eq(schema.generatedExamQuestions.examId, exam.id));
+            const qCount = cnt?.total ?? 0;
+            totalQuestions += qCount;
+            exams.push({
+              kind: "generated",
+              examId: exam.id,
+              title: exam.title,
+              label: `Đề đã tạo · ${exam.grade}${exam.versionCode ? ` · Mã ${exam.versionCode}` : ""}`,
+              questionCount: qCount,
+              alreadyReceived: existingKeySet.has(`generated:${exam.id}`),
+            });
+          }
+        }
+        if (!exams.length) throw new Error("Gói chia sẻ này không còn đề nào khả dụng.");
+        return {
+          isBundle: true,
+          bundleId: bundle.id,
+          code: bundle.code,
+          title: bundle.title || `Gói ${exams.length} đề chia sẻ`,
+          ownerName,
+          examCount: exams.length,
+          totalQuestions,
+          exams,
+        };
+      }
+      // Fallback sang mã đơn 6 ký tự cũ
+      const singleCode = normalized.replace(/[^A-Z0-9]/g, "");
+      if (singleCode.length === 6) {
+        const found = await findExamByShareCode(ctx, singleCode);
+        if (found) {
+          const ownerName = await ownerDisplayName(ctx, found.exam.ownerId);
+          const label = found.kind === "library" ? found.exam.examType : `Đề đã tạo · ${found.exam.grade}`;
+          return {
+            isBundle: false,
+            bundleId: null,
+            code: singleCode,
+            title: found.exam.title,
+            ownerName,
+            examCount: 1,
+            totalQuestions: found.questionCount,
+            exams: [{
+              kind: found.kind,
+              examId: found.exam.id,
+              title: found.exam.title,
+              label,
+              questionCount: found.questionCount,
+              alreadyReceived: existingKeySet.has(`${found.kind}:${found.exam.id}`),
+            }],
+          };
+        }
+      }
+      throw new Error("Mã chia sẻ không đúng hoặc gói đề đã hết hạn. Hãy kiểm tra lại mã (dạng GOI-XXXXXX hoặc mã 6 ký tự).");
+    },
+  }),
+
+  claimExamShareBundle: defineAction({
+    description: "Nhận toàn bộ đề từ mã gói chia sẻ (GOI-XXXXXX), mã đề đơn 6 ký tự, hoặc từ hộp thư Đề đồng nghiệp gửi đến; tự động bỏ qua đề đã trùng trong kho.",
+    request: z.object({
+      code: z.string().trim().min(6).max(24).optional(),
+      directShareId: z.number().int().positive().optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      receivedCount: z.number(),
+      skippedCount: z.number(),
+      totalCount: z.number(),
+      firstLibraryExamId: z.number().nullable(),
+      libraryExamIds: z.array(z.number()),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      if (!args.code && !args.directShareId) throw new Error("Hãy nhập mã chia sẻ hoặc chọn gói đề cần nhận.");
+      let targetBundleId: number | null = null;
+      let targetBundleCode = "";
+      let refs: ExamBundleRef[] = [];
+      if (args.directShareId) {
+        const [direct] = await db.select().from(schema.examDirectShares).where(eq(schema.examDirectShares.id, args.directShareId)).limit(1);
+        if (!direct) throw new Error("Không tìm thấy mục chia sẻ trực tiếp này.");
+        const myEmails: string[] = [];
+        if (acting.teacher?.email) myEmails.push(normalizeEmail(acting.teacher.email));
+        if (acting.isOwner) {
+          const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
+          if (envOwner) myEmails.push(envOwner);
+          const [prof] = await db.select({ contactEmail: schema.teacherProfiles.contactEmail }).from(schema.teacherProfiles).limit(1);
+          if (prof?.contactEmail?.trim()) myEmails.push(normalizeEmail(prof.contactEmail));
+        }
+        if (!acting.isOwner && !myEmails.includes(normalizeEmail(direct.recipientEmail))) {
+          throw new Error("Mục đề này không gửi tới tài khoản của bạn.");
+        }
+        const [bundle] = await db.select().from(schema.examShareBundles).where(eq(schema.examShareBundles.id, direct.bundleId)).limit(1);
+        if (!bundle) throw new Error("Gói đề chia sẻ không còn tồn tại.");
+        if (bundle.expiresAt !== null && bundle.expiresAt < Date.now()) throw new Error("Gói đề chia sẻ này đã hết hạn.");
+        targetBundleId = bundle.id;
+        targetBundleCode = bundle.code;
+        refs = parseBundleExamRefs(bundle.examIdsJson);
+      } else if (args.code) {
+        const normalized = args.code.trim().toUpperCase().replace(/\s+/g, "");
+        const [bundle] = await db.select().from(schema.examShareBundles).where(eq(schema.examShareBundles.code, normalized)).limit(1);
+        if (bundle) {
+          if (bundle.expiresAt !== null && bundle.expiresAt < Date.now()) throw new Error("Mã gói đề chia sẻ này đã hết hạn.");
+          targetBundleId = bundle.id;
+          targetBundleCode = bundle.code;
+          refs = parseBundleExamRefs(bundle.examIdsJson);
+        } else {
+          const singleCode = normalized.replace(/[^A-Z0-9]/g, "");
+          const found = singleCode.length === 6 ? await findExamByShareCode(ctx, singleCode) : null;
+          if (!found) throw new Error("Mã chia sẻ không đúng hoặc đề đã tắt chia sẻ.");
+          refs = [{ kind: found.kind, id: found.exam.id }];
+          targetBundleCode = singleCode;
+        }
+      }
+      if (!refs.length) throw new Error("Gói chia sẻ không có đề nào khả dụng.");
+
+      const outcome = await db.transaction(async (tx) => {
+        const existingForks = await tx.select({
+          id: schema.libraryExams.id,
+          forkedFromKind: schema.libraryExams.forkedFromKind,
+          forkedFromExamId: schema.libraryExams.forkedFromExamId,
+        }).from(schema.libraryExams).where(eq(schema.libraryExams.ownerId, acting.teacherId));
+        const existingForkMap = new Map<string, number>();
+        for (const r of existingForks) {
+          if (r.forkedFromKind && r.forkedFromExamId !== null) {
+            existingForkMap.set(`${r.forkedFromKind}:${r.forkedFromExamId}`, r.id);
+          }
+        }
+        let school = "";
+        let province = "";
+        if (acting.teacher) {
+          school = acting.teacher.school ?? "";
+          province = acting.teacher.province ?? "";
+        } else {
+          const [profile] = await tx.select({ school: schema.teacherProfiles.school }).from(schema.teacherProfiles).limit(1);
+          school = profile?.school ?? "";
+        }
+        const libraryExamIds: number[] = [];
+        let skippedCount = 0;
+        let firstExistingId: number | null = null;
+        let totalFound = 0;
+
+        for (const ref of refs) {
+          const forkKey = `${ref.kind}:${ref.id}`;
+          if (existingForkMap.has(forkKey)) {
+            totalFound += 1;
+            skippedCount += 1;
+            if (firstExistingId === null) firstExistingId = existingForkMap.get(forkKey) ?? null;
+            continue;
+          }
+          if (ref.kind === "library") {
+            const [source] = await tx.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, ref.id)).limit(1);
+            if (!source) continue;
+            totalFound += 1;
+            const questions = await tx.select().from(schema.libraryExamQuestions)
+              .where(eq(schema.libraryExamQuestions.examId, source.id))
+              .orderBy(asc(schema.libraryExamQuestions.position), asc(schema.libraryExamQuestions.id));
+            const bankIds = [...new Set(questions.map((q) => q.bankQuestionId).filter((id): id is number => id !== null))];
+            const ownBankIds = new Set<number>();
+            if (bankIds.length) {
+              const bankRows = await tx.select({ id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId })
+                .from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, bankIds));
+              for (const b of bankRows) if (b.ownerId === acting.teacherId) ownBankIds.add(b.id);
+            }
+            const [inserted] = await tx.insert(schema.libraryExams).values({
+              title: source.title,
+              examType: source.examType,
+              school: source.school,
+              province: source.province,
+              schoolYear: source.schoolYear,
+              status: source.status,
+              visibility: "private",
+              ownerId: acting.teacherId,
+              shareCode: null,
+              forkedFromExamId: source.id,
+              forkedFromKind: "library",
+              inferredGrade: source.inferredGrade ?? "",
+              inferredTerm: source.inferredTerm ?? "",
+              inferredDifficulty: source.inferredDifficulty ?? null,
+              coveredCodesJson: source.coveredCodesJson ?? "[]",
+            }).returning({ id: schema.libraryExams.id });
+            if (!inserted) continue;
+            for (const q of questions) {
+              await tx.insert(schema.libraryExamQuestions).values({
+                examId: inserted.id,
+                position: q.position,
+                questionType: q.questionType,
+                level: q.level,
+                promptTex: q.promptTex,
+                optionsJson: q.optionsJson,
+                answerTex: q.answerTex,
+                explanationTex: q.explanationTex,
+                notes: q.notes,
+                section: q.section ?? "",
+                sharedStemTex: q.sharedStemTex ?? "",
+                bankQuestionId: q.bankQuestionId !== null && ownBankIds.has(q.bankQuestionId) ? q.bankQuestionId : null,
+              });
+            }
+            libraryExamIds.push(inserted.id);
+            existingForkMap.set(forkKey, inserted.id);
+          } else {
+            const [source] = await tx.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, ref.id)).limit(1);
+            if (!source) continue;
+            totalFound += 1;
+            const rows = await tx.select({
+              position: schema.generatedExamQuestions.position,
+              bankQuestionId: schema.bankQuestions.id,
+              bankOwnerId: schema.bankQuestions.ownerId,
+              questionType: schema.bankQuestions.questionType,
+              level: schema.bankQuestions.level,
+              lesson: schema.bankQuestions.lesson,
+              promptTex: schema.bankQuestions.promptTex,
+              optionsJson: schema.bankQuestions.optionsJson,
+              answerTex: schema.bankQuestions.answerTex,
+              explanationTex: schema.bankQuestions.explanationTex,
+              sharedStemTex: schema.bankQuestions.sharedStemTex,
+            }).from(schema.generatedExamQuestions)
+              .innerJoin(schema.bankQuestions, eq(schema.generatedExamQuestions.bankQuestionId, schema.bankQuestions.id))
+              .where(eq(schema.generatedExamQuestions.examId, source.id))
+              .orderBy(asc(schema.generatedExamQuestions.position));
+            let matrixTitle = source.title;
+            if (source.matrixId !== null) {
+              const [matrix] = await tx.select({ title: schema.examMatrices.title })
+                .from(schema.examMatrices).where(eq(schema.examMatrices.id, source.matrixId)).limit(1);
+              if (matrix) matrixTitle = matrix.title;
+            }
+            const gradeNum = source.grade.match(/\b(10|11|12)\b/)?.[1] ?? "";
+            const [inserted] = await tx.insert(schema.libraryExams).values({
+              title: source.versionCode ? `${source.title} (Mã ${source.versionCode})` : source.title,
+              examType: examTypeFromGeneratedTitle(matrixTitle),
+              school,
+              province,
+              schoolYear: schoolYearOfDate(source.createdAt),
+              status: source.published ? "published" : "draft",
+              visibility: "private",
+              ownerId: acting.teacherId,
+              shareCode: null,
+              forkedFromExamId: source.id,
+              forkedFromKind: "generated",
+              inferredGrade: gradeNum,
+              inferredTerm: "",
+            }).returning({ id: schema.libraryExams.id });
+            if (!inserted) continue;
+            for (const row of rows) {
+              await tx.insert(schema.libraryExamQuestions).values({
+                examId: inserted.id,
+                position: row.position,
+                questionType: row.questionType,
+                level: row.level,
+                promptTex: row.promptTex,
+                optionsJson: row.optionsJson,
+                answerTex: row.answerTex,
+                explanationTex: row.explanationTex,
+                notes: row.lesson,
+                section: "",
+                sharedStemTex: row.sharedStemTex ?? "",
+                bankQuestionId: row.bankOwnerId === acting.teacherId ? row.bankQuestionId : null,
+              });
+            }
+            libraryExamIds.push(inserted.id);
+            existingForkMap.set(forkKey, inserted.id);
+          }
+        }
+        if (args.directShareId) {
+          await tx.update(schema.examDirectShares)
+            .set({ status: "claimed" })
+            .where(eq(schema.examDirectShares.id, args.directShareId));
+        } else if (targetBundleId !== null) {
+          const myEmails: string[] = [];
+          if (acting.teacher?.email) myEmails.push(normalizeEmail(acting.teacher.email));
+          if (acting.isOwner) {
+            const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
+            if (envOwner) myEmails.push(envOwner);
+            const [prof] = await tx.select({ contactEmail: schema.teacherProfiles.contactEmail }).from(schema.teacherProfiles).limit(1);
+            if (prof?.contactEmail?.trim()) myEmails.push(normalizeEmail(prof.contactEmail));
+          }
+          if (myEmails.length) {
+            await tx.update(schema.examDirectShares)
+              .set({ status: "claimed" })
+              .where(and(eq(schema.examDirectShares.bundleId, targetBundleId), inArray(schema.examDirectShares.recipientEmail, myEmails)));
+          }
+        }
+        return {
+          receivedCount: libraryExamIds.length,
+          skippedCount,
+          totalCount: totalFound,
+          firstLibraryExamId: libraryExamIds[0] ?? firstExistingId,
+          libraryExamIds,
+        };
+      });
+
+      const message = outcome.skippedCount > 0
+        ? `Đã nhận thành công ${outcome.receivedCount}/${outcome.totalCount} đề (bỏ qua ${outcome.skippedCount} đề đã có trong kho).`
+        : `Đã nhận thành công ${outcome.receivedCount}/${outcome.totalCount} đề vào thư viện của bạn.`;
+      await logTeacherWork(ctx, "Nhận gói đề chia sẻ", `${targetBundleCode || `#${args.directShareId ?? ""}`} · ${outcome.receivedCount}/${outcome.totalCount} đề`, acting.teacherId);
+      ctx.invalidateQueries();
+      return { ok: true as const, ...outcome, message };
+    },
+  }),
+
+  listIncomingDirectShares: defineAction({
+    description: "Lấy hộp thư Đề đồng nghiệp gửi đến qua email cho giáo viên đang đăng nhập.",
+    request: z.object({ teacherToken: z.string().optional() }),
+    response: z.object({
+      myEmail: z.string(),
+      shares: z.array(z.object({
+        directShareId: z.number(),
+        bundleId: z.number(),
+        code: z.string(),
+        title: z.string(),
+        senderName: z.string(),
+        examCount: z.number(),
+        totalQuestions: z.number(),
+        exams: z.array(z.object({ kind: z.enum(["library", "generated"]), examId: z.number(), title: z.string(), questionCount: z.number() })),
+        createdAt: z.number(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      const emails = new Set<string>();
+      if (acting.teacher?.email) emails.add(normalizeEmail(acting.teacher.email));
+      if (acting.isOwner) {
+        const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
+        if (envOwner) emails.add(envOwner);
+        const [prof] = await db.select({ contactEmail: schema.teacherProfiles.contactEmail }).from(schema.teacherProfiles).limit(1);
+        if (prof?.contactEmail?.trim()) emails.add(normalizeEmail(prof.contactEmail));
+      }
+      const emailList = [...emails];
+      if (!emailList.length) return { myEmail: "", shares: [] };
+      const rows = await db.select({
+        directShareId: schema.examDirectShares.id,
+        bundleId: schema.examDirectShares.bundleId,
+        senderTeacherId: schema.examDirectShares.senderTeacherId,
+        createdAt: schema.examDirectShares.createdAt,
+        code: schema.examShareBundles.code,
+        title: schema.examShareBundles.title,
+        examIdsJson: schema.examShareBundles.examIdsJson,
+        expiresAt: schema.examShareBundles.expiresAt,
+      }).from(schema.examDirectShares)
+        .innerJoin(schema.examShareBundles, eq(schema.examDirectShares.bundleId, schema.examShareBundles.id))
+        .where(and(inArray(schema.examDirectShares.recipientEmail, emailList), eq(schema.examDirectShares.status, "pending")))
+        .orderBy(desc(schema.examDirectShares.createdAt))
+        .limit(40);
+      const now = Date.now();
+      const shares = [];
+      for (const row of rows) {
+        if (row.expiresAt !== null && row.expiresAt < now) continue;
+        const refs = parseBundleExamRefs(row.examIdsJson);
+        const exams: Array<{ kind: "library" | "generated"; examId: number; title: string; questionCount: number }> = [];
+        let totalQuestions = 0;
+        for (const ref of refs) {
+          if (ref.kind === "library") {
+            const [ex] = await db.select({ id: schema.libraryExams.id, title: schema.libraryExams.title })
+              .from(schema.libraryExams).where(eq(schema.libraryExams.id, ref.id)).limit(1);
+            if (!ex) continue;
+            const [cnt] = await db.select({ total: count() }).from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.examId, ex.id));
+            const qc = cnt?.total ?? 0;
+            totalQuestions += qc;
+            exams.push({ kind: "library", examId: ex.id, title: ex.title, questionCount: qc });
+          } else {
+            const [ex] = await db.select({ id: schema.generatedExams.id, title: schema.generatedExams.title })
+              .from(schema.generatedExams).where(eq(schema.generatedExams.id, ref.id)).limit(1);
+            if (!ex) continue;
+            const [cnt] = await db.select({ total: count() }).from(schema.generatedExamQuestions).where(eq(schema.generatedExamQuestions.examId, ex.id));
+            const qc = cnt?.total ?? 0;
+            totalQuestions += qc;
+            exams.push({ kind: "generated", examId: ex.id, title: ex.title, questionCount: qc });
+          }
+        }
+        if (!exams.length) continue;
+        const senderName = await ownerDisplayName(ctx, row.senderTeacherId);
+        shares.push({
+          directShareId: row.directShareId,
+          bundleId: row.bundleId,
+          code: row.code,
+          title: row.title || `Gói ${exams.length} đề chia sẻ`,
+          senderName,
+          examCount: exams.length,
+          totalQuestions,
+          exams,
+          createdAt: row.createdAt,
+        });
+      }
+      return { myEmail: emailList[0] ?? "", shares };
+    },
+  }),
+
+  dismissDirectShare: defineAction({
+    description: "Ẩn/bỏ qua một mục đề đồng nghiệp gửi đến trong hộp thư Nhận đề chia sẻ.",
+    request: z.object({ directShareId: z.number().int().positive(), teacherToken: z.string().optional() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureExamBundleSchema(db);
+      const [direct] = await db.select().from(schema.examDirectShares).where(eq(schema.examDirectShares.id, args.directShareId)).limit(1);
+      if (!direct) return { ok: true as const };
+      const myEmails: string[] = [];
+      if (acting.teacher?.email) myEmails.push(normalizeEmail(acting.teacher.email));
+      if (acting.isOwner) {
+        const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
+        if (envOwner) myEmails.push(envOwner);
+        const [prof] = await db.select({ contactEmail: schema.teacherProfiles.contactEmail }).from(schema.teacherProfiles).limit(1);
+        if (prof?.contactEmail?.trim()) myEmails.push(normalizeEmail(prof.contactEmail));
+      }
+      if (!acting.isOwner && !myEmails.includes(normalizeEmail(direct.recipientEmail))) {
+        throw new Error("Bạn không có quyền ẩn mục này.");
+      }
+      await db.update(schema.examDirectShares).set({ status: "dismissed" }).where(eq(schema.examDirectShares.id, args.directShareId));
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 
