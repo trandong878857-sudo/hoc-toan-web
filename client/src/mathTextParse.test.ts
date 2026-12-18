@@ -60,7 +60,7 @@ describe("MathText & AdaptiveWrongHelp LaTeX leak protection", () => {
   });
 
   test("Mixed Vietnamese prose and bare math formulas never break Vietnamese text", () => {
-    const mixed = String.raw`Cho cấp số cộng u_n = u_1 + (n-1)d với d \ge 2 và đường thẳng d \parallel c.`;
+    const mixed = "Cho cấp số cộng u_n = u_1 + (n-1)d với d \\ge 2 và đường thẳng d \\parallel c.";
     const res = assertAllMathRendersWithKatex(mixed);
     expect(res.textJoined).toContain("Cho cấp số cộng");
     expect(res.textJoined).toContain("với");
