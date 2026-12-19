@@ -21,6 +21,7 @@ import { LegalPolicyPage, parseLegalPolicySlug } from "./LegalPolicyPages";
 import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
 import { CasioDrawer, useCasioEnabled } from "./CasioDrawer";
 import { CasioPracticeLab } from "./CasioPracticeLab";
+import { StorefrontCasioShowcase } from "./StorefrontCasioShowcase";
 import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate } from "./StudentCommitmentGate";
@@ -4315,7 +4316,7 @@ function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }
 // Không còn nhóm nút đăng nhập dưới giới thiệu (trùng header — Alpha
 // 13/12): đăng nhập/đăng ký chỉ ở header, mở màn chọn học sinh/giáo viên;
 // giáo viên tự đăng ký dịch vụ cơ bản ở mục riêng trên mặt tiền.
-function Storefront({ onLogin, onLibrary, editable = false }: { courses?: CourseSummary[]; onOpen?: (id: number) => void; onLogin?: (intent: AuthIntent) => void; onLibrary?: () => void; editable?: boolean }) {
+function Storefront({ onLogin, onLibrary, onCasioLab, editable = false }: { courses?: CourseSummary[]; onOpen?: (id: number) => void; onLogin?: (intent: AuthIntent) => void; onLibrary?: () => void; onCasioLab?: () => void; editable?: boolean }) {
   const compliance = usePublicComplianceConfig();
   const hideSalesUi = (compliance.data?.commerceMode ?? "review") === "hidden";
   const hideCourseSales = hideSalesUi || compliance.data?.enableCourseSales === false;
@@ -4349,22 +4350,25 @@ function Storefront({ onLogin, onLibrary, editable = false }: { courses?: Course
         {featureKeys.map(([titleKey, textKey]) => <article key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-point-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="p" /></article>)}
       </div>
     </SiteSection>
+    <StorefrontCasioShowcase onOpenCasioLab={onCasioLab} />
     <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={editable} className="storefront-exam-wrap">
       <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" multiline={false} />} cards={dynamicExamCards} editable={editable} />
     </SiteSection>
-    <SiteSection sectionKey="newsSection" label="Tin tức thi cử" blocks={blocks} editable={editable} className="storefront-news" ariaLabel="Tin tức">
-      <EditableSiteBlock blockKey="newsTitle" blocks={blocks} editable={editable} as="h2" />
-      {news.length ? <div className="storefront-news-list">
-        {news.map((item) => <article key={item.id} className="storefront-news-card">
-          <h3>{item.title}</h3>
-          {item.body ? <p>{item.body}</p> : null}
-          <small>
-            {item.source ? <>Nguồn: {item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a> : item.source}</> : item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a> : null}
-            {formatSiteDate(item.publishedAt) ? `${item.source || item.sourceUrl ? " · " : ""}${formatSiteDate(item.publishedAt)}` : ""}
-          </small>
-        </article>)}
-      </div> : <EditableSiteBlock blockKey="newsEmpty" blocks={blocks} editable={editable} as="p" className="storefront-news-empty" />}
-    </SiteSection>
+    {(news.length > 0 || editable) ? (
+      <SiteSection sectionKey="newsSection" label="Tin tức thi cử" blocks={blocks} editable={editable} className="storefront-news" ariaLabel="Tin tức">
+        <EditableSiteBlock blockKey="newsTitle" blocks={blocks} editable={editable} as="h2" />
+        {news.length ? <div className="storefront-news-list">
+          {news.map((item) => <article key={item.id} className="storefront-news-card">
+            <h3>{item.title}</h3>
+            {item.body ? <p>{item.body}</p> : null}
+            <small>
+              {item.source ? <>Nguồn: {item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a> : item.source}</> : item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a> : null}
+              {formatSiteDate(item.publishedAt) ? `${item.source || item.sourceUrl ? " · " : ""}${formatSiteDate(item.publishedAt)}` : ""}
+            </small>
+          </article>)}
+        </div> : <EditableSiteBlock blockKey="newsEmpty" blocks={blocks} editable={editable} as="p" className="storefront-news-empty" />}
+      </SiteSection>
+    ) : null}
     <SiteSection sectionKey="librarySection" label="Thư viện đề thi" blocks={blocks} editable={editable} id="thu-vien-de-thi" className="library-stats" ariaLabel="Thư viện đề thi">
       <EditableSiteBlock blockKey="libraryTitle" blocks={blocks} editable={editable} as="h2" />
       <EditableSiteBlock blockKey="introInfo" blocks={blocks} editable={editable} as="p" className="storefront-block-text" />
@@ -4892,7 +4896,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   return <>
     <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
-    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} editable={ownerPreview} /></div>
+    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} onCasioLab={openCasioLab} editable={ownerPreview} /></div>
     <CasioDrawer />
     <SiteFooter editable={ownerPreview} />
   </>;

@@ -336,3 +336,62 @@ describe("hợp nhất trên DB production bản KNTT cũ (05df50a)", () => {
     expect(row.steps_580_tex).toBe("MENU 1");
   });
 });
+
+
+describe("đồng bộ Kho video & số đếm Mặt tiền (Casio song ánh 580/880 + video khóa học)", () => {
+  test("listSolutionVideos trả đủ cặp video Casio V2 và video khóa học, khớp 100% với getSiteContent.stats.videoCount", async () => {
+    const { db } = createMigratedTestDb({ foreignKeys: false });
+    const ownerCtx = fakeCtx(db, true);
+
+    // 1 khóa học đã xuất bản có 2 video bài giảng
+    const [course] = await db.insert(schema.courses).values({
+      title: "Toán 12 Thực chiến",
+      grade: "Lớp 12",
+      status: "published",
+      ownerId: 0,
+    }).returning();
+    await db.insert(schema.lessons).values([
+      { courseId: course!.id, title: "Bài 1: Cực trị", position: 1, videoUrl: "https://example.com/v1.mp4" },
+      { courseId: course!.id, title: "Bài 2: Tích phân", position: 2, videoUrl: "https://example.com/v2.mp4" },
+    ]);
+
+    // 2 cặp bài bấm máy Casio song ánh (2 * 2 = 4 clip)
+    await db.insert(schema.casioSkills).values([
+      {
+        code: "mat-cau-4-diem-v2",
+        skillCode: "BM_V2_01",
+        title: "Mặt cầu qua 4 điểm bằng Hệ 4 ẩn",
+        topic: "Toán 12 · Oxyz",
+        promptTex: "Viết phương trình mặt cầu qua 4 điểm.",
+        calculatorsJson: JSON.stringify({
+          fx580vnx: { videoUrl: "/casio-videos/mc_580.mp4", stepsTex: "MENU → 9 → 1 → 4", keys: ["menu", "9", "1", "4"] },
+          fx880btg: { videoUrl: "/casio-videos/mc_880.mp4", stepsTex: "HOME → Equation → 4 ẩn", keys: ["menu", "9", "1", "4"] },
+        }),
+        showOnStorefront: 1,
+        sortOrder: 1,
+      },
+      {
+        code: "oxyz-cheo-nhau-v2",
+        skillCode: "BM_V2_02",
+        title: "Khoảng cách 2 đường chéo nhau Oxyz",
+        topic: "Toán 12 · Oxyz",
+        promptTex: "Tính khoảng cách 2 đường thẳng chéo nhau.",
+        calculatorsJson: JSON.stringify({
+          fx580vnx: { videoUrl: "/casio-videos/kc_580.mp4", stepsTex: "MENU → 5 → VctA", keys: ["menu", "5"] },
+          fx880btg: { videoUrl: "/casio-videos/kc_880.mp4", stepsTex: "HOME → Vector", keys: ["menu", "5"] },
+        }),
+        showOnStorefront: 1,
+        sortOrder: 2,
+      },
+    ]);
+
+    const lib = await Actions.listSolutionVideos.handler(ownerCtx, {});
+    expect(lib.courseLessonVideos.length).toBe(2);
+    expect(lib.casioVideos.length).toBe(2);
+    expect(lib.casioClipCount).toBe(4);
+    expect(lib.totalVideoCount).toBe(6);
+
+    const site = await Actions.getSiteContent.handler(ownerCtx, {});
+    expect(site.stats.videoCount).toBe(lib.totalVideoCount);
+  });
+});

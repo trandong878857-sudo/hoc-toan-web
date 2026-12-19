@@ -18049,7 +18049,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
   }),
 
   listSolutionVideos: defineAction({
-    description: "Liệt kê kho video kèm thống kê lượt xem và lượt thả tim của học sinh.",
+    description: "Liệt kê kho video hợp nhất: video bài giải/bài học trong kho, video bài giảng trong khóa học và các cặp video bấm máy Casio song ánh (fx-580VN X & fx-880BTG).",
     request: z.object({ teacherToken: z.string().optional() }),
     response: z.object({
       videos: z.array(z.object({
@@ -18060,6 +18060,37 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         visibility: z.enum(["public", "private"]), bankQuestionId: z.number().nullable(), ownerId: z.number(),
         url: z.string().nullable(), likeCount: z.number(), createdAt: z.string(),
       })),
+      casioVideos: z.array(z.object({
+        id: z.number(),
+        code: z.string(),
+        topic: z.string(),
+        badge: z.string(),
+        title: z.string(),
+        promptTex: z.string(),
+        expectedTex: z.string(),
+        tipTex: z.string(),
+        steps580Tex: z.string(),
+        steps880Tex: z.string(),
+        keys580: z.array(z.string()),
+        keys880: z.array(z.string()),
+        video580Url: z.string().nullable(),
+        video880Url: z.string().nullable(),
+        showOnStorefront: z.boolean(),
+        sortOrder: z.number(),
+        updatedAt: z.string(),
+      })).default([]),
+      courseLessonVideos: z.array(z.object({
+        id: z.number(),
+        courseId: z.number(),
+        courseTitle: z.string(),
+        grade: z.string(),
+        title: z.string(),
+        summary: z.string(),
+        url: z.string(),
+        updatedAt: z.string(),
+      })).default([]),
+      totalVideoCount: z.number().default(0),
+      casioClipCount: z.number().default(0),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -18106,7 +18137,133 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         likeCount: likeCountByVideo.get(row.id) ?? 0,
         createdAt: row.createdAt.toISOString(),
       })));
-      return { videos };
+
+      // Đồng bộ video bài giảng gắn trong các khóa học đã xuất bản (cùng nguồn với Mặt tiền)
+      const courseVideoRows = await db.select({
+        id: schema.lessons.id,
+        courseId: schema.courses.id,
+        courseTitle: schema.courses.title,
+        grade: schema.courses.grade,
+        title: schema.lessons.title,
+        summary: schema.lessons.summary,
+        videoBlobKey: schema.lessons.videoBlobKey,
+        videoUrl: schema.lessons.videoUrl,
+        createdAt: schema.lessons.createdAt,
+      }).from(schema.lessons)
+        .innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
+        .where(and(
+          isOwnerViewer
+            ? eq(schema.courses.ownerId, 0)
+            : and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0)),
+          or(isNotNull(schema.lessons.videoBlobKey), and(isNotNull(schema.lessons.videoUrl), ne(schema.lessons.videoUrl, ""))),
+        ))
+        .orderBy(asc(schema.courses.grade), asc(schema.courses.id), asc(schema.lessons.position));
+
+      const courseLessonVideos = (await Promise.all(courseVideoRows.map(async (row) => {
+        const resolvedUrl = row.videoBlobKey
+          ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 })
+          : (row.videoUrl?.trim() ?? "");
+        if (!resolvedUrl) return null;
+        return {
+          id: row.id,
+          courseId: row.courseId,
+          courseTitle: row.courseTitle,
+          grade: row.grade,
+          title: row.title,
+          summary: row.summary,
+          url: resolvedUrl,
+          updatedAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : new Date(row.createdAt).toISOString(),
+        };
+      }))).filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+      // Đồng bộ toàn bộ cặp video bấm máy Casio song ánh (fx-580VN X & fx-880BTG) từ casio_skills
+      ensureCasioSkillsSchema(db);
+      const casioRows = await db.select().from(schema.casioSkills)
+        .orderBy(asc(schema.casioSkills.sortOrder), asc(schema.casioSkills.id));
+      const linkedSolVideoIds = [...new Set(casioRows.map((r) => r.videoId).filter((id): id is number => id !== null && id > 0))];
+      const linkedVideoUrlById = new Map<number, string>();
+      if (linkedSolVideoIds.length) {
+        const linkedRows = await db.select({
+          id: schema.solutionVideos.id,
+          videoBlobKey: schema.solutionVideos.videoBlobKey,
+          videoUrl: schema.solutionVideos.videoUrl,
+        }).from(schema.solutionVideos).where(inArray(schema.solutionVideos.id, linkedSolVideoIds));
+        for (const v of linkedRows) {
+          const url = v.videoBlobKey
+            ? await ctx.blobs.getUrl(v.videoBlobKey, { public: true }).catch(() => v.videoUrl?.trim() ?? "")
+            : (v.videoUrl?.trim() ?? "");
+          if (url) linkedVideoUrlById.set(v.id, url);
+        }
+      }
+      const parseKeysArr = (raw: string): string[] => {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : [];
+        } catch {
+          return [];
+        }
+      };
+      const casioVideos: Array<{
+        id: number; code: string; topic: string; badge: string; title: string;
+        promptTex: string; expectedTex: string; tipTex: string;
+        steps580Tex: string; steps880Tex: string;
+        keys580: string[]; keys880: string[];
+        video580Url: string | null; video880Url: string | null;
+        showOnStorefront: boolean; sortOrder: number; updatedAt: string;
+      }> = [];
+      let casioClipCount = 0;
+      for (const row of casioRows) {
+        let calcObj: Record<string, { videoUrl?: unknown; stepsTex?: unknown; keys?: unknown } | null> = {};
+        try {
+          const parsed: unknown = row.calculatorsJson ? JSON.parse(row.calculatorsJson) : null;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            calcObj = parsed as typeof calcObj;
+          }
+        } catch { /* ignore malformed calculatorsJson */ }
+        const v580Raw = typeof calcObj.fx580vnx?.videoUrl === "string" ? calcObj.fx580vnx.videoUrl.trim() : "";
+        const v880Raw = typeof calcObj.fx880btg?.videoUrl === "string" ? calcObj.fx880btg.videoUrl.trim() : "";
+        const directRowVideoUrl = row.videoUrl?.trim() ?? "";
+        const fallbackVideoUrl = directRowVideoUrl || (row.videoId !== null ? (linkedVideoUrlById.get(row.videoId) ?? "") : "");
+        const video580Url = v580Raw || fallbackVideoUrl || null;
+        const video880Url = v880Raw || null;
+        if (!video580Url && !video880Url) continue;
+        if (video580Url) casioClipCount += 1;
+        if (video880Url) casioClipCount += 1;
+        const steps580Tex = (typeof calcObj.fx580vnx?.stepsTex === "string" && calcObj.fx580vnx.stepsTex.trim())
+          ? calcObj.fx580vnx.stepsTex.trim()
+          : (row.steps580Tex || row.steps580TexKntt || "");
+        const steps880Tex = (typeof calcObj.fx880btg?.stepsTex === "string" && calcObj.fx880btg.stepsTex.trim())
+          ? calcObj.fx880btg.stepsTex.trim()
+          : (row.steps880Tex || row.steps880TexKntt || "");
+        const keys580 = Array.isArray(calcObj.fx580vnx?.keys) && calcObj.fx580vnx.keys.length
+          ? calcObj.fx580vnx.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+          : (() => { const a = parseKeysArr(row.keys580Json); return a.length ? a : parseKeysArr(row.keys580JsonKntt); })();
+        const keys880 = Array.isArray(calcObj.fx880btg?.keys) && calcObj.fx880btg.keys.length
+          ? calcObj.fx880btg.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+          : (() => { const a = parseKeysArr(row.keys880Json); return a.length ? a : parseKeysArr(row.keys880JsonKntt); })();
+        casioVideos.push({
+          id: row.id,
+          code: row.code || row.skillCode || `casio-${row.id}`,
+          topic: row.topic || (row.grade ? `Toán ${row.grade}${row.chapterTitle ? ` · ${row.chapterTitle}` : ""}` : "Bấm máy Casio"),
+          badge: row.badge || (row.lessonTitle ? row.lessonTitle : ""),
+          title: row.title,
+          promptTex: row.promptTex,
+          expectedTex: row.expectedTex,
+          tipTex: row.tipTex,
+          steps580Tex,
+          steps880Tex,
+          keys580,
+          keys880,
+          video580Url,
+          video880Url,
+          showOnStorefront: Boolean(row.showOnStorefront || row.storefrontFeatured),
+          sortOrder: row.sortOrder,
+          updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
+        });
+      }
+
+      const totalVideoCount = videos.length + courseLessonVideos.length + casioClipCount;
+      return { videos, casioVideos, courseLessonVideos, totalVideoCount, casioClipCount };
     },
   }),
 
@@ -19637,6 +19794,30 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           eq(schema.solutionVideos.visibility, "public"),
           or(isNotNull(schema.solutionVideos.videoBlobKey), and(isNotNull(schema.solutionVideos.videoUrl), ne(schema.solutionVideos.videoUrl, ""))),
         ));
+      // Đếm thêm toàn bộ video bấm máy Casio song ánh (fx-580VN X & fx-880BTG) trong casio_skills
+      // để số đếm Mặt tiền khớp 100% với Kho video.
+      ensureCasioSkillsSchema(db);
+      const casioSkillVideoRows = await db.select({
+        calculatorsJson: schema.casioSkills.calculatorsJson,
+        videoId: schema.casioSkills.videoId,
+        videoUrl: schema.casioSkills.videoUrl,
+      }).from(schema.casioSkills);
+      let casioTwinClipCount = 0;
+      for (const r of casioSkillVideoRows) {
+        let has580 = false;
+        let has880 = false;
+        try {
+          const parsed: unknown = r.calculatorsJson ? JSON.parse(r.calculatorsJson) : null;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const obj = parsed as Record<string, { videoUrl?: unknown } | null>;
+            if (typeof obj.fx580vnx?.videoUrl === "string" && obj.fx580vnx.videoUrl.trim()) has580 = true;
+            if (typeof obj.fx880btg?.videoUrl === "string" && obj.fx880btg.videoUrl.trim()) has880 = true;
+          }
+        } catch { /* ignore */ }
+        if (!has580 && ((r.videoUrl && r.videoUrl.trim()) || r.videoId !== null)) has580 = true;
+        if (has580) casioTwinClipCount += 1;
+        if (has880) casioTwinClipCount += 1;
+      }
       return {
         blocks,
         news: newsRows.map(siteNewsOut),
@@ -19644,7 +19825,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           examCount: publishedExams.length,
           questionCount: libraryQuestions?.c ?? 0,
           bankQuestionCount: bankQuestions?.c ?? 0,
-          videoCount: (lessonVideos?.c ?? 0) + (solutionVideos?.c ?? 0),
+          videoCount: (lessonVideos?.c ?? 0) + (solutionVideos?.c ?? 0) + casioTwinClipCount,
           courseCount: publishedCourses?.c ?? 0,
           graduationExamCount: publishedExams.filter((exam) => exam.examType.toLocaleLowerCase("vi").includes("tốt nghiệp")).length,
           vactExamCount: publishedExams.filter((exam) => {

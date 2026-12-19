@@ -9314,3 +9314,413 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+
+
+/* ===== VÁ TRÀN KHUNG CÔNG THỨC, CHIP BƯỚC BẤM MÁY & KHỬ VỆT ĐEN ===== */
+.casio-lab-card,
+.casio-skill-admin-card,
+.casio-twin-video-card,
+.casio-ref-modal,
+.bento-casio-card {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.casio-lab-card,
+.casio-skill-admin-card,
+.casio-twin-video-card {
+  overflow: hidden;
+}
+.casio-lab-prompt,
+.casio-lab-answer,
+.casio-lab-tip,
+.casio-ref-tip {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  line-height: 1.8;
+}
+.casio-lab-tip {
+  margin: 6px 0 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, #f59e0b 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 32%, var(--border));
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.casio-lab-card .katex-display,
+.casio-skill-admin-card .katex-display,
+.casio-twin-video-card .katex-display,
+.casio-ref-modal .katex-display,
+.bento-casio-card .katex-display,
+.casio-lab-steps .math-formula.display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  line-height: 1.65;
+  padding: 4px 0;
+}
+.casio-lab-card .math-formula.inline,
+.casio-skill-admin-card .math-formula.inline,
+.casio-twin-video-card .math-formula.inline,
+.casio-ref-modal .math-formula.inline,
+.bento-casio-card .math-formula.inline {
+  max-width: 100%;
+  vertical-align: middle;
+}
+.casio-lab-card .katex .mfrac,
+.casio-skill-admin-card .katex .mfrac,
+.casio-twin-video-card .katex .mfrac,
+.casio-ref-modal .katex .mfrac {
+  margin-inline: 2px;
+}
+
+/* Dải chip bước bấm máy tự động xuống dòng (flex-wrap), tuyệt đối không tràn viền hay tạo nền đen */
+.casio-lab-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  line-height: 1.65;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.casio-steps-heading {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--accent);
+  letter-spacing: 0.01em;
+}
+.casio-steps-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.casio-steps-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.casio-step-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, var(--border));
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.casio-step-chip .tex-content {
+  display: inline;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+.casio-step-arrow {
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 0.85rem;
+  user-select: none;
+}
+
+/* Gỡ triệt để mọi nền đen đặc (code, pre, katex-error, svg lỗi) trong thẻ Casio */
+.casio-lab-steps code,
+.casio-lab-steps pre,
+.casio-lab-card code,
+.casio-skill-admin-card code,
+.casio-twin-video-card code {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.casio-lab-card .katex-error,
+.casio-skill-admin-card .katex-error,
+.casio-twin-video-card .katex-error,
+.casio-ref-modal .katex-error {
+  background: color-mix(in srgb, #f59e0b 12%, var(--surface)) !important;
+  color: var(--text) !important;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.casio-lab-card .math-formula .katex svg,
+.casio-skill-admin-card .math-formula .katex svg,
+.casio-twin-video-card .math-formula .katex svg,
+.casio-ref-modal .math-formula .katex svg {
+  max-height: 2.2em;
+}
+
+/* ===== KHO VIDEO HỢP NHẤT (46 VIDEO CASIO SONG ÁNH + BÀI GIẢNG + BÀI GIẢI) ===== */
+.video-category-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.video-category-tabs button {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.video-category-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.casio-twin-video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
+}
+.casio-twin-video-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.casio-twin-video-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.casio-twin-video-title {
+  margin: 4px 0 2px;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.casio-twin-video-player {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0;
+}
+
+/* ===== MẶT TIỀN: SEXY CASIO BENTO SHOWCASE ===== */
+.bento-casio-showcase {
+  margin: 28px 0 34px;
+  padding: 24px 22px;
+  border-radius: 20px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 13%, transparent), transparent 52%),
+    radial-gradient(circle at bottom left, color-mix(in srgb, #10b981 10%, transparent), transparent 48%),
+    var(--surface);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+}
+.bento-casio-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.bento-casio-kicker {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 850;
+  letter-spacing: 0.05em;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.bento-casio-header h2 {
+  margin: 0 0 6px;
+  font-size: clamp(1.25rem, 2.5vw, 1.65rem);
+  line-height: 1.28;
+}
+.bento-casio-header p {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.92rem;
+  max-width: 680px;
+  line-height: 1.55;
+}
+.bento-casio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.bento-casio-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 980px) {
+  .bento-casio-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .bento-casio-showcase {
+    padding: 18px 14px;
+  }
+  .bento-casio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.bento-casio-card {
+  position: relative;
+  padding: 16px 17px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+.bento-casio-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.1);
+}
+.bento-casio-card.accent-indigo {
+  background: linear-gradient(155deg, color-mix(in srgb, #6366f1 9%, var(--surface)), var(--surface) 60%);
+}
+.bento-casio-card.accent-amber {
+  background: linear-gradient(155deg, color-mix(in srgb, #f59e0b 10%, var(--surface)), var(--surface) 60%);
+}
+.bento-casio-card.accent-cyan {
+  background: linear-gradient(155deg, color-mix(in srgb, #0ea5e9 10%, var(--surface)), var(--surface) 60%);
+}
+.bento-casio-card.accent-emerald {
+  background: linear-gradient(155deg, color-mix(in srgb, #10b981 10%, var(--surface)), var(--surface) 60%);
+}
+.bento-casio-card.accent-rose {
+  background: linear-gradient(155deg, color-mix(in srgb, #f43f5e 9%, var(--surface)), var(--surface) 60%);
+}
+.bento-casio-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bento-badge-grade {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+.bento-badge-time {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--dim);
+  border: 1px solid var(--border);
+}
+.bento-badge-tag {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.bento-casio-card h3 {
+  margin: 2px 0 0;
+  font-size: 1.02rem;
+  line-height: 1.38;
+}
+.bento-casio-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--dim);
+  flex: 1 1 auto;
+}
+.bento-casio-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.bento-play-btn {
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+.bento-play-btn:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.bento-try-btn {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bento-try-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.bento-casio-launchpad {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 14%, var(--surface)), var(--surface) 75%);
+}
+.bento-launchpad-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.bento-launchpad-btns button {
+  padding: 9px 10px;
+  font-size: 0.83rem;
+}
+.bento-launchpad-link {
+  align-self: flex-start;
+  padding: 2px 0;
+  font-size: 0.83rem;
+  font-weight: 700;
+}

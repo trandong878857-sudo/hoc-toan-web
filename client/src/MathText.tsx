@@ -455,22 +455,40 @@ function renderWithMathJax(value: string, display: boolean) {
   return adaptor.outerHTML(node);
 }
 
+function sanitizeMathForKatex(raw: string): string {
+  return raw
+    .replace(/\u2022/g, " \\cdot ")
+    .replace(/\u00d7/g, " \\times ")
+    .replace(/\u00f7/g, " \\div ")
+    .replace(/\u2264/g, " \\le ")
+    .replace(/\u2265/g, " \\ge ")
+    .replace(/\u2260/g, " \\ne ")
+    .replace(/\u00b1/g, " \\pm ")
+    .replace(/\u221e/g, " \\infty ")
+    .replace(/\u2192/g, " \\to ")
+    .replace(/\u21d2/g, " \\Rightarrow ")
+    .replace(/\u21d4/g, " \\Leftrightarrow ")
+    .replace(/\u2212/g, "-")
+    .replace(/\\text\{([^{}]*)\}/g, (_m, inner: string) => `\\text{${inner.replace(/#/g, "\\#")}}`);
+}
+
 function RenderedFormula({ value, display }: { value: string; display: boolean }) {
   const rendered = useMemo(() => {
+    const cleaned = sanitizeMathForKatex(value);
     try {
       return {
         engine: "katex",
-        html: katex.renderToString(value, {
+        html: katex.renderToString(cleaned, {
           displayMode: display,
           throwOnError: true,
-          strict: "warn",
+          strict: "ignore",
           trust: false,
           output: "htmlAndMathml",
         }),
       } as const;
     } catch {
       try {
-        return { engine: "mathjax", html: renderWithMathJax(value, display) } as const;
+        return { engine: "mathjax", html: renderWithMathJax(cleaned, display) } as const;
       } catch {
         return { engine: "plain", html: "" } as const;
       }

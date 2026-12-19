@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
@@ -215,6 +215,245 @@ const CASIO_KEY_LABELS: Record<string, string> = {
   on: "ON",
 };
 
+/**
+ * Tách chuỗi hướng dẫn bấm máy (`stepsTex`) theo mũi tên `\to` / `→` / `->` thành
+ * từng dòng gồm các chip thao tác ngắn gọn để xuống dòng tự nhiên (`flex-wrap: wrap`)
+ * trong thẻ 3 cột, không bị KaTeX gom thành 1 khối inline dài đâm tràn viền thẻ.
+ */
+export function splitCasioStepsIntoLines(stepsTex: string): string[][] {
+  const raw = String(stepsTex ?? "").replace(/\r\n/g, "\n").trim();
+  if (!raw) return [];
+
+  // Nếu một đoạn $...$ chứa chuỗi phím nối bằng \to / \rightarrow / → (không phải \lim)
+  // thì tháo vỏ $...$ bên ngoài để mỗi phím tách thành 1 chip riêng, tránh tràn ngang.
+  const unwrapped = raw.replace(/\$([^$]+)\$/g, (whole, inner: string) => {
+    const hasArrow = /\\(?:long)?rightarrow\b|\\to\b|→|->/.test(inner);
+    if (!hasArrow) return whole;
+    if (/\\lim\b/.test(inner)) return whole;
+    const arrowCount = (inner.match(/\\(?:long)?rightarrow\b|\\to\b|→|->/g) ?? []).length;
+    const looksLikeKeyChain =
+      arrowCount >= 2 ||
+      /^\s*(?:\\text\{)?\s*(?:MENU|HOME|SHIFT|OPTN|TOOLS|ALPHA|CALC|AC|EXE|STAT|EQN|TABLE|VECTOR|Vct|Bước)\b/i.test(inner);
+    if (!looksLikeKeyChain) return whole;
+    return inner
+      .replace(/\\text\{([^{}]*)\}/g, "$1")
+      .replace(/\\(?:long)?rightarrow\b|\\to\b|-->|->/g, " → ");
+  });
+
+  // Tách dòng tại \n hoặc mốc "Bước 2:" sau dấu chấm/chấm phẩy.
+  const lineSplit = unwrapped
+    .replace(/([.;])\s+(?=Bước\s*\d+)/gi, "$1\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const splitLineOnArrows = (line: string): string[] => {
+    const tokens: string[] = [];
+    let buf = "";
+    let inMath = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i]!;
+      if (ch === "$" && (i === 0 || line[i - 1] !== "\\")) {
+        inMath = !inMath;
+        buf += ch;
+        continue;
+      }
+      if (!inMath) {
+        const rest = line.slice(i);
+        const arrowMatch = /^(?:\\longrightarrow\b|\\rightarrow\b|\\to\b|→|-->|->)/.exec(rest);
+        if (arrowMatch) {
+          if (buf.trim()) tokens.push(buf.trim());
+          buf = "";
+          i += arrowMatch[0].length - 1;
+          continue;
+        }
+      }
+      buf += ch;
+    }
+    if (buf.trim()) tokens.push(buf.trim());
+    return tokens
+      .map((tok) =>
+        tok
+          .replace(/^`+|`+$/g, "")
+          .replace(/`([^`\n]+)`/g, "$1")
+          .replace(/^[,;·]+\s*/, "")
+          .trim(),
+      )
+      .filter(Boolean);
+  };
+
+  return lineSplit.map(splitLineOnArrows).filter((line) => line.length > 0);
+}
+
+function tokenNeedsMathText(token: string): boolean {
+  return /\$|\\[A-Za-z]+|[_^]/.test(token);
+}
+
+export type CasioTwinVideoItem = ApiResponse<typeof api, "listSolutionVideos">["casioVideos"][number];
+
+/**
+ * Thẻ Video bấm máy Casio song ánh (fx-580VN X & fx-880BTG) dùng chung cho
+ * Kho video của Giáo viên và Học sinh: chuyển tab mượt giữa 2 đời máy ngay trên thẻ,
+ * kèm dải bước chip xuống dòng gọn đẹp, đề bài liên quan và nút thử bấm trên máy ảo.
+ */
+export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
+  const defaultModel: CasioModel = item.video580Url ? "580" : "880";
+  const [model, setModel] = useState<CasioModel>(defaultModel);
+  const [showDetail, setShowDetail] = useState(false);
+
+  const activeUrl = model === "580" ? (item.video580Url || item.video880Url) : (item.video880Url || item.video580Url);
+  const activeSteps = model === "580" ? (item.steps580Tex || item.steps880Tex) : (item.steps880Tex || item.steps580Tex);
+  const activeKeys = model === "580" ? (item.keys580.length ? item.keys580 : item.keys880) : (item.keys880.length ? item.keys880 : item.keys580);
+  const yt = activeUrl ? youtubeEmbedUrl(activeUrl) : null;
+  const clipCount = (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0);
+
+  return (
+    <article className="casio-twin-video-card">
+      <div className="casio-twin-video-head">
+        <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
+          <span className="library-chip strong">{item.topic}</span>
+          {item.badge ? <span className="library-chip">{item.badge}</span> : null}
+          <span className="library-chip">🎬 {clipCount === 2 ? "Song ánh 580 & 880" : model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
+        </div>
+        <div className="casio-model-tabs" role="tablist" aria-label={`Chọn đời máy cho video ${item.title}`}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={model === "580"}
+            className={model === "580" ? "active" : ""}
+            disabled={!item.video580Url}
+            title={item.video580Url ? "Xem bản Casio fx-580VN X" : "Chưa có video bản fx-580VN X"}
+            onClick={() => setModel("580")}
+          >
+            fx-580VN X
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={model === "880"}
+            className={model === "880" ? "active" : ""}
+            disabled={!item.video880Url}
+            title={item.video880Url ? "Xem bản Casio fx-880BTG" : "Chưa có video bản fx-880BTG"}
+            onClick={() => setModel("880")}
+          >
+            fx-880BTG
+          </button>
+        </div>
+      </div>
+
+      <h4 className="casio-twin-video-title"><MathText>{item.title}</MathText></h4>
+
+      {activeUrl ? (
+        <div className="casio-twin-video-player">
+          {yt ? (
+            <iframe
+              key={`${item.code}-${model}`}
+              src={yt}
+              title={`${item.title} (${model === "580" ? "fx-580VN X" : "fx-880BTG"})`}
+              className="casio-lab-video"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          ) : (
+            <video
+              key={`${item.code}-${model}`}
+              src={activeUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="casio-lab-video"
+            />
+          )}
+        </div>
+      ) : null}
+
+      <div className="casio-lab-prompt" style={{ marginTop: 6 }}>
+        <b>Đề bài mẫu:</b> <MathText>{item.promptTex}</MathText>
+      </div>
+
+      {activeSteps ? (
+        <CasioStepsChips label={model === "580" ? "fx-580VN X" : "fx-880BTG"} stepsTex={activeSteps} />
+      ) : null}
+
+      {showDetail ? (
+        <>
+          {item.expectedTex ? (
+            <div className="casio-lab-answer">
+              <b>Đáp số:</b> <MathText>{item.expectedTex}</MathText>
+            </div>
+          ) : null}
+          {item.tipTex ? (
+            <div className="casio-lab-tip">
+              💡 <MathText>{item.tipTex}</MathText>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
+      <div className="row-actions" style={{ marginTop: 8, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => {
+            if (activeKeys.length > 0) {
+              sendCasioHighlight(activeKeys, { model, label: item.title });
+            } else {
+              openCasioDrawer({ model });
+            }
+          }}
+        >
+          ✨ Bấm thử trên máy {model === "580" ? "580" : "880"}
+        </button>
+        {(item.expectedTex || item.tipTex) ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setShowDetail((v) => !v)}
+          >
+            {showDetail ? "Ẩn đáp số & mẹo" : "Xem đáp số & mẹo"}
+          </button>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+/** Hiển thị chuỗi hướng dẫn bấm máy dưới dạng dải chip tự động xuống dòng, không bao giờ tràn viền hay tạo vệt đen. */
+export function CasioStepsChips({
+  stepsTex,
+  label,
+  className = "",
+}: {
+  stepsTex: string;
+  label?: string;
+  className?: string;
+}) {
+  const lines = useMemo(() => splitCasioStepsIntoLines(stepsTex), [stepsTex]);
+  if (!lines.length) return null;
+
+  return (
+    <div className={`casio-lab-steps ${className}`.trim()}>
+      {label ? <span className="casio-steps-heading">{label}:</span> : null}
+      <div className="casio-steps-lines">
+        {lines.map((tokens, lineIdx) => (
+          <div key={lineIdx} className="casio-steps-flow">
+            {tokens.map((tok, tokIdx) => (
+              <Fragment key={`${lineIdx}-${tokIdx}`}>
+                {tokIdx > 0 ? (
+                  <span className="casio-step-arrow" aria-hidden="true">→</span>
+                ) : null}
+                <span className="casio-step-chip">
+                  {tokenNeedsMathText(tok) ? <MathText allowTables={false}>{tok}</MathText> : tok}
+                </span>
+              </Fragment>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Dải phím chip đồng bộ theo đời máy đang chọn (calculators[activeModel].keys). */
 export function CasioKeyStrip({
   keys,
@@ -415,9 +654,7 @@ export function CasioSkillReferenceStrip({
                 <span className="casio-ref-section-label">
                   Thao tác {model === "580" ? "Casio fx-580VN X" : "Casio fx-880BTG"}
                 </span>
-                <div className="casio-lab-steps">
-                  <MathText>{activeStepsTex}</MathText>
-                </div>
+                <CasioStepsChips stepsTex={activeStepsTex} />
                 <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
               </div>
 
@@ -907,21 +1144,17 @@ function KnttCasioScannerPanel() {
                             </div>
 
                             <div className="casio-skill-preview" style={{ marginTop: 6 }}>
-                              <p className="casio-lab-steps" style={{ margin: "0 0 6px" }}>
-                                <b>fx-580VN X:</b> <MathText>{draftState.draft.steps580Tex}</MathText>
-                              </p>
-                              <p className="casio-lab-steps" style={{ margin: "0 0 6px" }}>
-                                <b>fx-880BTG:</b> <MathText>{draftState.draft.steps880Tex}</MathText>
-                              </p>
+                              <CasioStepsChips label="fx-580VN X" stepsTex={draftState.draft.steps580Tex} />
+                              <CasioStepsChips label="fx-880BTG" stepsTex={draftState.draft.steps880Tex} />
                               {draftState.draft.expectedTex ? (
                                 <div className="casio-lab-answer" style={{ margin: "6px 0" }}>
                                   <b>Đáp số:</b> <MathText>{draftState.draft.expectedTex}</MathText>
                                 </div>
                               ) : null}
                               {draftState.draft.tipTex ? (
-                                <p className="form-note" style={{ margin: "4px 0 0" }}>
+                                <div className="casio-lab-tip">
                                   💡 <MathText>{draftState.draft.tipTex}</MathText>
-                                </p>
+                                </div>
                               ) : null}
                             </div>
 
@@ -1464,14 +1697,10 @@ export function CasioSkillsManagerPanel({
                 <MathText>{promptTex || "(Chưa nhập đề bài)"}</MathText>
               </div>
               {steps580Tex ? (
-                <p className="casio-lab-steps">
-                  <b>fx-580VN X:</b> <MathText>{steps580Tex}</MathText>
-                </p>
+                <CasioStepsChips label="fx-580VN X" stepsTex={steps580Tex} />
               ) : null}
               {steps880Tex ? (
-                <p className="casio-lab-steps">
-                  <b>fx-880BTG:</b> <MathText>{steps880Tex}</MathText>
-                </p>
+                <CasioStepsChips label="fx-880BTG" stepsTex={steps880Tex} />
               ) : null}
               {expectedTex ? (
                 <div className="casio-lab-answer">
@@ -1479,9 +1708,9 @@ export function CasioSkillsManagerPanel({
                 </div>
               ) : null}
               {tipTex ? (
-                <p className="form-note" style={{ marginTop: 6 }}>
+                <div className="casio-lab-tip">
                   💡 <MathText>{tipTex}</MathText>
-                </p>
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -1531,14 +1760,12 @@ export function CasioSkillsManagerPanel({
                   <MathText>{skill.promptTex}</MathText>
                 </div>
                 {skill.steps580Tex ? (
-                  <p className="casio-lab-steps" style={{ margin: "4px 0" }}>
-                    <b>fx-580VN X:</b> <MathText>{skill.steps580Tex}</MathText>
-                  </p>
+                  <CasioStepsChips label="fx-580VN X" stepsTex={skill.steps580Tex} />
                 ) : null}
                 {skill.tipTex ? (
-                  <p className="form-note" style={{ margin: "4px 0" }}>
+                  <div className="casio-lab-tip">
                     💡 <MathText>{skill.tipTex}</MathText>
-                  </p>
+                  </div>
                 ) : null}
 
                 <div className="row-actions" style={{ marginTop: 8, flexWrap: "wrap" }}>

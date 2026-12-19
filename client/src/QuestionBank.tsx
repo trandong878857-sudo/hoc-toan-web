@@ -19,6 +19,7 @@ import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import {
   CasioSkillReferenceStrip,
   CasioSkillsManagerPanel,
+  CasioTwinVideoCard,
   useCasioSkillsCatalog,
   type CasioSkillPrefillQuestion,
 } from "./CasioSkillReferenceCard";
@@ -4301,29 +4302,117 @@ function SolutionVideoForm({ initial, lessons, onDone, isTeacher = false }: { in
   </form>;
 }
 
+type VideoCategoryFilter = "all" | "casio" | "solution" | "lesson";
+
 function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[]; isTeacher?: boolean }) {
   const queryClient = useQueryClient();
   const videos = useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}) });
   const [editing, setEditing] = useState<SolutionVideo | "new" | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
-  // Bộ lọc công khai / riêng tư — lọc ngay trên máy khách vì kho video tải
-  // một lần, không phân trang.
+  const [categoryFilter, setCategoryFilter] = useState<VideoCategoryFilter>("all");
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | Visibility>("all");
-  const shownVideos = visibilityFilter === "all" ? (videos.data?.videos ?? []) : (videos.data?.videos ?? []).filter((video) => (videoExt(video).visibility ?? "public") === visibilityFilter);
+
+  const solList = videos.data?.videos ?? [];
+  const casioList = videos.data?.casioVideos ?? [];
+  const courseLessonList = videos.data?.courseLessonVideos ?? [];
+  const casioClipCount = videos.data?.casioClipCount ?? casioList.reduce((sum, item) => sum + (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0), 0);
+  const totalVideoCount = videos.data?.totalVideoCount ?? (solList.length + courseLessonList.length + casioClipCount);
+
+  const visibleSolVideos = solList.filter((video) => {
+    if (visibilityFilter !== "all" && (videoExt(video).visibility ?? "public") !== visibilityFilter) return false;
+    if (categoryFilter === "solution") return video.kind === "solution";
+    if (categoryFilter === "lesson") return video.kind === "lesson" || video.kind === "exam_prep" || video.kind === "vact";
+    if (categoryFilter === "casio") return false;
+    return true;
+  });
+  const showCasio = categoryFilter === "all" || categoryFilter === "casio";
+  const showCourseLessons = categoryFilter === "all" || categoryFilter === "lesson";
+  const solutionOnlyCount = solList.filter((v) => v.kind === "solution").length;
+  const lessonOnlyCount = solList.filter((v) => v.kind !== "solution").length + courseLessonList.length;
+
   const remove = useMutation({ mutationFn: (id: number) => api.deleteSolutionVideo({ id }), onSuccess: async () => { setDeleteId(null); await queryClient.invalidateQueries({ queryKey: ["solution-videos"] }); toast.success("Đã xóa video", "Video đã được gỡ khỏi kho video."); }, onError: (error) => toast.fromError(error, "Không xóa được video") });
   if (editing) return <SolutionVideoForm initial={editing === "new" ? undefined : editing} lessons={lessons} isTeacher={isTeacher} onDone={() => setEditing(null)} />;
   const groups = new Map<string, SolutionVideo[]>();
-  for (const video of shownVideos) {
+  for (const video of visibleSolVideos) {
     const key = videoGroupKey(video);
     const bucket = groups.get(key) ?? [];
     bucket.push(video);
     groups.set(key, bucket);
   }
+  const hasAnyVisible = (showCasio && casioList.length > 0) || (showCourseLessons && courseLessonList.length > 0) || groups.size > 0;
   return <section className="video-manager">
-    <header className="bank-section-head"><div><span>{videos.data?.videos.length ?? 0} video · bài giải, bài học, luyện thi & V-ACT</span><h2>Kho video</h2></div><button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button></header>
-    <p className="section-intro">Video có thể là bài giải một bài toán, nội dung một bài học (Lớp 10, 11, 12), video luyện thi tốt nghiệp hoặc liên quan kỳ thi V-ACT — chọn đúng loại và chương trình khi thêm, gắn thêm bài học nếu có. Về con số 90: đó là giới hạn <b>90 MB dung lượng tệp</b> khi tải trực tiếp lên đây, <b>không phải 90 phút</b> — video dài bao nhiêu phút cũng được; nếu tệp nặng hơn 90 MB, hãy tải lên YouTube/Vimeo rồi dán liên kết (không giới hạn). Khi học sinh mở một video, trang xem hiện tiêu đề, tóm tắt, câu hỏi/bài toán liên quan ngay dưới video và cho biết video thuộc bài học nào.</p>
-    <div className="bank-filters"><label><span>Lọc theo loại</span><select aria-label="Lọc video theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả video</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select></label></div>
-    {videos.isPending ? <div className="loading">Đang tải video…</div> : videos.error ? <p className="error">{String(videos.error)}</p> : groups.size ? <div className="video-groups">{Array.from(groups, ([group, items]) => <section key={group}><header><h3>{group}</h3><span>{items.length} video</span></header><div className="video-card-list">{items.map((video) => <article key={video.id}><div className="video-card-head"><b>{video.title}</b><div className="question-actions"><button className="secondary" onClick={() => setEditing(video)}>Sửa</button>{deleteId === video.id ? <><button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>}</div></div><div className="question-badges"><span>{visibilityLabel(videoExt(video).visibility)}</span>{videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}</div>{video.url ? <><div className="video-shell"><EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} /></div><PlayerSourceNote src={video.url} /></> : <p className="form-note">Video chưa có nguồn phát.</p>}<p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p><VideoDetail video={video} /></article>)}</div></section>)}</div> : <div className="inline-empty"><b>Chưa có video nào.</b><span>Thêm video đầu tiên — bài giải, bài học, luyện thi hoặc V-ACT — và phân loại để học sinh xem lại.</span></div>}
+    <header className="bank-section-head">
+      <div>
+        <span>
+          {totalVideoCount} video
+          {casioClipCount > 0 ? ` · ${casioClipCount} video bấm máy Casio (${casioList.length} cặp 580/880)` : ""}
+          {courseLessonList.length > 0 ? ` · ${courseLessonList.length} video bài giảng khóa học` : ""}
+        </span>
+        <h2>Kho video</h2>
+      </div>
+      <button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button>
+    </header>
+    <div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
+      <button type="button" role="tab" aria-selected={categoryFilter === "all"} className={categoryFilter === "all" ? "active" : ""} onClick={() => setCategoryFilter("all")}>
+        Tất cả video ({totalVideoCount})
+      </button>
+      <button type="button" role="tab" aria-selected={categoryFilter === "casio"} className={categoryFilter === "casio" ? "active" : ""} onClick={() => setCategoryFilter("casio")}>
+        🧮 Bấm máy Casio 580 &amp; 880 ({casioClipCount})
+      </button>
+      <button type="button" role="tab" aria-selected={categoryFilter === "solution"} className={categoryFilter === "solution" ? "active" : ""} onClick={() => setCategoryFilter("solution")}>
+        📝 Video bài giải câu hỏi ({solutionOnlyCount})
+      </button>
+      <button type="button" role="tab" aria-selected={categoryFilter === "lesson"} className={categoryFilter === "lesson" ? "active" : ""} onClick={() => setCategoryFilter("lesson")}>
+        📘 Bài học chuyên đề ({lessonOnlyCount})
+      </button>
+    </div>
+    {categoryFilter === "solution" || categoryFilter === "lesson" ? (
+      <div className="bank-filters"><label><span>Phạm vi</span><select aria-label="Lọc video theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả phạm vi</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select></label></div>
+    ) : null}
+    {videos.isPending ? <div className="loading">Đang tải kho video…</div> : videos.error ? <p className="error">{String(videos.error)}</p> : hasAnyVisible ? (
+      <div className="video-groups">
+        {showCasio && casioList.length > 0 ? (
+          <section>
+            <header>
+              <h3>🧮 Chuyên đề bấm máy Casio song ánh (fx-580VN X &amp; fx-880BTG)</h3>
+              <span>{casioList.length} chuyên đề · {casioClipCount} video</span>
+            </header>
+            <div className="casio-twin-video-grid">
+              {casioList.map((item) => (
+                <CasioTwinVideoCard key={item.code} item={item} />
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {showCourseLessons && courseLessonList.length > 0 ? (
+          <section>
+            <header>
+              <h3>📘 Video bài giảng trong Khóa học</h3>
+              <span>{courseLessonList.length} video</span>
+            </header>
+            <div className="video-card-list">
+              {courseLessonList.map((lv) => (
+                <article key={`course-lesson-${lv.id}`}>
+                  <div className="video-card-head">
+                    <b>{lv.title}</b>
+                  </div>
+                  <div className="question-badges">
+                    <span>{lv.grade}</span>
+                    <span>{lv.courseTitle}</span>
+                  </div>
+                  <div className="video-shell">
+                    <EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} />
+                  </div>
+                  <PlayerSourceNote src={lv.url} />
+                  {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{lv.summary}</p> : null}
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {Array.from(groups, ([group, items]) => <section key={group}><header><h3>{group}</h3><span>{items.length} video</span></header><div className="video-card-list">{items.map((video) => <article key={video.id}><div className="video-card-head"><b>{video.title}</b><div className="question-actions"><button className="secondary" onClick={() => setEditing(video)}>Sửa</button>{deleteId === video.id ? <><button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>}</div></div><div className="question-badges"><span>{visibilityLabel(videoExt(video).visibility)}</span>{videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}</div>{video.url ? <><div className="video-shell"><EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} /></div><PlayerSourceNote src={video.url} /></> : <p className="form-note">Video chưa có nguồn phát.</p>}<p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p><VideoDetail video={video} /></article>)}</div></section>)}
+      </div>
+    ) : <div className="inline-empty"><b>Chưa có video nào trong mục này.</b><span>Hãy đổi bộ lọc phía trên hoặc bấm “+ Thêm video” để tải video bài giải / bài học mới.</span></div>}
     {remove.error ? <p className="error">{String(remove.error)}</p> : null}
   </section>;
 }
@@ -4348,6 +4437,7 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
   const marks = useQuery({ queryKey: ["my-video-marks", accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getMyVideoMarks({ accessCode, sessionToken }), enabled: loggedIn });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showSavedOnly, setShowSavedOnly] = useState(false);
+  const [studentCat, setStudentCat] = useState<VideoCategoryFilter>("all");
   const recordedRef = useRef<Set<number>>(new Set());
   const record = useMutation({
     mutationFn: ({ videoId, completed }: { videoId: number; completed: boolean }) => api.recordVideoProgress({ videoId, completed, accessCode, sessionToken }),
@@ -4355,9 +4445,19 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
     onError: (error, variables) => { if (variables.completed) toast.fromError(error, "Không ghi nhận được tiến độ video"); },
   });
   const videos = list.data?.videos ?? [];
+  const casioVideos = list.data?.casioVideos ?? [];
+  const courseLessonVideos = list.data?.courseLessonVideos ?? [];
+  const casioClipCount = list.data?.casioClipCount ?? casioVideos.reduce((sum, item) => sum + (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0), 0);
+  const totalVideoCount = list.data?.totalVideoCount ?? (videos.length + courseLessonVideos.length + casioClipCount);
   const markOf = (videoId: number) => marks.data?.marks.find((item) => item.videoId === videoId);
   const savedCount = videos.filter((video) => markOf(video.id)?.saved).length;
-  const visibleVideos = showSavedOnly ? videos.filter((video) => markOf(video.id)?.saved) : videos;
+  const visibleVideos = videos.filter((video) => {
+    if (showSavedOnly && !markOf(video.id)?.saved) return false;
+    if (studentCat === "solution") return video.kind === "solution";
+    if (studentCat === "lesson") return video.kind !== "solution";
+    if (studentCat === "casio") return false;
+    return true;
+  });
   const groups = new Map<string, SolutionVideo[]>();
   for (const video of visibleVideos) {
     const key = videoGroupKey(video);
@@ -4384,26 +4484,59 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedVideoId, selectedGroupKey, loggedIn]);
   if (list.isPending) return null;
-  if (!videos.length) return showEmpty ? <section className="solution-videos"><header><span>Kho video</span><h2>Bài giải, bài học, luyện thi & V-ACT</h2></header><div className="inline-empty"><b>Kho video đang xây dựng — chưa có video bài học nào.</b><span>Trong lúc chờ giáo viên bổ sung video, em luyện đề trong Thư viện đề thi nhé.</span>{onGoLibrary ? <button type="button" className="primary" onClick={onGoLibrary}>Mở Thư viện đề →</button> : null}</div></section> : null;
+  if (totalVideoCount === 0) return showEmpty ? <section className="solution-videos"><header><span>Kho video</span><h2>Bài giải, bài học, luyện thi & V-ACT</h2></header><div className="inline-empty"><b>Kho video đang xây dựng — chưa có video bài học nào.</b><span>Trong lúc chờ giáo viên bổ sung video, em luyện đề trong Thư viện đề thi nhé.</span>{onGoLibrary ? <button type="button" className="primary" onClick={onGoLibrary}>Mở Thư viện đề →</button> : null}</div></section> : null;
   const toggleGroup = (key: string) => setExpanded((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
-  // Đang xem video: khung giữa chuyển hẳn sang trang xem video lớn.
-  // Component này KHÔNG bị tháo khi chuyển trang (chỉ đổi phần render)
-  // nên `expanded` còn nguyên — bấm "Quay lại sơ đồ" là về đúng bài đang
-  // bung, và selectedVideoId vẫn giữ để nút video vừa xem còn tô sáng.
   if (watchingVideo && selectedVideoId) {
     const watchingGroup = selectedGroupKey ?? undefined;
     return <SolutionVideoCenterPlayer videoId={selectedVideoId} accessCode={accessCode} sessionToken={sessionToken} watchedIds={watchedIds} completedIds={completedIds} groupLabel={watchingGroup} onBack={onBackToNetwork} />;
   }
-  const lessonVideoCount = videos.filter((video) => video.kind === "lesson" || video.kind === "solution").length;
+  const showCasio = !showSavedOnly && (studentCat === "all" || studentCat === "casio");
+  const showCourseLessons = !showSavedOnly && (studentCat === "all" || studentCat === "lesson");
+  const solutionOnlyCount = videos.filter((v) => v.kind === "solution").length;
+  const lessonOnlyCount = videos.filter((v) => v.kind !== "solution").length + courseLessonVideos.length;
   return <section className="solution-videos">
-    <header><span>Kho video</span><h2>Sơ đồ bài học & video</h2></header>
-    {videos.length <= 1 || lessonVideoCount === 0 ? <div className="inline-empty"><b>Kho video đang xây dựng.</b><span>Hiện kho mới có {videos.length} video{videos.length === 1 ? " (video kỷ niệm tốt nghiệp, không phải bài giải Toán)" : ""} — chưa có đủ video bài học. Trong lúc chờ, em luyện đề trong Thư viện đề thi nhé.</span>{onGoLibrary ? <button type="button" className="primary" onClick={onGoLibrary}>Mở Thư viện đề →</button> : null}</div> : null}
-    <div className="feed-toolbar">
-      <p className="feed-hint">Bấm vào một bài học để bung mạng lưới video của bài đó — bấm vào một video thì khung giữa chuyển sang video đó để xem lớn.</p>
-      {loggedIn ? <button type="button" className={`saved-toggle${showSavedOnly ? " active" : ""}`} aria-pressed={showSavedOnly} onClick={() => setShowSavedOnly((value) => !value)}>Đã lưu ({savedCount})</button> : null}
+    <header><span>Kho video ({totalVideoCount} video)</span><h2>Video bấm máy Casio, bài giải &amp; bài học</h2></header>
+    <div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
+      <button type="button" role="tab" aria-selected={studentCat === "all"} className={studentCat === "all" ? "active" : ""} onClick={() => setStudentCat("all")}>
+        Tất cả ({totalVideoCount})
+      </button>
+      <button type="button" role="tab" aria-selected={studentCat === "casio"} className={studentCat === "casio" ? "active" : ""} onClick={() => setStudentCat("casio")}>
+        🧮 Bấm máy Casio 580 &amp; 880 ({casioClipCount})
+      </button>
+      <button type="button" role="tab" aria-selected={studentCat === "solution"} className={studentCat === "solution" ? "active" : ""} onClick={() => setStudentCat("solution")}>
+        📝 Bài giải câu hỏi ({solutionOnlyCount})
+      </button>
+      <button type="button" role="tab" aria-selected={studentCat === "lesson"} className={studentCat === "lesson" ? "active" : ""} onClick={() => setStudentCat("lesson")}>
+        📘 Bài học chuyên đề ({lessonOnlyCount})
+      </button>
     </div>
+    {loggedIn && savedCount > 0 ? (
+      <div className="feed-toolbar">
+        <p className="feed-hint">Chọn tab phía trên để xem nhanh video bấm máy Casio 580/880 hoặc video bài học theo bài.</p>
+        <button type="button" className={`saved-toggle${showSavedOnly ? " active" : ""}`} aria-pressed={showSavedOnly} onClick={() => setShowSavedOnly((value) => !value)}>Đã lưu ({savedCount})</button>
+      </div>
+    ) : null}
     {showSavedOnly && !visibleVideos.length ? <div className="inline-empty"><b>Chưa lưu video nào.</b><span>Bấm nút “Lưu” ở trang xem video để xem lại tại đây.</span></div> : null}
-    <div className="video-network" aria-label="Sơ đồ mạng lưới bài học và video">
+    {showCasio && casioVideos.length > 0 ? (
+      <div className="casio-twin-video-grid" style={{ marginBottom: 16 }}>
+        {casioVideos.map((item) => (
+          <CasioTwinVideoCard key={item.code} item={item} />
+        ))}
+      </div>
+    ) : null}
+    {showCourseLessons && courseLessonVideos.length > 0 ? (
+      <div className="video-card-list" style={{ marginBottom: 16 }}>
+        {courseLessonVideos.map((lv) => (
+          <article key={`stu-course-lesson-${lv.id}`}>
+            <div className="video-card-head"><b>{lv.title}</b></div>
+            <div className="question-badges"><span>{lv.grade}</span><span>{lv.courseTitle}</span></div>
+            <div className="video-shell"><EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} /></div>
+            {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{lv.summary}</p> : null}
+          </article>
+        ))}
+      </div>
+    ) : null}
+    {groups.size > 0 ? <div className="video-network" aria-label="Sơ đồ mạng lưới bài học và video">
       {Array.from(groups, ([group, items]) => {
         const isOpen = expanded.has(group);
         return <div className="vn-group" key={group}>
@@ -4429,7 +4562,7 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
           </div> : null}
         </div>;
       })}
-    </div>
+    </div> : null}
     {record.error ? <p className="error">{String(record.error)}</p> : null}
   </section>;
 }

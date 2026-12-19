@@ -3,6 +3,7 @@ import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel }
 import {
   buildCasioCalculators,
   CasioKeyStrip,
+  CasioStepsChips,
   resolveActiveCalculator,
   useCasioSkillsCatalog,
   type CasioCalculators,
@@ -333,10 +334,10 @@ export function CasioPracticeLab({
                 <div className="casio-lab-prompt">
                   <MathText>{card.promptTex}</MathText>
                 </div>
-                <p className="casio-lab-steps">
-                  <b>Thao tác {model === "580" ? "fx-580VN X" : "fx-880BTG"}:</b>{" "}
-                  <MathText>{stepsTex}</MathText>
-                </p>
+                <CasioStepsChips
+                  label={`Thao tác ${model === "580" ? "fx-580VN X" : "fx-880BTG"}`}
+                  stepsTex={stepsTex}
+                />
                 {isActive ? (
                   <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
                 ) : null}
@@ -349,9 +350,9 @@ export function CasioPracticeLab({
                   <p className="casio-lab-exact">✓ Phép tính chính xác chuẩn SGK</p>
                 ) : null}
                 {card.tip ? (
-                  <p className="form-note" style={{ margin: "4px 0 8px" }}>
+                  <div className="casio-lab-tip">
                     💡 <MathText>{card.tip}</MathText>
-                  </p>
+                  </div>
                 ) : null}
                 {revealed && card.expectedTex ? (
                   <div className="casio-lab-answer">
