@@ -8772,3 +8772,80 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-size: 0.85rem;
   color: var(--dim);
 }
+
+/* ===== Quản trị mặt tiền: Kỳ thi động, Chân trang 1 nguồn & Quét RSS ===== */
+.site-admin-subpanel {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.site-admin-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.site-admin-subhead h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.site-admin-subhead p {
+  margin: 0;
+}
+.exam-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.exam-admin-item {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.exam-admin-item.is-hidden {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.exam-admin-item-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.exam-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 12px;
+}
+.site-admin-rss-bar {
+  margin: 16px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.site-admin-rss-bar p {
+  margin: 3px 0 0;
+}
+.exam-countdown-card.is-hidden-card {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.exam-card-hidden-badge {
+  font-weight: 600;
+  color: var(--dim);
+}

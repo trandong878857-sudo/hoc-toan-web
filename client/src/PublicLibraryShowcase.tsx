@@ -2,18 +2,24 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
+import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 import { toast } from "./Toast";
 
 export function PublicLibraryShowcase({
   onBackHome,
   onLogin,
   onOpenCasioLab,
+  editable = false,
 }: {
   onBackHome: () => void;
   onLogin: (intent: "login" | "register") => void;
   onOpenCasioLab: () => void;
+  editable?: boolean;
 }) {
   const casioVisible = useCasioEnabled();
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const cardBtnText = siteBlockInfo(blocks, "publicLibCardBtn").value.trim() || "Làm đề này →";
   const [gradeFilter, setGradeFilter] = useState<"" | "10" | "11" | "12">("");
   const [examType, setExamType] = useState("");
   const [province, setProvince] = useState("");
@@ -107,17 +113,21 @@ export function PublicLibraryShowcase({
             </>
           ) : null}
           <button type="button" className="primary" onClick={() => onLogin("register")}>
-            Tạo tài khoản miễn phí
+            <EditableSiteBlock blockKey="publicLibRegisterBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
           </button>
         </div>
       </div>
 
       <header className="public-showcase-hero">
-        <span className="public-showcase-kicker">Đề chọn lọc có đáp án chi tiết · Làm bài miễn phí, không cần đăng nhập</span>
-        <h1>Thư viện đề thi các trường &amp; V-ACT</h1>
-        <p>
-          Chọn ngay đề Toán Lớp 10, 11, 12, Thi thử Tốt nghiệp THPT hoặc V-ACT — bấm <b>Làm đề này →</b> để vào thẳng phòng thi kèm Máy tính Casio fx-580VN X / fx-880BTG và chấm điểm tự động tức thì.
-        </p>
+        <EditableSiteBlock blockKey="publicLibKicker" blocks={blocks} editable={editable} as="span" className="public-showcase-kicker" multiline={false} />
+        <EditableSiteBlock blockKey="publicLibTitle" blocks={blocks} editable={editable} as="h1" multiline={false} />
+        <EditableSiteBlock blockKey="publicLibIntro" blocks={blocks} editable={editable} as="p" />
+        {editable ? (
+          <div style={{ marginTop: 6 }}>
+            <small className="form-note">Nhãn nút trên từng thẻ đề: </small>
+            <EditableSiteBlock blockKey="publicLibCardBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
+          </div>
+        ) : null}
       </header>
 
       <div className="public-showcase-filters" role="group" aria-label="Lọc đề thi công khai">
@@ -248,7 +258,7 @@ export function PublicLibraryShowcase({
                       disabled={startTrialExam.isPending}
                       onClick={() => startTrialExam.mutate(exam.id)}
                     >
-                      {isBusy ? "Đang mở đề…" : "Làm đề này →"}
+                      {isBusy ? "Đang mở đề…" : cardBtnText}
                     </button>
                   </div>
                 </article>

@@ -82,6 +82,7 @@ import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
+import { rememberDismissedNewsUrl, scanExamNewsRss } from "./examNewsRss";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
 import { PrintRenderer, chooseOptionColumns } from "./texprint";
 import {
@@ -8846,8 +8847,11 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "headerBrand", value: "Học Gì Học Đi", visible: true },
   { key: "headerSub", value: "Học Gì Học Đi — Học Toán Online", visible: true },
   { key: "navLogin", value: "Đăng nhập/Đăng ký", visible: true },
-  { key: "navCourses", value: "Khóa học", visible: true },
   { key: "navLibrary", value: "Thư viện", visible: true },
+  { key: "navCasio", value: "🧮 Phòng bấm máy", visible: true },
+  { key: "navCourses", value: "Khóa học", visible: true },
+  { key: "navShuffle", value: "Trộn đề (GV)", visible: true },
+  { key: "navPricing", value: "Bảng giá", visible: true },
   { key: "heroTag", value: "Nền tảng Toán THPT thích ứng · Lớp 10–11–12 & V-ACT", visible: true },
   { key: "heroTitle", value: "Luyện đề Toán THPT chuẩn trường & ĐGNL — AI sửa lỗi sai, tích hợp Casio 580/880.", visible: true },
   { key: "heroIntro", value: "Kho 24.000+ câu hỏi & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.", visible: true },
@@ -8858,6 +8862,7 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "feature3Title", value: "Lộ trình 90 giây & Video bài giảng", visible: true },
   { key: "feature3Text", value: "Khởi động 6 công thức trọng tâm trong 90 giây trước giờ làm bài, kết hợp video bài giảng & bài giải chi tiết bám sát tiến độ trên trường.", visible: true },
   { key: "examTitle", value: "Kỳ thi sắp tới", visible: true },
+  { key: "examCardsJson", value: "", visible: true },
   { key: "examCard1Name", value: "V-ACT 2027 — Đợt 1", visible: true },
   { key: "examCard2Name", value: "V-ACT 2027 — Đợt 2", visible: true },
   { key: "examCard3Name", value: "Đánh giá năng lực chuyên biệt (H-SCA) 2027", visible: true },
@@ -8885,6 +8890,21 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "step4Title", value: "4. Mở khóa học", visible: true },
   { key: "step4Text", value: "Đăng nhập ở cổng học sinh rồi nhập mã kích hoạt trong email vào khóa học là mở ngay.", visible: true },
   { key: "refundLinkText", value: "Xem Chính sách hoàn tiền trước khi mua.", visible: true },
+  { key: "teacherRegisterSection", value: "Giáo viên tự đăng ký — dịch vụ cơ bản", visible: true },
+  { key: "teacherRegisterTitle", value: "Giáo viên tự đăng ký — dịch vụ cơ bản", visible: true },
+  { key: "teacherRegisterIntro", value: "Giáo viên tự tạo tài khoản bằng họ tên, email và mật khẩu để soạn đề từ ma trận, thư viện và ngân hàng câu hỏi; gửi đề cho học sinh qua link / mã đề; chấm tự động và xem kết quả của đề mình gửi. Học sinh đăng ký tài khoản miễn phí, không cần chọn hay mua khóa học. Bán khóa học và mở lớp không thuộc dịch vụ cơ bản của giáo viên.", visible: true },
+  { key: "teacherRegisterBtn", value: "Tự đăng ký giáo viên →", visible: true },
+  { key: "teacherLoginBtn", value: "Đã có tài khoản? Đăng nhập giáo viên", visible: true },
+  { key: "publicLibKicker", value: "Đề chọn lọc có đáp án chi tiết · Làm bài miễn phí, không cần đăng nhập", visible: true },
+  { key: "publicLibTitle", value: "Thư viện đề thi các trường & V-ACT", visible: true },
+  { key: "publicLibIntro", value: "Chọn ngay đề Toán Lớp 10, 11, 12, Thi thử Tốt nghiệp THPT hoặc V-ACT — bấm Làm đề này → để vào thẳng phòng thi kèm Máy tính Casio fx-580VN X / fx-880BTG và chấm điểm tự động tức thì.", visible: true },
+  { key: "publicLibRegisterBtn", value: "Tạo tài khoản miễn phí", visible: true },
+  { key: "publicLibCardBtn", value: "Làm đề này →", visible: true },
+  { key: "casioLabKicker", value: "🧮 Thực hành miễn phí · Hỗ trợ cả fx-580VN X & fx-880BTG", visible: true },
+  { key: "casioLabTitle", value: "Phòng bấm máy Casio THPT", visible: true },
+  { key: "casioLabIntro", value: "Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT & ĐGNL. Bấm ✨ Hướng dẫn bấm máy để máy tính tự phát sáng đúng thứ tự phím cần nhấn.", visible: true },
+  { key: "casioLabGuideBtn", value: "✨ Hướng dẫn bấm máy", visible: true },
+  { key: "casioLabLibraryBtn", value: "📚 Làm thử đề thi thật →", visible: true },
   { key: "courseInfo", value: "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.", visible: true },
   { key: "footerBrand", value: "Học Gì Học Đi — Học Toán Online", visible: true },
   { key: "footerTeam", value: "Đội ngũ Học Gì Học Đi", visible: true },
@@ -19444,7 +19464,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       });
       if (isOwnerViewer) {
         for (const row of blockRows) {
-          if (!SITE_CONTENT_DEFAULTS.some((fallback) => fallback.key === row.key) && !row.key.startsWith("teacherAvatar:")) {
+          if (
+            !SITE_CONTENT_DEFAULTS.some((fallback) => fallback.key === row.key) &&
+            !row.key.startsWith("teacherAvatar:") &&
+            !row.key.startsWith("system:")
+          ) {
             blocks.push({ key: row.key, value: row.value, visible: row.visible });
           }
         }
@@ -19507,7 +19531,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     description: "Admin lưu một khối nội dung mặt tiền (tạo mới hoặc ghi đè theo key, kèm bật/tắt hiện-ẩn). Chỉ chủ sở hữu.",
     request: z.object({
       key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
-      value: z.string().max(10_000),
+      value: z.string().max(40_000),
       visible: z.boolean().default(true),
     }),
     response: z.object({ ok: z.boolean(), block: siteBlockSchema }),
@@ -19589,17 +19613,63 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   deleteSiteNews: defineAction({
-    description: "Admin xóa một tin mặt tiền. Chỉ chủ sở hữu.",
+    description: "Admin xóa một tin mặt tiền (và ghi nhớ link nguồn để RSS không gợi ý lặp lại). Chỉ chủ sở hữu.",
     request: z.object({ id: z.number().int().positive() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       requireOwner(ctx);
       const db = ctx.db<typeof schema>();
-      const [existing] = await db.select({ id: schema.siteNews.id }).from(schema.siteNews).where(eq(schema.siteNews.id, args.id)).limit(1);
+      const [existing] = await db
+        .select({ id: schema.siteNews.id, sourceUrl: schema.siteNews.sourceUrl })
+        .from(schema.siteNews)
+        .where(eq(schema.siteNews.id, args.id))
+        .limit(1);
       if (!existing) throw new Error("Không tìm thấy tin này — có thể tin đã bị xóa.");
+      if (existing.sourceUrl) {
+        await rememberDismissedNewsUrl(db, existing.sourceUrl);
+      }
       await db.delete(schema.siteNews).where(eq(schema.siteNews.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  scanExamNewsRss: defineAction({
+    description: "Admin quét tin thi cử/tuyển sinh mới từ RSS báo giáo dục chính thống (VnExpress, Tuổi Trẻ, Dân Trí, Thanh Niên) vào hàng chờ duyệt (status = pending), chống trùng tuyệt đối theo sourceUrl. Chỉ chủ sở hữu.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.literal(true),
+      scannedFeeds: z.number(),
+      fetchedItems: z.number(),
+      matchedItems: z.number(),
+      insertedCount: z.number(),
+      skippedDuplicateCount: z.number(),
+      pendingCount: z.number(),
+      errors: z.array(z.string()),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const summarySchema = z.object({ summary: z.string().trim().min(10).max(800) });
+      const result = await scanExamNewsRss(db, {
+        summarizeFn: async (item) => {
+          try {
+            const prompt = [
+              "Tóm tắt khách quan thành ĐÚNG 2–3 câu ngắn gọn bằng tiếng Việt tin giáo dục/thi cử sau cho học sinh THPT:",
+              `Tiêu đề: ${item.title}`,
+              `Nguồn: ${item.source}`,
+              `Trích đoạn RSS: ${item.description}`,
+              "Quy tắc: chỉ dựa đúng thông tin có trong tiêu đề & trích đoạn RSS, KHÔNG tự bịa ngày thi/số liệu/link.",
+            ].join("\n");
+            const out = await aiComplete(ctx, { prompt, schema: summarySchema });
+            return out.summary;
+          } catch {
+            return null;
+          }
+        },
+      });
+      ctx.invalidateQueries();
+      return result;
     },
   }),
 

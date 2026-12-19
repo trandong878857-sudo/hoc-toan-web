@@ -1336,3 +1336,33 @@ const server = Bun.serve({
 console.log(`[server] hoc-toan-standalone dang chay: localhost:${server.port}`);
 console.log(`[server] ${ACTION_COUNT} actions | app.db: ${rt.appDbPath}`);
 console.log(`[server] client/dist: ${CLIENT_DIST}`);
+
+// Tự động quét RSS tin thi cử chính thống định kỳ mỗi 12 giờ (lưu vào hàng chờ pending để Admin duyệt).
+// Toàn bộ lỗi mạng / timeout được bắt êm, tuyệt đối không ảnh hưởng tiến trình chính.
+if (process.env.DISABLE_EXAM_NEWS_RSS !== "1") {
+  const EXAM_NEWS_RSS_INTERVAL_MS = 12 * 60 * 60 * 1000;
+  let rssScanRunning = false;
+  const runScheduledExamNewsRss = async () => {
+    if (rssScanRunning) return;
+    rssScanRunning = true;
+    try {
+      const ownerCtx = makeCtx(rt, { kind: "local", isOwner: true });
+      const res = await Actions.scanExamNewsRss.handler(ownerCtx, {});
+      if (res.insertedCount > 0) {
+        console.log(`[rss-news] Đã thêm ${res.insertedCount} tin thi cử chờ duyệt (tổng chờ duyệt: ${res.pendingCount}).`);
+      }
+    } catch (err) {
+      console.warn(`[rss-news] Quét RSS định kỳ gặp lỗi êm:`, err instanceof Error ? err.message : String(err));
+    } finally {
+      rssScanRunning = false;
+    }
+  };
+  const initialTimer = setTimeout(() => {
+    void runScheduledExamNewsRss();
+  }, 2 * 60 * 1000);
+  if (typeof initialTimer.unref === "function") initialTimer.unref();
+  const periodicTimer = setInterval(() => {
+    void runScheduledExamNewsRss();
+  }, EXAM_NEWS_RSS_INTERVAL_MS);
+  if (typeof periodicTimer.unref === "function") periodicTimer.unref();
+}

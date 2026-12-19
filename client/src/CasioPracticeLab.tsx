@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
 import { MathText } from "./MathText";
+import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 
 interface PracticeDrillCard {
   id: string;
@@ -102,11 +103,17 @@ const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
 export function CasioPracticeLab({
   onBackHome,
   onOpenLibrary,
+  editable = false,
 }: {
   onBackHome: () => void;
   onOpenLibrary: () => void;
+  editable?: boolean;
 }) {
   const casioVisible = useCasioEnabled();
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const guideBtnText = siteBlockInfo(blocks, "casioLabGuideBtn").value.trim() || "✨ Hướng dẫn bấm máy";
+  const libraryBtnText = siteBlockInfo(blocks, "casioLabLibraryBtn").value.trim() || "📚 Làm thử đề thi thật →";
   const [model, setModel] = useState<CasioModel>("580");
   const [viewMode, setViewMode] = useState<"fit" | "scroll">("fit");
   const [activeCardId, setActiveCardId] = useState<string>(CASIO_PRACTICE_CARDS[0]?.id ?? "eq-sys");
@@ -187,17 +194,21 @@ export function CasioPracticeLab({
             🧮 Mở máy tính
           </button>
           <button type="button" className="primary" onClick={onOpenLibrary}>
-            📚 Làm thử đề thi thật →
+            <EditableSiteBlock blockKey="casioLabLibraryBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
           </button>
         </div>
       </div>
 
       <header className="public-showcase-hero">
-        <span className="public-showcase-kicker">🧮 Thực hành miễn phí · Hỗ trợ cả fx-580VN X &amp; fx-880BTG</span>
-        <h1>Phòng bấm máy Casio THPT</h1>
-        <p>
-          Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT &amp; ĐGNL. Bấm <b>✨ Hướng dẫn bấm máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.
-        </p>
+        <EditableSiteBlock blockKey="casioLabKicker" blocks={blocks} editable={editable} as="span" className="public-showcase-kicker" multiline={false} />
+        <EditableSiteBlock blockKey="casioLabTitle" blocks={blocks} editable={editable} as="h1" multiline={false} />
+        <EditableSiteBlock blockKey="casioLabIntro" blocks={blocks} editable={editable} as="p" />
+        {editable ? (
+          <div style={{ marginTop: 6 }}>
+            <small className="form-note">Nhãn nút trên từng chuyên đề: </small>
+            <EditableSiteBlock blockKey="casioLabGuideBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
+          </div>
+        ) : null}
       </header>
 
       <div className="casio-lab-grid">
@@ -238,7 +249,7 @@ export function CasioPracticeLab({
                     className="primary"
                     onClick={() => handleGuideCard(card)}
                   >
-                    ✨ Hướng dẫn bấm máy
+                    {guideBtnText}
                   </button>
                   <button
                     type="button"
@@ -262,7 +273,7 @@ export function CasioPracticeLab({
               </p>
             </div>
             <button type="button" className="primary" onClick={onOpenLibrary}>
-              📚 Làm thử đề thi thật →
+              {libraryBtnText}
             </button>
           </div>
         </div>
