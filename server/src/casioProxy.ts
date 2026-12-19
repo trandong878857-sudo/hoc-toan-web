@@ -135,6 +135,140 @@ export function rewriteCasioIndexHtml(
     html = `${metaTag}\n${html}`;
   }
 
+  // 4) Chèn CSS + JS nhỏ cuối index.html: mở cuộn dọc tự nhiên, hỗ trợ Mouse Grab-to-Scroll
+  //    và chế độ thu phóng Fit / 100% / 115% đồng bộ từ khung chứa CasioDrawer.
+  const scrollEnhancement = `
+<style id="ht-casio-scroll-style">
+  html, body {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  main.app-shell, .app-shell, #device-stage, .device-stage {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow: visible !important;
+  }
+  body {
+    padding-bottom: 18px !important;
+  }
+  body.ht-casio-grabbing, body.ht-casio-grabbing * {
+    cursor: grabbing !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  html.ht-casio-fit, html.ht-casio-fit body {
+    height: 100% !important;
+    overflow: hidden !important;
+    padding-bottom: 0 !important;
+  }
+</style>
+<script id="ht-casio-scroll-script">
+(function () {
+  if (window.__htCasioScrollBound) return;
+  window.__htCasioScrollBound = true;
+
+  var INTERACTIVE_SEL = 'button, a, input, select, textarea, .key, [data-key], [data-action], [data-digit], [role="button"]';
+  var grabbing = false;
+  var moved = false;
+  var lastY = 0;
+
+  // Mouse Grab-to-Scroll: nhấn giữ chuột trái vào nền/vỏ máy (không phải phím) rồi kéo lên/xuống để cuộn dọc mượt
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    var t = e.target;
+    if (t && t.closest && t.closest(INTERACTIVE_SEL)) return;
+    grabbing = true;
+    moved = false;
+    lastY = e.clientY;
+  });
+
+  window.addEventListener('mousemove', function (e) {
+    if (!grabbing) return;
+    var dy = lastY - e.clientY;
+    if (!moved && Math.abs(dy) > 3) {
+      moved = true;
+      document.body.classList.add('ht-casio-grabbing');
+    }
+    if (moved) {
+      window.scrollBy(0, dy);
+      lastY = e.clientY;
+    }
+  });
+
+  function stopGrab() {
+    if (!grabbing) return;
+    grabbing = false;
+    moved = false;
+    document.body.classList.remove('ht-casio-grabbing');
+  }
+  window.addEventListener('mouseup', stopGrab);
+  window.addEventListener('blur', stopGrab);
+
+  // Chế độ hiển thị Fit (vừa khít toàn thân máy) hoặc Phóng rõ 100% / 115% (cuộn dọc mượt xuống hàng phím đáy)
+  var currentMode = '100';
+  function getTargetEl() {
+    return document.querySelector('#device-stage') || document.querySelector('.calculator') || document.querySelector('.device') || document.body;
+  }
+  function applyViewMode(mode) {
+    currentMode = mode || '100';
+    var el = getTargetEl();
+    if (!el) return;
+    el.style.transform = '';
+    el.style.transformOrigin = 'top center';
+    el.style.marginBottom = '';
+    document.documentElement.classList.remove('ht-casio-fit');
+
+    if (currentMode === 'fit') {
+      document.documentElement.classList.add('ht-casio-fit');
+      var rect = el.getBoundingClientRect();
+      var vw = Math.max(180, window.innerWidth - 8);
+      var vh = Math.max(240, window.innerHeight - 8);
+      if (rect.width > 0 && rect.height > 0) {
+        var scale = Math.min(vw / rect.width, vh / rect.height, 1);
+        if (scale < 0.995) {
+          el.style.transform = 'scale(' + scale.toFixed(4) + ')';
+          el.style.transformOrigin = 'top center';
+        }
+      }
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    var factor = currentMode === '115' ? 1.15 : 1;
+    if (factor !== 1) {
+      el.style.transform = 'scale(' + factor + ')';
+      el.style.transformOrigin = 'top center';
+      var r = el.getBoundingClientRect();
+      var extra = Math.max(0, Math.round(r.height * (factor - 1) / factor) + 24);
+      el.style.marginBottom = extra + 'px';
+    }
+  }
+
+  window.addEventListener('resize', function () {
+    if (currentMode === 'fit') applyViewMode('fit');
+  });
+
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== window.parent) return;
+    var d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.bitex === 'ht-view' && (d.mode === 'fit' || d.mode === '100' || d.mode === '115')) {
+      applyViewMode(d.mode);
+    }
+  });
+})();
+</script>`;
+
+  if (/<\/body>/i.test(html)) {
+    html = html.replace(/<\/body>/i, `${scrollEnhancement}\n</body>`);
+  } else {
+    html = `${html}\n${scrollEnhancement}`;
+  }
+
   return html;
 }
 

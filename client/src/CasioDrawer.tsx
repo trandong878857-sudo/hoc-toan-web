@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { usePublicComplianceConfig } from "./LegalFooter";
 
 export type CasioModel = "580" | "880";
-export type CasioScale = 85 | 100 | 115;
+export type CasioViewMode = "fit" | "100" | "115";
 
 const STORAGE_MODEL_KEY = "ht-casio-model";
-const STORAGE_SCALE_KEY = "ht-casio-scale";
+const STORAGE_VIEW_KEY = "ht-casio-view-mode";
 const CONTROL_EVENT = "ht-casio-control";
 
 type CasioControlDetail =
@@ -38,12 +38,16 @@ function sanitizeKeys(keys: string[]): string[] {
 
 export function openCasioDrawer(opts?: { model?: CasioModel }): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<CasioControlDetail>(CONTROL_EVENT, { detail: { action: "open", model: opts?.model } }));
+  window.dispatchEvent(
+    new CustomEvent<CasioControlDetail>(CONTROL_EVENT, { detail: { action: "open", model: opts?.model } }),
+  );
 }
 
 export function toggleCasioDrawer(opts?: { model?: CasioModel }): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<CasioControlDetail>(CONTROL_EVENT, { detail: { action: "toggle", model: opts?.model } }));
+  window.dispatchEvent(
+    new CustomEvent<CasioControlDetail>(CONTROL_EVENT, { detail: { action: "toggle", model: opts?.model } }),
+  );
 }
 
 export function closeCasioDrawer(): void {
@@ -81,7 +85,6 @@ export function extractCasioKeysFromText(rawText: string | null | undefined): st
   const text = (rawText ?? "").trim();
   if (!text) return [];
 
-  // 1) Ưu tiên nhận diện chuỗi bấm rõ ràng kiểu: MENU 9 2 2, MENU 8, SHIFT + log, [MENU] -> [8] ...
   const tokenMap: Array<[RegExp, string]> = [
     [/^(?:menu|mode|home)$/i, "menu"],
     [/^shift$/i, "shift"],
@@ -115,7 +118,6 @@ export function extractCasioKeysFromText(rawText: string | null | undefined): st
     [/^[0-9]$/, "DIGIT"],
   ];
 
-  // Tìm mẫu chuỗi phím cách nhau bởi →, ->, =>, +, hoặc bọc [...] / `...`
   const explicitSeqRe =
     /(?:MENU|MODE|SHIFT|OPTN)(?:\s*(?:→|->|=>|\+|,|\s)\s*(?:\[?[A-Za-z0-9√²^=<>/+-]+\]?)){1,8}/gi;
   const seqMatch = text.match(explicitSeqRe);
@@ -137,7 +139,6 @@ export function extractCasioKeysFromText(rawText: string | null | undefined): st
     if (clean.length >= 2) return clean.slice(0, 12);
   }
 
-  // 2) Nhận diện theo ngữ cảnh bấm máy quen thuộc trong bài Toán THPT (chỉ khi bài có nhắc bấm máy/Casio/Table/Mode/Equation)
   const lower = text.toLocaleLowerCase("vi");
   const mentionsCalc =
     /casio|máy tính|bấm máy|table|fx-?580|fx-?880|mode\s*\d|menu\s*\d|shift\s*solve|calc\b/i.test(lower);
@@ -226,36 +227,80 @@ function readInitialModel(): CasioModel {
   return "580";
 }
 
-function readInitialScale(): CasioScale {
+function readInitialViewMode(): CasioViewMode {
   try {
-    const saved = Number(window.localStorage.getItem(STORAGE_SCALE_KEY));
-    if (saved === 85 || saved === 100 || saved === 115) return saved;
+    const saved = window.localStorage.getItem(STORAGE_VIEW_KEY);
+    if (saved === "fit" || saved === "100" || saved === "115") return saved;
   } catch {
     // ignore
   }
-  return 100;
+  return "100";
 }
 
+type PointerAction =
+  | {
+      kind: "move-float";
+      startX: number;
+      startY: number;
+      origX: number;
+      origY: number;
+    }
+  | {
+      kind: "resize-dock-width";
+      startX: number;
+      origWidth: number;
+    }
+  | {
+      kind: "resize-sheet-height";
+      startY: number;
+      origHeightVh: number;
+    }
+  | {
+      kind: "resize-float-bottom";
+      startY: number;
+      origHeight: number;
+    }
+  | {
+      kind: "resize-float-corner";
+      startX: number;
+      startY: number;
+      origWidth: number;
+      origHeight: number;
+    };
+
 /**
- * Ngăn kéo Máy tính Casio ảo đôi (fx-580VN X & fx-880BTG) chạy trực tiếp cùng màn hình.
- * - Desktop (>= 1024px): Ngăn kéo chia đôi bên phải rộng 390px + thu phóng 85%/100%/115% + chế độ khung nổi kéo thả.
- * - Mobile (< 1024px): Bottom-sheet 60vh chừa 40vh phía trên để cuộn đọc đề.
- * - Giữ nguyên iframe mounted khi Thu gọn/Đóng/Chuyển máy để bảo toàn Ans, A–F, Table f(x).
+ * Ngăn kéo Máy tính Casio ảo đôi (fx-580VN X & fx-880BTG) chạy trực tiếp cùng màn hình:
+ * - Ngăn kéo cạnh phải Desktop (mặc định 390px, kéo mép trái đổi bề rộng) hoặc Bottom-sheet mobile (kéo thanh nắm đổi chiều cao).
+ * - Khung nổi kéo thả tự do + kéo góc/mép dưới chỉnh kích thước.
+ * - Khi kéo/giãn (isDragging / isResizing): đặt pointer-events: none lên iframe + phủ overlay trong suốt tới pointerup trên window.
+ * - Chế độ Vừa khít (Fit) và Phóng rõ 100% / 115% (cuộn con lăn chuột hoặc kéo chuột nền máy xuống đáy phím).
+ * - Đóng/Thu gọn chỉ ẩn bằng CSS (display: none), KHÔNG unmount iframe để giữ nguyên Ans, biến nhớ A–F, Table f(x).
  */
 export function CasioDrawer() {
   const enabled = useCasioEnabled();
   const [drawerState, setDrawerState] = useState<"closed" | "open" | "minimized">("closed");
   const [model, setModel] = useState<CasioModel>(readInitialModel);
-  const [scale, setScale] = useState<CasioScale>(readInitialScale);
+  const [viewMode, setViewMode] = useState<CasioViewMode>(readInitialViewMode);
   const [mountedModels, setMountedModels] = useState<{ "580": boolean; "880": boolean }>({
     "580": false,
     "880": false,
   });
-  const [floating, setFloating] = useState<boolean>(false);
-  const [floatPos, setFloatPos] = useState<{ x: number; y: number }>({ x: 24, y: 72 });
+
+  // Kích thước & vị trí linh hoạt
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
+  const [dockWidth, setDockWidth] = useState<number>(390);
+  const [sheetHeightVh, setSheetHeightVh] = useState<number>(60);
+  const [floating, setFloating] = useState<boolean>(false);
+  const [floatPos, setFloatPos] = useState<{ x: number; y: number }>({ x: 24, y: 68 });
+  const [floatSize, setFloatSize] = useState<{ w: number; h: number }>({ w: 396, h: 680 });
+
+  // Cờ chống kẹt chuột trên iframe khi kéo di chuyển hoặc kéo giãn kích thước
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isResizing, setIsResizing] = useState<boolean>(false);
+  const pointerActionRef = useRef<PointerAction | null>(null);
+
   const [bridgeReady, setBridgeReady] = useState<{ "580": boolean; "880": boolean }>({
     "580": false,
     "880": false,
@@ -267,10 +312,19 @@ export function CasioDrawer() {
     "880": null,
   });
   const pendingHighlightRef = useRef<{ model: CasioModel; keys: string[]; label?: string } | null>(null);
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   const ensureModelMounted = useCallback((m: CasioModel) => {
     setMountedModels((prev) => (prev[m] ? prev : { ...prev, [m]: true }));
+  }, []);
+
+  const postViewModeToModel = useCallback((targetModel: CasioModel, nextMode: CasioViewMode) => {
+    const win = iframeRefs.current[targetModel]?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage({ bitex: "ht-view", mode: nextMode }, window.location.origin);
+    } catch {
+      // iframe chưa tải xong
+    }
   }, []);
 
   const selectModel = useCallback(
@@ -282,17 +336,20 @@ export function CasioDrawer() {
       } catch {
         // ignore
       }
+      window.setTimeout(() => postViewModeToModel(next, viewMode), 120);
     },
-    [ensureModelMounted],
+    [ensureModelMounted, postViewModeToModel, viewMode],
   );
 
-  const selectScale = (next: CasioScale) => {
-    setScale(next);
+  const selectViewMode = (next: CasioViewMode) => {
+    setViewMode(next);
     try {
-      window.localStorage.setItem(STORAGE_SCALE_KEY, String(next));
+      window.localStorage.setItem(STORAGE_VIEW_KEY, next);
     } catch {
       // ignore
     }
+    postViewModeToModel("580", next);
+    postViewModeToModel("880", next);
   };
 
   // Gửi bắt tay { bitex: "hello" } tới iframe để xác nhận bridge.js sẵn sàng
@@ -300,25 +357,18 @@ export function CasioDrawer() {
     const win = iframeRefs.current[targetModel]?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage(
-        { bitex: "hello", id: Date.now() },
-        window.location.origin,
-      );
+      win.postMessage({ bitex: "hello", id: Date.now() }, window.location.origin);
     } catch {
       // iframe chưa sẵn sàng
     }
   }, []);
 
-  // Gửi lệnh tô sáng phím tuần tự qua bridge.js
   const postHighlightToModel = useCallback(
     (targetModel: CasioModel, keys: string[], label?: string) => {
       const win = iframeRefs.current[targetModel]?.contentWindow;
       if (!win) return;
       try {
-        win.postMessage(
-          { bitex: "highlight", id: Date.now(), keys },
-          window.location.origin,
-        );
+        win.postMessage({ bitex: "highlight", id: Date.now(), keys }, window.location.origin);
         setActiveGuideLabel(keys.length > 0 ? label || `Đang dẫn ${keys.length} phím` : "");
       } catch {
         // ignore
@@ -327,7 +377,7 @@ export function CasioDrawer() {
     [],
   );
 
-  // Theo dõi kích thước màn hình để phân biệt Desktop (>= 1024px) và Mobile (< 1024px)
+  // Theo dõi kích thước màn hình Desktop (>= 1024px) vs Mobile (< 1024px)
   useEffect(() => {
     const onResize = () => {
       const desk = window.innerWidth >= 1024;
@@ -338,14 +388,86 @@ export function CasioDrawer() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Khi mở ngăn kéo ở chế độ ghim bên phải trên Desktop: chừa lề phải 390px để chia đôi màn hình không che đề
+  // Cập nhật lề phải chia đôi màn hình khi ghim ngăn kéo cạnh phải trên Desktop
   useEffect(() => {
     const docked = enabled && drawerState === "open" && isDesktop && !floating;
     document.body.classList.toggle("ht-casio-docked", docked);
+    if (docked) {
+      document.documentElement.style.setProperty("--casio-drawer-width", `${dockWidth}px`);
+    } else {
+      document.documentElement.style.removeProperty("--casio-drawer-width");
+    }
     return () => {
       document.body.classList.remove("ht-casio-docked");
+      document.documentElement.style.removeProperty("--casio-drawer-width");
     };
-  }, [enabled, drawerState, isDesktop, floating]);
+  }, [enabled, drawerState, isDesktop, floating, dockWidth]);
+
+  // Đồng bộ chế độ Fit khi đổi kích thước khung
+  useEffect(() => {
+    if (drawerState === "open" && viewMode === "fit") {
+      const t = window.setTimeout(() => postViewModeToModel(model, "fit"), 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [drawerState, viewMode, model, dockWidth, sheetHeightVh, floatSize, floating, postViewModeToModel]);
+
+  // Xử lý kéo di chuyển & kéo giãn kích thước mượt trên window (KHÔNG bao giờ kẹt vào iframe)
+  useEffect(() => {
+    if (!isDragging && !isResizing) return;
+
+    const onMove = (e: PointerEvent) => {
+      const act = pointerActionRef.current;
+      if (!act) return;
+      if (act.kind === "move-float") {
+        const dx = e.clientX - act.startX;
+        const dy = e.clientY - act.startY;
+        const maxX = Math.max(8, window.innerWidth - Math.min(floatSize.w, 340));
+        const maxY = Math.max(8, window.innerHeight - 120);
+        setFloatPos({
+          x: Math.max(8, Math.min(maxX, act.origX + dx)),
+          y: Math.max(8, Math.min(maxY, act.origY + dy)),
+        });
+      } else if (act.kind === "resize-dock-width") {
+        const dx = act.startX - e.clientX;
+        const nextW = Math.max(300, Math.min(Math.min(560, window.innerWidth - 360), act.origWidth + dx));
+        setDockWidth(Math.round(nextW));
+      } else if (act.kind === "resize-sheet-height") {
+        const dy = act.startY - e.clientY;
+        const deltaVh = (dy / Math.max(320, window.innerHeight)) * 100;
+        const nextVh = Math.max(32, Math.min(88, act.origHeightVh + deltaVh));
+        setSheetHeightVh(Math.round(nextVh));
+      } else if (act.kind === "resize-float-bottom") {
+        const dy = e.clientY - act.startY;
+        const maxH = Math.max(420, window.innerHeight - floatPos.y - 12);
+        const nextH = Math.max(360, Math.min(maxH, act.origHeight + dy));
+        setFloatSize((prev) => ({ ...prev, h: Math.round(nextH) }));
+      } else if (act.kind === "resize-float-corner") {
+        const dx = e.clientX - act.startX;
+        const dy = e.clientY - act.startY;
+        const maxW = Math.max(320, window.innerWidth - floatPos.x - 12);
+        const maxH = Math.max(360, window.innerHeight - floatPos.y - 12);
+        setFloatSize({
+          w: Math.round(Math.max(320, Math.min(Math.min(580, maxW), act.origWidth + dx))),
+          h: Math.round(Math.max(360, Math.min(maxH, act.origHeight + dy))),
+        });
+      }
+    };
+
+    const stopAll = () => {
+      pointerActionRef.current = null;
+      setIsDragging(false);
+      setIsResizing(false);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stopAll);
+    window.addEventListener("pointercancel", stopAll);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stopAll);
+      window.removeEventListener("pointercancel", stopAll);
+    };
+  }, [isDragging, isResizing, floatSize.w, floatPos.x, floatPos.y]);
 
   // Lắng nghe phản hồi từ bridge.js trong iframe
   useEffect(() => {
@@ -372,7 +494,7 @@ export function CasioDrawer() {
     return () => window.removeEventListener("message", onMessage);
   }, [postHighlightToModel]);
 
-  // Lắng nghe lệnh toàn cục (mở/đóng/dẫn phím) & phím tắt Alt+C
+  // Lắng nghe lệnh toàn cục & phím tắt Alt+C
   useEffect(() => {
     if (!enabled) return;
 
@@ -393,11 +515,8 @@ export function CasioDrawer() {
       if (detail.action === "toggle") {
         const target = detail.model ?? model;
         if (detail.model) selectModel(detail.model);
-        setDrawerState((cur) => {
-          if (cur === "open") return "closed";
-          ensureModelMounted(target);
-          return "open";
-        });
+        else ensureModelMounted(target);
+        setDrawerState((cur) => (cur === "open" ? "closed" : "open"));
         return;
       }
       if (detail.action === "highlight") {
@@ -435,36 +554,64 @@ export function CasioDrawer() {
     };
   }, [enabled, model, bridgeReady, ensureModelMounted, selectModel, postHighlightToModel, sendHello]);
 
-  // Kéo thả khung nổi trên Desktop
-  const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const startFloatMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDesktop || !floating) return;
     if ((e.target as HTMLElement).closest("button")) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
+    e.preventDefault();
+    pointerActionRef.current = {
+      kind: "move-float",
       startX: e.clientX,
       startY: e.clientY,
       origX: floatPos.x,
       origY: floatPos.y,
     };
+    setIsDragging(true);
   };
 
-  const onDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    const nextX = Math.max(8, Math.min(window.innerWidth - 360, dragRef.current.origX + dx));
-    const nextY = Math.max(8, Math.min(window.innerHeight - 160, dragRef.current.origY + dy));
-    setFloatPos({ x: nextX, y: nextY });
+  const startDockWidthResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isDesktop || floating) return;
+    e.preventDefault();
+    pointerActionRef.current = {
+      kind: "resize-dock-width",
+      startX: e.clientX,
+      origWidth: dockWidth,
+    };
+    setIsResizing(true);
   };
 
-  const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    dragRef.current = null;
+  const startSheetHeightResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (isDesktop) return;
+    e.preventDefault();
+    pointerActionRef.current = {
+      kind: "resize-sheet-height",
+      startY: e.clientY,
+      origHeightVh: sheetHeightVh,
+    };
+    setIsResizing(true);
+  };
+
+  const startFloatBottomResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isDesktop || !floating) return;
+    e.preventDefault();
+    pointerActionRef.current = {
+      kind: "resize-float-bottom",
+      startY: e.clientY,
+      origHeight: floatSize.h,
+    };
+    setIsResizing(true);
+  };
+
+  const startFloatCornerResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isDesktop || !floating) return;
+    e.preventDefault();
+    pointerActionRef.current = {
+      kind: "resize-float-corner",
+      startX: e.clientX,
+      startY: e.clientY,
+      origWidth: floatSize.w,
+      origHeight: floatSize.h,
+    };
+    setIsResizing(true);
   };
 
   if (!enabled) return null;
@@ -472,21 +619,45 @@ export function CasioDrawer() {
   const hasMountedAny = mountedModels["580"] || mountedModels["880"];
   const isOpen = drawerState === "open";
   const isMinimized = drawerState === "minimized";
+  const isInteracting = isDragging || isResizing;
 
-  const scaleFactor = scale / 100;
-  const floatingStyle =
-    isDesktop && floating
+  const dynamicStyle = isDesktop
+    ? floating
       ? {
           left: `${floatPos.x}px`,
           top: `${floatPos.y}px`,
+          width: `${floatSize.w}px`,
+          height: `${floatSize.h}px`,
           right: "auto",
           bottom: "auto",
         }
-      : undefined;
+      : {
+          width: `${dockWidth}px`,
+        }
+    : {
+        height: `${sheetHeightVh}vh`,
+        maxHeight: `${sheetHeightVh}dvh`,
+      };
 
   return (
     <>
-      {/* Nút nổi nhỏ khi học sinh bấm "Thu gọn" — bấm mở lại giữ nguyên 100% Ans/A–F/Table */}
+      {/* Lớp phủ trong suốt toàn màn hình khi đang kéo / giãn khung để iframe KHÔNG BAO GIỜ nuốt mất chuột */}
+      {isInteracting ? (
+        <div
+          className="casio-drag-shield"
+          style={{
+            cursor: isDragging
+              ? "grabbing"
+              : pointerActionRef.current?.kind === "resize-dock-width"
+                ? "ew-resize"
+                : pointerActionRef.current?.kind === "resize-float-corner"
+                  ? "nwse-resize"
+                  : "ns-resize",
+          }}
+        />
+      ) : null}
+
+      {/* Nút nổi nhỏ khi bấm "Thu gọn" — bấm mở lại giữ nguyên 100% Ans/A–F/Table */}
       {isMinimized ? (
         <button
           type="button"
@@ -499,22 +670,39 @@ export function CasioDrawer() {
         </button>
       ) : null}
 
-      {/* Ngăn kéo máy tính: luôn giữ DOM iframe sau khi mở lần đầu, chỉ ẩn bằng CSS khi Thu gọn/Đóng */}
+      {/* Ngăn kéo máy tính: chỉ ẩn bằng CSS (display: none) khi đóng/thu gọn, KHÔNG unmount iframe */}
       {hasMountedAny ? (
         <aside
           className={`casio-drawer${isOpen ? " is-open" : " is-hidden"}${
             isDesktop && floating ? " is-floating" : ""
-          }`}
-          style={floatingStyle}
+          }${isInteracting ? " is-interacting" : ""}`}
+          style={dynamicStyle}
           aria-label="Máy tính Casio ảo"
           aria-hidden={!isOpen}
         >
+          {/* Mép kéo đổi bề rộng trên Desktop (chế độ ghim cạnh phải) */}
+          {isDesktop && !floating ? (
+            <div
+              className="casio-resize-left"
+              title="Kéo mép để thay đổi bề rộng khung máy tính"
+              onPointerDown={startDockWidthResize}
+            />
+          ) : null}
+
+          {/* Thanh nắm kéo chiều cao trên màn hình nhỏ / Mobile */}
+          {!isDesktop ? (
+            <div
+              className="casio-sheet-handle"
+              title="Kéo lên / xuống để chỉnh chiều cao khung máy tính"
+              onPointerDown={startSheetHeightResize}
+            >
+              <span className="casio-sheet-handle-pill" />
+            </div>
+          ) : null}
+
           <div
             className={`casio-drawer-head${isDesktop && floating ? " is-draggable" : ""}`}
-            onPointerDown={onDragStart}
-            onPointerMove={onDragMove}
-            onPointerUp={onDragEnd}
-            onPointerCancel={onDragEnd}
+            onPointerDown={startFloatMove}
           >
             <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy tính Casio">
               <button
@@ -538,38 +726,42 @@ export function CasioDrawer() {
             </div>
 
             <div className="casio-head-controls">
-              {isDesktop ? (
-                <>
-                  <div className="casio-scale-group" role="group" aria-label="Thu phóng mặt máy">
-                    {([85, 100, 115] as const).map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        className={scale === pct ? "active" : ""}
-                        title={`Thu phóng ${pct}%`}
-                        onClick={() => selectScale(pct)}
-                      >
-                        {pct}%
-                      </button>
-                    ))}
-                  </div>
+              <div className="casio-scale-group" role="group" aria-label="Chế độ vừa khít hoặc phóng rõ">
+                {(
+                  [
+                    { id: "fit" as const, label: "Fit", title: "Vừa khít toàn thân máy không cần cuộn" },
+                    { id: "100" as const, label: "100%", title: "Phóng rõ 100% — lăn chuột hoặc kéo cuộn xuống đáy phím" },
+                    { id: "115" as const, label: "115%", title: "Phóng lớn 115% — lăn chuột hoặc kéo cuộn xuống đáy phím" },
+                  ]
+                ).map((item) => (
                   <button
+                    key={item.id}
                     type="button"
-                    className={`casio-icon-btn${floating ? " active" : ""}`}
-                    title={floating ? "Ghim lại cạnh phải" : "Chuyển sang khung nổi kéo thả tự do"}
-                    onClick={() => {
-                      if (!floating) {
-                        setFloatPos({
-                          x: Math.max(16, window.innerWidth - 410),
-                          y: 68,
-                        });
-                      }
-                      setFloating((v) => !v);
-                    }}
+                    className={viewMode === item.id ? "active" : ""}
+                    title={item.title}
+                    onClick={() => selectViewMode(item.id)}
                   >
-                    {floating ? "◫" : "⧉"}
+                    {item.label}
                   </button>
-                </>
+                ))}
+              </div>
+              {isDesktop ? (
+                <button
+                  type="button"
+                  className={`casio-icon-btn${floating ? " active" : ""}`}
+                  title={floating ? "Ghim lại cạnh phải" : "Chuyển sang Khung nổi kéo thả tự do"}
+                  onClick={() => {
+                    if (!floating) {
+                      setFloatPos({
+                        x: Math.max(16, window.innerWidth - floatSize.w - 20),
+                        y: 64,
+                      });
+                    }
+                    setFloating((v) => !v);
+                  }}
+                >
+                  {floating ? "◫" : "⧉"}
+                </button>
               ) : null}
               <button
                 type="button"
@@ -604,43 +796,53 @@ export function CasioDrawer() {
           ) : null}
 
           <div className="casio-stage-viewport">
-            <div
-              className="casio-scale-canvas"
-              style={
-                isDesktop && scale !== 100
-                  ? {
-                      transform: `scale(${scaleFactor})`,
-                      transformOrigin: "top center",
-                      width: `${Math.round(100 / scaleFactor)}%`,
-                      height: `${Math.round(100 / scaleFactor)}%`,
-                    }
-                  : undefined
-              }
-            >
-              {(["580", "880"] as const).map((m) =>
-                mountedModels[m] ? (
-                  <div
-                    key={m}
-                    className={`casio-iframe-layer${model === m ? " is-active" : " is-inactive"}`}
-                  >
-                    <iframe
-                      ref={(el) => {
-                        iframeRefs.current[m] = el;
-                      }}
-                      src={`/casio-proxy/${m}/`}
-                      title={m === "580" ? "Máy tính ảo Casio fx-580VN X" : "Máy tính ảo Casio fx-880BTG"}
-                      className="casio-iframe"
-                      allow="clipboard-write"
-                      onLoad={() => {
+            {(["580", "880"] as const).map((m) =>
+              mountedModels[m] ? (
+                <div
+                  key={m}
+                  className={`casio-iframe-layer${model === m ? " is-active" : " is-inactive"}`}
+                >
+                  <iframe
+                    ref={(el) => {
+                      iframeRefs.current[m] = el;
+                    }}
+                    src={`/casio-proxy/${m}/`}
+                    title={m === "580" ? "Máy tính ảo Casio fx-580VN X" : "Máy tính ảo Casio fx-880BTG"}
+                    className="casio-iframe"
+                    scrolling="yes"
+                    style={isInteracting ? { pointerEvents: "none" } : undefined}
+                    allow="clipboard-write"
+                    onLoad={() => {
+                      sendHello(m);
+                      postViewModeToModel(m, viewMode);
+                      window.setTimeout(() => {
                         sendHello(m);
-                        window.setTimeout(() => sendHello(m), 500);
-                      }}
-                    />
-                  </div>
-                ) : null,
-              )}
-            </div>
+                        postViewModeToModel(m, viewMode);
+                      }, 450);
+                    }}
+                  />
+                </div>
+              ) : null,
+            )}
+            {/* Lớp phủ trong suốt ngay trên mặt máy khi đang kéo/giãn */}
+            {isInteracting ? <div className="casio-iframe-shield" /> : null}
           </div>
+
+          {/* Mép dưới & góc dưới-phải để kéo giãn chiều cao / kích thước khi ở chế độ Khung nổi */}
+          {isDesktop && floating ? (
+            <>
+              <div
+                className="casio-resize-bottom"
+                title="Kéo mép dưới để chỉnh chiều cao khung máy tính"
+                onPointerDown={startFloatBottomResize}
+              />
+              <div
+                className="casio-resize-corner"
+                title="Kéo góc để thay đổi chiều rộng & chiều cao khung máy tính"
+                onPointerDown={startFloatCornerResize}
+              />
+            </>
+          ) : null}
         </aside>
       ) : null}
     </>

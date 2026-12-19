@@ -8048,12 +8048,28 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   flex-wrap: wrap;
 }
 
-/* Desktop (>= 1024px): Ngăn kéo chia đôi màn hình bên phải rộng 390px */
+/* Desktop (>= 1024px): Ngăn kéo chia đôi màn hình bên phải rộng 390px (có thể kéo giãn) */
 @media (min-width: 1024px) {
   body.ht-casio-docked {
-    padding-right: 390px;
-    transition: padding-right 0.2s ease;
+    padding-right: var(--casio-drawer-width, 390px);
+    transition: padding-right 0.16s ease;
   }
+}
+
+.casio-drag-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.casio-iframe-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: transparent;
 }
 
 .casio-drawer {
@@ -8069,35 +8085,87 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   background: var(--surface);
   border-left: 1.5px solid var(--border);
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
-  transition: transform 0.2s ease, opacity 0.2s ease;
   box-sizing: border-box;
 }
 .casio-drawer.is-open {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate3d(0, 0, 0);
+  display: flex;
 }
-/* Ẩn bằng CSS — tuyệt đối KHÔNG unmount iframe để giữ nguyên Ans, biến nhớ A–F, Table f(x) */
+/* Ẩn bằng display: none — tuyệt đối KHÔNG unmount iframe để giữ nguyên Ans, biến nhớ A–F, Table f(x) */
 .casio-drawer.is-hidden {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate3d(105%, 0, 0);
+  display: none;
 }
 .casio-drawer.is-floating {
-  width: 390px;
-  height: min(760px, calc(100vh - 90px));
-  border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: 16px;
   overflow: hidden;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.28);
 }
-.casio-drawer.is-floating.is-hidden {
-  transform: scale(0.96);
+.casio-drawer.is-interacting {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-/* Mobile Web (< 1024px): Bottom-sheet cao 60vh, chừa 40vh phía trên để cuộn đọc đề */
+/* Mép kéo đổi bề rộng ngăn kéo trên Desktop */
+.casio-resize-left {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 9px;
+  z-index: 15;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.casio-resize-left:hover,
+.casio-resize-left:active {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* Mép dưới & góc dưới-phải kéo giãn Khung nổi */
+.casio-resize-bottom {
+  position: absolute;
+  left: 0;
+  right: 18px;
+  bottom: 0;
+  height: 9px;
+  z-index: 15;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.casio-resize-bottom:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.casio-resize-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  z-index: 16;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--accent) 55%, var(--border)) 49%, color-mix(in srgb, var(--accent) 55%, var(--border)) 64%, transparent 65%, transparent 74%, color-mix(in srgb, var(--accent) 55%, var(--border)) 75%);
+}
+
+/* Thanh nắm trên đỉnh Bottom-sheet màn hình nhỏ để kéo lên/xuống chỉnh chiều cao */
+.casio-sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0 4px;
+  background: var(--surface-2);
+  cursor: ns-resize;
+  touch-action: none;
+  flex-shrink: 0;
+}
+.casio-sheet-handle-pill {
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dim) 45%, var(--border));
+}
+
+/* Mobile Web (< 1024px): Bottom-sheet kéo chiều cao tùy ý, phần đề phía trên vẫn cuộn độc lập */
 @media (max-width: 1023px) {
   .casio-drawer {
     top: auto;
@@ -8106,14 +8174,11 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
     bottom: 0;
     width: 100%;
     height: 60vh;
-    max-height: 60dvh;
+    max-height: 88dvh;
     border-left: 0;
     border-top: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
     border-radius: 18px 18px 0 0;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.22);
-  }
-  .casio-drawer.is-hidden {
-    transform: translate3d(0, 105%, 0);
   }
 }
 
@@ -8122,7 +8187,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -8221,14 +8286,8 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   background: #e9ece9;
-}
-.casio-scale-canvas {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  margin: 0 auto;
 }
 .casio-iframe-layer {
   position: absolute;
@@ -8237,14 +8296,10 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   height: 100%;
 }
 .casio-iframe-layer.is-active {
-  visibility: visible;
-  pointer-events: auto;
-  z-index: 2;
+  display: block;
 }
 .casio-iframe-layer.is-inactive {
-  visibility: hidden;
-  pointer-events: none;
-  z-index: 1;
+  display: none;
 }
 .casio-iframe {
   width: 100%;

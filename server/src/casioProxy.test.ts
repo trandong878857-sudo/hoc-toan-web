@@ -50,6 +50,9 @@ describe("casioProxy", () => {
     expect(out).toContain("https://hocgihocdi.online");
     expect(out).toContain("https://staging.hocgihocdi.online");
     expect(out).toContain("http://localhost:5173");
+    expect(out).toContain("overflow-y: auto !important");
+    expect(out).toContain("overscroll-behavior: contain !important");
+    expect(out).toContain("window.scrollBy");
   });
 
   test("quy tắc hiển thị Casio theo chế độ duyệt Bộ Công Thương", () => {
