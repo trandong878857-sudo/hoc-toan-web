@@ -8369,8 +8369,85 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   color: #92400e;
   flex-shrink: 0;
 }
+.casio-guide-text-mobile {
+  display: none;
+}
+.casio-guide-stop-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 [data-theme="dark"] .casio-guide-bar {
   color: #fde68a;
+}
+/* Tối ưu tối đa diện tích mặt máy Casio trên điện thoại (< 768px) */
+@media (max-width: 767px) {
+  .casio-drawer {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .casio-sheet-handle {
+    padding: 4px 0 2px;
+  }
+  .casio-sheet-handle-pill {
+    width: 36px;
+    height: 3.5px;
+  }
+  .casio-drawer-head {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .casio-model-tabs {
+    padding: 1.5px;
+    border-radius: 8px;
+  }
+  .casio-model-tabs button {
+    padding: 3px 7px;
+    font-size: 0.72rem;
+    border-radius: 6px;
+  }
+  .casio-min-btn {
+    padding: 3px 6px;
+    font-size: 0.7rem;
+  }
+  .casio-icon-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 0.76rem;
+    border-radius: 6px;
+  }
+  .casio-subbar {
+    padding: 3px 8px;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .casio-scale-group button {
+    padding: 3px 6px;
+    font-size: 0.68rem;
+  }
+  .casio-copy-btn {
+    padding: 3px 7px;
+    font-size: 0.69rem;
+    border-radius: 6px;
+  }
+  .casio-guide-bar {
+    padding: 3px 8px;
+    gap: 6px;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .casio-guide-text-desktop {
+    display: none;
+  }
+  .casio-guide-text-mobile {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .casio-guide-stop-btn {
+    padding: 1px 6px;
+    font-size: 0.72rem;
+    min-height: 22px;
+  }
 }
 .casio-stage-viewport {
   position: relative;

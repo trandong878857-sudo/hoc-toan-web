@@ -11,8 +11,16 @@ interface PracticeDrillCard {
   steps580: string;
   steps880: string;
   keys: string[];
+  keys580?: string[];
+  keys880?: string[];
   expectedTex: string;
   tip: string;
+}
+
+function resolveCardKeys(card: PracticeDrillCard, model: CasioModel): string[] {
+  if (model === "580" && card.keys580 && card.keys580.length > 0) return card.keys580;
+  if (model === "880" && card.keys880 && card.keys880.length > 0) return card.keys880;
+  return card.keys;
 }
 
 const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
@@ -45,12 +53,13 @@ const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
     topic: "Chuyên đề 3 · Thống kê mẫu ghép nhóm",
     badge: "MENU 6 · Statistics",
     title: "Tính số trung bình và độ lệch chuẩn",
-    promptTex: "Bật chế độ Thống kê 1 biến để tính số trung bình $\\bar{x}$, phương sai $s^2$ và độ lệch chuẩn $s$ cho bảng tần số.",
-    steps580: "MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $x_i$ và tần số $n_i$ → OPTN → 2",
-    steps880: "HOME → Statistics → 1-Variable → nhập cột $x$ và Freq → nhấn EXE xem $\\bar{x}, \\sigma_x$",
+    promptTex: "Bật cột tần số và chế độ Thống kê 1 biến để tính số trung bình $\\bar{x}$, phương sai $\\sigma_x^2$ và độ lệch chuẩn $\\sigma_x$ cho bảng tần số ghép nhóm.",
+    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (On/Mở). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ (cột $x$) và tần số $n_i$ (cột Freq) → AC → OPTN → 2 (1-Variable Calc).",
+    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ và cột Freq → nhấn EXE để đọc các số đặc trưng.",
     keys: ["menu", "6", "1"],
-    expectedTex: "Đọc ngay $\\bar{x}$ (số trung bình), $\\sigma_x^2$ (phương sai mẫu ghép nhóm), $\\sigma_x$ (độ lệch chuẩn).",
-    tip: "Với bảng ghép nhóm Lớp 11–12, nhớ nhập giá trị đại diện $c_i = \\dfrac{a_i + b_i}{2}$ ở cột $x$.",
+    keys580: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
+    expectedTex: "Đọc ngay $\\bar{x}$ (số trung bình), $\\sigma_x^2$ (phương sai mẫu ghép nhóm), $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018 — phân biệt với $s_x$ chia $n-1$ trên màn hình kết quả).",
+    tip: "Với bảng ghép nhóm Lớp 11–12, nhớ nhập giá trị đại diện $c_i = \\dfrac{a_i + b_i}{2}$ ở cột $x$; khi đọc kết quả lấy $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018), tránh nhầm với $s_x$.",
   },
   {
     id: "calc-integral",
@@ -127,14 +136,15 @@ export function CasioPracticeLab({
 
   const handleGuideCard = (card: PracticeDrillCard) => {
     setActiveCardId(card.id);
+    const activeKeys = resolveCardKeys(card, model);
     // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      sendCasioHighlight(card.keys, { model, label: card.title });
+      sendCasioHighlight(activeKeys, { model, label: card.title });
       return;
     }
     postToEmbedded({ bitex: "hello", id: Date.now() });
     window.setTimeout(() => {
-      postToEmbedded({ bitex: "highlight", id: Date.now(), keys: card.keys });
+      postToEmbedded({ bitex: "highlight", id: Date.now(), keys: activeKeys });
     }, 120);
   };
 
@@ -214,7 +224,7 @@ export function CasioPracticeLab({
                   <MathText>{model === "580" ? card.steps580 : card.steps880}</MathText>
                 </p>
                 <p className="form-note" style={{ margin: "4px 0 8px" }}>
-                  💡 {card.tip}
+                  💡 <MathText>{card.tip}</MathText>
                 </p>
                 {revealed ? (
                   <div className="casio-lab-answer">

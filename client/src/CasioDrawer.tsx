@@ -697,6 +697,12 @@ export function CasioDrawer() {
         const target = detail.model ?? model;
         if (detail.model) selectModel(detail.model);
         else ensureModelMounted(target);
+        // Trên điện thoại (< 768px): tự động mở rộng bottom-sheet lên 74vh kèm chế độ "fit" (Vừa khít)
+        // để học sinh thấy trọn mặt máy & phím đang nhấp nháy ngay lập tức không bị thanh đáy Safari che khuất.
+        if (typeof window !== "undefined" && window.innerWidth < 768) {
+          setSheetHeightVh(74);
+          selectViewPreset("fit");
+        }
         setDrawerState("open");
 
         if (bridgeReady[target]) {
@@ -729,7 +735,7 @@ export function CasioDrawer() {
       window.removeEventListener(CONTROL_EVENT, onControl);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [enabled, model, bridgeReady, ensureModelMounted, selectModel, postHighlightToModel, sendHello]);
+  }, [enabled, model, bridgeReady, ensureModelMounted, selectModel, selectViewPreset, postHighlightToModel, sendHello]);
 
   const startFloatMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDesktop || !floating) return;
@@ -812,8 +818,8 @@ export function CasioDrawer() {
           width: `${dockWidth}px`,
         }
     : {
-        height: `${sheetHeightVh}vh`,
-        maxHeight: `${sheetHeightVh}dvh`,
+        height: `${sheetHeightVh}dvh`,
+        maxHeight: "88dvh",
       };
 
   return (
@@ -1011,13 +1017,17 @@ export function CasioDrawer() {
 
           {activeGuideLabel ? (
             <div className="casio-guide-bar" role="status">
-              <span>✨ {activeGuideLabel} — bấm phím đang phát sáng trên máy</span>
+              <span className="casio-guide-text-desktop">
+                ✨ {activeGuideLabel} — bấm phím đang phát sáng trên máy
+              </span>
+              <span className="casio-guide-text-mobile">✨ Đang dẫn phím sáng trên máy</span>
               <button
                 type="button"
-                className="text-button"
+                className="text-button casio-guide-stop-btn"
                 onClick={() => postHighlightToModel(model, [])}
               >
-                Tắt dẫn phím
+                <span className="casio-guide-text-desktop">Tắt dẫn phím</span>
+                <span className="casio-guide-text-mobile">Tắt</span>
               </button>
             </div>
           ) : null}
