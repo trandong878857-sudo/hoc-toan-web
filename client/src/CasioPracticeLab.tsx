@@ -54,8 +54,8 @@ const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
     badge: "MENU 6 · Statistics",
     title: "Tính số trung bình và độ lệch chuẩn",
     promptTex: "Bật cột tần số và chế độ Thống kê 1 biến để tính số trung bình $\\bar{x}$, phương sai $\\sigma_x^2$ và độ lệch chuẩn $\\sigma_x$ cho bảng tần số ghép nhóm.",
-    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (On/Mở). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ (cột $x$) và tần số $n_i$ (cột Freq) → AC → OPTN → 2 (1-Variable Calc).",
-    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ và cột Freq → nhấn EXE để đọc các số đặc trưng.",
+    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (Mở/On). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ (cột $x$) và tần số $n_i$ (cột Freq) → AC → OPTN → 2.",
+    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ và Freq → nhấn EXE xem kết quả.",
     keys: ["menu", "6", "1"],
     keys580: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
     expectedTex: "Đọc ngay $\\bar{x}$ (số trung bình), $\\sigma_x^2$ (phương sai mẫu ghép nhóm), $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018 — phân biệt với $s_x$ chia $n-1$ trên màn hình kết quả).",
@@ -181,12 +181,13 @@ export function CasioPracticeLab({
           <button
             type="button"
             className="secondary"
+            title="Mở máy tính Casio ảo ngay trên màn hình (Phím tắt: Alt+C)"
             onClick={() => openCasioDrawer({ model })}
           >
-            ⧉ Mở dạng ngăn kéo nổi (Alt+C)
+            🧮 Mở máy tính
           </button>
           <button type="button" className="primary" onClick={onOpenLibrary}>
-            📚 Luyện thêm đề thật trong Thư viện →
+            📚 Làm thử đề thi thật →
           </button>
         </div>
       </div>
@@ -195,7 +196,7 @@ export function CasioPracticeLab({
         <span className="public-showcase-kicker">🧮 Thực hành miễn phí · Hỗ trợ cả fx-580VN X &amp; fx-880BTG</span>
         <h1>Phòng bấm máy Casio THPT</h1>
         <p>
-          Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT &amp; ĐGNL. Bấm <b>✨ Dẫn sáng từng phím trên máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.
+          Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT &amp; ĐGNL. Bấm <b>✨ Hướng dẫn bấm máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.
         </p>
       </header>
 
@@ -228,7 +229,7 @@ export function CasioPracticeLab({
                 </p>
                 {revealed ? (
                   <div className="casio-lab-answer">
-                    <b>Kết quả đối chiếu:</b> <MathText>{card.expectedTex}</MathText>
+                    <b>Đáp số:</b> <MathText>{card.expectedTex}</MathText>
                   </div>
                 ) : null}
                 <div className="row-actions" style={{ marginTop: 8 }}>
@@ -237,7 +238,7 @@ export function CasioPracticeLab({
                     className="primary"
                     onClick={() => handleGuideCard(card)}
                   >
-                    ✨ Dẫn sáng từng phím trên máy
+                    ✨ Hướng dẫn bấm máy
                   </button>
                   <button
                     type="button"
@@ -246,7 +247,7 @@ export function CasioPracticeLab({
                       setRevealedIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
                   >
-                    {revealed ? "Ẩn đáp số" : "Xem đáp số đối chiếu"}
+                    {revealed ? "Ẩn đáp số" : "Xem đáp số"}
                   </button>
                 </div>
               </article>
@@ -261,7 +262,7 @@ export function CasioPracticeLab({
               </p>
             </div>
             <button type="button" className="primary" onClick={onOpenLibrary}>
-              Luyện thêm đề thật trong Thư viện →
+              📚 Làm thử đề thi thật →
             </button>
           </div>
         </div>
@@ -295,14 +296,14 @@ export function CasioPracticeLab({
                 className={viewMode === "fit" ? "active" : ""}
                 onClick={() => setViewMode("fit")}
               >
-                Vừa khít
+                Trọn máy
               </button>
               <button
                 type="button"
                 className={viewMode === "scroll" ? "active" : ""}
                 onClick={() => setViewMode("scroll")}
               >
-                Phóng rõ
+                To rõ
               </button>
             </div>
           </div>

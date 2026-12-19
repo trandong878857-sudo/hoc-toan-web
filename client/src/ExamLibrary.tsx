@@ -1240,7 +1240,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       </div>
       {canManage || canViewAnswers ? <div className="library-detail-actions">
         <div style={{ position: "relative", display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
+          <CasioOpenButton compact label="Máy tính / Chiếu Casio" />
           <button
             type="button"
             className="secondary"
@@ -1735,12 +1735,12 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           >
             ⏳ Chờ duyệt Công khai ({pendingPublicCount})
           </button>
-          <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
+          <CasioOpenButton compact label="Máy tính / Chiếu Casio" />
         </div>
       );
     })() : mode === "teacher" ? (
       <div className="row-actions" style={{ marginBottom: 10 }}>
-        <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
+        <CasioOpenButton compact label="Máy tính / Chiếu Casio" />
       </div>
     ) : null}
     <div className="library-filter-head">

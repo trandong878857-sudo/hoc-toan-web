@@ -1230,7 +1230,7 @@ export function StudentReviewTab({
           placeholder={`🔍 Tìm nhanh đề, chương, công thức hoặc video Toán ${hub.studentGrade}…`}
           aria-label={`Tìm kiếm trong kho ôn tập Toán ${hub.studentGrade}`}
         />
-        <CasioOpenButton compact label="Máy tính Casio (Alt+C)" />
+        <CasioOpenButton compact label="Máy tính" />
       </div>
 
       {/* KHU VỰC 1 (Ghim đầu trang): Đề thật các năm của trường & tỉnh em */}

@@ -8361,20 +8361,25 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   background: color-mix(in srgb, #f59e0b 14%, var(--surface));
   border-bottom: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: #92400e;
   flex-shrink: 0;
+  white-space: nowrap;
 }
-.casio-guide-text-mobile {
-  display: none;
+.casio-guide-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .casio-guide-stop-btn {
   flex-shrink: 0;
   white-space: nowrap;
+}
+.casio-copy-short {
+  display: none;
 }
 [data-theme="dark"] .casio-guide-bar {
   color: #fde68a;
@@ -8435,18 +8440,18 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
     line-height: 1.2;
     white-space: nowrap;
   }
-  .casio-guide-text-desktop {
-    display: none;
-  }
-  .casio-guide-text-mobile {
-    display: inline;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .casio-guide-stop-btn {
     padding: 1px 6px;
     font-size: 0.72rem;
     min-height: 22px;
+  }
+}
+@media (max-width: 399px) {
+  .casio-copy-full {
+    display: none;
+  }
+  .casio-copy-short {
+    display: inline;
   }
 }
 .casio-stage-viewport {
