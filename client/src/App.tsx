@@ -4836,7 +4836,19 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     return <>
       <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
       <div className="page-wrap visitor-library-view">
-        <CasioPracticeLab onBackHome={() => setView("home")} onOpenLibrary={() => setView("library")} editable={ownerPreview} />
+        <CasioPracticeLab
+          onBackHome={() => setView("home")}
+          onOpenLibrary={() => setView("library")}
+          editable={ownerPreview}
+          isOwner={ownerPreview}
+          onManageSkills={ownerPreview ? () => {
+            try {
+              window.localStorage.setItem("ht-teacher-section", "bank-questions");
+              (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
+            } catch { /* ignore */ }
+            window.location.assign("/ngan-hang");
+          } : undefined}
+        />
       </div>
       <CasioDrawer />
       <SiteFooter editable={ownerPreview} />
@@ -5974,6 +5986,16 @@ export function App() {
             onBackHome={() => navigatePublicRoute("/")}
             onOpenLibrary={() => window.location.assign("/?library=1")}
             editable={Boolean(workspace.data?.isOwner)}
+            isOwner={Boolean(workspace.data?.isOwner)}
+            onManageSkills={workspace.data?.isOwner ? () => {
+              try {
+                window.localStorage.setItem("ht-teacher-section", "bank-questions");
+                (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
+              } catch { /* ignore */ }
+              setTeacherSection("bank-questions");
+              setBankTab("casio-skills");
+              navigatePublicRoute("/ngan-hang");
+            } : undefined}
           />
         </div>
         <CasioDrawer />
@@ -6110,8 +6132,8 @@ export function App() {
     : teacherSection === "docx-shuffle" ? <DocxShufflePanel />
     : teacherSection === "scores" ? <TeacherScoresView />
     : teacherSection === "sales" ? <OrdersView paymentInstructions={data.paymentInstructions} />
-    : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions" ở lại Ngân hàng; "videos" là mục Video.
-      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : next === "questions" ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
+    : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions"/"casio-skills" ở lại Ngân hàng; "videos" là mục Video.
+      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : (next === "questions" || next === "casio-skills") ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
     : teacherSection === "teachers" ? <TeachersAdminPanel />
     : teacherSection === "ai-settings" ? <AiSettingsView />
     : null;

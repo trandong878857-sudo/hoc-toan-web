@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
+import { useCasioSkillsCatalog } from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText";
 import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 
@@ -16,109 +17,144 @@ interface PracticeDrillCard {
   keys880?: string[];
   expectedTex: string;
   tip: string;
+  videoUrl?: string | null;
+  videoTitle?: string | null;
 }
 
 function resolveCardKeys(card: PracticeDrillCard, model: CasioModel): string[] {
-  if (model === "580" && card.keys580 && card.keys580.length > 0) return card.keys580;
   if (model === "880" && card.keys880 && card.keys880.length > 0) return card.keys880;
+  if (model === "580" && card.keys580 && card.keys580.length > 0) return card.keys580;
   return card.keys;
 }
 
-const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
+const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
   {
-    id: "eq-sys",
+    id: "he-phuong-trinh-menu-9",
     topic: "Chuyên đề 1 · Phương trình & Hệ PT",
     badge: "MENU 9 · Equation",
     title: "Giải nhanh hệ phương trình bậc nhất 2 ẩn",
     promptTex: "Giải hệ phương trình $\\begin{cases} 2x + 3y = 7 \\\\ x - y = 1 \\end{cases}$ và kiểm tra nghiệm $(x; y)$.",
-    steps580: "MENU → 9 → 1 → 2 → nhập lần lượt 2, 3, 7, 1, -1, 1 → nhấn =",
-    steps880: "HOME → Equation → Hệ PT 2 ẩn → nhập hệ số 2, 3, 7, 1, -1, 1 → nhấn EXE",
+    steps580: "MENU → 9 → 1 → 2 → nhập lần lượt $2, 3, 7, 1, -1, 1$ → nhấn `=`.",
+    steps880: "HOME → Equation → Hệ PT 2 ẩn → nhập hệ số $2, 3, 7, 1, -1, 1$ → nhấn `EXE`.",
     keys: ["menu", "9", "1", "2"],
+    keys580: ["menu", "9", "1", "2"],
+    keys880: ["menu", "9", "1", "2"],
     expectedTex: "$x = 2,\\; y = 1$",
     tip: "Trong phòng thi trắc nghiệm, dùng MENU 9 giúp tránh nhầm dấu khi cộng đại số.",
   },
   {
-    id: "table-extrema",
+    id: "table-gtln-gtnn-menu-8",
     topic: "Chuyên đề 2 · Bảng giá trị Table",
     badge: "MENU 8 · Table",
     title: "Tìm GTLN – GTNN của hàm bậc ba trên đoạn",
     promptTex: "Tìm giá trị lớn nhất và nhỏ nhất của $f(x) = x^3 - 3x + 1$ trên đoạn $[-2; 2]$ bằng bảng giá trị Table.",
-    steps580: "MENU → 8 → nhập $x^3 - 3x + 1$ → = → Start = -2, End = 2, Step = 0.5 → =",
-    steps880: "HOME → Table → nhập $f(x) = x^3 - 3x + 1$ → đặt miền $[-2; 2]$, bước $0.5$ → EXE",
+    steps580: "MENU → 8 → nhập $x^3 - 3x + 1$ → `=` → Start $= -2$, End $= 2$, Step $= 0.5$ → `=`.",
+    steps880: "HOME → Table → nhập $f(x) = x^3 - 3x + 1$ → đặt miền $[-2; 2]$, bước $0.5$ → `EXE`.",
     keys: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
+    keys580: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
+    keys880: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
     expectedTex: "$\\max_{[-2;2]} f(x) = 3$ (tại $x=-1$ hoặc $x=2$), $\\min_{[-2;2]} f(x) = -1$ (tại $x=1$ hoặc $x=-2$).",
     tip: "Mẹo chia bước nhảy: đặt $\\text{Step} = \\dfrac{\\text{End} - \\text{Start}}{20}$ để quét mượt toàn đoạn.",
   },
   {
-    id: "stats-grouped",
-    topic: "Chuyên đề 3 · Thống kê mẫu ghép nhóm",
+    id: "tk-trung-binh-phuong-sai",
+    topic: "Chuyên đề 3 · Thống kê mẫu ghép nhóm (SGK 11–12)",
     badge: "MENU 6 · Statistics",
-    title: "Tính số trung bình và độ lệch chuẩn",
-    promptTex: "Bật cột tần số và chế độ Thống kê 1 biến để tính số trung bình $\\bar{x}$, phương sai $\\sigma_x^2$ và độ lệch chuẩn $\\sigma_x$ cho bảng tần số ghép nhóm.",
-    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (Mở/On). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ (cột $x$) và tần số $n_i$ (cột Freq) → AC → OPTN → 2.",
-    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ và Freq → nhấn EXE xem kết quả.",
-    keys: ["menu", "6", "1"],
+    title: "Tính số trung bình, phương sai và độ lệch chuẩn",
+    promptTex: "Cho bảng tần số ghép nhóm: $[10; 20)$ tần số $4$; $[20; 30)$ tần số $6$; $[30; 40)$ tần số $10$. Tính số trung bình $\\bar{x}$, phương sai $\\sigma_x^2$ và độ lệch chuẩn $\\sigma_x$.",
+    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (Mở/On). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ ($15; 25; 35$) vào cột $x$ và tần số $n_i$ ($4; 6; 10$) vào cột Freq → AC → OPTN → 2.",
+    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ ($15; 25; 35$) và Freq ($4; 6; 10$) → nhấn `EXE` chọn 1-Var Results.",
+    keys: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
     keys580: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
-    expectedTex: "Đọc ngay $\\bar{x}$ (số trung bình), $\\sigma_x^2$ (phương sai mẫu ghép nhóm), $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018 — phân biệt với $s_x$ chia $n-1$ trên màn hình kết quả).",
+    keys880: ["menu", "6", "1"],
+    expectedTex: "$\\bar{x} = 28$, $\\sigma_x^2 = 56$, $\\sigma_x \\approx 7{,}48$.",
     tip: "Với bảng ghép nhóm Lớp 11–12, nhớ nhập giá trị đại diện $c_i = \\dfrac{a_i + b_i}{2}$ ở cột $x$; khi đọc kết quả lấy $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018), tránh nhầm với $s_x$.",
   },
   {
-    id: "calc-integral",
-    topic: "Chuyên đề 4 · Đạo hàm & Tích phân kiểm tra nhanh",
-    badge: "Tính biểu thức & Căn thức",
-    title: "Tính nhanh giá trị hàm số & biểu thức chứa căn",
-    promptTex: "Tính chính xác giá trị biểu thức $A = \\sqrt{3^2 + 4^2} + \\dfrac{15}{3}$ và kiểm tra kết quả bằng phím $S\\Leftrightarrow D$.",
-    steps580: "Bấm √ → 3 → x² → + → 4 → x² → → → + → a/b → 15 → ↓ → 3 → =",
-    steps880: "Bấm √ → 3 → x² → + → 4 → x² → → → + → phân số → 15 / 3 → EXE",
-    keys: ["sqrt", "3", "square", "add", "4", "square", "cursor-right", "add", "fraction", "1", "5", "cursor-down", "3", "equals"],
-    expectedTex: "$A = 5 + 5 = 10$",
-    tip: "Dùng phím $S\\Leftrightarrow D$ (580) hoặc FORMAT (880) để chuyển nhanh giữa dạng phân số/căn thức và số thập phân.",
-  },
-  {
-    id: "complex-vector",
-    topic: "Chuyên đề 5 · Số phức & Vectơ",
-    badge: "MENU 2 / MENU 5",
-    title: "Chuyển nhanh chế độ Số phức hoặc Vectơ Oxyz",
-    promptTex: "Mở chế độ Vectơ (MENU 5) để nhập hai vectơ $\\vec{a} = (1; 2; -1)$, $\\vec{b} = (2; -1; 3)$ và tính tích có hướng $[\\vec{a}, \\vec{b}]$.",
-    steps580: "MENU → 5 → 1 (Tạo VctA) → 3 (không gian 3 chiều) → nhập tọa độ → OPTN để gọi tích có hướng/vô hướng.",
-    steps880: "HOME → Vector → Define VctA (3D) → nhập tọa độ → TOOLS để tính Dot Product / Cross Product.",
-    keys: ["menu", "5", "1", "3"],
-    expectedTex: "$[\\vec{a}, \\vec{b}] = (5; -5; -5)$",
-    tip: "Kiểm tra nhanh vectơ pháp tuyến mặt phẳng $(ABC)$ bằng tích có hướng $[\\overrightarrow{AB}, \\overrightarrow{AC}]$.",
-  },
-  {
-    id: "log-prob",
-    topic: "Chuyên đề 6 · Logarit & Tổ hợp – Xác suất",
-    badge: "log□ · ln · Phân số",
-    title: "Tính giá trị biểu thức Logarit cơ số bất kỳ",
-    promptTex: "Tính nhanh giá trị $P = \\log_2 8 + \\log_3 81$ và rút gọn dạng chuẩn.",
-    steps580: "Bấm $\\log_\\square\\square$ → 2 → → → 8 → → → + → $\\log_\\square\\square$ → 3 → → → 81 → =",
-    steps880: "Bấm $\\log_\\square\\square$ → 2 → → → 8 → → → + → $\\log_\\square\\square$ → 3 → → → 81 → EXE",
-    keys: ["logn", "2", "cursor-right", "8", "cursor-right", "add", "logn", "3", "cursor-right", "8", "1", "equals"],
-    expectedTex: "$P = 3 + 4 = 7$",
-    tip: "Có thể dùng phím CALC / gán biến nhớ để thử nhanh đáp án trắc nghiệm rút gọn biểu thức mũ – logarit.",
+    id: "tk-tu-phan-vi-mot-ghep-nhom",
+    topic: "Chuyên đề 4 · Thống kê mẫu ghép nhóm (SGK 11–12)",
+    badge: "CALC · Công thức SGK",
+    title: "Tìm tứ phân vị Q1, Q2, Q3 và Mốt mẫu ghép nhóm",
+    promptTex: "Với bảng ghép nhóm $n = 20$: $[10; 20)$ tần số $4$; $[20; 30)$ tần số $6$; $[30; 40)$ tần số $10$. Tính tứ phân vị thứ ba $Q_3$ và mốt $M_o$ theo đúng công thức SGK.",
+    steps580: "Không chép $Q_1, \\text{Med}, Q_3$ trong MENU 6! Xác định nhóm chứa $Q_3$ là $[30; 40)$ vì $\\dfrac{3n}{4} = 15$ vượt tần số tích lũy trước $C = 10$. Vào MENU → 1 nhập công thức $A + \\dfrac{B - C}{D} \\cdot E$ rồi bấm CALC: $A = 30, B = 15, C = 10, D = 10, E = 10$ → `=`.",
+    steps880: "Không chép $Q_1, \\text{Med}, Q_3$ trong Statistics! Vào HOME → Calculate, nhập $30 + \\dfrac{15 - 10}{10} \\cdot 10$ (hoặc công thức $Q_k$ chuẩn SGK) rồi nhấn `EXE`.",
+    keys: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
+    keys580: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
+    keys880: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
+    expectedTex: "$Q_3 = 30 + \\dfrac{15 - 10}{10} \\cdot 10 = 35$; nhóm chứa mốt là $[30; 40)$ nên $M_o = 30 + \\dfrac{10 - 6}{(10 - 6) + (10 - 0)} \\cdot 10 \\approx 32{,}86$.",
+    tip: "TUYỆT ĐỐI KHÔNG chép $Q_1, \\text{Med}, Q_3$ từ màn hình MENU 6 cho bảng ghép nhóm (vì máy tính coi dữ liệu là rời rạc tại $c_i$). Phải dùng công thức nội suy SGK: $Q_k = u_m + \\dfrac{\\frac{kn}{4} - C}{n_m}(u_{m+1} - u_m)$.",
   },
 ];
+
+function youtubeEmbedUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname.includes("youtu.be")) {
+      const id = u.pathname.replace(/^\/+/, "").split("/")[0];
+      return id ? `https://www.youtube.com/embed/${id}` : null;
+    }
+    if (u.hostname.includes("youtube.com")) {
+      const v = u.searchParams.get("v");
+      if (v) return `https://www.youtube.com/embed/${v}`;
+      if (u.pathname.startsWith("/embed/")) return url;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export function CasioPracticeLab({
   onBackHome,
   onOpenLibrary,
   editable = false,
+  isOwner = false,
+  onManageSkills,
 }: {
   onBackHome: () => void;
   onOpenLibrary: () => void;
   editable?: boolean;
+  isOwner?: boolean;
+  onManageSkills?: () => void;
 }) {
   const casioVisible = useCasioEnabled();
   const site = useSiteContent();
   const blocks = site.data?.blocks;
   const guideBtnText = siteBlockInfo(blocks, "casioLabGuideBtn").value.trim() || "✨ Hướng dẫn bấm máy";
   const libraryBtnText = siteBlockInfo(blocks, "casioLabLibraryBtn").value.trim() || "📚 Làm thử đề thi thật →";
+
+  const storefrontSkills = useCasioSkillsCatalog({ storefrontOnly: true, enabled: casioVisible });
+  const cards: PracticeDrillCard[] = useMemo(() => {
+    const rows = storefrontSkills.data?.skills;
+    if (rows && rows.length > 0) {
+      return rows.map((row) => ({
+        id: row.code,
+        topic: row.topic,
+        badge: row.badge,
+        title: row.title,
+        promptTex: row.promptTex,
+        steps580: row.steps580Tex || row.steps880Tex,
+        steps880: row.steps880Tex || row.steps580Tex,
+        keys: row.keys580.length > 0 ? row.keys580 : row.keys880,
+        keys580: row.keys580,
+        keys880: row.keys880,
+        expectedTex: row.expectedTex,
+        tip: row.tipTex,
+        videoUrl: row.videoUrl,
+        videoTitle: row.videoTitle,
+      }));
+    }
+    return FALLBACK_PRACTICE_CARDS;
+  }, [storefrontSkills.data?.skills]);
+
   const [model, setModel] = useState<CasioModel>("580");
   const [viewMode, setViewMode] = useState<"fit" | "scroll">("fit");
-  const [activeCardId, setActiveCardId] = useState<string>(CASIO_PRACTICE_CARDS[0]?.id ?? "eq-sys");
+  const [activeCardId, setActiveCardId] = useState<string>("");
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [videoOpenIds, setVideoOpenIds] = useState<Record<string, boolean>>({});
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const effectiveActiveId = cards.some((c) => c.id === activeCardId) ? activeCardId : (cards[0]?.id ?? "");
 
   const postToEmbedded = useCallback((msg: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow;
@@ -146,13 +182,19 @@ export function CasioPracticeLab({
     const activeKeys = resolveCardKeys(card, model);
     // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      sendCasioHighlight(activeKeys, { model, label: card.title });
+      if (activeKeys.length > 0) {
+        sendCasioHighlight(activeKeys, { model, label: card.title });
+      } else {
+        openCasioDrawer({ model });
+      }
       return;
     }
-    postToEmbedded({ bitex: "hello", id: Date.now() });
-    window.setTimeout(() => {
-      postToEmbedded({ bitex: "highlight", id: Date.now(), keys: activeKeys });
-    }, 120);
+    if (activeKeys.length > 0) {
+      postToEmbedded({ bitex: "hello", id: Date.now() });
+      window.setTimeout(() => {
+        postToEmbedded({ bitex: "highlight", id: Date.now(), keys: activeKeys });
+      }, 120);
+    }
   };
 
   if (!casioVisible) {
@@ -176,7 +218,8 @@ export function CasioPracticeLab({
     );
   }
 
-  const activeCard = CASIO_PRACTICE_CARDS.find((c) => c.id === activeCardId) ?? CASIO_PRACTICE_CARDS[0];
+  const activeCard = cards.find((c) => c.id === effectiveActiveId) ?? cards[0];
+  const canShowManageBtn = (isOwner || editable || Boolean(storefrontSkills.data?.isOwner)) && Boolean(onManageSkills);
 
   return (
     <section className="casio-lab-page" aria-label="Phòng bấm máy Casio fx-580VN X và fx-880BTG">
@@ -185,6 +228,16 @@ export function CasioPracticeLab({
           ← Về trang chính
         </button>
         <div className="public-showcase-top-actions">
+          {canShowManageBtn ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={onManageSkills}
+              title="Mở Ngân hàng câu hỏi → Bài tập nền bấm máy để thêm, sửa hoặc chọn bài hiển thị ngoài Mặt tiền"
+            >
+              ⚙ Quản lý danh sách bài nền
+            </button>
+          ) : null}
           <button
             type="button"
             className="secondary"
@@ -212,11 +265,12 @@ export function CasioPracticeLab({
       </header>
 
       <div className="casio-lab-grid">
-        {/* Cột trái: 6 thẻ bài tập luyện bấm nhanh */}
+        {/* Cột trái: Danh sách bài tập nền SGK tải động từ CSDL */}
         <div className="casio-lab-cards" role="list">
-          {CASIO_PRACTICE_CARDS.map((card) => {
-            const isActive = card.id === activeCardId;
+          {cards.map((card) => {
+            const isActive = card.id === effectiveActiveId;
             const revealed = Boolean(revealedIds[card.id]);
+            const videoOpen = Boolean(videoOpenIds[card.id]);
             return (
               <article
                 key={card.id}
@@ -225,9 +279,9 @@ export function CasioPracticeLab({
               >
                 <div className="casio-lab-card-head">
                   <span className="library-chip strong">{card.topic}</span>
-                  <span className="library-chip">{card.badge}</span>
+                  {card.badge ? <span className="library-chip">{card.badge}</span> : null}
                 </div>
-                <h2>{card.title}</h2>
+                <h2><MathText>{card.title}</MathText></h2>
                 <div className="casio-lab-prompt">
                   <MathText>{card.promptTex}</MathText>
                 </div>
@@ -235,14 +289,40 @@ export function CasioPracticeLab({
                   <b>Thao tác {model === "580" ? "fx-580VN X" : "fx-880BTG"}:</b>{" "}
                   <MathText>{model === "580" ? card.steps580 : card.steps880}</MathText>
                 </p>
-                <p className="form-note" style={{ margin: "4px 0 8px" }}>
-                  💡 <MathText>{card.tip}</MathText>
-                </p>
-                {revealed ? (
+                {card.tip ? (
+                  <p className="form-note" style={{ margin: "4px 0 8px" }}>
+                    💡 <MathText>{card.tip}</MathText>
+                  </p>
+                ) : null}
+                {revealed && card.expectedTex ? (
                   <div className="casio-lab-answer">
                     <b>Đáp số:</b> <MathText>{card.expectedTex}</MathText>
                   </div>
                 ) : null}
+                {videoOpen && card.videoUrl ? (() => {
+                  const yt = youtubeEmbedUrl(card.videoUrl);
+                  return (
+                    <div className="casio-ref-section" style={{ marginTop: 8 }}>
+                      {yt ? (
+                        <iframe
+                          src={yt}
+                          title={card.videoTitle ?? card.title}
+                          className="casio-ref-video-frame"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video
+                          src={card.videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="casio-ref-video-el"
+                        />
+                      )}
+                    </div>
+                  );
+                })() : null}
                 <div className="row-actions" style={{ marginTop: 8 }}>
                   <button
                     type="button"
@@ -251,15 +331,28 @@ export function CasioPracticeLab({
                   >
                     {guideBtnText}
                   </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() =>
-                      setRevealedIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
-                    }
-                  >
-                    {revealed ? "Ẩn đáp số" : "Xem đáp số"}
-                  </button>
+                  {card.expectedTex ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        setRevealedIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
+                      }
+                    >
+                      {revealed ? "Ẩn đáp số" : "Xem đáp số"}
+                    </button>
+                  ) : null}
+                  {card.videoUrl ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        setVideoOpenIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
+                      }
+                    >
+                      {videoOpen ? "Ẩn video" : "🎬 Video bấm máy"}
+                    </button>
+                  ) : null}
                 </div>
               </article>
             );
@@ -301,32 +394,38 @@ export function CasioPracticeLab({
                 fx-880BTG
               </button>
             </div>
-            <div className="casio-scale-group" role="group" aria-label="Chế độ hiển thị máy tính">
+            <div className="casio-lab-stage-tools">
               <button
                 type="button"
-                className={viewMode === "fit" ? "active" : ""}
+                className={`casio-view-chip${viewMode === "fit" ? " active" : ""}`}
                 onClick={() => setViewMode("fit")}
+                title="Thu gọn trọn thân máy trong khung nhìn"
               >
                 Trọn máy
               </button>
               <button
                 type="button"
-                className={viewMode === "scroll" ? "active" : ""}
+                className={`casio-view-chip${viewMode === "scroll" ? " active" : ""}`}
                 onClick={() => setViewMode("scroll")}
+                title="Phóng to phím rõ nét, lăn chuột cuộn dọc thân máy"
               >
-                To rõ
+                Phóng to
               </button>
             </div>
           </div>
-          <div className="casio-lab-stage-note">
-            Đang thực hành: <b>{activeCard?.title ?? "Máy tính Casio THPT"}</b>
-          </div>
+
+          {activeCard ? (
+            <div className="casio-lab-stage-now">
+              <span>Đang luyện:</span> <b><MathText>{activeCard.title}</MathText></b>
+            </div>
+          ) : null}
+
           <div className="casio-lab-iframe-wrap">
             <iframe
-              ref={iframeRef}
               key={model}
+              ref={iframeRef}
               src={`/casio-proxy/${model}/`}
-              title={`Máy tính Casio ${model === "580" ? "fx-580VN X" : "fx-880BTG"}`}
+              title={`Máy tính Casio fx-${model === "580" ? "580VN X" : "880BTG"} trực tiếp`}
               className="casio-lab-iframe"
               onLoad={() => {
                 postToEmbedded({

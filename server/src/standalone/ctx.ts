@@ -21,6 +21,7 @@ import * as schema from "../schema";
 import { PrivilegedHandlers } from "../privileged";
 import { createBlobClient, loadMediaSecret } from "./blobs";
 import { ensureLibraryOwnerApprovedMigration } from "../libraryVisibilityMigration";
+import { ensureCasioSkillsMigration } from "../casioSkillsService";
 import type {
   Ctx,
   PrivilegedContract,
@@ -109,6 +110,11 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
     ensureLibraryOwnerApprovedMigration(sqlite, join(standaloneDir, "drizzle"));
   } catch {
     // Migration additive an toàn cho library_exams.owner_approved
+  }
+  try {
+    ensureCasioSkillsMigration(sqlite, join(standaloneDir, "drizzle"));
+  } catch {
+    // Migration additive an toàn cho casio_skills & bank_questions.casio_skill_codes
   }
   const db = drizzle(sqlite, { schema });
   const blobs = createBlobClient({

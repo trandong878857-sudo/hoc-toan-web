@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const courses = sqliteTable("courses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -340,6 +340,8 @@ export const bankQuestions = sqliteTable("bank_questions", {
   // hàng, đổi câu và đề luyện; trang đề gom các câu liên tiếp cùng đề
   // chung lại và hiện đề chung một lần. Rỗng = câu đứng một mình.
   sharedStemTex: text("shared_stem_tex").notNull().default(""),
+  // Tham chiếu 0, 1 hoặc nhiều Bài tập nền bấm máy SGK (mảng JSON mã code trong bảng casio_skills).
+  casioSkillCodes: text("casio_skill_codes").notNull().default("[]"),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
@@ -1453,3 +1455,29 @@ export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
   forceCasioInReview: integer("force_casio_in_review").notNull().default(0),
   updatedAt: integer("updated_at").notNull().default(0),
 });
+
+// ===== Bài tập nền bấm máy Casio SGK (migration 0072) =====
+// Lưu các bài mẫu nền tảng theo SGK GDPT 2018; hàng vạn câu hỏi trong bank_questions
+// tham chiếu qua casio_skill_codes thay vì viết lặp lại cách bấm cho từng câu lẻ.
+export const casioSkills = sqliteTable("casio_skills", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  code: text("code").notNull().unique(),
+  topic: text("topic").notNull().default(""),
+  badge: text("badge").notNull().default(""),
+  title: text("title").notNull(),
+  anchorQuestionId: integer("anchor_question_id"),
+  promptTex: text("prompt_tex").notNull().default(""),
+  steps580Tex: text("steps_580_tex").notNull().default(""),
+  steps880Tex: text("steps_880_tex").notNull().default(""),
+  keys580Json: text("keys_580_json").notNull().default("[]"),
+  keys880Json: text("keys_880_json").notNull().default("[]"),
+  expectedTex: text("expected_tex").notNull().default(""),
+  tipTex: text("tip_tex").notNull().default(""),
+  videoId: integer("video_id"),
+  showOnStorefront: integer("show_on_storefront").notNull().default(0),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdByTeacherId: integer("created_by_teacher_id"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  index("casio_skills_storefront_idx").on(table.showOnStorefront, table.sortOrder),
+]);

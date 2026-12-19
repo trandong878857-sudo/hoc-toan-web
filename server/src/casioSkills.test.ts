@@ -1,0 +1,278 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import * as schema from "./schema";
+import { Actions } from "./actions";
+import {
+  DEFAULT_CASIO_SKILL_SEEDS,
+  ensureCasioSkillsMigration,
+  parseCasioSkillCodes,
+  serializeCasioSkillCodes,
+} from "./casioSkillsService";
+import { createMigratedTestDb } from "./testDb";
+import type { Ctx } from "./standalone/shim";
+
+function fakeCtx(db: ReturnType<typeof createMigratedTestDb>["db"], isOwner = true): Ctx {
+  return {
+    db: (() => db) as unknown as Ctx["db"],
+    viewer: isOwner ? { isOwner: true } : undefined,
+    blobs: {
+      getUrl: async (key: string) => `/blobs/${key}`,
+    },
+    invalidateQueries: () => {},
+  } as unknown as Ctx;
+}
+
+async function createBasicTeacher(db: ReturnType<typeof createMigratedTestDb>["db"], email = "gv1@example.com") {
+  const [teacher] = await db
+    .insert(schema.teachers)
+    .values({
+      name: "GV Cơ Bản",
+      email,
+      status: "approved",
+    })
+    .returning();
+  const token = `teacher-token-${Math.random().toString(36).slice(2)}-${Date.now()}000000`;
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  await db.insert(schema.teacherSessions).values({
+    teacherId: teacher!.id,
+    tokenHash,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  return { teacher: teacher!, token };
+}
+
+describe("casioSkills (migration 0072, RBAC & bulk assignment)", () => {
+  test("migration 0072 idempotent trên DB sản xuất đã có cột & seed đủ 7 bài nền SGK (tách rõ 2 bài Thống kê)", async () => {
+    const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+    const drizzleDir = join(import.meta.dir, "..", "..", "drizzle");
+
+    // Giả lập bảng __drizzle_migrations của production chưa ghi hash 0072 nhưng bảng/cột đã có sẵn
+    sqlite.exec("CREATE TABLE IF NOT EXISTS __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at NUMERIC)");
+
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0], drizzleDir);
+    const countAfterFirst = (sqlite.query("SELECT COUNT(*) AS cnt FROM casio_skills").get() as { cnt: number }).cnt;
+    expect(countAfterFirst).toBe(DEFAULT_CASIO_SKILL_SEEDS.length);
+    expect(countAfterFirst).toBe(7);
+
+    // Chạy lại lần 2 phải hoàn toàn an toàn (idempotent, không seed trùng, không lỗi duplicate column)
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0], drizzleDir);
+    const countAfterSecond = (sqlite.query("SELECT COUNT(*) AS cnt FROM casio_skills").get() as { cnt: number }).cnt;
+    expect(countAfterSecond).toBe(7);
+
+    const migrationCount = (sqlite.query("SELECT COUNT(*) AS cnt FROM __drizzle_migrations").get() as { cnt: number }).cnt;
+    expect(migrationCount).toBe(1);
+
+    const storefront = await Actions.listCasioSkills.handler(fakeCtx(db, false), { storefrontOnly: true });
+    expect(storefront.skills.length).toBe(7);
+
+    const codes = storefront.skills.map((s) => s.code);
+    expect(codes).toContain("tk-trung-binh-phuong-sai");
+    expect(codes).toContain("tk-tu-phan-vi-mot-ghep-nhom");
+
+    const statsAvg = storefront.skills.find((s) => s.code === "tk-trung-binh-phuong-sai")!;
+    expect(statsAvg.steps580Tex).toContain("SHIFT");
+    expect(statsAvg.tipTex).toContain("\\sigma_x");
+
+    const statsQuartile = storefront.skills.find((s) => s.code === "tk-tu-phan-vi-mot-ghep-nhom")!;
+    expect(statsQuartile.tipTex).toContain("Q_k");
+    expect(statsQuartile.tipTex).toContain("MENU 6");
+  });
+
+  test("RBAC nghiêm ngặt: chỉ Admin (Owner) được đưa bài lên Mặt tiền hoặc sửa/xóa bài Mặt tiền", async () => {
+    const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0], join(import.meta.dir, "..", "..", "drizzle"));
+
+    const { token: gv1Token } = await createBasicTeacher(db, "gv-casio-1@example.com");
+    const { token: gv2Token } = await createBasicTeacher(db, "gv-casio-2@example.com");
+
+    // 1. GV cơ bản cố bật showOnStorefront = true -> bị chặn tuyệt đối
+    await expect(
+      Actions.saveCasioSkill.handler(fakeCtx(db, false), {
+        teacherToken: gv1Token,
+        topic: "Chuyên đề riêng",
+        badge: "CALC",
+        title: "Bài mẫu GV muốn đưa ra Mặt tiền",
+        promptTex: "Tính $2+3$.",
+        steps580Tex: "Bấm 2 + 3 =",
+        steps880Tex: "Bấm 2 + 3 EXE",
+        keys580: ["2", "add", "3", "equals"],
+        keys880: ["2", "add", "3", "equals"],
+        expectedTex: "$5$",
+        tipTex: "",
+        showOnStorefront: true,
+      }),
+    ).rejects.toThrow("Chỉ chủ sở hữu (Admin)");
+
+    // 2. GV cơ bản tạo bài nội bộ (showOnStorefront = false) -> thành công
+    const created = await Actions.saveCasioSkill.handler(fakeCtx(db, false), {
+      teacherToken: gv1Token,
+      code: "gv1-tinh-nhanh-gioi-han",
+      topic: "Giải tích 11",
+      badge: "CALC",
+      title: "Bấm giới hạn bằng CALC",
+      promptTex: "Tính $\\lim_{x\\to 1} \\frac{x^2-1}{x-1}$.",
+      steps580Tex: "Nhập biểu thức rồi CALC $x = 1.000001$.",
+      steps880Tex: "Nhập biểu thức rồi CALC $x = 1.000001$.",
+      keys580: ["fraction"],
+      keys880: ["fraction"],
+      expectedTex: "$2$",
+      tipTex: "Thử cả $1 + 10^{-6}$ và $1 - 10^{-6}$.",
+      showOnStorefront: false,
+    });
+    expect(created.code).toBe("gv1-tinh-nhanh-gioi-han");
+
+    // 3. GV2 KHÔNG được sửa hay xóa bài của GV1
+    await expect(
+      Actions.saveCasioSkill.handler(fakeCtx(db, false), {
+        id: created.id,
+        teacherToken: gv2Token,
+        topic: "Sửa lén",
+        badge: "",
+        title: "Bị sửa lén",
+        promptTex: "x",
+        steps580Tex: "",
+        steps880Tex: "",
+        keys580: [],
+        keys880: [],
+        expectedTex: "",
+        tipTex: "",
+      }),
+    ).rejects.toThrow("chính mình tạo");
+
+    await expect(
+      Actions.deleteCasioSkill.handler(fakeCtx(db, false), { id: created.id, teacherToken: gv2Token }),
+    ).rejects.toThrow("chính mình tạo");
+
+    // 4. GV1 KHÔNG được sửa hay xóa bài đang hiện trên Mặt tiền
+    const storefrontList = await Actions.listCasioSkills.handler(fakeCtx(db, false), { storefrontOnly: true });
+    const firstStorefront = storefrontList.skills[0]!;
+    await expect(
+      Actions.deleteCasioSkill.handler(fakeCtx(db, false), { id: firstStorefront.id, teacherToken: gv1Token }),
+    ).rejects.toThrow("Mặt tiền");
+
+    // 5. Owner có toàn quyền đưa bài của GV1 lên Mặt tiền & đổi thứ tự
+    await Actions.saveCasioSkill.handler(fakeCtx(db, true), {
+      id: created.id,
+      topic: "Giải tích 11",
+      badge: "CALC",
+      title: "Bấm giới hạn bằng CALC (Đã duyệt)",
+      promptTex: "Tính $\\lim_{x\\to 1} \\frac{x^2-1}{x-1}$.",
+      steps580Tex: "CALC $1 + 10^{-6}$",
+      steps880Tex: "CALC $1 + 10^{-6}$",
+      keys580: ["fraction"],
+      keys880: ["fraction"],
+      expectedTex: "$2$",
+      tipTex: "",
+      showOnStorefront: true,
+      sortOrder: 8,
+    });
+    const afterOwner = await Actions.listCasioSkills.handler(fakeCtx(db, true), { storefrontOnly: true });
+    expect(afterOwner.skills.length).toBe(8);
+    expect(afterOwner.skills.some((s) => s.code === "gv1-tinh-nhanh-gioi-han")).toBe(true);
+
+    // Khi bài đã lên Mặt tiền, ngay cả GV1 tạo ra nó cũng không tự xóa được nữa
+    await expect(
+      Actions.deleteCasioSkill.handler(fakeCtx(db, false), { id: created.id, teacherToken: gv1Token }),
+    ).rejects.toThrow("Mặt tiền");
+
+    // Owner xóa được bình thường
+    await Actions.deleteCasioSkill.handler(fakeCtx(db, true), { id: created.id });
+    const afterDelete = await Actions.listCasioSkills.handler(fakeCtx(db, true), { storefrontOnly: true });
+    expect(afterDelete.skills.length).toBe(7);
+  });
+
+  test("gán và gỡ nhóm bấm máy hàng loạt (ids & filter) + đọc lại trong listQuestionBank & linkedQuestionCount", async () => {
+    const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0], join(import.meta.dir, "..", "..", "drizzle"));
+
+    const ownerCtx = fakeCtx(db, true);
+    await Actions.saveBankLesson.handler(ownerCtx, {
+      grade: "Lớp 11",
+      chapter: "Chương III: Thống kê",
+      title: "Bài 8: Mẫu số liệu ghép nhóm",
+    });
+
+    const q1 = await Actions.saveBankQuestion.handler(ownerCtx, {
+      grade: "Lớp 11",
+      lesson: "Bài 8: Mẫu số liệu ghép nhóm",
+      questionType: "short_answer",
+      level: 2,
+      promptTex: "Tính số trung bình của bảng tần số ghép nhóm sau.",
+      options: [],
+      answerTex: "28",
+      explanationTex: "Dùng giá trị đại diện và bấm MENU 6.",
+      tags: "thong-ke",
+      casioSkillCodes: ["tk-trung-binh-phuong-sai"],
+    });
+    const q2 = await Actions.saveBankQuestion.handler(ownerCtx, {
+      grade: "Lớp 11",
+      lesson: "Bài 8: Mẫu số liệu ghép nhóm",
+      questionType: "short_answer",
+      level: 2,
+      promptTex: "Tính tứ phân vị thứ ba $Q_3$ của bảng tần số ghép nhóm sau.",
+      options: [],
+      answerTex: "35",
+      explanationTex: "Áp dụng công thức nội suy SGK.",
+      tags: "thong-ke",
+    });
+
+    // Gán hàng loạt theo ids cho cả q1 và q2
+    const bulkAssign = await Actions.bulkUpdateBankQuestions.handler(ownerCtx, {
+      action: "assign_casio_skills",
+      casioSkillCodes: ["tk-tu-phan-vi-mot-ghep-nhom"],
+      ids: [q1.id, q2.id],
+    });
+    expect(bulkAssign.changed).toBe(2);
+    expect(bulkAssign.skipped).toBe(0);
+
+    // Gán lại lần nữa cùng mã -> changed = 0, skipped = 2 (không ghi trùng)
+    const bulkAssignDup = await Actions.bulkUpdateBankQuestions.handler(ownerCtx, {
+      action: "assign_casio_skills",
+      casioSkillCodes: ["tk-tu-phan-vi-mot-ghep-nhom"],
+      ids: [q1.id, q2.id],
+    });
+    expect(bulkAssignDup.changed).toBe(0);
+    expect(bulkAssignDup.skipped).toBe(2);
+
+    // Kiểm tra listQuestionBank trả đúng mảng casioSkillCodes
+    const bank = await Actions.listQuestionBank.handler(ownerCtx, {
+      search: "",
+      grade: "Lớp 11",
+      limit: 30,
+      offset: 0,
+      sortBy: "newest",
+    });
+    const r1 = bank.questions.find((q) => q.id === q1.id)!;
+    const r2 = bank.questions.find((q) => q.id === q2.id)!;
+    expect(r1.casioSkillCodes).toEqual(["tk-trung-binh-phuong-sai", "tk-tu-phan-vi-mot-ghep-nhom"]);
+    expect(r2.casioSkillCodes).toEqual(["tk-tu-phan-vi-mot-ghep-nhom"]);
+
+    // Kiểm tra linkedQuestionCount trong listCasioSkills
+    const skills = await Actions.listCasioSkills.handler(ownerCtx, {});
+    expect(skills.skills.find((s) => s.code === "tk-tu-phan-vi-mot-ghep-nhom")?.linkedQuestionCount).toBe(2);
+    expect(skills.skills.find((s) => s.code === "tk-trung-binh-phuong-sai")?.linkedQuestionCount).toBe(1);
+
+    // Gỡ nhóm theo filter (tất cả câu Lớp 11)
+    const bulkRemove = await Actions.bulkUpdateBankQuestions.handler(ownerCtx, {
+      action: "remove_casio_skills",
+      casioSkillCodes: ["tk-tu-phan-vi-mot-ghep-nhom"],
+      filter: { grade: "Lớp 11" },
+    });
+    expect(bulkRemove.changed).toBe(2);
+
+    const bankAfter = await Actions.listQuestionBank.handler(ownerCtx, {
+      search: "",
+      grade: "Lớp 11",
+      limit: 30,
+      offset: 0,
+      sortBy: "newest",
+    });
+    expect(bankAfter.questions.find((q) => q.id === q1.id)?.casioSkillCodes).toEqual(["tk-trung-binh-phuong-sai"]);
+    expect(bankAfter.questions.find((q) => q.id === q2.id)?.casioSkillCodes).toEqual([]);
+
+    // Kiểm tra helper parse/serialize
+    expect(parseCasioSkillCodes('["TK-A", "tk-a", "bad!!"]')).toEqual(["tk-a", "bad"]);
+    expect(serializeCasioSkillCodes(["A_1", "a-1", "B 2"])).toBe('["a-1","b-2"]');
+  });
+});

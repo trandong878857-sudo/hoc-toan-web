@@ -48,6 +48,12 @@ import {
   saveSiteComplianceConfig,
 } from "./complianceService";
 import { prewarmCasioCache } from "./casioProxy";
+import {
+  ensureCasioSkillsSchema,
+  normalizeCasioSkillCode,
+  parseCasioSkillCodes,
+  serializeCasioSkillCodes,
+} from "./casioSkillsService";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import {
   buildQuickAskHarvestPrompt,
@@ -6517,10 +6523,14 @@ interface ShareAttemptResultItem {
   maxPointsHundredths: number;
   answerTex: string;
   explanationTex: string;
+  explanationLocked?: boolean;
+  questionKey?: string;
   // Tự luận: đánh dấu câu tự luận, trạng thái giáo viên đã chấm hay chưa, nhận xét ngắn.
   isEssay?: boolean;
   essayGraded?: boolean;
   essayComment?: string;
+  // Tham chiếu Bài tập nền bấm máy Casio (migration 0072).
+  casioSkillCodes?: string[];
   // Thích ứng (migration 0058): chỉ có ở lượt nộp của học sinh đã đăng
   // nhập sau đợt nối submit; lượt khách/kết quả cũ không có trường này.
   adaptive?: AdaptiveResultInfo;
@@ -6622,6 +6632,7 @@ const shareAttemptResultSchema = z.object({
   isEssay: z.boolean().optional(),
   essayGraded: z.boolean().optional(),
   essayComment: z.string().optional(),
+  casioSkillCodes: z.array(z.string()).optional(),
   adaptive: adaptiveResultSchema.optional(),
 });
 
@@ -7016,10 +7027,64 @@ function filterShareAttemptResults(attempt: ExamAttemptRow, closeAtMs: number | 
     if (!hide) return item;
     // Ẩn đáp án câu sai thì phải ẩn cả gợi ý thích ứng của câu đó
     // (distractor/drill/công thức đều lộ hướng đáp án).
-    const { adaptive: _adaptive, ...rest } = item;
+    const { adaptive: _adaptive, casioSkillCodes: _casioSkillCodes, ...rest } = item;
     return { ...rest, answerTex: "", explanationTex: "" };
   });
   return { score: scoreHundredths, total: totalHundredths, results: filtered, scoreHidden: false, visibleAfter: null };
+}
+
+async function attachCasioSkillCodesToShareResults(
+  ctx: Ctx,
+  link: ExamShareLinkRow,
+  results: ShareAttemptResultItem[],
+): Promise<ShareAttemptResultItem[]> {
+  if (!results.length) return results;
+  const db = ctx.db<typeof schema>();
+  ensureCasioSkillsSchema(db);
+  const questionIds = [...new Set(results.map((item) => item.questionId).filter((id) => Number.isInteger(id) && id > 0))];
+  if (!questionIds.length) return results;
+  const codeMap = new Map<number, string[]>();
+  if (link.libraryExamId !== null) {
+    const libRows: Array<{ id: number; bankQuestionId: number | null }> = [];
+    for (const chunk of chunkIds(questionIds)) {
+      libRows.push(...await db.select({
+        id: schema.libraryExamQuestions.id,
+        bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+      }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.id, chunk)));
+    }
+    const bankIds = [...new Set(libRows.map((row) => row.bankQuestionId).filter((id): id is number => id !== null))];
+    if (bankIds.length) {
+      const bankRows: Array<{ id: number; casioSkillCodes: string }> = [];
+      for (const chunk of chunkIds(bankIds)) {
+        bankRows.push(...await db.select({
+          id: schema.bankQuestions.id,
+          casioSkillCodes: schema.bankQuestions.casioSkillCodes,
+        }).from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, chunk)));
+      }
+      const bankById = new Map(bankRows.map((row) => [row.id, parseCasioSkillCodes(row.casioSkillCodes)]));
+      for (const libRow of libRows) {
+        const codes = libRow.bankQuestionId !== null ? bankById.get(libRow.bankQuestionId) : undefined;
+        if (codes && codes.length) codeMap.set(libRow.id, codes);
+      }
+    }
+  } else if (link.examId !== null) {
+    for (const chunk of chunkIds(questionIds)) {
+      const bankRows = await db.select({
+        id: schema.bankQuestions.id,
+        casioSkillCodes: schema.bankQuestions.casioSkillCodes,
+      }).from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, chunk));
+      for (const row of bankRows) {
+        const codes = parseCasioSkillCodes(row.casioSkillCodes);
+        if (codes.length) codeMap.set(row.id, codes);
+      }
+    }
+  }
+  if (!codeMap.size) return results;
+  return results.map((item) => {
+    if (!item.answerTex && !item.explanationTex && !item.explanationLocked) return item;
+    const codes = codeMap.get(item.questionId);
+    return codes && codes.length ? { ...item, casioSkillCodes: codes } : item;
+  });
 }
 
 function applySelfServiceExplanationGate(
@@ -8997,7 +9062,7 @@ const bulkLibraryFilterSchema = z.object({
   status: z.enum(["draft", "published"]).optional(),
   visibility: z.enum(["public", "pending_public", "private"]).optional(),
 });
-const bulkBankActionSchema = z.enum(["approve", "public", "private", "delete", "set_level"]);
+const bulkBankActionSchema = z.enum(["approve", "public", "private", "delete", "set_level", "assign_casio_skills", "remove_casio_skills"]);
 const bulkBankFilterSchema = z.object({
   search: z.string().trim().max(120).optional(),
   questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]).optional(),
@@ -9147,9 +9212,10 @@ async function bulkUpdateLibraryExamsImpl(
 async function bulkUpdateBankQuestionsImpl(
   ctx: Ctx,
   acting: { teacherId: number; isOwner: boolean },
-  args: { action: BulkBankAction; targetLevel?: number; ids?: number[]; filter?: z.infer<typeof bulkBankFilterSchema> },
+  args: { action: BulkBankAction; targetLevel?: number; casioSkillCodes?: string[]; ids?: number[]; filter?: z.infer<typeof bulkBankFilterSchema> },
 ): Promise<BulkResult> {
   const db = ctx.db<typeof schema>();
+  ensureCasioSkillsSchema(db);
   const selectShape = {
     id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId,
     grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
@@ -9158,12 +9224,14 @@ async function bulkUpdateBankQuestionsImpl(
     answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex,
     tags: schema.bankQuestions.tags, status: schema.bankQuestions.status,
     visibility: schema.bankQuestions.visibility,
+    casioSkillCodes: schema.bankQuestions.casioSkillCodes,
   };
   type Row = {
     id: number; ownerId: number; grade: string; lesson: string;
     questionType: "multiple_choice" | "true_false" | "short_answer" | "essay"; level: number;
     promptTex: string; optionsJson: string; answerTex: string; explanationTex: string;
     tags: string; status: "approved" | "draft"; visibility: "public" | "private";
+    casioSkillCodes: string;
   };
   let rows: Row[];
   let total: number;
@@ -9215,6 +9283,36 @@ async function bulkUpdateBankQuestionsImpl(
     const targetLevel = args.targetLevel;
     if (!targetLevel || targetLevel < 1 || targetLevel > 4) throw new Error("Hãy chọn mức độ hợp lệ (M1–M4).");
     toChange = allowed.filter((row) => row.level !== targetLevel);
+  } else if (args.action === "assign_casio_skills" || args.action === "remove_casio_skills") {
+    const normalizedInput = parseCasioSkillCodes(args.casioSkillCodes ?? []);
+    if (args.action === "assign_casio_skills" && !normalizedInput.length) {
+      throw new Error("Hãy chọn ít nhất một Bài tập nền bấm máy để gán.");
+    }
+    const nextMap = new Map<number, string>();
+    for (const row of allowed) {
+      const current = parseCasioSkillCodes(row.casioSkillCodes);
+      const next = args.action === "assign_casio_skills"
+        ? [...new Set([...current, ...normalizedInput])]
+        : (normalizedInput.length ? current.filter((code) => !normalizedInput.includes(code)) : []);
+      const nextJson = serializeCasioSkillCodes(next);
+      if (nextJson !== serializeCasioSkillCodes(current)) {
+        nextMap.set(row.id, nextJson);
+      }
+    }
+    toChange = allowed.filter((row) => nextMap.has(row.id));
+    for (const row of toChange) {
+      await db.update(schema.bankQuestions)
+        .set({ casioSkillCodes: nextMap.get(row.id)!, updatedAt: new Date() })
+        .where(eq(schema.bankQuestions.id, row.id));
+    }
+    if (toChange.length) {
+      const label = args.action === "assign_casio_skills"
+        ? `Gán nhóm bấm máy (${normalizedInput.join(", ")})`
+        : (normalizedInput.length ? `Gỡ nhóm bấm máy (${normalizedInput.join(", ")})` : "Gỡ toàn bộ nhóm bấm máy");
+      await logTeacherWork(ctx, label, `${toChange.length} câu`, acting.teacherId);
+    }
+    ctx.invalidateQueries();
+    return { ok: true, changed: toChange.length, skipped: total - toChange.length, total };
   } else {
     // Xóa thật như deleteBankQuestion: câu đã nằm trong một đề đã tạo
     // thì không xóa được — bỏ qua, đếm skipped thay vì chặn cả lô.
@@ -9247,13 +9345,15 @@ async function bulkUpdateBankQuestionsImpl(
     } catch { /* ảnh mồ côi dọn sau, không chặn kết quả xóa */ }
   }
   if (changeIds.length) {
-    const label = {
-      approve: "Duyệt hàng loạt câu ngân hàng",
-      public: "Công khai hàng loạt câu ngân hàng",
-      private: "Chuyển hàng loạt câu ngân hàng về riêng tư",
-      set_level: `Đổi mức hàng loạt câu ngân hàng sang M${args.targetLevel ?? 1}`,
-      delete: "Xóa hàng loạt câu ngân hàng",
-    }[args.action];
+      const label = {
+        approve: "Duyệt hàng loạt câu ngân hàng",
+        public: "Công khai hàng loạt câu ngân hàng",
+        private: "Chuyển hàng loạt câu ngân hàng về riêng tư",
+        set_level: `Đổi mức hàng loạt câu ngân hàng sang M${args.targetLevel ?? 1}`,
+        assign_casio_skills: "Gán nhóm bấm máy hàng loạt",
+        remove_casio_skills: "Gỡ nhóm bấm máy hàng loạt",
+        delete: "Xóa hàng loạt câu ngân hàng",
+      }[args.action];
     await logTeacherWork(ctx, label, `${changeIds.length} câu`, acting.teacherId);
   }
   ctx.invalidateQueries();
@@ -14161,7 +14261,7 @@ export const Actions = {
       teacherToken: z.string().optional(),
     }),
     response: z.object({
-      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), updatedAt: z.string() })),
+      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), updatedAt: z.string() })),
       // questionTotal = số câu KHỚP bộ lọc (để phân trang/tải thêm); summary
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
@@ -14184,6 +14284,7 @@ export const Actions = {
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
       const registeredClassList = await registeredClasses(ctx, acting.teacherId);
       // Thứ tự id = thứ tự nhập vào danh mục (Bài 1, Bài 2, …) — sắp theo tên
       // dạng chữ sẽ đẩy "Bài 10" lên trước "Bài 2".
@@ -14312,7 +14413,7 @@ export const Actions = {
         const correctRate = stat.attempts > 0 ? Math.round((stat.correct / stat.attempts) * 10000) / 10000 : null;
         const difficultyFlag: "too_easy" | "too_hard" | null = stat.attempts >= 10 && correctRate !== null ? (correctRate > 0.95 ? "too_easy" : correctRate < 0.2 ? "too_hard" : null) : null;
         const solutionVideoId = videoByQuestion.get(id) ?? null;
-        return [{ ...item, options: safeStringArray(item.optionsJson), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId }];
+        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId }];
       });
       // Thống kê quy mô + cây nhóm: đếm từ hàng nhẹ trên toàn bộ ngân hàng.
       const countByLesson = new Map<string, { count: number; approvedCount: number; draftCount: number }>();
@@ -14487,6 +14588,8 @@ export const Actions = {
       // Đề chung của nhóm câu (vd "Cho hàm số $y = x^3 + x^2 + mx + 1$.");
       // không gửi thì giữ nguyên khi sửa, mặc định rỗng khi tạo mới.
       sharedStemTex: z.string().trim().max(8000).optional(),
+      // Nhóm Bài tập nền bấm máy Casio tham chiếu (migration 0072).
+      casioSkillCodes: z.array(z.string().trim().max(64)).max(20).optional(),
       teacherToken: z.string().optional(),
     }),
     // consistencyIssues chỉ BÁO (lỗi hình dạng còn sót + câu trùng lặp),
@@ -14497,6 +14600,7 @@ export const Actions = {
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
       const [catalogLesson] = acting.isOwner
         ? await db.select({ id: schema.bankLessons.id }).from(schema.bankLessons)
           .where(and(eq(schema.bankLessons.grade, args.grade), eq(schema.bankLessons.title, args.lesson))).limit(1)
@@ -14544,7 +14648,7 @@ export const Actions = {
       const saveIssues = validateBankQuestion(cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`])).filter((issue) => !issue.fixable);
       if (saveIssues.length) throw new Error(saveIssues[0]?.detail ?? "Câu hỏi chưa đủ hình dạng chuẩn.");
       const status = args.status ?? (args.id ? undefined : "approved");
-      const values = { grade: args.grade, lesson: args.lesson, questionType: args.questionType, level: args.level, promptTex: cleanedSave.promptTex, optionsJson: JSON.stringify(storedOptions), answerTex: storedAnswer, explanationTex: cleanedSave.explanationTex, tags: args.tags, updatedAt: new Date(), ...(status ? { status } : {}), ...(args.visibility ? { visibility: args.visibility } : {}), ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}) };
+      const values = { grade: args.grade, lesson: args.lesson, questionType: args.questionType, level: args.level, promptTex: cleanedSave.promptTex, optionsJson: JSON.stringify(storedOptions), answerTex: storedAnswer, explanationTex: cleanedSave.explanationTex, tags: args.tags, updatedAt: new Date(), ...(status ? { status } : {}), ...(args.visibility ? { visibility: args.visibility } : {}), ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}), ...(args.casioSkillCodes !== undefined ? { casioSkillCodes: serializeCasioSkillCodes(args.casioSkillCodes) } : {}) };
       if (args.id) {
         const [previousRow] = await db.select({ ownerId: schema.bankQuestions.ownerId, status: schema.bankQuestions.status, visibility: schema.bankQuestions.visibility }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
         // Copy-on-write: giáo viên sửa câu kho chung (đã duyệt + công
@@ -14604,6 +14708,7 @@ export const Actions = {
     request: z.object({
       action: bulkBankActionSchema,
       targetLevel: z.number().int().min(1).max(4).optional(),
+      casioSkillCodes: z.array(z.string().trim().max(64)).max(20).optional(),
       ids: z.array(z.number().int().positive()).max(100_000).optional(),
       filter: bulkBankFilterSchema.optional(),
       teacherToken: z.string().optional(),
@@ -15449,9 +15554,10 @@ export const Actions = {
   submitGeneratedExam: defineAction({
     description: "Học sinh nộp một đề đã mở và nhận kết quả chấm theo từng câu.",
     request: z.object({ examId: z.number().int().positive(), answers: z.array(z.object({ bankQuestionId: z.number(), value: z.string().max(8000), timeSpentMs: z.number().int().min(0).max(3600000).optional() })).max(300), teacherToken: z.string().optional(), ...studentCredsInput }),
-    response: z.object({ objectiveScore: z.number(), objectiveTotal: z.number(), scoreHundredths: z.number(), totalHundredths: z.number(), results: z.array(z.object({ bankQuestionId: z.number(), correct: z.boolean().nullable(), pointsHundredths: z.number(), maxPointsHundredths: z.number(), answerTex: z.string(), explanationTex: z.string(), adaptive: adaptiveResultSchema.optional() })) }),
+    response: z.object({ objectiveScore: z.number(), objectiveTotal: z.number(), scoreHundredths: z.number(), totalHundredths: z.number(), results: z.array(z.object({ bankQuestionId: z.number(), correct: z.boolean().nullable(), pointsHundredths: z.number(), maxPointsHundredths: z.number(), answerTex: z.string(), explanationTex: z.string(), casioSkillCodes: z.array(z.string()).optional(), adaptive: adaptiveResultSchema.optional() })) }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
       const [examRow] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.examId)).limit(1);
       const exam = await assertExamReadable(ctx, examRow, args);
       // Chỉ học sinh đã đăng nhập (mã học sinh hoặc phiên email) mới được
@@ -15461,7 +15567,7 @@ export const Actions = {
       // thuộc lớp của giáo viên sở hữu đề khi có danh tính kèm theo.
       if (!args.accessCode && !args.sessionToken) throw new Error("Hãy đăng nhập bằng mã học sinh hoặc email trước khi nộp bài — chỉ học sinh đã đăng nhập mới xem được đáp án và lời giải.");
       const submitter = await studentByCreds(ctx, args);
-      const rows = await db.select({ id: schema.bankQuestions.id, questionType: schema.bankQuestions.questionType, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex, optionsJson: schema.bankQuestions.optionsJson, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, level: schema.bankQuestions.level, optionOrderJson: schema.generatedExamQuestions.optionOrderJson }).from(schema.generatedExamQuestions).innerJoin(schema.bankQuestions, eq(schema.generatedExamQuestions.bankQuestionId, schema.bankQuestions.id)).where(eq(schema.generatedExamQuestions.examId, exam.id)).orderBy(asc(schema.generatedExamQuestions.position));
+      const rows = await db.select({ id: schema.bankQuestions.id, questionType: schema.bankQuestions.questionType, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex, optionsJson: schema.bankQuestions.optionsJson, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, level: schema.bankQuestions.level, casioSkillCodes: schema.bankQuestions.casioSkillCodes, optionOrderJson: schema.generatedExamQuestions.optionOrderJson }).from(schema.generatedExamQuestions).innerJoin(schema.bankQuestions, eq(schema.generatedExamQuestions.bankQuestionId, schema.bankQuestions.id)).where(eq(schema.generatedExamQuestions.examId, exam.id)).orderBy(asc(schema.generatedExamQuestions.position));
       const answerMap = new Map(args.answers.map((item) => [item.bankQuestionId, item.value]));
       const results = rows.map((row) => {
         const objective = row.questionType === "multiple_choice" || row.questionType === "true_false" || row.questionType === "short_answer";
@@ -15526,7 +15632,8 @@ export const Actions = {
           }
         }
         const displayPattern = row.questionType === "true_false" ? trueFalsePattern(displayAnswer) : null;
-        return { bankQuestionId: row.id, correct, pointsHundredths, maxPointsHundredths, answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer, explanationTex: displayExplanation };
+        const casioSkillCodes = parseCasioSkillCodes(row.casioSkillCodes);
+        return { bankQuestionId: row.id, correct, pointsHundredths, maxPointsHundredths, answerTex: displayPattern ? formatTrueFalseAnswer(displayPattern) : displayAnswer, explanationTex: displayExplanation, ...(casioSkillCodes.length ? { casioSkillCodes } : {}) };
       });
       // Học sinh đã đăng nhập nộp đề là hoàn thành nhiệm vụ làm đề tương ứng.
       // Danh tính đã bắt buộc ở đầu hàm nên khối này luôn chạy với đúng
@@ -20045,16 +20152,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const { attempt, link } = await loadShareAttemptByAccess(ctx, args.attemptId, { sessionToken: args.sessionToken, guestToken: args.guestToken });
       const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
       const db = ctx.db<typeof schema>();
-      const respond = (graded: { scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }, submitted: boolean, autoSubmitted: boolean) => {
+      const respond = async (graded: { scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }, submitted: boolean, autoSubmitted: boolean) => {
         const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
         const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
+        const enrichedResults = filtered.scoreHidden ? gatedResults : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults);
         const essaySummary = summarizeAttemptEssay(graded.results);
         return {
           submitted,
           autoSubmitted,
           score: filtered.score,
           total: filtered.total,
-          results: gatedResults,
+          results: enrichedResults,
           scoreHidden: filtered.scoreHidden,
           visibleAfter: filtered.visibleAfter,
           essayStatus: essaySummary.essayStatus,
@@ -20066,14 +20174,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       };
       if (attempt.status !== "in_progress") {
         const graded = await finalizeExamAttempt(ctx, attempt, link, attempt.status === "submitted" ? "submitted" : "auto_submitted");
-        return respond(graded, attempt.status === "submitted", attempt.status === "auto_submitted");
+        return await respond(graded, attempt.status === "submitted", attempt.status === "auto_submitted");
       }
       if (Date.now() >= attempt.deadlineAt.getTime()) {
         const graded = await finalizeExamAttempt(ctx, attempt, link, "auto_submitted", args.questionTimesMs);
-        return respond(graded, false, true);
+        return await respond(graded, false, true);
       }
       const graded = await finalizeExamAttempt(ctx, attempt, link, "submitted", args.questionTimesMs);
-      return respond(graded, true, false);
+      return await respond(graded, true, false);
     },
   }),
 
@@ -20105,11 +20213,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
       const db = ctx.db<typeof schema>();
       const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
+      const enrichedResults = filtered.scoreHidden ? gatedResults : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults);
       const essaySummary = summarizeAttemptEssay(graded.results);
       return {
         status: attempt.status, submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
         tabSwitchCount: attempt.tabSwitchCount, score: filtered.score, total: filtered.total,
-        results: gatedResults, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter,
+        results: enrichedResults, scoreHidden: filtered.scoreHidden, visibleAfter: filtered.visibleAfter,
         essayStatus: essaySummary.essayStatus,
         objectiveScore: filtered.scoreHidden ? null : essaySummary.objectiveScore,
         objectiveTotal: filtered.scoreHidden ? null : essaySummary.objectiveTotal,
@@ -26179,6 +26288,329 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       requireOwner(ctx);
       const standaloneDir = resolvePath(joinPath(import.meta.dir, "..", ".."));
       return prewarmCasioCache(standaloneDir, ["580", "880"]);
+    },
+  }),
+
+  // ===== Bài tập nền bấm máy SGK & Tham chiếu lớp bấm hàng loạt (migration 0072) =====
+  listCasioSkills: defineAction({
+    description: "Lấy danh sách Bài tập nền bấm máy SGK (công khai cho Mặt tiền / Học sinh tham chiếu, hoặc toàn bộ cho Giáo viên/Admin kèm số câu ngân hàng đang tham chiếu).",
+    request: z.object({
+      storefrontOnly: z.boolean().optional(),
+      codes: z.array(z.string().trim().max(64)).max(50).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      skills: z.array(z.object({
+        id: z.number(),
+        code: z.string(),
+        topic: z.string(),
+        badge: z.string(),
+        title: z.string(),
+        anchorQuestionId: z.number().nullable(),
+        promptTex: z.string(),
+        steps580Tex: z.string(),
+        steps880Tex: z.string(),
+        keys580: z.array(z.string()),
+        keys880: z.array(z.string()),
+        expectedTex: z.string(),
+        tipTex: z.string(),
+        videoId: z.number().nullable(),
+        videoTitle: z.string().nullable(),
+        videoUrl: z.string().nullable(),
+        showOnStorefront: z.boolean(),
+        sortOrder: z.number(),
+        createdByTeacherId: z.number().nullable(),
+        linkedQuestionCount: z.number(),
+        updatedAt: z.string(),
+      })),
+      isOwner: z.boolean(),
+      viewerTeacherId: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+      let isOwner = false;
+      let viewerTeacherId: number | null = null;
+      try {
+        const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+        isOwner = acting.isOwner;
+        viewerTeacherId = acting.teacherId;
+      } catch {
+        // Khách công khai / học sinh — vẫn xem được danh sách bài tập nền bấm máy.
+      }
+      const rows = await db
+        .select()
+        .from(schema.casioSkills)
+        .orderBy(asc(schema.casioSkills.sortOrder), asc(schema.casioSkills.id));
+      const codeFilter = args.codes?.length ? new Set(parseCasioSkillCodes(args.codes)) : null;
+      const filtered = rows.filter((row) => {
+        if (args.storefrontOnly && !row.showOnStorefront) return false;
+        if (codeFilter && !codeFilter.has(row.code)) return false;
+        return true;
+      });
+
+      // Resolve video đính kèm nếu có videoId.
+      const videoIds = [...new Set(filtered.map((row) => row.videoId).filter((id): id is number => id !== null && id > 0))];
+      const videoById = new Map<number, { title: string; url: string | null }>();
+      if (videoIds.length) {
+        const videoRows = await db
+          .select({
+            id: schema.solutionVideos.id,
+            title: schema.solutionVideos.title,
+            videoUrl: schema.solutionVideos.videoUrl,
+            videoBlobKey: schema.solutionVideos.videoBlobKey,
+          })
+          .from(schema.solutionVideos)
+          .where(inArray(schema.solutionVideos.id, videoIds));
+        for (const v of videoRows) {
+          let resolvedUrl = v.videoUrl?.trim() || null;
+          if (!resolvedUrl && v.videoBlobKey) {
+            try {
+              resolvedUrl = await ctx.blobs.getUrl(v.videoBlobKey, { public: true });
+            } catch {
+              resolvedUrl = null;
+            }
+          }
+          videoById.set(v.id, { title: v.title, url: resolvedUrl });
+        }
+      }
+
+      // Đếm số câu ngân hàng đang tham chiếu về từng mã bài tập nền.
+      const countByCode = new Map<string, number>();
+      if (!args.storefrontOnly) {
+        const qRows = await db
+          .select({ casioSkillCodes: schema.bankQuestions.casioSkillCodes })
+          .from(schema.bankQuestions);
+        for (const q of qRows) {
+          for (const code of parseCasioSkillCodes(q.casioSkillCodes)) {
+            countByCode.set(code, (countByCode.get(code) ?? 0) + 1);
+          }
+        }
+      }
+
+      const parseKeys = (raw: string): string[] => {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()) : [];
+        } catch {
+          return [];
+        }
+      };
+
+      return {
+        skills: filtered.map((row) => {
+          const video = row.videoId !== null ? videoById.get(row.videoId) : undefined;
+          return {
+            id: row.id,
+            code: row.code,
+            topic: row.topic,
+            badge: row.badge,
+            title: row.title,
+            anchorQuestionId: row.anchorQuestionId ?? null,
+            promptTex: row.promptTex,
+            steps580Tex: row.steps580Tex,
+            steps880Tex: row.steps880Tex,
+            keys580: parseKeys(row.keys580Json),
+            keys880: parseKeys(row.keys880Json),
+            expectedTex: row.expectedTex,
+            tipTex: row.tipTex,
+            videoId: row.videoId ?? null,
+            videoTitle: video?.title ?? null,
+            videoUrl: video?.url ?? null,
+            showOnStorefront: Boolean(row.showOnStorefront),
+            sortOrder: row.sortOrder,
+            createdByTeacherId: row.createdByTeacherId ?? null,
+            linkedQuestionCount: countByCode.get(row.code) ?? 0,
+            updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
+          };
+        }),
+        isOwner,
+        viewerTeacherId,
+      };
+    },
+  }),
+
+  saveCasioSkill: defineAction({
+    description: "Tạo hoặc cập nhật một Bài tập nền bấm máy SGK. CHỈ Chủ sở hữu (Admin) được bật hiển thị ở Phòng bấm máy ngoài Mặt tiền, đổi thứ tự hoặc sửa bài đang hiển thị ngoài Mặt tiền.",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      code: z.string().trim().max(64).optional(),
+      topic: z.string().trim().min(2).max(120),
+      badge: z.string().trim().max(60).default(""),
+      title: z.string().trim().min(2).max(200),
+      anchorQuestionId: z.number().int().positive().nullable().optional(),
+      promptTex: z.string().trim().min(2).max(12000),
+      steps580Tex: z.string().trim().max(8000).default(""),
+      steps880Tex: z.string().trim().max(8000).default(""),
+      keys580: z.array(z.string().trim().min(1).max(32)).max(60).default([]),
+      keys880: z.array(z.string().trim().min(1).max(32)).max(60).default([]),
+      expectedTex: z.string().trim().max(2000).default(""),
+      tipTex: z.string().trim().max(4000).default(""),
+      videoId: z.number().int().positive().nullable().optional(),
+      showOnStorefront: z.boolean().optional(),
+      sortOrder: z.number().int().min(0).max(9999).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ id: z.number(), code: z.string() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+
+      if (!acting.isOwner && args.showOnStorefront === true) {
+        throw new Error("Chỉ chủ sở hữu (Admin) mới được bật hiển thị Bài tập nền trên Phòng bấm máy ngoài Mặt tiền.");
+      }
+
+      const rawCode = (args.code && args.code.trim()) || args.title;
+      const normalizedCode = normalizeCasioSkillCode(rawCode) || `casio-${Date.now()}`;
+      const keys580Json = JSON.stringify(args.keys580);
+      const keys880Json = JSON.stringify(args.keys880);
+
+      if (args.id) {
+        const [existing] = await db
+          .select()
+          .from(schema.casioSkills)
+          .where(eq(schema.casioSkills.id, args.id))
+          .limit(1);
+        if (!existing) throw new Error("Không tìm thấy bài tập nền bấm máy cần sửa.");
+        if (!acting.isOwner) {
+          if (existing.showOnStorefront) {
+            throw new Error("Bài tập nền này đang hiển thị ngoài Mặt tiền — chỉ chủ sở hữu (Admin) mới được chỉnh sửa.");
+          }
+          if (existing.createdByTeacherId !== acting.teacherId) {
+            throw new Error("Thầy/cô chỉ được sửa bài tập nền bấm máy do chính mình tạo.");
+          }
+        }
+        const finalCode = args.code && args.code.trim() ? normalizedCode : existing.code;
+        if (finalCode !== existing.code) {
+          const [dup] = await db
+            .select({ id: schema.casioSkills.id })
+            .from(schema.casioSkills)
+            .where(eq(schema.casioSkills.code, finalCode))
+            .limit(1);
+          if (dup && dup.id !== existing.id) {
+            throw new Error(`Mã bài tập nền "${finalCode}" đã tồn tại — hãy chọn mã khác.`);
+          }
+        }
+        const nextShowOnStorefront = acting.isOwner
+          ? (args.showOnStorefront !== undefined ? args.showOnStorefront : Boolean(existing.showOnStorefront))
+          : false;
+        const nextSortOrder = acting.isOwner
+          ? (args.sortOrder !== undefined ? args.sortOrder : existing.sortOrder)
+          : existing.sortOrder;
+
+        await db
+          .update(schema.casioSkills)
+          .set({
+            code: finalCode,
+            topic: args.topic,
+            badge: args.badge,
+            title: args.title,
+            anchorQuestionId: args.anchorQuestionId !== undefined ? args.anchorQuestionId : existing.anchorQuestionId,
+            promptTex: args.promptTex,
+            steps580Tex: args.steps580Tex,
+            steps880Tex: args.steps880Tex,
+            keys580Json,
+            keys880Json,
+            expectedTex: args.expectedTex,
+            tipTex: args.tipTex,
+            videoId: args.videoId !== undefined ? args.videoId : existing.videoId,
+            showOnStorefront: nextShowOnStorefront ? 1 : 0,
+            sortOrder: nextSortOrder,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.casioSkills.id, existing.id));
+
+        // Nếu mã code thay đổi, đồng bộ lại các câu hỏi ngân hàng đang tham chiếu mã cũ.
+        if (finalCode !== existing.code) {
+          const allBank = await db
+            .select({ id: schema.bankQuestions.id, casioSkillCodes: schema.bankQuestions.casioSkillCodes })
+            .from(schema.bankQuestions);
+          for (const row of allBank) {
+            const codes = parseCasioSkillCodes(row.casioSkillCodes);
+            if (codes.includes(existing.code)) {
+              const updatedCodes = codes.map((c) => (c === existing.code ? finalCode : c));
+              await db
+                .update(schema.bankQuestions)
+                .set({ casioSkillCodes: serializeCasioSkillCodes(updatedCodes), updatedAt: new Date() })
+                .where(eq(schema.bankQuestions.id, row.id));
+            }
+          }
+        }
+
+        await logTeacherWork(ctx, "Cập nhật bài tập nền bấm máy", `${args.title} (${finalCode})`, acting.teacherId);
+        ctx.invalidateQueries();
+        return { id: existing.id, code: finalCode };
+      }
+
+      const [dup] = await db
+        .select({ id: schema.casioSkills.id })
+        .from(schema.casioSkills)
+        .where(eq(schema.casioSkills.code, normalizedCode))
+        .limit(1);
+      if (dup) {
+        throw new Error(`Mã bài tập nền "${normalizedCode}" đã tồn tại — hãy nhập mã khác.`);
+      }
+
+      const [inserted] = await db
+        .insert(schema.casioSkills)
+        .values({
+          code: normalizedCode,
+          topic: args.topic,
+          badge: args.badge,
+          title: args.title,
+          anchorQuestionId: args.anchorQuestionId ?? null,
+          promptTex: args.promptTex,
+          steps580Tex: args.steps580Tex,
+          steps880Tex: args.steps880Tex,
+          keys580Json,
+          keys880Json,
+          expectedTex: args.expectedTex,
+          tipTex: args.tipTex,
+          videoId: args.videoId ?? null,
+          showOnStorefront: acting.isOwner && args.showOnStorefront ? 1 : 0,
+          sortOrder: acting.isOwner ? (args.sortOrder ?? 100) : 100,
+          createdByTeacherId: acting.isOwner ? 0 : acting.teacherId,
+          updatedAt: new Date(),
+        })
+        .returning({ id: schema.casioSkills.id, code: schema.casioSkills.code });
+      if (!inserted) throw new Error("Không thể lưu bài tập nền bấm máy.");
+
+      await logTeacherWork(ctx, "Thêm bài tập nền bấm máy", `${args.title} (${inserted.code})`, acting.teacherId);
+      ctx.invalidateQueries();
+      return inserted;
+    },
+  }),
+
+  deleteCasioSkill: defineAction({
+    description: "Xóa một Bài tập nền bấm máy SGK. CHỈ Chủ sở hữu (Admin) được xóa bài đang hiển thị ngoài Mặt tiền hoặc của giáo viên khác.",
+    request: z.object({
+      id: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+      const [existing] = await db
+        .select()
+        .from(schema.casioSkills)
+        .where(eq(schema.casioSkills.id, args.id))
+        .limit(1);
+      if (!existing) return { ok: true };
+      if (!acting.isOwner) {
+        if (existing.showOnStorefront) {
+          throw new Error("Bài tập nền này đang hiển thị ngoài Mặt tiền — chỉ chủ sở hữu (Admin) mới được xóa.");
+        }
+        if (existing.createdByTeacherId !== acting.teacherId) {
+          throw new Error("Thầy/cô chỉ được xóa bài tập nền bấm máy do chính mình tạo.");
+        }
+      }
+      await db.delete(schema.casioSkills).where(eq(schema.casioSkills.id, existing.id));
+      await logTeacherWork(ctx, "Xóa bài tập nền bấm máy", `${existing.title} (${existing.code})`, acting.teacherId);
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 } satisfies ActionsModule;
