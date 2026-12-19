@@ -10,6 +10,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as schema from "./schema";
 import { Actions } from "./actions";
+import {
+  applyMigrationFileIdempotent,
+  ensureLibraryOwnerApprovedMigration,
+  MIGRATION_0071_TAG,
+} from "./libraryVisibilityMigration";
 import type { Ctx } from "./standalone/shim";
 
 const MIGRATION_DIR = join(import.meta.dir, "..", "..", "drizzle");
@@ -121,7 +126,7 @@ describe("bulkUpdateLibraryExams", () => {
     const db = makeDb();
     const draftId = await seedExam(db, { title: "TEST nháp" });
     const privateId = await seedExam(db, { title: "TEST riêng", status: "published", visibility: "private" });
-    const publicId = await seedExam(db, { title: "TEST công khai", status: "published", visibility: "public" });
+    const publicId = await seedExam(db, { title: "TEST công khai", status: "published", visibility: "public", ownerApproved: 1 });
     const toPublic = await Actions.bulkUpdateLibraryExams.handler(fakeCtx(db, true), { action: "public", ids: [draftId, privateId, publicId] });
     expect(toPublic).toEqual({ ok: true, changed: 1, skipped: 2, total: 3 });
     expect(await examState(db, draftId)).toEqual({ status: "draft", visibility: "private" });
@@ -147,19 +152,34 @@ describe("bulkUpdateLibraryExams", () => {
     expect(await examState(db, 201)).toEqual({ status: "draft", visibility: "private" });
   });
 
-  test("quyền: giáo viên khác bị skipped, admin đổi được của mọi người", async () => {
+  test("quyền 2 tầng: GV cơ bản bị chặn tự public, chỉ được đề xuất pending_public; chỉ Admin duyệt được public", async () => {
     const db = makeDb();
     await seedTeachers(db);
     const mine = await seedExam(db, { title: "TEST của 7", status: "published", visibility: "private", ownerId: 7 });
     const theirs = await seedExam(db, { title: "TEST của 8", status: "published", visibility: "private", ownerId: 8 });
-    const pool = await seedExam(db, { title: "TEST kho chung", status: "published", visibility: "public", ownerId: 0 });
-    const asTeacher = await Actions.bulkUpdateLibraryExams.handler(fakeCtx(db), {
-      action: "public", ids: [mine, theirs, pool], teacherToken: TEACHER7_TOKEN,
+    const pool = await seedExam(db, { title: "TEST kho chung", status: "published", visibility: "public", ownerId: 0, ownerApproved: 1 });
+
+    // Giáo viên cơ bản TUYỆT ĐỐI không được tự chuyển sang public
+    await expect(
+      Actions.bulkUpdateLibraryExams.handler(fakeCtx(db), {
+        action: "public", ids: [mine, theirs, pool], teacherToken: TEACHER7_TOKEN,
+      }),
+    ).rejects.toThrow("Chỉ chủ sở hữu");
+    expect(await examState(db, mine)).toEqual({ status: "published", visibility: "private" });
+
+    // Giáo viên cơ bản được đề xuất đề của mình sang pending_public (đề của người khác bị skipped)
+    const requested = await Actions.bulkUpdateLibraryExams.handler(fakeCtx(db), {
+      action: "request_public", ids: [mine, theirs, pool], teacherToken: TEACHER7_TOKEN,
     });
-    expect(asTeacher).toEqual({ ok: true, changed: 1, skipped: 2, total: 3 });
+    expect(requested).toEqual({ ok: true, changed: 1, skipped: 2, total: 3 });
+    expect(await examState(db, mine)).toEqual({ status: "published", visibility: "pending_public" });
     expect(await examState(db, theirs)).toEqual({ status: "published", visibility: "private" });
-    const asAdmin = await Actions.bulkUpdateLibraryExams.handler(fakeCtx(db, true), { action: "public", ids: [theirs] });
-    expect(asAdmin).toEqual({ ok: true, changed: 1, skipped: 0, total: 1 });
+
+    // Chỉ Admin (isOwner) mới duyệt được public cho mọi đề (cả đề chờ duyệt lẫn đề riêng tư)
+    const asAdmin = await Actions.bulkUpdateLibraryExams.handler(fakeCtx(db, true), { action: "public", ids: [mine, theirs] });
+    expect(asAdmin).toEqual({ ok: true, changed: 2, skipped: 0, total: 2 });
+    expect(await examState(db, mine)).toEqual({ status: "published", visibility: "public" });
+    expect(await examState(db, theirs)).toEqual({ status: "published", visibility: "public" });
   });
 
   test("delete: xóa thật đề + câu hỏi của đề", async () => {
@@ -186,25 +206,82 @@ describe("bulkUpdateLibraryExams", () => {
 });
 
 describe("đọc thư viện theo visibility", () => {
-  test("khách chỉ thấy published+public của kho chung; GV thấy của mình + public của người khác", async () => {
+  test("khách chỉ thấy đề đã qua Admin duyệt public; GV thấy đề của mình + đề đã duyệt public; pending_public không lọt ra ngoài", async () => {
     const db = makeDb();
     await seedTeachers(db);
-    await seedExam(db, { title: "TEST kho public", status: "published", visibility: "public", ownerId: 0 });
+    await seedExam(db, { title: "TEST kho public", status: "published", visibility: "public", ownerId: 0, ownerApproved: 1 });
     await seedExam(db, { title: "TEST kho private", status: "published", visibility: "private", ownerId: 0 });
     await seedExam(db, { title: "TEST kho draft", status: "draft", visibility: "private", ownerId: 0 });
     await seedExam(db, { title: "TEST 7 draft", status: "draft", visibility: "private", ownerId: 7 });
-    await seedExam(db, { title: "TEST 8 public", status: "published", visibility: "public", ownerId: 8 });
+    await seedExam(db, { title: "TEST 8 public approved", status: "published", visibility: "public", ownerId: 8, ownerApproved: 1 });
+    await seedExam(db, { title: "TEST 8 pending", status: "published", visibility: "pending_public", ownerId: 8, ownerApproved: 0 });
     await seedExam(db, { title: "TEST 8 private", status: "published", visibility: "private", ownerId: 8 });
 
     const guest = await Actions.listExamLibrary.handler(fakeCtx(db), {});
-    expect(guest.exams.map((exam) => exam.title)).toEqual(["TEST kho public"]);
-    expect(guest.exams[0]?.visibility).toBe("public");
+    expect(guest.exams.map((exam) => exam.title).sort()).toEqual(["TEST 8 public approved", "TEST kho public"]);
+    expect(guest.exams.every((exam) => exam.visibility === "public")).toBe(true);
 
     const teacher = await Actions.listExamLibrary.handler(fakeCtx(db), { teacherToken: TEACHER7_TOKEN });
-    expect(teacher.exams.map((exam) => exam.title).sort()).toEqual(["TEST 7 draft", "TEST 8 public", "TEST kho public"]);
+    expect(teacher.exams.map((exam) => exam.title).sort()).toEqual(["TEST 7 draft", "TEST 8 public approved", "TEST kho public"]);
 
     const admin = await Actions.listExamLibrary.handler(fakeCtx(db, true), {});
-    expect(admin.exams).toHaveLength(6);
+    expect(admin.exams).toHaveLength(7);
+  });
+});
+
+describe("migration 0071 — idempotent chống trùng cột trên production SQLite", () => {
+  test("DB đã chạy tới 0070 và đã có sẵn cột owner_approved từ runtime vẫn migrate lên 0071 êm ái, giữ nguyên 42 đề public", () => {
+    const sqlite = new Database(":memory:");
+    applyMigrations(sqlite, "0070_casio_emulator_flags.sql");
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS __drizzle_migrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hash TEXT NOT NULL,
+        created_at NUMERIC
+      )
+    `);
+    sqlite.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)").run("hash-0070", 1797573000000);
+
+    // Seed đúng 42 đề public của Owner + 1 đề public chưa duyệt của GV ngoài + 2 đề private/draft
+    const insertExam = sqlite.prepare(`
+      INSERT INTO library_exams (id, title, exam_type, school, province, school_year, status, visibility, owner_id, created_at, updated_at)
+      VALUES (?, ?, 'GK1', 'THPT Test', 'Tây Ninh', '2026-2027', ?, ?, ?, 0, 0)
+    `);
+    for (let i = 1; i <= 42; i++) {
+      insertExam.run(i, `Đề Public Owner #${i}`, "published", "public", 0);
+    }
+    insertExam.run(101, "Đề GV ngoài chưa duyệt", "published", "public", 7);
+    insertExam.run(102, "Đề Owner riêng tư", "published", "private", 0);
+    insertExam.run(103, "Đề Owner nháp", "draft", "private", 0);
+
+    // Giả lập trạng thái production: cột owner_approved ĐÃ bị ALTER TABLE thêm từ trước lúc runtime,
+    // trong khi __drizzle_migrations mới chỉ ghi tới 0070.
+    sqlite.exec("ALTER TABLE library_exams ADD COLUMN owner_approved INTEGER NOT NULL DEFAULT 0");
+
+    // 1) Chạy applyMigrationFileIdempotent cho 0071 -> tuyệt đối không văng duplicate column name
+    const applied = applyMigrationFileIdempotent(sqlite, MIGRATION_0071_TAG, MIGRATION_DIR);
+    expect(applied.alreadyApplied).toBe(false);
+    expect(applied.skippedAlterCount).toBe(1);
+
+    // 2) Toàn bộ 42 đề public của Owner được giữ nguyên visibility='public' và owner_approved=1
+    const ownerPublicCount = sqlite.query(
+      "SELECT COUNT(*) AS c FROM library_exams WHERE owner_id = 0 AND status = 'published' AND visibility = 'public' AND owner_approved = 1",
+    ).get() as { c: number };
+    expect(ownerPublicCount.c).toBe(42);
+
+    // 3) Đề GV ngoài chưa duyệt chuyển sang pending_public; đề private/draft không đổi
+    const ext = sqlite.query("SELECT visibility, owner_approved FROM library_exams WHERE id = 101").get() as { visibility: string; owner_approved: number };
+    expect(ext).toEqual({ visibility: "pending_public", owner_approved: 0 });
+    const priv = sqlite.query("SELECT status, visibility, owner_approved FROM library_exams WHERE id = 102").get() as { status: string; visibility: string; owner_approved: number };
+    expect(priv).toEqual({ status: "published", visibility: "private", owner_approved: 0 });
+
+    // 4) Chạy lại cả applyMigrationFileIdempotent lẫn ensureLibraryOwnerApprovedMigration đều idempotent 100%
+    const appliedAgain = applyMigrationFileIdempotent(sqlite, MIGRATION_0071_TAG, MIGRATION_DIR);
+    expect(appliedAgain.alreadyApplied).toBe(true);
+    const runtimeCheck = ensureLibraryOwnerApprovedMigration(sqlite, MIGRATION_DIR);
+    expect(runtimeCheck.columnExisted).toBe(true);
+    expect(runtimeCheck.migrationRecorded).toBe(false);
+    expect(runtimeCheck.hash).toBe(applied.hash);
   });
 });
 

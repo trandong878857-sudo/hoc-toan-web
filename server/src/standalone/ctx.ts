@@ -20,6 +20,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "../schema";
 import { PrivilegedHandlers } from "../privileged";
 import { createBlobClient, loadMediaSecret } from "./blobs";
+import { ensureLibraryOwnerApprovedMigration } from "../libraryVisibilityMigration";
 import type {
   Ctx,
   PrivilegedContract,
@@ -105,16 +106,7 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
     // Cột formula_gate_mode đã tồn tại trong bảng exam_share_links
   }
   try {
-    const libCols = sqlite.query("PRAGMA table_info(library_exams)").all() as Array<{ name?: string }>;
-    if (libCols.length > 0) {
-      if (!libCols.some((c) => c.name === "owner_approved")) {
-        sqlite.exec("ALTER TABLE library_exams ADD COLUMN owner_approved INTEGER NOT NULL DEFAULT 0");
-      }
-      // Đề công khai hiện có của Owner (owner_id = 0) tự đánh dấu đã duyệt;
-      // đề công khai của giáo viên ngoài (owner_id > 0) chưa qua Owner duyệt chuyển về pending_public để rà soát.
-      sqlite.exec("UPDATE library_exams SET owner_approved = 1 WHERE owner_id = 0 AND visibility = 'public' AND owner_approved = 0");
-      sqlite.exec("UPDATE library_exams SET visibility = 'pending_public', owner_approved = 0 WHERE owner_id > 0 AND visibility = 'public' AND owner_approved = 0");
-    }
+    ensureLibraryOwnerApprovedMigration(sqlite, join(standaloneDir, "drizzle"));
   } catch {
     // Migration additive an toàn cho library_exams.owner_approved
   }

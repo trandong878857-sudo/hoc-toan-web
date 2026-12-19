@@ -39,15 +39,40 @@ if (existing) {
   console.log(`Migration ${tag} đã áp rồi (hash ${hash}).`);
   process.exit(0);
 }
-// Bỏ dòng comment (-- ...) rồi tách theo dấu ";" cuối mỗi statement.
+// Bỏ dòng comment (-- ...) rồi tách theo mốc statement-breakpoint và dấu ";".
 const statements = sql
-  .split("\n")
-  .filter((line) => !line.trim().startsWith("--"))
-  .join("\n")
-  .split(";")
+  .split("--> statement-breakpoint")
+  .flatMap((chunk) =>
+    chunk
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n")
+      .split(";"),
+  )
   .map((s) => s.trim())
   .filter(Boolean);
-for (const statement of statements) db.exec(statement);
+const ALTER_ADD_COL_RE =
+  /^ALTER\s+TABLE\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\s+ADD\s+COLUMN\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\b/i;
+for (const statement of statements) {
+  const m = ALTER_ADD_COL_RE.exec(statement);
+  if (m) {
+    const [, tableName, colName] = m;
+    const cols = db.query(`PRAGMA table_info(\`${tableName}\`)`).all();
+    if (cols.some((c) => c.name === colName)) {
+      console.log(`[idempotent] Cột ${tableName}.${colName} đã tồn tại — bỏ qua ALTER TABLE.`);
+      continue;
+    }
+  }
+  try {
+    db.exec(statement);
+  } catch (err) {
+    if (m && err instanceof Error && /duplicate column name/i.test(err.message)) {
+      console.log(`[idempotent] Bỏ qua lỗi trùng cột cho ${m[1]}.${m[2]}.`);
+      continue;
+    }
+    throw err;
+  }
+}
 db.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)").run(hash, entry.when);
 // Kiểm tra sau migration: cột mới phải có + foreign_key_check trống.
 const fkProblems = db.query("PRAGMA foreign_key_check").all();

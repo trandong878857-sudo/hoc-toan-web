@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
 import { Actions } from "./actions";
 import type { Ctx } from "./standalone/shim";
-function makeDb(){const sqlite=new Database(":memory:");sqlite.exec("CREATE TABLE library_exams (id INTEGER PRIMARY KEY, title TEXT, exam_type TEXT, lesson_summary_override TEXT, school TEXT, province TEXT, school_year TEXT, status TEXT, owner_id INTEGER, share_code TEXT, forked_from_exam_id INTEGER, forked_from_kind TEXT, created_at INTEGER, updated_at INTEGER)");return drizzle(sqlite,{schema});}
+function makeDb(){const sqlite=new Database(":memory:");sqlite.exec("CREATE TABLE library_exams (id INTEGER PRIMARY KEY, title TEXT, exam_type TEXT, lesson_summary_override TEXT, school TEXT, province TEXT, school_year TEXT, status TEXT, visibility TEXT DEFAULT 'private', owner_approved INTEGER DEFAULT 0, owner_id INTEGER, share_code TEXT, forked_from_exam_id INTEGER, forked_from_kind TEXT, inferred_grade TEXT DEFAULT '', inferred_term TEXT DEFAULT '', inferred_difficulty REAL, covered_codes_json TEXT DEFAULT '[]', created_at INTEGER, updated_at INTEGER)");return drizzle(sqlite,{schema});}
 function ctx(db:ReturnType<typeof makeDb>):Ctx{return {db:(()=>db) as unknown as Ctx["db"],viewer:{isOwner:true},invalidateQueries:()=>{}} as unknown as Ctx;}
 describe("setExamLibraryPrivateBulk",()=>{
  test("admin chuyen hang loat, de nhap san bi bo qua",async()=>{
