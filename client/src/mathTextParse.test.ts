@@ -60,12 +60,20 @@ describe("MathText & AdaptiveWrongHelp LaTeX leak protection", () => {
   });
 
   test("Mixed Vietnamese prose and bare math formulas never break Vietnamese text", () => {
-    const mixed = "Cho cấp số cộng u_n = u_1 + (n-1)d với d \\ge 2 và đường thẳng d \\parallel c.";
+    const mixed = String.raw`Cho cấp số cộng u_n = u_1 + (n-1)d với d \ge 2 và đường thẳng d \parallel c.`;
     const res = assertAllMathRendersWithKatex(mixed);
     expect(res.textJoined).toContain("Cho cấp số cộng");
     expect(res.textJoined).toContain("với");
     expect(res.textJoined).toContain("và đường thẳng");
     expect(res.mathSegs.some((m) => m.value.includes("u_n = u_1 + (n-1)d"))).toBe(true);
     expect(res.mathSegs.some((m) => m.value.includes("\\parallel"))).toBe(true);
+  });
+
+  test("Naked \\left. ... \\right|_{x=1} derivative answer stays intact as 1 KaTeX segment (no black merror bar)", () => {
+    const raw = String.raw`\left.\dfrac{\mathrm{d}}{\mathrm{d}x}\left(x\sqrt{x^2+3}\right)\right|_{x=1} = 2{,}5 = \dfrac{5}{2}`;
+    const res = assertAllMathRendersWithKatex(raw);
+    expect(res.mathSegs.length).toBe(1);
+    expect(res.mathSegs[0]!.value).toBe(raw);
+    expect(res.textJoined).toBe("");
   });
 });

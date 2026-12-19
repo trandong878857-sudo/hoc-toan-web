@@ -638,6 +638,8 @@ p { color: var(--dim); line-height: 1.55; }
 .math-formula mjx-container, .math-formula svg { max-width: none; }
 .math-formula.inline mjx-container > svg { height: 1.15em; width: auto; vertical-align: -.18em; }
 .math-formula .katex svg { width: 100%; height: inherit; }
+mjx-container svg g[data-mml-node="merror"] > rect { fill: color-mix(in srgb, #f59e0b 16%, var(--surface)) !important; stroke: color-mix(in srgb, #f59e0b 52%, var(--border)) !important; }
+mjx-container svg g[data-mml-node="merror"] > g { fill: var(--danger) !important; }
 .tex-unrendered { display: inline-block; padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--danger); font: .88em/1.45 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 .tex-table-wrap { display: block; margin: .7em 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .tex-table { border-collapse: collapse; width: 100%; min-width: max-content; font-size: .92rem; line-height: 1.5; }

@@ -67,12 +67,24 @@ function readMathTokenForward(value: string, pos: number): number {
       const endIdx = value.indexOf(endTag, pos + beginEnv[0].length);
       if (endIdx >= 0) return endIdx + endTag.length;
     }
-    const cmd = /^\\(?:[A-Za-z]+|[,;:! ])/.exec(value.slice(pos))?.[0];
+    const cmd = /^\\(?:[A-Za-z]+|[,;:! {}|])/.exec(value.slice(pos))?.[0];
     if (!cmd) return -1;
     // Không nuốt lệnh định dạng văn bản thuần
     if (/^\\(?:textbf|textit|emph|newline)$/.test(cmd)) return -1;
     let end = pos + cmd.length;
-    // Nuốt luôn các nhóm {...} đi kèm lệnh (vd \frac{a}{b}, \mathbb{N})
+    // Lệnh mở/đóng ngoặc co giãn (\left., \left(, \right|, \big[, \bigl|...) phải nuốt liền dấu ngoặc/delimiter theo sau
+    // để không bao giờ tách \left khỏi dấu "." hoặc \right khỏi "|" (lỗi làm vỡ KaTeX & rơi sang merror đen của MathJax).
+    if (/^\\(?:left|right|middle|big|Big|bigg|Bigg|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr)$/.test(cmd)) {
+      let d = end;
+      while (d < n && value[d] === " ") d += 1;
+      const delim = /^(?:\\(?:[{}|]|[A-Za-z]+)|[.|()[\]<>\/\\])/.exec(value.slice(d))?.[0];
+      if (delim) end = d + delim.length;
+    }
+    // Nuốt tùy chọn [...] đi kèm lệnh (vd \sqrt[3]{x}) và các nhóm {...} (vd \dfrac{a}{b}, \mathbb{N})
+    if (end < n && value[end] === "[") {
+      const closeBracket = value.indexOf("]", end + 1);
+      if (closeBracket > end && closeBracket - end <= 24) end = closeBracket + 1;
+    }
     while (end < n && value[end] === "{") {
       let depth = 0;
       let i = end;
@@ -182,7 +194,7 @@ function trimUnbalancedBoundaryParens(text: string): { lead: string; core: strin
       end -= trailingSpaceCmd[0].length;
       continue;
     }
-    if (/[.,;:?!\s]$/.test(slice)) {
+    if (/[.,;:?!\s]$/.test(slice) && !/\\(?:left|right)\s*\.$/.test(slice)) {
       end -= 1;
       continue;
     }
@@ -456,7 +468,7 @@ function renderWithMathJax(value: string, display: boolean) {
 }
 
 function sanitizeMathForKatex(raw: string): string {
-  return raw
+  let out = raw
     .replace(/\u2022/g, " \\cdot ")
     .replace(/\u00d7/g, " \\times ")
     .replace(/\u00f7/g, " \\div ")
@@ -469,7 +481,17 @@ function sanitizeMathForKatex(raw: string): string {
     .replace(/\u21d2/g, " \\Rightarrow ")
     .replace(/\u21d4/g, " \\Leftrightarrow ")
     .replace(/\u2212/g, "-")
+    .replace(/(^|[^\\A-Za-z])left\.\s*(?=\\)/g, "$1\\left.")
     .replace(/\\text\{([^{}]*)\}/g, (_m, inner: string) => `\\text{${inner.replace(/#/g, "\\#")}}`);
+  // Tự vá cặp \left ... \right bị lệch (tránh lỗi KaTeX & tránh rơi sang thanh merror đen của MathJax)
+  const leftCount = (out.match(/\\left(?![A-Za-z])/g) ?? []).length;
+  const rightCount = (out.match(/\\right(?![A-Za-z])/g) ?? []).length;
+  if (rightCount > leftCount) {
+    out = `${"\\left.".repeat(rightCount - leftCount)}${out}`;
+  } else if (leftCount > rightCount) {
+    out = `${out}${"\\right.".repeat(leftCount - rightCount)}`;
+  }
+  return out;
 }
 
 function RenderedFormula({ value, display }: { value: string; display: boolean }) {
@@ -488,7 +510,27 @@ function RenderedFormula({ value, display }: { value: string; display: boolean }
       } as const;
     } catch {
       try {
-        return { engine: "mathjax", html: renderWithMathJax(cleaned, display) } as const;
+        const mjxHtml = renderWithMathJax(cleaned, display);
+        // Nếu MathJax cũng trả merror (SVG rect nền đen che chữ), KHÔNG dùng MathJax
+        // mà chuyển sang KaTeX chế độ throwOnError=false để vẽ mượt mọi phần hợp lệ.
+        if (!mjxHtml.includes('data-mml-node="merror"')) {
+          return { engine: "mathjax", html: mjxHtml } as const;
+        }
+      } catch {
+        // rơi xuống KaTeX tolerant bên dưới
+      }
+      try {
+        return {
+          engine: "katex",
+          html: katex.renderToString(cleaned, {
+            displayMode: display,
+            throwOnError: false,
+            errorColor: "#b45309",
+            strict: "ignore",
+            trust: false,
+            output: "htmlAndMathml",
+          }),
+        } as const;
       } catch {
         return { engine: "plain", html: "" } as const;
       }
