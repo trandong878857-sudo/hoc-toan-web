@@ -8048,11 +8048,18 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   flex-wrap: wrap;
 }
 
-/* Desktop (>= 1024px): Ngăn kéo chia đôi màn hình bên phải rộng 390px (có thể kéo giãn) */
+/* Desktop (>= 1024px): Ngăn kéo chia đôi màn hình bên phải rộng 390px (đẩy lề phải, không che đề/nút Nộp bài) */
 @media (min-width: 1024px) {
   body.ht-casio-docked {
     padding-right: var(--casio-drawer-width, 390px);
     transition: padding-right 0.16s ease;
+  }
+}
+
+/* Mobile (< 1024px): Tự động cộng padding-bottom khi mở Bottom-sheet để luôn cuộn thấy câu cuối & đáp án D */
+@media (max-width: 1023px) {
+  body.ht-casio-sheet-open {
+    padding-bottom: calc(var(--casio-sheet-height, 60vh) + 28px);
   }
 }
 
@@ -8085,14 +8092,21 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   background: var(--surface);
   border-left: 1.5px solid var(--border);
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
+  transition: transform 0.2s ease, opacity 0.16s ease;
   box-sizing: border-box;
 }
 .casio-drawer.is-open {
-  display: flex;
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
 }
-/* Ẩn bằng display: none — tuyệt đối KHÔNG unmount iframe để giữ nguyên Ans, biến nhớ A–F, Table f(x) */
+/* TUYỆT ĐỐI KHÔNG dùng display: none để tránh 0px ResizeObserver trên fx-880BTG và giữ nguyên Ans/Table */
 .casio-drawer.is-hidden {
-  display: none;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(110%, 0, 0);
 }
 .casio-drawer.is-floating {
   border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -8100,7 +8114,14 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   overflow: hidden;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.28);
 }
+.casio-drawer.is-floating.is-hidden {
+  transform: translate3d(0, 120vh, 0);
+}
+.casio-drawer.is-floating.is-peeking {
+  opacity: 0.35;
+}
 .casio-drawer.is-interacting {
+  transition: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -8174,11 +8195,14 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
     bottom: 0;
     width: 100%;
     height: 60vh;
-    max-height: 88dvh;
+    max-height: 86dvh;
     border-left: 0;
     border-top: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
     border-radius: 18px 18px 0 0;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.22);
+  }
+  .casio-drawer.is-hidden {
+    transform: translate3d(0, 110%, 0);
   }
 }
 
@@ -8227,24 +8251,90 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   align-items: center;
   gap: 4px;
 }
+.casio-peek-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.casio-peek-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.casio-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.casio-subbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.casio-copy-btn {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  font-size: 0.73rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.casio-copy-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+.casio-kb-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--dim);
+  font-size: 0.7rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.casio-kb-lamp.is-active {
+  border-color: #10b981;
+  background: color-mix(in srgb, #10b981 16%, var(--surface));
+  color: #047857;
+}
+[data-theme="dark"] .casio-kb-lamp.is-active {
+  color: #6ee7b7;
+}
 .casio-scale-group {
   display: inline-flex;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-2);
   overflow: hidden;
 }
 .casio-scale-group button {
-  padding: 4px 6px;
+  padding: 4px 7px;
   border: 0;
   background: transparent;
   color: var(--dim);
-  font-size: 0.7rem;
+  font-size: 0.71rem;
   font-weight: 750;
   cursor: pointer;
 }
 .casio-scale-group button.active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
   color: var(--accent);
 }
 .casio-icon-btn {
@@ -8289,6 +8379,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   overflow: hidden;
   background: #e9ece9;
 }
+/* Giữ nguyên kích thước thật của cả 2 layer iframe (KHÔNG dùng display: none) để chống lỗi 0px ResizeObserver */
 .casio-iframe-layer {
   position: absolute;
   inset: 0;
@@ -8296,10 +8387,16 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   height: 100%;
 }
 .casio-iframe-layer.is-active {
-  display: block;
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
 }
 .casio-iframe-layer.is-inactive {
-  display: none;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
 }
 .casio-iframe {
   width: 100%;

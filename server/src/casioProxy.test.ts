@@ -50,9 +50,19 @@ describe("casioProxy", () => {
     expect(out).toContain("https://hocgihocdi.online");
     expect(out).toContain("https://staging.hocgihocdi.online");
     expect(out).toContain("http://localhost:5173");
+    expect(out).toContain("http://localhost:3000");
+    // bitex-export-origins phải ngăn cách bằng dấu cách, tuyệt đối không dùng dấu phẩy
+    const metaMatch = out.match(/<meta name="bitex-export-origins" content="([^"]+)"/);
+    expect(metaMatch?.[1]).toBeDefined();
+    expect(metaMatch?.[1]).not.toContain(",");
+    expect(out).toContain(".app-toolbar, #install-shortcut, #app-menu-button, #utility-dialog");
     expect(out).toContain("overflow-y: auto !important");
     expect(out).toContain("overscroll-behavior: contain !important");
+    expect(out).toContain("--device-width: calc(340px * var(--hg-zoom, 1)) !important");
+    expect(out).toContain("ht-mini-lcd");
+    expect(out).toContain("MutationObserver");
     expect(out).toContain("window.scrollBy");
+    expect(out).toContain("setViewMode");
   });
 
   test("quy tắc hiển thị Casio theo chế độ duyệt Bộ Công Thương", () => {

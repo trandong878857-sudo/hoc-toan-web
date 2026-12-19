@@ -98,9 +98,14 @@ export function rewriteCasioIndexHtml(
   model: CasioModel,
   requestOrigin: string,
 ): string {
-  const originsSet = new Set<string>(["https://hocgihocdi.online", "http://localhost:5173"]);
+  // QUAN TRỌNG: bridge.js tách bitex-export-origins bằng .split(/\s+/) — chỉ ngăn cách bằng DẤU CÁCH (" "), tuyệt đối không dùng dấu phẩy!
+  const originsSet = new Set<string>([
+    "https://hocgihocdi.online",
+    "http://localhost:5173",
+    "http://localhost:3000",
+  ]);
   const cleanReqOrigin = (requestOrigin ?? "").trim().replace(/\/+$/, "");
-  if (/^https?:\/\/[^/\s]+$/i.test(cleanReqOrigin)) {
+  if (/^https?:\/\/[^/\s,]+$/i.test(cleanReqOrigin)) {
     originsSet.add(cleanReqOrigin);
   }
   const allowedOrigins = Array.from(originsSet).join(" ");
@@ -135,11 +140,20 @@ export function rewriteCasioIndexHtml(
     html = `${metaTag}\n${html}`;
   }
 
-  // 4) Chèn CSS + JS nhỏ cuối index.html: mở cuộn dọc tự nhiên, hỗ trợ Mouse Grab-to-Scroll
-  //    và chế độ thu phóng Fit / 100% / 115% đồng bộ từ khung chứa CasioDrawer.
+  // 4) Tiêm CSS + JS vá 7 lỗi giao diện nhúng:
+  //    - Ẩn thanh công cụ ngoài luồng (.app-toolbar, #install-shortcut, #app-menu-button, #utility-dialog)
+  //    - Hỗ trợ { hocgihocdi: "setViewMode", mode: "fit" | "scroll", zoom } chống ResizeObserver bóp máy
+  //    - Mouse Grab-to-Scroll + con lăn chuột mượt từ LCD xuống đáy phím 0, Ans, =/EXE
+  //    - Sticky Mini-LCD gương phản chiếu #screen/#lcd khi cuộn scrollY > 75 + nút nhảy nhanh về Đỉnh LCD
+  //    - Báo focus bàn phím về trang cha cho đèn "⌨ Phím số"
   const scrollEnhancement = `
-<style id="ht-casio-scroll-style">
-  html, body {
+<style id="ht-casio-patch-style">
+  /* Ẩn sạch thanh công cụ ngoài luồng tiết kiệm 40px và tránh bấm nhầm khi thi */
+  .app-toolbar, #install-shortcut, #app-menu-button, #utility-dialog {
+    display: none !important;
+  }
+  /* Chế độ Phóng rõ - Cuộn chuột: gỡ khóa cứng chiều cao của CSS gốc & chống mobile.js bóp nhỏ máy */
+  html.ht-mode-scroll, html.ht-mode-scroll body {
     height: auto !important;
     min-height: 100% !important;
     overflow-x: hidden !important;
@@ -147,38 +161,210 @@ export function rewriteCasioIndexHtml(
     overscroll-behavior: contain !important;
     -webkit-overflow-scrolling: touch;
   }
-  main.app-shell, .app-shell, #device-stage, .device-stage {
+  html.ht-mode-scroll .app-shell,
+  html.ht-mode-scroll main.app-shell {
+    position: relative !important;
+    inset: auto !important;
     height: auto !important;
-    min-height: 100% !important;
+    min-height: max-content !important;
+    overflow: visible !important;
+    padding: 8px 0 28px !important;
+  }
+  html.ht-mode-scroll #device-stage,
+  html.ht-mode-scroll .device-stage {
+    height: auto !important;
+    min-height: max-content !important;
     overflow: visible !important;
   }
-  body {
-    padding-bottom: 18px !important;
+  html.ht-mode-scroll .calculator,
+  html.ht-mode-scroll .device {
+    width: calc(340px * var(--hg-zoom, 1)) !important;
+    --device-width: calc(340px * var(--hg-zoom, 1)) !important;
+    transform: none !important;
+    margin: 0 auto !important;
+  }
+  /* Chế độ Vừa khít (Fit): toàn bộ thân máy nằm trọn trong chiều cao khung */
+  html.ht-mode-fit, html.ht-mode-fit body {
+    height: 100% !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  html.ht-mode-fit .app-shell,
+  html.ht-mode-fit main.app-shell {
+    height: 100% !important;
+    min-height: 100% !important;
+    overflow: hidden !important;
+    padding: 4px 0 !important;
+    box-sizing: border-box !important;
   }
   body.ht-casio-grabbing, body.ht-casio-grabbing * {
     cursor: grabbing !important;
     user-select: none !important;
     -webkit-user-select: none !important;
   }
-  html.ht-casio-fit, html.ht-casio-fit body {
-    height: 100% !important;
-    overflow: hidden !important;
-    padding-bottom: 0 !important;
+  /* Sticky Mini-LCD gương mỏng ghim đỉnh khi cuộn xuống bấm phím đáy */
+  #ht-mini-lcd {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: linear-gradient(180deg, #1b2822 0%, #141f1a 100%);
+    border-bottom: 1.5px solid #2e4a3d;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    color: #e7f6ee;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    box-sizing: border-box;
+    width: 100%;
+  }
+  #ht-mini-lcd.is-visible {
+    display: flex;
+  }
+  #ht-mini-lcd-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #d6f5e3;
+    background: rgba(180, 230, 200, 0.12);
+    border: 1px solid rgba(180, 230, 200, 0.24);
+    border-radius: 6px;
+    padding: 4px 8px;
+  }
+  #ht-mini-lcd-top {
+    flex-shrink: 0;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: #0b6b4f;
+    color: #ffffff;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  #ht-mini-lcd-top:hover {
+    background: #0e825f;
   }
 </style>
-<script id="ht-casio-scroll-script">
+<script id="ht-casio-patch-script">
 (function () {
-  if (window.__htCasioScrollBound) return;
-  window.__htCasioScrollBound = true;
+  if (window.__htCasioPatchBound) return;
+  window.__htCasioPatchBound = true;
 
+  var currentMode = 'fit';
+  var currentZoom = 1;
+
+  // --- 1) Tạo thanh Sticky Mini-LCD gương phản chiếu #screen (580) / #lcd (880) ---
+  var miniBar = document.createElement('div');
+  miniBar.id = 'ht-mini-lcd';
+  miniBar.setAttribute('role', 'region');
+  miniBar.setAttribute('aria-label', 'Gương màn hình LCD thu gọn');
+  var miniText = document.createElement('div');
+  miniText.id = 'ht-mini-lcd-text';
+  miniText.textContent = 'LCD: 0';
+  var topBtn = document.createElement('button');
+  topBtn.id = 'ht-mini-lcd-top';
+  topBtn.type = 'button';
+  topBtn.textContent = '↑ Đỉnh LCD';
+  topBtn.addEventListener('click', function () {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  miniBar.appendChild(miniText);
+  miniBar.appendChild(topBtn);
+
+  function mountMiniBar() {
+    if (!document.body) return;
+    if (!miniBar.parentNode) {
+      document.body.insertBefore(miniBar, document.body.firstChild);
+    }
+  }
+  if (document.body) mountMiniBar();
+  else document.addEventListener('DOMContentLoaded', mountMiniBar);
+
+  function readLcdMirrorText() {
+    var root =
+      document.querySelector('#screen') ||
+      document.querySelector('#lcd') ||
+      document.querySelector('#screen-wrap') ||
+      document.querySelector('.lcd');
+    var raw = '';
+    if (root) {
+      raw = (root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!raw) {
+        var aria = root.getAttribute('aria-label') || '';
+        if (aria && aria !== 'Màn hình máy tính') raw = aria.trim();
+      }
+    }
+    // Bổ sung fallback đọc từ engine/calculator nếu LCD vẽ bằng canvas/pixel
+    if (!raw) {
+      try {
+        var exp =
+          (typeof engine !== 'undefined' && engine && typeof engine.exportData === 'function' && engine.exportData()) ||
+          (typeof calculator !== 'undefined' && calculator && typeof calculator.exportData === 'function' && calculator.exportData()) ||
+          null;
+        if (exp) {
+          if (typeof exp.text === 'string' && exp.text.trim()) {
+            raw = exp.text.trim();
+            if (typeof exp.value === 'number' && Number.isFinite(exp.value)) {
+              raw += ' = ' + String(Number(exp.value.toPrecision(12)));
+            }
+          } else if (typeof exp.value === 'number' && Number.isFinite(exp.value)) {
+            raw = String(Number(exp.value.toPrecision(12)));
+          }
+        }
+      } catch (e) {}
+    }
+    miniText.textContent = raw ? raw.slice(0, 90) : 'Màn hình LCD';
+  }
+
+  function updateMiniBarVisibility() {
+    var show = currentMode === 'scroll' && window.scrollY > 75;
+    miniBar.classList.toggle('is-visible', show);
+    if (show) readLcdMirrorText();
+  }
+
+  window.addEventListener('scroll', updateMiniBarVisibility, { passive: true });
+
+  function attachLcdObserver() {
+    var target =
+      document.querySelector('#screen') ||
+      document.querySelector('#screen-wrap') ||
+      document.querySelector('#lcd') ||
+      document.querySelector('.lcd');
+    if (target && typeof MutationObserver !== 'undefined') {
+      var obs = new MutationObserver(function () {
+        if (miniBar.classList.contains('is-visible')) readLcdMirrorText();
+      });
+      obs.observe(target, { childList: true, subtree: true, characterData: true, attributes: true });
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', attachLcdObserver);
+  } else {
+    attachLcdObserver();
+  }
+  document.addEventListener('click', function () {
+    if (miniBar.classList.contains('is-visible')) setTimeout(readLcdMirrorText, 40);
+  }, true);
+
+  // --- 2) Mouse Grab-to-Scroll trên vùng nền/vỏ máy (không cản nút phím bấm) ---
   var INTERACTIVE_SEL = 'button, a, input, select, textarea, .key, [data-key], [data-action], [data-digit], [role="button"]';
   var grabbing = false;
   var moved = false;
   var lastY = 0;
 
-  // Mouse Grab-to-Scroll: nhấn giữ chuột trái vào nền/vỏ máy (không phải phím) rồi kéo lên/xuống để cuộn dọc mượt
   document.addEventListener('mousedown', function (e) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || currentMode !== 'scroll') return;
     var t = e.target;
     if (t && t.closest && t.closest(INTERACTIVE_SEL)) return;
     grabbing = true;
@@ -208,58 +394,89 @@ export function rewriteCasioIndexHtml(
   window.addEventListener('mouseup', stopGrab);
   window.addEventListener('blur', stopGrab);
 
-  // Chế độ hiển thị Fit (vừa khít toàn thân máy) hoặc Phóng rõ 100% / 115% (cuộn dọc mượt xuống hàng phím đáy)
-  var currentMode = '100';
-  function getTargetEl() {
-    return document.querySelector('#device-stage') || document.querySelector('.calculator') || document.querySelector('.device') || document.body;
+  // --- 3) Chế độ Fit / Scroll + Zoom nhận qua postMessage({ hocgihocdi: "setViewMode", mode, zoom }) ---
+  function getFitEl() {
+    return document.querySelector('#device-stage') || document.querySelector('.calculator') || document.querySelector('.device');
   }
-  function applyViewMode(mode) {
-    currentMode = mode || '100';
-    var el = getTargetEl();
-    if (!el) return;
-    el.style.transform = '';
-    el.style.transformOrigin = 'top center';
-    el.style.marginBottom = '';
-    document.documentElement.classList.remove('ht-casio-fit');
+
+  function applyViewMode(mode, zoom) {
+    currentMode = mode === 'scroll' ? 'scroll' : 'fit';
+    var z = typeof zoom === 'number' && Number.isFinite(zoom) ? Math.max(0.75, Math.min(1.5, zoom)) : 1;
+    currentZoom = z;
+
+    document.documentElement.style.setProperty('--hg-zoom', String(z));
+    document.documentElement.classList.toggle('ht-mode-fit', currentMode === 'fit');
+    document.documentElement.classList.toggle('ht-mode-scroll', currentMode === 'scroll');
+
+    var el = getFitEl();
+    if (el) {
+      el.style.transform = '';
+      el.style.transformOrigin = 'top center';
+    }
 
     if (currentMode === 'fit') {
-      document.documentElement.classList.add('ht-casio-fit');
-      var rect = el.getBoundingClientRect();
-      var vw = Math.max(180, window.innerWidth - 8);
-      var vh = Math.max(240, window.innerHeight - 8);
-      if (rect.width > 0 && rect.height > 0) {
-        var scale = Math.min(vw / rect.width, vh / rect.height, 1);
-        if (scale < 0.995) {
-          el.style.transform = 'scale(' + scale.toFixed(4) + ')';
-          el.style.transformOrigin = 'top center';
+      window.scrollTo(0, 0);
+      if (el) {
+        var rect = el.getBoundingClientRect();
+        var vw = Math.max(180, window.innerWidth - 8);
+        var vh = Math.max(240, window.innerHeight - 10);
+        if (rect.width > 0 && rect.height > 0) {
+          var s = Math.min(vw / rect.width, vh / rect.height, 1);
+          if (s < 0.995) {
+            el.style.transform = 'scale(' + s.toFixed(4) + ')';
+            el.style.transformOrigin = 'top center';
+          }
         }
       }
-      window.scrollTo(0, 0);
-      return;
     }
-
-    var factor = currentMode === '115' ? 1.15 : 1;
-    if (factor !== 1) {
-      el.style.transform = 'scale(' + factor + ')';
-      el.style.transformOrigin = 'top center';
-      var r = el.getBoundingClientRect();
-      var extra = Math.max(0, Math.round(r.height * (factor - 1) / factor) + 24);
-      el.style.marginBottom = extra + 'px';
-    }
+    updateMiniBarVisibility();
   }
 
   window.addEventListener('resize', function () {
-    if (currentMode === 'fit') applyViewMode('fit');
+    if (currentMode === 'fit') applyViewMode('fit', 1);
   });
+
+  // --- 4) Báo trạng thái focus bàn phím về trang cha để bật/tắt đèn "⌨ Phím số" ---
+  function notifyFocus(focused) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ hocgihocdi: 'focusState', focused: !!focused }, '*');
+      }
+    } catch (e) {}
+  }
+  window.addEventListener('focus', function () { notifyFocus(true); });
+  window.addEventListener('blur', function () { notifyFocus(false); });
+  document.addEventListener('pointerdown', function () { notifyFocus(true); }, true);
 
   window.addEventListener('message', function (ev) {
     if (ev.source !== window.parent) return;
     var d = ev.data;
     if (!d || typeof d !== 'object') return;
-    if (d.bitex === 'ht-view' && (d.mode === 'fit' || d.mode === '100' || d.mode === '115')) {
-      applyViewMode(d.mode);
+    if (d.hocgihocdi === 'setViewMode') {
+      applyViewMode(d.mode === 'scroll' ? 'scroll' : 'fit', typeof d.zoom === 'number' ? d.zoom : 1);
+    } else if (d.hocgihocdi === 'blurSelf') {
+      try {
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+          document.activeElement.blur();
+        }
+        window.blur();
+      } catch (e) {}
+      notifyFocus(false);
+    } else if (d.bitex === 'ht-view') {
+      if (d.mode === 'fit') applyViewMode('fit', 1);
+      else if (d.mode === '115') applyViewMode('scroll', 1.15);
+      else applyViewMode('scroll', 1);
     }
   });
+
+  // Mặc định ban đầu: chế độ Fit vừa khít khung
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      setTimeout(function () { applyViewMode(currentMode, currentZoom); }, 80);
+    });
+  } else {
+    setTimeout(function () { applyViewMode(currentMode, currentZoom); }, 80);
+  }
 })();
 </script>`;
 
