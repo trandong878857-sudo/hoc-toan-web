@@ -25,6 +25,7 @@ import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { PreExamFormulaGate } from "./PreExamFormulaGate";
 import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
+import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
 
 export function parseExamLinkToken(): string {
   try {
@@ -1104,11 +1105,14 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     return shell(<>{brand}<section className="exam-link-card exam-link-result">
       <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
         <span className="step-no">Kết quả</span>
-        {registeredStudent ? (
-          <button type="button" className="secondary" onClick={() => window.location.assign("/")}>
-            ← Quay về góc học tập
-          </button>
-        ) : null}
+        <div className="exam-link-palette-actions">
+          <CasioOpenButton compact />
+          {registeredStudent ? (
+            <button type="button" className="secondary" onClick={() => window.location.assign("/")}>
+              ← Quay về góc học tập
+            </button>
+          ) : null}
+        </div>
       </div>
       <h1>{exam.examTitle}</h1>
       <p>{studentName ? `${studentName} · ` : ""}{exam.grade}{"submittedAt" in result && result.submittedAt ? ` · Nộp lúc ${fmtDateTime(result.submittedAt)}` : ""}{"tabSwitchCount" in result && result.tabSwitchCount > 0 ? ` · Chuyển tab ${result.tabSwitchCount} lần` : ""}</p>
@@ -1160,8 +1164,14 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                       : item.questionKey?.startsWith("bank:")
                         ? "bank"
                         : (exam.questionSource ?? "library");
+                  const casioKeys = extractCasioKeysFromText(expTex);
                   return <>
                     <MathText>{expTex}</MathText>
+                    {casioKeys.length > 0 ? (
+                      <div className="row-actions" style={{ marginTop: 8 }}>
+                        <CasioGuideButton keys={casioKeys} guideTitle={`Câu ${row.position}`} />
+                      </div>
+                    ) : null}
                     <SolutionStepTutor
                       targetKind={targetKind}
                       targetId={item.questionId}
@@ -1284,7 +1294,10 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       <div className="exam-link-palette">
         <div className="exam-link-palette-head">
           <span className="exam-link-palette-count">Đã làm {answeredCount}/{attempt.questions.length} câu</span>
-          <button type="button" className="exam-link-palette-toggle" aria-expanded={paletteOpen} onClick={() => setPaletteOpen((open) => !open)}>{paletteOpen ? "Thu gọn" : "Mở bảng đáp án"}</button>
+          <div className="exam-link-palette-actions">
+            <CasioOpenButton compact />
+            <button type="button" className="exam-link-palette-toggle" aria-expanded={paletteOpen} onClick={() => setPaletteOpen((open) => !open)}>{paletteOpen ? "Thu gọn" : "Mở bảng đáp án"}</button>
+          </div>
         </div>
         {paletteOpen ? <div className="exam-link-palette-grid" role="group" aria-label="Bảng đáp án — bấm số để tới câu đó">
           {attempt.questions.map((question, index) => {

@@ -37,6 +37,8 @@ export interface SiteComplianceConfig {
   bctVerified: boolean;
   bctProfileUrl: string;
   bctCustomHtml: string;
+  enableCasioEmulator: boolean;
+  forceCasioInReview: boolean;
   updatedAt: number;
 }
 
@@ -66,8 +68,16 @@ export const DEFAULT_SITE_COMPLIANCE_CONFIG: SiteComplianceConfig = {
   bctVerified: false,
   bctProfileUrl: "",
   bctCustomHtml: "",
+  enableCasioEmulator: true,
+  forceCasioInReview: false,
   updatedAt: 0,
 };
+
+export function isCasioEmulatorVisible(cfg: Pick<SiteComplianceConfig, "commerceMode" | "enableCasioEmulator" | "forceCasioInReview">): boolean {
+  if (!cfg.enableCasioEmulator) return false;
+  if (cfg.commerceMode === "review" && !cfg.forceCasioInReview) return false;
+  return true;
+}
 
 type AnyDrizzleDb = {
   run: (q: ReturnType<typeof sql>) => unknown;
@@ -126,6 +136,8 @@ export function ensureComplianceSchema(db: unknown): void {
         bct_verified INTEGER NOT NULL DEFAULT 0,
         bct_profile_url TEXT NOT NULL DEFAULT '',
         bct_custom_html TEXT NOT NULL DEFAULT '',
+        enable_casio_emulator INTEGER NOT NULL DEFAULT 1,
+        force_casio_in_review INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL DEFAULT 0
       )
     `);
@@ -157,6 +169,8 @@ export function ensureComplianceSchema(db: unknown): void {
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bct_verified INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bct_profile_url TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bct_custom_html TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE site_compliance_settings ADD COLUMN enable_casio_emulator INTEGER NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE site_compliance_settings ADD COLUMN force_casio_in_review INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,
   ]) {
     try {
@@ -274,6 +288,8 @@ type ComplianceRow = {
   bct_verified: number;
   bct_profile_url: string;
   bct_custom_html: string;
+  enable_casio_emulator?: number;
+  force_casio_in_review?: number;
   updated_at: number;
 };
 
@@ -307,6 +323,8 @@ function rowToConfig(row: ComplianceRow | undefined): SiteComplianceConfig {
     bctVerified,
     bctProfileUrl,
     bctCustomHtml,
+    enableCasioEmulator: row.enable_casio_emulator !== undefined ? Boolean(row.enable_casio_emulator) : true,
+    forceCasioInReview: row.force_casio_in_review !== undefined ? Boolean(row.force_casio_in_review) : false,
     updatedAt: Number(row.updated_at) || 0,
   };
 }
@@ -384,6 +402,10 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
   const rawVerified =
     patch.bctVerified !== undefined ? Boolean(patch.bctVerified) : current.bctVerified;
   const nextBctVerified = rawVerified && (isValidOnlineGovUrl(nextProfileUrl) || Boolean(nextCustomHtml));
+  const nextEnableCasio =
+    patch.enableCasioEmulator !== undefined ? Boolean(patch.enableCasioEmulator) : current.enableCasioEmulator;
+  const nextForceCasioInReview =
+    patch.forceCasioInReview !== undefined ? Boolean(patch.forceCasioInReview) : current.forceCasioInReview;
 
   const now = Date.now();
   d.run(sql`
@@ -392,13 +414,13 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       entity_type, legal_name, registration_number, tax_code, issue_date, issued_by,
       registered_address, representative_name, representative_title, contact_phone, contact_email,
       hosting_disclosure, bank_name, bank_branch, bank_account_number, bank_account_holder,
-      bct_verified, bct_profile_url, bct_custom_html, updated_at
+      bct_verified, bct_profile_url, bct_custom_html, enable_casio_emulator, force_casio_in_review, updated_at
     ) VALUES (
       1, ${nextCommerceMode}, ${nextEnableStudentPlus ? 1 : 0}, ${nextEnableTeacherPlan ? 1 : 0}, ${nextEnableCourse ? 1 : 0},
       ${nextEntityType}, ${nextLegalName}, ${nextRegNum}, ${nextTaxCode}, ${nextIssueDate}, ${nextIssuedBy},
       ${nextRegisteredAddress}, ${nextRepName}, ${nextRepTitle}, ${nextPhone}, ${nextEmail},
       ${nextHosting}, ${nextBankName}, ${nextBankBranch}, ${nextBankAccountNumber}, ${nextBankAccountHolder},
-      ${nextBctVerified ? 1 : 0}, ${nextProfileUrl}, ${nextCustomHtml}, ${now}
+      ${nextBctVerified ? 1 : 0}, ${nextProfileUrl}, ${nextCustomHtml}, ${nextEnableCasio ? 1 : 0}, ${nextForceCasioInReview ? 1 : 0}, ${now}
     )
     ON CONFLICT(id) DO UPDATE SET
       commerce_mode = excluded.commerce_mode,
@@ -424,6 +446,8 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       bct_verified = excluded.bct_verified,
       bct_profile_url = excluded.bct_profile_url,
       bct_custom_html = excluded.bct_custom_html,
+      enable_casio_emulator = excluded.enable_casio_emulator,
+      force_casio_in_review = excluded.force_casio_in_review,
       updated_at = excluded.updated_at
   `);
 

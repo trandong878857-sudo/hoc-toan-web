@@ -1452,5 +1452,7 @@ export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
   bctVerified: integer("bct_verified").notNull().default(0),
   bctProfileUrl: text("bct_profile_url").notNull().default(""),
   bctCustomHtml: text("bct_custom_html").notNull().default(""),
+  enableCasioEmulator: integer("enable_casio_emulator").notNull().default(1),
+  forceCasioInReview: integer("force_casio_in_review").notNull().default(0),
   updatedAt: integer("updated_at").notNull().default(0),
 });

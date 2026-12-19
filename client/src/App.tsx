@@ -19,6 +19,7 @@ import {
 import { PublicPricingPage } from "./PublicPricingPage";
 import { LegalPolicyPage, parseLegalPolicySlug } from "./LegalPolicyPages";
 import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
+import { CasioDrawer } from "./CasioDrawer";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate } from "./StudentCommitmentGate";
 import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
@@ -3372,6 +3373,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       />
     ) : null}
     <StudentPlusModal sessionToken={sessionToken || undefined} accessCode={accessCode || undefined} />
+    <CasioDrawer />
   </div>;
 }
 
@@ -5834,7 +5836,7 @@ export function App() {
   // — không mặt tiền, không cổng học sinh, không workspace — và không phụ
   // thuộc trạng thái tải workspace (đặt trước mọi nhánh khác như register).
   const examToken = parseExamLinkToken();
-  if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><SiteFooter /></div>;
+  if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><CasioDrawer /><SiteFooter /></div>;
   if (workspace.isPending) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="loading full">Đang mở không gian học…</div></div>;
   if (workspace.error || !workspace.data) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><p className="error full">Không thể tải dữ liệu: {String(workspace.error)}</p></div>;
   const data = workspace.data;

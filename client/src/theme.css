@@ -8001,3 +8001,277 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-size: 0.88rem;
   line-height: 1.55;
 }
+
+
+/* ===== Ngăn kéo Máy tính Casio ảo đôi (fx-580VN X & fx-880BTG) & Dẫn phím bridge.js ===== */
+.casio-trigger-btn,
+.casio-guide-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.casio-trigger-btn {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+.casio-trigger-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+.casio-trigger-btn.is-compact {
+  padding: 5px 10px;
+  font-size: 0.79rem;
+}
+.casio-guide-trigger-btn {
+  border: 1.5px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 14%, var(--surface));
+  color: #b45309;
+}
+[data-theme="dark"] .casio-guide-trigger-btn {
+  color: #fcd34d;
+}
+.casio-guide-trigger-btn:hover {
+  background: color-mix(in srgb, #f59e0b 22%, var(--surface));
+}
+.exam-link-palette-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Desktop (>= 1024px): Ngăn kéo chia đôi màn hình bên phải rộng 390px */
+@media (min-width: 1024px) {
+  body.ht-casio-docked {
+    padding-right: 390px;
+    transition: padding-right 0.2s ease;
+  }
+}
+
+.casio-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 390px;
+  max-width: 100vw;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1.5px solid var(--border);
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  box-sizing: border-box;
+}
+.casio-drawer.is-open {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+/* Ẩn bằng CSS — tuyệt đối KHÔNG unmount iframe để giữ nguyên Ans, biến nhớ A–F, Table f(x) */
+.casio-drawer.is-hidden {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(105%, 0, 0);
+}
+.casio-drawer.is-floating {
+  width: 390px;
+  height: min(760px, calc(100vh - 90px));
+  border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.28);
+}
+.casio-drawer.is-floating.is-hidden {
+  transform: scale(0.96);
+}
+
+/* Mobile Web (< 1024px): Bottom-sheet cao 60vh, chừa 40vh phía trên để cuộn đọc đề */
+@media (max-width: 1023px) {
+  .casio-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 60vh;
+    max-height: 60dvh;
+    border-left: 0;
+    border-top: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.22);
+  }
+  .casio-drawer.is-hidden {
+    transform: translate3d(0, 105%, 0);
+  }
+}
+
+.casio-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  user-select: none;
+}
+.casio-drawer-head.is-draggable {
+  cursor: grab;
+  touch-action: none;
+}
+.casio-drawer-head.is-draggable:active {
+  cursor: grabbing;
+}
+.casio-model-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.casio-model-tabs button {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.casio-model-tabs button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.casio-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.casio-scale-group {
+  display: inline-flex;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+.casio-scale-group button {
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.7rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+.casio-scale-group button.active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+.casio-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.casio-icon-btn:hover,
+.casio-icon-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.casio-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, #f59e0b 14%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #92400e;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .casio-guide-bar {
+  color: #fde68a;
+}
+.casio-stage-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: #e9ece9;
+}
+.casio-scale-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+}
+.casio-iframe-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.casio-iframe-layer.is-active {
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 2;
+}
+.casio-iframe-layer.is-inactive {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.casio-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+.casio-minimized-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 78px;
+  z-index: 940;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 800;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+@media (min-width: 1024px) {
+  .casio-minimized-pill {
+    bottom: 20px;
+  }
+}

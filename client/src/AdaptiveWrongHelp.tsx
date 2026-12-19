@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { MathText } from "./MathText";
 import { openQuickAskWithContext } from "./QuickAskTab";
+import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
 import { openStudentPlusModal } from "./StudentPlusModal";
 
 // Gợi ý thích ứng dưới một câu làm sai (migration 0058 + nối submit):
@@ -273,6 +274,20 @@ export function AdaptiveWrongHelp({ questionSource, questionId, selectedOption, 
       >
         💬 Hỏi sâu ở Hỏi liền →
       </button>
+      <CasioOpenButton compact />
+      {(() => {
+        const hintBlob = [
+          adaptive.diagnosis?.reason,
+          adaptive.diagnosis?.hint,
+          adaptive.formulaSummaryTex,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        const casioKeys = extractCasioKeysFromText(hintBlob);
+        return casioKeys.length > 0 ? (
+          <CasioGuideButton keys={casioKeys} guideTitle={`Câu #${questionId}`} />
+        ) : null;
+      })()}
     </div>
     {drillOpen ? <div className="adaptive-drill">
       {adaptive.drill.map((drill) => <DrillQuestion

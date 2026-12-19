@@ -14,6 +14,7 @@ import { SolutionVideoCenterPlayer } from "./QuestionBank";
 import { SolutionStepTutor } from "./SolutionStepTutor";
 import { BlueprintCaptureModal } from "./StudentCommitmentGate";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
+import { CasioOpenButton } from "./CasioDrawer";
 import { formatActionError, toast } from "./Toast";
 
 type DashboardData = ApiResponse<typeof api, "getStudentDashboard">;
@@ -392,7 +393,10 @@ export function StudentTodayTab({
 
             {microDrillOpen ? (
               <div className="today-micro-body">
-                <p className="form-note">{hub.microDrill3Min.reason}</p>
+                <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <p className="form-note" style={{ margin: 0 }}>{hub.microDrill3Min.reason}</p>
+                  <CasioOpenButton compact />
+                </div>
                 {hub.microDrill3Min.questions.map((q, idx) => (
                   <article key={q.bankQuestionId} className="today-micro-q">
                     <header>

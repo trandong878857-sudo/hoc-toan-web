@@ -43,9 +43,12 @@ import {
   assertCompliancePaymentAllowed,
   getSiteComplianceConfig,
   HIDDEN_PAYMENT_BLOCK_MESSAGE,
+  isCasioEmulatorVisible,
   REVIEW_PAYMENT_BLOCK_MESSAGE,
   saveSiteComplianceConfig,
 } from "./complianceService";
+import { prewarmCasioCache } from "./casioProxy";
+import { join as joinPath, resolve as resolvePath } from "node:path";
 import {
   buildQuickAskHarvestPrompt,
   buildQuickAskPrompt,
@@ -25823,6 +25826,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       bctVerified: z.boolean(),
       bctProfileUrl: z.string(),
       bctCustomHtml: z.string(),
+      enableCasioEmulator: z.boolean(),
+      forceCasioInReview: z.boolean(),
+      casioVisible: z.boolean(),
       updatedAt: z.number(),
       reviewBlockMessage: z.string(),
       hiddenBlockMessage: z.string(),
@@ -25874,6 +25880,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const shuffleSettings = getShuffleBillingSettings(db);
       return {
         ...cfg,
+        casioVisible: isCasioEmulatorVisible(cfg),
         bankName: cfg.bankName || bankRow?.bankName || "",
         bankAccountNumber: cfg.bankAccountNumber || bankRow?.bankAccountNumber || "",
         bankAccountHolder: cfg.bankAccountHolder || bankRow?.bankAccountHolder || "",
@@ -25932,6 +25939,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       bctVerified: z.boolean().optional(),
       bctProfileUrl: z.string().max(500).optional(),
       bctCustomHtml: z.string().max(2000).optional(),
+      enableCasioEmulator: z.boolean().optional(),
+      forceCasioInReview: z.boolean().optional(),
     }),
     response: z.object({
       commerceMode: z.enum(["live", "review", "hidden"]),
@@ -25957,6 +25966,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       bctVerified: z.boolean(),
       bctProfileUrl: z.string(),
       bctCustomHtml: z.string(),
+      enableCasioEmulator: z.boolean(),
+      forceCasioInReview: z.boolean(),
+      casioVisible: z.boolean(),
       updatedAt: z.number(),
     }),
     async handler(ctx, args) {
@@ -25964,7 +25976,34 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>();
       const saved = saveSiteComplianceConfig(db, args);
       ctx.invalidateQueries();
-      return saved;
+      return {
+        ...saved,
+        casioVisible: isCasioEmulatorVisible(saved),
+      };
+    },
+  }),
+
+  prewarmCasioCache: defineAction({
+    description: "Chỉ Chủ sở hữu/Admin: làm mới và cào sẵn toàn bộ tài nguyên tĩnh (index.html, CSS, JS, SVG, font) của 2 máy tính Casio ảo fx-580VN X và fx-880BTG vào ổ đĩa cache.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.boolean(),
+      totalCached: z.number(),
+      totalFailed: z.number(),
+      warmedAt: z.number(),
+      models: z.array(
+        z.object({
+          model: z.enum(["580", "880"]),
+          cachedCount: z.number(),
+          failedCount: z.number(),
+          failedPaths: z.array(z.string()),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const standaloneDir = resolvePath(joinPath(import.meta.dir, "..", ".."));
+      return prewarmCasioCache(standaloneDir, ["580", "880"]);
     },
   }),
 } satisfies ActionsModule;

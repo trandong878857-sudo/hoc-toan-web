@@ -484,6 +484,13 @@
    "when": 1797572000000,
    "tag": "0069_site_compliance_settings",
    "breakpoints": true
+  },
+  {
+   "idx": 69,
+   "version": "6",
+   "when": 1797573000000,
+   "tag": "0070_casio_emulator_flags",
+   "breakpoints": true
   }
  ]
 }

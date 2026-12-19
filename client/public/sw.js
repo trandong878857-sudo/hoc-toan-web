@@ -34,7 +34,13 @@ self.addEventListener("activate", (event) => {
 // API (/actions) và media (/media/*: video, file đính kèm) KHÔNG cache:
 // dữ liệu thi/nộp bài phải luôn đi mạng, video thì quá nặng để cache.
 function isNetworkOnly(url) {
-  return url.pathname === "/actions" || url.pathname.startsWith("/actions") || url.pathname.startsWith("/media/");
+  return (
+    url.pathname === "/actions" ||
+    url.pathname.startsWith("/actions") ||
+    url.pathname.startsWith("/media/") ||
+    url.pathname.startsWith("/casio-proxy/") ||
+    url.pathname === "/casio-proxy"
+  );
 }
 
 self.addEventListener("fetch", (event) => {

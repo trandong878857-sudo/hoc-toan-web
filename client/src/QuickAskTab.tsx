@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as Rea
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { normalizeFormulaSummaryTex } from "./AdaptiveWrongHelp";
+import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
 import { MathText } from "./MathText";
 import { openStudentPlusModal } from "./StudentPlusModal";
 import { toast } from "./Toast";
@@ -501,6 +502,7 @@ export function QuickAskTab({
           </p>
         </div>
         <div className="quick-ask-header-actions">
+          <CasioOpenButton compact />
           {threads.length > 0 ? (
             <button
               type="button"
@@ -641,6 +643,15 @@ export function QuickAskTab({
                   <MathText>{normalizeFormulaSummaryTex(msg.formulaSummaryTex)}</MathText>
                 </div>
               ) : null}
+              {msg.role === "tutor" ? (() => {
+                const keys = extractCasioKeysFromText(`${msg.textContent}\n${msg.formulaSummaryTex ?? ""}`);
+                if (keys.length === 0) return null;
+                return (
+                  <div className="row-actions" style={{ marginTop: 8 }}>
+                    <CasioGuideButton keys={keys} guideTitle="Hướng dẫn Hỏi liền" />
+                  </div>
+                );
+              })() : null}
             </article>
           ))
         )}

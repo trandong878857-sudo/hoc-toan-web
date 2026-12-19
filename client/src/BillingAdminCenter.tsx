@@ -111,6 +111,9 @@ export function BillingAdminCenter({
   const [bctVerified, setBctVerified] = useState(false);
   const [bctProfileUrl, setBctProfileUrl] = useState("");
   const [bctCustomHtml, setBctCustomHtml] = useState("");
+  const [enableCasioEmulator, setEnableCasioEmulator] = useState(true);
+  const [forceCasioInReview, setForceCasioInReview] = useState(false);
+  const [casioWarmSummary, setCasioWarmSummary] = useState<string>("");
   const [compSyncedAt, setCompSyncedAt] = useState(-1);
 
   useEffect(() => {
@@ -139,6 +142,8 @@ export function BillingAdminCenter({
     setBctVerified(c.bctVerified);
     setBctProfileUrl(c.bctProfileUrl);
     setBctCustomHtml(c.bctCustomHtml);
+    setEnableCasioEmulator(c.enableCasioEmulator ?? true);
+    setForceCasioInReview(c.forceCasioInReview ?? false);
     setCompSyncedAt(c.updatedAt);
   }, [complianceQuery.data, compSyncedAt]);
 
@@ -148,12 +153,16 @@ export function BillingAdminCenter({
       enableStudentPlusSales?: boolean;
       enableTeacherPlanSales?: boolean;
       enableCourseSales?: boolean;
+      enableCasioEmulator?: boolean;
+      forceCasioInReview?: boolean;
     }) =>
       api.saveComplianceConfig({
         commerceMode: override?.commerceMode ?? commerceMode,
         enableStudentPlusSales: override?.enableStudentPlusSales ?? enableStudentPlusSales,
         enableTeacherPlanSales: override?.enableTeacherPlanSales ?? enableTeacherPlanSales,
         enableCourseSales: override?.enableCourseSales ?? enableCourseSales,
+        enableCasioEmulator: override?.enableCasioEmulator ?? enableCasioEmulator,
+        forceCasioInReview: override?.forceCasioInReview ?? forceCasioInReview,
         entityType,
         legalName,
         registrationNumber,
@@ -188,6 +197,20 @@ export function BillingAdminCenter({
       toast.success("Đã lưu cấu hình Pháp lý & Bán hàng", `Chế độ hiện tại: ${modeLabel}.`);
     },
     onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Pháp lý"),
+  });
+
+  const prewarmCasio = useMutation({
+    mutationFn: () => api.prewarmCasioCache({}),
+    onSuccess: (report) => {
+      const m580 = report.models.find((m) => m.model === "580");
+      const m880 = report.models.find((m) => m.model === "880");
+      const summary = `fx-580VN X: ${m580?.cachedCount ?? 0} tệp · fx-880BTG: ${m880?.cachedCount ?? 0} tệp${
+        report.totalFailed > 0 ? ` (${report.totalFailed} lỗi nhỏ)` : " (đầy đủ 100%)"
+      } · lúc ${new Date(report.warmedAt).toLocaleTimeString("vi-VN")}`;
+      setCasioWarmSummary(summary);
+      toast.success("Đã tải sẵn bộ đệm Casio lên ổ đĩa", summary);
+    },
+    onError: (err) => toast.fromError(err, "Chưa làm mới được bộ đệm Casio"),
   });
 
   // 1) Dữ liệu Học sinh Plus
@@ -572,6 +595,75 @@ export function BillingAdminCenter({
                   <span>Mở bán Khóa học trực tuyến</span>
                 </label>
               </div>
+            </div>
+
+            {/* KHỐI 2B: MÁY TÍNH CASIO ẢO ĐÔI (580VN X & 880BTG) */}
+            <div className="data-panel billing-card">
+              <div className="billing-card-head">
+                <h3>🧮 Máy tính Casio ảo (fx-580VN X &amp; fx-880BTG)</h3>
+                <span
+                  className="compliance-mode-pill"
+                  data-mode={
+                    enableCasioEmulator && (commerceMode !== "review" || forceCasioInReview)
+                      ? "live"
+                      : "review"
+                  }
+                >
+                  {enableCasioEmulator && (commerceMode !== "review" || forceCasioInReview)
+                    ? "🟢 Đang hiện cho học sinh"
+                    : commerceMode === "review" && enableCasioEmulator
+                      ? "🟡 Tự ẩn khi chờ duyệt BCT"
+                      : "🔴 Đang tắt"}
+                </span>
+              </div>
+              <p className="form-note">
+                Máy tính Casio ảo chạy trực tiếp trong ngăn kéo cùng màn hình qua cổng <code>/casio-proxy/580/</code> &amp; <code>/casio-proxy/880/</code> (lưu đệm ổ đĩa). Khi hệ thống ở chế độ <b>REVIEW Bộ Công Thương</b>, máy tính tự động ẩn để hồ sơ thẩm định gọn sạch (trừ khi bạn bật cờ ghi đè bên dưới).
+              </p>
+              <div className="billing-switches">
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={enableCasioEmulator}
+                    disabled={saveCompliance.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setEnableCasioEmulator(next);
+                      saveCompliance.mutate({ enableCasioEmulator: next });
+                    }}
+                  />
+                  <span>Bật Máy tính Casio ảo đôi (fx-580VN X &amp; fx-880BTG) cho Học sinh</span>
+                </label>
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={forceCasioInReview}
+                    disabled={saveCompliance.isPending || !enableCasioEmulator}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setForceCasioInReview(next);
+                      saveCompliance.mutate({ forceCasioInReview: next });
+                    }}
+                  />
+                  <span>Ghi đè: Vẫn cho hiện Máy tính Casio khi đang ở chế độ REVIEW Bộ Công Thương</span>
+                </label>
+              </div>
+              <div className="row-actions" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={prewarmCasio.isPending}
+                  onClick={() => prewarmCasio.mutate()}
+                >
+                  {prewarmCasio.isPending
+                    ? "⏳ Đang cào & lưu đệm 2 máy Casio…"
+                    : "🔄 Làm mới & Tải sẵn bộ đệm Casio (Pre-warm Cache)"}
+                </button>
+              </div>
+              {casioWarmSummary ? (
+                <p className="gate-note" style={{ marginTop: 8 }}>
+                  ✓ {casioWarmSummary}
+                </p>
+              ) : null}
             </div>
 
             {/* KHỐI 3: THÔNG TIN GPKD, NGÂN HÀNG SEPAY & LOGO BCT */}

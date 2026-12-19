@@ -49,6 +49,7 @@ import {
 } from "./owner";
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
+import { handleCasioProxyRequest } from "../casioProxy";
 import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
@@ -1249,6 +1250,9 @@ const server = Bun.serve({
     const pathname = url.pathname;
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });
+    }
+    if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
+      return handleCasioProxyRequest(req, url, STANDALONE_DIR);
     }
     if (pathname.startsWith("/api/docx-shuffle/")) {
       return handleDocxShuffle(req, url, pathname);
