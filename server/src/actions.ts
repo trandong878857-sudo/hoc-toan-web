@@ -79,7 +79,7 @@ import {
 } from "./sepay";
 export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
 import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
@@ -390,12 +390,42 @@ function assertBankQuestionReadable<T extends { ownerId: number; status: string;
 
 /** Đề thư viện giáo viên được dùng (tạo link thi, đưa câu vào ngân
  * hàng): của mình hoặc admin thì mọi trạng thái — kể cả nháp/riêng tư;
- * giáo viên khác chỉ dùng được đề đã hoàn thiện + công khai. */
-function assertLibraryExamUsable<T extends { ownerId: number; status: string; visibility: string }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
+ * giáo viên khác chỉ dùng được đề đã hoàn thiện + công khai đã được Admin duyệt. */
+function assertLibraryExamUsable<T extends { ownerId: number; status: string; visibility: string; ownerApproved?: number }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
   if (!row) throw scopeError();
   if (acting.isOwner || row.ownerId === acting.teacherId) return;
-  if (row.status === "published" && row.visibility === "public") return;
+  if (row.status === "published" && row.visibility === "public" && (row.ownerId === 0 || row.ownerApproved === 1)) return;
   throw scopeError();
+}
+
+const libraryVisibilityMigratedDbs = new WeakSet<object>();
+
+/** Đảm bảo bảng library_exams có cột owner_approved và chuẩn hóa đề công khai cũ an toàn (idempotent). */
+function ensureLibraryVisibilitySchema(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (libraryVisibilityMigratedDbs.has(db)) return;
+  libraryVisibilityMigratedDbs.add(db);
+  const d = db as { run?: (q: ReturnType<typeof sql>) => unknown; all?: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[] };
+  if (typeof d.run !== "function" || typeof d.all !== "function") return;
+  try {
+    const cols = d.all<{ name?: string }>(sql`PRAGMA table_info(library_exams)`) ?? [];
+    if (!cols.length) return;
+    if (!cols.some((c) => c.name === "owner_approved")) {
+      d.run(sql`ALTER TABLE library_exams ADD COLUMN owner_approved INTEGER NOT NULL DEFAULT 0`);
+    }
+    d.run(sql`UPDATE library_exams SET owner_approved = 1 WHERE owner_id = 0 AND visibility = 'public' AND owner_approved = 0`);
+    d.run(sql`UPDATE library_exams SET visibility = 'pending_public', owner_approved = 0 WHERE owner_id > 0 AND visibility = 'public' AND owner_approved = 0`);
+  } catch {
+    // Migration additive an toàn — không làm gián đoạn truy vấn
+  }
+}
+
+function isApprovedPublicLibraryExamCond() {
+  return and(
+    eq(schema.libraryExams.status, "published"),
+    eq(schema.libraryExams.visibility, "public"),
+    or(eq(schema.libraryExams.ownerId, 0), eq(schema.libraryExams.ownerApproved, 1)),
+  );
 }
 
 /** Các id học sinh mà giáo viên đang hành động được thấy: do mình tạo
@@ -8929,7 +8959,7 @@ async function resolveThemeAccount(ctx: Ctx, args: { accountKind: "owner" | "tea
 // chưa đủ điều kiện (nháp khi đổi visibility, đã ở trạng thái đích, câu
 // ngân hàng đang nằm trong đề đã tạo khi xóa, đề/câu hỏng hình dạng khi
 // duyệt) đều bị bỏ qua và đếm vào skipped. changed + skipped = total.
-const bulkStatusActionSchema = z.enum(["approve", "public", "private", "delete"]);
+const bulkStatusActionSchema = z.enum(["approve", "public", "pending_public", "request_public", "private", "delete"]);
 const bulkLibraryFilterSchema = z.object({
   examType: z.string().trim().max(80).optional(),
   province: z.string().trim().max(120).optional(),
@@ -8937,7 +8967,7 @@ const bulkLibraryFilterSchema = z.object({
   schoolYear: z.string().trim().max(40).optional(),
   search: z.string().trim().max(120).optional(),
   status: z.enum(["draft", "published"]).optional(),
-  visibility: z.enum(["public", "private"]).optional(),
+  visibility: z.enum(["public", "pending_public", "private"]).optional(),
 });
 const bulkBankActionSchema = z.enum(["approve", "public", "private", "delete", "set_level"]);
 const bulkBankFilterSchema = z.object({
@@ -8970,14 +9000,23 @@ async function bulkUpdateLibraryExamsImpl(
   args: { action: BulkStatusAction; ids?: number[]; filter?: z.infer<typeof bulkLibraryFilterSchema> },
 ): Promise<BulkResult> {
   const db = ctx.db<typeof schema>();
+  ensureLibraryVisibilitySchema(db);
+  // KHÓA CỨNG PHÂN QUYỀN 2 TẦNG: chỉ Admin (isOwner) mới được duyệt đề sang "public".
+  if (!acting.isOwner && args.action === "public") {
+    throw new Error("Chỉ chủ sở hữu (Admin) mới có quyền duyệt đề Công khai lên Thư viện chung. Thầy/cô vui lòng chọn 'Đề xuất lên Thư viện chung' để gửi Admin duyệt.");
+  }
   const selectShape = {
     id: schema.libraryExams.id, ownerId: schema.libraryExams.ownerId,
     title: schema.libraryExams.title, examType: schema.libraryExams.examType,
     school: schema.libraryExams.school, province: schema.libraryExams.province,
     schoolYear: schema.libraryExams.schoolYear, status: schema.libraryExams.status,
-    visibility: schema.libraryExams.visibility,
+    visibility: schema.libraryExams.visibility, ownerApproved: schema.libraryExams.ownerApproved,
   };
-  type Row = { id: number; ownerId: number; title: string; examType: string; school: string; province: string; schoolYear: string; status: "draft" | "published"; visibility: "public" | "private" };
+  type Row = {
+    id: number; ownerId: number; title: string; examType: string; school: string;
+    province: string; schoolYear: string; status: "draft" | "published";
+    visibility: "public" | "pending_public" | "private"; ownerApproved: number;
+  };
   let rows: Row[];
   let total: number;
   if (args.ids?.length) {
@@ -8988,15 +9027,10 @@ async function bulkUpdateLibraryExamsImpl(
       rows.push(...await db.select(selectShape).from(schema.libraryExams).where(inArray(schema.libraryExams.id, chunk)));
     }
   } else if (args.filter) {
-    // Chọn tất cả kết quả lọc = đúng tập giáo viên đang thấy trong thư
-    // viện (admin: tất cả; giáo viên: đề của mình mọi trạng thái + đề
-    // hoàn thiện công khai của người khác — phần này sẽ bị skipped vì
-    // không phải chủ đề). Bộ lọc khớp listExamLibrary: tỉnh/trường rỗng
-    // là đề chung nên vẫn khớp mọi phạm vi tỉnh/trường.
     const visibleRows = acting.isOwner
       ? await db.select(selectShape).from(schema.libraryExams)
       : await db.select(selectShape).from(schema.libraryExams)
-        .where(or(eq(schema.libraryExams.ownerId, acting.teacherId), and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"))));
+        .where(or(eq(schema.libraryExams.ownerId, acting.teacherId), isApprovedPublicLibraryExamCond()));
     const filter = args.filter;
     const query = (filter.search ?? "").toLocaleLowerCase("vi");
     rows = visibleRows.filter((row) =>
@@ -9012,11 +9046,17 @@ async function bulkUpdateLibraryExamsImpl(
     throw new Error("Hãy chọn ít nhất một đề, hoặc chọn tất cả kết quả lọc, rồi mới thao tác hàng loạt.");
   }
   const allowed = rows.filter((row) => acting.isOwner || row.ownerId === acting.teacherId);
+  const targetVisibility: "public" | "pending_public" | "private" | null =
+    args.action === "public"
+      ? "public"
+      : args.action === "pending_public" || args.action === "request_public"
+        ? "pending_public"
+        : args.action === "private"
+          ? "private"
+          : null;
   let toChange: Row[] = [];
   if (args.action === "approve") {
     const drafts = allowed.filter((row) => row.status === "draft");
-    // Cùng cổng duyệt như setExamLibraryPublished: đề còn câu có công
-    // thức hỏng thì không duyệt hàng loạt được — bỏ qua, đếm skipped.
     const brokenExamIds = new Set<number>();
     for (const chunk of chunkIds(drafts.map((row) => row.id))) {
       const questions = await db.select({
@@ -9035,28 +9075,42 @@ async function bulkUpdateLibraryExamsImpl(
       }
     }
     toChange = drafts.filter((row) => !brokenExamIds.has(row.id));
-  } else if (args.action === "public" || args.action === "private") {
-    // Chỉ đề hoàn thiện mới đổi công khai/riêng tư; nháp bị skipped.
-    toChange = allowed.filter((row) => row.status === "published" && row.visibility !== args.action);
+  } else if (targetVisibility) {
+    // Chỉ đề hoàn thiện mới đổi hiển thị; nháp bị skipped.
+    toChange = allowed.filter((row) =>
+      row.status === "published" && (
+        row.visibility !== targetVisibility ||
+        (targetVisibility === "public" && row.ownerApproved !== 1)
+      ),
+    );
   } else {
     toChange = allowed;
   }
   const changeIds = toChange.map((row) => row.id);
   for (const chunk of chunkIds(changeIds)) {
     if (args.action === "delete") {
-      // Xóa thật như deleteExamLibraryItem: câu hỏi/link thi của đề bị
-      // xóa theo khóa ngoại cascade; câu đã vào ngân hàng không bị xóa.
       await db.delete(schema.libraryExams).where(inArray(schema.libraryExams.id, chunk));
     } else if (args.action === "approve") {
       // Duyệt chỉ đổi status, giữ nguyên visibility — không tự công khai.
       await db.update(schema.libraryExams).set({ status: "published", updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
+    } else if (targetVisibility === "public") {
+      await db.update(schema.libraryExams).set({ visibility: "public", ownerApproved: 1, updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
+    } else if (targetVisibility === "pending_public") {
+      await db.update(schema.libraryExams).set({ visibility: "pending_public", ownerApproved: 0, updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
     } else {
-      await db.update(schema.libraryExams).set({ visibility: args.action, updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
+      await db.update(schema.libraryExams).set({ visibility: "private", ownerApproved: 0, updatedAt: new Date() }).where(inArray(schema.libraryExams.id, chunk));
     }
   }
   if (changeIds.length) {
-    const label = { approve: "Duyệt hàng loạt đề thư viện", public: "Công khai hàng loạt đề thư viện", private: "Chuyển hàng loạt đề thư viện về riêng tư", delete: "Xóa hàng loạt đề thư viện" }[args.action];
-    await logTeacherWork(ctx, label, `${changeIds.length} đề`, acting.teacherId);
+    const labelMap: Record<BulkStatusAction, string> = {
+      approve: "Duyệt hàng loạt đề thư viện",
+      public: "Admin duyệt Công khai hàng loạt đề thư viện",
+      pending_public: "Đề xuất hàng loạt đề lên Thư viện chung (chờ Admin duyệt)",
+      request_public: "Đề xuất hàng loạt đề lên Thư viện chung (chờ Admin duyệt)",
+      private: "Chuyển hàng loạt đề thư viện về riêng tư",
+      delete: "Xóa hàng loạt đề thư viện",
+    };
+    await logTeacherWork(ctx, labelMap[args.action], `${changeIds.length} đề`, acting.teacherId);
   }
   ctx.invalidateQueries();
   return { ok: true, changed: changeIds.length, skipped: total - changeIds.length, total };
@@ -12427,24 +12481,32 @@ export const Actions = {
   // đè mật khẩu). Chỉ tạo TÀI KHOẢN — không ghi danh vào khóa (học sinh
   // vào khóa bằng mã kích hoạt sau khi trả tiền, như cũ).
   registerStudent: defineAction({
-    description: "Học sinh tự đăng ký tài khoản miễn phí bằng họ tên, email và mật khẩu, không cần mua khóa học hay mã lớp; đăng ký xong đăng nhập luôn.",
+    description: "Học sinh tự đăng ký tài khoản miễn phí bằng họ tên, email, mật khẩu kèm khối lớp/tỉnh/trường (lưu ngay tại Bước 1), không cần mua khóa học hay mã lớp; đăng ký xong trả phiên để vào Bước 2 khảo sát mục tiêu.",
     request: z.object({
       courseId: z.number().int().positive().optional(),
       name: z.string().trim().min(2).max(100),
       email: z.string().trim().email().max(200),
       password: passwordInput,
+      grade: z.enum(["10", "11", "12"]).optional(),
+      province: z.string().trim().max(120).optional(),
+      schoolName: z.string().trim().max(160).optional(),
     }),
     response: z.object({
       sessionToken: z.string(),
-      student: z.object({ id: z.number(), name: z.string(), className: z.string(), email: z.string().nullable(), hasPassword: z.boolean() }),
+      student: z.object({
+        id: z.number(),
+        name: z.string(),
+        className: z.string(),
+        email: z.string().nullable(),
+        hasPassword: z.boolean(),
+        grade: z.string(),
+        province: z.string(),
+        schoolName: z.string(),
+      }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
-      // Đăng ký tài khoản miễn phí (Alpha 13/12): không cần mua khóa,
-      // không cần mã lớp/mã đăng ký. courseId chỉ còn là ngữ cảnh khi
-      // đăng ký ngay tại trang khóa (để gán khối lớp gợi ý), không phải
-      // điều kiện tạo tài khoản.
       const [course] = args.courseId ? await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1) : [undefined];
       if (args.courseId && (!course || course.status !== "published" || course.ownerId !== 0)) throw new Error("Khóa học hiện chưa mở đăng ký. Chỉ khóa học của đơn vị vận hành mới bán trên trang web ở giai đoạn hiện tại.");
       const email = normalizeEmail(args.email);
@@ -12459,13 +12521,48 @@ export const Actions = {
         accessCodeHash = await hashAccessCode(accessCode);
         clash = await db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.accessCodeHash, accessCodeHash)).limit(1);
       }
+      const inferredCourseGrade =
+        course?.grade?.includes("10") ? "10"
+          : course?.grade?.includes("11") ? "11"
+            : course?.grade?.includes("12") || course?.grade?.startsWith("Ôn thi") ? "12"
+              : "";
+      const initialGrade = args.grade ?? inferredCourseGrade;
+      const initialProvince = (args.province ?? "").trim();
+      const initialSchoolName = (args.schoolName ?? "").trim();
+      let schoolId: number | null = null;
+      if (initialProvince && initialSchoolName) {
+        const [schoolRow] = await db.select({ id: schema.schools.id }).from(schema.schools)
+          .where(and(eq(schema.schools.province, initialProvince), eq(schema.schools.name, initialSchoolName))).limit(1);
+        if (schoolRow) schoolId = schoolRow.id;
+      }
       const [inserted] = await db.insert(schema.students).values({
-        name: args.name.trim(), className: course?.grade ?? "", email, passwordHash: await hashLinkPassword(args.password), accessCodeHash, ownerId: 0,
+        name: args.name.trim(),
+        className: course?.grade ?? "",
+        grade: initialGrade,
+        province: initialProvince,
+        schoolName: initialSchoolName,
+        schoolId,
+        email,
+        passwordHash: await hashLinkPassword(args.password),
+        accessCodeHash,
+        ownerId: 0,
       }).returning({ id: schema.students.id });
       if (!inserted) throw new Error("Không tạo được tài khoản — hãy thử lại.");
       const sessionToken = await issueStudentSession(ctx, inserted.id);
       ctx.invalidateQueries();
-      return { sessionToken, student: { id: inserted.id, name: args.name.trim(), className: course?.grade ?? "", email, hasPassword: true } };
+      return {
+        sessionToken,
+        student: {
+          id: inserted.id,
+          name: args.name.trim(),
+          className: course?.grade ?? "",
+          email,
+          hasPassword: true,
+          grade: initialGrade,
+          province: initialProvince,
+          schoolName: initialSchoolName,
+        },
+      };
     },
   }),
 
@@ -16472,8 +16569,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({
       canManage: z.boolean(),
+      isOwner: z.boolean(),
       currentTerm: z.enum(["GK1", "HK1", "GK2", "HK2"]),
-      exams: z.array(z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "private"]), questionCount: z.number(), subjects: z.array(z.string()), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
+      exams: z.array(z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "pending_public", "private"]), questionCount: z.number(), subjects: z.array(z.string()), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
         // Cá nhân hóa cho học sinh (migration 0042): khối suy ra của đề
         // ("10"/"11"/"12"/null = chung), các mức câu trong đề, số lần chính
         // học sinh đang xem đã nộp + điểm cao nhất của em (thang 10).
@@ -16516,14 +16614,15 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     async handler(ctx, args) {
       const viewer = await resolveLibraryViewer(ctx, args);
       const db = ctx.db<typeof schema>();
+      ensureLibraryVisibilitySchema(db);
       const rows = viewer.canManage
         ? viewer.isOwner
           ? await db.select().from(schema.libraryExams).orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id))
           : await db.select().from(schema.libraryExams)
-            .where(or(eq(schema.libraryExams.ownerId, viewer.teacherId), and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"))))
+            .where(or(eq(schema.libraryExams.ownerId, viewer.teacherId), isApprovedPublicLibraryExamCond()))
             .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id))
         : await db.select().from(schema.libraryExams)
-          .where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public"), inArray(schema.libraryExams.ownerId, viewer.ownerIds?.length ? viewer.ownerIds : [0])))
+          .where(isApprovedPublicLibraryExamCond())
           .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id));
       const visible = rows;
       const questionRows = visible.length ? await db.select({ id: schema.libraryExamQuestions.id, examId: schema.libraryExamQuestions.examId, section: schema.libraryExamQuestions.section, level: schema.libraryExamQuestions.level, bankQuestionId: schema.libraryExamQuestions.bankQuestionId, promptTex: schema.libraryExamQuestions.promptTex }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id))) : [];
@@ -17018,6 +17117,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const paged = paginateExams(annotatedExams, pagination);
       return {
         canManage: viewer.canManage,
+        isOwner: viewer.isOwner,
         currentTerm,
         exams: paged.page,
         dailyRecommendations,
@@ -17046,8 +17146,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     }),
     response: z.object({
       canManage: z.boolean(),
+      isOwner: z.boolean(),
       canViewAnswers: z.boolean(),
-      exam: z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "private"]), shareCode: z.string().nullable(), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string() }).nullable(),
+      exam: z.object({ id: z.number(), ownerId: z.number(), title: z.string(), examType: z.string(), school: z.string(), province: z.string(), schoolYear: z.string(), status: z.enum(["draft", "published"]), visibility: z.enum(["public", "pending_public", "private"]), shareCode: z.string().nullable(), isFork: z.boolean(), createdAt: z.string(), updatedAt: z.string() }).nullable(),
       subjects: z.array(z.string()),
       questions: z.array(z.object({
         id: z.number(), position: z.number(),
@@ -17064,19 +17165,22 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const viewer = await resolveLibraryViewer(ctx, args);
       const canViewAnswers = viewer.isTeacher || viewer.isOwner;
       const db = ctx.db<typeof schema>();
+      ensureLibraryVisibilitySchema(db);
       const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
+      const isApprovedPublic = Boolean(exam && exam.status === "published" && exam.visibility === "public" && (exam.ownerId === 0 || exam.ownerApproved === 1));
       const visible = exam
         && (canViewAnswers
-          ? viewer.isOwner || exam.ownerId === viewer.teacherId || (exam.status === "published" && exam.visibility === "public")
-          : exam.status === "published" && exam.visibility === "public" && (viewer.ownerIds?.length ? viewer.ownerIds.includes(exam.ownerId) : exam.ownerId === 0));
+          ? viewer.isOwner || exam.ownerId === viewer.teacherId || isApprovedPublic
+          : isApprovedPublic);
       if (!visible) {
-        return { canManage: viewer.canManage, canViewAnswers, exam: null, subjects: [], questions: [] };
+        return { canManage: viewer.canManage, isOwner: viewer.isOwner, canViewAnswers, exam: null, subjects: [], questions: [] };
       }
       const questionRows = await db.select().from(schema.libraryExamQuestions)
         .where(eq(schema.libraryExamQuestions.examId, exam.id))
         .orderBy(asc(schema.libraryExamQuestions.position), asc(schema.libraryExamQuestions.id));
       return {
         canManage: viewer.canManage,
+        isOwner: viewer.isOwner,
         canViewAnswers,
         exam: { id: exam.id, ownerId: exam.ownerId, title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear, status: exam.status, visibility: exam.visibility, shareCode: viewer.canManage && (viewer.isOwner || exam.ownerId === viewer.teacherId) ? (exam.shareCode ?? null) : null, isFork: exam.forkedFromExamId !== null, createdAt: exam.createdAt.toISOString(), updatedAt: exam.updatedAt.toISOString() },
         subjects: subjectsForExamSections(questionRows.map((row) => row.section ?? "")),
@@ -18983,12 +19087,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     response: z.object({ linkId: z.number(), token: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      ensureLibraryVisibilitySchema(db);
       const [exam] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.libraryExamId)).limit(1);
       if (!exam) throw new Error("Không tìm thấy đề thi.");
       if (exam.status !== "published") throw new Error("Đề này chưa được duyệt nên chưa làm bài được.");
       // Giáo viên đang đăng nhập (token đính kèm tự động) chỉ được mở
-      // link cho đề của chính mình (kể cả đề riêng tư); học sinh/khách
-      // chỉ vào làm ngay được với đề hoàn thiện + công khai.
+      // link cho đề của chính mình (kể cả đề riêng tư); học sinh & khách
+      // vãng lai chưa đăng nhập mở được ngay với đề hoàn thiện + công khai đã qua Admin duyệt.
       const token = args.teacherToken?.trim() ?? "";
       let linkOwnerId = exam.ownerId;
       if (ctx.viewer?.isOwner === true) {
@@ -18996,11 +19101,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       } else if (token.length >= TEACHER_TOKEN_MIN_LENGTH) {
         const acting = await resolveActingTeacher(ctx, args);
         assertLibraryExamUsable(exam, acting);
-        // Link tạo từ đề của giáo viên khác (hoàn thiện + công khai)
-        // thuộc về giáo viên tạo link.
         linkOwnerId = acting.teacherId;
-      } else if (exam.visibility !== "public") {
-        throw new Error("Đề này đang ở chế độ riêng tư nên chưa làm bài trực tiếp được. Hãy chờ giáo viên gửi link thi.");
+      } else if (exam.visibility !== "public" || (exam.ownerId !== 0 && exam.ownerApproved !== 1)) {
+        throw new Error("Đề này đang ở chế độ riêng tư hoặc chờ Admin duyệt công khai nên chưa làm bài trực tiếp được.");
       }
       // V-ACT thật: 150 phút / 120 câu = 1,25 phút/câu. Đề V-ACT trong
       // thư viện có đề chỉ gồm một phần (80–90 câu) nên tính theo số câu
@@ -19270,7 +19373,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
-      const exams = await db.select({ id: schema.libraryExams.id, examType: schema.libraryExams.examType }).from(schema.libraryExams).where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
+      ensureLibraryVisibilitySchema(db);
+      const exams = await db.select({ id: schema.libraryExams.id, examType: schema.libraryExams.examType }).from(schema.libraryExams).where(isApprovedPublicLibraryExamCond());
       const byTypeMap = new Map<string, number>();
       for (const exam of exams) byTypeMap.set(exam.examType, (byTypeMap.get(exam.examType) ?? 0) + 1);
       const byType = [...byTypeMap.entries()].map(([examType, examCount]) => ({ examType, examCount })).sort((a, b) => b.examCount - a.examCount);
@@ -19342,11 +19446,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       // xuất bản + câu của các đề đó, câu ngân hàng đã duyệt + công
       // khai, khóa đã xuất bản, video bài học trong khóa đã xuất bản
       // cộng video chữa bài công khai (cả hai đều phải có file/link).
+      ensureLibraryVisibilitySchema(db);
       const publishedExams = await db.select({ examType: schema.libraryExams.examType })
-        .from(schema.libraryExams).where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
+        .from(schema.libraryExams).where(isApprovedPublicLibraryExamCond());
       const [libraryQuestions] = await db.select({ c: count() }).from(schema.libraryExamQuestions)
         .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
-        .where(and(eq(schema.libraryExams.status, "published"), eq(schema.libraryExams.visibility, "public")));
+        .where(isApprovedPublicLibraryExamCond());
       const [bankQuestions] = await db.select({ c: count() }).from(schema.bankQuestions)
         .where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")));
       const [publishedCourses] = await db.select({ c: count() }).from(schema.courses)
@@ -23936,18 +24041,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       });
       const urgentClassTask = pendingAssignments[0] ?? null;
 
-      // 2) Nạp pool đề thư viện ĐÃ QUA TƯỜNG LỬA KHỐI CỨNG
-      const ownerIds = [...(await studentTeacherIds(ctx, student.id))];
+      // 2) Nạp pool đề thư viện ĐÃ QUA TƯỜNG LỬA KHỐI CỨNG & DUYỆT CÔNG KHAI
+      ensureLibraryVisibilitySchema(db);
       const rawLibExams = await db
         .select()
         .from(schema.libraryExams)
-        .where(
-          and(
-            eq(schema.libraryExams.status, "published"),
-            eq(schema.libraryExams.visibility, "public"),
-            inArray(schema.libraryExams.ownerId, ownerIds.length ? ownerIds : [0]),
-          ),
-        )
+        .where(isApprovedPublicLibraryExamCond())
         .orderBy(desc(schema.libraryExams.schoolYear), desc(schema.libraryExams.updatedAt));
 
       const rawLibQs = rawLibExams.length
@@ -24654,18 +24753,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         examDate: student.upcomingExamDate ?? "",
       });
 
-      // 1) Nạp toàn bộ đề thư viện qua TƯỜNG LỬA KHỐI CỨNG
-      const ownerIds = [...(await studentTeacherIds(ctx, student.id))];
+      // 1) Nạp toàn bộ đề thư viện qua TƯỜNG LỬA KHỐI CỨNG & DUYỆT CÔNG KHAI
+      ensureLibraryVisibilitySchema(db);
       const rawLibExams = await db
         .select()
         .from(schema.libraryExams)
-        .where(
-          and(
-            eq(schema.libraryExams.status, "published"),
-            eq(schema.libraryExams.visibility, "public"),
-            inArray(schema.libraryExams.ownerId, ownerIds.length ? ownerIds : [0]),
-          ),
-        )
+        .where(isApprovedPublicLibraryExamCond())
         .orderBy(desc(schema.libraryExams.schoolYear), desc(schema.libraryExams.updatedAt));
 
       const rawLibQs = rawLibExams.length

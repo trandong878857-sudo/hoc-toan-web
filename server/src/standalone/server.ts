@@ -159,6 +159,12 @@ async function handleActions(req: Request): Promise<Response> {
   if (!def) {
     return json({ error: `unknown action: ${name}` }, 404);
   }
+  if (
+    name === "getOrCreateSelfServiceExamLink" &&
+    rateLimitExceeded(`${clientIp(req)}:${name}`, 40, RATE_LIMIT_WINDOW_MS)
+  ) {
+    return json({ error: "Bạn thao tác mở đề thử quá nhanh. Hãy đợi ít phút rồi thử lại." }, 429);
+  }
   if (RATE_LIMITED_ACTIONS.has(name) && rateLimitExceeded(`${clientIp(req)}:${name}`, RATE_LIMIT_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS)) {
     return json({ error: "Thử quá nhiều lần. Hãy đợi 10 phút rồi thử lại." }, 429);
   }
@@ -1252,6 +1258,17 @@ const server = Bun.serve({
       return json({ ok: true });
     }
     if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
+      const complianceCfg = getSiteComplianceConfig(rt.db);
+      if (!complianceCfg.enableCasioEmulator) {
+        return new Response("Casio emulator is disabled", {
+          status: 403,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "x-robots-tag": "noindex, nofollow, noarchive",
+          },
+        });
+      }
       return handleCasioProxyRequest(req, url, STANDALONE_DIR);
     }
     if (pathname.startsWith("/api/docx-shuffle/")) {

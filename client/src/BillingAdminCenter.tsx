@@ -603,21 +603,15 @@ export function BillingAdminCenter({
                 <h3>🧮 Máy tính Casio ảo (fx-580VN X &amp; fx-880BTG)</h3>
                 <span
                   className="compliance-mode-pill"
-                  data-mode={
-                    enableCasioEmulator && (commerceMode !== "review" || forceCasioInReview)
-                      ? "live"
-                      : "review"
-                  }
+                  data-mode={enableCasioEmulator ? "live" : "review"}
                 >
-                  {enableCasioEmulator && (commerceMode !== "review" || forceCasioInReview)
-                    ? "🟢 Đang hiện cho học sinh"
-                    : commerceMode === "review" && enableCasioEmulator
-                      ? "🟡 Tự ẩn khi chờ duyệt BCT"
-                      : "🔴 Đang tắt"}
+                  {enableCasioEmulator
+                    ? "🟢 Đang bật cho học sinh & giáo viên"
+                    : "🔴 Đang tắt (đã khóa cả /casio-proxy/*)"}
                 </span>
               </div>
               <p className="form-note">
-                Máy tính Casio ảo chạy trực tiếp trong ngăn kéo cùng màn hình qua cổng <code>/casio-proxy/580/</code> &amp; <code>/casio-proxy/880/</code> (lưu đệm ổ đĩa). Khi hệ thống ở chế độ <b>REVIEW Bộ Công Thương</b>, máy tính tự động ẩn để hồ sơ thẩm định gọn sạch (trừ khi bạn bật cờ ghi đè bên dưới).
+                Máy tính Casio ảo chạy trực tiếp trong ngăn kéo cùng màn hình qua cổng <code>/casio-proxy/580/</code> &amp; <code>/casio-proxy/880/</code> (lưu đệm ổ đĩa, gắn <code>X-Robots-Tag: noindex, nofollow, noarchive</code>). Công tắc này hoạt động <b>độc lập hoàn toàn</b> với Chế độ Thương mại — khi tắt sẽ ẩn nút trên giao diện và khóa cả đường dẫn proxy ngay lập tức.
               </p>
               <div className="billing-switches">
                 <label className="billing-switch-row">
@@ -631,20 +625,7 @@ export function BillingAdminCenter({
                       saveCompliance.mutate({ enableCasioEmulator: next });
                     }}
                   />
-                  <span>Bật Máy tính Casio ảo đôi (fx-580VN X &amp; fx-880BTG) cho Học sinh</span>
-                </label>
-                <label className="billing-switch-row">
-                  <input
-                    type="checkbox"
-                    checked={forceCasioInReview}
-                    disabled={saveCompliance.isPending || !enableCasioEmulator}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setForceCasioInReview(next);
-                      saveCompliance.mutate({ forceCasioInReview: next });
-                    }}
-                  />
-                  <span>Ghi đè: Vẫn cho hiện Máy tính Casio khi đang ở chế độ REVIEW Bộ Công Thương</span>
+                  <span>Bật Máy tính Casio ảo đôi (fx-580VN X &amp; fx-880BTG) trên toàn hệ thống</span>
                 </label>
               </div>
               <div className="row-actions" style={{ marginTop: 10 }}>

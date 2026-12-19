@@ -3113,8 +3113,23 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     },
   });
   const registerFree = useMutation({
-    mutationFn: () => api.registerStudent({ name: regName.trim(), email: email.trim(), password }),
-    onSuccess: (result) => { toast.success("Đăng ký thành công", "Chốt mục tiêu 30 giây để AI xếp đúng đề lớp em nhé."); void registerStudentPushToken(result.sessionToken); void api.logStudentLogin({ sessionToken: result.sessionToken, method: "password", device: collectDeviceInfo() }).catch(() => undefined); onSession(result.sessionToken); },
+    mutationFn: () => api.registerStudent({
+      name: regName.trim(),
+      email: email.trim(),
+      password,
+      grade: regGrade,
+      province: regProvince.trim() || undefined,
+      schoolName: regSchool.trim() || undefined,
+    }),
+    onSuccess: (result) => {
+      toast.success("Đăng ký thành công", "Chốt mục tiêu 30 giây để AI xếp đúng đề lớp em nhé.");
+      void registerStudentPushToken(result.sessionToken);
+      void api.logStudentLogin({ sessionToken: result.sessionToken, method: "password", device: collectDeviceInfo() }).catch(() => undefined);
+      // Mở Bước 2 khảo sát mục tiêu 30 giây (StudentIntakeStep2) với đúng sessionToken, grade, province, schoolName vừa nhập;
+      // chỉ gọi onSession(token) khi học sinh bấm "Hoàn tất & tạo lộ trình" hoặc "Để sau, vào học ngay".
+      setIntakeSession(result.sessionToken);
+      scrollGateTop();
+    },
     onError: (error) => toast.fromError(error, "Không đăng ký được"),
   });
   const setStudentPasswordAfterCode = useMutation({

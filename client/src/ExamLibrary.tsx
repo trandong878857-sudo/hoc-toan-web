@@ -71,25 +71,19 @@ const OPTION_LETTERS = ["A", "B", "C", "D"];
 // mới có Hiển thị 🌐 Công khai (học sinh thấy) / 🔒 Riêng tư (học sinh
 // không tự thấy). Nháp KHÔNG phải Riêng tư — thẻ đề Nháp không hiện
 // địa cầu/ổ khóa. Duyệt xong đề ở Riêng tư cho tới khi chọn Công khai.
-type ExamVisibility = "public" | "private";
-type BulkLibraryAction = "approve" | "public" | "private" | "delete";
+type ExamVisibility = "public" | "pending_public" | "private";
+type BulkLibraryAction = "approve" | "public" | "pending_public" | "request_public" | "private" | "delete";
 type BulkLibraryFilter = {
   examType?: string; province?: string; school?: string; schoolYear?: string;
   search?: string; status?: "draft" | "published"; visibility?: ExamVisibility;
 };
 type BulkLibraryResult = { changed: number; skipped: number; total: number };
 
-// Đọc phòng thủ như skippedNonMath ở dưới: contract máy chủ đang thêm
-// visibility vào ExamSummary/chi tiết đề + action bulkUpdateLibraryExams
-// (agent máy chủ làm song song) — ép kiểu tại đúng một chỗ để client
-// vẫn biên dịch được trước/sau khi contract lên, runtime dùng đúng tên.
 function examVisibilityOf(exam: { status: ExamSummary["status"]; visibility?: unknown }): ExamVisibility {
-  return exam.visibility === "public" ? "public" : "private";
+  if (exam.visibility === "public") return "public";
+  if (exam.visibility === "pending_public") return "pending_public";
+  return "private";
 }
-// Thẻ nào giáo viên quản lý được thì có ô chọn. Máy chủ chưa gửi cờ
-// theo từng đề thì mọi thẻ phía giáo viên đều chọn được và máy chủ tự
-// bỏ qua (skipped) đề không thuộc quyền quản lý; nếu máy chủ gửi
-// canManage theo đề thì giao diện tôn trọng ngay.
 function examSelectable(exam: ExamSummary): boolean {
   return (exam as { canManage?: boolean }).canManage !== false;
 }
@@ -99,11 +93,15 @@ function bulkUpdateLibraryExams(args: { action: BulkLibraryAction; ids?: number[
 }
 function ExamStatusChip({ status, visibility }: { status: ExamSummary["status"]; visibility: ExamVisibility }) {
   if (status !== "published") {
-    return <span className="library-chip warn" title="Nháp — chưa hoàn thiện, chưa chọn Công khai/Riêng tư được">Nháp</span>;
+    return <span className="library-chip warn" title="Nháp — chưa hoàn thiện, chưa chọn hiển thị được">Nháp</span>;
   }
-  return visibility === "public"
-    ? <span className="library-chip ok" title="Hoàn thiện · Công khai — học sinh xem được trong thư viện"><span aria-hidden="true">🌐</span> Công khai</span>
-    : <span className="library-chip" title="Hoàn thiện · Riêng tư — học sinh không tự thấy trong thư viện"><span aria-hidden="true">🔒</span> Riêng tư</span>;
+  if (visibility === "public") {
+    return <span className="library-chip ok" title="Hoàn thiện · Công khai toàn hệ thống — đã qua Admin duyệt"><span aria-hidden="true">🌐</span> Công khai</span>;
+  }
+  if (visibility === "pending_public") {
+    return <span className="library-chip warn" title="Đã đề xuất lên Thư viện chung — đang chờ Admin duyệt"><span aria-hidden="true">⏳</span> Chờ Admin duyệt</span>;
+  }
+  return <span className="library-chip" title="Hoàn thiện · Riêng tư — dùng cho lớp mình, tạo link thi & chia sẻ mã gói bình thường"><span aria-hidden="true">🔒</span> Riêng tư</span>;
 }
 const STATEMENT_LETTERS = ["a", "b", "c", "d"];
 
@@ -1172,14 +1170,17 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     onSuccess: async (_result, published) => { toast.success(published ? "Đã duyệt đề — Hoàn thiện, đang 🔒 Riêng tư" : "Đã đưa đề về Nháp", published ? "Học sinh chưa thấy đề này. Bấm “🌐 Công khai” khi muốn học sinh xem đề trong thư viện." : "Đề quay về Nháp (chưa hoàn thiện) — học sinh không thấy nữa."); await invalidate(); },
     onError: (error) => toast.fromError(error, "Chưa đổi được trạng thái đề"),
   });
-  // Chọn Công khai/Riêng tư cho riêng đề này (chỉ đề Hoàn thiện) — đi
-  // qua đúng action hàng loạt với một id để một contract duy nhất.
   const setVisibility = useMutation({
-    mutationFn: (visibility: ExamVisibility) => bulkUpdateLibraryExams({ action: visibility, ids: [examId] }),
-    onSuccess: async (result, visibility) => {
+    mutationFn: (action: "public" | "request_public" | "private") => bulkUpdateLibraryExams({ action, ids: [examId] }),
+    onSuccess: async (result, action) => {
       setVisibilityConfirm(false);
-      if (result.changed) toast.success(visibility === "public" ? "Đã chuyển đề sang 🌐 Công khai" : "Đã chuyển đề sang 🔒 Riêng tư", visibility === "public" ? "Học sinh giờ xem được đề này trong thư viện." : "Đề vẫn Hoàn thiện nhưng học sinh không tự thấy trong thư viện nữa.");
-      else toast.info("Đề không đổi hiển thị", `Máy chủ bỏ qua ${result.skipped}/${result.total} đề — đề có thể chưa Hoàn thiện hoặc không thuộc quyền quản lý của bạn.`);
+      if (result.changed) {
+        if (action === "public") toast.success("Admin đã duyệt 🌐 Công khai", "Đề đã hiển thị công khai trên Thư viện chung & Mặt tiền.");
+        else if (action === "request_public") toast.success("Đã gửi đề xuất lên Thư viện chung", "Đề chuyển sang trạng thái ⏳ Chờ Admin duyệt. Trong lúc chờ, thầy/cô vẫn tạo link thi & chia sẻ mã gói bình thường.");
+        else toast.success("Đã chuyển đề sang 🔒 Riêng tư", "Đề vẫn Hoàn thiện để dùng riêng cho lớp mình, không hiện trên Thư viện chung nữa.");
+      } else {
+        toast.info("Đề không đổi hiển thị", `Máy chủ bỏ qua ${result.skipped}/${result.total} đề — đề có thể chưa Hoàn thiện hoặc không thuộc quyền quản lý của bạn.`);
+      }
       await invalidate();
     },
     onError: (error) => toast.fromError(error, "Chưa đổi được hiển thị của đề"),
@@ -1260,10 +1261,23 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         </div>
         {canManage ? <>
         {exam.status === "published"
-          ? <><button type="button" className="secondary" disabled={publish.isPending} onClick={() => publish.mutate(false)}>Đưa về Nháp</button>
-            {visibilityConfirm
-              ? <><span>{examVisibilityOf(exam) === "public" ? "Chuyển đề này về 🔒 Riêng tư? Học sinh sẽ không tự thấy đề trong thư viện nữa." : "Chuyển đề này sang 🌐 Công khai? Học sinh sẽ xem được đề trong thư viện."}</span><button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate(examVisibilityOf(exam) === "public" ? "private" : "public")}>{setVisibility.isPending ? "Đang chuyển…" : examVisibilityOf(exam) === "public" ? "🔒 Chuyển về Riêng tư" : "🌐 Công khai"}</button><button type="button" className="text-button" onClick={() => setVisibilityConfirm(false)}>Hủy</button></>
-              : <button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{examVisibilityOf(exam) === "public" ? "🔒 Chuyển về Riêng tư" : "🌐 Công khai cho học sinh"}</button>}</>
+          ? (() => {
+            const vis = examVisibilityOf(exam);
+            const isOwnerViewer = Boolean(data?.isOwner);
+            return <><button type="button" className="secondary" disabled={publish.isPending} onClick={() => publish.mutate(false)}>Đưa về Nháp</button>
+              {isOwnerViewer ? (
+                visibilityConfirm
+                  ? <><span>{vis === "public" ? "Chuyển đề này về 🔒 Riêng tư? Học sinh sẽ không tự thấy đề trong thư viện chung nữa." : "Admin duyệt đề này sang 🌐 Công khai toàn hệ thống?"}</span><button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate(vis === "public" ? "private" : "public")}>{setVisibility.isPending ? "Đang chuyển…" : vis === "public" ? "🔒 Chuyển về Riêng tư" : "🌐 Duyệt Công khai"}</button><button type="button" className="text-button" onClick={() => setVisibilityConfirm(false)}>Hủy</button></>
+                  : <>
+                      <button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{vis === "public" ? "🔒 Chuyển về Riêng tư" : vis === "pending_public" ? "🌐 Duyệt Công khai" : "🌐 Công khai toàn hệ thống"}</button>
+                      {vis === "pending_public" ? <button type="button" className="secondary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate("private")}>Từ chối về 🔒 Riêng tư</button> : null}
+                    </>
+              ) : (
+                visibilityConfirm
+                  ? <><span>{vis === "private" ? "Gửi đề xuất đưa đề này lên Thư viện chung để Admin duyệt?" : "Rút đề này về 🔒 Riêng tư dùng nội bộ cho lớp mình?"}</span><button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate(vis === "private" ? "request_public" : "private")}>{setVisibility.isPending ? "Đang gửi…" : vis === "private" ? "📤 Gửi Admin duyệt" : "🔒 Về Riêng tư"}</button><button type="button" className="text-button" onClick={() => setVisibilityConfirm(false)}>Hủy</button></>
+                  : <button type="button" className={vis === "private" ? "secondary" : "text-button"} disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{vis === "private" ? "📤 Đề xuất lên Thư viện chung" : vis === "pending_public" ? "🔒 Hủy đề xuất (Về Riêng tư)" : "🔒 Rút về Riêng tư"}</button>
+              )}</>;
+          })()
           : <button type="button" className="primary" disabled={publish.isPending} onClick={() => publish.mutate(true)}>{publish.isPending ? "Đang duyệt…" : "Duyệt đề — Hoàn thiện (🔒 Riêng tư)"}</button>}
         <button type="button" className="secondary" onClick={() => { setMeta({ title: exam.title, examType: exam.examType, school: exam.school, province: exam.province, schoolYear: exam.schoolYear }); setMetaEdit((value) => !value); }}>Sửa thông tin</button>
         {confirmDeleteExam
@@ -1272,8 +1286,9 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
         </> : null}
       </div> : null}
     </header>
-    {canManage && exam.status !== "published" ? <p className="form-note">Đề đang <b>Nháp</b> (chưa hoàn thiện). Bấm “Duyệt đề” thì đề thành <b>Hoàn thiện</b> ở 🔒 Riêng tư — học sinh vẫn chưa thấy cho tới khi bạn chọn 🌐 Công khai.</p> : null}
-    {canManage && exam.status === "published" && examVisibilityOf(exam) === "private" ? <p className="form-note">Đề đã <b>Hoàn thiện</b> nhưng đang 🔒 <b>Riêng tư</b> — học sinh chưa thấy trong thư viện. Bấm “🌐 Công khai cho học sinh” khi muốn học sinh xem.</p> : null}
+    {canManage && exam.status !== "published" ? <p className="form-note">Đề đang <b>Nháp</b> (chưa hoàn thiện). Bấm “Duyệt đề” thì đề thành <b>Hoàn thiện</b> ở 🔒 Riêng tư — dùng riêng cho lớp mình (tạo link thi, xuất Word, chia sẻ mã gói bình thường).</p> : null}
+    {canManage && exam.status === "published" && examVisibilityOf(exam) === "private" ? <p className="form-note">Đề đã <b>Hoàn thiện</b> ở 🔒 <b>Riêng tư</b> — thầy/cô vẫn tạo link thi <code>/thi/&lt;token&gt;</code>, xuất Word và chia sẻ mã gói bình thường. {data?.isOwner ? "Bấm “🌐 Công khai toàn hệ thống” để hiển thị lên Thư viện chung." : "Bấm “📤 Đề xuất lên Thư viện chung” nếu muốn gửi Admin duyệt công khai."}</p> : null}
+    {canManage && exam.status === "published" && examVisibilityOf(exam) === "pending_public" ? <p className="form-note">Đề đang ở trạng thái ⏳ <b>Chờ Admin duyệt công khai</b>. {data?.isOwner ? "Admin có thể bấm “🌐 Duyệt Công khai” hoặc “Từ chối về 🔒 Riêng tư”." : "Trong lúc chờ duyệt, thầy/cô vẫn dùng link thi cho lớp mình bình thường."}</p> : null}
     {canManage && metaEdit ? <div className="data-panel library-meta-edit">
       <div className="library-meta-grid">
         <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></label>
@@ -1483,12 +1498,18 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const bulkMutation = useMutation({
     mutationFn: (input: { action: BulkLibraryAction; ids?: number[]; filter?: BulkLibraryFilter }) => bulkUpdateLibraryExams(input),
     onSuccess: (result, input) => {
-      const verb = input.action === "approve" ? "Đã duyệt" : input.action === "public" ? "Đã chuyển sang 🌐 Công khai" : input.action === "private" ? "Đã chuyển sang 🔒 Riêng tư" : "Đã xóa";
+      const verb =
+        input.action === "approve" ? "Đã duyệt"
+          : input.action === "public" ? "Admin đã duyệt 🌐 Công khai"
+            : input.action === "request_public" || input.action === "pending_public" ? "Đã đề xuất ⏳ Chờ Admin duyệt"
+              : input.action === "private" ? "Đã chuyển sang 🔒 Riêng tư"
+                : "Đã xóa";
       const note = input.action === "approve"
-        ? "Đề vừa duyệt ở 🔒 Riêng tư — chọn Công khai khi muốn học sinh xem."
-        : input.action === "public" ? "Học sinh giờ xem được các đề này trong thư viện (đề Nháp bị bỏ qua)."
-        : input.action === "private" ? "Các đề vẫn Hoàn thiện, học sinh không tự thấy trong thư viện nữa."
-        : "Các câu đã đưa vào ngân hàng đề (nếu có) vẫn còn trong ngân hàng.";
+        ? "Đề vừa duyệt ở 🔒 Riêng tư — dùng cho lớp mình hoặc gửi Admin duyệt công khai."
+        : input.action === "public" ? "Học sinh và khách vãng lai giờ xem & làm được các đề này trên Thư viện chung (đề Nháp bị bỏ qua)."
+          : input.action === "request_public" || input.action === "pending_public" ? "Các đề đã gửi sang hàng chờ Admin duyệt lên Thư viện chung (đề Nháp bị bỏ qua)."
+            : input.action === "private" ? "Các đề vẫn Hoàn thiện, không hiện trên Thư viện chung nữa."
+              : "Các câu đã đưa vào ngân hàng đề (nếu có) vẫn còn trong ngân hàng.";
       if (result.changed) toast.success(`${verb} ${result.changed}/${result.total} đề${result.skipped ? `, bỏ qua ${result.skipped} đề` : ""}`, note);
       else toast.info(`Không có đề nào thay đổi (0/${result.total}, bỏ qua ${result.skipped} đề)`, "Đề đã ở đúng trạng thái đích, chưa Hoàn thiện (với Công khai/Riêng tư), hoặc không thuộc quyền quản lý của bạn.");
       clearSelection();
@@ -1595,9 +1616,10 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   };
   const bulkConfirmText = (action: BulkLibraryAction): string => {
     const scope = selectAllFiltered ? `${selectionCount} đề khớp bộ lọc hiện tại` : `${selectionCount} đề đã chọn`;
-    if (action === "approve") return `Duyệt ${scope} thành Hoàn thiện? Đề duyệt xong ở 🔒 Riêng tư, học sinh chưa thấy cho tới khi chọn 🌐 Công khai. Đề đã Hoàn thiện hoặc không thuộc quyền quản lý sẽ bị bỏ qua.`;
-    if (action === "public") return `Chuyển ${scope} sang 🌐 Công khai? Học sinh sẽ xem được các đề này trong thư viện. Chỉ đề Hoàn thiện mới công khai được — đề Nháp sẽ bị bỏ qua (hãy duyệt trước).`;
-    if (action === "private") return `Chuyển ${scope} sang 🔒 Riêng tư? Các đề vẫn Hoàn thiện nhưng học sinh không tự thấy trong thư viện nữa. Đề Nháp không đổi.`;
+    if (action === "approve") return `Duyệt ${scope} thành Hoàn thiện? Đề duyệt xong ở 🔒 Riêng tư. Đề đã Hoàn thiện hoặc không thuộc quyền quản lý sẽ bị bỏ qua.`;
+    if (action === "public") return `Admin duyệt ${scope} sang 🌐 Công khai toàn hệ thống? Chỉ đề Hoàn thiện mới công khai được — đề Nháp sẽ bị bỏ qua.`;
+    if (action === "request_public" || action === "pending_public") return `Đề xuất ${scope} lên Thư viện chung (⏳ Chờ Admin duyệt)? Chỉ đề Hoàn thiện của thầy/cô mới gửi được.`;
+    if (action === "private") return `Chuyển ${scope} sang 🔒 Riêng tư? Các đề vẫn Hoàn thiện dùng riêng cho lớp, không hiện trên Thư viện chung nữa.`;
     return `Xóa hẳn ${scope}? Hành động này không khôi phục được. Đề không thuộc quyền quản lý sẽ bị bỏ qua. Nhập đúng số ${selectionCount} vào ô bên dưới để xác nhận xóa.`;
   };
 
@@ -1728,9 +1750,10 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
         </select>
       </label> : null}
       {mode === "teacher" ? <label className="library-field"><span>Hiển thị (đề Hoàn thiện)</span>
-        <select aria-label="Lọc theo công khai hay riêng tư, chỉ tính đề Hoàn thiện" value={visibilityFilter} onChange={(e) => { setVisibilityFilter(e.target.value as "" | ExamVisibility); clearSelection(); }}>
+        <select aria-label="Lọc theo hiển thị, chỉ tính đề Hoàn thiện" value={visibilityFilter} onChange={(e) => { setVisibilityFilter(e.target.value as "" | ExamVisibility); clearSelection(); }}>
           <option value="">Tất cả</option>
           <option value="public">🌐 Công khai</option>
+          <option value="pending_public">⏳ Chờ Admin duyệt</option>
           <option value="private">🔒 Riêng tư</option>
         </select>
       </label> : null}
@@ -1832,7 +1855,9 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
             🤝 Chia sẻ cho GV ({selectionCount} đề)
           </button>
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("approve"); setDeleteConfirmText(""); }}>Duyệt</button>
-          <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Công khai</button>
+          {data?.isOwner
+            ? <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Duyệt Công khai</button>
+            : <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("request_public"); setDeleteConfirmText(""); }}>📤 Đề xuất Công khai</button>}
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("private"); setDeleteConfirmText(""); }}>🔒 Riêng tư</button>
           <button type="button" className="danger" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("delete"); setDeleteConfirmText(""); }}>Xóa</button>
           <button type="button" className="text-button" disabled={bulkMutation.isPending} onClick={clearSelection}>Bỏ chọn</button>
@@ -1842,7 +1867,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
             <button type="button" className={bulkAction === "delete" ? "danger" : "primary"}
               disabled={bulkMutation.isPending || (bulkAction === "delete" && deleteConfirmText !== String(selectionCount))}
               onClick={() => runBulk(bulkAction)}>
-              {bulkMutation.isPending ? "Đang xử lý…" : bulkAction === "approve" ? `Duyệt ${selectionCount} đề` : bulkAction === "public" ? `🌐 Công khai ${selectionCount} đề` : bulkAction === "private" ? `🔒 Riêng tư ${selectionCount} đề` : `Xóa hẳn ${selectionCount} đề`}
+              {bulkMutation.isPending ? "Đang xử lý…" : bulkAction === "approve" ? `Duyệt ${selectionCount} đề` : bulkAction === "public" ? `🌐 Duyệt Công khai ${selectionCount} đề` : bulkAction === "request_public" || bulkAction === "pending_public" ? `📤 Đề xuất ${selectionCount} đề` : bulkAction === "private" ? `🔒 Riêng tư ${selectionCount} đề` : `Xóa hẳn ${selectionCount} đề`}
             </button>
             <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction(null); setDeleteConfirmText(""); }}>Hủy</button>
           </div> : null}

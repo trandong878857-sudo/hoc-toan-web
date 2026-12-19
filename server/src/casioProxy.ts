@@ -299,7 +299,8 @@ export function rewriteCasioIndexHtml(
       document.querySelector('.lcd');
     var raw = '';
     if (root) {
-      raw = (root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim();
+      // Gộp mọi khoảng trắng/xuống dòng thành 1 dấu cách, giữ nguyên ký tự 's' trong sin, cos, Ans
+      raw = (root.innerText || root.textContent || '').replace(/[ \\t\\r\\n]+/g, ' ').trim();
       if (!raw) {
         var aria = root.getAttribute('aria-label') || '';
         if (aria && aria !== 'Màn hình máy tính') raw = aria.trim();
@@ -630,6 +631,8 @@ function resolveRequestOrigin(req: Request, url: URL): string {
   return url.origin;
 }
 
+const CASIO_ROBOTS_HEADER = "noindex, nofollow, noarchive";
+
 /** Xử lý mọi request GET/HEAD vào /casio-proxy/:model... */
 export async function handleCasioProxyRequest(
   req: Request,
@@ -637,7 +640,10 @@ export async function handleCasioProxyRequest(
   standaloneDir: string,
 ): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") {
-    return new Response("Method Not Allowed", { status: 405 });
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { "x-robots-tag": CASIO_ROBOTS_HEADER },
+    });
   }
 
   const pathname = url.pathname;
@@ -648,20 +654,27 @@ export async function handleCasioProxyRequest(
       headers: {
         location: `${pathname}/${url.search}`,
         "cache-control": "public, max-age=86400",
+        "x-robots-tag": CASIO_ROBOTS_HEADER,
       },
     });
   }
 
   const match = /^\/casio-proxy\/(580|880)\/(.*)$/.exec(pathname);
   if (!match) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", {
+      status: 404,
+      headers: { "x-robots-tag": CASIO_ROBOTS_HEADER },
+    });
   }
 
   const model = match[1] as CasioModel;
   const rawSubpath = match[2] ?? "";
   const relPath = normalizeCasioRelPath(rawSubpath);
   if (!relPath) {
-    return new Response("Bad Request", { status: 400 });
+    return new Response("Bad Request", {
+      status: 400,
+      headers: { "x-robots-tag": CASIO_ROBOTS_HEADER },
+    });
   }
 
   // Không đăng ký Service Worker ngoại lai và chặn script telemetry Netlify
@@ -670,6 +683,7 @@ export async function handleCasioProxyRequest(
       "content-type": "application/javascript; charset=utf-8",
       "cache-control": "public, max-age=86400",
       "content-security-policy": "frame-ancestors 'self'",
+      "x-robots-tag": CASIO_ROBOTS_HEADER,
     });
     return new Response(
       req.method === "HEAD" ? null : "/* no-op: external sw and netlify telemetry disabled */\n",
@@ -681,7 +695,10 @@ export async function handleCasioProxyRequest(
   if (!loaded.ok) {
     return new Response(loaded.error, {
       status: loaded.status,
-      headers: { "content-type": "text/plain; charset=utf-8" },
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "x-robots-tag": CASIO_ROBOTS_HEADER,
+      },
     });
   }
 
@@ -689,6 +706,7 @@ export async function handleCasioProxyRequest(
   const headers = new Headers();
   headers.set("content-type", loaded.contentType);
   headers.set("content-security-policy", "frame-ancestors 'self'");
+  headers.set("x-robots-tag", CASIO_ROBOTS_HEADER);
   headers.set("x-casio-cache", loaded.fromCache ? "HIT" : "MISS");
   headers.set(
     "cache-control",

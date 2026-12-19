@@ -922,14 +922,11 @@ export const libraryExams = sqliteTable("library_exams", {
   province: text("province").notNull(),
   schoolYear: text("school_year").notNull(),
   status: text("status", { enum: ["draft", "published"] }).notNull().default("draft"),
-  // Công khai / riêng tư (migration 0057, Alpha 13/12): tách khỏi Nháp.
-  // status = mức hoàn thiện (draft chưa hoàn thiện, published đã duyệt);
-  // visibility chỉ có ý nghĩa khi đã hoàn thiện — public: học sinh +
-  // giáo viên khác thấy trong thư viện; private: chỉ chủ đề/admin thấy
-  // (vẫn tạo link thi gửi học sinh được). Đề mới mặc định private, duyệt
-  // (publish) KHÔNG tự công khai; đề published có từ trước migration
-  // được chuyển public để giữ nguyên hiển thị cũ.
-  visibility: text("visibility", { enum: ["public", "private"] }).notNull().default("private"),
+  // Phân quyền 2 tầng: "private" (riêng tư dùng trong lớp/link thi) |
+  // "pending_public" (giáo viên ngoài đề xuất lên Thư viện chung, chờ Admin duyệt) |
+  // "public" (chỉ Admin/Owner duyệt mới hiển thị toàn hệ thống & Mặt tiền).
+  visibility: text("visibility", { enum: ["public", "pending_public", "private"] }).notNull().default("private"),
+  ownerApproved: integer("owner_approved").notNull().default(0),
   ownerId: integer("owner_id").notNull().default(0),
   // Mã chia sẻ đề cho giáo viên khác (xem generatedExams.shareCode).
   shareCode: text("share_code"),

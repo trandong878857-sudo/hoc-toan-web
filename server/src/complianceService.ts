@@ -73,10 +73,9 @@ export const DEFAULT_SITE_COMPLIANCE_CONFIG: SiteComplianceConfig = {
   updatedAt: 0,
 };
 
-export function isCasioEmulatorVisible(cfg: Pick<SiteComplianceConfig, "commerceMode" | "enableCasioEmulator" | "forceCasioInReview">): boolean {
-  if (!cfg.enableCasioEmulator) return false;
-  if (cfg.commerceMode === "review" && !cfg.forceCasioInReview) return false;
-  return true;
+export function isCasioEmulatorVisible(cfg: Pick<SiteComplianceConfig, "enableCasioEmulator">): boolean {
+  // Tách độc lập hoàn toàn với commerceMode ("review"): Admin bật/tắt 1 chạm qua enableCasioEmulator.
+  return Boolean(cfg.enableCasioEmulator);
 }
 
 type AnyDrizzleDb = {

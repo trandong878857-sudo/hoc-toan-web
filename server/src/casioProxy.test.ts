@@ -13,11 +13,13 @@ describe("casioProxy", () => {
     const res580 = await handleCasioProxyRequest(req580, new URL(req580.url), process.cwd());
     expect(res580.status).toBe(301);
     expect(res580.headers.get("location")).toBe("/casio-proxy/580/");
+    expect(res580.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
 
     const req880 = new Request("https://hocgihocdi.online/casio-proxy/880?v=1");
     const res880 = await handleCasioProxyRequest(req880, new URL(req880.url), process.cwd());
     expect(res880.status).toBe(301);
     expect(res880.headers.get("location")).toBe("/casio-proxy/880/?v=1");
+    expect(res880.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
   });
 
   test("trả HTTP 200 no-op cho sw.js và .netlify/scripts/*", async () => {
@@ -30,6 +32,7 @@ describe("casioProxy", () => {
     expect(res.headers.get("content-type")).toContain("application/javascript");
     expect(res.headers.get("x-frame-options")).toBeNull();
     expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
   });
 
   test("chống path traversal", () => {
@@ -63,23 +66,13 @@ describe("casioProxy", () => {
     expect(out).toContain("MutationObserver");
     expect(out).toContain("window.scrollBy");
     expect(out).toContain("setViewMode");
+    // Vá lỗi regex mất chữ 's' (sin, cos, Ans) trên Gương Mini-LCD
+    expect(out).not.toContain("/s+/g");
+    expect(out).toContain("[ \\t\\r\\n]+");
   });
 
-  test("quy tắc hiển thị Casio theo chế độ duyệt Bộ Công Thương", () => {
-    expect(
-      isCasioEmulatorVisible({ commerceMode: "live", enableCasioEmulator: true, forceCasioInReview: false }),
-    ).toBe(true);
-    expect(
-      isCasioEmulatorVisible({ commerceMode: "hidden", enableCasioEmulator: true, forceCasioInReview: false }),
-    ).toBe(true);
-    expect(
-      isCasioEmulatorVisible({ commerceMode: "review", enableCasioEmulator: true, forceCasioInReview: false }),
-    ).toBe(false);
-    expect(
-      isCasioEmulatorVisible({ commerceMode: "review", enableCasioEmulator: true, forceCasioInReview: true }),
-    ).toBe(true);
-    expect(
-      isCasioEmulatorVisible({ commerceMode: "live", enableCasioEmulator: false, forceCasioInReview: true }),
-    ).toBe(false);
+  test("công tắc Casio tách độc lập hoàn toàn với chế độ duyệt Bộ Công Thương", () => {
+    expect(isCasioEmulatorVisible({ enableCasioEmulator: true })).toBe(true);
+    expect(isCasioEmulatorVisible({ enableCasioEmulator: false })).toBe(false);
   });
 });
