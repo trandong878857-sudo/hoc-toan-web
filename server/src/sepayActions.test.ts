@@ -25,11 +25,10 @@ mock.module("./standalone/mail", () => ({
   sendLoginCodeEmail: async () => ({ ok: true }),
 }));
 
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { Actions, handleSepayWebhook } from "./actions";
+import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
 
 const TEST_SECRET = "sepay-test-secret-0123456789abcdef";
@@ -40,41 +39,10 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function makeDb() {
-  const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE courses (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, grade TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', price_vnd INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', class_code TEXT, auto_approve INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, learner_name TEXT NOT NULL, learner_email TEXT NOT NULL, amount_vnd INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', order_code TEXT, expires_at INTEGER, claimed_paid_at INTEGER, sepay_transaction_id TEXT, activation_code_id INTEGER, paid_via TEXT NOT NULL DEFAULT 'manual', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE UNIQUE INDEX orders_order_code_unique ON orders (order_code) WHERE order_code IS NOT NULL`);
-  sqlite.exec(`CREATE TABLE activation_codes (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, code_hash TEXT NOT NULL UNIQUE, code_plain TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, used_by_student_id INTEGER, used_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE teacher_payment_instructions (teacher_id INTEGER PRIMARY KEY, payment_instructions TEXT NOT NULL DEFAULT '', bank_name TEXT NOT NULL DEFAULT '', bank_bin TEXT NOT NULL DEFAULT '', bank_account_number TEXT NOT NULL DEFAULT '', bank_account_holder TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE lessons (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, duration_minutes INTEGER NOT NULL DEFAULT 0, video_blob_key TEXT, video_url TEXT, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE questions (id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL, prompt TEXT NOT NULL, option_a TEXT NOT NULL, option_b TEXT NOT NULL, option_c TEXT NOT NULL, option_d TEXT NOT NULL, correct_index INTEGER NOT NULL, explanation TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT 'Chưa phân loại', position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE sepay_webhook_logs (id INTEGER PRIMARY KEY, sepay_transaction_id TEXT NOT NULL UNIQUE, order_id INTEGER, status TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE students (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '',
-    email TEXT, access_code_hash TEXT NOT NULL, password_hash TEXT, owner_id INTEGER NOT NULL DEFAULT 0,
-    province TEXT NOT NULL DEFAULT '', ward TEXT NOT NULL DEFAULT '', school_name TEXT NOT NULL DEFAULT '',
-    school_id INTEGER, grade TEXT NOT NULL DEFAULT '', latest_math_score REAL, purpose TEXT NOT NULL DEFAULT '',
-    exam_interests TEXT NOT NULL DEFAULT '[]', profile_completed INTEGER NOT NULL DEFAULT 0,
-    push_reminder_enabled INTEGER NOT NULL DEFAULT 1, push_reminder_time TEXT NOT NULL DEFAULT '19:00',
-    push_exam_reminders INTEGER NOT NULL DEFAULT 1, push_announcements INTEGER NOT NULL DEFAULT 1,
-    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', commitment_completed INTEGER NOT NULL DEFAULT 0, target_math_score REAL, current_algebra_code TEXT NOT NULL DEFAULT '', current_geometry_code TEXT NOT NULL DEFAULT '', progress_anchored_at INTEGER, upcoming_exam_kind TEXT NOT NULL DEFAULT '', upcoming_exam_date TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_sessions (
-    id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
-    expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE site_compliance_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1), commerce_mode TEXT NOT NULL DEFAULT 'live',
-    enable_student_plus_sales INTEGER NOT NULL DEFAULT 1, enable_teacher_plan_sales INTEGER NOT NULL DEFAULT 1,
-    enable_course_sales INTEGER NOT NULL DEFAULT 1, entity_type TEXT NOT NULL DEFAULT 'Hộ kinh doanh',
-    legal_name TEXT NOT NULL DEFAULT '', registration_number TEXT NOT NULL DEFAULT '', tax_code TEXT NOT NULL DEFAULT '',
-    issue_date TEXT NOT NULL DEFAULT '', issued_by TEXT NOT NULL DEFAULT '', registered_address TEXT NOT NULL DEFAULT '',
-    representative_name TEXT NOT NULL DEFAULT '', representative_title TEXT NOT NULL DEFAULT '',
-    contact_phone TEXT NOT NULL DEFAULT '', contact_email TEXT NOT NULL DEFAULT '',
-    hosting_disclosure TEXT NOT NULL DEFAULT '', bank_name TEXT NOT NULL DEFAULT '', bank_branch TEXT NOT NULL DEFAULT '',
-    bank_account_number TEXT NOT NULL DEFAULT '', bank_account_holder TEXT NOT NULL DEFAULT '',
-    bct_verified INTEGER NOT NULL DEFAULT 0, bct_profile_url TEXT NOT NULL DEFAULT '',
-    bct_custom_html TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`INSERT INTO site_compliance_settings (id, commerce_mode) VALUES (1, 'live')`);
-  return drizzle(sqlite, { schema });
+  const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+  sqlite.exec("DELETE FROM teacher_payment_instructions");
+  sqlite.exec("UPDATE site_compliance_settings SET commerce_mode = 'live', enable_course_sales = 1 WHERE id = 1");
+  return db;
 }
 
 type TestDb = ReturnType<typeof makeDb>;

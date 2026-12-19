@@ -1,9 +1,7 @@
 // Test các action thông báo đẩy trên DB giả lập (bun:sqlite :memory:).
-// FCM thật được thay bằng transport test tiêm vào fcm.ts — ghi vào
-// outbox trên globalThis thay vì gọi mạng. Không dùng mock.module vì
-// mock đó rò sang file test khác trong một lượt `bun test` thường.
-// Chạy: bun test server/src/pushActions.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+// FCM thật được thay bằng mock.module("./fcm") — ghi vào outbox trên
+// globalThis thay vì gọi mạng. Chạy: bun test server/src/pushActions.test.ts
+import { describe, expect, mock, test } from "bun:test";
 
 type OutboxMsg = { token: string; title: string; body: string; data?: Record<string, string> };
 
@@ -17,37 +15,31 @@ function noFcmFlag(): boolean {
   return (globalThis as unknown as { __pushTestNoFcm?: boolean }).__pushTestNoFcm === true;
 }
 
-beforeAll(() => {
-  setFcmTransportForTests({
-    loadServiceAccount: () => {
-      if (noFcmFlag()) return null;
-      return {
-        type: "service_account",
-        project_id: "test-project",
-        private_key_id: "kid",
-        private_key: "-----BEGIN PRIVATE KEY-----\nx",
-        client_email: "a@test-project.iam.gserviceaccount.com",
-      };
-    },
-    sendMessage: async (_sa, msg) => {
-      outbox().push(msg);
-      if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
-      if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
-      return { ok: true };
-    },
-  });
-});
+// mock.module được Bun hoist lên trước mọi import nên actions.ts sẽ
+// nhận bản mock này thay vì fcm.ts thật.
+mock.module("./fcm", () => ({
+  loadFcmServiceAccount: () => {
+    if (noFcmFlag()) return null;
+    return {
+      type: "service_account",
+      project_id: "test-project",
+      private_key_id: "kid",
+      private_key: "-----BEGIN PRIVATE KEY-----\nx",
+      client_email: "a@test-project.iam.gserviceaccount.com",
+    };
+  },
+  sendFcmMessage: async (_sa: unknown, msg: OutboxMsg) => {
+    outbox().push(msg);
+    if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
+    if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
+    return { ok: true };
+  },
+}));
 
-afterAll(() => {
-  setFcmTransportForTests(null);
-});
-
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { Actions } from "./actions";
-import { setFcmTransportForTests } from "./fcm";
+import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
 
 async function sha256Hex(value: string): Promise<string> {
@@ -56,35 +48,7 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function makeDb() {
-  const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE students (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '',
-    email TEXT, access_code_hash TEXT NOT NULL, password_hash TEXT, owner_id INTEGER NOT NULL DEFAULT 0,
-    province TEXT NOT NULL DEFAULT '', ward TEXT NOT NULL DEFAULT '', school_name TEXT NOT NULL DEFAULT '',
-    school_id INTEGER, grade TEXT NOT NULL DEFAULT '', latest_math_score REAL, purpose TEXT NOT NULL DEFAULT '',
-    exam_interests TEXT NOT NULL DEFAULT '[]', profile_completed INTEGER NOT NULL DEFAULT 0,
-    push_reminder_enabled INTEGER NOT NULL DEFAULT 1, push_reminder_time TEXT NOT NULL DEFAULT '19:00',
-    push_exam_reminders INTEGER NOT NULL DEFAULT 1, push_announcements INTEGER NOT NULL DEFAULT 1,
-    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', commitment_completed INTEGER NOT NULL DEFAULT 0, target_math_score REAL, current_algebra_code TEXT NOT NULL DEFAULT '', current_geometry_code TEXT NOT NULL DEFAULT '', progress_anchored_at INTEGER, upcoming_exam_kind TEXT NOT NULL DEFAULT '', upcoming_exam_date TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_sessions (
-    id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
-    expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE push_tokens (
-    id INTEGER PRIMARY KEY, owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL,
-    platform TEXT NOT NULL DEFAULT 'android', token TEXT NOT NULL,
-    created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE push_exam_reminders_sent (
-    id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, exam_id TEXT NOT NULL,
-    days_before INTEGER NOT NULL, sent_date TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE quiz_attempts (
-    id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, lesson_id INTEGER NOT NULL,
-    score INTEGER NOT NULL, total INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE class_memberships (
-    id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, student_id INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE courses (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, grade TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', price_vnd INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', class_code TEXT, auto_approve INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE class_announcements (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  return drizzle(sqlite, { schema });
+  return createMigratedTestDb({ foreignKeys: false }).db;
 }
 
 type TestDb = ReturnType<typeof makeDb>;

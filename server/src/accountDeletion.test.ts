@@ -1,12 +1,12 @@
 // Test tự xóa tài khoản (Apple 5.1.1, Alpha 10/12) trên DB giả lập
-// (bun:sqlite :memory:, bảng tạo tay không có FK — handler xóa tường minh
-// nên không trông chờ cascade). Chạy: bun test server/src/accountDeletion.test.ts
+// (bun:sqlite :memory: dựng từ chuỗi migration drizzle/0000..latest với
+// PRAGMA foreign_keys = OFF — handler xóa tường minh nên không trông chờ
+// cascade). Chạy: bun test server/src/accountDeletion.test.ts
 import { describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { Actions } from "./actions";
+import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
 
 async function sha256Hex(value: string): Promise<string> {
@@ -15,54 +15,10 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function makeDb() {
-  const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE students (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '', email TEXT,
-    access_code_hash TEXT NOT NULL, password_hash TEXT, owner_id INTEGER NOT NULL DEFAULT 0,
-    province TEXT NOT NULL DEFAULT '', ward TEXT NOT NULL DEFAULT '', school_name TEXT NOT NULL DEFAULT '',
-    school_id INTEGER, grade TEXT NOT NULL DEFAULT '', latest_math_score REAL, purpose TEXT NOT NULL DEFAULT '',
-    exam_interests TEXT NOT NULL DEFAULT '[]', profile_completed INTEGER NOT NULL DEFAULT 0,
-    push_reminder_enabled INTEGER NOT NULL DEFAULT 1, push_reminder_time TEXT NOT NULL DEFAULT '19:00',
-    push_exam_reminders INTEGER NOT NULL DEFAULT 1, push_announcements INTEGER NOT NULL DEFAULT 1,
-    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_sessions (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_login_codes (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, email TEXT NOT NULL, code_hash TEXT NOT NULL, code_plain TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used_at INTEGER, sent_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE push_tokens (id INTEGER PRIMARY KEY, owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL, platform TEXT NOT NULL DEFAULT 'android', token TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE push_exam_reminders_sent (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, exam_id TEXT NOT NULL, days_before INTEGER NOT NULL, sent_date TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE exam_scores (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, test_name TEXT NOT NULL, score_hundredths INTEGER NOT NULL, max_score_hundredths INTEGER NOT NULL, weak_topic TEXT NOT NULL DEFAULT '', taken_on TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE quiz_attempts (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, lesson_id INTEGER NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE quiz_attempt_answers (id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, question_id INTEGER NOT NULL, selected_index INTEGER NOT NULL, correct INTEGER NOT NULL DEFAULT 0, topic TEXT NOT NULL)`);
-  sqlite.exec(`CREATE TABLE submission_analyses (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, test_name TEXT NOT NULL, image_blob_key TEXT NOT NULL, score_text TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL, overall_advice TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE analysis_findings (id INTEGER PRIMARY KEY, analysis_id INTEGER NOT NULL, question_label TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL, evidence TEXT NOT NULL, advice TEXT NOT NULL, confidence TEXT NOT NULL, recommended_lesson_id INTEGER)`);
-  sqlite.exec(`CREATE TABLE student_weakness_snapshots (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, analysis_json TEXT NOT NULL, computed_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_login_events (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, method TEXT NOT NULL DEFAULT 'email_code', device_type TEXT NOT NULL DEFAULT 'unknown', device_label TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT '', location_hint TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_video_progress (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, video_id INTEGER NOT NULL, watch_count INTEGER NOT NULL DEFAULT 1, completed_at INTEGER, last_watched_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_video_marks (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE task_assignments (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, student_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', completed_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_open_events (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_exam_answers (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, bank_question_id INTEGER NOT NULL, correct INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE class_memberships (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, student_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE course_enrollments (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, course_id INTEGER NOT NULL, activation_code_id INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE activation_codes (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, code_hash TEXT NOT NULL, code_plain TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, used_by_student_id INTEGER, used_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE generated_exams (id INTEGER PRIMARY KEY, matrix_id INTEGER, title TEXT NOT NULL, grade TEXT NOT NULL, duration_minutes INTEGER NOT NULL, version_code TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0, owner_id INTEGER NOT NULL DEFAULT 0, share_code TEXT, lineage_kind TEXT, source_exam_id INTEGER, source_version_code TEXT, practice_student_id INTEGER, practice_lesson TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE generated_exam_questions (id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, bank_question_id INTEGER NOT NULL, position INTEGER NOT NULL, option_order_json TEXT NOT NULL DEFAULT '[]')`);
-  sqlite.exec(`CREATE TABLE exam_attempts (id INTEGER PRIMARY KEY, link_id INTEGER NOT NULL, student_id INTEGER, guest_name TEXT, guest_class TEXT, guest_token_hash TEXT, question_order_json TEXT NOT NULL, option_order_json TEXT NOT NULL, started_at INTEGER NOT NULL, deadline_at INTEGER NOT NULL, submitted_at INTEGER, tab_switch_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'in_progress', score_hundredths INTEGER, total_hundredths INTEGER, results_json TEXT, result_visibility TEXT NOT NULL DEFAULT 'immediate', show_answers INTEGER NOT NULL DEFAULT 1, hide_wrong_answers INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE password_login_failures (email TEXT NOT NULL, audience TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER, PRIMARY KEY (email, audience))`);
-  sqlite.exec(`CREATE TABLE teachers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', school TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', reject_reason TEXT NOT NULL DEFAULT '', password_hash TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE teacher_sessions (id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL, token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE teacher_login_codes (id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL, email TEXT NOT NULL, code_hash TEXT NOT NULL, code_plain TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used_at INTEGER, sent_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE teacher_payment_instructions (teacher_id INTEGER PRIMARY KEY, payment_instructions TEXT NOT NULL DEFAULT '', bank_name TEXT NOT NULL DEFAULT '', bank_bin TEXT NOT NULL DEFAULT '', bank_account_number TEXT NOT NULL DEFAULT '', bank_account_holder TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE courses (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, grade TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', price_vnd INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', class_code TEXT, auto_approve INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE library_exams (id INTEGER PRIMARY KEY, title TEXT NOT NULL, exam_type TEXT NOT NULL, lesson_summary_override TEXT, school TEXT NOT NULL, province TEXT NOT NULL, school_year TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', visibility TEXT NOT NULL DEFAULT 'private', owner_approved INTEGER NOT NULL DEFAULT 0, owner_id INTEGER NOT NULL DEFAULT 0, share_code TEXT, forked_from_exam_id INTEGER, forked_from_kind TEXT, inferred_grade TEXT NOT NULL DEFAULT '', inferred_term TEXT NOT NULL DEFAULT '', inferred_difficulty REAL, covered_codes_json TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE exam_matrices (id INTEGER PRIMARY KEY, title TEXT NOT NULL, grade TEXT NOT NULL, duration_minutes INTEGER NOT NULL, shuffle_questions INTEGER NOT NULL DEFAULT 1, shuffle_options INTEGER NOT NULL DEFAULT 1, section_points_json TEXT NOT NULL DEFAULT '{}', owner_id INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE bank_lessons (id INTEGER PRIMARY KEY, grade TEXT NOT NULL, chapter TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, owner_id INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE bank_questions (id INTEGER PRIMARY KEY, grade TEXT NOT NULL, lesson TEXT NOT NULL, question_type TEXT NOT NULL, level INTEGER NOT NULL DEFAULT 1, prompt_tex TEXT NOT NULL, options_json TEXT NOT NULL DEFAULT '[]', answer_tex TEXT NOT NULL DEFAULT '', explanation_tex TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', visibility TEXT NOT NULL DEFAULT 'private', owner_id INTEGER NOT NULL DEFAULT 0, shared_stem_tex TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE exam_share_links (id INTEGER PRIMARY KEY, exam_id INTEGER, library_exam_id INTEGER, token TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, shuffle_questions INTEGER NOT NULL DEFAULT 1, shuffle_options INTEGER NOT NULL DEFAULT 1, monitor_tab_switch INTEGER NOT NULL DEFAULT 1, max_tab_switches INTEGER, open_at INTEGER, close_at INTEGER, duration_minutes INTEGER, password_hash TEXT, result_visibility TEXT NOT NULL DEFAULT 'immediate', show_answers INTEGER NOT NULL DEFAULT 1, hide_wrong_answers INTEGER NOT NULL DEFAULT 0, access_mode TEXT NOT NULL DEFAULT 'open', owner_id INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE solution_videos (id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'solution', track TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', question_tex TEXT NOT NULL DEFAULT '', bank_lesson_id INTEGER, bank_question_id INTEGER, video_blob_key TEXT, video_url TEXT, visibility TEXT NOT NULL DEFAULT 'private', owner_id INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE teacher_work_log (id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE site_content (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', visible INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, course_id INTEGER NOT NULL, learner_name TEXT NOT NULL, learner_email TEXT NOT NULL, amount_vnd INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', order_code TEXT, expires_at INTEGER, claimed_paid_at INTEGER, sepay_transaction_id TEXT, activation_code_id INTEGER, paid_via TEXT NOT NULL DEFAULT 'manual', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  return drizzle(sqlite, { schema });
+  const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+  // Xóa bản ghi seed mặc định (teacher_id = 0) để các test tự chủ hoàn toàn dữ liệu bảng này.
+  sqlite.exec("DELETE FROM teacher_payment_instructions");
+  return db;
 }
 
 type TestDb = ReturnType<typeof makeDb>;

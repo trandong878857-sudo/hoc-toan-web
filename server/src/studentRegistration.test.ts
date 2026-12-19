@@ -1,32 +1,14 @@
 // Test tự đăng ký tài khoản học sinh để mua khóa (registerStudent).
 // Chạy: bun test server/src/studentRegistration.test.ts
 import { describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { Actions } from "./actions";
+import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
 
 function makeDb() {
-  const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE courses (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL, grade TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', price_vnd INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', class_code TEXT, auto_approve INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE students (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '',
-    email TEXT, access_code_hash TEXT NOT NULL, password_hash TEXT, owner_id INTEGER NOT NULL DEFAULT 0,
-    province TEXT NOT NULL DEFAULT '', ward TEXT NOT NULL DEFAULT '', school_name TEXT NOT NULL DEFAULT '',
-    school_id INTEGER, grade TEXT NOT NULL DEFAULT '', latest_math_score REAL, purpose TEXT NOT NULL DEFAULT '',
-    exam_interests TEXT NOT NULL DEFAULT '[]', profile_completed INTEGER NOT NULL DEFAULT 0,
-    push_reminder_enabled INTEGER NOT NULL DEFAULT 1, push_reminder_time TEXT NOT NULL DEFAULT '19:00',
-    push_exam_reminders INTEGER NOT NULL DEFAULT 1, push_announcements INTEGER NOT NULL DEFAULT 1,
-    last_push_reminder_date TEXT, theme_mode TEXT NOT NULL DEFAULT 'light', recent_math_score REAL, recent_math_score_label TEXT NOT NULL DEFAULT '', academic_tier TEXT NOT NULL DEFAULT '', strong_domains_json TEXT NOT NULL DEFAULT '[]', weak_domains_json TEXT NOT NULL DEFAULT '[]', intake_completed INTEGER NOT NULL DEFAULT 0, intake_ai_note TEXT NOT NULL DEFAULT '', commitment_completed INTEGER NOT NULL DEFAULT 0, target_math_score REAL, current_algebra_code TEXT NOT NULL DEFAULT '', current_geometry_code TEXT NOT NULL DEFAULT '', progress_anchored_at INTEGER, upcoming_exam_kind TEXT NOT NULL DEFAULT '', upcoming_exam_date TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE student_sessions (
-    id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
-    expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`);
-  sqlite.exec(`CREATE TABLE password_login_failures (
-    email TEXT NOT NULL, audience TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
-    locked_until INTEGER, PRIMARY KEY (email, audience))`);
-  return drizzle(sqlite, { schema });
+  return createMigratedTestDb({ foreignKeys: false }).db;
 }
 
 type TestDb = ReturnType<typeof makeDb>;
@@ -110,5 +92,26 @@ describe("registerStudent", () => {
     const login = await Actions.loginStudentWithPassword.handler(fakeCtx(db), { email: "em@example.com", password: "matkhau123" });
     expect(login.sessionToken.length).toBeGreaterThanOrEqual(20);
     expect(login.student.name).toBe("Nguyễn Văn A");
+  });
+
+  test("đăng ký Bước 1 lưu ngay grade, province, schoolName và commitmentCompleted = false", async () => {
+    const db = makeDb();
+    const result = await Actions.registerStudent.handler(fakeCtx(db), {
+      name: "Trần Thị B",
+      email: "hs11@example.com",
+      password: "matkhau123",
+      grade: "11",
+      province: "Tây Ninh",
+      schoolName: "THPT Chuyên Hoàng Lê Kha",
+    });
+    expect(result.student.grade).toBe("11");
+    expect(result.student.province).toBe("Tây Ninh");
+    expect(result.student.schoolName).toBe("THPT Chuyên Hoàng Lê Kha");
+    const [row] = await db.select().from(schema.students).where(eq(schema.students.email, "hs11@example.com")).limit(1);
+    expect(row).toBeDefined();
+    expect(row!.grade).toBe("11");
+    expect(row!.province).toBe("Tây Ninh");
+    expect(row!.schoolName).toBe("THPT Chuyên Hoàng Lê Kha");
+    expect(row!.commitmentCompleted).toBe(false);
   });
 });
