@@ -19,11 +19,18 @@ import {
 import { PublicPricingPage } from "./PublicPricingPage";
 import { LegalPolicyPage, parseLegalPolicySlug } from "./LegalPolicyPages";
 import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
-import { CasioDrawer } from "./CasioDrawer";
+import { CasioDrawer, useCasioEnabled } from "./CasioDrawer";
+import { CasioPracticeLab } from "./CasioPracticeLab";
+import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate } from "./StudentCommitmentGate";
 import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
-import { QUICK_ASK_DRAFT_KEY, QuickAskTab, type QuickAskDraftContext } from "./QuickAskTab";
+import {
+  clearPendingQuickAskDraft,
+  QuickAskTab,
+  readPendingQuickAskDraft,
+  type QuickAskDraftContext,
+} from "./QuickAskTab";
 import { PaperScanPanel } from "./PaperScanPanel";
 import { RegisterStepper, StudentIntakeStep2 } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
@@ -316,19 +323,19 @@ const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
   howSection: "Mua khóa học 4 bước",
   footerSection: "Chân trang",
   headerBrand: "Học Gì Học Đi",
-  headerSub: "Học Toán Online",
+  headerSub: "Học Gì Học Đi — Học Toán Online",
   navLogin: "Đăng nhập/Đăng ký",
   navCourses: "Khóa học",
   navLibrary: "Thư viện",
-  heroTag: "Học Toán THPT online",
-  heroTitle: "Học lại bài giảng bất cứ lúc nào — theo đúng nhịp của bạn.",
-  heroIntro: "Khóa học Toán THPT đã ghi sẵn để em tự học: xem video bài giảng, luyện đề và chấm tự động, học lại bất cứ lúc nào theo đúng nhịp của mình.",
-  feature1Title: "Xem lại bằng video",
-  feature1Text: "Bài giảng được chia theo chương và từng bài học — phần nào chưa chắc thì mở đúng bài đó xem lại, không phải học lại cả chương.",
-  feature2Title: "Luyện và chấm tự động",
-  feature2Text: "Mỗi bài học có bài tập trắc nghiệm chấm ngay khi nộp, kèm đáp án và lời giải chi tiết để tự sửa lỗi sai.",
-  feature3Title: "Theo lộ trình rõ ràng",
-  feature3Text: "Học theo thứ tự bài trong khóa, biết mình đang ở đâu và còn bài nào phía trước.",
+  heroTag: "Nền tảng Toán THPT thích ứng · Lớp 10–11–12 & V-ACT",
+  heroTitle: "Luyện đề Toán THPT chuẩn trường & ĐGNL — AI sửa lỗi sai, tích hợp Casio 580/880.",
+  heroIntro: "Kho 24.000+ câu hỏi & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.",
+  feature1Title: "Luyện đề thích ứng 24.000+ câu",
+  feature1Text: "Đề thật các trường THPT, thi thử Tốt nghiệp & V-ACT đã qua kiểm duyệt — chấm điểm tự động, lọc đúng khối lớp và chỉ rõ lỗ hổng kiến thức.",
+  feature2Title: "Gia sư AI Hỏi liền & Casio 580/880",
+  feature2Text: "Chụp ảnh bài tập hoặc hỏi bằng giọng nói để AI giảng chậm từng bước; bấm máy tính Casio fx-580VN X & fx-880BTG ngay trên cùng màn hình.",
+  feature3Title: "Lộ trình 90 giây & Video bài giảng",
+  feature3Text: "Khởi động 6 công thức trọng tâm trong 90 giây trước giờ làm bài, kết hợp video bài giảng & bài giải chi tiết bám sát tiến độ trên trường.",
   examTitle: "Kỳ thi sắp tới",
   examCard1Name: "V-ACT 2027 — Đợt 1",
   examCard2Name: "V-ACT 2027 — Đợt 2",
@@ -499,9 +506,10 @@ function TermsLinks() {
 // không trùng 2 nút — xem theme.css). Không lặp nhóm nút đăng nhập dưới
 // đoạn giới thiệu nữa (Alpha 13/12: trùng với header).
 type AuthIntent = "login" | "register";
-function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; onShuffle?: () => void; editable?: boolean }) {
+function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasioLab, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; onShuffle?: () => void; onCasioLab?: () => void; editable?: boolean }) {
   const site = useSiteContent();
   const compliance = usePublicComplianceConfig();
+  const casioVisible = useCasioEnabled();
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const hideSalesUi = commerceMode === "hidden";
   const blocks = site.data?.blocks;
@@ -522,13 +530,8 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, editab
   };
   const goHome = () => {
     if (onHome) { onHome(); return; }
-    window.location.assign("/" + window.location.hash);
+    window.location.assign("/");
   };
-  // Khóa học: mở trang danh sách khóa riêng, KHÔNG cuộn xuống mặt tiền
-  // (Alpha 13/12). Thư viện: vào thẳng thư viện — đã đăng nhập mở tab
-  // Thư viện, chưa đăng nhập mở trang đăng nhập rồi rơi đúng thư viện
-  // (onLibrary xử lý); màn không có onLibrary thì về /?library=1 để
-  // VisitorHome mở đúng luồng đó. Tương tự Khóa học về /?courses=1.
   const goCourses = () => {
     if (onCourses) { onCourses(); return; }
     window.location.assign("/?courses=1");
@@ -537,8 +540,18 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, editab
     if (onLibrary?.()) return;
     window.location.assign("/?library=1");
   };
+  const goCasioLab = () => {
+    if (onCasioLab) { onCasioLab(); return; }
+    try {
+      window.history.pushState({}, "", "/luyen-bam-may");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      window.scrollTo({ top: 0 });
+    } catch {
+      window.location.assign("/luyen-bam-may");
+    }
+  };
   const goShuffle = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return <header className="public-header">
-    <button type="button" className="public-brand" onClick={goHome} aria-label="Học Toán Online, về trang chính">
+    <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi — Học Toán Online, về trang chính">
       <span className="public-logo" aria-hidden="true">∑</span>
       <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" /></span>
     </button>
@@ -550,8 +563,10 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, editab
           <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
         </div> : null}
       </div>
-      <button type="button" className="public-nav-link" onClick={goShuffle}>Trộn đề</button>{hideSalesUi ? null : <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>}
       <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" /></button>
+      {casioVisible ? <button type="button" className="public-nav-link" onClick={goCasioLab}>🧮 Phòng bấm máy</button> : null}
+      {hideSalesUi ? null : <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>}
+      <button type="button" className="public-nav-link" onClick={goShuffle}>Trộn đề (GV)</button>
       {hideSalesUi ? null : <a className="public-nav-link" href="/bang-gia">Bảng giá</a>}
       <ThemeToggle />
     </nav>
@@ -1587,8 +1602,22 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
   // chỉ giữ ô nhập mã kích hoạt — xem nativeApp.ts. Web giữ nguyên.
   const native = isNativeApp();
   const treeGrade = courseGradeCode(course.grade, lessons);
-  return <section className="learner-course"><FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton><header className="learner-hero"><div><span>{normalizePublicText(course.grade)}{course.status === "published" && building ? ` · Đang xây dựng — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span><h1>{normalizePublicText(course.title)}</h1><p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p></div><div className="price-panel">{native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong><a className="refund-link" href="/hoan-tien.html">Xem Chính sách hoàn tiền trước khi mua.</a></>}<small>{lessons.length} bài học · {videoLessonCount}/{lessons.length} bài có video</small>{requiresActivation ? <small>{enrolled && !locked ? "Bạn đã mở khóa này" : "Mở bằng mã kích hoạt"}</small> : null}</div></header>
-  {course.status === "published" && building ? <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div> : null}
+  const openRefundPolicySpa = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    try {
+      window.history.pushState({}, "", "/chinh-sach/hoan-tien-huy-goi");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      window.scrollTo({ top: 0 });
+    } catch {
+      window.location.assign("/chinh-sach/hoan-tien-huy-goi");
+    }
+  };
+  return <section className="learner-course"><FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton><header className="learner-hero"><div><span>{normalizePublicText(course.grade)}{course.status === "published" && building ? ` · Đang cập nhật — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span><h1>{normalizePublicText(course.title)}</h1><p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p></div><div className="price-panel">{native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>{course.priceVnd > 0 ? <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Xem Chính sách hoàn tiền &amp; hủy gói trước khi mua.</a> : <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Chính sách hoàn tiền &amp; hủy gói</a>}</>}<small>{lessons.length} bài học · {videoLessonCount}/{lessons.length} bài có video</small>{requiresActivation ? <small>{enrolled && !locked ? "Bạn đã mở khóa này" : "Mở bằng mã kích hoạt"}</small> : null}</div></header>
+  {course.status === "published" && building ? (
+    course.priceVnd === 0
+      ? <div className="order-panel"><b>Khóa học tự học miễn phí</b><p>Khóa học tự học miễn phí — video bài giảng đang được cập nhật bổ sung theo tuần ({videoLessonCount}/{lessons.length} bài đã có video).</p></div>
+      : <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div>
+  ) : null}
   {!native && course.priceVnd > 0 && !detail.data.bankConfigured && !(enrolled && !locked) ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
   {locked ? <div className="order-panel activation-panel-public">
     <h2>Mở khóa học bằng mã kích hoạt</h2>
@@ -3041,23 +3070,23 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     }
   }, [dashboardQuery.data, pendingExamToken]);
   const [reviewVideoId, setReviewVideoId] = useState<number | null>(null);
-  const [quickAskDraft, setQuickAskDraft] = useState<QuickAskDraftContext | null>(() => {
-    try {
-      const raw = window.sessionStorage.getItem(QUICK_ASK_DRAFT_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as QuickAskDraftContext & { ts?: number };
-      window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY);
-      if (parsed?.promptText && (!parsed.ts || Date.now() - parsed.ts < 5 * 60_000)) {
-        return parsed;
-      }
-    } catch { /* ignore */ }
-    return null;
-  });
+  const [quickAskDraft, setQuickAskDraft] = useState<QuickAskDraftContext | null>(null);
+  // Chỉ nạp và xóa nháp Hỏi liền SAU KHI học sinh đã đăng nhập (tránh làm mất câu hỏi khi khách vãng lai đi qua bước Đăng nhập / Đăng ký).
+  useEffect(() => {
+    if (!accessCode && !sessionToken) return;
+    const pending = readPendingQuickAskDraft();
+    if (!pending) return;
+    clearPendingQuickAskDraft();
+    setQuickAskDraft(pending);
+    setReviewVideoId(null);
+    pickSection("ask");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessCode, sessionToken]);
   useEffect(() => {
     const onOpenQuickAsk = (ev: Event) => {
       const detail = (ev as CustomEvent<QuickAskDraftContext>).detail;
       if (!detail?.promptText) return;
-      try { window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch { /* ignore */ }
+      clearPendingQuickAskDraft();
       setQuickAskDraft(detail);
       setReviewVideoId(null);
       pickSection("ask");
@@ -4676,38 +4705,70 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   const initialHash = window.location.hash.replace(/^#\/?/, "");
   const initialLibrary = initialParams.get("library") !== null || initialHash === "thu-vien-de-thi";
   const initialCourses = !initialLibrary && (initialParams.get("courses") !== null || initialHash === "khoa-hoc");
-  const [view, setView] = useState<"home" | "portal" | "courses">(initialTeacherLogin || initialStudentLogin || initialRegister || initialLibrary ? "portal" : initialCourses ? "courses" : "home");
+  const initialNextAsk = initialParams.get("next") === "ask";
+  // Phễu Mặt tiền mở: /?library=1 hoặc #thu-vien-de-thi mở thẳng Thư viện đề chuẩn công khai cho khách (KHÔNG bắt đăng nhập!)
+  const [view, setView] = useState<"home" | "portal" | "courses" | "library">(
+    initialTeacherLogin || initialStudentLogin || initialRegister
+      ? "portal"
+      : initialLibrary
+        ? (studentLoggedIn ? "portal" : "library")
+        : initialCourses
+          ? "courses"
+          : "home",
+  );
   const [portalAudience, setPortalAudience] = useState<"student" | "teacher">(initialTeacherLogin ? "teacher" : "student");
   const [portalIntent, setPortalIntent] = useState<AuthIntent>(initialRegister ? "register" : "login");
-  const [portalSection, setPortalSection] = useState<StudentSection | undefined>(initialLibrary ? "review" : undefined);
+  const [portalSection, setPortalSection] = useState<StudentSection | undefined>(
+    initialNextAsk ? "ask" : initialLibrary ? "review" : undefined,
+  );
   const [portalNonce, setPortalNonce] = useState(0);
-  const openPortal = (intent: AuthIntent) => { setPortalIntent(intent); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); };
-  // Vào kho ôn tập: đã đăng nhập vào thẳng tab Ôn tập; chưa đăng nhập mở
-  // trang đăng nhập và sau khi đăng nhập xong rơi đúng tab Ôn tập.
-  const openLibraryPortal = () => {
-    setPortalAudience("student");
-    setPortalIntent("login");
-    setPortalSection("review");
-    setPortalNonce((value) => value + 1);
-    setView("portal");
+  const openPortal = (intent: AuthIntent) => { setPortalAudience("student"); setPortalIntent(intent); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); };
+  // Khách chưa đăng nhập bấm "Thư viện" hoặc "Vào thư viện đề thi →" -> xem & làm thử đề chuẩn công khai ngay ngoài Mặt tiền!
+  const openLibraryShowcaseOrPortal = () => {
+    if (studentLoggedIn && !forceStorefront) {
+      setPortalAudience("student");
+      setPortalIntent("login");
+      setPortalSection("review");
+      setPortalNonce((value) => value + 1);
+      setView("portal");
+      return;
+    }
+    setView("library");
+    scrollGateTop();
   };
-  // Header Thư viện: luôn xử lý tại chỗ — đã đăng nhập vào thẳng tab
-  // Thư viện, chưa đăng nhập mở trang đăng nhập (portalSection=library
-  // nên đăng nhập xong rơi đúng thư viện), không cuộn mặt tiền.
   const headerLibrary = () => {
-    openLibraryPortal();
+    openLibraryShowcaseOrPortal();
     return true;
   };
-  // Header Khóa học: mở trang danh sách mọi khóa riêng.
-  const openCoursesPage = () => setView("courses"); const openTeacherShufflePortal = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} setPortalAudience("teacher"); openPortal("register"); toast.info("Trộn đề Word & LaTeX cho Giáo viên", "Đăng ký tài khoản giáo viên miễn phí để nhận lượt tải dùng thử và mở ngay máy trộn đề."); }; useEffect(() => { try { const params = new URLSearchParams(window.location.search); if (window.location.pathname === "/tron-de" || params.get("teacher-register") === "1") { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); setPortalAudience("teacher"); openPortal("register"); } } catch {} }, []);
+  const openCasioLab = () => {
+    try {
+      window.history.pushState({}, "", "/luyen-bam-may");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      window.scrollTo({ top: 0 });
+    } catch {
+      window.location.assign("/luyen-bam-may");
+    }
+  };
+  const openCoursesPage = () => setView("courses"); const openTeacherShufflePortal = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); toast.info("Trộn đề Word & LaTeX cho Giáo viên", "Đăng ký tài khoản giáo viên miễn phí để nhận lượt tải dùng thử và mở ngay máy trộn đề."); }; useEffect(() => { try { const params = new URLSearchParams(window.location.search); if (window.location.pathname === "/tron-de" || params.get("teacher-register") === "1") { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); } } catch {} }, []);
+  if (view === "library") {
+    return <>
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+      <div className="page-wrap visitor-library-view">
+        <PublicLibraryShowcase onBackHome={() => setView("home")} onLogin={openPortal} onOpenCasioLab={openCasioLab} />
+      </div>
+      <CasioDrawer />
+      <SiteFooter editable={ownerPreview} />
+    </>;
+  }
   if (view === "courses") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} editable={ownerPreview} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
       <div className="page-wrap visitor-courses-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <CourseInfoBlock editable={ownerPreview} />
         <Catalog courses={courses} ownerPreview={false} onOpen={onOpen} />
       </div>
+      <CasioDrawer />
       <SiteFooter editable={ownerPreview} />
     </>;
   }
@@ -4716,17 +4777,19 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   if (view === "portal") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} />
       <div className="page-wrap visitor-portal-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />
       </div>
+      <CasioDrawer />
       <SiteFooter />
     </>;
   }
   return <>
-    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} editable={ownerPreview} />
-    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryPortal} editable={ownerPreview} /></div>
+    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} editable={ownerPreview} /></div>
+    <CasioDrawer />
     <SiteFooter editable={ownerPreview} />
   </>;
 }
@@ -5802,6 +5865,29 @@ export function App() {
       </div>
     );
   }
+  if (cleanPublicRoute === "/luyen-bam-may") {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLibrary={() => {
+            window.location.assign("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+        />
+        <div className="page-wrap">
+          <CasioPracticeLab
+            onBackHome={() => navigatePublicRoute("/")}
+            onOpenLibrary={() => window.location.assign("/?library=1")}
+          />
+        </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
   // Link đăng ký vào lớp: học sinh mở địa chỉ có ?register=<token> (hoặc
   // #register/<token>) thì thấy form công khai của chính app — không cần
   // đăng nhập, không phụ thuộc trạng thái tải workspace.
@@ -5867,7 +5953,7 @@ export function App() {
       pendingOrders: data.pendingOrders,
     };
   })();
-  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} onLibrary={() => { if (studentCode || studentSession) { window.location.assign("/hoc/thu-vien"); return true; } return false; }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><SiteFooter /></div>;
+  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} onLibrary={() => { if (studentCode || studentSession) { window.location.assign("/hoc/thu-vien"); return true; } window.location.assign("/?library=1"); return true; }} onCasioLab={() => navigatePublicRoute("/luyen-bam-may")} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><CasioDrawer /><SiteFooter /></div>;
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
@@ -5967,6 +6053,7 @@ export function App() {
       {teacherPanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setTeacherPanelOpen(false)} /> : null}
     </div>
     <BottomNav tabs={teacherBottomTabs} />
+    <CasioDrawer />
     {isTeacher ? null : <TeacherAssistant />}
   </div>;
 }

@@ -8,30 +8,64 @@ import { openStudentPlusModal } from "./StudentPlusModal";
 import { toast } from "./Toast";
 
 export const QUICK_ASK_DRAFT_KEY = "ht-quick-ask-draft";
+const QUICK_ASK_DRAFT_TTL_MS = 30 * 60_000;
 
 export interface QuickAskDraftContext {
   promptText: string;
   contextKind?: "general" | "bank" | "library" | "lesson";
   contextId?: number;
   contextLabel?: string;
+  returnExamUrl?: string;
+}
+
+export function readPendingQuickAskDraft(): QuickAskDraftContext | null {
+  try {
+    const raw =
+      window.sessionStorage.getItem(QUICK_ASK_DRAFT_KEY) ||
+      window.localStorage.getItem(QUICK_ASK_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as QuickAskDraftContext & { ts?: number };
+    if (parsed?.promptText && (!parsed.ts || Date.now() - parsed.ts < QUICK_ASK_DRAFT_TTL_MS)) {
+      return parsed;
+    }
+    clearPendingQuickAskDraft();
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function clearPendingQuickAskDraft(): void {
+  try { window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch { /* ignore */ }
+  try { window.localStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch { /* ignore */ }
 }
 
 /**
  * Mở tab "💬 Hỏi liền" kèm sẵn ngữ cảnh câu hỏi đang vướng (dùng từ AdaptiveWrongHelp / SolutionStepTutor).
- * Nếu học sinh đang đứng ở trang làm bài độc lập `/thi/<token>`, lưu draft vào sessionStorage rồi chuyển về `/hoc/hoi-lien`.
+ * Lưu bền vào cả sessionStorage & localStorage kèm returnExamUrl để:
+ * - Học sinh đã đăng nhập từ `/thi/<token>` nhảy thẳng sang `/hoc/hoi-lien` và có nút quay lại bảng điểm bài thi.
+ * - Khách vãng lai chưa đăng nhập đi qua màn Đăng nhập/Đăng ký xong vẫn tự mở đúng câu hỏi đó ở Hỏi liền, không bị mất.
  */
 export function openQuickAskWithContext(payload: QuickAskDraftContext): void {
-  try {
-    window.sessionStorage.setItem(
-      QUICK_ASK_DRAFT_KEY,
-      JSON.stringify({ ...payload, ts: Date.now() }),
-    );
-  } catch {
-    // ignore storage errors
-  }
-  window.dispatchEvent(new CustomEvent<QuickAskDraftContext>("ht-open-quick-ask", { detail: payload }));
-  if (typeof window !== "undefined" && window.location.pathname.startsWith("/thi/")) {
-    window.location.assign("/hoc/hoi-lien");
+  const onExamPage = typeof window !== "undefined" && window.location.pathname.startsWith("/thi/");
+  const enriched: QuickAskDraftContext & { ts: number } = {
+    ...payload,
+    returnExamUrl: payload.returnExamUrl ?? (onExamPage ? `${window.location.pathname}${window.location.search}` : undefined),
+    ts: Date.now(),
+  };
+  const serialized = JSON.stringify(enriched);
+  try { window.sessionStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch { /* ignore */ }
+  try { window.localStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent<QuickAskDraftContext>("ht-open-quick-ask", { detail: enriched }));
+  if (onExamPage) {
+    let hasStudentAuth = false;
+    try {
+      hasStudentAuth = Boolean(
+        window.localStorage.getItem("ht-student-session") ||
+        window.localStorage.getItem("ht-student-code"),
+      );
+    } catch { /* ignore */ }
+    window.location.assign(hasStudentAuth ? "/hoc/hoi-lien" : "/?auth=login&next=ask");
   }
 }
 
@@ -269,6 +303,7 @@ export function QuickAskTab({
 
   const [text, setText] = useState("");
   const [contextMeta, setContextMeta] = useState<{ kind?: "general" | "bank" | "library" | "lesson"; id?: number; label?: string } | null>(null);
+  const [returnExamUrl, setReturnExamUrl] = useState<string | null>(null);
 
   // Ảnh chụp & cắt
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -299,7 +334,7 @@ export function QuickAskTab({
     enabled: Boolean(sessionToken || accessCode),
   });
 
-  // Nhận ngữ cảnh nhảy từ câu làm sai / video
+  // Nhận ngữ cảnh nhảy từ câu làm sai / video (kèm returnExamUrl quay lại bảng điểm bài thi)
   useEffect(() => {
     if (!incomingContext) return;
     setDraftThreadActive(true);
@@ -310,6 +345,9 @@ export function QuickAskTab({
       id: incomingContext.contextId,
       label: incomingContext.contextLabel,
     });
+    if (incomingContext.returnExamUrl && incomingContext.returnExamUrl.startsWith("/thi/")) {
+      setReturnExamUrl(incomingContext.returnExamUrl);
+    }
     onConsumedContext?.();
   }, [incomingContext, onConsumedContext]);
 
@@ -502,6 +540,15 @@ export function QuickAskTab({
           </p>
         </div>
         <div className="quick-ask-header-actions">
+          {returnExamUrl ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => window.location.assign(returnExamUrl)}
+            >
+              ← Quay lại bảng điểm bài thi
+            </button>
+          ) : null}
           <CasioOpenButton compact />
           {threads.length > 0 ? (
             <button

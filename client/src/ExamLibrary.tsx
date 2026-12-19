@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64 } from "./standalone/client-shim";
 import { api, type ApiResponse } from "./api";
+import { CasioOpenButton } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { MathText } from "./MathText";
 import { SharedStemBlock, stemGroupStarts } from "./SharedStem";
@@ -99,7 +100,7 @@ function ExamStatusChip({ status, visibility }: { status: ExamSummary["status"];
     return <span className="library-chip ok" title="Hoàn thiện · Công khai toàn hệ thống — đã qua Admin duyệt"><span aria-hidden="true">🌐</span> Công khai</span>;
   }
   if (visibility === "pending_public") {
-    return <span className="library-chip warn" title="Đã đề xuất lên Thư viện chung — đang chờ Admin duyệt"><span aria-hidden="true">⏳</span> Chờ Admin duyệt</span>;
+    return <span className="library-chip warn" title="Đã đề xuất lên Thư viện chung — đang chờ Admin duyệt"><span aria-hidden="true">⏳</span> Đang chờ Admin duyệt</span>;
   }
   return <span className="library-chip" title="Hoàn thiện · Riêng tư — dùng cho lớp mình, tạo link thi & chia sẻ mã gói bình thường"><span aria-hidden="true">🔒</span> Riêng tư</span>;
 }
@@ -1239,6 +1240,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       </div>
       {canManage || canViewAnswers ? <div className="library-detail-actions">
         <div style={{ position: "relative", display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
           <button
             type="button"
             className="secondary"
@@ -1275,7 +1277,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
               ) : (
                 visibilityConfirm
                   ? <><span>{vis === "private" ? "Gửi đề xuất đưa đề này lên Thư viện chung để Admin duyệt?" : "Rút đề này về 🔒 Riêng tư dùng nội bộ cho lớp mình?"}</span><button type="button" className="primary" disabled={setVisibility.isPending} onClick={() => setVisibility.mutate(vis === "private" ? "request_public" : "private")}>{setVisibility.isPending ? "Đang gửi…" : vis === "private" ? "📤 Gửi Admin duyệt" : "🔒 Về Riêng tư"}</button><button type="button" className="text-button" onClick={() => setVisibilityConfirm(false)}>Hủy</button></>
-                  : <button type="button" className={vis === "private" ? "secondary" : "text-button"} disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{vis === "private" ? "📤 Đề xuất lên Thư viện chung" : vis === "pending_public" ? "🔒 Hủy đề xuất (Về Riêng tư)" : "🔒 Rút về Riêng tư"}</button>
+                  : <button type="button" className={vis === "private" ? "secondary" : "text-button"} disabled={setVisibility.isPending} onClick={() => setVisibilityConfirm(true)}>{vis === "private" ? "📤 Đề xuất Công khai (Chờ Admin duyệt)" : vis === "pending_public" ? "🔒 Hủy đề xuất (Về Riêng tư)" : "🔒 Rút về Riêng tư"}</button>
               )}</>;
           })()
           : <button type="button" className="primary" disabled={publish.isPending} onClick={() => publish.mutate(true)}>{publish.isPending ? "Đang duyệt…" : "Duyệt đề — Hoàn thiện (🔒 Riêng tư)"}</button>}
@@ -1711,6 +1713,36 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       <button type="button" className={includePastTerms ? "active" : ""} aria-pressed={includePastTerms}
         onClick={() => setIncludePastTerms((value) => !value)}>Hiện kỳ đã qua</button>
     </div> : null}
+    {mode === "teacher" && data?.isOwner ? (() => {
+      const pendingPublicCount = data.exams.filter((ex) => ex.status === "published" && examVisibilityOf(ex) === "pending_public").length;
+      const filteringPending = statusFilter === "published" && visibilityFilter === "pending_public";
+      return (
+        <div className="status-chips library-scope-chips" role="group" aria-label="Lọc nhanh hàng chờ duyệt Công khai của Admin" style={{ marginBottom: 10 }}>
+          <button
+            type="button"
+            className={filteringPending ? "active" : ""}
+            aria-pressed={filteringPending}
+            onClick={() => {
+              clearSelection();
+              if (filteringPending) {
+                setStatusFilter("");
+                setVisibilityFilter("");
+              } else {
+                setStatusFilter("published");
+                setVisibilityFilter("pending_public");
+              }
+            }}
+          >
+            ⏳ Chờ duyệt Công khai ({pendingPublicCount})
+          </button>
+          <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
+        </div>
+      );
+    })() : mode === "teacher" ? (
+      <div className="row-actions" style={{ marginBottom: 10 }}>
+        <CasioOpenButton compact label="Máy tính / Chiếu Casio (Alt+C)" />
+      </div>
+    ) : null}
     <div className="library-filter-head">
       <h2>Tìm đề trong thư viện</h2>
       <span>{mode === "teacher" ? "Lọc theo Tỉnh → Trường → Năm học → Loại kỳ thi, hoặc gõ tên đề / tên trường ở ô cuối." : "Lọc theo Tỉnh → Trường → Năm học → Loại kỳ thi."}</span>
@@ -1857,7 +1889,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("approve"); setDeleteConfirmText(""); }}>Duyệt</button>
           {data?.isOwner
             ? <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Duyệt Công khai</button>
-            : <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("request_public"); setDeleteConfirmText(""); }}>📤 Đề xuất Công khai</button>}
+            : <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("request_public"); setDeleteConfirmText(""); }}>📤 Đề xuất Công khai (Chờ Admin duyệt)</button>}
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("private"); setDeleteConfirmText(""); }}>🔒 Riêng tư</button>
           <button type="button" className="danger" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("delete"); setDeleteConfirmText(""); }}>Xóa</button>
           <button type="button" className="text-button" disabled={bulkMutation.isPending} onClick={clearSelection}>Bỏ chọn</button>
@@ -1916,6 +1948,26 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                         <small>{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm` : "Chưa có lượt làm"}</small>
                       </div>
                       <div className="lib-row-actions-col">
+                        {data?.isOwner && exam.status === "published" && examVisibilityOf(exam) === "pending_public" ? (
+                          <>
+                            <button
+                              type="button"
+                              className="primary exam-btn-sm"
+                              disabled={bulkMutation.isPending}
+                              onClick={() => bulkMutation.mutate({ action: "public", ids: [exam.id] })}
+                            >
+                              ✓ Duyệt Công khai
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary exam-btn-sm"
+                              disabled={bulkMutation.isPending}
+                              onClick={() => bulkMutation.mutate({ action: "private", ids: [exam.id] })}
+                            >
+                              Từ chối (Về Riêng tư)
+                            </button>
+                          </>
+                        ) : null}
                         <button type="button" className="secondary exam-btn-sm" onClick={() => openDetail(exam.id)}>Xem đề</button>
                         <button
                           type="button"

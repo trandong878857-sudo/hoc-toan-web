@@ -1135,6 +1135,21 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
             ) : null}
           </div>
         )}
+        {!registeredStudent ? (
+          <div className="exam-guest-cta-banner" role="region" aria-label="Đăng ký lưu kết quả">
+            <div>
+              <b>🎯 Lưu kết quả &amp; nhận lộ trình sửa lỗi sai cá nhân miễn phí</b>
+              <p>Tạo tài khoản miễn phí để hệ thống tự ghi nhớ điểm yếu, mở Gia sư AI Hỏi liền và xếp đề ôn đúng lớp em.</p>
+            </div>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => window.location.assign("/?auth=register")}
+            >
+              Đăng ký 15 giây →
+            </button>
+          </div>
+        ) : null}
         {showAnswers && reviewRows.length ? <div className="exam-link-review">{reviewRows.map((row, rowIndex) => {
           const item = row.item;
           const hideThisAnswer = exam.hideWrongAnswers && item?.correct === false;

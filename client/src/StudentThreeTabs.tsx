@@ -1220,15 +1220,17 @@ export function StudentReviewTab({
 
   return (
     <div className="review-hub-stack">
-      {/* 1 ô tìm kiếm nhanh duy nhất */}
-      <div className="review-search-bar">
+      {/* 1 ô tìm kiếm nhanh duy nhất + nút mở Máy tính Casio */}
+      <div className="review-search-bar" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <input
           type="search"
+          style={{ flex: "1 1 220px" }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={`🔍 Tìm nhanh đề, chương, công thức hoặc video Toán ${hub.studentGrade}…`}
           aria-label={`Tìm kiếm trong kho ôn tập Toán ${hub.studentGrade}`}
         />
+        <CasioOpenButton compact label="Máy tính Casio (Alt+C)" />
       </div>
 
       {/* KHU VỰC 1 (Ghim đầu trang): Đề thật các năm của trường & tỉnh em */}

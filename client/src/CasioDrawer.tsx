@@ -939,14 +939,14 @@ export function CasioDrawer() {
               ) : null}
               <button
                 type="button"
-                className="casio-icon-btn"
-                title="Thu gọn (giữ nguyên biến nhớ & phép tính)"
+                className="casio-min-btn"
+                title="Thu gọn về viên thuốc nổi góc dưới (giữ nguyên biến nhớ & phép tính Ans/Table)"
                 onClick={() => {
                   setIframeFocused(false);
                   setDrawerState("minimized");
                 }}
               >
-                —
+                Thu gọn (—)
               </button>
               <button
                 type="button"
