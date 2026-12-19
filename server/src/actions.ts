@@ -54,6 +54,14 @@ import {
   parseCasioSkillCodes,
   serializeCasioSkillCodes,
 } from "./casioSkillsService";
+import {
+  buildCasioAiAuthorPrompt,
+  casioAiDraftSchema,
+  matchLessonToKnttCasioBlueprint,
+  normalizeCasioAiDraft,
+  pickBestAnchorCandidates,
+  sanitizeBridgeKeys,
+} from "./casioAiAuthor";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import {
   buildQuickAskHarvestPrompt,
@@ -26463,8 +26471,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
 
       const rawCode = (args.code && args.code.trim()) || args.title;
       const normalizedCode = normalizeCasioSkillCode(rawCode) || `casio-${Date.now()}`;
-      const keys580Json = JSON.stringify(args.keys580);
-      const keys880Json = JSON.stringify(args.keys880);
+      const keys580Json = JSON.stringify(sanitizeBridgeKeys(args.keys580));
+      const keys880Json = JSON.stringify(sanitizeBridgeKeys(args.keys880));
 
       if (args.id) {
         const [existing] = await db
@@ -26611,6 +26619,446 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       await logTeacherWork(ctx, "Xóa bài tập nền bấm máy", `${existing.title} (${existing.code})`, acting.teacherId);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  generateCasioSkillDraftWithAi: defineAction({
+    description: "Dùng AI (khóa theo bộ từ điển sơ đồ MENU & phím thật fx-580VN X / fx-880BTG) để soạn nháp Bài tập nền bấm máy từ đề bài TeX và lời giải, lọc chặt keys580/keys880 qua whitelist bridge.js.",
+    request: z.object({
+      promptTex: z.string().trim().max(12000).default(""),
+      answerTex: z.string().trim().max(4000).optional(),
+      explanationTex: z.string().trim().max(8000).optional(),
+      grade: z.string().trim().max(40).optional(),
+      lesson: z.string().trim().max(160).optional(),
+      questionId: z.number().int().positive().optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      draft: z.object({
+        code: z.string(),
+        topic: z.string(),
+        badge: z.string(),
+        title: z.string(),
+        promptTex: z.string(),
+        steps580Tex: z.string(),
+        steps880Tex: z.string(),
+        keys580: z.array(z.string()),
+        keys880: z.array(z.string()),
+        expectedTex: z.string(),
+        tipTex: z.string(),
+      }),
+    }),
+    async handler(ctx, args) {
+      await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      let promptTex = args.promptTex.trim();
+      let answerTex = (args.answerTex ?? "").trim();
+      let explanationTex = (args.explanationTex ?? "").trim();
+      let grade = (args.grade ?? "").trim();
+      let lesson = (args.lesson ?? "").trim();
+
+      if (args.questionId) {
+        const [qRow] = await db
+          .select({
+            grade: schema.bankQuestions.grade,
+            lesson: schema.bankQuestions.lesson,
+            promptTex: schema.bankQuestions.promptTex,
+            answerTex: schema.bankQuestions.answerTex,
+            explanationTex: schema.bankQuestions.explanationTex,
+          })
+          .from(schema.bankQuestions)
+          .where(eq(schema.bankQuestions.id, args.questionId))
+          .limit(1);
+        if (qRow) {
+          if (!promptTex) promptTex = qRow.promptTex.trim();
+          if (!answerTex) answerTex = qRow.answerTex.trim();
+          if (!explanationTex) explanationTex = qRow.explanationTex.trim();
+          if (!grade) grade = qRow.grade;
+          if (!lesson) lesson = qRow.lesson;
+        }
+      }
+
+      if (promptTex.length < 3) {
+        throw new Error("Hãy nhập đề bài (ít nhất 3 ký tự) hoặc chọn câu hỏi mẫu trước khi nhờ AI soạn cách bấm.");
+      }
+
+      const blueprint = grade && lesson ? matchLessonToKnttCasioBlueprint(grade, lesson) : null;
+      const prompt = buildCasioAiAuthorPrompt({
+        promptTex,
+        answerTex,
+        explanationTex,
+        grade,
+        lesson,
+        blueprintHint: blueprint?.casioHint,
+      });
+
+      const aiRes = await aiComplete(ctx, {
+        prompt,
+        schema: casioAiDraftSchema,
+        deadlineMs: 45_000,
+      });
+
+      const normalized = normalizeCasioAiDraft(aiRes, {
+        grade,
+        lesson,
+        suggestedCode: blueprint?.suggestedCode,
+        suggestedBadge: blueprint?.suggestedBadge,
+      });
+
+      return {
+        draft: {
+          ...normalized,
+          promptTex,
+        },
+      };
+    },
+  }),
+
+  scanKnttCasioCandidates: defineAction({
+    description: "Chỉ Chủ sở hữu/Admin: quét danh mục bài học SGK Kết nối tri thức (Lớp 10–11–12), lọc ~17 nhóm bài có kỹ thuật bấm Casio thiết thực và chọn câu hỏi Mức 1 (Nhận biết) tiêu biểu nhất của từng bài làm ứng viên.",
+    request: z.object({}),
+    response: z.object({
+      stats: z.object({
+        totalLessonsScanned: z.number(),
+        matchedLessonsCount: z.number(),
+        coveredCount: z.number(),
+        needSkillCount: z.number(),
+        totalLevel1Questions: z.number(),
+      }),
+      items: z.array(
+        z.object({
+          lessonId: z.number(),
+          grade: z.string(),
+          gradeNum: z.number(),
+          chapter: z.string(),
+          lesson: z.string(),
+          blueprintKey: z.string(),
+          blueprintLabel: z.string(),
+          suggestedCode: z.string(),
+          suggestedBadge: z.string(),
+          casioHint: z.string(),
+          totalQuestions: z.number(),
+          level1Count: z.number(),
+          linkedQuestionsCount: z.number(),
+          existingSkill: z
+            .object({
+              id: z.number(),
+              code: z.string(),
+              title: z.string(),
+              showOnStorefront: z.boolean(),
+            })
+            .nullable(),
+          candidates: z.array(
+            z.object({
+              id: z.number(),
+              level: z.number(),
+              questionType: z.string(),
+              promptTex: z.string(),
+              answerTex: z.string(),
+              explanationTex: z.string(),
+              score: z.number(),
+              reason: z.string(),
+            }),
+          ),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+
+      const allLessons = await db
+        .select({
+          id: schema.bankLessons.id,
+          ownerId: schema.bankLessons.ownerId,
+          grade: schema.bankLessons.grade,
+          chapter: schema.bankLessons.chapter,
+          title: schema.bankLessons.title,
+        })
+        .from(schema.bankLessons)
+        .orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+
+      // Gộp các bài học trùng (grade + title) ưu tiên bài kho chung ownerId = 0
+      const uniqueLessonsMap = new Map<string, (typeof allLessons)[number]>();
+      for (const row of allLessons) {
+        const key = `${row.grade}\u0000${row.title}`;
+        const prev = uniqueLessonsMap.get(key);
+        if (!prev || (prev.ownerId !== 0 && row.ownerId === 0)) {
+          uniqueLessonsMap.set(key, row);
+        }
+      }
+      const uniqueLessons = [...uniqueLessonsMap.values()];
+
+      const allQuestions = await db
+        .select({
+          id: schema.bankQuestions.id,
+          grade: schema.bankQuestions.grade,
+          lesson: schema.bankQuestions.lesson,
+          questionType: schema.bankQuestions.questionType,
+          level: schema.bankQuestions.level,
+          status: schema.bankQuestions.status,
+          promptTex: schema.bankQuestions.promptTex,
+          optionsJson: schema.bankQuestions.optionsJson,
+          answerTex: schema.bankQuestions.answerTex,
+          explanationTex: schema.bankQuestions.explanationTex,
+          casioSkillCodes: schema.bankQuestions.casioSkillCodes,
+        })
+        .from(schema.bankQuestions);
+
+      const questionsByLesson = new Map<string, typeof allQuestions>();
+      let totalLevel1Questions = 0;
+      for (const q of allQuestions) {
+        if (q.level === 1) totalLevel1Questions += 1;
+        const key = `${q.grade}\u0000${q.lesson}`;
+        const bucket = questionsByLesson.get(key) ?? [];
+        bucket.push(q);
+        questionsByLesson.set(key, bucket);
+      }
+
+      const allSkills = await db.select().from(schema.casioSkills);
+      const skillByCode = new Map(allSkills.map((s) => [s.code, s]));
+      const skillByAnchorId = new Map<number, (typeof allSkills)[number]>();
+      for (const s of allSkills) {
+        if (s.anchorQuestionId !== null) skillByAnchorId.set(s.anchorQuestionId, s);
+      }
+
+      const items: Array<{
+        lessonId: number;
+        grade: string;
+        gradeNum: number;
+        chapter: string;
+        lesson: string;
+        blueprintKey: string;
+        blueprintLabel: string;
+        suggestedCode: string;
+        suggestedBadge: string;
+        casioHint: string;
+        totalQuestions: number;
+        level1Count: number;
+        linkedQuestionsCount: number;
+        existingSkill: { id: number; code: string; title: string; showOnStorefront: boolean } | null;
+        candidates: ReturnType<typeof pickBestAnchorCandidates>;
+      }> = [];
+
+      for (const lessonRow of uniqueLessons) {
+        const bp = matchLessonToKnttCasioBlueprint(lessonRow.grade, lessonRow.title);
+        if (!bp) continue;
+        const lessonQuestions = questionsByLesson.get(`${lessonRow.grade}\u0000${lessonRow.title}`) ?? [];
+        const level1Count = lessonQuestions.filter((q) => q.level === 1).length;
+        const linkedQuestionsCount = lessonQuestions.filter((q) => parseCasioSkillCodes(q.casioSkillCodes).length > 0).length;
+
+        // Tìm bài tập nền hiện có đã phủ bài học này (ưu tiên theo anchorQuestionId thuộc bài, rồi theo mã gắn trên câu hỏi, rồi theo suggestedCode)
+        let matchedSkill: (typeof allSkills)[number] | undefined;
+        for (const q of lessonQuestions) {
+          const byAnchor = skillByAnchorId.get(q.id);
+          if (byAnchor) {
+            matchedSkill = byAnchor;
+            break;
+          }
+        }
+        if (!matchedSkill) {
+          const codeCounts = new Map<string, number>();
+          for (const q of lessonQuestions) {
+            for (const c of parseCasioSkillCodes(q.casioSkillCodes)) {
+              if (skillByCode.has(c)) codeCounts.set(c, (codeCounts.get(c) ?? 0) + 1);
+            }
+          }
+          let topCode = "";
+          let topCnt = 0;
+          for (const [c, cnt] of codeCounts) {
+            if (cnt > topCnt) {
+              topCnt = cnt;
+              topCode = c;
+            }
+          }
+          if (topCode) matchedSkill = skillByCode.get(topCode);
+        }
+        if (!matchedSkill) {
+          matchedSkill = skillByCode.get(bp.suggestedCode);
+        }
+
+        const candidates = pickBestAnchorCandidates(lessonQuestions, 3);
+        items.push({
+          lessonId: lessonRow.id,
+          grade: lessonRow.grade,
+          gradeNum: bp.gradeNum,
+          chapter: lessonRow.chapter,
+          lesson: lessonRow.title,
+          blueprintKey: bp.key,
+          blueprintLabel: bp.label,
+          suggestedCode: bp.suggestedCode,
+          suggestedBadge: bp.suggestedBadge,
+          casioHint: bp.casioHint,
+          totalQuestions: lessonQuestions.length,
+          level1Count,
+          linkedQuestionsCount,
+          existingSkill: matchedSkill
+            ? {
+                id: matchedSkill.id,
+                code: matchedSkill.code,
+                title: matchedSkill.title,
+                showOnStorefront: Boolean(matchedSkill.showOnStorefront),
+              }
+            : null,
+          candidates,
+        });
+      }
+
+      items.sort(
+        (a, b) =>
+          a.gradeNum - b.gradeNum ||
+          (a.existingSkill ? 1 : 0) - (b.existingSkill ? 1 : 0) ||
+          a.lessonId - b.lessonId,
+      );
+
+      const coveredCount = items.filter((item) => Boolean(item.existingSkill) && item.linkedQuestionsCount > 0).length;
+      return {
+        stats: {
+          totalLessonsScanned: uniqueLessons.length,
+          matchedLessonsCount: items.length,
+          coveredCount,
+          needSkillCount: items.length - coveredCount,
+          totalLevel1Questions,
+        },
+        items,
+      };
+    },
+  }),
+
+  approveAndAssignCasioSkillToLesson: defineAction({
+    description: "Chỉ Chủ sở hữu/Admin: duyệt lưu chính thức 1 Bài tập nền bấm máy (lọc chặt phím bridge.js) VÀ tự động gán mã casio_skill_codes cho toàn bộ câu hỏi cùng bài học trong Ngân hàng chỉ bằng 1 chạm.",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      code: z.string().trim().max(64).optional(),
+      topic: z.string().trim().min(2).max(120),
+      badge: z.string().trim().max(60).default(""),
+      title: z.string().trim().min(2).max(200),
+      anchorQuestionId: z.number().int().positive().nullable().optional(),
+      promptTex: z.string().trim().min(2).max(12000),
+      steps580Tex: z.string().trim().max(8000).default(""),
+      steps880Tex: z.string().trim().max(8000).default(""),
+      keys580: z.array(z.string().trim().min(1).max(32)).max(60).default([]),
+      keys880: z.array(z.string().trim().min(1).max(32)).max(60).default([]),
+      expectedTex: z.string().trim().max(2000).default(""),
+      tipTex: z.string().trim().max(4000).default(""),
+      videoId: z.number().int().positive().nullable().optional(),
+      showOnStorefront: z.boolean().default(false),
+      sortOrder: z.number().int().min(0).max(9999).default(100),
+      grade: z.string().trim().min(1).max(40),
+      lesson: z.string().trim().min(1).max(160),
+    }),
+    response: z.object({
+      skillId: z.number(),
+      code: z.string(),
+      assignedCount: z.number(),
+      skippedCount: z.number(),
+      totalLessonQuestions: z.number(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+
+      const normalizedCode = normalizeCasioSkillCode((args.code && args.code.trim()) || args.title) || `casio-${Date.now()}`;
+      const keys580Json = JSON.stringify(sanitizeBridgeKeys(args.keys580));
+      const keys880Json = JSON.stringify(sanitizeBridgeKeys(args.keys880));
+
+      let existing = args.id
+        ? (await db.select().from(schema.casioSkills).where(eq(schema.casioSkills.id, args.id)).limit(1))[0]
+        : undefined;
+      if (!existing) {
+        existing = (await db.select().from(schema.casioSkills).where(eq(schema.casioSkills.code, normalizedCode)).limit(1))[0];
+      }
+
+      let skillId: number;
+      let finalCode: string;
+      if (existing) {
+        finalCode = existing.code;
+        await db
+          .update(schema.casioSkills)
+          .set({
+            topic: args.topic,
+            badge: args.badge,
+            title: args.title,
+            anchorQuestionId: args.anchorQuestionId !== undefined ? args.anchorQuestionId : existing.anchorQuestionId,
+            promptTex: args.promptTex,
+            steps580Tex: args.steps580Tex,
+            steps880Tex: args.steps880Tex,
+            keys580Json,
+            keys880Json,
+            expectedTex: args.expectedTex,
+            tipTex: args.tipTex,
+            videoId: args.videoId !== undefined ? args.videoId : existing.videoId,
+            showOnStorefront: args.showOnStorefront ? 1 : existing.showOnStorefront,
+            sortOrder: args.sortOrder ?? existing.sortOrder,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.casioSkills.id, existing.id));
+        skillId = existing.id;
+      } else {
+        const [inserted] = await db
+          .insert(schema.casioSkills)
+          .values({
+            code: normalizedCode,
+            topic: args.topic,
+            badge: args.badge,
+            title: args.title,
+            anchorQuestionId: args.anchorQuestionId ?? null,
+            promptTex: args.promptTex,
+            steps580Tex: args.steps580Tex,
+            steps880Tex: args.steps880Tex,
+            keys580Json,
+            keys880Json,
+            expectedTex: args.expectedTex,
+            tipTex: args.tipTex,
+            videoId: args.videoId ?? null,
+            showOnStorefront: args.showOnStorefront ? 1 : 0,
+            sortOrder: args.sortOrder ?? 100,
+            createdByTeacherId: 0,
+            updatedAt: new Date(),
+          })
+          .returning({ id: schema.casioSkills.id, code: schema.casioSkills.code });
+        if (!inserted) throw new Error("Không thể lưu bài tập nền bấm máy.");
+        skillId = inserted.id;
+        finalCode = inserted.code;
+      }
+
+      // Tự động gán mã finalCode cho toàn bộ câu hỏi cùng (grade, lesson) trong Ngân hàng
+      const lessonQuestions = await db
+        .select({
+          id: schema.bankQuestions.id,
+          casioSkillCodes: schema.bankQuestions.casioSkillCodes,
+        })
+        .from(schema.bankQuestions)
+        .where(and(eq(schema.bankQuestions.grade, args.grade), eq(schema.bankQuestions.lesson, args.lesson)));
+
+      let assignedCount = 0;
+      for (const row of lessonQuestions) {
+        const current = parseCasioSkillCodes(row.casioSkillCodes);
+        if (current.includes(finalCode)) continue;
+        const nextJson = serializeCasioSkillCodes([...current, finalCode]);
+        await db
+          .update(schema.bankQuestions)
+          .set({ casioSkillCodes: nextJson, updatedAt: new Date() })
+          .where(eq(schema.bankQuestions.id, row.id));
+        assignedCount += 1;
+      }
+
+      await logTeacherWork(
+        ctx,
+        "Duyệt & gán bài tập nền bấm máy cho toàn bài học",
+        `${args.grade} · ${args.lesson} → ${finalCode} (${assignedCount}/${lessonQuestions.length} câu)`,
+        0,
+      );
+      ctx.invalidateQueries();
+      return {
+        skillId,
+        code: finalCode,
+        assignedCount,
+        skippedCount: lessonQuestions.length - assignedCount,
+        totalLessonQuestions: lessonQuestions.length,
+      };
     },
   }),
 } satisfies ActionsModule;
