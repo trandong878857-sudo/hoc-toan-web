@@ -51,6 +51,13 @@ import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
 import { handleCasioProxyRequest } from "../casioProxy";
 import { ensureCasioSkillsSchema } from "../casioSkillsService";
+import {
+  buildAndroidAssetLinks,
+  buildAppleAppSiteAssociation,
+  buildSharedFrameOgHtml,
+  getSharedFrameOgMeta,
+} from "../shareFrameService";
+import { isShareFrameType } from "../shareSlug";
 import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
@@ -1387,6 +1394,71 @@ const server = Bun.serve({
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/casio-videos/")) {
       return handleCasioVideo(req, pathname);
+    }
+    if (req.method === "GET" && pathname === "/.well-known/apple-app-site-association") {
+      return new Response(JSON.stringify(buildAppleAppSiteAssociation(), null, 2), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=3600",
+        },
+      });
+    }
+    if (req.method === "GET" && pathname === "/.well-known/assetlinks.json") {
+      return new Response(JSON.stringify(buildAndroidAssetLinks(), null, 2), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=3600",
+        },
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/s/")) {
+      const parts = pathname.slice("/s/".length).split("/").filter(Boolean);
+      const rawType = parts[0] ?? "";
+      const rawSlug = parts[1] ?? "";
+      const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
+      const baseHtml = (await indexFile.exists())
+        ? await indexFile.text()
+        : "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\" /><title>Học Gì Học Đi</title></head><body></body></html>";
+      if (parts.length !== 2 || !isShareFrameType(rawType)) {
+        return new Response(req.method === "HEAD" ? null : baseHtml, {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+      let decodedSlug = rawSlug;
+      try {
+        decodedSlug = decodeURIComponent(rawSlug);
+      } catch {
+        return new Response(req.method === "HEAD" ? null : baseHtml, {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+      const calcParam = url.searchParams.get("calc");
+      const calc = calcParam === "580" || calcParam === "880" ? calcParam : undefined;
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost
+        ? `${fwdProto || url.protocol.replace(/:$/, "") || "https"}://${fwdHost}`
+        : url.origin;
+      const ogMeta = await getSharedFrameOgMeta(
+        rt.db,
+        { type: rawType, slug: decodedSlug, calc, origin: reqOrigin },
+        { standaloneDir: STANDALONE_DIR },
+      );
+      if (!ogMeta) {
+        return new Response(req.method === "HEAD" ? null : baseHtml, {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+      const injectedHtml = buildSharedFrameOgHtml(baseHtml, ogMeta);
+      return new Response(req.method === "HEAD" ? null : injectedHtml, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+      });
     }
     if (req.method === "GET") {
       return handleStatic(pathname);

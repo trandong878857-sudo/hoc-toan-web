@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type FormulaHandbookCard, type PreExamFormulaDrillCard } from "./api";
 import { MathText } from "./MathText";
 import { PreExamFormulaGate, formulaTierMeta } from "./PreExamFormulaGate";
+import { ShareFrameButton } from "./ShareFrameButton";
 import { openStudentPlusModal } from "./StudentPlusModal";
 import { formatActionError } from "./Toast";
 
@@ -251,10 +252,20 @@ export function FormulaHandbook({
                       {card.grade === "V-ACT" ? "V-ACT" : `Lớp ${card.grade}`}
                     </span>
                   </div>
-                  <span className={`formula-status-tag ${st.className}`} title={`Độ nhớ: ${Math.round(card.pEffective * 100)}%`}>
-                    <i className={`formula-status-dot ${st.className}`} aria-hidden="true" />
-                    {st.label}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className={`formula-status-tag ${st.className}`} title={`Độ nhớ: ${Math.round(card.pEffective * 100)}%`}>
+                      <i className={`formula-status-dot ${st.className}`} aria-hidden="true" />
+                      {st.label}
+                    </span>
+                    <ShareFrameButton
+                      type="kien-thuc"
+                      slug={card.slug}
+                      title={card.title}
+                      subtitle={card.grade === "V-ACT" ? "V-ACT" : `Lớp ${card.grade}`}
+                      stemTex={card.quizPromptTex || card.title}
+                      compact
+                    />
+                  </div>
                 </div>
                 <h3 className="formula-card-title">{card.title}</h3>
                 {card.locked ? (

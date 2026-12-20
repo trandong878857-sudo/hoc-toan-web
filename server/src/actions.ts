@@ -49,6 +49,12 @@ import {
 } from "./complianceService";
 import { prewarmCasioCache } from "./casioProxy";
 import {
+  getShareableQuestionSlug,
+  resolveSharedFrame,
+  type ShareViewerRole,
+} from "./shareFrameService";
+import { buildSharePath } from "./shareSlug";
+import {
   ensureCasioSkillsSchema,
   normalizeCasioSkillCode,
   parseCasioSkillCodes,
@@ -27432,6 +27438,139 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         assignedCount,
         skippedCount: lessonQuestions.length - assignedCount,
         totalLessonQuestions: lessonQuestions.length,
+      };
+    },
+  }),
+
+  // ===== Chia sẻ Khung nội dung 3 tầng (/s/:loai/:slug) =====
+  getSharedFrame: defineAction({
+    description:
+      "Lấy dữ liệu Khung chia sẻ 3 tầng (/s/:loai/:slug) cho Câu hỏi bài tập, Khung kiến thức hoặc Kỹ năng bấm máy Casio — cắt sạch đáp án, lời giải và link video ở phía server nếu người xem chưa đủ quyền.",
+    request: z.object({
+      type: z.enum(["casio", "cau-hoi", "kien-thuc"]),
+      slug: z.string().trim().min(1).max(160),
+      calc: z.enum(["580", "880"]).optional(),
+      sessionToken: z.string().optional(),
+      accessCode: z.string().optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.union([
+      z.object({
+        found: z.literal(true),
+        type: z.enum(["casio", "cau-hoi", "kien-thuc"]),
+        slug: z.string(),
+        canonicalPath: z.string(),
+        tier: z.enum(["public", "login", "paid"]),
+        unlocked: z.boolean(),
+        requiredTier: z.enum(["login", "paid"]).optional(),
+        viewerRole: z.enum(["guest", "student_free", "student_plus", "teacher", "owner"]),
+        title: z.string(),
+        grade: z.string(),
+        topicName: z.string(),
+        badge: z.string(),
+        stem: z.string(),
+        sharedStemTex: z.string().optional(),
+        questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]).optional(),
+        choices: z.array(z.string()),
+        activeCalc: z.enum(["580", "880"]),
+        certaintyLevel: z.enum(["exact", "heuristic_warning"]).optional(),
+        teaserLine: z.string().optional(),
+        correctAnswer: z.string().optional(),
+        solution: z.string().optional(),
+        steps580: z.string().optional(),
+        steps880: z.string().optional(),
+        keys580: z.array(z.string()).optional(),
+        keys880: z.array(z.string()).optional(),
+        warningNote: z.string().optional(),
+        videoUrl580: z.string().optional(),
+        videoUrl880: z.string().optional(),
+        casioSkillCode: z.string().optional(),
+        formulaCards: z
+          .array(
+            z.object({
+              slug: z.string(),
+              title: z.string(),
+              tier: z.enum(["core", "fast_trick", "param_m"]),
+              formulaTex: z.string(),
+              tipTex: z.string(),
+            }),
+          )
+          .optional(),
+      }),
+      z.object({
+        found: z.literal(false),
+        reason: z.string(),
+      }),
+    ]),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const plusSettings = getStudentPlusSettings(db);
+
+      let viewerRole: ShareViewerRole = "guest";
+      if (ctx.viewer?.isOwner === true) {
+        viewerRole = "owner";
+      } else if (args.teacherToken && args.teacherToken.trim().length >= TEACHER_TOKEN_MIN_LENGTH) {
+        try {
+          const teacher = await activeTeacherBySessionToken(ctx, args.teacherToken.trim());
+          if (teacher) viewerRole = "teacher";
+        } catch {
+          // Không khớp -> tiếp tục kiểm tra học sinh / khách
+        }
+      }
+
+      if (viewerRole === "guest" && (args.sessionToken?.trim() || args.accessCode?.trim())) {
+        try {
+          const student = await studentByCreds(ctx, {
+            sessionToken: args.sessionToken?.trim() || undefined,
+            accessCode: args.accessCode?.trim() || undefined,
+          });
+          if (student) {
+            const plusStatus = getStudentPlusStatus(db, student.id);
+            viewerRole = plusStatus.isPlus ? "student_plus" : "student_free";
+          }
+        } catch {
+          // Token hết hạn -> xem như khách (không làm vỡ trang xem trước đề bài)
+        }
+      }
+
+      return resolveSharedFrame(
+        db,
+        viewerRole,
+        {
+          type: args.type,
+          slug: args.slug,
+          calc: args.calc,
+        },
+        {
+          lockAdvancedFormulas: plusSettings.lockAdvancedFormulas,
+        },
+      );
+    },
+  }),
+
+  getQuestionShareSlug: defineAction({
+    description:
+      "Tạo slug mã hóa HMAC-SHA256 (/s/cau-hoi/q_...) cho một câu hỏi ngân hàng công khai hợp lệ; trả null với câu nội bộ riêng tư.",
+    request: z.object({
+      questionId: z.number().int().min(1),
+      calc: z.enum(["580", "880"]).optional(),
+    }),
+    response: z.object({
+      shareable: z.boolean(),
+      slug: z.string().nullable(),
+      path: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const slug = await getShareableQuestionSlug(db, args.questionId);
+      if (!slug) {
+        return { shareable: false, slug: null, path: null };
+      }
+      return {
+        shareable: true,
+        slug,
+        path: buildSharePath("cau-hoi", slug, args.calc),
       };
     },
   }),

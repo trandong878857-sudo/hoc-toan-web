@@ -22,6 +22,12 @@ import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStude
 import { CasioDrawer, useCasioEnabled } from "./CasioDrawer";
 import { CasioPracticeLab } from "./CasioPracticeLab";
 import { StorefrontCasioShowcase } from "./StorefrontCasioShowcase";
+import {
+  consumeShareReturnTo,
+  parseSharedFrameRoute,
+  saveShareReturnTo,
+  SharedFrameView,
+} from "./SharedFrameView";
 import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate } from "./StudentCommitmentGate";
@@ -5903,8 +5909,34 @@ export function App() {
   // 30 ngày nên token cũ hết hạn thì cổng tự báo đăng nhập lại.
   const [studentCode, setStudentCode] = useState(() => { try { return window.localStorage.getItem("ht-student-code") ?? ""; } catch { return ""; } });
   const [studentSession, setStudentSession] = useState(() => { try { return window.localStorage.getItem("ht-student-session") ?? ""; } catch { return ""; } });
-  const onStudentCode = (code: string) => { setStudentCode(code); try { if (code) window.localStorage.setItem("ht-student-code", code); else window.localStorage.removeItem("ht-student-code"); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ } };
-  const onStudentSession = (token: string) => { setStudentSession(token); try { if (token) window.localStorage.setItem("ht-student-session", token); else window.localStorage.removeItem("ht-student-session"); } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ } };
+  const onStudentCode = (code: string) => {
+    setStudentCode(code);
+    try {
+      if (code) window.localStorage.setItem("ht-student-code", code);
+      else window.localStorage.removeItem("ht-student-code");
+    } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
+    if (code) {
+      const returnPath = consumeShareReturnTo();
+      if (returnPath) navigatePublicRoute(returnPath);
+    }
+  };
+  const onStudentSession = (token: string) => {
+    setStudentSession(token);
+    try {
+      if (token) window.localStorage.setItem("ht-student-session", token);
+      else window.localStorage.removeItem("ht-student-session");
+    } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
+    if (token) {
+      const returnPath = consumeShareReturnTo();
+      if (returnPath) navigatePublicRoute(returnPath);
+    }
+  };
+  useEffect(() => {
+    try {
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+      if (returnTo && returnTo.startsWith("/s/")) saveShareReturnTo(returnTo);
+    } catch { /* ignore */ }
+  }, []);
   // Giao diện sáng/tối theo tài khoản (Alpha 13/12): khách mặc định
   // sáng; đã đăng nhập thì áp lựa chọn đã lưu của đúng HS/GV/admin đó;
   // đăng xuất (mất phiên/tài khoản) tự về sáng.
@@ -6002,6 +6034,40 @@ export function App() {
             } : undefined}
           />
         </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
+  const sharedFrameRoute = parseSharedFrameRoute(
+    cleanPublicRoute,
+    typeof window !== "undefined" ? window.location.search : "",
+  );
+  if (sharedFrameRoute) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => {
+            saveShareReturnTo(window.location.pathname + window.location.search);
+            window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login");
+          }}
+          onLibrary={() => {
+            window.location.assign("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+        />
+        <div className="page-wrap">
+          <SharedFrameView
+            route={sharedFrameRoute}
+            studentSession={studentSession || undefined}
+            studentCode={studentCode || undefined}
+            onNavigate={navigatePublicRoute}
+          />
+        </div>
+        <StudentPlusModal sessionToken={studentSession || undefined} accessCode={studentCode || undefined} />
         <CasioDrawer />
         <SiteFooter />
       </div>

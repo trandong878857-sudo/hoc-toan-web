@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
+import {
+  openCasioDrawer,
+  sendCasioHighlight,
+  setActiveCasioShareContext,
+  useCasioEnabled,
+  type CasioModel,
+} from "./CasioDrawer";
+import { ShareFrameButton } from "./ShareFrameButton";
 import {
   buildCasioCalculators,
   CasioKeyStrip,
@@ -225,6 +232,7 @@ export function CasioPracticeLab({
   const handleGuideCard = (card: PracticeDrillCard) => {
     setActiveCardId(card.id);
     setGuidedCardId(card.id);
+    setActiveCasioShareContext({ slug: card.id, title: card.title });
     const activeKeys = resolveCardKeys(card, model);
     // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -327,8 +335,19 @@ export function CasioPracticeLab({
                 className={`casio-lab-card${isActive ? " is-active" : ""}`}
               >
                 <div className="casio-lab-card-head">
-                  <span className="library-chip strong">{card.topic}</span>
-                  {card.badge ? <span className="library-chip">{card.badge}</span> : null}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                    <span className="library-chip strong">{card.topic}</span>
+                    {card.badge ? <span className="library-chip">{card.badge}</span> : null}
+                  </div>
+                  <ShareFrameButton
+                    type="casio"
+                    slug={card.id}
+                    calc={model}
+                    title={card.title}
+                    subtitle={card.topic}
+                    stemTex={card.promptTex}
+                    compact
+                  />
                 </div>
                 <h2><MathText>{card.title}</MathText></h2>
                 <div className="casio-lab-prompt">

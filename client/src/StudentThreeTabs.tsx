@@ -15,6 +15,7 @@ import { SolutionStepTutor } from "./SolutionStepTutor";
 import { BlueprintCaptureModal } from "./StudentCommitmentGate";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { CasioOpenButton } from "./CasioDrawer";
+import { ShareFrameButton } from "./ShareFrameButton";
 import { formatActionError, toast } from "./Toast";
 
 type DashboardData = ApiResponse<typeof api, "getStudentDashboard">;
@@ -401,9 +402,19 @@ export function StudentTodayTab({
                   <article key={q.bankQuestionId} className="today-micro-q">
                     <header>
                       <b>Câu {idx + 1}</b>
-                      <small>
-                        {q.lesson} · Mức {q.level}
-                      </small>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <small>
+                          {q.lesson} · Mức {q.level}
+                        </small>
+                        <ShareFrameButton
+                          type="cau-hoi"
+                          questionId={q.bankQuestionId}
+                          title={`Câu ${idx + 1} · ${q.lesson}`}
+                          subtitle={q.lesson}
+                          stemTex={q.promptTex}
+                          compact
+                        />
+                      </div>
                     </header>
                     <MathText>{q.promptTex}</MathText>
                     {q.questionType === "multiple_choice" && q.options.length > 0 ? (
@@ -987,6 +998,13 @@ function InlineChunkPractice({
                       {item.correct ? "Đúng" : "Chưa đúng"}
                     </span>
                   ) : null}
+                  <ShareFrameButton
+                    type="cau-hoi"
+                    questionId={q.id}
+                    title={`Câu ${idx + 1}`}
+                    stemTex={q.promptTex}
+                    compact
+                  />
                 </header>
                 {q.sharedStemTex ? <MathText>{q.sharedStemTex}</MathText> : null}
                 <MathText>{q.promptTex}</MathText>

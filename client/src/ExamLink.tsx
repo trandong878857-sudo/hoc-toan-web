@@ -25,8 +25,14 @@ import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { PreExamFormulaGate } from "./PreExamFormulaGate";
 import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
-import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
+import {
+  CasioGuideButton,
+  CasioOpenButton,
+  extractCasioKeysFromText,
+  setExamInProgressLock,
+} from "./CasioDrawer";
 import { CasioSkillReferenceStrip } from "./CasioSkillReferenceCard";
+import { ShareFrameButton } from "./ShareFrameButton";
 
 export function parseExamLinkToken(): string {
   try {
@@ -491,6 +497,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   // scoreHidden/visibleAfter; submittedAt/tabSwitchCount chỉ có ở dạng xem lại.
   const [result, setResult] = useState<ExamAttemptSubmitResult | ExamAttemptResult | null>(null);
   const [resultAttemptId, setResultAttemptId] = useState<number | null>(null);
+
+  // Cấm hiển thị nút chia sẻ trên ngăn máy tính Casio khi học sinh đang làm bài kiểm tra chưa nộp
+  useEffect(() => {
+    setExamInProgressLock(!result);
+    return () => setExamInProgressLock(false);
+  }, [result]);
   // AUD-48: lượt đã nộp của chính người dùng này trên link này (đọc từ
   // localStorage khi mở trang, cập nhật mỗi lần nộp/xem lại kết quả).
   const loadSubmittedAttemptId = (): number | null => {
@@ -1159,7 +1171,19 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           return <Fragment key={row.key}>
           {group ? <SharedStemBlock stem={group.stem} start={reviewRows[group.start]?.position ?? row.position} end={reviewRows[group.end]?.position ?? row.position} /> : null}
           <fieldset className={`generated-question ${item?.correct === true ? "correct" : item?.correct === false ? "wrong" : ""}`}>
-            <legend><span>Câu {row.position}</span>{row.question ? <small>{TYPE_LABELS[row.question.questionType]} · Mức {row.question.level}</small> : null}</legend>
+            <legend>
+              <span>Câu {row.position}</span>
+              {row.question ? <small>{TYPE_LABELS[row.question.questionType]} · Mức {row.question.level}</small> : null}
+              {item?.questionKey?.startsWith("bank:") && item.questionId > 0 ? (
+                <ShareFrameButton
+                  type="cau-hoi"
+                  questionId={item.questionId}
+                  title={`Câu ${row.position}`}
+                  stemTex={row.question?.promptTex}
+                  compact
+                />
+              ) : null}
+            </legend>
             {row.question ? <MathText>{row.question.promptTex}</MathText> : null}
             {item ? <div className="generated-solution">
               <b>

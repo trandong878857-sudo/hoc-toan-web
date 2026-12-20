@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePublicComplianceConfig } from "./LegalFooter";
+import { ShareFrameButton } from "./ShareFrameButton";
 import { toast } from "./Toast";
 
 export type CasioModel = "580" | "880";
@@ -8,6 +9,26 @@ export type CasioViewPreset = "fit" | "scroll-100" | "scroll-115";
 const STORAGE_MODEL_KEY = "ht-casio-model";
 const STORAGE_VIEW_KEY = "ht-casio-view-preset";
 const CONTROL_EVENT = "ht-casio-control";
+const SHARE_CTX_EVENT = "ht-casio-share-ctx";
+
+let currentCasioShareCtx: { slug: string; title?: string } | null = null;
+let examInProgressLocked = false;
+
+/** Cập nhật mã kỹ năng Casio đang mở để nút Chia sẻ trên thanh đầu ngăn Máy tính đính đúng link + ?calc=580|880. */
+export function setActiveCasioShareContext(ctx: { slug: string; title?: string } | null): void {
+  currentCasioShareCtx = ctx;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SHARE_CTX_EVENT));
+  }
+}
+
+/** Khóa ẩn tuyệt đối nút Chia sẻ trên ngăn Máy tính khi học sinh đang làm bài kiểm tra/thi tính giờ chưa nộp. */
+export function setExamInProgressLock(locked: boolean): void {
+  examInProgressLocked = Boolean(locked);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SHARE_CTX_EVENT));
+  }
+}
 
 type CasioControlDetail =
   | { action: "open"; model?: CasioModel }
@@ -378,6 +399,17 @@ export function CasioDrawer() {
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(60);
   const [floating, setFloating] = useState<boolean>(false);
   const [peeking, setPeeking] = useState<boolean>(false);
+  const [shareCtx, setShareCtx] = useState<{ slug: string; title?: string } | null>(() => currentCasioShareCtx);
+  const [shareBlockedByExam, setShareBlockedByExam] = useState<boolean>(() => examInProgressLocked);
+
+  useEffect(() => {
+    const sync = () => {
+      setShareCtx(currentCasioShareCtx);
+      setShareBlockedByExam(examInProgressLocked);
+    };
+    window.addEventListener(SHARE_CTX_EVENT, sync);
+    return () => window.removeEventListener(SHARE_CTX_EVENT, sync);
+  }, []);
   const [floatPos, setFloatPos] = useState<{ x: number; y: number }>({ x: 24, y: 64 });
   const [floatSize, setFloatSize] = useState<{ w: number; h: number }>({ w: 396, h: 680 });
 
@@ -945,6 +977,15 @@ export function CasioDrawer() {
             </div>
 
             <div className="casio-head-controls">
+              {!shareBlockedByExam && !(typeof window !== "undefined" && window.location.pathname.startsWith("/thi/")) ? (
+                <ShareFrameButton
+                  type="casio"
+                  slug={shareCtx?.slug || "tk-trung-binh-phuong-sai"}
+                  calc={model}
+                  title={shareCtx?.title || `Hướng dẫn bấm máy Casio ${model === "880" ? "fx-880BTG" : "fx-580VN X"}`}
+                  compact
+                />
+              ) : null}
               {isDesktop && floating ? (
                 <button
                   type="button"
