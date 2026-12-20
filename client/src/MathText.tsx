@@ -44,11 +44,21 @@ function findClosing(value: string, from: number, closing: string) {
   return -1;
 }
 
-/** Chuyển lệnh khoảng trắng TeX (\quad, \qquad) còn sót ngoài toán thành khoảng trắng rộng, tuyệt đối không in thô. */
-function cleanStrayTeXSpacingInText(text: string): string {
+/** Chuyển lệnh khoảng trắng & ký tự thoát văn bản chuẩn LaTeX ngoài vùng toán ($...$) thành ký tự hiển thị sạch. */
+export function cleanStrayTeXSpacingInText(text: string): string {
   return text
     .replace(/\\qquad\b/g, "\u2003\u2003")
-    .replace(/\\quad\b/g, "\u2003");
+    .replace(/\\quad\b/g, "\u2003")
+    .replace(/\\ldots\b/g, "…")
+    .replace(/\\dots\b/g, "…")
+    .replace(/\\&/g, "&")
+    .replace(/\\%/g, "%")
+    .replace(/\\_/g, "_")
+    .replace(/\\#/g, "#")
+    .replace(/\\\$/g, "$")
+    .replace(/~+/g, (m, offset: number, full: string) =>
+      offset > 0 && full[offset - 1] === "/" ? m : " ".repeat(m.length),
+    );
 }
 
 /** Đọc 1 token toán tiếp theo tại vị trí `pos` (trả về vị trí kết thúc mới, hoặc -1 nếu là chữ tiếng Việt/không phải toán). */
@@ -69,8 +79,8 @@ function readMathTokenForward(value: string, pos: number): number {
     }
     const cmd = /^\\(?:[A-Za-z]+|[,;:! {}|])/.exec(value.slice(pos))?.[0];
     if (!cmd) return -1;
-    // Không nuốt lệnh định dạng văn bản thuần
-    if (/^\\(?:textbf|textit|emph|newline)$/.test(cmd)) return -1;
+    // Không nuốt lệnh định dạng văn bản thuần / dấu ba chấm ngoài math
+    if (/^\\(?:textbf|textit|emph|newline|dots|ldots)$/.test(cmd)) return -1;
     let end = pos + cmd.length;
     // Lệnh mở/đóng ngoặc co giãn (\left., \left(, \right|, \big[, \bigl|...) phải nuốt liền dấu ngoặc/delimiter theo sau
     // để không bao giờ tách \left khỏi dấu "." hoặc \right khỏi "|" (lỗi làm vỡ KaTeX & rơi sang merror đen của MathJax).
@@ -165,8 +175,8 @@ function readMathTokenForward(value: string, pos: number): number {
 /** Kiểm tra một đoạn ứng viên toán trần có đủ tín hiệu mạnh để bọc KaTeX (tránh bọc nhầm văn bản thường). */
 function hasStrongMathSignal(candidate: string): boolean {
   if (/\\[A-Za-z]+/.test(candidate)) {
-    // Nếu chỉ có \quad / \qquad mà không có toán gì khác -> không phải công thức
-    const withoutSpaceCmds = candidate.replace(/\\q?quad\b/g, "").trim();
+    // Nếu chỉ có \quad / \qquad / \dots / \ldots mà không có toán gì khác -> không phải công thức
+    const withoutSpaceCmds = candidate.replace(/\\(?:q?quad|l?dots)\b/g, "").trim();
     if (!withoutSpaceCmds) return false;
     return true;
   }
@@ -249,10 +259,9 @@ function splitNakedMath(value: string): MathSegment[] {
   const segments: MathSegment[] = [];
   const pushText = (t: string) => {
     if (!t) return;
-    const cleaned = cleanStrayTeXSpacingInText(t);
     const prev = segments[segments.length - 1];
-    if (prev && prev.kind === "text") prev.value += cleaned;
-    else segments.push({ kind: "text", value: cleaned, display: false });
+    if (prev && prev.kind === "text") prev.value += t;
+    else segments.push({ kind: "text", value: t, display: false });
   };
 
   let cursor = 0;
@@ -266,6 +275,17 @@ function splitNakedMath(value: string): MathSegment[] {
       pushText(value.slice(cursor, urlEnd));
       cursor = urlEnd;
       continue;
+    }
+
+    // Giữ nguyên các ký tự thoát văn bản chuẩn LaTeX (\&, \%, \_, \#, \$, \dots, \ldots) trong luồng văn bản
+    // để không bao giờ bị bộ bắt toán trần nhận nhầm thành chỉ số dưới hay lệnh toán học
+    if (value[cursor] === "\\") {
+      const escMatch = /^\\(?:[&%_#$]|l?dots\b)/.exec(value.slice(cursor));
+      if (escMatch) {
+        pushText(escMatch[0]);
+        cursor += escMatch[0].length;
+        continue;
+      }
     }
 
     // Thử đọc 1 chuỗi toán liên tiếp bắt đầu tại cursor
@@ -317,7 +337,15 @@ function splitNakedMath(value: string): MathSegment[] {
     cursor += 1;
   }
 
-  return segments.length ? segments : [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
+  if (segments.length === 0) {
+    return [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
+  }
+  for (const seg of segments) {
+    if (seg.kind === "text") {
+      seg.value = cleanStrayTeXSpacingInText(seg.value);
+    }
+  }
+  return segments;
 }
 
 export function parseMathTextSegments(value: string, allowTables = true): MathSegment[] {
@@ -459,7 +487,7 @@ function parseTeXInline(value: string): MathSegment[] {
     textStart = cursor;
   }
   flushText(value.length);
-  return segments.length ? segments : [{ kind: "text", value, display: false }];
+  return segments.length ? segments : [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
 }
 
 function renderWithMathJax(value: string, display: boolean) {

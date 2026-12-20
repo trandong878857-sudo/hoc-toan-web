@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import katex from "katex";
 import { parseMathTextSegments } from "./MathText";
+import { stripCasioDisclaimerPrefix } from "./CasioPracticeLab";
 import { normalizeFormulaSummaryTex } from "./AdaptiveWrongHelp";
 
 function assertAllMathRendersWithKatex(input: string) {
@@ -75,5 +76,42 @@ describe("MathText & AdaptiveWrongHelp LaTeX leak protection", () => {
     expect(res.mathSegs.length).toBe(1);
     expect(res.mathSegs[0]!.value).toBe(raw);
     expect(res.textJoined).toBe("");
+  });
+
+  test("Text escapes outside $...$ (\\&, \\%, \\_, \\#, \\$, \\dots, \\ldots, ~) decode cleanly while preserving tabular and $...$ math", () => {
+    const plainEscapes = String.raw`Tỉ lệ 50\% học sinh chọn A \& B\dots`;
+    const segsPlain = parseMathTextSegments(plainEscapes, true);
+    expect(segsPlain.every((s) => s.kind === "text")).toBe(true);
+    expect(segsPlain.map((s) => s.value).join("")).toBe("Tỉ lệ 50% học sinh chọn A & B…");
+
+    const allEscapes = String.raw`Mã \#12, tệp bai\_tap, giá 50\$, 100\%, A \& B, tiếp\ldots~hết`;
+    const segsAll = parseMathTextSegments(allEscapes, true);
+    expect(segsAll.every((s) => s.kind === "text")).toBe(true);
+    expect(segsAll.map((s) => s.value).join("")).toBe("Mã #12, tệp bai_tap, giá 50$, 100%, A & B, tiếp… hết");
+
+    // Bảng tabular vẫn giữ nguyên cấu trúc bảng và dấu & chia cột
+    const withTable = String.raw`\begin{tabular}{c|c} A & B \end{tabular}`;
+    const segsTable = parseMathTextSegments(withTable, true);
+    const tableSeg = segsTable.find((s) => s.kind === "table");
+    expect(tableSeg).toBeDefined();
+    expect(tableSeg?.table?.rows[0]?.cells.map((c) => c.content)).toEqual(["A", "B"]);
+
+    // Công thức bên trong $...$ tuyệt đối không bị sửa ký tự thoát
+    const withMath = String.raw`Cho $x_1 \& x_2$ và 50\% học sinh`;
+    const segsMath = parseMathTextSegments(withMath, true);
+    const mathSeg = segsMath.find((s) => s.kind === "math");
+    expect(mathSeg?.value).toBe(String.raw`x_1 \& x_2`);
+    const textPart = segsMath.filter((s) => s.kind === "text").map((s) => s.value).join("");
+    expect(textPart).toBe("Cho  và 50% học sinh");
+  });
+
+  test("stripCasioDisclaimerPrefix removes duplicated disclaimer headings (both & and \\&)", () => {
+    expect(
+      stripCasioDisclaimerPrefix("Cảnh báo giới hạn & miễn trừ sư phạm: Cần thử nhiều điểm mồi."),
+    ).toBe("Cảnh báo giới hạn & miễn trừ sư phạm: Cần thử nhiều điểm mồi.".replace(/^Cảnh báo giới hạn & miễn trừ sư phạm:\s*/, ""));
+    expect(
+      stripCasioDisclaimerPrefix(String.raw`Cảnh báo giới hạn \& miễn trừ sư phạm: Chỉ áp dụng kiểm chứng nhanh.`),
+    ).toBe("Chỉ áp dụng kiểm chứng nhanh.");
+    expect(stripCasioDisclaimerPrefix("Lưu ý riêng không có tiền tố.")).toBe("Lưu ý riêng không có tiền tố.");
   });
 });

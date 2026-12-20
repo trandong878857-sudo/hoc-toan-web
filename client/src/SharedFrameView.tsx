@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { openCasioDrawer, sendCasioHighlight, setActiveCasioShareContext, type CasioModel } from "./CasioDrawer";
 import { CasioKeyStrip, CasioStepsChips } from "./CasioSkillReferenceCard";
+import { stripCasioDisclaimerPrefix } from "./CasioPracticeLab";
 import { FormulaRowsTable } from "./FormulaHandbook";
 import { MathText } from "./MathText";
 import { ShareFrameButton, type ShareFrameKind } from "./ShareFrameButton";
@@ -361,7 +362,8 @@ export function SharedFrameView({
 
                 {data.warningNote ? (
                   <div className="casio-lab-disclaimer" role="alert" style={{ marginTop: 10 }}>
-                    <b>⚠️ Lưu ý quan trọng:</b> <MathText>{data.warningNote}</MathText>
+                    <b>⚠️ Cảnh báo giới hạn của phép bấm dò:</b>{" "}
+                    <MathText>{stripCasioDisclaimerPrefix(data.warningNote)}</MathText>
                   </div>
                 ) : null}
 

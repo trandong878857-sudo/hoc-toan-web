@@ -36,6 +36,14 @@ interface PracticeDrillCard {
   disclaimerTex?: string;
 }
 
+/** Cắt bỏ tiền tố cảnh báo lặp có sẵn trong DB cũ trước khi gắn nhãn đỏ của thẻ bấm máy. */
+export function stripCasioDisclaimerPrefix(raw: string): string {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^Cảnh\s+báo\s+giới\s+hạn\s*(?:\\?&|và)\s*miễn\s+trừ\s+sư\s+phạm\s*:\s*/i, "")
+    .trim();
+}
+
 function resolveCardKeys(card: PracticeDrillCard, model: CasioModel): string[] {
   const { calculator } = resolveActiveCalculator(card.calculators, model);
   return calculator?.keys ?? [];
@@ -363,7 +371,7 @@ export function CasioPracticeLab({
                 {card.certaintyLevel === "heuristic_warning" && (card.disclaimerShort || card.disclaimerTex) ? (
                   <div className="casio-lab-disclaimer" role="alert">
                     <b>⚠️ Cảnh báo giới hạn của phép bấm dò:</b>{" "}
-                    <MathText>{card.disclaimerTex || card.disclaimerShort || ""}</MathText>
+                    <MathText>{stripCasioDisclaimerPrefix(card.disclaimerTex || card.disclaimerShort || "")}</MathText>
                   </div>
                 ) : card.certaintyLevel === "exact" ? (
                   <p className="casio-lab-exact">✓ Phép tính chính xác chuẩn SGK</p>
