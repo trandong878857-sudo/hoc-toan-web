@@ -160,7 +160,7 @@ function createTestDb() {
       'BM_PAID_12', 'BM_PAID_12', 'bm-paid-12', 'Vận dụng cao 12', 'Tham số m · 9+', 'Dò nghiệm tham số m nâng cao', 12, '580', 'heuristic_warning',
       'Cần thử nhiều điểm mồi x0 để tránh bỏ sót nghiệm.', 'Tìm $m$ để $x^3 - 3x = m$ có 3 nghiệm.', 'MENU 8 -> Table', 'HOME -> Table', '["menu","8"]', '["menu","8"]',
       '$-2 < m < 2$', 'Đọc cực đại/cực tiểu từ bảng Table.', 0, 0,
-      '{"fx580vnx":{"stepsTex":"TABLE 580","keys":["menu","8"],"videoUrl":"/casio-videos/paid-580.mp4"},"fx880btg":{"stepsTex":"TABLE 880","keys":["menu","8"],"videoUrl":"/casio-videos/paid-880.mp4"}}'
+      '{"fx580vnx":{"stepsTex":"Bước 1: Định hướng dò nghiệm bằng bảng giá trị.\\nTABLE 580","keys":["menu","8"],"videoUrl":"/casio-videos/paid-580.mp4"},"fx880btg":{"stepsTex":"Bước 1: Định hướng dò nghiệm bằng bảng giá trị.\\nTABLE 880","keys":["menu","8"],"videoUrl":"/casio-videos/paid-880.mp4"}}'
     );
   `);
 

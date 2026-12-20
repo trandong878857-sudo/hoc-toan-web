@@ -27384,7 +27384,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const quota = checkAndUnlockCasioSkillQuota(db, student.id, args.code);
       if (!quota.allowed) {
         throw new Error(
-          `Em đã dùng hết ${quota.limit} lượt mở khóa miễn phí chuyên đề Casio thực chiến hôm nay. Nâng cấp Học Tốt Plus để mở trọn kho không giới hạn.`,
+          `NEED_PLUS_UPGRADE: Em đã dùng hết ${quota.limit} lượt mở khóa miễn phí chuyên đề Casio thực chiến hôm nay. Nâng cấp Học Tốt Plus để mở trọn kho không giới hạn.`,
         );
       }
       ctx.invalidateQueries();

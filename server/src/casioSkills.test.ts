@@ -70,9 +70,10 @@ describe("casioSkills (migration 0072, RBAC & bulk assignment)", () => {
     expect(countAfterSecond).toBe(7);
 
     const migrationCount = (sqlite.query("SELECT COUNT(*) AS cnt FROM __drizzle_migrations").get() as { cnt: number }).cnt;
-    expect(migrationCount).toBe(2); // 0072 origin + 0073 KNTT hợp nhất
+    expect(migrationCount).toBe(3); // 0072 origin + 0073 KNTT hợp nhất + 0074 phân quyền 3 tầng
 
-    const storefront = await Actions.listCasioSkills.handler(fakeCtx(db, false), { storefrontOnly: true });
+    // Vai owner để đọc đủ steps/tip của seed (khách bị che bài tầng free_member từ migration 0074)
+    const storefront = await Actions.listCasioSkills.handler(fakeCtx(db, true), { storefrontOnly: true });
     expect(storefront.skills.length).toBe(7);
 
     const codes = storefront.skills.map((s) => s.code);
@@ -491,7 +492,9 @@ describe("phân quyền Casio 3 tầng (storefront | free_member | plus) & mở 
   });
 
   test("listCasioSkills che kín dữ liệu khóa với Khách & unlockCasioSkillForToday mở đúng 1 bài Plus/ngày", async () => {
-    const { db } = createMigratedTestDb({ foreignKeys: false });
+    const { sqlite, db } = createMigratedTestDb({ foreignKeys: false });
+    // DB test mặc định commerce_mode=review (mọi HS thành Plus miễn phí) -> chuyển live để kiểm hạn mức Free thật
+    sqlite.exec("UPDATE site_compliance_settings SET commerce_mode = 'live', enable_student_plus_sales = 1 WHERE id = 1");
     const ownerCtx = fakeCtx(db, true);
     const guestCtx = fakeCtx(db, false);
 
