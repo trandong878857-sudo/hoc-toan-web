@@ -255,6 +255,41 @@ export function rewriteCasioIndexHtml(
   #ht-mini-lcd-top:hover {
     background: #0e825f;
   }
+  /* Khóa cử chỉ cuộn/zoom của Android WebView ở chế độ Vừa khít (Fit) để không bị bắn pointercancel giữa cú bấm */
+  html.ht-mode-fit,
+  html.ht-mode-fit body,
+  html.ht-mode-fit #device-stage,
+  html.ht-mode-fit .device-stage,
+  html.ht-mode-fit .calculator,
+  html.ht-mode-fit .device,
+  html.ht-mode-fit #keypad,
+  html.ht-mode-fit .keypad {
+    touch-action: none !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+  }
+  /* Ở chế độ Phóng to dễ bấm (Scroll): giữ cuộn dọc mượt, tắt double-tap zoom */
+  html.ht-mode-scroll #keypad,
+  html.ht-mode-scroll .keypad,
+  html.ht-mode-scroll .key {
+    touch-action: pan-y !important;
+  }
+  /* Đệm nhận chạm vô hình mở rộng lên vùng nhãn SHIFT/ALPHA ngay trên mỗi phím mà không đổi giao diện 1px nào */
+  .calculator .key,
+  .device .key {
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  .calculator .key::after,
+  .device .key::after {
+    content: "";
+    position: absolute;
+    top: -38%;
+    bottom: -14%;
+    left: -9%;
+    right: -9%;
+    background: transparent;
+    pointer-events: auto;
+  }
 </style>
 <script id="ht-casio-patch-script">
 (function () {
@@ -397,8 +432,10 @@ export function rewriteCasioIndexHtml(
 
   // --- 3) Chế độ Fit / Scroll + Zoom nhận qua postMessage({ hocgihocdi: "setViewMode", mode, zoom }) ---
   function getFitEl() {
-    return document.querySelector('#device-stage') || document.querySelector('.calculator') || document.querySelector('.device');
+    return document.querySelector('.calculator') || document.querySelector('#device') || document.querySelector('.device') || document.querySelector('#device-stage');
   }
+
+  var dispatchingFitResize = false;
 
   function applyViewMode(mode, zoom) {
     currentMode = mode === 'scroll' ? 'scroll' : 'fit';
@@ -409,6 +446,11 @@ export function rewriteCasioIndexHtml(
     document.documentElement.classList.toggle('ht-mode-fit', currentMode === 'fit');
     document.documentElement.classList.toggle('ht-mode-scroll', currentMode === 'scroll');
 
+    var stageEl = document.querySelector('#device-stage');
+    if (stageEl) {
+      stageEl.style.transform = '';
+      stageEl.style.transformOrigin = 'top center';
+    }
     var el = getFitEl();
     if (el) {
       el.style.transform = '';
@@ -417,25 +459,254 @@ export function rewriteCasioIndexHtml(
 
     if (currentMode === 'fit') {
       window.scrollTo(0, 0);
-      if (el) {
-        var rect = el.getBoundingClientRect();
-        var vw = Math.max(180, window.innerWidth - 8);
-        var vh = Math.max(240, window.innerHeight - 10);
-        if (rect.width > 0 && rect.height > 0) {
+      if (!dispatchingFitResize) {
+        dispatchingFitResize = true;
+        try {
+          window.dispatchEvent(new Event('resize'));
+        } catch (e) {}
+        dispatchingFitResize = false;
+      }
+      var scheduleRaf = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : function (fn) { return setTimeout(fn, 16); };
+      scheduleRaf(function () {
+        if (currentMode !== 'fit') return;
+        var target = getFitEl();
+        if (!target) return;
+        var rect = target.getBoundingClientRect();
+        var vw = Math.max(180, window.innerWidth - 6);
+        var vh = Math.max(240, window.innerHeight - 6);
+        if (rect.width > 0 && rect.height > vh) {
           var s = Math.min(vw / rect.width, vh / rect.height, 1);
           if (s < 0.995) {
-            el.style.transform = 'scale(' + s.toFixed(4) + ')';
-            el.style.transformOrigin = 'top center';
+            target.style.transform = 'scale(' + s.toFixed(4) + ')';
+            target.style.transformOrigin = 'top center';
           }
         }
-      }
+      });
     }
     updateMiniBarVisibility();
   }
 
   window.addEventListener('resize', function () {
+    if (dispatchingFitResize) return;
     if (currentMode === 'fit') applyViewMode('fit', 1);
   });
+
+  // --- 3b) Xử lý cảm ứng V2: chống nhảy 2 số Android WebView & đón vùng nhãn SHIFT/ALPHA cho phím hàm nhỏ ---
+  (function installHtCasioTouchFixV2() {
+    if (window.__htCasioTouchFixV2) return;
+    window.__htCasioTouchFixV2 = true;
+
+    var activePointers = new Set();
+    var press = null; // { id, key, startX, startY, scrolled }
+    var lastTouchAt = -1e9;
+    var lastSyntheticDispatchAt = -1e9;
+    var lastSyntheticKey = null;
+
+    function getKeypadEl() {
+      return document.getElementById('keypad') || document.querySelector('.keypad');
+    }
+
+    function isDialogOpen() {
+      return Boolean(document.querySelector('dialog[open]'));
+    }
+
+    function isScrollMode() {
+      return document.documentElement.classList.contains('ht-mode-scroll');
+    }
+
+    // Nhận diện phím trực tiếp hoặc bắt từ tính khi tâm ngón tay rơi vào khe chữ sin^-1 / cos^-1 / tan^-1 / e^x ngay trên mặt phím
+    function resolveKeypadKey(clientX, clientY, target) {
+      var keypad = getKeypadEl();
+      if (!keypad || isDialogOpen()) return null;
+
+      var direct = target && target.closest ? target.closest('.key:not(.key-locked)') : null;
+      if (direct && keypad.contains(direct)) return direct;
+
+      // Không can thiệp khi chạm vào màn hình LCD hoặc thanh Mini-LCD
+      var lcd = document.getElementById('screen-wrap') || document.getElementById('lcd') || document.querySelector('.lcd');
+      if (lcd) {
+        var lr = lcd.getBoundingClientRect();
+        if (clientX >= lr.left && clientX <= lr.right && clientY >= lr.top - 4 && clientY <= lr.bottom + 4) {
+          return null;
+        }
+      }
+      var mini = document.getElementById('ht-mini-lcd');
+      if (mini && mini.classList.contains('is-visible')) {
+        var mr = mini.getBoundingClientRect();
+        if (clientY <= mr.bottom + 2) return null;
+      }
+
+      var keys = keypad.querySelectorAll('.key:not(.key-locked)');
+      var bestKey = null;
+      var bestDist = Infinity;
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var r = k.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+
+        // Đệm bất đối xứng theo kích thước thực tế: phía trên đón rộng 44% chiều cao phím (vùng in nhãn phụ), không chồng sang hàng trên
+        var padTop = Math.max(5, r.height * 0.44);
+        var padBottom = Math.max(3, r.height * 0.16);
+        var padX = Math.max(3, r.width * 0.11);
+
+        if (
+          clientX >= r.left - padX &&
+          clientX <= r.right + padX &&
+          clientY >= r.top - padTop &&
+          clientY <= r.bottom + padBottom
+        ) {
+          var dx = Math.max(r.left - clientX, 0, clientX - r.right);
+          var dy = Math.max(r.top - clientY, 0, clientY - r.bottom);
+          var dist = Math.hypot(dx, dy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestKey = k;
+          }
+        }
+      }
+      return bestKey;
+    }
+
+    // Dung sai lăn thịt đầu ngón tay lúc nhấn & nhấc (+14px..22px quanh viền phím) để không hủy oan các phím hàm mỏng
+    function staysWithinSlop(p, clientX, clientY) {
+      var r = p.key.getBoundingClientRect();
+      var slop = Math.max(14, Math.min(22, r.height * 0.55));
+      return (
+        clientX >= r.left - slop &&
+        clientX <= r.right + slop &&
+        clientY >= r.top - slop - 4 &&
+        clientY <= r.bottom + slop
+      );
+    }
+
+    function clearPress() {
+      if (press && press.key) {
+        press.key.classList.remove('touch-pressed');
+      }
+      press = null;
+    }
+
+    function resetAll() {
+      clearPress();
+      activePointers.clear();
+    }
+
+    window.addEventListener('pointerdown', function (e) {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      lastTouchAt = performance.now();
+      activePointers.add(e.pointerId);
+      if (activePointers.size > 1) {
+        clearPress();
+        return;
+      }
+      var key = resolveKeypadKey(e.clientX, e.clientY, e.target);
+      if (!key) return;
+
+      if (!isScrollMode()) {
+        e.preventDefault();
+      }
+      e.stopImmediatePropagation();
+
+      press = {
+        id: e.pointerId,
+        key: key,
+        startX: e.clientX,
+        startY: e.clientY,
+        scrolled: false
+      };
+      key.classList.add('touch-pressed');
+    }, { capture: true, passive: false });
+
+    window.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      if (!press || press.id !== e.pointerId) return;
+      lastTouchAt = performance.now();
+
+      // Ở chế độ Phóng to dễ bấm (Scroll), kéo dọc > 11px là thao tác cuộn thân máy -> nhường cho cuộn trang, không bấm phím
+      if (isScrollMode() && Math.abs(e.clientY - press.startY) > 11) {
+        press.scrolled = true;
+        clearPress();
+        return;
+      }
+
+      if (!staysWithinSlop(press, e.clientX, e.clientY)) {
+        clearPress();
+      }
+      e.stopImmediatePropagation();
+    }, { capture: true, passive: false });
+
+    window.addEventListener('pointerup', function (e) {
+      activePointers.delete(e.pointerId);
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      var now = performance.now();
+      lastTouchAt = now;
+
+      if (!press || press.id !== e.pointerId) return;
+      var p = press;
+      var accept = !p.scrolled && !isDialogOpen() && staysWithinSlop(p, e.clientX, e.clientY);
+      clearPress();
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      if (accept) {
+        lastSyntheticDispatchAt = now;
+        lastSyntheticKey = p.key;
+        p.key.click(); // e.isTrusted === false -> chạy đúng 1 lần qua toàn bộ pipeline phím / SHIFT / ALPHA / đèn dẫn phím
+      }
+    }, { capture: true, passive: false });
+
+    window.addEventListener('pointercancel', function (e) {
+      activePointers.delete(e.pointerId);
+      if (press && press.id === e.pointerId) clearPress();
+    }, { capture: true });
+
+    window.addEventListener('touchstart', function (e) {
+      lastTouchAt = performance.now();
+      if (!isScrollMode() && e.touches.length === 1) {
+        var t = e.touches[0];
+        if (resolveKeypadKey(t.clientX, t.clientY, e.target)) {
+          e.preventDefault();
+        }
+      }
+    }, { capture: true, passive: false });
+
+    window.addEventListener('touchend', function (e) {
+      lastTouchAt = performance.now();
+      if (!isScrollMode() && e.changedTouches.length === 1) {
+        var t = e.changedTouches[0];
+        if (resolveKeypadKey(t.clientX, t.clientY, e.target)) {
+          e.preventDefault();
+        }
+      }
+    }, { capture: true, passive: false });
+
+    // Chặn tuyệt đối click gốc thừa của Android WebView (e.isTrusted === true) theo đồng hồ đơn nhất performance.now()
+    window.addEventListener('click', function (e) {
+      var now = performance.now();
+      var key = (e.target && e.target.closest ? e.target.closest('.key') : null) || resolveKeypadKey(e.clientX, e.clientY, e.target);
+      if (!key) return;
+
+      if (e.isTrusted) {
+        var fromTouch = e.pointerType === 'touch' || e.pointerType === 'pen' || (now - lastTouchAt < 950);
+        if (fromTouch) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+      } else if (key === lastSyntheticKey && (now - lastSyntheticDispatchAt) > 1 && (now - lastSyntheticDispatchAt) < 35) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }, true);
+
+    window.addEventListener('blur', resetAll);
+    window.addEventListener('pagehide', resetAll);
+    document.addEventListener('visibilitychange', resetAll, true);
+  })();
 
   // --- 4) Báo trạng thái focus bàn phím về trang cha để bật/tắt đèn "⌨ Phím số" ---
   function notifyFocus(focused) {
