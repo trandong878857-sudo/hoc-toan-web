@@ -286,15 +286,15 @@ export function CasioOpenButton({
       onClick={() => toggleCasioDrawer()}
     >
       <span aria-hidden="true">🧮</span>
-      <span>{label ?? (compact ? "Máy tính" : "Máy tính (Alt+C)")}</span>
+      <span>{label ?? "Máy tính"}</span>
     </button>
   );
 }
 
-/** Nút "Dẫn phím trên máy" phát sáng tuần tự các phím trên Casio 580 / 880 qua bridge.js. */
+/** Nút "Hướng dẫn bấm máy" phát sáng tuần tự các phím trên Casio 580 / 880 qua bridge.js. */
 export function CasioGuideButton({
   keys,
-  label = "✨ Dẫn phím trên máy",
+  label = "✨ Hướng dẫn bấm máy",
   guideTitle,
   className = "",
 }: {
@@ -471,7 +471,7 @@ export function CasioDrawer() {
   const handleCopyResult = useCallback(() => {
     const win = iframeRefs.current[model]?.contentWindow;
     if (!win) {
-      toast.info("Máy tính đang khởi tạo", "Đợi một chút rồi bấm Chép KQ lại nhé.");
+      toast.info("Máy tính đang khởi tạo", "Đợi một chút rồi bấm Chép kết quả lại nhé.");
       return;
     }
     const reqId = Date.now();
@@ -484,7 +484,7 @@ export function CasioDrawer() {
       if (pendingExportIdRef.current === reqId) {
         pendingExportIdRef.current = null;
         setCopyingResult(false);
-        toast.info("Chưa lấy được kết quả", "Hãy bấm phím = (hoặc EXE) trên máy trước khi bấm Chép KQ nhé.");
+        toast.info("Chưa lấy được kết quả", "Hãy bấm phím = (hoặc EXE) trên máy trước khi bấm Chép kết quả nhé.");
       }
     }, 1800);
     try {
@@ -675,7 +675,7 @@ export function CasioDrawer() {
         }
         const normalized = normalizeCasioExportedResult(msg.data);
         if (!normalized) {
-          toast.info("Màn hình chưa có giá trị số", "Hãy bấm = (hoặc EXE) để ra kết quả rồi bấm Chép KQ nhé.");
+          toast.info("Màn hình chưa có giá trị số", "Hãy bấm = (hoặc EXE) để ra kết quả rồi bấm Chép kết quả nhé.");
           return;
         }
         void copyTextSafe(normalized).then((copied) => {
@@ -721,6 +721,12 @@ export function CasioDrawer() {
         const target = detail.model ?? model;
         if (detail.model) selectModel(detail.model);
         else ensureModelMounted(target);
+        // Trên điện thoại (< 768px): tự động mở rộng bottom-sheet lên 74vh kèm chế độ "fit" (Vừa khít)
+        // để học sinh thấy trọn mặt máy & phím đang nhấp nháy ngay lập tức không bị thanh đáy Safari che khuất.
+        if (typeof window !== "undefined" && window.innerWidth < 768) {
+          setSheetHeightVh(74);
+          selectViewPreset("fit");
+        }
         setDrawerState("open");
 
         if (bridgeReady[target]) {
@@ -753,7 +759,7 @@ export function CasioDrawer() {
       window.removeEventListener(CONTROL_EVENT, onControl);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [enabled, model, bridgeReady, ensureModelMounted, selectModel, postHighlightToModel, sendHello]);
+  }, [enabled, model, bridgeReady, ensureModelMounted, selectModel, selectViewPreset, postHighlightToModel, sendHello]);
 
   const startFloatMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDesktop || !floating) return;
@@ -836,8 +842,8 @@ export function CasioDrawer() {
           width: `${dockWidth}px`,
         }
     : {
-        height: `${sheetHeightVh}vh`,
-        maxHeight: `${sheetHeightVh}dvh`,
+        height: `${sheetHeightVh}dvh`,
+        maxHeight: "88dvh",
       };
 
   return (
@@ -863,7 +869,7 @@ export function CasioDrawer() {
         <button
           type="button"
           className="casio-minimized-pill"
-          title="Mở lại Máy tính Casio đang dùng (Alt+C)"
+          title="Mở lại Máy tính Casio đang dùng (Phím tắt: Alt+C)"
           onClick={() => setDrawerState("open")}
         >
           <span aria-hidden="true">🧮</span>
@@ -933,13 +939,13 @@ export function CasioDrawer() {
                 <button
                   type="button"
                   className={`casio-peek-btn${peeking ? " active" : ""}`}
-                  title="Giữ chuột để làm mờ máy tính (35%) nhìn xuyên đề bài bên dưới"
+                  title="Giữ chuột để nhìn đề bài phía sau máy tính"
                   onPointerDown={() => setPeeking(true)}
                   onPointerUp={() => setPeeking(false)}
                   onPointerLeave={() => setPeeking(false)}
                   onPointerCancel={() => setPeeking(false)}
                 >
-                  👁 Xuyên đề
+                  👁 Xem đề
                 </button>
               ) : null}
               {isDesktop ? (
@@ -964,18 +970,18 @@ export function CasioDrawer() {
               <button
                 type="button"
                 className="casio-min-btn"
-                title="Thu gọn về viên thuốc nổi góc dưới (giữ nguyên biến nhớ & phép tính Ans/Table)"
+                title="Tạm cất máy tính xuống góc màn hình, vẫn giữ phép tính đang bấm"
                 onClick={() => {
                   setIframeFocused(false);
                   setDrawerState("minimized");
                 }}
               >
-                Thu gọn (—)
+                Ẩn tạm
               </button>
               <button
                 type="button"
                 className="casio-icon-btn"
-                title="Đóng máy tính (Alt+C mở lại vẫn giữ nguyên phép tính)"
+                title="Đóng máy tính (Phím tắt: Alt+C mở lại vẫn giữ nguyên phép tính)"
                 onClick={() => {
                   setIframeFocused(false);
                   setDrawerState("closed");
@@ -986,14 +992,14 @@ export function CasioDrawer() {
             </div>
           </div>
 
-          {/* Hàng 2 (Tiện ích gọn): [Vừa khít | 100% | 115%] + [Chép KQ] + Đèn [⌨ Phím số] */}
+          {/* Hàng 2 (Tiện ích gọn): [Trọn máy | Vừa | To rõ] + [Chép kết quả] + Đèn [⌨ Phím số] */}
           <div className="casio-subbar">
-            <div className="casio-scale-group" role="group" aria-label="Chế độ Vừa khít hoặc Phóng rõ cuộn chuột">
+            <div className="casio-scale-group" role="group" aria-label="Chế độ hiển thị máy tính">
               {(
                 [
-                  { id: "fit" as const, label: "Vừa khít", title: "Vừa khít toàn thân máy trong khung" },
-                  { id: "scroll-100" as const, label: "100%", title: "Phóng rõ 100% — lăn chuột hoặc kéo vỏ máy xuống đáy phím" },
-                  { id: "scroll-115" as const, label: "115%", title: "Phóng lớn 115% — lăn chuột hoặc kéo vỏ máy xuống đáy phím" },
+                  { id: "fit" as const, label: "Trọn máy", title: "Hiển thị trọn vẹn toàn thân máy trong khung" },
+                  { id: "scroll-100" as const, label: "Vừa", title: "Cỡ chữ vừa rõ — cuộn lên xuống để bấm từng hàng phím" },
+                  { id: "scroll-115" as const, label: "To rõ", title: "Phóng to rõ — cuộn lên xuống để bấm dễ hơn" },
                 ]
               ).map((item) => (
                 <button
@@ -1016,7 +1022,14 @@ export function CasioDrawer() {
                 title="Chép kết quả hiện hành từ máy tính vào clipboard (chuẩn dấu trừ cho ô Trả lời ngắn)"
                 onClick={handleCopyResult}
               >
-                {copyingResult ? "…" : "📋 Chép KQ"}
+                {copyingResult ? (
+                  "…"
+                ) : (
+                  <>
+                    <span className="casio-copy-full">📋 Chép kết quả</span>
+                    <span className="casio-copy-short">📋 Chép số</span>
+                  </>
+                )}
               </button>
               {isDesktop ? (
                 <span
@@ -1035,13 +1048,13 @@ export function CasioDrawer() {
 
           {activeGuideLabel ? (
             <div className="casio-guide-bar" role="status">
-              <span>✨ {activeGuideLabel} — bấm phím đang phát sáng trên máy</span>
+              <span className="casio-guide-text">✨ Bấm theo phím đang sáng trên máy</span>
               <button
                 type="button"
-                className="text-button"
+                className="text-button casio-guide-stop-btn"
                 onClick={() => postHighlightToModel(model, [])}
               >
-                Tắt dẫn phím
+                Tắt
               </button>
             </div>
           ) : null}

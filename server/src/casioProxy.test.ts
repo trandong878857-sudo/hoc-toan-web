@@ -66,9 +66,11 @@ describe("casioProxy", () => {
     expect(out).toContain("MutationObserver");
     expect(out).toContain("window.scrollBy");
     expect(out).toContain("setViewMode");
-    // Vá lỗi regex mất chữ 's' (sin, cos, Ans) trên Gương Mini-LCD
+    // Vá lỗi regex mất chữ 's' (sin, cos, Ans) trên Gương Mini-LCD & nhãn tiếng Việt thân thiện
     expect(out).not.toContain("/s+/g");
     expect(out).toContain("[ \\t\\r\\n]+");
+    expect(out).toContain("↑ Lên màn hình");
+    expect(out).not.toContain("↑ Đỉnh LCD");
   });
 
   test("công tắc Casio tách độc lập hoàn toàn với chế độ duyệt Bộ Công Thương", () => {

@@ -8361,16 +8361,98 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   background: color-mix(in srgb, #f59e0b 14%, var(--surface));
   border-bottom: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: #92400e;
   flex-shrink: 0;
+  white-space: nowrap;
+}
+.casio-guide-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.casio-guide-stop-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.casio-copy-short {
+  display: none;
 }
 [data-theme="dark"] .casio-guide-bar {
   color: #fde68a;
+}
+/* Tối ưu tối đa diện tích mặt máy Casio trên điện thoại (< 768px) */
+@media (max-width: 767px) {
+  .casio-drawer {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .casio-sheet-handle {
+    padding: 4px 0 2px;
+  }
+  .casio-sheet-handle-pill {
+    width: 36px;
+    height: 3.5px;
+  }
+  .casio-drawer-head {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .casio-model-tabs {
+    padding: 1.5px;
+    border-radius: 8px;
+  }
+  .casio-model-tabs button {
+    padding: 3px 7px;
+    font-size: 0.72rem;
+    border-radius: 6px;
+  }
+  .casio-min-btn {
+    padding: 3px 6px;
+    font-size: 0.7rem;
+  }
+  .casio-icon-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 0.76rem;
+    border-radius: 6px;
+  }
+  .casio-subbar {
+    padding: 3px 8px;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .casio-scale-group button {
+    padding: 3px 6px;
+    font-size: 0.68rem;
+  }
+  .casio-copy-btn {
+    padding: 3px 7px;
+    font-size: 0.69rem;
+    border-radius: 6px;
+  }
+  .casio-guide-bar {
+    padding: 3px 8px;
+    gap: 6px;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .casio-guide-stop-btn {
+    padding: 1px 6px;
+    font-size: 0.72rem;
+    min-height: 22px;
+  }
+}
+@media (max-width: 399px) {
+  .casio-copy-full {
+    display: none;
+  }
+  .casio-copy-short {
+    display: inline;
+  }
 }
 .casio-stage-viewport {
   position: relative;
@@ -8714,4 +8796,488 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   margin: 0;
   font-size: 0.85rem;
   color: var(--dim);
+}
+
+/* ===== Quản trị mặt tiền: Kỳ thi động, Chân trang 1 nguồn & Quét RSS ===== */
+.site-admin-subpanel {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.site-admin-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.site-admin-subhead h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.site-admin-subhead p {
+  margin: 0;
+}
+.exam-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.exam-admin-item {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.exam-admin-item.is-hidden {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.exam-admin-item-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.exam-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 12px;
+}
+.site-admin-rss-bar {
+  margin: 16px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.site-admin-rss-bar p {
+  margin: 3px 0 0;
+}
+.exam-countdown-card.is-hidden-card {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.exam-card-hidden-badge {
+  font-weight: 600;
+  color: var(--dim);
+}
+
+
+/* ===== Bài tập nền bấm máy SGK & Tham chiếu lớp bấm hàng loạt (migration 0072) ===== */
+.casio-ref-strip {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.casio-ref-strip.compact {
+  padding: 8px 10px;
+  margin-top: 8px;
+}
+.casio-ref-strip-label {
+  font-size: 0.84rem;
+  font-weight: 750;
+  color: var(--text);
+}
+.casio-ref-strip-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.casio-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms ease, border-color 140ms ease;
+}
+.casio-ref-chip:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.casio-ref-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+.casio-ref-modal {
+  width: min(680px, 100%);
+  max-height: 88dvh;
+  overflow-y: auto;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.28);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.casio-ref-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.casio-ref-modal-head h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.35;
+}
+.casio-ref-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.casio-ref-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.casio-ref-section-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.casio-ref-model-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.casio-ref-tip {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #f59e0b 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+.casio-ref-video-frame,
+.casio-ref-video-el {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #0f172a;
+}
+.casio-ref-video-frame {
+  aspect-ratio: 16 / 9;
+}
+.casio-ref-video-el {
+  max-height: 320px;
+}
+.casio-ref-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* Question Bank Casio Skills Manager & Bulk Assignment */
+.casio-skills-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.casio-skills-manager-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.casio-skill-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.casio-skill-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px 14px;
+}
+.casio-skill-anchor-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  font-size: 0.86rem;
+}
+.casio-skill-owner-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.casio-skill-preview {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.casio-skills-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+.casio-skill-admin-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.casio-skill-admin-card.is-storefront {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+.casio-skill-admin-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.casio-skill-code {
+  font-size: 0.74rem;
+  color: var(--dim);
+  background: var(--surface-2);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.casio-skill-picker-field {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.casio-skill-picker-field legend {
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 0 6px;
+}
+.casio-skill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.casio-skill-pick-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.casio-skill-pick-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  font-weight: 750;
+}
+
+.bank-casio-badge {
+  background: color-mix(in srgb, #0ea5e9 15%, var(--surface)) !important;
+  color: #0369a1 !important;
+  border: 1px solid color-mix(in srgb, #0ea5e9 38%, var(--border));
+  font-weight: 750;
+}
+[data-theme="dark"] .bank-casio-badge {
+  color: #7dd3fc !important;
+}
+
+.bulk-casio-picker {
+  margin: 8px 0 12px;
+}
+.bulk-casio-checklist {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 2px;
+}
+.bulk-casio-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.bulk-casio-item.is-checked {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.bulk-casio-item span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85rem;
+}
+.bulk-casio-item small {
+  color: var(--dim);
+  font-size: 0.76rem;
+}
+
+
+/* ===== Công cụ Quét 83 bài SGK Kết nối tri thức & AI soạn cách bấm Casio (Phần 3) ===== */
+.kntt-scanner-panel {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kntt-scanner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kntt-scanner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.kntt-scanner-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+.kntt-scanner-stats b {
+  color: var(--text);
+}
+.kntt-scanner-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kntt-scanner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kntt-scan-card {
+  padding: 13px 15px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kntt-scan-card.is-covered {
+  border-color: color-mix(in srgb, #10b981 45%, var(--border));
+}
+.kntt-scan-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kntt-candidate-box {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.kntt-candidate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.83rem;
+}
+.kntt-candidate-head select {
+  font-size: 0.82rem;
+  padding: 4px 8px;
+}
+.kntt-draft-review {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kntt-draft-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+.kntt-draft-approve-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }

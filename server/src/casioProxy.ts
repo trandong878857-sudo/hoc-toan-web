@@ -275,7 +275,7 @@ export function rewriteCasioIndexHtml(
   var topBtn = document.createElement('button');
   topBtn.id = 'ht-mini-lcd-top';
   topBtn.type = 'button';
-  topBtn.textContent = '↑ Đỉnh LCD';
+  topBtn.textContent = '↑ Lên màn hình';
   topBtn.addEventListener('click', function () {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });

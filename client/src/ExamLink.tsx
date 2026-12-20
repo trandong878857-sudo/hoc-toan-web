@@ -26,6 +26,7 @@ import { PreExamFormulaGate } from "./PreExamFormulaGate";
 import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
 import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
+import { CasioSkillReferenceStrip } from "./CasioSkillReferenceCard";
 
 export function parseExamLinkToken(): string {
   try {
@@ -1195,6 +1196,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                       sessionToken={sessionToken || undefined}
                       accessCode={studentAccessCode || undefined}
                     />
+                    <CasioSkillReferenceStrip skillCodes={item.casioSkillCodes} />
                   </>;
                 }
                 if (item.explanationLocked && item.questionKey) {
@@ -1232,6 +1234,9 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                 }
                 return null;
               })() : null}
+              {!hideThisAnswer && !rapidLocked && !item.explanationTex && !(item.questionKey ? unlockedExplanations[item.questionKey] : "") && item.casioSkillCodes?.length ? (
+                <CasioSkillReferenceStrip skillCodes={item.casioSkillCodes} />
+              ) : null}
               {!hideThisAnswer && item.correct === false ? <AdaptiveWrongHelp questionId={item.questionId} adaptive={item.adaptive} accessCode={studentAccessCode || undefined} sessionToken={sessionToken || undefined} /> : null}
             </div> : <p className="form-note">Chưa có kết quả chấm cho câu này.</p>}
           </fieldset></Fragment>;

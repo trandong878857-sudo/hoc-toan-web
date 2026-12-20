@@ -37,6 +37,21 @@ import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
 import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./ExamLibrary";
 import { FloatingBackButton } from "./FloatingBack";
 import ExamCountdown from "./ExamCountdown";
+import {
+  DEFAULT_DYNAMIC_EXAM_CARDS,
+  EditableSiteBlock,
+  parseExamCardsFromBlocks,
+  SITE_ADMIN_EDITABLE_KEYS,
+  SITE_BLOCK_LABELS,
+  siteApi,
+  siteBlockInfo,
+  SiteSection,
+  useSiteContent,
+  type DynamicExamCard,
+  type SiteBlock,
+  type SiteBlockKey,
+  type SiteNewsAdminItem,
+} from "./SiteBlocks";
 import LibraryStats from "./LibraryStats";
 import LearningTree, { courseGradeCode } from "./LearningTree";
 import { resolveBuyPanelState } from "./buyFlow";
@@ -227,171 +242,8 @@ function Field({ label, children, hint, error, errorId, required = false }: { la
 }
 
 
-// ===== Mặt tiền động (giai đoạn 1): khối nội dung + tin + số liệu =====
-// Contract máy chủ (làm song song): getSiteContent / saveSiteBlock /
-// listSiteNewsAdmin / saveSiteNews / deleteSiteNews / suggestSiteNews.
-// api tự sinh kiểu từ server/src/actions.ts nên khi máy chủ chưa có các
-// action này, gọi thẳng api.xxx sẽ lỗi biên dịch — cast qua interface cục
-// bộ dưới đây để client biên dịch được trước/sau khi máy chủ xong, và
-// chạy được ngay khi action lên. Lỗi tải nội dung thì mặt tiền dùng chữ
-// mặc định bên dưới, không trắng trang.
-type SiteBlockKey = "heroSection" | "featuresSection" | "examSection" | "newsSection" | "librarySection" | "howSection" | "footerSection" | "headerBrand" | "headerSub" | "navLogin" | "navCourses" | "navLibrary" | "heroTag" | "heroTitle" | "heroIntro" | "feature1Title" | "feature1Text" | "feature2Title" | "feature2Text" | "feature3Title" | "feature3Text" | "examTitle" | "examCard1Name" | "examCard2Name" | "examCard3Name" | "examCard4Name" | "newsTitle" | "newsEmpty" | "libraryTitle" | "introInfo" | "statExamLabel" | "statQuestionLabel" | "statBankLabel" | "statVideoLabel" | "statCourseLabel" | "statGraduationLabel" | "statVactLabel" | "statHscaLabel" | "libraryButton" | "howTitle" | "step1Title" | "step1Text" | "step2Title" | "step2Text" | "step3Title" | "step3Text" | "step4Title" | "step4Text" | "refundLinkText" | "courseInfo" | "footerBrand" | "footerTeam" | "businessInfo" | "footerNote" | "contactTitle" | "contactEmail" | "contactPhone" | "footerTermsLabel" | "footerPrivacyLabel" | "footerRefundLabel";
-type SiteBlock = { key: string; value: string; visible: boolean };
-type SiteNewsItem = { id: number; title: string; body: string; source: string; sourceUrl: string; publishedAt: number | string | null };
-type SiteNewsAdminItem = SiteNewsItem & { status: string };
-type SiteStats = { examCount: number; questionCount: number; bankQuestionCount: number; videoCount: number; courseCount: number; graduationExamCount: number; vactExamCount: number; hscaExamCount?: number };
-type SiteContent = { blocks: SiteBlock[]; news: SiteNewsItem[]; stats: SiteStats };
-interface SiteApi {
-  getSiteContent: (args: Record<string, never>) => Promise<SiteContent>;
-  saveSiteBlock: (args: { key: SiteBlockKey; value: string; visible: boolean }) => Promise<unknown>;
-  listSiteNewsAdmin: (args: Record<string, never>) => Promise<{ news: SiteNewsAdminItem[] }>;
-  saveSiteNews: (args: { id?: number; title: string; body: string; source: string; sourceUrl: string; status: string }) => Promise<unknown>;
-  deleteSiteNews: (args: { id: number }) => Promise<unknown>;
-  suggestSiteNews: (args: { topic: string }) => Promise<unknown>;
-}
-const siteApi = api as unknown as SiteApi;
-
-const SITE_BLOCK_LABELS: Record<SiteBlockKey, string> = {
-  heroSection: "Mục · Giới thiệu đầu trang",
-  featuresSection: "Mục · Thẻ tính năng",
-  examSection: "Mục · Kỳ thi sắp tới",
-  newsSection: "Mục · Tin tức thi cử",
-  librarySection: "Mục · Thư viện đề thi",
-  howSection: "Mục · Mua khóa học 4 bước",
-  footerSection: "Mục · Chân trang",
-  headerBrand: "Đầu trang · Tên phụ (không hiện ở header)",
-  headerSub: "Đầu trang · Tên web",
-  navLogin: "Đầu trang · Nút đăng nhập/đăng ký",
-  navCourses: "Đầu trang · Nút Khóa học",
-  navLibrary: "Đầu trang · Nút Thư viện",
-  heroTag: "Giới thiệu · Nhãn nhỏ",
-  heroTitle: "Giới thiệu · Tiêu đề chính",
-  heroIntro: "Giới thiệu · Đoạn giới thiệu",
-  feature1Title: "Thẻ tính năng 1 · Tiêu đề",
-  feature1Text: "Thẻ tính năng 1 · Nội dung",
-  feature2Title: "Thẻ tính năng 2 · Tiêu đề",
-  feature2Text: "Thẻ tính năng 2 · Nội dung",
-  feature3Title: "Thẻ tính năng 3 · Tiêu đề",
-  feature3Text: "Thẻ tính năng 3 · Nội dung",
-  examTitle: "Kỳ thi · Tiêu đề mục",
-  examCard1Name: "Kỳ thi · Tên thẻ 1",
-  examCard2Name: "Kỳ thi · Tên thẻ 2",
-  examCard3Name: "Kỳ thi · Tên thẻ 3",
-  examCard4Name: "Kỳ thi · Tên thẻ 4",
-  newsTitle: "Tin tức · Tiêu đề mục",
-  newsEmpty: "Tin tức · Chữ khi chưa có tin",
-  libraryTitle: "Thư viện · Tiêu đề mục",
-  introInfo: "Thư viện · Giới thiệu chung",
-  statExamLabel: "Thư viện · Nhãn số đề thi",
-  statQuestionLabel: "Thư viện · Nhãn số câu hỏi",
-  statBankLabel: "Thư viện · Nhãn câu ngân hàng",
-  statVideoLabel: "Thư viện · Nhãn số video",
-  statCourseLabel: "Thư viện · Nhãn số khóa học",
-  statGraduationLabel: "Thư viện · Nhãn đề tốt nghiệp",
-  statVactLabel: "Thư viện · Nhãn đề V-ACT",
-  statHscaLabel: "Thư viện · Nhãn đề H-SCA",
-  libraryButton: "Thư viện · Nút vào thư viện",
-  howTitle: "Mua khóa · Tiêu đề mục",
-  step1Title: "Mua khóa · Bước 1 tiêu đề",
-  step1Text: "Mua khóa · Bước 1 nội dung",
-  step2Title: "Mua khóa · Bước 2 tiêu đề",
-  step2Text: "Mua khóa · Bước 2 nội dung",
-  step3Title: "Mua khóa · Bước 3 tiêu đề",
-  step3Text: "Mua khóa · Bước 3 nội dung",
-  step4Title: "Mua khóa · Bước 4 tiêu đề",
-  step4Text: "Mua khóa · Bước 4 nội dung",
-  refundLinkText: "Mua khóa · Chữ link hoàn tiền",
-  courseInfo: "Trang Khóa học · Thông tin khóa học",
-  footerBrand: "Chân trang · Tên web",
-  footerTeam: "Chân trang · Đơn vị vận hành",
-  businessInfo: "Chân trang · Đăng ký kinh doanh / Thông báo website bán hàng Bộ Công Thương",
-  footerNote: "Chân trang · Ghi chú bản quyền",
-  contactTitle: "Chân trang · Tiêu đề liên hệ",
-  contactEmail: "Chân trang · Email liên hệ",
-  contactPhone: "Chân trang · Số điện thoại liên hệ",
-  footerTermsLabel: "Chân trang · Link Điều khoản",
-  footerPrivacyLabel: "Chân trang · Link Riêng tư",
-  footerRefundLabel: "Chân trang · Link Hoàn tiền",
-};
-const SITE_BLOCK_KEYS = Object.keys(SITE_BLOCK_LABELS) as SiteBlockKey[];
-const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
-  heroSection: "Giới thiệu đầu trang",
-  featuresSection: "Thẻ tính năng",
-  examSection: "Kỳ thi sắp tới",
-  newsSection: "Tin tức thi cử",
-  librarySection: "Thư viện đề thi",
-  howSection: "Mua khóa học 4 bước",
-  footerSection: "Chân trang",
-  headerBrand: "Học Gì Học Đi",
-  headerSub: "Học Gì Học Đi — Học Toán Online",
-  navLogin: "Đăng nhập/Đăng ký",
-  navCourses: "Khóa học",
-  navLibrary: "Thư viện",
-  heroTag: "Nền tảng Toán THPT thích ứng · Lớp 10–11–12 & V-ACT",
-  heroTitle: "Luyện đề Toán THPT chuẩn trường & ĐGNL — AI sửa lỗi sai, tích hợp Casio 580/880.",
-  heroIntro: "Kho 24.000+ câu hỏi & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.",
-  feature1Title: "Luyện đề thích ứng 24.000+ câu",
-  feature1Text: "Đề thật các trường THPT, thi thử Tốt nghiệp & V-ACT đã qua kiểm duyệt — chấm điểm tự động, lọc đúng khối lớp và chỉ rõ lỗ hổng kiến thức.",
-  feature2Title: "Gia sư AI Hỏi liền & Casio 580/880",
-  feature2Text: "Chụp ảnh bài tập hoặc hỏi bằng giọng nói để AI giảng chậm từng bước; bấm máy tính Casio fx-580VN X & fx-880BTG ngay trên cùng màn hình.",
-  feature3Title: "Lộ trình 90 giây & Video bài giảng",
-  feature3Text: "Khởi động 6 công thức trọng tâm trong 90 giây trước giờ làm bài, kết hợp video bài giảng & bài giải chi tiết bám sát tiến độ trên trường.",
-  examTitle: "Kỳ thi sắp tới",
-  examCard1Name: "V-ACT 2027 — Đợt 1",
-  examCard2Name: "V-ACT 2027 — Đợt 2",
-  examCard3Name: "Đánh giá năng lực chuyên biệt (H-SCA) 2027",
-  examCard4Name: "Thi tốt nghiệp THPT 2027",
-  newsTitle: "Tin tức thi cử",
-  newsEmpty: "Chưa có tin thi cử mới. Tin đã kiểm chứng nguồn chính thức sẽ hiện tại đây.",
-  libraryTitle: "Thư viện đề thi",
-  introInfo: "Thư viện đề thi và ngân hàng câu hỏi được biên soạn cho học sinh THPT ôn tập, luyện thi tốt nghiệp và V-ACT. Số liệu trên trang do hệ thống tự đếm từ dữ liệu thật.",
-  statExamLabel: "đề thi trong thư viện",
-  statQuestionLabel: "câu hỏi trong các đề thi",
-  statBankLabel: "câu hỏi trong ngân hàng đề",
-  statVideoLabel: "video bài giảng / bài giải",
-  statCourseLabel: "khóa học",
-  statGraduationLabel: "đề thi thử tốt nghiệp THPT",
-  statVactLabel: "đề V-ACT (đánh giá năng lực)",
-  statHscaLabel: "đề ĐGNL chuyên biệt (H-SCA)",
-  libraryButton: "Vào thư viện đề thi →",
-  howTitle: "Mua khóa học bằng mã kích hoạt — 4 bước",
-  step1Title: "1. Chọn khóa học",
-  step1Text: "Bấm “Khóa học” trên thanh menu để xem giá và lộ trình bài học.",
-  step2Title: "2. Mua khóa học",
-  step2Text: "Bấm “Mua khóa học”, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn mua rồi chuyển khoản đúng số tiền và đúng nội dung mã đơn. Đơn vị vận hành đối chiếu và xác nhận thủ công.",
-  step3Title: "3. Nhận mã kích hoạt",
-  step3Text: "Đơn vị vận hành đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của bạn.",
-  step4Title: "4. Mở khóa học",
-  step4Text: "Đăng nhập ở cổng học sinh rồi nhập mã kích hoạt trong email vào khóa học là mở ngay.",
-  refundLinkText: "Xem Chính sách hoàn tiền trước khi mua.",
-  courseInfo: "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.",
-  footerBrand: "Học Gì Học Đi — Học Toán Online",
-  footerTeam: "Đội ngũ Học Gì Học Đi",
-  businessInfo: "",
-  footerNote: "© Đội ngũ Học Gì Học Đi — hocgihocdi.online. Khóa học Toán trực tuyến ghi sẵn cho học sinh THPT tự học.",
-  contactTitle: "Liên hệ",
-  contactEmail: "lienhe@hocgihocdi.online",
-  contactPhone: "",
-  footerTermsLabel: "Điều khoản sử dụng",
-  footerPrivacyLabel: "Chính sách quyền riêng tư",
-  footerRefundLabel: "Chính sách hoàn tiền",
-};
-
-function useSiteContent() {
-  return useQuery({
-    queryKey: ["site-content"],
-    queryFn: () => siteApi.getSiteContent({}),
-    staleTime: 60 * 1000,
-    retry: false,
-  });
-}
-
-function siteBlockInfo(blocks: SiteBlock[] | undefined, key: SiteBlockKey): { value: string; visible: boolean } {
-  const found = blocks?.find((block) => block.key === key);
-  if (!found) return { value: SITE_BLOCK_DEFAULTS[key], visible: true };
-  return { value: found.value ?? "", visible: found.visible !== false };
-}
-
+// ===== Mặt tiền động: helper ngày + chuẩn hóa chữ công khai =====
+// Toàn bộ định nghĩa SiteBlock / EditableSiteBlock / SiteSection nằm tập trung tại ./SiteBlocks.tsx.
 function formatSiteDate(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === "") return "";
   const date = new Date(value);
@@ -407,86 +259,6 @@ function normalizePublicText(value: string): string {
     .replace(/(\p{L})(\d)/gu, "$1 $2")
     .replace(/\s{2,}/g, " ")
     .trim();
-}
-
-// Khối chữ mặt tiền sửa tại chỗ: người ngoài chỉ thấy chữ (ẩn khi
-// visible=false hoặc trống); chủ sở hữu xem trước thì nhấp đúp để sửa
-// (textarea/input + Lưu/Hủy + bật/tắt hiện). Khối đang ẩn/trống vẫn hiện
-// ô dashed cho chủ sở hữu để mở lại được.
-function EditableSiteBlock({ blockKey, blocks, editable = false, as = "p", className, multiline = true, linkType }: {
-  blockKey: SiteBlockKey;
-  blocks?: SiteBlock[];
-  editable?: boolean;
-  as?: "h1" | "h2" | "p" | "div" | "span";
-  className?: string;
-  multiline?: boolean;
-  linkType?: "email" | "phone";
-}) {
-  const queryClient = useQueryClient();
-  const info = siteBlockInfo(blocks, blockKey);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [draftVisible, setDraftVisible] = useState(true);
-  const save = useMutation({
-    mutationFn: (args?: { value: string; visible: boolean }) => siteApi.saveSiteBlock({ key: blockKey, value: args ? args.value : draft.trim(), visible: args ? args.visible : draftVisible }),
-    onSuccess: async () => { setEditing(false); await queryClient.invalidateQueries({ queryKey: ["site-content"] }); toast.success("Đã lưu khối nội dung", SITE_BLOCK_LABELS[blockKey]); },
-    onError: (error) => toast.fromError(error, "Không lưu được khối nội dung"),
-  });
-  const startEdit = () => { setDraft(info.value); setDraftVisible(info.visible); setEditing(true); };
-  if (editing) {
-    return <div className="site-block-editor">
-      <b>{SITE_BLOCK_LABELS[blockKey]}{blockKey === "contactEmail" ? <> <span className="required-mark" aria-hidden="true">*</span></> : null}</b>
-      {multiline
-        ? <textarea data-vn-ime rows={4} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[blockKey]} autoFocus />
-        : <input data-vn-ime value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[blockKey]} autoFocus />}
-      <label className="checkbox-row"><input type="checkbox" checked={draftVisible} onChange={(e) => setDraftVisible(e.target.checked)} /> Hiện khối này trên mặt tiền</label>
-      {save.error ? <p className="error">{formatActionError(save.error)}</p> : null}
-      <div className="row-actions">
-        <button type="button" className="primary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>{save.isPending ? "Đang lưu…" : "Lưu"}</button>
-        <button type="button" className="secondary" disabled={save.isPending} onClick={() => setEditing(false)}>Hủy</button>
-      </div>
-    </div>;
-  }
-  if (!editable && (!info.visible || !info.value.trim())) return null;
-  const Tag = as;
-  const toggleButton = editable ? <button type="button" className="site-block-toggle" disabled={save.isPending || blockKey === "contactEmail"} title={blockKey === "contactEmail" ? "Email liên hệ luôn hiện — không tắt được" : info.visible ? "Ẩn nội dung này khỏi mặt tiền khách xem" : "Hiện nội dung này trên mặt tiền"} onClick={() => save.mutate({ value: info.value, visible: !info.visible })}>{info.visible ? "Đang hiện · Ẩn" : "Đang ẩn · Hiện"}</button> : null;
-  if (editable && (!info.visible || !info.value.trim())) {
-    return <div className="site-block-hidden">
-      <span role="button" tabIndex={0} title="Nhấp đúp để sửa khối này" onDoubleClick={startEdit} onKeyDown={(e) => { if (e.key === "Enter") startEdit(); }}>{SITE_BLOCK_LABELS[blockKey]} — đang {info.visible ? "trống" : "ẩn"} (nhấp đúp để sửa)</span>
-      {toggleButton}
-    </div>;
-  }
-  const content = !editable && linkType === "email"
-    ? <a href={`mailto:${info.value.trim()}`}>{info.value.trim()}</a>
-    : !editable && linkType === "phone"
-      ? <a href={`tel:${info.value.replace(/[^\d+]/g, "")}`}>{info.value.trim()}</a>
-      : info.value;
-  const tag = <Tag
-    className={editable ? `${className ?? ""} site-block-editable`.trim() : className}
-    title={editable ? "Nhấp đúp để sửa khối này" : undefined}
-    onDoubleClick={editable ? startEdit : undefined}
-  >{content}</Tag>;
-  return editable ? <span className="site-block-wrap">{tag}{toggleButton}</span> : tag;
-}
-
-// Mục mặt tiền: admin thấy thanh tên mục + nút bật/tắt NGAY KẾ BÊN mục;
-// tắt thì khách không thấy cả mục, admin vẫn thấy mờ để mở lại.
-function SiteSection({ sectionKey, label, blocks, editable = false, className, id, ariaLabel, children }: {
-  sectionKey: SiteBlockKey; label: string; blocks?: SiteBlock[]; editable?: boolean;
-  className?: string; id?: string; ariaLabel?: string; children: ReactNode;
-}) {
-  const queryClient = useQueryClient();
-  const info = siteBlockInfo(blocks, sectionKey);
-  const toggle = useMutation({
-    mutationFn: () => siteApi.saveSiteBlock({ key: sectionKey, value: info.value || label, visible: !info.visible }),
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["site-content"] }); toast.success(info.visible ? "Đã ẩn mục khỏi mặt tiền" : "Đã hiện mục trên mặt tiền", label); },
-    onError: (error) => toast.fromError(error, "Không đổi được trạng thái mục"),
-  });
-  if (!editable && !info.visible) return null;
-  return <section id={id} className={`${className ?? ""}${editable && !info.visible ? " site-section-hidden" : ""}`.trim()} aria-label={ariaLabel ?? label}>
-    {editable ? <div className="site-section-bar"><span>Mục: {label}{info.visible ? "" : " — đang ẩn với khách"}</span><button type="button" className="site-block-toggle" disabled={toggle.isPending} onClick={() => toggle.mutate()}>{info.visible ? "Đang hiện · Ẩn mục" : "Đang ẩn · Hiện mục"}</button></div> : null}
-    {children}
-  </section>;
 }
 
 // Link thường dưới nút đăng nhập (không ô tick bắt buộc — ô tick chỉ ở
@@ -550,56 +322,36 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
       window.location.assign("/luyen-bam-may");
     }
   };
+  const showNav = (key: SiteBlockKey) => editable || siteBlockInfo(blocks, key).visible;
   const goShuffle = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return <header className="public-header">
     <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi — Học Toán Online, về trang chính">
       <span className="public-logo" aria-hidden="true">∑</span>
-      <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" /></span>
+      <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" multiline={false} /></span>
     </button>
     <nav className="public-nav" aria-label="Menu mặt tiền">
-      <div className="public-auth-menu" ref={authMenuRef}>
-        <button type="button" className="primary public-login-button" aria-haspopup="menu" aria-expanded={authMenuOpen} onClick={() => setAuthMenuOpen((value) => !value)}><EditableSiteBlock blockKey="navLogin" blocks={blocks} editable={editable} as="span" /><span aria-hidden="true">▾</span></button>
-        {authMenuOpen ? <div className="public-auth-dropdown" role="menu" aria-label="Đăng nhập hoặc đăng ký">
-          <button type="button" role="menuitem" onClick={() => chooseAuth("login")}>Đăng nhập</button>
-          <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
-        </div> : null}
-      </div>
-      <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" /></button>
-      {casioVisible ? <button type="button" className="public-nav-link" onClick={goCasioLab}>🧮 Phòng bấm máy</button> : null}
-      {hideSalesUi ? null : <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" /></button>}
-      <button type="button" className="public-nav-link" onClick={goShuffle}>Trộn đề (GV)</button>
-      {hideSalesUi ? null : <a className="public-nav-link" href="/bang-gia">Bảng giá</a>}
+      {showNav("navLogin") ? (
+        <div className="public-auth-menu" ref={authMenuRef}>
+          <button type="button" className="primary public-login-button" aria-haspopup="menu" aria-expanded={authMenuOpen} onClick={() => setAuthMenuOpen((value) => !value)}><EditableSiteBlock blockKey="navLogin" blocks={blocks} editable={editable} as="span" multiline={false} /><span aria-hidden="true">▾</span></button>
+          {authMenuOpen ? <div className="public-auth-dropdown" role="menu" aria-label="Đăng nhập hoặc đăng ký">
+            <button type="button" role="menuitem" onClick={() => chooseAuth("login")}>Đăng nhập</button>
+            <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
+          </div> : null}
+        </div>
+      ) : null}
+      {showNav("navLibrary") ? <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
+      {casioVisible && showNav("navCasio") ? <button type="button" className="public-nav-link" onClick={goCasioLab}><EditableSiteBlock blockKey="navCasio" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
+      {!hideSalesUi && showNav("navCourses") ? <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
+      {showNav("navShuffle") ? <button type="button" className="public-nav-link" onClick={goShuffle}><EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
+      {!hideSalesUi && showNav("navPricing") ? <a className="public-nav-link" href="/bang-gia"><EditableSiteBlock blockKey="navPricing" blocks={blocks} editable={editable} as="span" multiline={false} /></a> : null}
       <ThemeToggle />
     </nav>
   </header>;
 }
 
-// Chân trang mọi trang công khai + đăng nhập/đăng ký. Email/điện thoại/
-// thông tin đơn vị/ghi chú lấy từ khối nội dung (chủ sở hữu sửa tại chỗ
-// khi xem trước mặt tiền).
-function SiteFooter({ editable = false }: { editable?: boolean }) {
-  const site = useSiteContent();
-  const blocks = site.data?.blocks;
-  if (!editable) return <LegalFooter />;
-  return <>
-    <LegalFooter />
-    <SiteSection sectionKey="footerSection" label="Chân trang (khối chữ mặt tiền)" blocks={blocks} editable={editable} className="site-footer-wrap" ariaLabel="Chân trang">
-      <footer className="site-footer">
-        <div className="site-footer-main">
-          <div className="site-footer-brand">
-            <EditableSiteBlock blockKey="footerBrand" blocks={blocks} editable={editable} as="span" className="site-footer-brand-name" />
-            <EditableSiteBlock blockKey="footerTeam" blocks={blocks} editable={editable} as="span" />
-            <EditableSiteBlock blockKey="businessInfo" blocks={blocks} editable={editable} as="span" className="site-footer-business" />
-            <EditableSiteBlock blockKey="footerNote" blocks={blocks} editable={editable} as="span" className="site-footer-note" />
-          </div>
-          <div className="site-footer-contact">
-            <EditableSiteBlock blockKey="contactTitle" blocks={blocks} editable={editable} as="span" />
-            <EditableSiteBlock blockKey="contactEmail" blocks={blocks} editable={editable} as="span" multiline={false} linkType="email" />
-            <EditableSiteBlock blockKey="contactPhone" blocks={blocks} editable={editable} as="span" multiline={false} linkType="phone" />
-          </div>
-        </div>
-      </footer>
-    </SiteSection>
-  </>;
+// Chân trang hợp nhất 1 nguồn duy nhất (LegalFooter đọc trực tiếp ComplianceConfig) —
+// tuyệt đối không hiện 2 chân trang chồng nhau kể cả khi Admin bật Xem trước mặt tiền.
+function SiteFooter({ editable: _editable = false }: { editable?: boolean }) {
+  return <LegalFooter />;
 }
 
 const SITE_NEWS_STATUS_LABELS: Record<string, string> = {
@@ -610,9 +362,298 @@ const SITE_NEWS_STATUS_LABELS: Record<string, string> = {
   rejected: "Đã từ chối",
 };
 
+// Trình quản lý trực quan Danh sách Kỳ thi đếm ngược (lưu JSON vào site_blocks.examCardsJson).
+function ExamCardsAdminManager({ blocks }: { blocks?: SiteBlock[] }) {
+  const queryClient = useQueryClient();
+  const initialCards = parseExamCardsFromBlocks(blocks);
+  const [cards, setCards] = useState<DynamicExamCard[]>(initialCards);
+  const [lastSyncedJson, setLastSyncedJson] = useState<string>(() => JSON.stringify(initialCards));
+
+  const currentServerJson = JSON.stringify(parseExamCardsFromBlocks(blocks));
+  if (currentServerJson !== lastSyncedJson) {
+    setLastSyncedJson(currentServerJson);
+    setCards(parseExamCardsFromBlocks(blocks));
+  }
+
+  const save = useMutation({
+    mutationFn: (nextCards: DynamicExamCard[]) =>
+      siteApi.saveSiteBlock({
+        key: "examCardsJson",
+        value: JSON.stringify(nextCards),
+        visible: true,
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["site-content"] });
+      toast.success("Đã lưu danh sách Kỳ thi đếm ngược");
+    },
+    onError: (err) => toast.fromError(err, "Không lưu được danh sách kỳ thi"),
+  });
+
+  const updateCard = (idx: number, patch: Partial<DynamicExamCard>) => {
+    setCards((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
+  const moveCard = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    setCards((prev) => {
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      if (!moved) return prev;
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const removeCard = (idx: number) => {
+    setCards((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const addCard = () => {
+    setCards((prev) => [
+      ...prev,
+      {
+        id: `exam-${Date.now()}`,
+        name: "Kỳ thi mới",
+        examDate: "",
+        dateText: "Dự kiến tháng …/2027",
+        tentative: true,
+        registration: "",
+        infoLabel: "Trang thông tin chính thức",
+        infoUrl: "https://",
+        visible: true,
+      },
+    ]);
+  };
+
+  return (
+    <div className="site-admin-subpanel">
+      <div className="site-admin-subhead">
+        <div>
+          <h3>📅 Danh sách Kỳ thi đếm ngược ({cards.length} thẻ)</h3>
+          <p className="form-note">
+            Chọn ngày thi dương lịch để hệ thống tự đếm ngược “Còn X ngày”. Nếu để trống ngày, trang sẽ hiện dòng chữ thời gian dự kiến bạn nhập.
+          </p>
+        </div>
+        <div className="row-actions">
+          <button type="button" className="secondary" onClick={addCard}>
+            + Thêm kỳ thi mới
+          </button>
+          <button
+            type="button"
+            className="text-button muted"
+            onClick={() => {
+              if (window.confirm("Khôi phục 4 kỳ thi mặc định năm 2027?")) {
+                setCards(DEFAULT_DYNAMIC_EXAM_CARDS);
+              }
+            }}
+          >
+            Khôi phục mặc định 2027
+          </button>
+        </div>
+      </div>
+
+      <div className="exam-admin-list">
+        {cards.map((card, idx) => (
+          <div
+            key={card.id}
+            className={`exam-admin-item${card.visible ? "" : " is-hidden"}`}
+          >
+            <div className="exam-admin-item-bar">
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={card.visible}
+                  onChange={(e) => updateCard(idx, { visible: e.target.checked })}
+                />
+                <b>Thẻ #{idx + 1}: {card.name || "(chưa đặt tên)"}</b>
+              </label>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={idx === 0}
+                  title="Đẩy lên trên"
+                  onClick={() => moveCard(idx, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={idx === cards.length - 1}
+                  title="Đẩy xuống dưới"
+                  onClick={() => moveCard(idx, 1)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  className="text-button muted"
+                  onClick={() => removeCard(idx)}
+                >
+                  Xóa
+                </button>
+              </div>
+            </div>
+
+            <div className="exam-admin-grid">
+              <Field label="Tên kỳ thi">
+                <input
+                  data-vn-ime
+                  value={card.name}
+                  onChange={(e) => updateCard(idx, { name: e.target.value })}
+                  placeholder="Vd: V-ACT 2027 — Đợt 1"
+                />
+              </Field>
+              <Field label="Ngày thi (YYYY-MM-DD, để trống nếu chưa ấn định)">
+                <input
+                  type="date"
+                  value={card.examDate}
+                  onChange={(e) => updateCard(idx, { examDate: e.target.value })}
+                />
+              </Field>
+              <Field label="Chữ ngày / thời gian dự kiến (tùy chọn)">
+                <input
+                  data-vn-ime
+                  value={card.dateText}
+                  onChange={(e) => updateCard(idx, { dateText: e.target.value })}
+                  placeholder="Vd: 11–12/06/2027 hoặc Dự kiến tháng 4–5/2027"
+                />
+              </Field>
+              <Field label="Thời hạn đăng ký (tùy chọn)">
+                <input
+                  data-vn-ime
+                  value={card.registration}
+                  onChange={(e) => updateCard(idx, { registration: e.target.value })}
+                  placeholder="Vd: Đăng ký: 22/01–12/02/2027"
+                />
+              </Field>
+              <Field label="Nhãn link chính thức">
+                <input
+                  data-vn-ime
+                  value={card.infoLabel}
+                  onChange={(e) => updateCard(idx, { infoLabel: e.target.value })}
+                  placeholder="Vd: Cổng đăng ký V-ACT (ĐHQG-HCM)"
+                />
+              </Field>
+              <Field label="URL thông tin chính thức">
+                <input
+                  type="url"
+                  value={card.infoUrl}
+                  onChange={(e) => updateCard(idx, { infoUrl: e.target.value })}
+                  placeholder="https://…"
+                />
+              </Field>
+            </div>
+            <label className="checkbox-row" style={{ marginTop: 4 }}>
+              <input
+                type="checkbox"
+                checked={card.tentative}
+                onChange={(e) => updateCard(idx, { tentative: e.target.checked })}
+              />
+              <span>Gắn chữ “(dự kiến)” cạnh ngày thi</span>
+            </label>
+          </div>
+        ))}
+      </div>
+
+      <div className="row-actions" style={{ marginTop: 10 }}>
+        <button
+          type="button"
+          className="primary"
+          disabled={save.isPending || cards.length === 0}
+          onClick={() => save.mutate(cards.filter((c) => c.name.trim().length > 0))}
+        >
+          {save.isPending ? "Đang lưu…" : "Lưu danh sách kỳ thi"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Thẻ chỉnh nhanh Chân trang & Thông tin Pháp lý: ghi thẳng vào ComplianceConfig (1 nguồn duy nhất cho LegalFooter).
+function ComplianceFooterQuickCard() {
+  const queryClient = useQueryClient();
+  const compliance = usePublicComplianceConfig();
+  const cfg = compliance.data;
+  const [legalName, setLegalName] = useState("");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [taxCode, setTaxCode] = useState("");
+  const [registeredAddress, setRegisteredAddress] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [hydrated, setHydrated] = useState(false);
+
+  if (cfg && !hydrated) {
+    setHydrated(true);
+    setLegalName(cfg.legalName || "");
+    setRegistrationNumber(cfg.registrationNumber || "");
+    setTaxCode(cfg.taxCode || "");
+    setRegisteredAddress(cfg.registeredAddress || "");
+    setContactPhone(cfg.contactPhone || "");
+    setContactEmail(cfg.contactEmail || "");
+  }
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveComplianceConfig({
+        legalName: legalName.trim(),
+        registrationNumber: registrationNumber.trim(),
+        taxCode: taxCode.trim(),
+        registeredAddress: registeredAddress.trim(),
+        contactPhone: contactPhone.trim(),
+        contactEmail: contactEmail.trim(),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] });
+      toast.success("Đã cập nhật Chân trang & Thông tin Pháp lý", "Chân trang công khai ngoài mặt tiền đã đồng bộ ngay.");
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được thông tin chân trang"),
+  });
+
+  return (
+    <div className="site-admin-subpanel">
+      <div className="site-admin-subhead">
+        <div>
+          <h3>🏛 Chân trang &amp; Thông tin Pháp lý (1 nguồn duy nhất)</h3>
+          <p className="form-note">
+            Mọi thông tin sửa tại đây ghi trực tiếp vào Cấu hình Pháp lý và hiển thị ngay ở Chân trang công khai (không còn chân trang trùng).
+          </p>
+        </div>
+      </div>
+      <div className="exam-admin-grid">
+        <Field label="Tên đơn vị / Hộ kinh doanh">
+          <input data-vn-ime value={legalName} onChange={(e) => setLegalName(e.target.value)} placeholder="HỘ KINH DOANH HỌC GÌ HỌC ĐI" />
+        </Field>
+        <Field label="Số ĐKKD">
+          <input value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} placeholder="Số giấy chứng nhận ĐKKD" />
+        </Field>
+        <Field label="Mã số thuế (MST)">
+          <input value={taxCode} onChange={(e) => setTaxCode(e.target.value)} placeholder="Mã số thuế" />
+        </Field>
+        <Field label="Địa chỉ trụ sở">
+          <input data-vn-ime value={registeredAddress} onChange={(e) => setRegisteredAddress(e.target.value)} placeholder="Địa chỉ đăng ký kinh doanh" />
+        </Field>
+        <Field label="Số điện thoại liên hệ">
+          <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="09xx xxx xxx" />
+        </Field>
+        <Field label="Email liên hệ">
+          <input type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} placeholder="lienhe@hocgihocdi.online" />
+        </Field>
+      </div>
+      <div className="row-actions" style={{ marginTop: 10 }}>
+        <button type="button" className="primary" disabled={save.isPending || compliance.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? "Đang lưu…" : "Lưu thông tin Chân trang"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // Panel quản trị mặt tiền (chỉ chủ sở hữu, trong mục Mặt tiền): bật/tắt
-// từng khối, tin chờ duyệt (duyệt/sửa/xóa), AI đề xuất tin theo chủ đề
-// (vào hàng chờ duyệt), thêm tin tay.
+// từng khối, lịch kỳ thi đếm ngược động, chân trang hợp nhất, quét RSS tin thi cử thật,
+// tin chờ duyệt (duyệt/sửa/xóa), AI đề xuất tin theo chủ đề, thêm tin tay.
 function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
   const queryClient = useQueryClient();
   const newsAdmin = useQuery({ queryKey: ["site-news-admin"], queryFn: () => siteApi.listSiteNewsAdmin({}), retry: false });
@@ -636,13 +677,31 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
   });
   const deleteNews = useMutation({
     mutationFn: (id: number) => siteApi.deleteSiteNews({ id }),
-    onSuccess: async () => { await refresh(); toast.success("Đã xóa tin"); },
+    onSuccess: async () => { await refresh(); toast.success("Đã xóa tin", "Hệ thống đã ghi nhớ link nguồn để RSS không gợi ý trùng lại."); },
     onError: (error) => toast.fromError(error, "Không xóa được tin"),
   });
   const suggest = useMutation({
     mutationFn: () => siteApi.suggestSiteNews({ topic: topic.trim() }),
     onSuccess: async () => { setTopic(""); await refresh(); toast.success("AI đã soạn nháp tin", "Bản nháp nằm ở hàng chờ duyệt bên dưới — admin kiểm chứng nguồn chính thức (nguồn + link nguồn) rồi mới duyệt đăng."); },
     onError: (error) => toast.fromError(error, "AI chưa soạn được bản nháp tin"),
+  });
+  const scanRss = useMutation({
+    mutationFn: () => siteApi.scanExamNewsRss({}),
+    onSuccess: async (res) => {
+      await refresh();
+      if (res.insertedCount > 0) {
+        toast.success(
+          `Đã quét được ${res.insertedCount} tin thi cử mới`,
+          `Từ ${res.scannedFeeds} báo giáo dục chính thống (${res.matchedItems} tin khớp chủ đề). Các tin mới đã nằm trong hàng chờ duyệt bên dưới.`,
+        );
+      } else {
+        toast.info(
+          "Không có tin tuyển sinh mới chưa trùng",
+          `Đã kiểm tra ${res.scannedFeeds} nguồn RSS (${res.fetchedItems} bài, bỏ qua ${res.skippedDuplicateCount} tin đã tồn tại hoặc đã xóa).`,
+        );
+      }
+    },
+    onError: (error) => toast.fromError(error, "Chưa quét được RSS tin tuyển sinh"),
   });
   const news = newsAdmin.data?.news ?? [];
   const pendingNews = news.filter((item) => item.status === "pending" || item.status === "draft");
@@ -664,15 +723,17 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
   return <section className="site-admin-panel" aria-label="Quản trị mặt tiền">
     <header>
       <h2>Quản trị mặt tiền</h2>
-      <p>Mỗi mục và từng nội dung trên trang đều có nút Đang hiện/Ẩn ngay kế bên; nhấp đúp vào chữ để sửa tại chỗ. Panel này liệt kê toàn bộ nội dung mặt tiền để bật/tắt và sửa nhanh. Tin chỉ hiện công khai sau khi duyệt.</p>
+      <p>Mỗi mục, thanh menu và từng nội dung trên mặt tiền (kể cả trang Thư viện &amp; Phòng bấm máy) đều có thể bật/tắt hoặc nhấp đúp sửa trực tiếp tại chỗ. Tin thi cử chỉ hiển thị công khai sau khi bạn duyệt.</p>
     </header>
+    <ExamCardsAdminManager blocks={blocks} />
+    <ComplianceFooterQuickCard />
     <div className="site-admin-blocks">
-      {SITE_BLOCK_KEYS.map((key) => {
+      {SITE_ADMIN_EDITABLE_KEYS.map((key) => {
         const info = siteBlockInfo(blocks, key);
         return <div key={key} className="site-admin-block-row">
           <label className="checkbox-row">
-            <input type="checkbox" checked={info.visible} disabled={saveBlock.isPending || key === "contactEmail"} title={key === "contactEmail" ? "Email liên hệ luôn hiện — không tắt được" : undefined} onChange={(e) => saveBlock.mutate({ key, value: info.value, visible: e.target.checked })} />
-            <span><b>{SITE_BLOCK_LABELS[key]}{key === "contactEmail" ? <> <span className="required-mark" aria-hidden="true">*</span></> : null}</b><small>{info.value.trim() ? info.value.trim().slice(0, 120) : "(trống)"}</small>{key === "businessInfo" ? <small>Điền số thật khi đã có giấy đăng ký kinh doanh / thông báo website bán hàng Bộ Công Thương; để trống hoặc tắt thì không hiện trên mặt tiền và các trang pháp lý. Không ghi đăng ký sàn.</small> : null}{key === "contactEmail" ? <small>Email liên hệ luôn hiện, không để trống.</small> : null}</span>
+            <input type="checkbox" checked={info.visible} disabled={saveBlock.isPending} onChange={(e) => saveBlock.mutate({ key, value: info.value, visible: e.target.checked })} />
+            <span><b>{SITE_BLOCK_LABELS[key]}</b><small>{info.value.trim() ? info.value.trim().slice(0, 120) : "(trống)"}</small></span>
           </label>
           {editingKey === key ? <div className="site-block-editor">
             <textarea data-vn-ime rows={3} value={blockDraft} onChange={(e) => setBlockDraft(e.target.value)} aria-label={SITE_BLOCK_LABELS[key]} autoFocus />
@@ -683,6 +744,15 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
           </div> : <button type="button" className="secondary" onClick={() => { setEditingKey(key); setBlockDraft(info.value); }}>Sửa</button>}
         </div>;
       })}
+    </div>
+    <div className="site-admin-rss-bar">
+      <div>
+        <b>📰 Quét tin thi cử &amp; tuyển sinh tự động (RSS báo giáo dục)</b>
+        <p className="form-note">Tự động quét định kỳ mỗi 12 giờ từ VnExpress, Tuổi Trẻ, Dân Trí, Thanh Niên — giữ nguyên link bài gốc, chống trùng cả tin đã xóa, đẩy vào hàng chờ duyệt bên dưới.</p>
+      </div>
+      <button type="button" className="primary" disabled={scanRss.isPending} onClick={() => scanRss.mutate()}>
+        {scanRss.isPending ? "Đang quét RSS…" : "🔄 Quét tin tuyển sinh mới trên mạng"}
+      </button>
     </div>
     <form className="site-admin-suggest" onSubmit={(event) => { event.preventDefault(); if (topic.trim()) suggest.mutate(); }}>
       <Field required label="AI soạn nháp tin theo chủ đề — admin kiểm chứng nguồn chính thức trước khi duyệt"><input data-vn-ime value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Ví dụ: Lịch thi tốt nghiệp THPT, đổi mới đề Toán…" /></Field>
@@ -4267,7 +4337,7 @@ function Storefront({ onLogin, onLibrary, editable = false }: { courses?: Course
   ] : [];
   const featureKeys = [["feature1Title", "feature1Text"], ["feature2Title", "feature2Text"], ["feature3Title", "feature3Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
   const stepKeys = [["step1Title", "step1Text"], ["step2Title", "step2Text"], ["step3Title", "step3Text"], ["step4Title", "step4Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
-  const examNameKeys = ["examCard1Name", "examCard2Name", "examCard3Name", "examCard4Name"] as SiteBlockKey[];
+  const dynamicExamCards = parseExamCardsFromBlocks(blocks);
   return <>
     <SiteSection sectionKey="heroSection" label="Giới thiệu đầu trang" blocks={blocks} editable={editable} className="storefront-hero">
       <EditableSiteBlock blockKey="heroTag" blocks={blocks} editable={editable} as="span" className="storefront-tag" />
@@ -4280,7 +4350,7 @@ function Storefront({ onLogin, onLibrary, editable = false }: { courses?: Course
       </div>
     </SiteSection>
     <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={editable} className="storefront-exam-wrap">
-      <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" />} nameNodes={examNameKeys.map((key) => <EditableSiteBlock key={key} blockKey={key} blocks={blocks} editable={editable} as="span" />)} />
+      <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" multiline={false} />} cards={dynamicExamCards} editable={editable} />
     </SiteSection>
     <SiteSection sectionKey="newsSection" label="Tin tức thi cử" blocks={blocks} editable={editable} className="storefront-news" ariaLabel="Tin tức">
       <EditableSiteBlock blockKey="newsTitle" blocks={blocks} editable={editable} as="h2" />
@@ -4313,11 +4383,18 @@ function Storefront({ onLogin, onLibrary, editable = false }: { courses?: Course
       </ol>
       <p className="gate-note"><a href="/chinh-sach/hoan-tien-huy-goi"><EditableSiteBlock blockKey="refundLinkText" blocks={blocks} editable={editable} as="span" /></a></p>
     </SiteSection>}
-    <section className="storefront-how" aria-label="Giáo viên tự đăng ký dịch vụ cơ bản">
-      <h2>Giáo viên tự đăng ký — dịch vụ cơ bản</h2>
-      <p className="storefront-block-text">Giáo viên tự tạo tài khoản bằng họ tên, email và mật khẩu để soạn đề từ ma trận, thư viện và ngân hàng câu hỏi; gửi đề cho học sinh qua link / mã đề; chấm tự động và xem kết quả của đề mình gửi. Học sinh đăng ký tài khoản miễn phí, không cần chọn hay mua khóa học. Bán khóa học và mở lớp không thuộc dịch vụ cơ bản của giáo viên.</p>
-      <div className="row-actions"><a className="primary teacher-register-login-link" href="/?teacher-register=1">Tự đăng ký giáo viên →</a><a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập giáo viên</a></div>
-    </section>
+    <SiteSection sectionKey="teacherRegisterSection" label="Giáo viên tự đăng ký — dịch vụ cơ bản" blocks={blocks} editable={editable} className="storefront-how" ariaLabel="Giáo viên tự đăng ký dịch vụ cơ bản">
+      <EditableSiteBlock blockKey="teacherRegisterTitle" blocks={blocks} editable={editable} as="h2" multiline={false} />
+      <EditableSiteBlock blockKey="teacherRegisterIntro" blocks={blocks} editable={editable} as="p" className="storefront-block-text" />
+      <div className="row-actions">
+        <a className="primary teacher-register-login-link" href="/?teacher-register=1">
+          <EditableSiteBlock blockKey="teacherRegisterBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
+        </a>
+        <a className="text-button" href="/?teacher-login=1">
+          <EditableSiteBlock blockKey="teacherLoginBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
+        </a>
+      </div>
+    </SiteSection>
     {editable ? <SiteAdminPanel blocks={blocks} /> : null}
   </>;
 }
@@ -4707,7 +4784,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   const initialCourses = !initialLibrary && (initialParams.get("courses") !== null || initialHash === "khoa-hoc");
   const initialNextAsk = initialParams.get("next") === "ask";
   // Phễu Mặt tiền mở: /?library=1 hoặc #thu-vien-de-thi mở thẳng Thư viện đề chuẩn công khai cho khách (KHÔNG bắt đăng nhập!)
-  const [view, setView] = useState<"home" | "portal" | "courses" | "library">(
+  const [view, setView] = useState<"home" | "portal" | "courses" | "library" | "casio-lab">(
     initialTeacherLogin || initialStudentLogin || initialRegister
       ? "portal"
       : initialLibrary
@@ -4741,6 +4818,11 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     return true;
   };
   const openCasioLab = () => {
+    if (ownerPreview) {
+      setView("casio-lab");
+      scrollGateTop();
+      return;
+    }
     try {
       window.history.pushState({}, "", "/luyen-bam-may");
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -4750,11 +4832,33 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     }
   };
   const openCoursesPage = () => setView("courses"); const openTeacherShufflePortal = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); toast.info("Trộn đề Word & LaTeX cho Giáo viên", "Đăng ký tài khoản giáo viên miễn phí để nhận lượt tải dùng thử và mở ngay máy trộn đề."); }; useEffect(() => { try { const params = new URLSearchParams(window.location.search); if (window.location.pathname === "/tron-de" || params.get("teacher-register") === "1") { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); } } catch {} }, []);
+  if (view === "casio-lab") {
+    return <>
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+      <div className="page-wrap visitor-library-view">
+        <CasioPracticeLab
+          onBackHome={() => setView("home")}
+          onOpenLibrary={() => setView("library")}
+          editable={ownerPreview}
+          isOwner={ownerPreview}
+          onManageSkills={ownerPreview ? () => {
+            try {
+              window.localStorage.setItem("ht-teacher-section", "bank-questions");
+              (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
+            } catch { /* ignore */ }
+            window.location.assign("/ngan-hang");
+          } : undefined}
+        />
+      </div>
+      <CasioDrawer />
+      <SiteFooter editable={ownerPreview} />
+    </>;
+  }
   if (view === "library") {
     return <>
       <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
       <div className="page-wrap visitor-library-view">
-        <PublicLibraryShowcase onBackHome={() => setView("home")} onLogin={openPortal} onOpenCasioLab={openCasioLab} />
+        <PublicLibraryShowcase onBackHome={() => setView("home")} onLogin={openPortal} onOpenCasioLab={openCasioLab} editable={ownerPreview} />
       </div>
       <CasioDrawer />
       <SiteFooter editable={ownerPreview} />
@@ -5881,6 +5985,17 @@ export function App() {
           <CasioPracticeLab
             onBackHome={() => navigatePublicRoute("/")}
             onOpenLibrary={() => window.location.assign("/?library=1")}
+            editable={Boolean(workspace.data?.isOwner)}
+            isOwner={Boolean(workspace.data?.isOwner)}
+            onManageSkills={workspace.data?.isOwner ? () => {
+              try {
+                window.localStorage.setItem("ht-teacher-section", "bank-questions");
+                (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
+              } catch { /* ignore */ }
+              setTeacherSection("bank-questions");
+              setBankTab("casio-skills");
+              navigatePublicRoute("/ngan-hang");
+            } : undefined}
           />
         </div>
         <CasioDrawer />
@@ -6017,8 +6132,8 @@ export function App() {
     : teacherSection === "docx-shuffle" ? <DocxShufflePanel />
     : teacherSection === "scores" ? <TeacherScoresView />
     : teacherSection === "sales" ? <OrdersView paymentInstructions={data.paymentInstructions} />
-    : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions" ở lại Ngân hàng; "videos" là mục Video.
-      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : next === "questions" ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
+    : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions"/"casio-skills" ở lại Ngân hàng; "videos" là mục Video.
+      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : (next === "questions" || next === "casio-skills") ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
     : teacherSection === "teachers" ? <TeachersAdminPanel />
     : teacherSection === "ai-settings" ? <AiSettingsView />
     : null;

@@ -1,7 +1,14 @@
 // Test các action thông báo đẩy trên DB giả lập (bun:sqlite :memory:).
-// FCM thật được thay bằng mock.module("./fcm") — ghi vào outbox trên
-// globalThis thay vì gọi mạng. Chạy: bun test server/src/pushActions.test.ts
-import { describe, expect, mock, test } from "bun:test";
+// FCM thật được thay tạm bằng __setFcmTestOverride trong beforeEach/afterEach
+// (KHÔNG dùng mock.module để không rò sang fcm.test.ts khi chạy toàn bộ suite).
+// Chạy: bun test server/src/pushActions.test.ts
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import * as schema from "./schema";
+import { Actions } from "./actions";
+import { __setFcmTestOverride, type FcmMessage } from "./fcm";
+import { createMigratedTestDb } from "./testDb";
+import type { Ctx } from "./standalone/shim";
 
 type OutboxMsg = { token: string; title: string; body: string; data?: Record<string, string> };
 
@@ -15,32 +22,38 @@ function noFcmFlag(): boolean {
   return (globalThis as unknown as { __pushTestNoFcm?: boolean }).__pushTestNoFcm === true;
 }
 
-// mock.module được Bun hoist lên trước mọi import nên actions.ts sẽ
-// nhận bản mock này thay vì fcm.ts thật.
-mock.module("./fcm", () => ({
-  loadFcmServiceAccount: () => {
-    if (noFcmFlag()) return null;
-    return {
-      type: "service_account",
-      project_id: "test-project",
-      private_key_id: "kid",
-      private_key: "-----BEGIN PRIVATE KEY-----\nx",
-      client_email: "a@test-project.iam.gserviceaccount.com",
-    };
-  },
-  sendFcmMessage: async (_sa: unknown, msg: OutboxMsg) => {
-    outbox().push(msg);
-    if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
-    if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
-    return { ok: true };
-  },
-}));
+function installFcmMock() {
+  __setFcmTestOverride({
+    loadFcmServiceAccount: () => {
+      if (noFcmFlag()) return null;
+      return {
+        type: "service_account",
+        project_id: "test-project",
+        private_key_id: "kid",
+        private_key: "-----BEGIN PRIVATE KEY-----\nx",
+        client_email: "a@test-project.iam.gserviceaccount.com",
+      };
+    },
+    sendFcmMessage: async (_sa, msg: FcmMessage) => {
+      outbox().push(msg);
+      if (msg.token.startsWith("bad-token")) return { ok: false, invalidToken: true, error: "UNREGISTERED" };
+      if (msg.token.startsWith("fail-token")) return { ok: false, invalidToken: false, error: "boom" };
+      return { ok: true };
+    },
+  });
+}
 
-import { eq } from "drizzle-orm";
-import * as schema from "./schema";
-import { Actions } from "./actions";
-import { createMigratedTestDb } from "./testDb";
-import type { Ctx } from "./standalone/shim";
+beforeEach(() => {
+  installFcmMock();
+});
+
+afterEach(() => {
+  __setFcmTestOverride(null);
+});
+
+afterAll(() => {
+  __setFcmTestOverride(null);
+});
 
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));

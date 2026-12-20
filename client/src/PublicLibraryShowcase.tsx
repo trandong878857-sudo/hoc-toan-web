@@ -2,18 +2,24 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
+import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 import { toast } from "./Toast";
 
 export function PublicLibraryShowcase({
   onBackHome,
   onLogin,
   onOpenCasioLab,
+  editable = false,
 }: {
   onBackHome: () => void;
   onLogin: (intent: "login" | "register") => void;
   onOpenCasioLab: () => void;
+  editable?: boolean;
 }) {
   const casioVisible = useCasioEnabled();
+  const site = useSiteContent();
+  const blocks = site.data?.blocks;
+  const cardBtnText = siteBlockInfo(blocks, "publicLibCardBtn").value.trim() || "Làm đề này →";
   const [gradeFilter, setGradeFilter] = useState<"" | "10" | "11" | "12">("");
   const [examType, setExamType] = useState("");
   const [province, setProvince] = useState("");
@@ -92,7 +98,7 @@ export function PublicLibraryShowcase({
   }, [allExams, gradeFilter, examType, province, school, search]);
 
   return (
-    <section className="public-library-showcase" aria-label="Thư viện Đề thi Chuẩn (Đã kiểm duyệt)">
+    <section className="public-library-showcase" aria-label="Thư viện đề thi các trường & V-ACT">
       <div className="public-showcase-top">
         <button type="button" className="text-button" onClick={onBackHome}>
           ← Về trang chính
@@ -103,21 +109,25 @@ export function PublicLibraryShowcase({
               <button type="button" className="secondary" onClick={onOpenCasioLab}>
                 🧮 Phòng bấm máy Casio
               </button>
-              <CasioOpenButton compact label="Mở Casio (Alt+C)" />
+              <CasioOpenButton compact label="Máy tính" />
             </>
           ) : null}
           <button type="button" className="primary" onClick={() => onLogin("register")}>
-            Đăng ký lưu lộ trình (15s)
+            <EditableSiteBlock blockKey="publicLibRegisterBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
           </button>
         </div>
       </div>
 
       <header className="public-showcase-hero">
-        <span className="public-showcase-kicker">✓ Đề thật đã qua Admin kiểm duyệt · Làm thử miễn phí không cần đăng nhập</span>
-        <h1>Thư viện Đề thi Chuẩn (Đã kiểm duyệt)</h1>
-        <p>
-          Chọn ngay đề Toán Lớp 10, 11, 12, Thi thử Tốt nghiệp THPT hoặc V-ACT — bấm <b>Làm thử ngay</b> để vào thẳng phòng thi kèm Máy tính Casio fx-580VN X / fx-880BTG và chấm điểm tự động tức thì.
-        </p>
+        <EditableSiteBlock blockKey="publicLibKicker" blocks={blocks} editable={editable} as="span" className="public-showcase-kicker" multiline={false} />
+        <EditableSiteBlock blockKey="publicLibTitle" blocks={blocks} editable={editable} as="h1" multiline={false} />
+        <EditableSiteBlock blockKey="publicLibIntro" blocks={blocks} editable={editable} as="p" />
+        {editable ? (
+          <div style={{ marginTop: 6 }}>
+            <small className="form-note">Nhãn nút trên từng thẻ đề: </small>
+            <EditableSiteBlock blockKey="publicLibCardBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
+          </div>
+        ) : null}
       </header>
 
       <div className="public-showcase-filters" role="group" aria-label="Lọc đề thi công khai">
@@ -191,7 +201,7 @@ export function PublicLibraryShowcase({
       </div>
 
       {listQuery.isPending ? (
-        <div className="loading">Đang tải danh sách đề thi chuẩn đã kiểm duyệt…</div>
+        <div className="loading">Đang tải thư viện đề thi các trường &amp; V-ACT…</div>
       ) : listQuery.isError ? (
         <div className="data-panel">
           <p className="error">Chưa tải được thư viện đề thi: {String(listQuery.error)}</p>
@@ -221,7 +231,7 @@ export function PublicLibraryShowcase({
       ) : (
         <>
           <p className="form-note" style={{ margin: "0 0 12px" }}>
-            Hiển thị <b>{filteredExams.length}</b> / {allExams.length} đề công khai đã được Admin kiểm duyệt.
+            Hiển thị <b>{filteredExams.length}</b> / {allExams.length} đề thi chọn lọc có đáp án chi tiết.
           </p>
           <div className="public-exam-grid" role="list">
             {filteredExams.map((exam) => {
@@ -248,11 +258,7 @@ export function PublicLibraryShowcase({
                       disabled={startTrialExam.isPending}
                       onClick={() => startTrialExam.mutate(exam.id)}
                     >
-                      {isBusy
-                        ? "Đang mở phòng thi…"
-                        : casioVisible
-                          ? "⚡ Làm thử ngay (Kèm Casio)"
-                          : "⚡ Làm thử ngay"}
+                      {isBusy ? "Đang mở đề…" : cardBtnText}
                     </button>
                   </div>
                 </article>

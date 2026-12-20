@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const courses = sqliteTable("courses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -351,6 +351,8 @@ export const bankQuestions = sqliteTable("bank_questions", {
   disclaimerShort: text("disclaimer_short").notNull().default(""),
   disclaimerTex: text("disclaimer_tex").notNull().default(""),
   externalCode: text("external_code").unique(),
+  // Tham chiếu 0, 1 hoặc nhiều Bài tập nền bấm máy SGK (mảng JSON mã code trong bảng casio_skills).
+  casioSkillCodes: text("casio_skill_codes").notNull().default("[]"),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
@@ -1465,28 +1467,40 @@ export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
   updatedAt: integer("updated_at").notNull().default(0),
 });
 
-// Kỹ năng bấm máy Casio nền SGK (migration 0072): một dòng cho mỗi mã
-// BM_KNTT_* gồm chuỗi phím 580/880, video 9:16 ở /casio-videos/*, mức
-// tin cậy exact/heuristic_warning và khung cảnh báo miễn trừ. Câu ngân
-// hàng liên kết qua bank_questions.casio_skill_code.
+// Bài tập nền bấm máy Casio SGK hợp nhất (0072 origin + 0073 KNTT):
+// một bảng casio_skills chứa cả trường origin (code/topic/badge/prompt_tex/
+// show_on_storefront) lẫn KNTT (skill_code/grade/disclaimer/video_url/
+// storefront_featured) + calculators_json cho V2 song ánh 580/880/Vinacal.
+// Hai cặp cột gương code<->skill_code, show_on_storefront<->storefront_featured
+// được đồng bộ trong casioSkillsService/actions, không trùng bảng/route.
 export const casioSkills = sqliteTable("casio_skills", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  skillCode: text("skill_code").notNull().unique(),
+  code: text("code").notNull().default("").unique(),
+  skillCode: text("skill_code").notNull().default("").unique(),
   slug: text("slug").notNull().default(""),
+  topic: text("topic").notNull().default(""),
+  badge: text("badge").notNull().default(""),
   title: text("title").notNull(),
-  grade: integer("grade").notNull(),
+  grade: integer("grade").notNull().default(0),
   chapterTitle: text("chapter_title").notNull().default(""),
   lessonTitle: text("lesson_title").notNull().default(""),
   showcaseModel: text("showcase_model", { enum: ["580", "880"] }).notNull().default("580"),
   certaintyLevel: text("certainty_level", { enum: ["exact", "heuristic_warning"] }).notNull().default("exact"),
   disclaimerShort: text("disclaimer_short").notNull().default(""),
   disclaimerTex: text("disclaimer_tex").notNull().default(""),
+  anchorQuestionId: integer("anchor_question_id"),
+  promptTex: text("prompt_tex").notNull().default(""),
+  steps580Tex: text("steps_580_tex").notNull().default(""),
+  steps880Tex: text("steps_880_tex").notNull().default(""),
+  steps580TexKntt: text("steps580_tex").notNull().default(""),
+  steps880TexKntt: text("steps880_tex").notNull().default(""),
+  keys580Json: text("keys_580_json").notNull().default("[]"),
+  keys880Json: text("keys_880_json").notNull().default("[]"),
+  keys580JsonKntt: text("keys580_json").notNull().default("[]"),
+  keys880JsonKntt: text("keys880_json").notNull().default("[]"),
   expectedTex: text("expected_tex").notNull().default(""),
-  keys580Json: text("keys580_json").notNull().default("[]"),
-  keys880Json: text("keys880_json").notNull().default("[]"),
-  steps580Tex: text("steps580_tex").notNull().default(""),
-  steps880Tex: text("steps880_tex").notNull().default(""),
   tipTex: text("tip_tex").notNull().default(""),
+  videoId: integer("video_id"),
   videoUrl: text("video_url").notNull().default(""),
   driveFileId: text("drive_file_id").notNull().default(""),
   driveViewUrl: text("drive_view_url").notNull().default(""),
@@ -1494,8 +1508,13 @@ export const casioSkills = sqliteTable("casio_skills", {
   sampleQuestionExternalCode: text("sample_question_external_code").notNull().default(""),
   sampleBankQuestionId: integer("sample_bank_question_id").references(() => bankQuestions.id, { onDelete: "set null" }),
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  showOnStorefront: integer("show_on_storefront").notNull().default(0),
   storefrontFeatured: integer("storefront_featured", { mode: "boolean" }).notNull().default(false),
+  calculatorsJson: text("calculators_json").notNull().default("{}"),
   sortOrder: integer("sort_order").notNull().default(0),
+  createdByTeacherId: integer("created_by_teacher_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+}, (table) => [
+  index("casio_skills_storefront_idx").on(table.showOnStorefront, table.sortOrder),
+]);
