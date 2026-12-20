@@ -50,6 +50,7 @@ import {
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
 import { handleCasioProxyRequest } from "../casioProxy";
+import { ensureCasioSkillsSchema } from "../casioSkillsService";
 import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
@@ -63,6 +64,7 @@ ensureStudentPlusSchema(rt.db);
 ensureComplianceSchema(rt.db);
 ensurePrecisionSchema(rt.db);
 ensureExamBundleSchema(rt.db);
+ensureCasioSkillsSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
@@ -322,6 +324,63 @@ async function handleMedia(req: Request, pathname: string): Promise<Response> {
     }
   }
   return new Response(file, {
+    headers: { ...headers, "content-length": String(size) },
+  });
+}
+
+// Video bài tập nền Casio 9:16 ở blobs/casio-videos/*.mp4 — route tĩnh
+// công khai có byte-range để iOS Safari/Android tua mượt (206 + suffix
+// range), chỉ nhận tên tệp .mp4 phẳng, không duyệt thư mục.
+async function handleCasioVideo(req: Request, pathname: string): Promise<Response> {
+  const rawName = pathname.slice("/casio-videos/".length);
+  let name: string;
+  try {
+    name = decodeURIComponent(rawName);
+  } catch {
+    return new Response("not found", { status: 404 });
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(name) || name.includes("..")) {
+    return new Response("not found", { status: 404 });
+  }
+  const file = Bun.file(join(STANDALONE_DIR, "blobs", "casio-videos", name));
+  if (!(await file.exists())) return new Response("not found", { status: 404 });
+  const size = file.size;
+  const headers: Record<string, string> = {
+    "content-type": "video/mp4",
+    "accept-ranges": "bytes",
+    "cache-control": "public, max-age=604800",
+  };
+  const range = req.headers.get("range");
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (m && (m[1] !== "" || m[2] !== "")) {
+      let start: number;
+      let end: number;
+      if (m[1] === "") {
+        const suffix = Number(m[2]);
+        start = Math.max(0, size - suffix);
+        end = size - 1;
+      } else {
+        start = Number(m[1]);
+        end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < size) {
+        return new Response(req.method === "HEAD" ? null : file.slice(start, end + 1), {
+          status: 206,
+          headers: {
+            ...headers,
+            "content-length": String(end - start + 1),
+            "content-range": `bytes ${start}-${end}/${size}`,
+          },
+        });
+      }
+      return new Response("range not satisfiable", {
+        status: 416,
+        headers: { ...headers, "content-range": `bytes */${size}` },
+      });
+    }
+  }
+  return new Response(req.method === "HEAD" ? null : file, {
     headers: { ...headers, "content-length": String(size) },
   });
 }
@@ -1325,6 +1384,9 @@ const server = Bun.serve({
     }
     if (req.method === "GET" && pathname.startsWith("/media/")) {
       return handleMedia(req, pathname);
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/casio-videos/")) {
+      return handleCasioVideo(req, pathname);
     }
     if (req.method === "GET") {
       return handleStatic(pathname);

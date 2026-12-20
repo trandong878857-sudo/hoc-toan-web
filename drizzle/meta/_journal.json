@@ -498,6 +498,13 @@
    "when": 1797574000000,
    "tag": "0071_library_exam_owner_approved",
    "breakpoints": true
+  },
+  {
+   "idx": 71,
+   "version": "6",
+   "when": 1797575000000,
+   "tag": "0072_casio_skills_kntt",
+   "breakpoints": true
   }
  ]
 }

@@ -340,6 +340,17 @@ export const bankQuestions = sqliteTable("bank_questions", {
   // hàng, đổi câu và đề luyện; trang đề gom các câu liên tiếp cùng đề
   // chung lại và hiện đề chung một lần. Rỗng = câu đứng một mình.
   sharedStemTex: text("shared_stem_tex").notNull().default(""),
+  // Hướng dẫn bấm máy Casio (migration 0072): câu nền SGK KNTT gắn mã kỹ
+  // năng dùng chung (vd BM_KNTT_12_03); nhiều câu cùng lớp thao tác chỉ
+  // trỏ chung một mã, không quay video trùng. storefrontFeatured do
+  // Admin bật/tắt để ghim câu nền ra Mặt tiền /luyen-bam-may.
+  hasCasioGuide: integer("has_casio_guide", { mode: "boolean" }).notNull().default(false),
+  casioSkillCode: text("casio_skill_code"),
+  storefrontFeatured: integer("storefront_featured", { mode: "boolean" }).notNull().default(false),
+  certaintyLevel: text("certainty_level", { enum: ["exact", "heuristic_warning"] }),
+  disclaimerShort: text("disclaimer_short").notNull().default(""),
+  disclaimerTex: text("disclaimer_tex").notNull().default(""),
+  externalCode: text("external_code").unique(),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
@@ -1452,4 +1463,39 @@ export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
   enableCasioEmulator: integer("enable_casio_emulator").notNull().default(1),
   forceCasioInReview: integer("force_casio_in_review").notNull().default(0),
   updatedAt: integer("updated_at").notNull().default(0),
+});
+
+// Kỹ năng bấm máy Casio nền SGK (migration 0072): một dòng cho mỗi mã
+// BM_KNTT_* gồm chuỗi phím 580/880, video 9:16 ở /casio-videos/*, mức
+// tin cậy exact/heuristic_warning và khung cảnh báo miễn trừ. Câu ngân
+// hàng liên kết qua bank_questions.casio_skill_code.
+export const casioSkills = sqliteTable("casio_skills", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  skillCode: text("skill_code").notNull().unique(),
+  slug: text("slug").notNull().default(""),
+  title: text("title").notNull(),
+  grade: integer("grade").notNull(),
+  chapterTitle: text("chapter_title").notNull().default(""),
+  lessonTitle: text("lesson_title").notNull().default(""),
+  showcaseModel: text("showcase_model", { enum: ["580", "880"] }).notNull().default("580"),
+  certaintyLevel: text("certainty_level", { enum: ["exact", "heuristic_warning"] }).notNull().default("exact"),
+  disclaimerShort: text("disclaimer_short").notNull().default(""),
+  disclaimerTex: text("disclaimer_tex").notNull().default(""),
+  expectedTex: text("expected_tex").notNull().default(""),
+  keys580Json: text("keys580_json").notNull().default("[]"),
+  keys880Json: text("keys880_json").notNull().default("[]"),
+  steps580Tex: text("steps580_tex").notNull().default(""),
+  steps880Tex: text("steps880_tex").notNull().default(""),
+  tipTex: text("tip_tex").notNull().default(""),
+  videoUrl: text("video_url").notNull().default(""),
+  driveFileId: text("drive_file_id").notNull().default(""),
+  driveViewUrl: text("drive_view_url").notNull().default(""),
+  durationSec: real("duration_sec").notNull().default(0),
+  sampleQuestionExternalCode: text("sample_question_external_code").notNull().default(""),
+  sampleBankQuestionId: integer("sample_bank_question_id").references(() => bankQuestions.id, { onDelete: "set null" }),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  storefrontFeatured: integer("storefront_featured", { mode: "boolean" }).notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });

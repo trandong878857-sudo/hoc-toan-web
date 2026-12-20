@@ -199,6 +199,25 @@ export function BillingAdminCenter({
     onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Pháp lý"),
   });
 
+  // Ghim bài nền Casio ra Mặt tiền /luyen-bam-may (storefront_featured).
+  const casioSkillsQuery = useQuery({
+    queryKey: ["casio-skills-admin"],
+    queryFn: () => api.listCasioSkills({}),
+    retry: false,
+  });
+  const setCasioStorefront = useMutation({
+    mutationFn: (args: { skillCode: string; featured: boolean }) => api.setCasioSkillStorefront(args),
+    onSuccess: async (_saved, args) => {
+      await queryClient.invalidateQueries({ queryKey: ["casio-skills-admin"] });
+      await queryClient.invalidateQueries({ queryKey: ["casio-skills-storefront"] });
+      toast.success(
+        args.featured ? "Đã ghim ra Mặt tiền Luyện bấm máy" : "Đã gỡ khỏi Mặt tiền Luyện bấm máy",
+        args.skillCode,
+      );
+    },
+    onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái Mặt tiền"),
+  });
+
   const prewarmCasio = useMutation({
     mutationFn: () => api.prewarmCasioCache({}),
     onSuccess: (report) => {
@@ -645,6 +664,36 @@ export function BillingAdminCenter({
                   ✓ {casioWarmSummary}
                 </p>
               ) : null}
+              <div style={{ marginTop: 14 }}>
+                <b>Bài tập nền Casio SGK trên Mặt tiền /luyen-bam-may</b>
+                <p className="form-note" style={{ margin: "4px 0 8px" }}>
+                  Bật/tắt từng bài để quyết định bài nào học sinh thấy ở phòng Luyện bấm máy. Tắt không xóa bài khỏi ngân hàng.
+                </p>
+                {casioSkillsQuery.isLoading ? (
+                  <p className="form-note">Đang tải danh sách bài nền…</p>
+                ) : (casioSkillsQuery.data?.skills ?? []).length === 0 ? (
+                  <p className="form-note">Chưa nạp bài nền Casio nào.</p>
+                ) : (
+                  <div className="billing-switches">
+                    {(casioSkillsQuery.data?.skills ?? []).map((skill) => (
+                      <label key={skill.skillCode} className="billing-switch-row">
+                        <input
+                          type="checkbox"
+                          checked={skill.storefrontFeatured}
+                          disabled={setCasioStorefront.isPending}
+                          onChange={(e) =>
+                            setCasioStorefront.mutate({ skillCode: skill.skillCode, featured: e.target.checked })
+                          }
+                        />
+                        <span>
+                          Toán {skill.grade} · {skill.lessonTitle}
+                          {skill.certaintyLevel === "heuristic_warning" ? " ⚠️" : ""}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* KHỐI 3: THÔNG TIN GPKD, NGÂN HÀNG SEPAY & LOGO BCT */}

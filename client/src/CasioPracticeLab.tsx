@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
 import { MathText } from "./MathText";
+import { api } from "./api";
 
 interface PracticeDrillCard {
   id: string;
@@ -11,8 +13,14 @@ interface PracticeDrillCard {
   steps580: string;
   steps880: string;
   keys: string[];
+  keys580?: string[];
+  keys880?: string[];
   expectedTex: string;
   tip: string;
+  videoUrl?: string;
+  certaintyLevel?: "exact" | "heuristic_warning";
+  disclaimerShort?: string;
+  disclaimerTex?: string;
 }
 
 const CASIO_PRACTICE_CARDS: PracticeDrillCard[] = [
@@ -98,9 +106,36 @@ export function CasioPracticeLab({
   onOpenLibrary: () => void;
 }) {
   const casioVisible = useCasioEnabled();
+  // Bài nền SGK KNTT do Admin ghim Mặt tiền (storefront_featured); chưa
+  // nạp/chưa ghim bài nào thì giữ 6 thẻ luyện nhanh mặc định bên dưới.
+  const skillsQuery = useQuery({
+    queryKey: ["casio-skills-storefront"],
+    queryFn: () => api.listCasioSkills({ storefrontOnly: true }),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const skillCards: PracticeDrillCard[] = (skillsQuery.data?.skills ?? []).map((skill) => ({
+    id: skill.skillCode,
+    topic: `Toán ${skill.grade} · ${skill.lessonTitle}`,
+    badge: skill.certaintyLevel === "heuristic_warning" ? "⚠️ Dò xấp xỉ — có cảnh báo" : "✓ Phép tính chính xác chuẩn SGK",
+    title: skill.title,
+    promptTex: skill.samplePromptTex,
+    steps580: skill.steps580Tex,
+    steps880: skill.steps880Tex,
+    keys: skill.keys580,
+    keys580: skill.keys580,
+    keys880: skill.keys880,
+    expectedTex: skill.expectedTex,
+    tip: skill.tipTex,
+    videoUrl: skill.videoUrl,
+    certaintyLevel: skill.certaintyLevel,
+    disclaimerShort: skill.disclaimerShort,
+    disclaimerTex: skill.disclaimerTex,
+  }));
+  const practiceCards = skillCards.length > 0 ? skillCards : CASIO_PRACTICE_CARDS;
   const [model, setModel] = useState<CasioModel>("580");
   const [viewMode, setViewMode] = useState<"fit" | "scroll">("fit");
-  const [activeCardId, setActiveCardId] = useState<string>(CASIO_PRACTICE_CARDS[0]?.id ?? "eq-sys");
+  const [activeCardId, setActiveCardId] = useState<string>("");
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -127,14 +162,15 @@ export function CasioPracticeLab({
 
   const handleGuideCard = (card: PracticeDrillCard) => {
     setActiveCardId(card.id);
-    // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
+    const keys = model === "880" ? (card.keys880 ?? card.keys) : (card.keys580 ?? card.keys);
+    // Nếu màn hình hẹp (< 1024px), mở luôn máy tính để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      sendCasioHighlight(card.keys, { model, label: card.title });
+      sendCasioHighlight(keys, { model, label: card.title });
       return;
     }
     postToEmbedded({ bitex: "hello", id: Date.now() });
     window.setTimeout(() => {
-      postToEmbedded({ bitex: "highlight", id: Date.now(), keys: card.keys });
+      postToEmbedded({ bitex: "highlight", id: Date.now(), keys });
     }, 120);
   };
 
@@ -159,7 +195,7 @@ export function CasioPracticeLab({
     );
   }
 
-  const activeCard = CASIO_PRACTICE_CARDS.find((c) => c.id === activeCardId) ?? CASIO_PRACTICE_CARDS[0];
+  const activeCard = practiceCards.find((c) => c.id === activeCardId) ?? practiceCards[0];
 
   return (
     <section className="casio-lab-page" aria-label="Phòng bấm máy Casio fx-580VN X và fx-880BTG">
@@ -173,7 +209,7 @@ export function CasioPracticeLab({
             className="secondary"
             onClick={() => openCasioDrawer({ model })}
           >
-            ⧉ Mở dạng ngăn kéo nổi (Alt+C)
+            ⧉ Mở máy tính (Alt+C)
           </button>
           <button type="button" className="primary" onClick={onOpenLibrary}>
             📚 Luyện thêm đề thật trong Thư viện →
@@ -185,14 +221,16 @@ export function CasioPracticeLab({
         <span className="public-showcase-kicker">🧮 Thực hành miễn phí · Hỗ trợ cả fx-580VN X &amp; fx-880BTG</span>
         <h1>Phòng bấm máy Casio THPT</h1>
         <p>
-          Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT &amp; ĐGNL. Bấm <b>✨ Dẫn sáng từng phím trên máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.
+          {skillCards.length > 0
+            ? <>Luyện {skillCards.length} bài tập nền bấm máy theo SGK Toán 10–11–12 Kết nối tri thức, kèm video hướng dẫn từng phím. Bấm <b>✨ Dẫn sáng từng phím trên máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.</>
+            : <>Luyện thao tác 6 chuyên đề bấm máy ăn điểm nhanh nhất Toán THPT &amp; ĐGNL. Bấm <b>✨ Dẫn sáng từng phím trên máy</b> để máy tính tự phát sáng đúng thứ tự phím cần nhấn.</>}
         </p>
       </header>
 
       <div className="casio-lab-grid">
-        {/* Cột trái: 6 thẻ bài tập luyện bấm nhanh */}
+        {/* Cột trái: thẻ bài tập nền Mặt tiền (hoặc 6 thẻ mặc định) */}
         <div className="casio-lab-cards" role="list">
-          {CASIO_PRACTICE_CARDS.map((card) => {
+          {practiceCards.map((card) => {
             const isActive = card.id === activeCardId;
             const revealed = Boolean(revealedIds[card.id]);
             return (
@@ -209,13 +247,33 @@ export function CasioPracticeLab({
                 <div className="casio-lab-prompt">
                   <MathText>{card.promptTex}</MathText>
                 </div>
+                {card.videoUrl ? (
+                  <video
+                    className="casio-lab-video"
+                    src={card.videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    aria-label={`Video hướng dẫn bấm máy: ${card.title}`}
+                  />
+                ) : null}
                 <p className="casio-lab-steps">
                   <b>Thao tác {model === "580" ? "fx-580VN X" : "fx-880BTG"}:</b>{" "}
                   <MathText>{model === "580" ? card.steps580 : card.steps880}</MathText>
                 </p>
-                <p className="form-note" style={{ margin: "4px 0 8px" }}>
-                  💡 {card.tip}
-                </p>
+                {card.certaintyLevel === "heuristic_warning" && (card.disclaimerShort || card.disclaimerTex) ? (
+                  <div className="casio-lab-disclaimer" role="alert">
+                    <b>⚠️ Cảnh báo giới hạn của phép bấm dò:</b>{" "}
+                    <MathText>{card.disclaimerTex || card.disclaimerShort || ""}</MathText>
+                  </div>
+                ) : card.certaintyLevel === "exact" ? (
+                  <p className="casio-lab-exact">✓ Phép tính chính xác chuẩn SGK</p>
+                ) : null}
+                {card.tip ? (
+                  <p className="form-note" style={{ margin: "4px 0 8px" }}>
+                    💡 <MathText>{card.tip}</MathText>
+                  </p>
+                ) : null}
                 {revealed ? (
                   <div className="casio-lab-answer">
                     <b>Kết quả đối chiếu:</b> <MathText>{card.expectedTex}</MathText>

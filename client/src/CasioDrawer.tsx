@@ -29,11 +29,35 @@ const VALID_BITEX_KEYS = new Set<string>([
   "mixed-number", "nthroot", "pi", "exp",
   "percent", "comma", "toggle-insertion", "approx",
   "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+  // Phím riêng của gói bài nền KNTT (580: CALC/STO/ALPHA…; 880 đã map
+  // về tên bridge ở sanitizeKeys, còn lại để bridge tự bỏ qua nếu lạ).
+  "calc", "sto", "alpha", "dms", "integral", "catalog", "variable", "settings",
 ]);
+
+// Tên phím trong bundle 17 bài nền -> tên phím bridge.js dùng chung.
+const BUNDLE_KEY_ALIASES: Record<string, string> = {
+  home: "menu",
+  tools: "optn",
+  exe: "equals",
+  ok: "equals",
+  x: "input-x",
+  right: "cursor-right",
+  down: "cursor-down",
+  up: "cursor-up",
+  left: "cursor-left",
+  ac: "clear",
+  format: "toggle-exact",
+  "times-ten": "times10",
+  open: "open-paren",
+  close: "close-paren",
+};
 
 function sanitizeKeys(keys: string[]): string[] {
   return keys
-    .map((k) => String(k ?? "").trim().toLowerCase())
+    .map((k) => {
+      const raw = String(k ?? "").trim().toLowerCase();
+      return BUNDLE_KEY_ALIASES[raw] ?? raw;
+    })
     .filter((k) => VALID_BITEX_KEYS.has(k));
 }
 
@@ -951,7 +975,7 @@ export function CasioDrawer() {
               <button
                 type="button"
                 className="casio-icon-btn"
-                title="Đóng ngăn kéo (Alt+C mở lại vẫn giữ nguyên phép tính)"
+                title="Đóng máy tính (Alt+C mở lại vẫn giữ nguyên phép tính)"
                 onClick={() => {
                   setIframeFocused(false);
                   setDrawerState("closed");
