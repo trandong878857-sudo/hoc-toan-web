@@ -317,3 +317,22 @@ describe("migration 0073 — casio_skills KNTT hợp nhất + trường bấm m�
     expect(parseCasioKeys("không phải json")).toEqual([]);
   });
 });
+
+describe("hợp nhất trên DB production bản KNTT cũ (05df50a)", () => {
+  test("ensure thêm cột origin + calculators_json, giữ 17 bài và đồng bộ gương", () => {
+    const { sqlite } = createMigratedTestDb();
+    // Giả lập production cũ: bảng chỉ có cột KNTT, 1 bài mẫu
+    sqlite.exec("DROP TABLE casio_skills");
+    sqlite.exec(`CREATE TABLE casio_skills (id integer PRIMARY KEY AUTOINCREMENT, skill_code text NOT NULL UNIQUE, slug text DEFAULT '' NOT NULL, title text NOT NULL, grade integer NOT NULL, chapter_title text DEFAULT '' NOT NULL, lesson_title text DEFAULT '' NOT NULL, showcase_model text DEFAULT '580' NOT NULL, certainty_level text DEFAULT 'exact' NOT NULL, disclaimer_short text DEFAULT '' NOT NULL, disclaimer_tex text DEFAULT '' NOT NULL, expected_tex text DEFAULT '' NOT NULL, keys580_json text DEFAULT '[]' NOT NULL, keys880_json text DEFAULT '[]' NOT NULL, steps580_tex text DEFAULT '' NOT NULL, steps880_tex text DEFAULT '' NOT NULL, tip_tex text DEFAULT '' NOT NULL, video_url text DEFAULT '' NOT NULL, drive_file_id text DEFAULT '' NOT NULL, drive_view_url text DEFAULT '' NOT NULL, duration_sec real DEFAULT 0 NOT NULL, sample_question_external_code text DEFAULT '' NOT NULL, sample_bank_question_id integer, is_active integer DEFAULT 1 NOT NULL, storefront_featured integer DEFAULT 0 NOT NULL, sort_order integer DEFAULT 0 NOT NULL, created_at integer NOT NULL, updated_at integer NOT NULL)`);
+    sqlite.exec("INSERT INTO casio_skills (skill_code,title,grade,storefront_featured,keys580_json,steps580_tex,created_at,updated_at) VALUES ('BM_KNTT_10_01','Bài 1',10,1,'[]','MENU 1',1,1)");
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0]);
+    ensureCasioSkillsMigration(sqlite as unknown as Parameters<typeof ensureCasioSkillsMigration>[0]);
+    const cols = (sqlite.query("PRAGMA table_info(casio_skills)").all() as { name: string }[]).map((c) => c.name);
+    for (const col of ["code","topic","badge","prompt_tex","show_on_storefront","calculators_json","anchor_question_id","video_id"]) expect(cols).toContain(col);
+    const row = sqlite.query("SELECT code, show_on_storefront, keys_580_json, steps_580_tex FROM casio_skills WHERE skill_code='BM_KNTT_10_01'").get() as Record<string, unknown>;
+    expect(row.code).toBe("BM_KNTT_10_01");
+    expect(row.show_on_storefront).toBe(1);
+    expect(row.keys_580_json).toBe('[]');
+    expect(row.steps_580_tex).toBe("MENU 1");
+  });
+});

@@ -268,9 +268,6 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
       \`updated_at\` integer NOT NULL
     )
   `);
-  sqlite.exec(
-    "CREATE INDEX IF NOT EXISTS `casio_skills_storefront_idx` ON `casio_skills` (`show_on_storefront`, `sort_order`)",
-  );
 
   if (tableExists(sqlite, "bank_questions")) {
     const cols = sqlite.query("PRAGMA table_info(`bank_questions`)").all() as Array<{ name?: string }>;
@@ -358,6 +355,7 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `casio_skills_skill_code_unique` ON `casio_skills` (`skill_code`)");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `bank_questions_external_code_unique` ON `bank_questions` (`external_code`)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS `bank_questions_casio_skill_code_idx` ON `bank_questions` (`casio_skill_code`)");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS `casio_skills_storefront_idx` ON `casio_skills` (`show_on_storefront`, `sort_order`)");
 
   // Chỉ seed 7 Bài tập nền SGK cốt lõi khi bảng casio_skills đang hoàn toàn trống
   const rowCount = sqlite.query("SELECT COUNT(*) AS c FROM `casio_skills`").get() as { c?: number } | null;
