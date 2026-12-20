@@ -145,7 +145,7 @@ function createTestDb() {
     (
       'BM_PUBLIC_12', 'BM_PUBLIC_12', 'bm-public-12', 'Giải tích 12', 'd/dx', 'Tính đạo hàm bằng Casio', 12, '580', 'exact',
       '', 'Tính đạo hàm của $f(x) = x^2 + 1$ tại $x=1$.', 'SHIFT -> d/dx -> nhập x^2+1', 'HOME -> CATALOG -> d/dx', '["shift","integral"]', '["menu","1"]',
-      '$f\\'(1) = 2$', 'Bấm trực tiếp ra 2.', 1, 1,
+      '$f\''(1) = 2$', 'Bấm trực tiếp ra 2.', 1, 1,
       '{"fx580vnx":{"stepsTex":"SHIFT -> d/dx","keys":["shift"],"videoUrl":"/casio-videos/pub-580.mp4"},"fx880btg":{"stepsTex":"HOME -> CATALOG","keys":["menu"],"videoUrl":"/casio-videos/pub-880.mp4"}}'
     ),
     (
@@ -165,9 +165,9 @@ function createTestDb() {
   // Seed câu hỏi: 1 public (storefront), 1 login (cơ bản), 1 paid (mức 4), 1 private teacher unapproved
   sqlite.exec(`
     INSERT INTO bank_questions (id, grade, lesson, question_type, level, prompt_tex, options_json, answer_tex, explanation_tex, status, visibility, storefront_featured, casio_skill_code, owner_id) VALUES
-    (101, 'Lớp 12', 'Đạo hàm', 'multiple_choice', 2, 'Tính $f\\'(1)$ với $f(x)=x^2$.', '["1","2","3","4"]', 'B', 'Ta có $f\\'(x)=2x \\Rightarrow f\\'(1)=2$.', 'approved', 'public', 1, 'BM_PUBLIC_12', 0),
+    (101, 'Lớp 12', 'Đạo hàm', 'multiple_choice', 2, 'Tính $f\''(1)$ với $f(x)=x^2$.', '["1","2","3","4"]', 'B', 'Ta có $f\''(x)=2x \\Rightarrow f\''(1)=2$.', 'approved', 'public', 1, 'BM_PUBLIC_12', 0),
     (102, 'Lớp 11', 'Cấp số cộng', 'multiple_choice', 2, 'Cho $u_1=2, d=3$. Tính $u_4$.', '["8","11","14","17"]', 'B', 'Công thức $u_4 = u_1 + 3d = 11$.', 'approved', 'public', 0, 'BM_LOGIN_11', 0),
-    (103, 'Lớp 12', 'Cực trị chứa m', 'multiple_choice', 4, 'Tìm $m$ để hàm số có 3 cực trị.', '["m<0","m>0","m=0","m\\ge 0"]', 'A', 'Điều kiện $ab < 0 \\Rightarrow m < 0$.', 'approved', 'public', 0, 'BM_PAID_12', 0),
+    (103, 'Lớp 12', 'Cực trị chứa m', 'multiple_choice', 4, 'Tìm $m$ để hàm số có 3 cực trị.', '["m<0","m>0","m=0","m\\\\ge 0"]', 'A', 'Điều kiện $ab < 0 \\Rightarrow m < 0$.', 'approved', 'public', 0, 'BM_PAID_12', 0),
     (104, 'Lớp 12', 'Đề nội bộ GV', 'multiple_choice', 2, 'Câu nội bộ chưa duyệt công khai.', '["A","B","C","D"]', 'A', 'Lời giải nội bộ.', 'approved', 'public', 0, NULL, 77),
     (105, 'Lớp 12', 'Câu riêng tư', 'multiple_choice', 2, 'Câu ẩn private.', '["A","B"]', 'A', 'Ẩn.', 'approved', 'private', 0, NULL, 0);
   `);
@@ -182,7 +182,7 @@ function createTestDb() {
     ('11.2.1', 'Cấp số cộng', 'Lớp 11', 'Dãy số', '$u_n = u_1 + (n-1)d$');
     INSERT INTO formula_cards (slug, knowledge_code, grade, tier, title, formula_tex, tip_tex, quiz_prompt_tex, quiz_options_json) VALUES
     ('csc-so-hang-tong-quat', '11.2.1', 'Lớp 11', 'core', 'Số hạng tổng quát CSC', '$u_n = u_1 + (n-1)d$', 'Nhớ hệ số của d là n-1.', 'Công thức $u_n$?', '["u1+(n-1)d","u1+nd"]'),
-    ('ham-bac-3-tham-so-m', '12.1.2', 'Lớp 12', 'param_m', 'Cực trị hàm bậc 3 chứa m', '$\\Delta\\'=b^2-3ac > 0$', 'Xét dấu Delta phẩy.', 'Điều kiện có 2 cực trị?', '["b^2-3ac>0","b^2-3ac<0"]');
+    ('ham-bac-3-tham-so-m', '12.1.2', 'Lớp 12', 'param_m', 'Cực trị hàm bậc 3 chứa m', '$\\Delta\''=b^2-3ac > 0$', 'Xét dấu Delta phẩy.', 'Điều kiện có 2 cực trị?', '["b^2-3ac>0","b^2-3ac<0"]');
   `);
 
   return drizzle(sqlite, { schema });
