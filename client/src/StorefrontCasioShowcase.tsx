@@ -8,6 +8,7 @@ import {
   type CasioSkillItem,
 } from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText";
+import { ShareFrameButton } from "./ShareFrameButton";
 
 interface BentoSpotlightSpec {
   id: string;
@@ -255,6 +256,19 @@ export function StorefrontCasioShowcase({
                 <span className="bento-badge-grade">{spec.gradeBadge}</span>
                 <span className="bento-badge-time">⏱ {spec.duration}</span>
                 <span className="bento-badge-tag">{spec.tag}</span>
+                {entry.matched?.code ? (
+                  <span style={{ marginLeft: "auto" }}>
+                    <ShareFrameButton
+                      type="casio"
+                      slug={entry.matched.code}
+                      calc={model}
+                      title={spec.title}
+                      subtitle={spec.gradeBadge}
+                      stemTex={entry.promptTex}
+                      compact
+                    />
+                  </span>
+                ) : null}
               </div>
               <h3><MathText>{spec.title}</MathText></h3>
               <p className="bento-casio-desc"><MathText>{spec.subtitle}</MathText></p>
@@ -282,7 +296,7 @@ export function StorefrontCasioShowcase({
         <article className="bento-casio-card bento-casio-launchpad">
           <div className="bento-casio-card-top">
             <span className="bento-badge-grade">TRỰC TIẾP TRÊN WEB</span>
-            <span className="bento-badge-time">2 ĐỜI MÁY THẬT</span>
+            <span className="bento-badge-time">2 ĐỜI MÁY CASIO</span>
           </div>
           <h3>🧮 Bàn phím Giả lập Casio song song</h3>
           <p className="bento-casio-desc">
@@ -332,9 +346,22 @@ export function StorefrontCasioShowcase({
                 </div>
                 <h3><MathText>{activePreview.spec.title}</MathText></h3>
               </div>
-              <button type="button" className="secondary" onClick={() => setPreviewSpecId(null)}>
-                Đóng ✕
-              </button>
+              <div className="row-actions" style={{ gap: 6, flexShrink: 0 }}>
+                {activePreview.matched?.code ? (
+                  <ShareFrameButton
+                    type="casio"
+                    slug={activePreview.matched.code}
+                    calc={model}
+                    title={activePreview.spec.title}
+                    subtitle={activePreview.spec.gradeBadge}
+                    stemTex={activePreview.promptTex}
+                    compact
+                  />
+                ) : null}
+                <button type="button" className="secondary" onClick={() => setPreviewSpecId(null)}>
+                  Đóng ✕
+                </button>
+              </div>
             </div>
 
             <div className="casio-ref-modal-body">

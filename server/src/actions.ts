@@ -19,6 +19,7 @@ import {
   checkAndConsumeEssayAiGradeQuota,
   checkAndConsumeSelfExamQuota,
   checkAndOpenDeepQuestionQuota,
+  checkAndUnlockCasioSkillQuota,
   checkAndUnlockExplanationQuota,
   consumeQuickAskQuota,
   createStudentPlusOrder,
@@ -56,9 +57,17 @@ import {
 import { buildSharePath } from "./shareSlug";
 import {
   ensureCasioSkillsSchema,
+  evaluateCasioSkillAccess,
+  extractCasioPreviewStepTex,
+  inferCasioChapterNumber,
+  inferCasioGradeFromMeta,
+  normalizeCasioAccessTier,
   normalizeCasioSkillCode,
   parseCasioSkillCodes,
+  resolveDefaultCasioAccessTier,
   serializeCasioSkillCodes,
+  type CasioAccessTier,
+  type CasioViewerRole,
 } from "./casioSkillsService";
 import {
   buildCasioAiAuthorPrompt,
@@ -23270,6 +23279,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         selfExamsStarted: z.number(),
         unlockedExplanationsCount: z.number(),
         unlockedExplanationKeys: z.array(z.string()),
+        unlockedCasioSkillsCount: z.number(),
+        unlockedCasioSkillCodes: z.array(z.string()),
         aiTurnsUsed: z.number(),
         essayAiGradesUsed: z.number(),
         deepQuestionsCount: z.number(),
@@ -23283,6 +23294,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeExplanationsPerDay: z.number(),
         freeAiTurnsPerDay: z.number(),
         lockAdvancedFormulas: z.boolean(),
+        lockAdvancedCasio: z.boolean(),
+        freeCasioPlusUnlocksPerDay: z.number(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
         stepTutorEnabled: z.boolean(),
@@ -23479,6 +23492,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeExplanationsPerDay: z.number(),
         freeAiTurnsPerDay: z.number(),
         lockAdvancedFormulas: z.boolean(),
+        lockAdvancedCasio: z.boolean(),
+        freeCasioPlusUnlocksPerDay: z.number(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
         stepTutorEnabled: z.boolean(),
@@ -23548,6 +23563,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       freeExplanationsPerDay: z.number().int().min(0).max(200).optional(),
       freeAiTurnsPerDay: z.number().int().min(0).max(100).optional(),
       lockAdvancedFormulas: z.boolean().optional(),
+      lockAdvancedCasio: z.boolean().optional(),
+      freeCasioPlusUnlocksPerDay: z.number().int().min(0).max(30).optional(),
       plusAiTurnsPerDay: z.number().int().min(1).max(500).optional(),
       plusEssayAiGradesPerDay: z.number().int().min(1).max(200).optional(),
       stepTutorEnabled: z.boolean().optional(),
@@ -23574,6 +23591,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         freeExplanationsPerDay: z.number(),
         freeAiTurnsPerDay: z.number(),
         lockAdvancedFormulas: z.boolean(),
+        lockAdvancedCasio: z.boolean(),
+        freeCasioPlusUnlocksPerDay: z.number(),
         plusAiTurnsPerDay: z.number(),
         plusEssayAiGradesPerDay: z.number(),
         stepTutorEnabled: z.boolean(),
@@ -25123,6 +25142,32 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           watched: z.boolean(),
           completed: z.boolean(),
         })),
+        casioSkills: z.array(z.object({
+          id: z.number(),
+          code: z.string(),
+          topic: z.string(),
+          badge: z.string(),
+          title: z.string(),
+          grade: z.number(),
+          chapterNumber: z.number().nullable(),
+          accessTier: z.enum(["storefront", "free_member", "plus"]),
+          locked: z.boolean(),
+          lockReason: z.enum(["login_required", "plus_required"]).nullable(),
+          unlockedToday: z.boolean(),
+          previewStepTex: z.string(),
+          promptTex: z.string(),
+          steps580Tex: z.string(),
+          steps880Tex: z.string(),
+          keys580: z.array(z.string()),
+          keys880: z.array(z.string()),
+          expectedTex: z.string(),
+          tipTex: z.string(),
+          video580Url: z.string().nullable(),
+          video880Url: z.string().nullable(),
+          certaintyLevel: z.enum(["exact", "heuristic_warning"]),
+          disclaimerShort: z.string(),
+          disclaimerTex: z.string(),
+        })),
         practiceExams: z.array(z.object({
           libraryExamId: z.number(),
           title: z.string(),
@@ -25133,6 +25178,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         })),
         bankQuestionCount: z.number(),
       })),
+      casioHub: z.object({
+        isPlus: z.boolean(),
+        lockAdvancedCasio: z.boolean(),
+        freeCasioPlusUnlocksPerDay: z.number(),
+        remainingFreeUnlocksToday: z.number(),
+      }),
     }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
@@ -25412,11 +25463,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       }
 
       // Đếm số câu hỏi trong bank_questions đúng khối & đúng từng chương (cho nút Luyện nhanh 5/15 câu chương này)
+      // đồng thời gom mã kỹ năng Casio đang gắn với các câu hỏi của từng chương.
       const gradeBankRows = await db
         .select({
           grade: schema.bankQuestions.grade,
           lesson: schema.bankQuestions.lesson,
           questionType: schema.bankQuestions.questionType,
+          casioSkillCode: schema.bankQuestions.casioSkillCode,
+          casioSkillCodes: schema.bankQuestions.casioSkillCodes,
         })
         .from(schema.bankQuestions)
         .where(
@@ -25426,16 +25480,72 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           ),
         );
       const bankCountByChapter = new Map<number, number>();
+      const casioCodesByChapter = new Map<number, Set<string>>();
       for (const bq of gradeBankRows) {
-        if (bq.questionType === "essay") continue;
         if (gradeOfBankGrade(bq.grade) !== grade) continue;
         const code = knowledgeCodeFromBankLesson(bq.grade, bq.lesson);
         if (!code) continue;
         const chNum = chapterOfLessonCode(grade, code);
         if (chNum !== null) {
-          bankCountByChapter.set(chNum, (bankCountByChapter.get(chNum) ?? 0) + 1);
+          if (bq.questionType !== "essay") {
+            bankCountByChapter.set(chNum, (bankCountByChapter.get(chNum) ?? 0) + 1);
+          }
+          const linkedCodes = new Set<string>(parseCasioSkillCodes(bq.casioSkillCodes));
+          if (bq.casioSkillCode?.trim()) linkedCodes.add(bq.casioSkillCode.trim());
+          if (linkedCodes.size > 0) {
+            const set = casioCodesByChapter.get(chNum) ?? new Set<string>();
+            for (const sc of linkedCodes) set.add(sc.toUpperCase());
+            casioCodesByChapter.set(chNum, set);
+          }
         }
       }
+
+      // Nạp chuyên đề Casio kèm phân quyền 3 tầng cho từng chương SGK của học sinh
+      ensureCasioSkillsSchema(db);
+      const allCasioRows = await db
+        .select()
+        .from(schema.casioSkills)
+        .orderBy(asc(schema.casioSkills.sortOrder), asc(schema.casioSkills.id));
+      const reviewViewerRole: CasioViewerRole = plusStatus.isPlus ? "student_plus" : "student_free";
+      const enforcePlusCasio = plusStatus.billingEnabled && plusStatus.limits.lockAdvancedCasio;
+      const unlockedCasioSet = new Set(
+        plusStatus.quotasToday.unlockedCasioSkillCodes.map((c) => c.toUpperCase()),
+      );
+      const remainingFreeCasioUnlocks =
+        reviewViewerRole === "student_plus" || !enforcePlusCasio
+          ? 999_999
+          : Math.max(0, plusStatus.limits.freeCasioPlusUnlocksPerDay - unlockedCasioSet.size);
+
+      const parseCasioCalcVideos = (row: typeof schema.casioSkills.$inferSelect) => {
+        let video580Url: string | null = null;
+        let video880Url: string | null = null;
+        let steps580 = row.steps580Tex || row.steps580TexKntt || "";
+        let steps880 = row.steps880Tex || row.steps880TexKntt || "";
+        let keys580 = parseCasioSkillCodes(row.keys580Json || row.keys580JsonKntt);
+        let keys880 = parseCasioSkillCodes(row.keys880Json || row.keys880JsonKntt);
+        if (row.calculatorsJson) {
+          try {
+            const parsed = JSON.parse(row.calculatorsJson) as Record<string, any>;
+            const c580 = parsed?.fx580vnx;
+            const c880 = parsed?.fx880btg;
+            if (c580 && typeof c580 === "object") {
+              if (typeof c580.videoUrl === "string" && c580.videoUrl.trim()) video580Url = c580.videoUrl.trim();
+              if (typeof c580.stepsTex === "string" && c580.stepsTex.trim()) steps580 = c580.stepsTex.trim();
+              if (Array.isArray(c580.keys) && c580.keys.length) keys580 = c580.keys.map(String);
+            }
+            if (c880 && typeof c880 === "object") {
+              if (typeof c880.videoUrl === "string" && c880.videoUrl.trim()) video880Url = c880.videoUrl.trim();
+              if (typeof c880.stepsTex === "string" && c880.stepsTex.trim()) steps880 = c880.stepsTex.trim();
+              if (Array.isArray(c880.keys) && c880.keys.length) keys880 = c880.keys.map(String);
+            }
+          } catch {
+            // fallback cột phẳng
+          }
+        }
+        if (!video580Url && row.showcaseModel === "580" && row.videoUrl) video580Url = row.videoUrl;
+        if (!video880Url && row.showcaseModel === "880" && row.videoUrl) video880Url = row.videoUrl;
+        return { video580Url, video880Url, steps580, steps880, keys580, keys880 };
+      };
 
       const chapters = await Promise.all(
         PRECISION_CHAPTERS[grade].map(async (ch) => {
@@ -25571,6 +25681,83 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               difficultyLabel: e.difficultyLabel,
             }));
 
+          // Tiểu mục Kỹ năng bấm máy chương này (khớp theo grade + chapterNumber hoặc mã gắn trên câu hỏi chương)
+          const chLinkedCasioCodes = casioCodesByChapter.get(ch.chapterNumber) ?? new Set<string>();
+          const numericGrade = Number(grade);
+          const casioSkills = allCasioRows
+            .filter((row) => {
+              if (row.isActive === false) return false;
+              const rowCodeUpper = (row.skillCode || row.code).toUpperCase();
+              const rowGrade = inferCasioGradeFromMeta({
+                grade: row.grade,
+                code: rowCodeUpper,
+                topic: row.topic,
+                chapterTitle: row.chapterTitle,
+                title: row.title,
+              });
+              const rowChapter = inferCasioChapterNumber({
+                chapterNumber: row.chapterNumber,
+                chapterTitle: row.chapterTitle,
+                topic: row.topic,
+              });
+              if (rowGrade === numericGrade && rowChapter === ch.chapterNumber) return true;
+              if (chLinkedCasioCodes.has(rowCodeUpper) || chLinkedCasioCodes.has(row.code.toUpperCase())) return true;
+              return false;
+            })
+            .map((row) => {
+              const rowCode = (row.skillCode || row.code).trim();
+              const isStorefrontFlag = Boolean(row.showOnStorefront || row.storefrontFeatured);
+              const accessTier = normalizeCasioAccessTier(row.accessTier, isStorefrontFlag);
+              const access = evaluateCasioSkillAccess({
+                code: rowCode,
+                accessTier,
+                viewerRole: reviewViewerRole,
+                enforcePlusLock: enforcePlusCasio,
+                unlockedCodesToday: unlockedCasioSet,
+              });
+              const parsed = parseCasioCalcVideos(row);
+              const previewStepTex =
+                access.locked && access.lockReason === "plus_required"
+                  ? extractCasioPreviewStepTex(parsed.steps580 || parsed.steps880)
+                  : "";
+              return {
+                id: row.id,
+                code: rowCode,
+                topic: row.topic,
+                badge: row.badge,
+                title: row.title,
+                grade: inferCasioGradeFromMeta({
+                  grade: row.grade,
+                  code: rowCode,
+                  topic: row.topic,
+                  chapterTitle: row.chapterTitle,
+                  title: row.title,
+                }),
+                chapterNumber: inferCasioChapterNumber({
+                  chapterNumber: row.chapterNumber,
+                  chapterTitle: row.chapterTitle,
+                  topic: row.topic,
+                }),
+                accessTier,
+                locked: access.locked,
+                lockReason: access.lockReason,
+                unlockedToday: access.unlockedToday,
+                previewStepTex,
+                promptTex: row.promptTex,
+                steps580Tex: access.locked ? "" : parsed.steps580,
+                steps880Tex: access.locked ? "" : parsed.steps880,
+                keys580: access.locked ? [] : parsed.keys580,
+                keys880: access.locked ? [] : parsed.keys880,
+                expectedTex: access.locked ? "" : row.expectedTex,
+                tipTex: access.locked ? "" : row.tipTex,
+                video580Url: access.locked ? null : parsed.video580Url,
+                video880Url: access.locked ? null : parsed.video880Url,
+                certaintyLevel: row.certaintyLevel === "heuristic_warning" ? ("heuristic_warning" as const) : ("exact" as const),
+                disclaimerShort: row.disclaimerShort,
+                disclaimerTex: row.disclaimerTex,
+              };
+            });
+
           return {
             chapterNumber: ch.chapterNumber,
             title: ch.title,
@@ -25579,6 +25766,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             status,
             formulas,
             videos,
+            casioSkills,
             practiceExams,
             bankQuestionCount: bankCountByChapter.get(ch.chapterNumber) ?? 0,
           };
@@ -25592,6 +25780,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         upcomingTerm: upcoming.examKind,
         pastSchoolExamsByTerm,
         chapters,
+        casioHub: {
+          isPlus: plusStatus.isPlus,
+          lockAdvancedCasio: enforcePlusCasio,
+          freeCasioPlusUnlocksPerDay: plusStatus.limits.freeCasioPlusUnlocksPerDay,
+          remainingFreeUnlocksToday: remainingFreeCasioUnlocks,
+        },
       };
     },
   }),
@@ -26640,10 +26834,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
 
   // ===== Bài tập nền bấm máy SGK & Tham chiếu lớp bấm hàng loạt (migration 0072) =====
   listCasioSkills: defineAction({
-    description: "Lấy danh sách Bài tập nền bấm máy SGK (công khai cho Mặt tiền / Học sinh tham chiếu, hoặc toàn bộ cho Giáo viên/Admin kèm số câu ngân hàng đang tham chiếu).",
+    description: "Lấy danh sách Bài tập nền bấm máy SGK có phân quyền 3 tầng (storefront | free_member | plus) và tự động che URL video/mảng phím khi bị khóa.",
     request: z.object({
       storefrontOnly: z.boolean().optional(),
       codes: z.array(z.string().trim().max(64)).max(50).optional(),
+      grade: z.number().int().min(10).max(12).optional(),
+      sessionToken: z.string().optional(),
+      accessCode: z.string().optional(),
       teacherToken: z.string().optional(),
     }),
     response: z.object({
@@ -26665,6 +26862,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         videoTitle: z.string().nullable(),
         videoUrl: z.string().nullable(),
         showOnStorefront: z.boolean(),
+        accessTier: z.enum(["storefront", "free_member", "plus"]),
+        chapterNumber: z.number().nullable(),
+        locked: z.boolean(),
+        lockReason: z.enum(["login_required", "plus_required"]).nullable(),
+        unlockedToday: z.boolean(),
+        previewStepTex: z.string(),
         sortOrder: z.number(),
         createdByTeacherId: z.number().nullable(),
         linkedQuestionCount: z.number(),
@@ -26682,19 +26885,57 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       })),
       isOwner: z.boolean(),
       viewerTeacherId: z.number().nullable(),
+      viewerRole: z.enum(["guest", "student_free", "student_plus", "teacher", "owner"]),
+      remainingFreeUnlocksToday: z.number(),
+      freeCasioPlusUnlocksPerDay: z.number(),
+      lockAdvancedCasio: z.boolean(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
+      ensureStudentPlusSchema(db);
+      const plusSettings = getStudentPlusSettings(db);
+
       let isOwner = false;
       let viewerTeacherId: number | null = null;
+      let viewerRole: CasioViewerRole = "guest";
+      let unlockedCodesToday = new Set<string>();
+      let enforcePlusLock = plusSettings.billingEnabled && plusSettings.lockAdvancedCasio;
+      let remainingFreeUnlocksToday = 0;
+
       try {
         const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
         isOwner = acting.isOwner;
         viewerTeacherId = acting.teacherId;
+        viewerRole = acting.isOwner ? "owner" : "teacher";
+        remainingFreeUnlocksToday = 999_999;
       } catch {
-        // Khách công khai / học sinh — vẫn xem được danh sách bài tập nền bấm máy.
+        // Không phải giáo viên/admin -> kiểm tra học sinh đăng nhập hoặc khách
       }
+
+      if (viewerRole === "guest" && (args.sessionToken?.trim() || args.accessCode?.trim())) {
+        try {
+          const student = await studentByCreds(ctx, {
+            sessionToken: args.sessionToken?.trim() || undefined,
+            accessCode: args.accessCode?.trim() || undefined,
+          });
+          if (student) {
+            const stuPlus = getStudentPlusStatus(db, student.id);
+            enforcePlusLock = stuPlus.billingEnabled && stuPlus.limits.lockAdvancedCasio;
+            viewerRole = stuPlus.isPlus ? "student_plus" : "student_free";
+            unlockedCodesToday = new Set(
+              stuPlus.quotasToday.unlockedCasioSkillCodes.map((c) => c.toUpperCase()),
+            );
+            remainingFreeUnlocksToday =
+              stuPlus.isPlus || !enforcePlusLock
+                ? 999_999
+                : Math.max(0, stuPlus.limits.freeCasioPlusUnlocksPerDay - unlockedCodesToday.size);
+          }
+        } catch {
+          // Token hết hạn -> xem như khách công khai
+        }
+      }
+
       const rows = await db
         .select()
         .from(schema.casioSkills)
@@ -26702,8 +26943,24 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const codeFilter = args.codes?.length ? new Set(parseCasioSkillCodes(args.codes)) : null;
       const filtered = rows.filter((row) => {
         if (row.isActive === false) return false;
-        if (args.storefrontOnly && !(row.showOnStorefront || row.storefrontFeatured)) return false;
-        if (codeFilter && !codeFilter.has(row.code)) return false;
+        const rowAccessTier = normalizeCasioAccessTier(
+          row.accessTier,
+          Boolean(row.showOnStorefront || row.storefrontFeatured),
+        );
+        if (args.storefrontOnly && rowAccessTier !== "storefront" && !(row.showOnStorefront || row.storefrontFeatured)) {
+          return false;
+        }
+        if (codeFilter && !codeFilter.has(row.code) && !codeFilter.has(row.skillCode)) return false;
+        if (args.grade) {
+          const g = inferCasioGradeFromMeta({
+            grade: row.grade,
+            code: row.skillCode || row.code,
+            topic: row.topic,
+            chapterTitle: row.chapterTitle,
+            title: row.title,
+          });
+          if (g !== args.grade) return false;
+        }
         return true;
       });
 
@@ -26764,6 +27021,34 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return {
         skills: filtered.map((row) => {
           const video = row.videoId !== null ? videoById.get(row.videoId) : undefined;
+          const isStorefrontFlag = Boolean(row.showOnStorefront || row.storefrontFeatured);
+          const accessTier = normalizeCasioAccessTier(row.accessTier, isStorefrontFlag);
+          const canonicalCode = row.skillCode || row.code;
+          const access = evaluateCasioSkillAccess({
+            code: canonicalCode,
+            accessTier,
+            viewerRole,
+            enforcePlusLock,
+            unlockedCodesToday,
+          });
+          const rawSteps580 = row.steps580Tex || row.steps580TexKntt || "";
+          const rawSteps880 = row.steps880Tex || row.steps880TexKntt || "";
+          const previewStepTex =
+            access.locked && access.lockReason === "plus_required"
+              ? extractCasioPreviewStepTex(rawSteps580 || rawSteps880)
+              : "";
+          const inferredGrade = inferCasioGradeFromMeta({
+            grade: row.grade,
+            code: canonicalCode,
+            topic: row.topic,
+            chapterTitle: row.chapterTitle,
+            title: row.title,
+          });
+          const inferredChapter = inferCasioChapterNumber({
+            chapterNumber: row.chapterNumber,
+            chapterTitle: row.chapterTitle,
+            topic: row.topic,
+          });
           return {
             id: row.id,
             code: row.code,
@@ -26772,28 +27057,34 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             title: row.title,
             anchorQuestionId: row.anchorQuestionId ?? null,
             promptTex: row.promptTex || (row.sampleBankQuestionId !== null ? (sampleById.get(row.sampleBankQuestionId)?.promptTex ?? "") : ""),
-            steps580Tex: row.steps580Tex,
-            steps880Tex: row.steps880Tex,
-            keys580: parseKeys(row.keys580Json).length ? parseKeys(row.keys580Json) : parseKeys(row.keys580JsonKntt),
-            keys880: parseKeys(row.keys880Json).length ? parseKeys(row.keys880Json) : parseKeys(row.keys880JsonKntt),
-            expectedTex: row.expectedTex,
-            tipTex: row.tipTex,
-            videoId: row.videoId ?? null,
-            videoTitle: video?.title ?? null,
-            videoUrl: video?.url ?? (row.videoUrl || null),
-            showOnStorefront: Boolean(row.showOnStorefront || row.storefrontFeatured),
+            steps580Tex: access.locked ? "" : rawSteps580,
+            steps880Tex: access.locked ? "" : rawSteps880,
+            keys580: access.locked ? [] : (parseKeys(row.keys580Json).length ? parseKeys(row.keys580Json) : parseKeys(row.keys580JsonKntt)),
+            keys880: access.locked ? [] : (parseKeys(row.keys880Json).length ? parseKeys(row.keys880Json) : parseKeys(row.keys880JsonKntt)),
+            expectedTex: access.locked ? "" : row.expectedTex,
+            tipTex: access.locked ? "" : row.tipTex,
+            videoId: access.locked ? null : (row.videoId ?? null),
+            videoTitle: access.locked ? null : (video?.title ?? null),
+            videoUrl: access.locked ? null : (video?.url ?? (row.videoUrl || null)),
+            showOnStorefront: accessTier === "storefront",
+            accessTier,
+            chapterNumber: inferredChapter,
+            locked: access.locked,
+            lockReason: access.lockReason,
+            unlockedToday: access.unlockedToday,
+            previewStepTex,
             sortOrder: row.sortOrder,
             createdByTeacherId: row.createdByTeacherId ?? null,
             linkedQuestionCount: countByCode.get(row.code) ?? 0,
             updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
-            skillCode: row.skillCode || row.code, slug: row.slug, grade: row.grade,
+            skillCode: canonicalCode, slug: row.slug, grade: inferredGrade,
             chapterTitle: row.chapterTitle, lessonTitle: row.lessonTitle,
             showcaseModel: row.showcaseModel, certaintyLevel: row.certaintyLevel,
-            disclaimerShort: row.disclaimerShort, disclaimerTex: row.disclaimerTex,
+            disclaimerShort: row.disclaimerShort, disclaimerTex: access.locked ? "" : row.disclaimerTex,
             durationSec: row.durationSec, sampleQuestionExternalCode: row.sampleQuestionExternalCode,
             sampleBankQuestionId: row.sampleBankQuestionId, isActive: row.isActive,
-            storefrontFeatured: Boolean(row.storefrontFeatured || row.showOnStorefront),
-            calculatorsJson: row.calculatorsJson,
+            storefrontFeatured: accessTier === "storefront",
+            calculatorsJson: access.locked ? "{}" : row.calculatorsJson,
             samplePromptTex: row.sampleBankQuestionId !== null ? (sampleById.get(row.sampleBankQuestionId)?.promptTex ?? "") : "",
             sampleOptions: row.sampleBankQuestionId !== null && sampleById.get(row.sampleBankQuestionId) ? safeStringArray(sampleById.get(row.sampleBankQuestionId)!.optionsJson) : [],
             sampleQuestionType: row.sampleBankQuestionId !== null ? (sampleById.get(row.sampleBankQuestionId)?.questionType ?? "") : "",
@@ -26802,6 +27093,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }),
         isOwner,
         viewerTeacherId,
+        viewerRole,
+        remainingFreeUnlocksToday,
+        freeCasioPlusUnlocksPerDay: plusSettings.freeCasioPlusUnlocksPerDay,
+        lockAdvancedCasio: enforcePlusLock,
       };
     },
   }),
@@ -26824,6 +27119,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       tipTex: z.string().trim().max(4000).default(""),
       videoId: z.number().int().positive().nullable().optional(),
       showOnStorefront: z.boolean().optional(),
+      accessTier: z.enum(["storefront", "free_member", "plus"]).optional(),
+      grade: z.number().int().min(0).max(12).optional(),
+      chapterNumber: z.number().int().min(1).max(12).nullable().optional(),
       sortOrder: z.number().int().min(0).max(9999).optional(),
       teacherToken: z.string().optional(),
     }),
@@ -26833,8 +27131,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
 
-      if (!acting.isOwner && args.showOnStorefront === true) {
-        throw new Error("Chỉ chủ sở hữu (Admin) mới được bật hiển thị Bài tập nền trên Phòng bấm máy ngoài Mặt tiền.");
+      if (!acting.isOwner && (args.showOnStorefront === true || (args.accessTier && args.accessTier !== "free_member"))) {
+        throw new Error("Chỉ chủ sở hữu (Admin) mới được đổi tầng phân quyền hoặc bật hiển thị Bài tập nền ngoài Mặt tiền.");
       }
 
       const rawCode = (args.code && args.code.trim()) || args.title;
@@ -26868,18 +27166,44 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             throw new Error(`Mã bài tập nền "${finalCode}" đã tồn tại — hãy chọn mã khác.`);
           }
         }
-        const nextShowOnStorefront = acting.isOwner
-          ? (args.showOnStorefront !== undefined ? args.showOnStorefront : Boolean(existing.showOnStorefront))
-          : false;
+        const existingTier = normalizeCasioAccessTier(
+          existing.accessTier,
+          Boolean(existing.showOnStorefront || existing.storefrontFeatured),
+        );
+        const nextAccessTier: CasioAccessTier = acting.isOwner
+          ? args.accessTier
+            ? args.accessTier
+            : args.showOnStorefront === true
+              ? "storefront"
+              : args.showOnStorefront === false && existingTier === "storefront"
+                ? "free_member"
+                : existingTier
+          : "free_member";
+        const nextShowOnStorefront = nextAccessTier === "storefront";
         const nextSortOrder = acting.isOwner
           ? (args.sortOrder !== undefined ? args.sortOrder : existing.sortOrder)
           : existing.sortOrder;
+        const nextGrade =
+          args.grade !== undefined
+            ? args.grade
+            : inferCasioGradeFromMeta({
+                grade: existing.grade,
+                code: finalCode,
+                topic: args.topic,
+                chapterTitle: existing.chapterTitle,
+                title: args.title,
+              });
+        const nextChapterNumber =
+          args.chapterNumber !== undefined ? args.chapterNumber : existing.chapterNumber;
 
         await db
           .update(schema.casioSkills)
           .set({
             code: finalCode,
             skillCode: finalCode,
+            grade: nextGrade,
+            chapterNumber: nextChapterNumber,
+            accessTier: nextAccessTier,
             steps580TexKntt: args.steps580Tex,
             steps880TexKntt: args.steps880Tex,
             keys580JsonKntt: keys580Json,
@@ -26934,16 +27258,32 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         throw new Error(`Mã bài tập nền "${normalizedCode}" đã tồn tại — hãy nhập mã khác.`);
       }
 
+      const newAccessTier: CasioAccessTier = acting.isOwner
+        ? (args.accessTier ?? (args.showOnStorefront ? "storefront" : resolveDefaultCasioAccessTier(normalizedCode, false)))
+        : "free_member";
+      const newShowOnStorefront = newAccessTier === "storefront";
+      const newGrade =
+        args.grade !== undefined
+          ? args.grade
+          : inferCasioGradeFromMeta({ code: normalizedCode, topic: args.topic, title: args.title });
+      const newChapterNumber =
+        args.chapterNumber !== undefined
+          ? args.chapterNumber
+          : inferCasioChapterNumber({ topic: args.topic });
+
       const [inserted] = await db
         .insert(schema.casioSkills)
         .values({
           code: normalizedCode,
           skillCode: normalizedCode,
+          grade: newGrade,
+          chapterNumber: newChapterNumber,
+          accessTier: newAccessTier,
           steps580TexKntt: args.steps580Tex,
           steps880TexKntt: args.steps880Tex,
           keys580JsonKntt: keys580Json,
           keys880JsonKntt: keys880Json,
-          storefrontFeatured: Boolean(acting.isOwner && args.showOnStorefront),
+          storefrontFeatured: newShowOnStorefront,
           topic: args.topic,
           badge: args.badge,
           title: args.title,
@@ -26956,7 +27296,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           expectedTex: args.expectedTex,
           tipTex: args.tipTex,
           videoId: args.videoId ?? null,
-          showOnStorefront: acting.isOwner && args.showOnStorefront ? 1 : 0,
+          showOnStorefront: newShowOnStorefront ? 1 : 0,
           sortOrder: acting.isOwner ? (args.sortOrder ?? 100) : 100,
           createdByTeacherId: acting.isOwner ? 0 : acting.teacherId,
           updatedAt: new Date(),
@@ -26967,6 +27307,95 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       await logTeacherWork(ctx, "Thêm bài tập nền bấm máy", `${args.title} (${inserted.code})`, acting.teacherId);
       ctx.invalidateQueries();
       return inserted;
+    },
+  }),
+
+  setCasioSkillAccessTier: defineAction({
+    description: "Admin (Owner) chuyển nhanh tầng truy cập 3 mức (storefront | free_member | plus) cho một chuyên đề Casio, tự đồng bộ show_on_storefront.",
+    request: z.object({
+      id: z.number().int().positive(),
+      accessTier: z.enum(["storefront", "free_member", "plus"]),
+      grade: z.number().int().min(0).max(12).optional(),
+      chapterNumber: z.number().int().min(1).max(12).nullable().optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      id: z.number(),
+      accessTier: z.enum(["storefront", "free_member", "plus"]),
+      showOnStorefront: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+      const [existing] = await db
+        .select()
+        .from(schema.casioSkills)
+        .where(eq(schema.casioSkills.id, args.id))
+        .limit(1);
+      if (!existing) throw new Error("Không tìm thấy chuyên đề Casio.");
+      const isStorefront = args.accessTier === "storefront";
+      await db
+        .update(schema.casioSkills)
+        .set({
+          accessTier: args.accessTier,
+          showOnStorefront: isStorefront ? 1 : 0,
+          storefrontFeatured: isStorefront,
+          ...(args.grade !== undefined ? { grade: args.grade } : {}),
+          ...(args.chapterNumber !== undefined ? { chapterNumber: args.chapterNumber } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.casioSkills.id, existing.id));
+      await logTeacherWork(
+        ctx,
+        "Đổi tầng truy cập Casio",
+        `${existing.title} (${existing.code}) -> ${args.accessTier}`,
+        0,
+      );
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        id: existing.id,
+        accessTier: args.accessTier,
+        showOnStorefront: isStorefront,
+      };
+    },
+  }),
+
+  unlockCasioSkillForToday: defineAction({
+    description: "Học sinh Free dùng hạn mức ngày (freeCasioPlusUnlocksPerDay) để mở khóa trọn vẹn 1 chuyên đề Casio tầng plus trong ngày.",
+    request: z.object({
+      ...studentCredsInput,
+      code: z.string().trim().min(1).max(64),
+    }),
+    response: z.object({
+      unlocked: z.boolean(),
+      alreadyUnlocked: z.boolean(),
+      used: z.number(),
+      limit: z.number(),
+      remaining: z.number(),
+      code: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      ensureCasioSkillsSchema(db);
+      const quota = checkAndUnlockCasioSkillQuota(db, student.id, args.code);
+      if (!quota.allowed) {
+        throw new Error(
+          `Em đã dùng hết ${quota.limit} lượt mở khóa miễn phí chuyên đề Casio thực chiến hôm nay. Nâng cấp Học Tốt Plus để mở trọn kho không giới hạn.`,
+        );
+      }
+      ctx.invalidateQueries();
+      return {
+        unlocked: true,
+        alreadyUnlocked: quota.alreadyUnlocked,
+        used: quota.used,
+        limit: quota.limit,
+        remaining: quota.remaining,
+        code: args.code.trim(),
+      };
     },
   }),
 
@@ -27519,6 +27948,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
 
+      let unlockedCasioCodes: Set<string> | undefined;
       if (viewerRole === "guest" && (args.sessionToken?.trim() || args.accessCode?.trim())) {
         try {
           const student = await studentByCreds(ctx, {
@@ -27528,6 +27958,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           if (student) {
             const plusStatus = getStudentPlusStatus(db, student.id);
             viewerRole = plusStatus.isPlus ? "student_plus" : "student_free";
+            unlockedCasioCodes = new Set(
+              plusStatus.quotasToday.unlockedCasioSkillCodes.map((c) => c.toUpperCase()),
+            );
           }
         } catch {
           // Token hết hạn -> xem như khách (không làm vỡ trang xem trước đề bài)
@@ -27544,6 +27977,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         },
         {
           lockAdvancedFormulas: plusSettings.lockAdvancedFormulas,
+          lockAdvancedCasio: plusSettings.billingEnabled && plusSettings.lockAdvancedCasio,
+          unlockedCasioCodes,
         },
       );
     },

@@ -254,6 +254,8 @@ export function BillingAdminCenter({
   const [plusBillingEnabled, setPlusBillingEnabled] = useState(true);
   const [plusAutoFreeEnrolled, setPlusAutoFreeEnrolled] = useState(true);
   const [plusLockFormulas, setPlusLockFormulas] = useState(true);
+  const [plusLockCasio, setPlusLockCasio] = useState(true);
+  const [freeCasioPlusUnlocksPerDay, setFreeCasioPlusUnlocksPerDay] = useState(1);
   const [freeExamsPerDay, setFreeExamsPerDay] = useState(1);
   const [freeExplanationsPerDay, setFreeExplanationsPerDay] = useState(3);
   const [freeAiTurnsPerDay, setFreeAiTurnsPerDay] = useState(3);
@@ -278,6 +280,8 @@ export function BillingAdminCenter({
     setPlusBillingEnabled(s.billingEnabled);
     setPlusAutoFreeEnrolled(s.autoFreeForEnrolled);
     setPlusLockFormulas(s.lockAdvancedFormulas);
+    setPlusLockCasio(s.lockAdvancedCasio ?? true);
+    setFreeCasioPlusUnlocksPerDay(s.freeCasioPlusUnlocksPerDay ?? 1);
     setFreeExamsPerDay(s.freeExamsPerDay);
     setFreeExplanationsPerDay(s.freeExplanationsPerDay);
     setFreeAiTurnsPerDay(s.freeAiTurnsPerDay);
@@ -299,6 +303,7 @@ export function BillingAdminCenter({
       billingEnabled: boolean;
       autoFreeForEnrolled: boolean;
       lockAdvancedFormulas: boolean;
+      lockAdvancedCasio: boolean;
       stepTutorEnabled: boolean;
       packages: StudentPlusPackageItem[];
     }>) =>
@@ -306,6 +311,8 @@ export function BillingAdminCenter({
         billingEnabled: override?.billingEnabled ?? plusBillingEnabled,
         autoFreeForEnrolled: override?.autoFreeForEnrolled ?? plusAutoFreeEnrolled,
         lockAdvancedFormulas: override?.lockAdvancedFormulas ?? plusLockFormulas,
+        lockAdvancedCasio: override?.lockAdvancedCasio ?? plusLockCasio,
+        freeCasioPlusUnlocksPerDay,
         freeExamsPerDay,
         freeExplanationsPerDay,
         freeAiTurnsPerDay,
@@ -323,6 +330,7 @@ export function BillingAdminCenter({
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["student-plus-admin-overview"] });
       await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
+      await queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
       toast.success("Đã lưu cấu hình Học sinh Plus", "Áp dụng ngay lập tức cho toàn bộ học sinh.");
     },
     onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Học sinh Plus"),
@@ -950,6 +958,19 @@ export function BillingAdminCenter({
                 <label className="billing-switch-row">
                   <input
                     type="checkbox"
+                    checked={plusLockCasio}
+                    disabled={savePlusSettings.isPending}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setPlusLockCasio(next);
+                      savePlusSettings.mutate({ lockAdvancedCasio: next });
+                    }}
+                  />
+                  <span>Khóa chuyên đề Casio Thực chiến (tầng Plus) với tài khoản miễn phí</span>
+                </label>
+                <label className="billing-switch-row">
+                  <input
+                    type="checkbox"
                     checked={stepTutorEnabled}
                     disabled={savePlusSettings.isPending}
                     onChange={(e) => {
@@ -1071,6 +1092,16 @@ export function BillingAdminCenter({
                     max={300}
                     value={plusQuickAskDailyLimit}
                     onChange={(e) => setPlusQuickAskDailyLimit(Math.max(1, Math.min(300, Number(e.target.value) || 1)))}
+                  />
+                </label>
+                <label>
+                  <span>🧮 Số chuyên đề Casio Plus mở thử miễn phí / ngày</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={freeCasioPlusUnlocksPerDay}
+                    onChange={(e) => setFreeCasioPlusUnlocksPerDay(Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
                   />
                 </label>
               </div>

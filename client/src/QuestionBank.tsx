@@ -5,6 +5,7 @@ import { api, type ApiResponse } from "./api";
 import { CasioOpenButton } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { MathText } from "./MathText";
+import { ShareFrameButton } from "./ShareFrameButton";
 import { SharedStemBlock, stemGroupStarts } from "./SharedStem";
 import { TexEditor } from "./TexEditor";
 import { renderTikzFiguresPng } from "./tikzjax";
@@ -1347,6 +1348,16 @@ function BankQuestionFlatRow({
             <button type="button" className="secondary bank-row-btn" onClick={onEdit}>
               Sửa
             </button>
+            <ShareFrameButton
+              type="cau-hoi"
+              questionId={question.id}
+              title={question.lesson || "Câu hỏi Toán THPT"}
+              subtitle={question.grade}
+              stemTex={question.promptTex}
+              compact
+              label="↗"
+              disabled={question.status === "draft" || q.visibility === "private"}
+            />
             {question.status === "draft" ? (
               <button
                 type="button"
@@ -1427,6 +1438,15 @@ function BankQuestionFlatRow({
                   <button type="button" className="secondary bank-row-btn" onClick={onEdit}>
                     ✎ Sửa câu hỏi
                   </button>
+                  <ShareFrameButton
+                    type="cau-hoi"
+                    questionId={question.id}
+                    title={question.lesson || "Câu hỏi Toán THPT"}
+                    subtitle={question.grade}
+                    stemTex={question.promptTex}
+                    label="Chia sẻ"
+                    disabled={question.status === "draft" || q.visibility === "private"}
+                  />
                   <button type="button" className="text-button bank-row-btn" onClick={onToggleExpand}>
                     Thu gọn ▴
                   </button>

@@ -8,8 +8,158 @@ import type { SqliteLike } from "./libraryVisibilityMigration";
 
 export const MIGRATION_0072_TAG = "0072_casio_skills";
 export const MIGRATION_0073_TAG = "0073_casio_skills_kntt";
-export const CASIO_MIGRATION_TAG = MIGRATION_0073_TAG;
-export const CASIO_MIGRATION_WHEN = 1797576000000;
+export const MIGRATION_0074_TAG = "0074_casio_access_tiers";
+export const CASIO_MIGRATION_TAG = MIGRATION_0074_TAG;
+export const CASIO_MIGRATION_WHEN = 1797577000000;
+
+export type CasioAccessTier = "storefront" | "free_member" | "plus";
+
+export const DEFAULT_CASIO_STOREFRONT_CODES: ReadonlyArray<string> = [
+  "BM_KNTT_10_01",
+  "BM_KNTT_10_04",
+  "BM_KNTT_11_01",
+  "BM_KNTT_11_04",
+  "BM_KNTT_12_01",
+  "BM_KNTT_12_03",
+];
+
+export const DEFAULT_CASIO_FREE_MEMBER_CODES: ReadonlyArray<string> = [
+  "BM_KNTT_10_02",
+  "BM_KNTT_10_03",
+  "BM_KNTT_10_05",
+  "BM_KNTT_11_02",
+  "BM_KNTT_11_03",
+  "BM_KNTT_11_05",
+  "BM_KNTT_11_06",
+  "BM_KNTT_12_02",
+  "BM_KNTT_12_04",
+  "BM_KNTT_12_05",
+  "BM_KNTT_12_06",
+];
+
+export const DEFAULT_CASIO_PLUS_CODES: ReadonlyArray<string> = [
+  "BM_SHORT_12_18",
+  "BM_SHORT_12_19",
+  "BM_SHORT_12_20",
+  "BM_SHORT_12_21",
+  "BM_SHORT_10_22",
+  "BM_SHORT_12_23",
+];
+
+const STOREFRONT_CODE_SET = new Set(DEFAULT_CASIO_STOREFRONT_CODES.map((c) => c.toUpperCase()));
+const FREE_MEMBER_CODE_SET = new Set(DEFAULT_CASIO_FREE_MEMBER_CODES.map((c) => c.toUpperCase()));
+const PLUS_CODE_SET = new Set(DEFAULT_CASIO_PLUS_CODES.map((c) => c.toUpperCase()));
+
+/** Suy luận khối lớp (10 | 11 | 12 | 0) từ mã bài, tiêu đề hoặc chủ đề nếu cột grade đang trống. */
+export function inferCasioGradeFromMeta(input: {
+  grade?: number | null;
+  code?: string | null;
+  topic?: string | null;
+  chapterTitle?: string | null;
+  title?: string | null;
+}): number {
+  const g = Number(input.grade ?? 0);
+  if (g === 10 || g === 11 || g === 12) return g;
+  const code = String(input.code ?? "").toUpperCase();
+  const codeMatch = /(?:^|[_-])(10|11|12)(?:[_-]|$)/.exec(code);
+  if (codeMatch?.[1]) return Number(codeMatch[1]);
+  const text = `${input.topic ?? ""} ${input.chapterTitle ?? ""} ${input.title ?? ""}`;
+  const textMatch = /(?:lớp|toán|khối|k)\s*(10|11|12)\b/i.exec(text);
+  if (textMatch?.[1]) return Number(textMatch[1]);
+  return 0;
+}
+
+/** Suy luận số thứ tự chương SGK (1..10) từ chapterTitle/topic nếu chưa điền chapterNumber. */
+export function inferCasioChapterNumber(input: {
+  chapterNumber?: number | null;
+  chapterTitle?: string | null;
+  topic?: string | null;
+}): number | null {
+  if (typeof input.chapterNumber === "number" && Number.isInteger(input.chapterNumber) && input.chapterNumber > 0) {
+    return input.chapterNumber;
+  }
+  const text = `${input.chapterTitle ?? ""} ${input.topic ?? ""}`;
+  const m = /(?:chương|c)\s*(\d{1,2})\b/i.exec(text);
+  if (m?.[1]) {
+    const n = Number(m[1]);
+    if (n >= 1 && n <= 12) return n;
+  }
+  const romanMatch = /chương\s+(I|II|III|IV|V|VI|VII|VIII|IX|X)\b/i.exec(text);
+  if (romanMatch?.[1]) {
+    const map: Record<string, number> = {
+      I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10,
+    };
+    return map[romanMatch[1].toUpperCase()] ?? null;
+  }
+  return null;
+}
+
+/** Rút dòng đầu tiên (Bước 1 định hướng) của stepsTex để hiển thị xem trước cho chuyên đề tầng plus khi bị khóa. */
+export function extractCasioPreviewStepTex(stepsTex: string | null | undefined): string {
+  const raw = String(stepsTex ?? "").replace(/\r\n/g, "\n").trim();
+  if (!raw) return "";
+  const firstLine = raw.split("\n").map((s) => s.trim()).find(Boolean) ?? "";
+  if (!firstLine) return "";
+  // Cắt gọn tại mốc "Bước 2" nếu cùng trên 1 dòng
+  const step2Idx = firstLine.search(/(?:[.;]\s*|\s+)Bước\s*2\b/i);
+  const clipped = step2Idx > 0 ? firstLine.slice(0, step2Idx).trim() : firstLine;
+  // Giữ phần định hướng ban đầu gọn dưới 220 ký tự, không lộ cả chuỗi phím cuối
+  if (clipped.length <= 220) return clipped;
+  return `${clipped.slice(0, 219).trimEnd()}…`;
+}
+
+export function normalizeCasioAccessTier(
+  raw: unknown,
+  fallbackShowOnStorefront = false,
+): CasioAccessTier {
+  if (raw === "storefront" || raw === "free_member" || raw === "plus") return raw;
+  return fallbackShowOnStorefront ? "storefront" : "free_member";
+}
+
+export function resolveDefaultCasioAccessTier(
+  code: string,
+  showOnStorefront: boolean,
+): CasioAccessTier {
+  const upper = String(code ?? "").trim().toUpperCase();
+  if (STOREFRONT_CODE_SET.has(upper)) return "storefront";
+  if (FREE_MEMBER_CODE_SET.has(upper)) return "free_member";
+  if (PLUS_CODE_SET.has(upper)) return "plus";
+  return showOnStorefront ? "storefront" : "free_member";
+}
+
+export type CasioViewerRole = "guest" | "student_free" | "student_plus" | "teacher" | "owner";
+export type CasioLockReason = "login_required" | "plus_required" | null;
+
+/**
+ * Ma trận phân quyền 3 tầng lũy tiến cho Kho Casio (Khách ⊂ HS Free ⊂ HS Plus/Lớp GV ⊂ GV/Admin).
+ */
+export function evaluateCasioSkillAccess(opts: {
+  code: string;
+  accessTier: CasioAccessTier;
+  viewerRole: CasioViewerRole;
+  enforcePlusLock: boolean;
+  unlockedCodesToday?: ReadonlySet<string>;
+}): { locked: boolean; lockReason: CasioLockReason; unlockedToday: boolean } {
+  const { code, accessTier, viewerRole, enforcePlusLock, unlockedCodesToday } = opts;
+  if (accessTier === "storefront") {
+    return { locked: false, lockReason: null, unlockedToday: false };
+  }
+  if (accessTier === "free_member") {
+    if (viewerRole === "guest") {
+      return { locked: true, lockReason: "login_required", unlockedToday: false };
+    }
+    return { locked: false, lockReason: null, unlockedToday: false };
+  }
+  // accessTier === "plus"
+  if (!enforcePlusLock || viewerRole === "student_plus" || viewerRole === "teacher" || viewerRole === "owner") {
+    return { locked: false, lockReason: null, unlockedToday: false };
+  }
+  const upper = String(code ?? "").trim().toUpperCase();
+  if (viewerRole === "student_free" && unlockedCodesToday?.has(upper)) {
+    return { locked: false, lockReason: null, unlockedToday: true };
+  }
+  return { locked: true, lockReason: "plus_required", unlockedToday: false };
+}
 
 /** Parse chuỗi phím Casio JSON (tương thích bản KNTT 05df50a). */
 export function parseCasioKeys(json: string): string[] {
@@ -339,6 +489,12 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
     ["created_by_teacher_id", "`created_by_teacher_id` integer"],
     ["created_at", "`created_at` integer DEFAULT 0 NOT NULL"],
   ] as const) addCol("casio_skills", col, ddl);
+
+  const preCols = sqlite.query("PRAGMA table_info(`casio_skills`)").all() as Array<{ name?: string }>;
+  const hadAccessTierCol = preCols.some((c) => c.name === "access_tier");
+  addCol("casio_skills", "access_tier", "`access_tier` text DEFAULT 'free_member' NOT NULL");
+  addCol("casio_skills", "chapter_number", "`chapter_number` integer");
+
   // Đồng bộ cột gương hai chiều, chỉ điền chỗ trống, không ghi đè dữ liệu thật.
   sqlite.exec("UPDATE `casio_skills` SET `code` = `skill_code` WHERE (`code` IS NULL OR `code` = '') AND `skill_code` <> ''");
   sqlite.exec("UPDATE `casio_skills` SET `skill_code` = `code` WHERE (`skill_code` IS NULL OR `skill_code` = '') AND `code` <> ''");
@@ -352,10 +508,70 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
   sqlite.exec("UPDATE `casio_skills` SET `keys_880_json` = `keys880_json` WHERE `keys_880_json` IN ('', '[]') AND `keys880_json` NOT IN ('', '[]')");
   sqlite.exec("UPDATE `casio_skills` SET `keys580_json` = `keys_580_json` WHERE `keys580_json` IN ('', '[]') AND `keys_580_json` NOT IN ('', '[]')");
   sqlite.exec("UPDATE `casio_skills` SET `keys880_json` = `keys_880_json` WHERE `keys880_json` IN ('', '[]') AND `keys_880_json` NOT IN ('', '[]')");
+
+  // Phân bổ tầng 3 mức mặc định cho 23 chuyên đề song ánh V3 khi cột access_tier vừa được khởi tạo
+  // (không ghi đè lại nếu Admin đã tự tay thay đổi sau này).
+  if (!hadAccessTierCol) {
+    const qList = (arr: ReadonlyArray<string>) => arr.map((c) => `'${c}'`).join(", ");
+    sqlite.exec(
+      `UPDATE \`casio_skills\` SET \`access_tier\` = 'storefront', \`show_on_storefront\` = 1, \`storefront_featured\` = 1 WHERE UPPER(\`code\`) IN (${qList(DEFAULT_CASIO_STOREFRONT_CODES)}) OR UPPER(\`skill_code\`) IN (${qList(DEFAULT_CASIO_STOREFRONT_CODES)})`,
+    );
+    sqlite.exec(
+      `UPDATE \`casio_skills\` SET \`access_tier\` = 'free_member', \`show_on_storefront\` = 0, \`storefront_featured\` = 0 WHERE UPPER(\`code\`) IN (${qList(DEFAULT_CASIO_FREE_MEMBER_CODES)}) OR UPPER(\`skill_code\`) IN (${qList(DEFAULT_CASIO_FREE_MEMBER_CODES)})`,
+    );
+    sqlite.exec(
+      `UPDATE \`casio_skills\` SET \`access_tier\` = 'plus', \`show_on_storefront\` = 0, \`storefront_featured\` = 0 WHERE UPPER(\`code\`) IN (${qList(DEFAULT_CASIO_PLUS_CODES)}) OR UPPER(\`skill_code\`) IN (${qList(DEFAULT_CASIO_PLUS_CODES)})`,
+    );
+    sqlite.exec(
+      `UPDATE \`casio_skills\` SET \`access_tier\` = 'storefront' WHERE \`access_tier\` = 'free_member' AND (\`show_on_storefront\` = 1 OR \`storefront_featured\` = 1) AND UPPER(\`code\`) NOT IN (${qList([...DEFAULT_CASIO_FREE_MEMBER_CODES, ...DEFAULT_CASIO_PLUS_CODES])})`,
+    );
+  }
+
+  // Bổ sung grade / chapter_number còn thiếu theo mã bài & tiêu đề chương
+  try {
+    const metaRows = sqlite
+      .query("SELECT id, code, skill_code, grade, chapter_number, chapter_title, topic, title FROM `casio_skills`")
+      .all() as Array<{
+      id: number;
+      code: string;
+      skill_code: string;
+      grade: number | null;
+      chapter_number: number | null;
+      chapter_title: string;
+      topic: string;
+      title: string;
+    }>;
+    const updGrade = sqlite.prepare("UPDATE `casio_skills` SET `grade` = ? WHERE `id` = ?");
+    const updChap = sqlite.prepare("UPDATE `casio_skills` SET `chapter_number` = ? WHERE `id` = ?");
+    for (const r of metaRows) {
+      if (!r.grade || r.grade === 0) {
+        const inferredG = inferCasioGradeFromMeta({
+          grade: r.grade,
+          code: r.code || r.skill_code,
+          topic: r.topic,
+          chapterTitle: r.chapter_title,
+          title: r.title,
+        });
+        if (inferredG > 0) updGrade.run(inferredG, r.id);
+      }
+      if (r.chapter_number === null || r.chapter_number === undefined) {
+        const inferredC = inferCasioChapterNumber({
+          chapterNumber: r.chapter_number,
+          chapterTitle: r.chapter_title,
+          topic: r.topic,
+        });
+        if (inferredC !== null) updChap.run(inferredC, r.id);
+      }
+    }
+  } catch {
+    // An toàn với mọi schema test cô lập
+  }
+
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `casio_skills_skill_code_unique` ON `casio_skills` (`skill_code`)");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `bank_questions_external_code_unique` ON `bank_questions` (`external_code`)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS `bank_questions_casio_skill_code_idx` ON `bank_questions` (`casio_skill_code`)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS `casio_skills_storefront_idx` ON `casio_skills` (`show_on_storefront`, `sort_order`)");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS `casio_skills_tier_grade_idx` ON `casio_skills` (`access_tier`, `grade`, `sort_order`)");
 
   // Chỉ seed 7 Bài tập nền SGK cốt lõi khi bảng casio_skills đang hoàn toàn trống
   const rowCount = sqlite.query("SELECT COUNT(*) AS c FROM `casio_skills`").get() as { c?: number } | null;
@@ -396,6 +612,7 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
   if (drizzleDir) {
     recordMigrationIfNeeded(sqlite, drizzleDir, MIGRATION_0072_TAG);
     recordMigrationIfNeeded(sqlite, drizzleDir, MIGRATION_0073_TAG);
+    recordMigrationIfNeeded(sqlite, drizzleDir, MIGRATION_0074_TAG);
   }
 }
 

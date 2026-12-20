@@ -5,7 +5,13 @@
 
 import { eq, or } from "drizzle-orm";
 import * as schema from "./schema";
-import { ensureCasioSkillsSchema, parseCasioKeys } from "./casioSkillsService";
+import {
+  ensureCasioSkillsSchema,
+  extractCasioPreviewStepTex,
+  normalizeCasioAccessTier,
+  parseCasioKeys,
+  resolveDefaultCasioAccessTier,
+} from "./casioSkillsService";
 import { latexToPlainUnicode } from "./latexToPlainUnicode";
 import {
   buildSharePath,
@@ -254,6 +260,8 @@ export async function resolveSharedFrame(
     secret?: string;
     standaloneDir?: string;
     lockAdvancedFormulas?: boolean;
+    lockAdvancedCasio?: boolean;
+    unlockedCasioCodes?: ReadonlySet<string>;
   },
 ): Promise<SharedFrameResult> {
   const cleanSlug = (input.slug ?? "").trim();
@@ -281,22 +289,33 @@ export async function resolveSharedFrame(
       sampleQ = foundQ ?? null;
     }
 
-    const isStorefront = Boolean(row.showOnStorefront || row.storefrontFeatured);
+    const isStorefrontFlag = Boolean(row.showOnStorefront || row.storefrontFeatured);
+    const rawAccessTier = (row as { accessTier?: unknown }).accessTier;
+    const accessTier =
+      rawAccessTier === "storefront" || rawAccessTier === "free_member" || rawAccessTier === "plus"
+        ? normalizeCasioAccessTier(rawAccessTier, isStorefrontFlag)
+        : resolveDefaultCasioAccessTier(row.skillCode || row.code, isStorefrontFlag);
+    const enforcePlusCasio = opts?.lockAdvancedCasio !== false;
+    const isFallbackAdvanced =
+      !isStorefrontFlag &&
+      accessTier === "free_member" &&
+      (row.certaintyLevel === "heuristic_warning" ||
+        (sampleQ && sampleQ.level >= 4) ||
+        isAdvancedTagOrText(`${row.topic} ${row.badge} ${row.title}`));
     let tier: ShareTier;
-    if (isStorefront) {
+    if (accessTier === "storefront" || isStorefrontFlag) {
       tier = "public";
-    } else if (
-      row.certaintyLevel === "heuristic_warning" ||
-      (sampleQ && sampleQ.level >= 4) ||
-      isAdvancedTagOrText(`${row.topic} ${row.badge} ${row.title}`)
-    ) {
-      tier = "paid";
+    } else if (accessTier === "plus" || isFallbackAdvanced) {
+      tier = enforcePlusCasio ? "paid" : "login";
     } else {
       tier = "login";
     }
 
-    const unlocked = canRoleUnlockTier(viewerRole, tier);
     const canonicalCode = (row.skillCode || row.code || cleanSlug).trim();
+    const unlockedByDailyQuota =
+      viewerRole === "student_free" &&
+      Boolean(opts?.unlockedCasioCodes?.has(canonicalCode.toUpperCase()));
+    const unlocked = unlockedByDailyQuota || canRoleUnlockTier(viewerRole, tier);
     const activeCalc: "580" | "880" = input.calc ?? (row.showcaseModel === "880" ? "880" : "580");
     const { c580, c880 } = parseCalculatorsFromRow(row);
     const stem = (row.promptTex || sampleQ?.promptTex || "").trim();
@@ -325,8 +344,12 @@ export async function resolveSharedFrame(
 
     if (!unlocked) {
       base.requiredTier = tier === "paid" ? "paid" : "login";
+      const previewStep =
+        tier === "paid" ? extractCasioPreviewStepTex(c580.stepsTex || c880.stepsTex) : "";
       const badgeHint = row.badge ? ` (${row.badge})` : "";
-      base.teaserLine = `Định hướng: Dùng chế độ máy tính Casio${badgeHint} để bấm trực tiếp kết quả trong chưa đầy 1 phút.`;
+      base.teaserLine =
+        previewStep ||
+        `Định hướng: Dùng chế độ máy tính Casio${badgeHint} để bấm trực tiếp kết quả trong chưa đầy 1 phút.`;
       return base;
     }
 

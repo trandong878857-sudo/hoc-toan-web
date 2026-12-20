@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
 import { MathText } from "./MathText";
+import { ShareFrameButton } from "./ShareFrameButton";
+import { openStudentPlusModal } from "./StudentPlusModal";
 import { toast } from "./Toast";
 
 export type CasioSkillItem = ApiResponse<typeof api, "listCasioSkills">["skills"][number];
+export type CasioAccessTier = "storefront" | "free_member" | "plus";
 type KnttScanResponse = ApiResponse<typeof api, "scanKnttCasioCandidates">;
 type KnttScanItem = KnttScanResponse["items"][number];
 type AiCasioDraft = ApiResponse<typeof api, "generateCasioSkillDraftWithAi">["draft"];
@@ -20,14 +23,49 @@ export interface CasioSkillPrefillQuestion {
   autoAiDraft?: boolean;
 }
 
-export function useCasioSkillsCatalog(opts?: { storefrontOnly?: boolean; teacherToken?: string; enabled?: boolean }) {
+function readStoredStudentCreds(): { sessionToken?: string; accessCode?: string } {
+  if (typeof window === "undefined") return {};
+  try {
+    const st = (window.localStorage.getItem("ht-student-session") ?? "").trim();
+    const ac = (window.localStorage.getItem("ht-student-code") ?? "").trim();
+    return {
+      sessionToken: st || undefined,
+      accessCode: ac || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function useCasioSkillsCatalog(opts?: {
+  storefrontOnly?: boolean;
+  grade?: number;
+  sessionToken?: string;
+  accessCode?: string;
+  teacherToken?: string;
+  enabled?: boolean;
+}) {
   const storefrontOnly = Boolean(opts?.storefrontOnly);
   const teacherToken = opts?.teacherToken;
+  const stored = !teacherToken && opts?.sessionToken === undefined && opts?.accessCode === undefined
+    ? readStoredStudentCreds()
+    : {};
+  const sessionToken = opts?.sessionToken || stored.sessionToken;
+  const accessCode = opts?.accessCode || stored.accessCode;
+  const grade = opts?.grade;
   return useQuery({
-    queryKey: ["casio-skills", storefrontOnly ? "storefront" : "all", teacherToken ? "teacher" : "public"],
+    queryKey: [
+      "casio-skills",
+      storefrontOnly ? "storefront" : "all",
+      grade ?? "all-grades",
+      teacherToken ? "teacher" : sessionToken ? `st:${sessionToken.slice(0, 8)}` : accessCode ? `ac:${accessCode.slice(0, 6)}` : "public",
+    ],
     queryFn: () =>
       api.listCasioSkills({
         storefrontOnly: storefrontOnly || undefined,
+        grade: grade || undefined,
+        sessionToken: sessionToken || undefined,
+        accessCode: accessCode || undefined,
         teacherToken: teacherToken || undefined,
       }),
     staleTime: 60_000,
@@ -413,6 +451,15 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
             {showDetail ? "Ẩn đáp số & mẹo" : "Xem đáp số & mẹo"}
           </button>
         ) : null}
+        <ShareFrameButton
+          type="casio"
+          slug={item.code}
+          calc={model}
+          title={item.title}
+          subtitle={item.topic}
+          stemTex={item.promptTex}
+          compact
+        />
       </div>
     </article>
   );
@@ -598,14 +645,25 @@ export function CasioSkillReferenceStrip({
                 </div>
                 <h3><MathText>{activeSkill.title}</MathText></h3>
               </div>
-              <button
-                type="button"
-                className="secondary"
-                aria-label="Đóng hướng dẫn bấm máy"
-                onClick={() => setActiveCode(null)}
-              >
-                Đóng ✕
-              </button>
+              <div className="row-actions" style={{ gap: 6, flexShrink: 0 }}>
+                <ShareFrameButton
+                  type="casio"
+                  slug={activeSkill.code}
+                  calc={model}
+                  title={activeSkill.title}
+                  subtitle={activeSkill.topic}
+                  stemTex={activeSkill.promptTex}
+                  compact
+                />
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label="Đóng hướng dẫn bấm máy"
+                  onClick={() => setActiveCode(null)}
+                >
+                  Đóng ✕
+                </button>
+              </div>
             </div>
 
             <div className="casio-ref-modal-body">
@@ -616,108 +674,151 @@ export function CasioSkillReferenceStrip({
                 </div>
               </div>
 
-              <div className="casio-ref-model-bar">
-                <span className="casio-ref-section-label" style={{ margin: 0 }}>Đời máy đang dùng:</span>
-                <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy Casio">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={model === "580"}
-                    className={model === "580" ? "active" : ""}
-                    onClick={() => setModel("580")}
-                  >
-                    fx-580VN X
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={model === "880"}
-                    className={model === "880" ? "active" : ""}
-                    onClick={() => setModel("880")}
-                  >
-                    fx-880BTG
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    aria-disabled="true"
-                    disabled
-                    title="Vinacal 680EX Plus — sắp có"
-                  >
-                    Vinacal · Sắp có
-                  </button>
+              {activeSkill.locked ? (
+                <div className="casio-lock-cta-box">
+                  {activeSkill.previewStepTex ? (
+                    <div className="casio-preview-step-box">
+                      <b>Định hướng bước 1:</b> <MathText>{activeSkill.previewStepTex}</MathText>
+                    </div>
+                  ) : null}
+                  {activeSkill.lockReason === "login_required" ? (
+                    <>
+                      <p className="form-note" style={{ margin: 0 }}>
+                        Đăng nhập tài khoản học sinh miễn phí để mở trọn video bấm máy song ánh và đèn dẫn phím.
+                      </p>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => window.location.assign("/?auth=login")}
+                      >
+                        🔓 Đăng nhập miễn phí để mở
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="form-note" style={{ margin: 0 }}>
+                        Chuyên đề thuộc bộ Tuyệt kỹ Casio Thực chiến (Học Tốt Plus). Em có thể mở miễn phí 1 chuyên đề mỗi ngày tại mục Ôn tập hoặc nâng cấp Plus để mở toàn bộ.
+                      </p>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() =>
+                          openStudentPlusModal("Mở trọn bộ chuyên đề Casio Thực chiến cùng Học Tốt Plus.")
+                        }
+                      >
+                        ⚡ Mở khóa với Học Tốt Plus
+                      </button>
+                    </>
+                  )}
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="casio-ref-model-bar">
+                    <span className="casio-ref-section-label" style={{ margin: 0 }}>Đời máy đang dùng:</span>
+                    <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy Casio">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={model === "580"}
+                        className={model === "580" ? "active" : ""}
+                        onClick={() => setModel("580")}
+                      >
+                        fx-580VN X
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={model === "880"}
+                        className={model === "880" ? "active" : ""}
+                        onClick={() => setModel("880")}
+                      >
+                        fx-880BTG
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={false}
+                        aria-disabled="true"
+                        disabled
+                        title="Vinacal 680EX Plus — sắp có"
+                      >
+                        Vinacal · Sắp có
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="casio-ref-section">
-                <span className="casio-ref-section-label">
-                  Thao tác {model === "580" ? "Casio fx-580VN X" : "Casio fx-880BTG"}
-                </span>
-                <CasioStepsChips stepsTex={activeStepsTex} />
-                <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
-              </div>
-
-              {activeSkill.expectedTex ? (
-                <div className="casio-lab-answer">
-                  <b>Đáp số:</b> <MathText>{activeSkill.expectedTex}</MathText>
-                </div>
-              ) : null}
-
-              {activeSkill.tipTex ? (
-                <div className="casio-ref-tip">
-                  <b>💡 Mẹo nhớ &amp; Lưu ý SGK:</b> <MathText>{activeSkill.tipTex}</MathText>
-                </div>
-              ) : null}
-
-              {activeVideoUrl ? (() => {
-                const yt = youtubeEmbedUrl(activeVideoUrl);
-                return (
                   <div className="casio-ref-section">
                     <span className="casio-ref-section-label">
-                      🎬 Video bấm máy ngắn {model === "580" ? "fx-580VN X" : "fx-880BTG"}
-                      {activeSkill.videoTitle ? ` · ${activeSkill.videoTitle}` : ""}
+                      Thao tác {model === "580" ? "Casio fx-580VN X" : "Casio fx-880BTG"}
                     </span>
-                    {yt ? (
-                      <iframe
-                        key={`${activeSkill.code}-${activeModel}`}
-                        src={yt}
-                        title={activeSkill.videoTitle ?? activeSkill.title}
-                        className="casio-lab-video"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video
-                        key={`${activeSkill.code}-${activeModel}`}
-                        src={activeVideoUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="casio-lab-video"
-                      />
-                    )}
+                    <CasioStepsChips stepsTex={activeStepsTex} />
+                    <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
                   </div>
-                );
-              })() : null}
+
+                  {activeSkill.expectedTex ? (
+                    <div className="casio-lab-answer">
+                      <b>Đáp số:</b> <MathText>{activeSkill.expectedTex}</MathText>
+                    </div>
+                  ) : null}
+
+                  {activeSkill.tipTex ? (
+                    <div className="casio-ref-tip">
+                      <b>💡 Mẹo nhớ &amp; Lưu ý SGK:</b> <MathText>{activeSkill.tipTex}</MathText>
+                    </div>
+                  ) : null}
+
+                  {activeVideoUrl ? (() => {
+                    const yt = youtubeEmbedUrl(activeVideoUrl);
+                    return (
+                      <div className="casio-ref-section">
+                        <span className="casio-ref-section-label">
+                          🎬 Video bấm máy ngắn {model === "580" ? "fx-580VN X" : "fx-880BTG"}
+                          {activeSkill.videoTitle ? ` · ${activeSkill.videoTitle}` : ""}
+                        </span>
+                        {yt ? (
+                          <iframe
+                            key={`${activeSkill.code}-${activeModel}`}
+                            src={yt}
+                            title={activeSkill.videoTitle ?? activeSkill.title}
+                            className="casio-lab-video"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                          />
+                        ) : (
+                          <video
+                            key={`${activeSkill.code}-${activeModel}`}
+                            src={activeVideoUrl}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="casio-lab-video"
+                          />
+                        )}
+                      </div>
+                    );
+                  })() : null}
+                </>
+              )}
             </div>
 
             <div className="casio-ref-modal-foot">
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  guidedCodeRef.current = activeSkill.code;
-                  const keys = calculator?.keys ?? [];
-                  if (keys.length > 0) {
-                    sendCasioHighlight(keys, { model, label: activeSkill.title });
-                  } else {
-                    openCasioDrawer({ model });
-                  }
-                }}
-              >
-                ✨ Hướng dẫn bấm máy
-              </button>
+              {!activeSkill.locked ? (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    guidedCodeRef.current = activeSkill.code;
+                    const keys = calculator?.keys ?? [];
+                    if (keys.length > 0) {
+                      sendCasioHighlight(keys, { model, label: activeSkill.title });
+                    } else {
+                      openCasioDrawer({ model });
+                    }
+                  }}
+                >
+                  ✨ Hướng dẫn bấm máy
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="secondary"
@@ -1249,7 +1350,9 @@ export function CasioSkillsManagerPanel({
   const [expectedTex, setExpectedTex] = useState("");
   const [tipTex, setTipTex] = useState("");
   const [videoId, setVideoId] = useState<number | null>(null);
-  const [showOnStorefront, setShowOnStorefront] = useState(false);
+  const [accessTier, setAccessTier] = useState<CasioAccessTier>("free_member");
+  const [gradeNum, setGradeNum] = useState<string>("");
+  const [chapterNum, setChapterNum] = useState<string>("");
   const [sortOrder, setSortOrder] = useState(100);
 
   const resetForm = () => {
@@ -1270,7 +1373,9 @@ export function CasioSkillsManagerPanel({
     setExpectedTex("");
     setTipTex("");
     setVideoId(null);
-    setShowOnStorefront(false);
+    setAccessTier("free_member");
+    setGradeNum("");
+    setChapterNum("");
     setSortOrder(100);
     setPreviewOpen(false);
   };
@@ -1358,14 +1463,16 @@ export function CasioSkillsManagerPanel({
     setExpectedTex(skill.expectedTex);
     setTipTex(skill.tipTex);
     setVideoId(skill.videoId);
-    setShowOnStorefront(skill.showOnStorefront);
+    setAccessTier(skill.accessTier ?? (skill.showOnStorefront ? "storefront" : "free_member"));
+    setGradeNum(skill.grade ? String(skill.grade) : "");
+    setChapterNum(skill.chapterNumber ? String(skill.chapterNumber) : "");
     setSortOrder(skill.sortOrder);
     setFormOpen(true);
   };
 
   const canManageSkill = (skill: CasioSkillItem): boolean => {
     if (isOwner) return true;
-    if (skill.showOnStorefront) return false;
+    if (skill.showOnStorefront || skill.accessTier === "storefront") return false;
     return viewerTeacherId !== null && skill.createdByTeacherId === viewerTeacherId;
   };
 
@@ -1386,7 +1493,10 @@ export function CasioSkillsManagerPanel({
         expectedTex: expectedTex.trim(),
         tipTex: tipTex.trim(),
         videoId,
-        showOnStorefront: isOwner ? showOnStorefront : false,
+        showOnStorefront: isOwner ? accessTier === "storefront" : false,
+        accessTier: isOwner ? accessTier : undefined,
+        grade: gradeNum ? Number(gradeNum) : undefined,
+        chapterNumber: chapterNum ? Number(chapterNum) : null,
         sortOrder: isOwner ? sortOrder : undefined,
         teacherToken,
       }),
@@ -1399,33 +1509,20 @@ export function CasioSkillsManagerPanel({
     onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
   });
 
-  const toggleStorefrontMut = useMutation({
-    mutationFn: (skill: CasioSkillItem) =>
-      api.saveCasioSkill({
+  const setTierMut = useMutation({
+    mutationFn: ({ skill, nextTier }: { skill: CasioSkillItem; nextTier: CasioAccessTier }) =>
+      api.setCasioSkillAccessTier({
         id: skill.id,
-        code: skill.code,
-        topic: skill.topic,
-        badge: skill.badge,
-        title: skill.title,
-        anchorQuestionId: skill.anchorQuestionId,
-        promptTex: skill.promptTex,
-        steps580Tex: skill.steps580Tex,
-        steps880Tex: skill.steps880Tex,
-        keys580: skill.keys580,
-        keys880: skill.keys880,
-        expectedTex: skill.expectedTex,
-        tipTex: skill.tipTex,
-        videoId: skill.videoId,
-        showOnStorefront: !skill.showOnStorefront,
-        sortOrder: skill.sortOrder,
-        teacherToken,
+        accessTier: nextTier,
       }),
-    onSuccess: (_res, skill) => {
-      toast.success(
-        !skill.showOnStorefront
-          ? `Đã đưa "${skill.title}" lên Phòng bấm máy ngoài Mặt tiền.`
-          : `Đã ẩn "${skill.title}" khỏi Mặt tiền.`,
-      );
+    onSuccess: (_res, { skill, nextTier }) => {
+      const label =
+        nextTier === "storefront"
+          ? "🏠 Mặt tiền"
+          : nextTier === "plus"
+            ? "⚡ Học Tốt Plus"
+            : "📘 Thành viên Free";
+      toast.success(`Đã chuyển "${skill.title}" sang tầng ${label}.`);
       void queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : String(err)),
@@ -1668,14 +1765,42 @@ export function CasioSkillsManagerPanel({
 
             {isOwner ? (
               <div className="casio-skill-owner-box">
-                <label className="checkbox-inline" style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-                  <input
-                    type="checkbox"
-                    checked={showOnStorefront}
-                    onChange={(e) => setShowOnStorefront(e.target.checked)}
-                  />
-                  <span>Hiện ở Phòng bấm máy ngoài Mặt tiền</span>
+                <label className="field">
+                  <span>Tầng quyền truy cập</span>
+                  <select
+                    value={accessTier}
+                    onChange={(e) => {
+                      const next = e.target.value as CasioAccessTier;
+                      setAccessTier(next);
+                    }}
+                  >
+                    <option value="storefront">🏠 Mặt tiền (Khách xem miễn phí)</option>
+                    <option value="free_member">📘 Thành viên Free (Đăng nhập miễn phí)</option>
+                    <option value="plus">⚡ Học Tốt Plus (Trả phí / 1 bài miễn phí mỗi ngày)</option>
+                  </select>
                 </label>
+                <div className="casio-skill-form-grid" style={{ marginTop: 8 }}>
+                  <label className="field">
+                    <span>Khối lớp (10 / 11 / 12)</span>
+                    <select value={gradeNum} onChange={(e) => setGradeNum(e.target.value)}>
+                      <option value="">Tự nhận diện</option>
+                      <option value="10">Lớp 10</option>
+                      <option value="11">Lớp 11</option>
+                      <option value="12">Lớp 12</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Số chương SGK (1–12)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={chapterNum}
+                      onChange={(e) => setChapterNum(e.target.value)}
+                      placeholder="Vd: 1"
+                    />
+                  </label>
+                </div>
                 <label className="field" style={{ marginTop: 8 }}>
                   <span>Thứ tự hiển thị (nhỏ lên trước)</span>
                   <input
@@ -1741,13 +1866,26 @@ export function CasioSkillsManagerPanel({
         <div className="casio-skills-admin-grid">
           {skills.map((skill) => {
             const editable = canManageSkill(skill);
+            const tier: CasioAccessTier =
+              skill.accessTier ?? (skill.showOnStorefront ? "storefront" : "free_member");
+            const tierChipLabel =
+              tier === "storefront"
+                ? `🏠 Mặt tiền (#${skill.sortOrder})`
+                : tier === "plus"
+                  ? "⚡ Học Tốt Plus"
+                  : "📘 Thành viên Free";
+            const tierChipClass =
+              tier === "storefront"
+                ? "casio-tier-storefront"
+                : tier === "plus"
+                  ? "casio-tier-plus"
+                  : "casio-tier-free";
             return (
-              <article key={skill.id} className={`casio-skill-admin-card${skill.showOnStorefront ? " is-storefront" : ""}`}>
+              <article key={skill.id} className={`casio-skill-admin-card${tier === "storefront" ? " is-storefront" : ""}`}>
                 <div className="casio-skill-admin-top">
                   <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
-                    <span className={`library-chip${skill.showOnStorefront ? " strong" : ""}`}>
-                      {skill.showOnStorefront ? `🏠 Mặt tiền (#${skill.sortOrder})` : "📚 Kho nội bộ"}
-                    </span>
+                    <span className={`library-chip ${tierChipClass}`}>{tierChipLabel}</span>
+                    {skill.grade ? <span className="library-chip">Toán {skill.grade}{skill.chapterNumber ? ` · Ch.${skill.chapterNumber}` : ""}</span> : null}
                     <span className="library-chip">{skill.topic}</span>
                     {skill.badge ? <span className="library-chip">{skill.badge}</span> : null}
                     <span className="library-chip">🔗 {skill.linkedQuestionCount} câu tham chiếu</span>
@@ -1768,6 +1906,29 @@ export function CasioSkillsManagerPanel({
                   </div>
                 ) : null}
 
+                {isOwner ? (
+                  <div className="casio-admin-tier-group" role="group" aria-label={`Phân tầng quyền cho ${skill.title}`}>
+                    <span className="form-note" style={{ margin: 0 }}>Tầng quyền:</span>
+                    {(
+                      [
+                        { id: "storefront" as const, label: "🏠 Mặt tiền" },
+                        { id: "free_member" as const, label: "📘 Thành viên Free" },
+                        { id: "plus" as const, label: "⚡ Học Tốt Plus" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={tier === opt.id ? "primary" : "secondary"}
+                        disabled={setTierMut.isPending || tier === opt.id}
+                        onClick={() => setTierMut.mutate({ skill, nextTier: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 <div className="row-actions" style={{ marginTop: 8, flexWrap: "wrap" }}>
                   {skill.keys580.length > 0 ? (
                     <button
@@ -1778,16 +1939,15 @@ export function CasioSkillsManagerPanel({
                       ✨ Thử phím 580
                     </button>
                   ) : null}
-                  {isOwner ? (
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={toggleStorefrontMut.isPending}
-                      onClick={() => toggleStorefrontMut.mutate(skill)}
-                    >
-                      {skill.showOnStorefront ? "Ẩn khỏi Mặt tiền" : "🏠 Đưa lên Mặt tiền"}
-                    </button>
-                  ) : null}
+                  <ShareFrameButton
+                    type="casio"
+                    slug={skill.code}
+                    calc="580"
+                    title={skill.title}
+                    subtitle={skill.topic}
+                    stemTex={skill.promptTex}
+                    compact
+                  />
                   {editable ? (
                     <>
                       <button type="button" className="secondary" onClick={() => openEdit(skill)}>

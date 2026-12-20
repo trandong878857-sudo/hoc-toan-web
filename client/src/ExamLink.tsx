@@ -1174,7 +1174,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
             <legend>
               <span>Câu {row.position}</span>
               {row.question ? <small>{TYPE_LABELS[row.question.questionType]} · Mức {row.question.level}</small> : null}
-              {item?.questionKey?.startsWith("bank:") && item.questionId > 0 ? (
+              {Boolean(result) && showAnswers && exam.accessMode === "open" && item?.questionKey?.startsWith("bank:") && item.questionId > 0 ? (
                 <ShareFrameButton
                   type="cau-hoi"
                   questionId={item.questionId}

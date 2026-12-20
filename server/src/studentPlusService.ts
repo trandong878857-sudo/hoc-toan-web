@@ -30,6 +30,8 @@ export interface StudentPlusSettings {
   freeExplanationsPerDay: number;
   freeAiTurnsPerDay: number;
   lockAdvancedFormulas: boolean;
+  lockAdvancedCasio: boolean;
+  freeCasioPlusUnlocksPerDay: number;
   plusAiTurnsPerDay: number;
   plusEssayAiGradesPerDay: number;
   stepTutorEnabled: boolean;
@@ -48,6 +50,8 @@ export interface StudentDailyQuotaUsage {
   selfExamsStarted: number;
   unlockedExplanationsCount: number;
   unlockedExplanationKeys: string[];
+  unlockedCasioSkillsCount: number;
+  unlockedCasioSkillCodes: string[];
   aiTurnsUsed: number;
   essayAiGradesUsed: number;
   deepQuestionsCount: number;
@@ -71,6 +75,8 @@ export interface StudentPlusStatusResult {
     freeExplanationsPerDay: number;
     freeAiTurnsPerDay: number;
     lockAdvancedFormulas: boolean;
+    lockAdvancedCasio: boolean;
+    freeCasioPlusUnlocksPerDay: number;
     plusAiTurnsPerDay: number;
     plusEssayAiGradesPerDay: number;
     stepTutorEnabled: boolean;
@@ -199,6 +205,8 @@ export function ensureStudentPlusSchema(db: unknown): void {
     sql`ALTER TABLE student_plus_settings ADD COLUMN max_turns_per_deep_question INTEGER NOT NULL DEFAULT 8`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN free_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 3`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN plus_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 30`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN lock_advanced_casio INTEGER NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE student_plus_settings ADD COLUMN free_casio_plus_unlocks_per_day INTEGER NOT NULL DEFAULT 1`,
   ]) {
     try {
       d.run(alterSql);
@@ -267,6 +275,7 @@ export function ensureStudentPlusSchema(db: unknown): void {
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_used INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_off_topic_count INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_locked_until INTEGER`,
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN unlocked_casio_skills_json TEXT NOT NULL DEFAULT '[]'`,
   ]) {
     try {
       d.run(quotaAlter);
@@ -394,6 +403,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     free_explanations_per_day: number;
     free_ai_turns_per_day: number;
     lock_advanced_formulas: number;
+    lock_advanced_casio?: number;
+    free_casio_plus_unlocks_per_day?: number;
     plus_ai_turns_per_day: number;
     plus_essay_ai_grades_per_day: number;
     step_tutor_enabled?: number;
@@ -415,6 +426,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
       freeExplanationsPerDay: 3,
       freeAiTurnsPerDay: 3,
       lockAdvancedFormulas: true,
+      lockAdvancedCasio: true,
+      freeCasioPlusUnlocksPerDay: 1,
       plusAiTurnsPerDay: 40,
       plusEssayAiGradesPerDay: 10,
       stepTutorEnabled: true,
@@ -443,6 +456,8 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings {
     freeExplanationsPerDay: Math.max(0, Number(row.free_explanations_per_day ?? 3)),
     freeAiTurnsPerDay: Math.max(0, Number(row.free_ai_turns_per_day ?? 3)),
     lockAdvancedFormulas: Boolean(row.lock_advanced_formulas),
+    lockAdvancedCasio: row.lock_advanced_casio === undefined ? true : Boolean(row.lock_advanced_casio),
+    freeCasioPlusUnlocksPerDay: Math.max(0, Number(row.free_casio_plus_unlocks_per_day ?? 1)),
     plusAiTurnsPerDay: Math.max(1, Number(row.plus_ai_turns_per_day ?? 40)),
     plusEssayAiGradesPerDay: Math.max(1, Number(row.plus_essay_ai_grades_per_day ?? 10)),
     stepTutorEnabled: row.step_tutor_enabled === undefined ? true : Boolean(row.step_tutor_enabled),
@@ -479,6 +494,11 @@ export function updateStudentPlusSettings(
         ? Math.max(0, Math.min(100, Math.round(patch.freeAiTurnsPerDay)))
         : current.freeAiTurnsPerDay,
     lockAdvancedFormulas: patch.lockAdvancedFormulas ?? current.lockAdvancedFormulas,
+    lockAdvancedCasio: patch.lockAdvancedCasio ?? current.lockAdvancedCasio,
+    freeCasioPlusUnlocksPerDay:
+      patch.freeCasioPlusUnlocksPerDay !== undefined
+        ? Math.max(0, Math.min(30, Math.round(patch.freeCasioPlusUnlocksPerDay)))
+        : current.freeCasioPlusUnlocksPerDay,
     plusAiTurnsPerDay:
       patch.plusAiTurnsPerDay !== undefined
         ? Math.max(1, Math.min(500, Math.round(patch.plusAiTurnsPerDay)))
@@ -526,6 +546,8 @@ export function updateStudentPlusSettings(
         free_explanations_per_day = ${next.freeExplanationsPerDay},
         free_ai_turns_per_day = ${next.freeAiTurnsPerDay},
         lock_advanced_formulas = ${next.lockAdvancedFormulas ? 1 : 0},
+        lock_advanced_casio = ${next.lockAdvancedCasio ? 1 : 0},
+        free_casio_plus_unlocks_per_day = ${next.freeCasioPlusUnlocksPerDay},
         plus_ai_turns_per_day = ${next.plusAiTurnsPerDay},
         plus_essay_ai_grades_per_day = ${next.plusEssayAiGradesPerDay},
         step_tutor_enabled = ${next.stepTutorEnabled ? 1 : 0},
@@ -603,6 +625,7 @@ export function getStudentDailyQuotaUsage(
   const row = dbAll<{
     self_exams_started: number;
     unlocked_explanations_json: string;
+    unlocked_casio_skills_json?: string;
     ai_turns_used: number;
     essay_ai_grades_used: number;
     deep_question_keys_json?: string;
@@ -612,7 +635,7 @@ export function getStudentDailyQuotaUsage(
   }>(
     db,
     sql`
-      SELECT self_exams_started, unlocked_explanations_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json,
+      SELECT self_exams_started, unlocked_explanations_json, unlocked_casio_skills_json, ai_turns_used, essay_ai_grades_used, deep_question_keys_json,
              quick_ask_used, quick_ask_off_topic_count, quick_ask_locked_until
       FROM student_daily_quota_usage
       WHERE student_id = ${studentId} AND date_vn = ${dateVn}
@@ -625,6 +648,8 @@ export function getStudentDailyQuotaUsage(
       selfExamsStarted: 0,
       unlockedExplanationsCount: 0,
       unlockedExplanationKeys: [],
+      unlockedCasioSkillsCount: 0,
+      unlockedCasioSkillCodes: [],
       aiTurnsUsed: 0,
       essayAiGradesUsed: 0,
       deepQuestionsCount: 0,
@@ -635,12 +660,15 @@ export function getStudentDailyQuotaUsage(
     };
   }
   const keys = parseUnlockedKeys(row.unlocked_explanations_json);
+  const casioCodes = parseUnlockedKeys(row.unlocked_casio_skills_json);
   const deepKeys = parseUnlockedKeys(row.deep_question_keys_json);
   return {
     dateVn,
     selfExamsStarted: Math.max(0, Number(row.self_exams_started ?? 0)),
     unlockedExplanationsCount: keys.length,
     unlockedExplanationKeys: keys,
+    unlockedCasioSkillsCount: casioCodes.length,
+    unlockedCasioSkillCodes: casioCodes,
     aiTurnsUsed: Math.max(0, Number(row.ai_turns_used ?? 0)),
     essayAiGradesUsed: Math.max(0, Number(row.essay_ai_grades_used ?? 0)),
     deepQuestionsCount: deepKeys.length,
@@ -762,6 +790,8 @@ export function getStudentPlusStatus(
           selfExamsStarted: 0,
           unlockedExplanationsCount: 0,
           unlockedExplanationKeys: [],
+          unlockedCasioSkillsCount: 0,
+          unlockedCasioSkillCodes: [],
           aiTurnsUsed: 0,
           essayAiGradesUsed: 0,
           deepQuestionsCount: 0,
@@ -808,6 +838,8 @@ export function getStudentPlusStatus(
       freeExplanationsPerDay: settings.freeExplanationsPerDay,
       freeAiTurnsPerDay: settings.freeAiTurnsPerDay,
       lockAdvancedFormulas: settings.lockAdvancedFormulas,
+      lockAdvancedCasio: settings.lockAdvancedCasio,
+      freeCasioPlusUnlocksPerDay: settings.freeCasioPlusUnlocksPerDay,
       plusAiTurnsPerDay: settings.plusAiTurnsPerDay,
       plusEssayAiGradesPerDay: settings.plusEssayAiGradesPerDay,
       stepTutorEnabled: settings.stepTutorEnabled,
@@ -1249,6 +1281,73 @@ export function checkAndUnlockExplanationQuota(
     WHERE student_id = ${studentId} AND date_vn = ${dateVn}
   `);
   return { allowed: true, isPlus: false, alreadyUnlocked: false, used: nextKeys.length, limit };
+}
+
+/** Mở khóa 1 chuyên đề Casio tầng plus trong ngày cho học sinh Free (mở lại cùng mã trong ngày không trừ thêm lượt). */
+export function checkAndUnlockCasioSkillQuota(
+  db: unknown,
+  studentId: number,
+  skillCode: string,
+  nowMs: number = Date.now(),
+): {
+  allowed: boolean;
+  isPlus: boolean;
+  alreadyUnlocked: boolean;
+  used: number;
+  limit: number;
+  remaining: number;
+} {
+  const cleanCode = String(skillCode ?? "").trim().toUpperCase();
+  const status = getStudentPlusStatus(db, studentId, nowMs);
+  const codes = status.quotasToday.unlockedCasioSkillCodes.map((c) => c.toUpperCase());
+  if (status.isPlus || !status.billingEnabled || !status.limits.lockAdvancedCasio) {
+    return {
+      allowed: true,
+      isPlus: true,
+      alreadyUnlocked: true,
+      used: codes.length,
+      limit: 999_999,
+      remaining: 999_999,
+    };
+  }
+  const limit = status.limits.freeCasioPlusUnlocksPerDay;
+  if (codes.includes(cleanCode)) {
+    return {
+      allowed: true,
+      isPlus: false,
+      alreadyUnlocked: true,
+      used: codes.length,
+      limit,
+      remaining: Math.max(0, limit - codes.length),
+    };
+  }
+  if (codes.length >= limit) {
+    return {
+      allowed: false,
+      isPlus: false,
+      alreadyUnlocked: false,
+      used: codes.length,
+      limit,
+      remaining: 0,
+    };
+  }
+  const nextCodes = [...codes, cleanCode];
+  const dateVn = currentDateVn(nowMs);
+  ensureDailyQuotaRow(db, studentId, dateVn);
+  const d = db as AnyDrizzleDb;
+  d.run(sql`
+    UPDATE student_daily_quota_usage
+    SET unlocked_casio_skills_json = ${JSON.stringify(nextCodes)}
+    WHERE student_id = ${studentId} AND date_vn = ${dateVn}
+  `);
+  return {
+    allowed: true,
+    isPlus: false,
+    alreadyUnlocked: false,
+    used: nextCodes.length,
+    limit,
+    remaining: Math.max(0, limit - nextCodes.length),
+  };
 }
 
 /** Kiểm tra và trừ 1 lượt AI (Socratic / Drill) theo trần miễn phí hoặc trần bảo vệ Plus. */

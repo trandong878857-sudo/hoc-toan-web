@@ -10033,3 +10033,262 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   justify-content: space-between;
 }
 
+/* =====================================================================
+   PHÂN QUYỀN CASIO 3 TẦNG & PHÒNG BẤM MÁY TRONG CỔNG HỌC SINH
+   ===================================================================== */
+.casio-tier-storefront {
+  background: color-mix(in srgb, #10b981 14%, var(--surface)) !important;
+  color: #047857 !important;
+  border-color: color-mix(in srgb, #10b981 36%, var(--border)) !important;
+}
+[data-theme="dark"] .casio-tier-storefront {
+  color: #6ee7b7 !important;
+}
+.casio-tier-free {
+  background: color-mix(in srgb, #2563eb 13%, var(--surface)) !important;
+  color: #1d4ed8 !important;
+  border-color: color-mix(in srgb, #2563eb 34%, var(--border)) !important;
+}
+[data-theme="dark"] .casio-tier-free {
+  color: #93c5fd !important;
+}
+.casio-tier-plus {
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface)) !important;
+  color: #b45309 !important;
+  border-color: color-mix(in srgb, #f59e0b 40%, var(--border)) !important;
+}
+[data-theme="dark"] .casio-tier-plus {
+  color: #fcd34d !important;
+}
+
+.student-casio-hub-card {
+  display: grid;
+  gap: 12px;
+}
+.student-casio-hub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.student-casio-hub-head h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+.student-casio-hub-head span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+.student-casio-hub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.student-casio-grade-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.student-casio-grade-bar button {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.student-casio-grade-bar button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.student-casio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.student-casio-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.student-casio-card.is-locked {
+  border-style: dashed;
+  border-color: color-mix(in srgb, #f59e0b 42%, var(--border));
+}
+.student-casio-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.student-casio-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.student-casio-card-title {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.38;
+}
+.student-casio-card-prompt {
+  font-size: 0.86rem;
+  color: var(--dim);
+  line-height: 1.48;
+  overflow-x: auto;
+}
+.student-casio-card-actions {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.student-casio-expand-row {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.casio-locked-card-body {
+  display: grid;
+  gap: 8px;
+}
+.casio-preview-step-box {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.casio-lock-cta-box {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, #f59e0b 9%, var(--surface));
+  border: 1px dashed color-mix(in srgb, #f59e0b 45%, var(--border));
+  display: grid;
+  gap: 8px;
+}
+
+/* Điểm chạm 2: Kỹ năng bấm máy ngay trong mỗi Chương SGK */
+.chapter-casio-list {
+  display: grid;
+  gap: 8px;
+}
+.chapter-casio-row {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.chapter-casio-row.is-locked {
+  border-style: dashed;
+  border-color: color-mix(in srgb, #f59e0b 42%, var(--border));
+}
+.chapter-casio-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chapter-casio-row-title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.chapter-casio-row-title b {
+  font-size: 0.92rem;
+  line-height: 1.38;
+}
+.chapter-casio-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chapter-casio-detail {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+/* Điểm chạm 3: Nút Video mẫu & Modal nhanh trên CasioDrawer */
+.casio-video-sample-btn {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.casio-video-sample-btn:hover {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+}
+.casio-drawer-video-modal {
+  max-width: 680px;
+  width: min(680px, 94vw);
+}
+.casio-drawer-modal-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.casio-drawer-modal-search input {
+  flex: 1 1 200px;
+}
+.casio-drawer-modal-list {
+  display: grid;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.casio-drawer-modal-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  display: grid;
+  gap: 6px;
+}
+
+/* Admin 3-tier selector trên thẻ bài tập nền Casio */
+.casio-admin-tier-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.casio-admin-tier-group button {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+

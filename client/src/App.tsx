@@ -6006,6 +6006,7 @@ export function App() {
     );
   }
   if (cleanPublicRoute === "/luyen-bam-may") {
+    const isStudentAuthed = Boolean(studentSession || studentCode);
     return (
       <div className="app-shell">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -6023,6 +6024,10 @@ export function App() {
             onOpenLibrary={() => window.location.assign("/?library=1")}
             editable={Boolean(workspace.data?.isOwner)}
             isOwner={Boolean(workspace.data?.isOwner)}
+            studentSession={studentSession || undefined}
+            studentCode={studentCode || undefined}
+            isStudentLoggedIn={isStudentAuthed}
+            onBackToStudentPortal={() => navigatePublicRoute("/")}
             onManageSkills={workspace.data?.isOwner ? () => {
               try {
                 window.localStorage.setItem("ht-teacher-section", "bank-questions");
@@ -6035,6 +6040,7 @@ export function App() {
           />
         </div>
         <CasioDrawer />
+        <StudentPlusModal sessionToken={studentSession || undefined} accessCode={studentCode || undefined} />
         <SiteFooter />
       </div>
     );

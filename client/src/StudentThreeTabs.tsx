@@ -16,6 +16,7 @@ import { BlueprintCaptureModal } from "./StudentCommitmentGate";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { CasioOpenButton } from "./CasioDrawer";
 import { ShareFrameButton } from "./ShareFrameButton";
+import { ChapterCasioSkillsBlock, StudentCasioVideoHub } from "./StudentCasioHub";
 import { formatActionError, toast } from "./Toast";
 
 type DashboardData = ApiResponse<typeof api, "getStudentDashboard">;
@@ -1245,11 +1246,19 @@ export function StudentReviewTab({
           style={{ flex: "1 1 220px" }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={`🔍 Tìm nhanh đề, chương, công thức hoặc video Toán ${hub.studentGrade}…`}
+          placeholder={`🔍 Tìm nhanh đề, chương, công thức, video hoặc kỹ năng Casio Toán ${hub.studentGrade}…`}
           aria-label={`Tìm kiếm trong kho ôn tập Toán ${hub.studentGrade}`}
         />
         <CasioOpenButton compact label="Mở máy tính" />
       </div>
+
+      {/* ĐIỂM CHẠM 1: Phòng bấm máy & Video Casio song ánh ngay đầu mục Ôn tập */}
+      <StudentCasioVideoHub
+        studentGrade={hub.studentGrade}
+        searchQuery={search}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+      />
 
       {/* KHU VỰC 1 (Ghim đầu trang): Đề thật các năm của trường & tỉnh em */}
       <section className="data-panel review-section-card">
@@ -1372,6 +1381,7 @@ export function StudentReviewTab({
               !qNorm ||
               ch.title.toLocaleLowerCase("vi").includes(qNorm) ||
               ch.formulas.some((f) => f.title.toLocaleLowerCase("vi").includes(qNorm)) ||
+              (ch.casioSkills ?? []).some((s) => `${s.title} ${s.topic} ${s.badge}`.toLocaleLowerCase("vi").includes(qNorm)) ||
               ch.videos.some((v) => v.title.toLocaleLowerCase("vi").includes(qNorm)) ||
               ch.practiceExams.some((e) => e.title.toLocaleLowerCase("vi").includes(qNorm));
             if (!chapterMatchesSearch) return null;
@@ -1462,6 +1472,16 @@ export function StudentReviewTab({
                           })}
                         </div>
                       </div>
+                    ) : null}
+
+                    {/* 1.5) Kỹ năng bấm máy Casio gắn với chương này (Điểm chạm 2) */}
+                    {(ch.casioSkills ?? []).length > 0 ? (
+                      <ChapterCasioSkillsBlock
+                        skills={ch.casioSkills ?? []}
+                        remainingFreeUnlocksToday={hub.casioHub?.remainingFreeUnlocksToday ?? 0}
+                        accessCode={accessCode}
+                        sessionToken={sessionToken}
+                      />
                     ) : null}
 
                     {/* 2) Video bài giảng thuộc chương (giữ nút Thích / Lưu) */}
@@ -1596,7 +1616,7 @@ export function StudentReviewTab({
                       </div>
                     ) : null}
 
-                    {ch.formulas.length === 0 && ch.videos.length === 0 && ch.practiceExams.length === 0 && ch.bankQuestionCount === 0 ? (
+                    {ch.formulas.length === 0 && (ch.casioSkills ?? []).length === 0 && ch.videos.length === 0 && ch.practiceExams.length === 0 && ch.bankQuestionCount === 0 ? (
                       <p className="review-empty-line">
                         Nội dung chương này đang được cập nhật thêm.
                       </p>

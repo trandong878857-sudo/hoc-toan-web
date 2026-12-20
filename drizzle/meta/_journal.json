@@ -512,6 +512,13 @@
    "when": 1797576000000,
    "tag": "0073_casio_skills_kntt",
    "breakpoints": true
+  },
+  {
+   "idx": 73,
+   "version": "6",
+   "when": 1797577000000,
+   "tag": "0074_casio_access_tiers",
+   "breakpoints": true
   }
  ]
 }

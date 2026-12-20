@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePublicComplianceConfig } from "./LegalFooter";
 import { ShareFrameButton } from "./ShareFrameButton";
+import { CasioDrawerVideoModal } from "./StudentCasioHub";
 import { toast } from "./Toast";
 
 export type CasioModel = "580" | "880";
 export type CasioViewPreset = "fit" | "scroll-100" | "scroll-115";
 
+const PREFERRED_MODEL_KEY = "ht-preferred-casio-model";
 const STORAGE_MODEL_KEY = "ht-casio-model";
 const STORAGE_VIEW_KEY = "ht-casio-view-preset";
 const CONTROL_EVENT = "ht-casio-control";
@@ -341,6 +343,8 @@ export function CasioGuideButton({
 
 function readInitialModel(): CasioModel {
   try {
+    const preferred = window.localStorage.getItem(PREFERRED_MODEL_KEY);
+    if (preferred === "580" || preferred === "880") return preferred;
     const saved = window.localStorage.getItem(STORAGE_MODEL_KEY);
     if (saved === "580" || saved === "880") return saved;
   } catch {
@@ -426,6 +430,7 @@ export function CasioDrawer() {
   const [iframeFocused, setIframeFocused] = useState<boolean>(false);
   const [copyingResult, setCopyingResult] = useState<boolean>(false);
   const [activeGuideLabel, setActiveGuideLabel] = useState<string>("");
+  const [videoModalOpen, setVideoModalOpen] = useState<boolean>(false);
 
   const iframeRefs = useRef<{ "580": HTMLIFrameElement | null; "880": HTMLIFrameElement | null }>({
     "580": null,
@@ -455,6 +460,7 @@ export function CasioDrawer() {
       ensureModelMounted(next);
       try {
         window.localStorage.setItem(STORAGE_MODEL_KEY, next);
+        window.localStorage.setItem(PREFERRED_MODEL_KEY, next);
       } catch {
         // ignore
       }
@@ -978,13 +984,23 @@ export function CasioDrawer() {
 
             <div className="casio-head-controls">
               {!shareBlockedByExam && !(typeof window !== "undefined" && window.location.pathname.startsWith("/thi/")) ? (
-                <ShareFrameButton
-                  type="casio"
-                  slug={shareCtx?.slug || "tk-trung-binh-phuong-sai"}
-                  calc={model}
-                  title={shareCtx?.title || `Hướng dẫn bấm máy Casio ${model === "880" ? "fx-880BTG" : "fx-580VN X"}`}
-                  compact
-                />
+                <>
+                  <button
+                    type="button"
+                    className="casio-video-sample-btn"
+                    title="Mở nhanh danh sách video bấm máy mẫu song ánh fx-580VN X & fx-880BTG"
+                    onClick={() => setVideoModalOpen(true)}
+                  >
+                    🎬 Video mẫu
+                  </button>
+                  <ShareFrameButton
+                    type="casio"
+                    slug={shareCtx?.slug || "tk-trung-binh-phuong-sai"}
+                    calc={model}
+                    title={shareCtx?.title || `Hướng dẫn bấm máy Casio ${model === "880" ? "fx-880BTG" : "fx-580VN X"}`}
+                    compact
+                  />
+                </>
               ) : null}
               {isDesktop && floating ? (
                 <button
@@ -1159,6 +1175,13 @@ export function CasioDrawer() {
           ) : null}
         </aside>
       ) : null}
+
+      <CasioDrawerVideoModal
+        open={videoModalOpen}
+        activeModel={model}
+        onSelectModel={selectModel}
+        onClose={() => setVideoModalOpen(false)}
+      />
     </>
   );
 }
