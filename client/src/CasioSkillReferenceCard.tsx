@@ -35,10 +35,212 @@ export function useCasioSkillsCatalog(opts?: { storefrontOnly?: boolean; teacher
   });
 }
 
+/**
+ * Dữ liệu V2 theo đời máy: calculatorsJson chứa
+ * { fx580vnx: {...}, fx880btg: {...}, vinacal680ex_plus: null }.
+ * Tab 580 -> fx580vnx, tab 880 -> fx880btg; Vinacal mới có khe
+ * (vinacal680ex_plus) chờ dữ liệu, chưa có máy ảo nên tab bị khóa.
+ */
+export type CasioCalculatorId = "fx580vnx" | "fx880btg" | "vinacal680ex_plus";
+
+export interface CasioCalculatorEntry {
+  calculatorId: CasioCalculatorId;
+  displayName: string;
+  keys: string[];
+  stepsTex: string;
+  videoUrl: string | null;
+}
+
+export type CasioCalculators = Record<CasioCalculatorId, CasioCalculatorEntry | null>;
+
+export const CASIO_MODEL_TO_CALCULATOR_ID: Record<
+  CasioModel,
+  Exclude<CasioCalculatorId, "vinacal680ex_plus">
+> = {
+  "580": "fx580vnx",
+  "880": "fx880btg",
+};
+
+const CASIO_CALCULATOR_IDS: CasioCalculatorId[] = ["fx580vnx", "fx880btg", "vinacal680ex_plus"];
+
+const CASIO_CALCULATOR_DISPLAY_NAMES: Record<CasioCalculatorId, string> = {
+  fx580vnx: "Casio fx-580VN X",
+  fx880btg: "Casio fx-880BTG",
+  vinacal680ex_plus: "Vinacal 680EX Plus",
+};
+
+export function parseCasioCalculators(calculatorsJson?: string | null): CasioCalculators {
+  const calculators: CasioCalculators = {
+    fx580vnx: null,
+    fx880btg: null,
+    vinacal680ex_plus: null,
+  };
+  if (!calculatorsJson) return calculators;
+  try {
+    const parsed: unknown = JSON.parse(calculatorsJson);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return calculators;
+    const record = parsed as Record<string, unknown>;
+    for (const calculatorId of CASIO_CALCULATOR_IDS) {
+      const raw = record[calculatorId];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const entry = raw as Record<string, unknown>;
+      calculators[calculatorId] = {
+        calculatorId,
+        displayName:
+          typeof entry.displayName === "string" && entry.displayName.trim()
+            ? entry.displayName.trim()
+            : CASIO_CALCULATOR_DISPLAY_NAMES[calculatorId],
+        keys: Array.isArray(entry.keys)
+          ? entry.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+          : [],
+        stepsTex: typeof entry.stepsTex === "string" ? entry.stepsTex : "",
+        videoUrl:
+          typeof entry.videoUrl === "string" && entry.videoUrl.trim() ? entry.videoUrl.trim() : null,
+      };
+    }
+  } catch {
+    // calculatorsJson hỏng -> coi như chưa có dữ liệu V2, dùng cột cũ bên dưới.
+  }
+  return calculators;
+}
+
+/**
+ * Parse calculatorsJson rồi lấp chỗ trống bằng cột cũ (steps580Tex/keys580/
+ * videoUrl cho 580, steps880Tex/keys880 cho 880) để bài cũ chưa có V2 vẫn
+ * hiện đúng theo đời; video đơn cũ chỉ thuộc 580, không gán sang 880.
+ */
+export function buildCasioCalculators(
+  skill: Pick<
+    CasioSkillItem,
+    "calculatorsJson" | "steps580Tex" | "steps880Tex" | "keys580" | "keys880" | "videoUrl"
+  >,
+): CasioCalculators {
+  const calculators = parseCasioCalculators(skill.calculatorsJson);
+  const fill = (
+    calculatorId: Exclude<CasioCalculatorId, "vinacal680ex_plus">,
+    fallback: { keys: string[]; stepsTex: string; videoUrl: string | null },
+  ): CasioCalculatorEntry => {
+    const entry = calculators[calculatorId];
+    return {
+      calculatorId,
+      displayName: entry?.displayName ?? CASIO_CALCULATOR_DISPLAY_NAMES[calculatorId],
+      keys: entry && entry.keys.length > 0 ? entry.keys : fallback.keys,
+      stepsTex: entry?.stepsTex || fallback.stepsTex,
+      videoUrl: entry?.videoUrl ?? fallback.videoUrl,
+    };
+  };
+  calculators.fx580vnx = fill("fx580vnx", {
+    keys: skill.keys580,
+    stepsTex: skill.steps580Tex,
+    videoUrl: skill.videoUrl,
+  });
+  calculators.fx880btg = fill("fx880btg", {
+    keys: skill.keys880,
+    stepsTex: skill.steps880Tex,
+    videoUrl: null,
+  });
+  return calculators;
+}
+
+export function resolveActiveCalculator(calculators: CasioCalculators, model: CasioModel) {
+  const activeModel = CASIO_MODEL_TO_CALCULATOR_ID[model];
+  return { calculators, activeModel, calculator: calculators[activeModel] };
+}
+
+const CASIO_KEY_LABELS: Record<string, string> = {
+  menu: "MENU",
+  home: "HOME",
+  shift: "SHIFT",
+  alpha: "ALPHA",
+  calc: "CALC",
+  sto: "STO",
+  optn: "OPTN",
+  tools: "TOOLS",
+  variable: "VARIABLE",
+  catalog: "CATALOG",
+  settings: "SETTINGS",
+  "input-x": "x",
+  x: "x",
+  equals: "=",
+  exe: "EXE",
+  ok: "OK",
+  clear: "AC",
+  ac: "AC",
+  delete: "DEL",
+  add: "+",
+  subtract: "\u2212",
+  multiply: "\u00d7",
+  divide: "\u00f7",
+  fraction: "a/b",
+  sqrt: "\u221a",
+  square: "x\u00b2",
+  power: "x^",
+  reciprocal: "x\u207b\u00b9",
+  "toggle-exact": "S\u21d4D",
+  format: "FORMAT",
+  "cursor-up": "\u25b2",
+  "cursor-down": "\u25bc",
+  "cursor-left": "\u25c0",
+  "cursor-right": "\u25b6",
+  up: "\u25b2",
+  down: "\u25bc",
+  left: "\u25c0",
+  right: "\u25b6",
+  ans: "Ans",
+  sin: "sin",
+  cos: "cos",
+  tan: "tan",
+  asin: "sin\u207b\u00b9",
+  acos: "cos\u207b\u00b9",
+  atan: "tan\u207b\u00b9",
+  ln: "ln",
+  log: "log",
+  logn: "log\u25a1",
+  pi: "\u03c0",
+  exp: "e^",
+  dot: ".",
+  comma: ",",
+  "open-paren": "(",
+  open: "(",
+  "close-paren": ")",
+  close: ")",
+  negative: "(\u2212)",
+  times10: "\u00d710^",
+  "times-ten": "\u00d710^",
+  percent: "%",
+  approx: "\u2248",
+  abs: "|x|",
+  dms: "\u00b0\u2032\u2033",
+  integral: "\u222b",
+  on: "ON",
+};
+
+/** Dải phím chip đồng bộ theo đời máy đang chọn (calculators[activeModel].keys). */
+export function CasioKeyStrip({
+  keys,
+  activeModel,
+}: {
+  keys: string[];
+  activeModel: CasioCalculatorId;
+}) {
+  if (keys.length === 0) return null;
+  return (
+    <div
+      className="casio-key-strip"
+      aria-label={`Dải phím ${CASIO_CALCULATOR_DISPLAY_NAMES[activeModel]}`}
+    >
+      {keys.map((key, index) => (
+        <span key={`${key}-${index}`} className="casio-key-chip">
+          {CASIO_KEY_LABELS[key.trim().toLowerCase()] ?? key.trim().toUpperCase()}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function resolveSkillKeys(skill: CasioSkillItem, model: CasioModel): string[] {
-  if (model === "880" && skill.keys880.length > 0) return skill.keys880;
-  if (skill.keys580.length > 0) return skill.keys580;
-  return skill.keys880;
+  const { calculator } = resolveActiveCalculator(buildCasioCalculators(skill), model);
+  return calculator?.keys ?? [];
 }
 
 function parseKeyCsv(raw: string): string[] {
@@ -85,6 +287,10 @@ export function CasioSkillReferenceStrip({
   const catalog = useCasioSkillsCatalog({ enabled: normalized.length > 0 && casioVisible });
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [model, setModel] = useState<CasioModel>("580");
+  // Đã bấm "Hướng dẫn bấm máy" cho bài nào thì chuyển tab đời máy sẽ tự
+  // phát highlight lại bằng dải phím của đời mới (calculators[activeModel]).
+  const guidedCodeRef = useRef<string | null>(null);
+  const prevModelRef = useRef<CasioModel>(model);
 
   const matchedSkills = useMemo(() => {
     const all = catalog.data?.skills ?? [];
@@ -93,9 +299,27 @@ export function CasioSkillReferenceStrip({
     return normalized.map((code) => byCode.get(code)).filter((item): item is CasioSkillItem => Boolean(item));
   }, [catalog.data?.skills, normalized]);
 
+  const activeSkill = activeCode ? matchedSkills.find((s) => s.code === activeCode) ?? null : null;
+
+  useEffect(() => {
+    if (prevModelRef.current === model) return;
+    prevModelRef.current = model;
+    if (!activeSkill || guidedCodeRef.current !== activeSkill.code) return;
+    const keys = resolveSkillKeys(activeSkill, model);
+    if (keys.length > 0) {
+      sendCasioHighlight(keys, { model, label: activeSkill.title });
+    }
+  }, [model, activeSkill]);
+
   if (!casioVisible || !normalized.length || !matchedSkills.length) return null;
 
-  const activeSkill = activeCode ? matchedSkills.find((s) => s.code === activeCode) ?? null : null;
+  const { calculators, activeModel, calculator } = activeSkill
+    ? resolveActiveCalculator(buildCasioCalculators(activeSkill), model)
+    : { calculators: parseCasioCalculators(null), activeModel: CASIO_MODEL_TO_CALCULATOR_ID[model], calculator: null };
+  const otherCalculator =
+    calculators[model === "580" ? "fx880btg" : "fx580vnx"];
+  const activeStepsTex = calculator?.stepsTex || otherCalculator?.stepsTex || "";
+  const activeVideoUrl = calculator?.videoUrl ?? null;
 
   return (
     <>
@@ -174,6 +398,16 @@ export function CasioSkillReferenceStrip({
                   >
                     fx-880BTG
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    aria-disabled="true"
+                    disabled
+                    title="Vinacal 680EX Plus — sắp có"
+                  >
+                    Vinacal · Sắp có
+                  </button>
                 </div>
               </div>
 
@@ -182,12 +416,9 @@ export function CasioSkillReferenceStrip({
                   Thao tác {model === "580" ? "Casio fx-580VN X" : "Casio fx-880BTG"}
                 </span>
                 <div className="casio-lab-steps">
-                  <MathText>
-                    {model === "580"
-                      ? activeSkill.steps580Tex || activeSkill.steps880Tex
-                      : activeSkill.steps880Tex || activeSkill.steps580Tex}
-                  </MathText>
+                  <MathText>{activeStepsTex}</MathText>
                 </div>
+                <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
               </div>
 
               {activeSkill.expectedTex ? (
@@ -202,28 +433,31 @@ export function CasioSkillReferenceStrip({
                 </div>
               ) : null}
 
-              {activeSkill.videoUrl ? (() => {
-                const yt = youtubeEmbedUrl(activeSkill.videoUrl);
+              {activeVideoUrl ? (() => {
+                const yt = youtubeEmbedUrl(activeVideoUrl);
                 return (
                   <div className="casio-ref-section">
                     <span className="casio-ref-section-label">
-                      🎬 Video bấm máy ngắn{activeSkill.videoTitle ? ` · ${activeSkill.videoTitle}` : ""}
+                      🎬 Video bấm máy ngắn {model === "580" ? "fx-580VN X" : "fx-880BTG"}
+                      {activeSkill.videoTitle ? ` · ${activeSkill.videoTitle}` : ""}
                     </span>
                     {yt ? (
                       <iframe
+                        key={`${activeSkill.code}-${activeModel}`}
                         src={yt}
                         title={activeSkill.videoTitle ?? activeSkill.title}
-                        className="casio-ref-video-frame"
+                        className="casio-lab-video"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
                     ) : (
                       <video
-                        src={activeSkill.videoUrl}
+                        key={`${activeSkill.code}-${activeModel}`}
+                        src={activeVideoUrl}
                         controls
                         playsInline
                         preload="metadata"
-                        className="casio-ref-video-el"
+                        className="casio-lab-video"
                       />
                     )}
                   </div>
@@ -236,7 +470,8 @@ export function CasioSkillReferenceStrip({
                 type="button"
                 className="primary"
                 onClick={() => {
-                  const keys = resolveSkillKeys(activeSkill, model);
+                  guidedCodeRef.current = activeSkill.code;
+                  const keys = calculator?.keys ?? [];
                   if (keys.length > 0) {
                     sendCasioHighlight(keys, { model, label: activeSkill.title });
                   } else {

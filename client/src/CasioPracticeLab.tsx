@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
-import { useCasioSkillsCatalog } from "./CasioSkillReferenceCard";
+import {
+  buildCasioCalculators,
+  CasioKeyStrip,
+  resolveActiveCalculator,
+  useCasioSkillsCatalog,
+  type CasioCalculators,
+} from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText";
 import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 
@@ -10,14 +16,12 @@ interface PracticeDrillCard {
   badge: string;
   title: string;
   promptTex: string;
-  steps580: string;
-  steps880: string;
-  keys: string[];
-  keys580?: string[];
-  keys880?: string[];
+  // Dữ liệu V2 theo đời máy (parse từ calculatorsJson):
+  // calculators[activeModel] với 580 -> fx580vnx, 880 -> fx880btg,
+  // vinacal680ex_plus là khe chờ dữ liệu (null).
+  calculators: CasioCalculators;
   expectedTex: string;
   tip: string;
-  videoUrl?: string | null;
   videoTitle?: string | null;
   certaintyLevel?: "exact" | "heuristic_warning";
   disclaimerShort?: string;
@@ -25,9 +29,8 @@ interface PracticeDrillCard {
 }
 
 function resolveCardKeys(card: PracticeDrillCard, model: CasioModel): string[] {
-  if (model === "880" && card.keys880 && card.keys880.length > 0) return card.keys880;
-  if (model === "580" && card.keys580 && card.keys580.length > 0) return card.keys580;
-  return card.keys;
+  const { calculator } = resolveActiveCalculator(card.calculators, model);
+  return calculator?.keys ?? [];
 }
 
 const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
@@ -37,11 +40,11 @@ const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
     badge: "MENU 9 · Equation",
     title: "Giải nhanh hệ phương trình bậc nhất 2 ẩn",
     promptTex: "Giải hệ phương trình $\\begin{cases} 2x + 3y = 7 \\\\ x - y = 1 \\end{cases}$ và kiểm tra nghiệm $(x; y)$.",
-    steps580: "MENU → 9 → 1 → 2 → nhập lần lượt $2, 3, 7, 1, -1, 1$ → nhấn `=`.",
-    steps880: "HOME → Equation → Hệ PT 2 ẩn → nhập hệ số $2, 3, 7, 1, -1, 1$ → nhấn `EXE`.",
-    keys: ["menu", "9", "1", "2"],
-    keys580: ["menu", "9", "1", "2"],
-    keys880: ["menu", "9", "1", "2"],
+    calculators: {
+      fx580vnx: { calculatorId: "fx580vnx", displayName: "Casio fx-580VN X", keys: ["menu", "9", "1", "2"], stepsTex: "MENU → 9 → 1 → 2 → nhập lần lượt $2, 3, 7, 1, -1, 1$ → nhấn `=`.", videoUrl: null },
+      fx880btg: { calculatorId: "fx880btg", displayName: "Casio fx-880BTG", keys: ["menu", "9", "1", "2"], stepsTex: "HOME → Equation → Hệ PT 2 ẩn → nhập hệ số $2, 3, 7, 1, -1, 1$ → nhấn `EXE`.", videoUrl: null },
+      vinacal680ex_plus: null,
+    },
     expectedTex: "$x = 2,\\; y = 1$",
     tip: "Trong phòng thi trắc nghiệm, dùng MENU 9 giúp tránh nhầm dấu khi cộng đại số.",
   },
@@ -51,11 +54,11 @@ const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
     badge: "MENU 8 · Table",
     title: "Tìm GTLN – GTNN của hàm bậc ba trên đoạn",
     promptTex: "Tìm giá trị lớn nhất và nhỏ nhất của $f(x) = x^3 - 3x + 1$ trên đoạn $[-2; 2]$ bằng bảng giá trị Table.",
-    steps580: "MENU → 8 → nhập $x^3 - 3x + 1$ → `=` → Start $= -2$, End $= 2$, Step $= 0.5$ → `=`.",
-    steps880: "HOME → Table → nhập $f(x) = x^3 - 3x + 1$ → đặt miền $[-2; 2]$, bước $0.5$ → `EXE`.",
-    keys: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
-    keys580: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
-    keys880: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"],
+    calculators: {
+      fx580vnx: { calculatorId: "fx580vnx", displayName: "Casio fx-580VN X", keys: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"], stepsTex: "MENU → 8 → nhập $x^3 - 3x + 1$ → `=` → Start $= -2$, End $= 2$, Step $= 0.5$ → `=`.", videoUrl: null },
+      fx880btg: { calculatorId: "fx880btg", displayName: "Casio fx-880BTG", keys: ["menu", "8", "input-x", "power", "3", "subtract", "3", "input-x", "add", "1", "equals"], stepsTex: "HOME → Table → nhập $f(x) = x^3 - 3x + 1$ → đặt miền $[-2; 2]$, bước $0.5$ → `EXE`.", videoUrl: null },
+      vinacal680ex_plus: null,
+    },
     expectedTex: "$\\max_{[-2;2]} f(x) = 3$ (tại $x=-1$ hoặc $x=2$), $\\min_{[-2;2]} f(x) = -1$ (tại $x=1$ hoặc $x=-2$).",
     tip: "Mẹo chia bước nhảy: đặt $\\text{Step} = \\dfrac{\\text{End} - \\text{Start}}{20}$ để quét mượt toàn đoạn.",
   },
@@ -65,11 +68,11 @@ const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
     badge: "MENU 6 · Statistics",
     title: "Tính số trung bình, phương sai và độ lệch chuẩn",
     promptTex: "Cho bảng tần số ghép nhóm: $[10; 20)$ tần số $4$; $[20; 30)$ tần số $6$; $[30; 40)$ tần số $10$. Tính số trung bình $\\bar{x}$, phương sai $\\sigma_x^2$ và độ lệch chuẩn $\\sigma_x$.",
-    steps580: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (Mở/On). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ ($15; 25; 35$) vào cột $x$ và tần số $n_i$ ($4; 6; 10$) vào cột Freq → AC → OPTN → 2.",
-    steps880: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ ($15; 25; 35$) và Freq ($4; 6; 10$) → nhấn `EXE` chọn 1-Var Results.",
-    keys: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
-    keys580: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
-    keys880: ["menu", "6", "1"],
+    calculators: {
+      fx580vnx: { calculatorId: "fx580vnx", displayName: "Casio fx-580VN X", keys: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"], stepsTex: "Bước 1 (Bật cột tần số): SHIFT → MENU → ▼ → 3 (Thống kê) → 1 (Mở/On). Bước 2: MENU → 6 → 1 (1-Variable) → nhập giá trị đại diện $c_i$ ($15; 25; 35$) vào cột $x$ và tần số $n_i$ ($4; 6; 10$) vào cột Freq → AC → OPTN → 2.", videoUrl: null },
+      fx880btg: { calculatorId: "fx880btg", displayName: "Casio fx-880BTG", keys: ["menu", "6", "1"], stepsTex: "HOME → Statistics → 1-Variable → bấm TOOLS → Tần số bật (Frequency) → Mở (On) → nhập cột $x$ ($15; 25; 35$) và Freq ($4; 6; 10$) → nhấn `EXE` chọn 1-Var Results.", videoUrl: null },
+      vinacal680ex_plus: null,
+    },
     expectedTex: "$\\bar{x} = 28$, $\\sigma_x^2 = 56$, $\\sigma_x \\approx 7{,}48$.",
     tip: "Với bảng ghép nhóm Lớp 11–12, nhớ nhập giá trị đại diện $c_i = \\dfrac{a_i + b_i}{2}$ ở cột $x$; khi đọc kết quả lấy $\\sigma_x$ (độ lệch chuẩn mẫu không hiệu chỉnh theo SGK GDPT 2018), tránh nhầm với $s_x$.",
   },
@@ -79,11 +82,11 @@ const FALLBACK_PRACTICE_CARDS: PracticeDrillCard[] = [
     badge: "CALC · Công thức SGK",
     title: "Tìm tứ phân vị Q1, Q2, Q3 và Mốt mẫu ghép nhóm",
     promptTex: "Với bảng ghép nhóm $n = 20$: $[10; 20)$ tần số $4$; $[20; 30)$ tần số $6$; $[30; 40)$ tần số $10$. Tính tứ phân vị thứ ba $Q_3$ và mốt $M_o$ theo đúng công thức SGK.",
-    steps580: "Không chép $Q_1, \\text{Med}, Q_3$ trong MENU 6! Xác định nhóm chứa $Q_3$ là $[30; 40)$ vì $\\dfrac{3n}{4} = 15$ vượt tần số tích lũy trước $C = 10$. Vào MENU → 1 nhập công thức $A + \\dfrac{B - C}{D} \\cdot E$ rồi bấm CALC: $A = 30, B = 15, C = 10, D = 10, E = 10$ → `=`.",
-    steps880: "Không chép $Q_1, \\text{Med}, Q_3$ trong Statistics! Vào HOME → Calculate, nhập $30 + \\dfrac{15 - 10}{10} \\cdot 10$ (hoặc công thức $Q_k$ chuẩn SGK) rồi nhấn `EXE`.",
-    keys: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
-    keys580: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
-    keys880: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"],
+    calculators: {
+      fx580vnx: { calculatorId: "fx580vnx", displayName: "Casio fx-580VN X", keys: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"], stepsTex: "Không chép $Q_1, \\text{Med}, Q_3$ trong MENU 6! Xác định nhóm chứa $Q_3$ là $[30; 40)$ vì $\\dfrac{3n}{4} = 15$ vượt tần số tích lũy trước $C = 10$. Vào MENU → 1 nhập công thức $A + \\dfrac{B - C}{D} \\cdot E$ rồi bấm CALC: $A = 30, B = 15, C = 10, D = 10, E = 10$ → `=`.", videoUrl: null },
+      fx880btg: { calculatorId: "fx880btg", displayName: "Casio fx-880BTG", keys: ["menu", "1", "3", "0", "add", "fraction", "1", "5", "subtract", "1", "0", "cursor-down", "1", "0", "cursor-right", "multiply", "1", "0", "equals"], stepsTex: "Không chép $Q_1, \\text{Med}, Q_3$ trong Statistics! Vào HOME → Calculate, nhập $30 + \\dfrac{15 - 10}{10} \\cdot 10$ (hoặc công thức $Q_k$ chuẩn SGK) rồi nhấn `EXE`.", videoUrl: null },
+      vinacal680ex_plus: null,
+    },
     expectedTex: "$Q_3 = 30 + \\dfrac{15 - 10}{10} \\cdot 10 = 35$; nhóm chứa mốt là $[30; 40)$ nên $M_o = 30 + \\dfrac{10 - 6}{(10 - 6) + (10 - 0)} \\cdot 10 \\approx 32{,}86$.",
     tip: "TUYỆT ĐỐI KHÔNG chép $Q_1, \\text{Med}, Q_3$ từ màn hình MENU 6 cho bảng ghép nhóm (vì máy tính coi dữ liệu là rời rạc tại $c_i$). Phải dùng công thức nội suy SGK: $Q_k = u_m + \\dfrac{\\frac{kn}{4} - C}{n_m}(u_{m+1} - u_m)$.",
   },
@@ -136,14 +139,9 @@ export function CasioPracticeLab({
         badge: row.badge,
         title: row.title,
         promptTex: row.promptTex,
-        steps580: row.steps580Tex || row.steps880Tex,
-        steps880: row.steps880Tex || row.steps580Tex,
-        keys: row.keys580.length > 0 ? row.keys580 : row.keys880,
-        keys580: row.keys580,
-        keys880: row.keys880,
+        calculators: buildCasioCalculators(row),
         expectedTex: row.expectedTex,
         tip: row.tipTex,
-        videoUrl: row.videoUrl,
         videoTitle: row.videoTitle,
         certaintyLevel: row.certaintyLevel,
         disclaimerShort: row.disclaimerShort,
@@ -158,7 +156,12 @@ export function CasioPracticeLab({
   const [activeCardId, setActiveCardId] = useState<string>("");
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [videoOpenIds, setVideoOpenIds] = useState<Record<string, boolean>>({});
+  // Bài đã bấm "Hướng dẫn bấm máy": chuyển tab đời máy sẽ tự phát highlight
+  // lại bằng dải phím của đời mới (calculators[activeModel].keys).
+  const [guidedCardId, setGuidedCardId] = useState<string>("");
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const prevModelRef = useRef<CasioModel>(model);
+  const pendingReplayRef = useRef<{ cardId: string; model: CasioModel } | null>(null);
 
   const effectiveActiveId = cards.some((c) => c.id === activeCardId) ? activeCardId : (cards[0]?.id ?? "");
 
@@ -183,8 +186,44 @@ export function CasioPracticeLab({
     return () => window.clearTimeout(t);
   }, [model, viewMode, postToEmbedded]);
 
+  const sendHighlightToEmbedded = useCallback(
+    (keys: string[]) => {
+      if (keys.length === 0) return;
+      postToEmbedded({ bitex: "hello", id: Date.now() });
+      window.setTimeout(() => {
+        postToEmbedded({ bitex: "highlight", id: Date.now(), keys });
+      }, 120);
+    },
+    [postToEmbedded],
+  );
+
+  // Chuyển tab 580 <-> 880: dải phím/steps/video tự đổi theo
+  // calculators[activeModel]; nếu đã hướng dẫn một bài thì phát highlight
+  // lại trên đời máy mới (máy nhúng nạp lại xong ở onLoad, hoặc hẹn giờ dự phòng).
+  useEffect(() => {
+    if (prevModelRef.current === model) return;
+    prevModelRef.current = model;
+    const card = cards.find((c) => c.id === guidedCardId);
+    if (!card) return;
+    const keys = resolveCardKeys(card, model);
+    if (keys.length === 0) return;
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      sendCasioHighlight(keys, { model, label: card.title });
+      return;
+    }
+    pendingReplayRef.current = { cardId: card.id, model };
+    const t = window.setTimeout(() => {
+      if (pendingReplayRef.current?.model === model) {
+        pendingReplayRef.current = null;
+        sendHighlightToEmbedded(keys);
+      }
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [model, cards, guidedCardId, sendHighlightToEmbedded]);
+
   const handleGuideCard = (card: PracticeDrillCard) => {
     setActiveCardId(card.id);
+    setGuidedCardId(card.id);
     const activeKeys = resolveCardKeys(card, model);
     // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -195,12 +234,7 @@ export function CasioPracticeLab({
       }
       return;
     }
-    if (activeKeys.length > 0) {
-      postToEmbedded({ bitex: "hello", id: Date.now() });
-      window.setTimeout(() => {
-        postToEmbedded({ bitex: "highlight", id: Date.now(), keys: activeKeys });
-      }, 120);
-    }
+    sendHighlightToEmbedded(activeKeys);
   };
 
   if (!casioVisible) {
@@ -225,6 +259,9 @@ export function CasioPracticeLab({
   }
 
   const activeCard = cards.find((c) => c.id === effectiveActiveId) ?? cards[0];
+  const activeStage = activeCard
+    ? resolveActiveCalculator(activeCard.calculators, model)
+    : null;
   const canShowManageBtn = (isOwner || editable || Boolean(storefrontSkills.data?.isOwner)) && Boolean(onManageSkills);
 
   return (
@@ -277,6 +314,11 @@ export function CasioPracticeLab({
             const isActive = card.id === effectiveActiveId;
             const revealed = Boolean(revealedIds[card.id]);
             const videoOpen = Boolean(videoOpenIds[card.id]);
+            const { activeModel, calculator } = resolveActiveCalculator(card.calculators, model);
+            const otherCalculator =
+              card.calculators[model === "580" ? "fx880btg" : "fx580vnx"];
+            const stepsTex = calculator?.stepsTex || otherCalculator?.stepsTex || "";
+            const videoUrl = calculator?.videoUrl ?? null;
             return (
               <article
                 key={card.id}
@@ -293,8 +335,11 @@ export function CasioPracticeLab({
                 </div>
                 <p className="casio-lab-steps">
                   <b>Thao tác {model === "580" ? "fx-580VN X" : "fx-880BTG"}:</b>{" "}
-                  <MathText>{model === "580" ? card.steps580 : card.steps880}</MathText>
+                  <MathText>{stepsTex}</MathText>
                 </p>
+                {isActive ? (
+                  <CasioKeyStrip keys={calculator?.keys ?? []} activeModel={activeModel} />
+                ) : null}
                 {card.certaintyLevel === "heuristic_warning" && (card.disclaimerShort || card.disclaimerTex) ? (
                   <div className="casio-lab-disclaimer" role="alert">
                     <b>⚠️ Cảnh báo giới hạn của phép bấm dò:</b>{" "}
@@ -313,25 +358,27 @@ export function CasioPracticeLab({
                     <b>Đáp số:</b> <MathText>{card.expectedTex}</MathText>
                   </div>
                 ) : null}
-                {videoOpen && card.videoUrl ? (() => {
-                  const yt = youtubeEmbedUrl(card.videoUrl);
+                {videoOpen && videoUrl ? (() => {
+                  const yt = youtubeEmbedUrl(videoUrl);
                   return (
                     <div className="casio-ref-section" style={{ marginTop: 8 }}>
                       {yt ? (
                         <iframe
+                          key={`${card.id}-${activeModel}`}
                           src={yt}
                           title={card.videoTitle ?? card.title}
-                          className="casio-ref-video-frame"
+                          className="casio-lab-video"
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                           allowFullScreen
                         />
                       ) : (
                         <video
-                          src={card.videoUrl}
+                          key={`${card.id}-${activeModel}`}
+                          src={videoUrl}
                           controls
                           playsInline
                           preload="metadata"
-                          className="casio-ref-video-el"
+                          className="casio-lab-video"
                         />
                       )}
                     </div>
@@ -356,7 +403,7 @@ export function CasioPracticeLab({
                       {revealed ? "Ẩn đáp số" : "Xem đáp số"}
                     </button>
                   ) : null}
-                  {card.videoUrl ? (
+                  {videoUrl ? (
                     <button
                       type="button"
                       className="secondary"
@@ -407,6 +454,16 @@ export function CasioPracticeLab({
               >
                 fx-880BTG
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                aria-disabled="true"
+                disabled
+                title="Vinacal 680EX Plus — sắp có"
+              >
+                Vinacal · Sắp có
+              </button>
             </div>
             <div className="casio-lab-stage-tools">
               <button
@@ -431,6 +488,12 @@ export function CasioPracticeLab({
           {activeCard ? (
             <div className="casio-lab-stage-now">
               <span>Đang luyện:</span> <b><MathText>{activeCard.title}</MathText></b>
+              {activeStage ? (
+                <CasioKeyStrip
+                  keys={activeStage.calculator?.keys ?? []}
+                  activeModel={activeStage.activeModel}
+                />
+              ) : null}
             </div>
           ) : null}
 
@@ -447,6 +510,15 @@ export function CasioPracticeLab({
                   mode: viewMode,
                   zoom: 1,
                 });
+                const pending = pendingReplayRef.current;
+                if (pending && pending.model === model) {
+                  pendingReplayRef.current = null;
+                  const card = cards.find((c) => c.id === pending.cardId);
+                  if (card) {
+                    const keys = resolveCardKeys(card, model);
+                    window.setTimeout(() => sendHighlightToEmbedded(keys), 180);
+                  }
+                }
               }}
             />
           </div>

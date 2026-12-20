@@ -109,7 +109,7 @@ export function PublicLibraryShowcase({
               <button type="button" className="secondary" onClick={onOpenCasioLab}>
                 🧮 Phòng bấm máy Casio
               </button>
-              <CasioOpenButton compact label="Máy tính" />
+              <CasioOpenButton compact label="Mở máy tính" />
             </>
           ) : null}
           <button type="button" className="primary" onClick={() => onLogin("register")}>

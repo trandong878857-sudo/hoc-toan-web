@@ -286,7 +286,7 @@ export function CasioOpenButton({
       onClick={() => toggleCasioDrawer()}
     >
       <span aria-hidden="true">🧮</span>
-      <span>{label ?? "Máy tính"}</span>
+      <span>{label ?? "Mở máy tính"}</span>
     </button>
   );
 }
@@ -931,6 +931,16 @@ export function CasioDrawer() {
                 onClick={() => selectModel("880")}
               >
                 fx-880BTG
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                aria-disabled="true"
+                disabled
+                title="Vinacal 680EX Plus — sắp có"
+              >
+                Vinacal · Sắp có
               </button>
             </div>
 

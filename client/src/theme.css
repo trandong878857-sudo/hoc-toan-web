@@ -8208,6 +8208,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 
 .casio-drawer-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -8226,6 +8227,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .casio-model-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: 2px;
   border-radius: 10px;
   background: var(--surface);
@@ -8245,6 +8247,29 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 .casio-model-tabs button.active {
   background: var(--accent);
   color: var(--accent-ink);
+}
+.casio-model-tabs button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.casio-key-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 2px;
+}
+.casio-key-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .casio-head-controls {
   display: inline-flex;
@@ -8702,6 +8727,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   width: min(270px, 100%);
   aspect-ratio: 9 / 16;
   margin: 8px auto;
+  border: 0;
   border-radius: 12px;
   background: #000;
   object-fit: contain;
@@ -8750,12 +8776,19 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .casio-lab-stage-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
+}
+.casio-lab-stage-now {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 .casio-lab-stage-note {
   padding: 6px 12px;
