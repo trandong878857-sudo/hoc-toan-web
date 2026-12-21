@@ -32,6 +32,7 @@ import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
 import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
+import { StudentVideoFeed } from "./StudentVideoFeed";
 import { getNearestSchoolExamTerm } from "./examDates";
 import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
 import {
@@ -2849,13 +2850,14 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
   </section>;
 }
 
-type StudentSection = "today" | "ask" | "classroom" | "review";
+type StudentSection = "today" | "ask" | "video" | "classroom" | "review";
 type RailPanelMode = "activity" | "scan" | "push" | "appearance";
 
-// Đường dẫn gọn cho 4 mục cổng học sinh (giữ alias URL cũ để bookmark không gãy).
+// Đường dẫn gọn cho 5 mục cổng học sinh (giữ alias URL cũ để bookmark không gãy).
 const STUDENT_SECTION_PATHS: Record<StudentSection, string> = {
   today: "/hoc/hom-nay",
   ask: "/hoc/hoi-lien",
+  video: "/hoc/video",
   classroom: "/hoc/tren-lop",
   review: "/hoc/on-tap",
 };
@@ -2863,6 +2865,7 @@ const STUDENT_PATH_SECTIONS: Record<string, StudentSection> = {
   "/hoc": "today",
   "/hoc/hom-nay": "today",
   "/hoc/hoi-lien": "ask",
+  "/hoc/video": "video",
   "/hoc/tong-quan": "today",
   "/hoc/tong-quan/cung-co": "today",
   "/hoc/tren-lop": "classroom",
@@ -2872,7 +2875,6 @@ const STUDENT_PATH_SECTIONS: Record<string, StudentSection> = {
   "/hoc/on-tap": "review",
   "/hoc/thu-vien": "review",
   "/hoc/so-tay-cong-thuc": "review",
-  "/hoc/video": "review",
 };
 const studentSectionForPath = (pathname: string): StudentSection | null => {
   try {
@@ -2881,9 +2883,10 @@ const studentSectionForPath = (pathname: string): StudentSection | null => {
   } catch { return null; }
 };
 const normalizeStudentSection = (value: unknown): StudentSection | null => {
-  if (value === "today" || value === "ask" || value === "classroom" || value === "review") return value;
+  if (value === "today" || value === "ask" || value === "video" || value === "classroom" || value === "review") return value;
+  if (value === "videos") return "video";
   if (value === "missions" || value === "courses" || value === "join") return "classroom";
-  if (value === "library" || value === "formulas" || value === "videos") return "review";
+  if (value === "library" || value === "formulas") return "review";
   if (value === "overview" || value === "weak") return "today";
   return null;
 };
@@ -3277,11 +3280,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const enrolledIds = new Set(myEnrollments.data?.courseIds ?? []);
   const needsCommitment = !data.profile.commitmentCompleted;
 
-  // 4 MỤC CHÍNH RỘNG THOÁNG: Hôm nay · Hỏi liền · Trên lớp · Ôn tập
+  // 5 MỤC CHÍNH GỌN ĐẸP: Hôm nay · Hỏi liền · Video · Trên lớp · Ôn tập
   type StudentNavItem = { key: StudentSection; label: string; hint: string; badge?: string; icon: ReactNode };
   const navItems: StudentNavItem[] = [
     { key: "today", label: "🎯 Hôm nay", hint: "Công thức & bài trúng đích", icon: navIcons.missions },
     { key: "ask", label: "💬 Hỏi liền", hint: "Chụp ảnh / nói hỏi Gia sư AI", icon: navIcons.chat },
+    { key: "video", label: "🎬 Video", hint: "Vuốt học máy tính & bài giảng", icon: navIcons.video },
     { key: "classroom", label: "🏫 Trên lớp", hint: enrolled ? "Bài thầy giao & lớp học" : "Nhập mã vào lớp", badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, icon: navIcons.book },
     { key: "review", label: "📘 Ôn tập", hint: data.profile.grade ? `Đề trường & Toán ${data.profile.grade}` : "Đề trường & chương SGK", icon: navIcons.library },
   ];
@@ -3307,7 +3311,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   return <div className="student-shell">
     <div className="narrow-avatar-bar"><button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label={`Mở panel hồ sơ của ${data.student.name}`} onClick={() => { if (!profileFormOpen) setProfilePanelOpen(true); }}><span className="student-avatar-halo" aria-hidden="true" /><TrangNguyenAvatar size={48} /></button></div>
     <div className="student-layout">
-      <nav className="student-nav student-nav-three" aria-label="4 mục học tập chính">
+      <nav className="student-nav student-nav-three" aria-label="5 mục học tập chính">
         {navItems.map((item) => {
           const active = item.key === section;
           return <div className="student-nav-group" key={item.key}>
@@ -3336,6 +3340,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             studentGrade={data.profile.grade}
             incomingContext={quickAskDraft}
             onConsumedContext={() => setQuickAskDraft(null)}
+          />
+        ) : section === "video" ? (
+          <StudentVideoFeed
+            accessCode={accessCode || undefined}
+            sessionToken={sessionToken || undefined}
           />
         ) : section === "classroom" ? (
           <StudentClassroomTab
@@ -3479,6 +3488,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       tabs={[
         { key: "today", label: "Hôm nay", icon: navIcons.missions, active: section === "today", onSelect: () => pickSection("today") },
         { key: "ask", label: "Hỏi liền", icon: navIcons.chat, active: section === "ask", onSelect: () => pickSection("ask") },
+        { key: "video", label: "Video", icon: navIcons.video, active: section === "video", onSelect: () => pickSection("video") },
         { key: "classroom", label: "Trên lớp", icon: navIcons.book, badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, active: section === "classroom", onSelect: () => pickSection("classroom") },
         { key: "review", label: "Ôn tập", icon: navIcons.library, active: section === "review", onSelect: () => pickSection("review") },
       ]}

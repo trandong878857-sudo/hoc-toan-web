@@ -526,6 +526,13 @@
    "when": 1797580000000,
    "tag": "0075_student_feedback_and_school_exams",
    "breakpoints": true
+  },
+  {
+   "idx": 75,
+   "version": "6",
+   "when": 1797585000000,
+   "tag": "0076_student_video_feed_and_comments",
+   "breakpoints": true
   }
  ]
 }

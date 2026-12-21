@@ -224,9 +224,11 @@ export function StudentFeedbackButton({
  */
 export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
   const queryClient = useQueryClient();
+  const [adminTab, setAdminTab] = useState<"reports" | "comments">("reports");
   const [statusFilter, setStatusFilter] = useState<"all" | FeedbackStatus>("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | FeedbackCategory>("all");
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
   // State cho mục cấu hình Lịch thi riêng theo trường (Admin)
   const [schoolName, setSchoolName] = useState("");
@@ -250,6 +252,36 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
     queryKey: ["school-exam-schedules"],
     queryFn: () => api.listSchoolExamSchedules({}),
     enabled: isOwner,
+  });
+
+  const videoCommentsQuery = useQuery({
+    queryKey: ["admin-video-comments"],
+    queryFn: () => api.listVideoComments({ recentForAdmin: true, limit: 120 }),
+    enabled: adminTab === "comments",
+  });
+
+  const replyCommentMut = useMutation({
+    mutationFn: (vars: { targetKind: "casio_skill" | "solution_video"; targetId: number; content: string; key: string }) =>
+      api.postVideoComment({
+        targetKind: vars.targetKind,
+        targetId: vars.targetId,
+        content: vars.content,
+      }),
+    onSuccess: async (_res, vars) => {
+      setReplyDrafts((prev) => ({ ...prev, [vars.key]: "" }));
+      await queryClient.invalidateQueries({ queryKey: ["admin-video-comments"] });
+      toast.success("Đã gửi phản hồi dưới video");
+    },
+    onError: (err) => toast.fromError(err, "Chưa gửi được phản hồi"),
+  });
+
+  const deleteCommentMut = useMutation({
+    mutationFn: (commentId: number) => api.deleteVideoComment({ commentId }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin-video-comments"] });
+      toast.success("Đã xóa bình luận");
+    },
+    onError: (err) => toast.fromError(err, "Chưa xóa được bình luận"),
   });
 
   const updateMut = useMutation({
@@ -298,13 +330,100 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
       <header className="studio-heading">
         <div>
           <span>{openCount > 0 ? `${openCount} mục đang chờ xử lý` : "Đã xử lý gọn"}</span>
-          <h1>📩 Góp ý &amp; Báo lỗi từ học sinh</h1>
+          <h1>📩 Góp ý, Báo lỗi &amp; Bình luận Video</h1>
           <p>
-            Theo dõi báo lỗi đáp án, lỗi hiển thị công thức, sự cố video và góp ý cải tiến có đính kèm đúng mã câu hỏi / video / đường dẫn.
+            Theo dõi báo lỗi câu hỏi/công thức/video và trả lời trực tiếp câu hỏi của học sinh ngay dưới các video bài học.
           </p>
         </div>
       </header>
 
+      <nav className="bank-tabs cols-2" aria-label="Chuyển mục Góp ý và Bình luận Video">
+        <button
+          type="button"
+          className={adminTab === "reports" ? "active" : ""}
+          aria-pressed={adminTab === "reports"}
+          onClick={() => setAdminTab("reports")}
+        >
+          🚩 Báo lỗi &amp; Góp ý{openCount > 0 ? ` (${openCount})` : ""}
+        </button>
+        <button
+          type="button"
+          className={adminTab === "comments" ? "active" : ""}
+          aria-pressed={adminTab === "comments"}
+          onClick={() => setAdminTab("comments")}
+        >
+          💬 Bình luận Video{videoCommentsQuery.data?.totalCount ? ` (${videoCommentsQuery.data.totalCount})` : ""}
+        </button>
+      </nav>
+
+      {adminTab === "comments" ? (
+        videoCommentsQuery.isPending ? (
+          <div className="loading">Đang tải bình luận video…</div>
+        ) : videoCommentsQuery.error ? (
+          <p className="error">{formatActionError(videoCommentsQuery.error)}</p>
+        ) : (videoCommentsQuery.data?.comments.length ?? 0) === 0 ? (
+          <div className="inline-empty">
+            <b>Chưa có bình luận nào trên video.</b>
+            <span>Khi học sinh đặt câu hỏi hoặc bình luận ở tab Video, bình luận sẽ hiện tại đây để thầy cô trả lời trực tiếp.</span>
+          </div>
+        ) : (
+          <div className="feedback-report-list">
+            {(videoCommentsQuery.data?.comments ?? []).map((c) => {
+              const replyKey = `${c.targetKind}:${c.targetId}`;
+              const replyVal = replyDrafts[replyKey] ?? "";
+              return (
+                <article key={c.id} className={`feedback-report-card${c.authorRole === "student" ? " status-open" : " status-resolved"}`}>
+                  <div className="feedback-report-head">
+                    <div className="feedback-report-badges">
+                      <span className="library-chip strong">{c.targetSummary}</span>
+                      <span className="library-chip">
+                        {c.authorRole === "admin" ? "Admin" : c.authorRole === "teacher" ? "Giáo viên" : "Học sinh"}: {c.authorName}
+                      </span>
+                    </div>
+                    <small className="feedback-report-time">
+                      #{c.id} · {new Date(c.createdAt).toLocaleString("vi-VN")}
+                    </small>
+                  </div>
+                  <p className="feedback-report-message">{c.content}</p>
+                  <div className="feedback-report-actions">
+                    <input
+                      value={replyVal}
+                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [replyKey]: e.target.value }))}
+                      placeholder={`Trả lời trực tiếp dưới ${c.targetSummary}…`}
+                    />
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={replyCommentMut.isPending || replyVal.trim().length === 0}
+                        onClick={() =>
+                          replyCommentMut.mutate({
+                            targetKind: c.targetKind,
+                            targetId: c.targetId,
+                            content: replyVal.trim(),
+                            key: replyKey,
+                          })
+                        }
+                      >
+                        Trả lời
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button muted"
+                        disabled={deleteCommentMut.isPending}
+                        onClick={() => deleteCommentMut.mutate(c.id)}
+                      >
+                        Xóa
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        <>
       <div className="feedback-filter-bar">
         <div className="bank-sort-pills" role="group" aria-label="Lọc theo trạng thái">
           {(["all", "open", "reviewing", "resolved"] as const).map((st) => (
@@ -524,6 +643,8 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
           )}
         </details>
       ) : null}
+        </>
+      )}
     </section>
   );
 }

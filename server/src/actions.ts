@@ -76,6 +76,12 @@ import {
   normalizeSchoolScheduleKey,
 } from "./feedbackAndSchoolExamsService";
 import {
+  ensureVideoFeedSchema,
+  normalizeFeedText,
+  rankVideoCandidate,
+  type VideoFeedRankingContext,
+} from "./videoFeedService";
+import {
   buildCasioAiAuthorPrompt,
   casioAiDraftSchema,
   matchLessonToKnttCasioBlueprint,
@@ -13542,6 +13548,8 @@ export const Actions = {
         await tx.delete(schema.courseEnrollments).where(eq(schema.courseEnrollments.studentId, studentId));
         try {
           await tx.delete(schema.studentFeedbackReports).where(eq(schema.studentFeedbackReports.studentId, studentId));
+          await tx.delete(schema.studentFeedVideoMarks).where(eq(schema.studentFeedVideoMarks.studentId, studentId));
+          await tx.delete(schema.videoComments).where(and(eq(schema.videoComments.authorRole, "student"), eq(schema.videoComments.authorId, studentId)));
         } catch {
           // Bảng có thể chưa tồn tại trong DB test cũ
         }
@@ -28517,6 +28525,1009 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         status: args.status,
         resolvedAt,
       };
+    },
+  }),
+
+  // =========================================================================
+  // ĐỢT 4/4: Tab Video kiểu TikTok — Feed cá nhân hóa, Tim/Lưu & Bình luận
+  // =========================================================================
+
+  getStudentVideoFeed: defineAction({
+    description: "Lấy luồng Video cá nhân hóa kiểu TikTok cho học sinh (2 danh mục: 'calculator' từ casio_skills & 'lesson' từ solution_videos + bài giảng khóa đã ghi danh). Tự xếp hạng theo khối lớp, chương đang học/kỳ thi, chủ đề yếu và ưu tiên video chưa xem.",
+    request: z.object({
+      ...studentCredsInput,
+      category: z.enum(["calculator", "lesson"]),
+      savedOnly: z.boolean().optional().default(false),
+      cursor: z.number().int().min(0).optional().default(0),
+      limit: z.number().int().min(1).max(30).optional().default(12),
+    }),
+    response: z.object({
+      items: z.array(z.object({
+        key: z.string(),
+        targetKind: z.enum(["casio_skill", "solution_video", "course_lesson"]),
+        targetId: z.number(),
+        slug: z.string(),
+        category: z.enum(["calculator", "lesson"]),
+        title: z.string(),
+        subtitle: z.string(),
+        grade: z.string(),
+        reasonTag: z.string(),
+        videoUrl: z.string().nullable(),
+        video580Url: z.string().nullable(),
+        video880Url: z.string().nullable(),
+        steps580Tex: z.string(),
+        steps880Tex: z.string(),
+        keys580: z.array(z.string()),
+        keys880: z.array(z.string()),
+        promptTex: z.string(),
+        expectedTex: z.string(),
+        tipTex: z.string(),
+        locked: z.boolean(),
+        lockReason: z.enum(["login_required", "plus_required"]).nullable(),
+        accessTier: z.enum(["storefront", "free_member", "plus"]),
+        unlockedToday: z.boolean(),
+        liked: z.boolean(),
+        saved: z.boolean(),
+        likeCount: z.number(),
+        commentCount: z.number(),
+        watched: z.boolean(),
+        sharePath: z.string(),
+      })),
+      nextCursor: z.number().nullable(),
+      totalCount: z.number(),
+      remainingFreeUnlocksToday: z.number(),
+      isPlus: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureCasioSkillsSchema(db);
+      ensureStudentPlusSchema(db);
+      ensurePrecisionSchema(db);
+      ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+
+      const stuProfile = profileOf(student);
+      const studentGrade: GradeCode =
+        stuProfile.grade === "10" || stuProfile.grade === "11" || stuProfile.grade === "12"
+          ? stuProfile.grade
+          : "12";
+      const now = new Date();
+      const stuPlus = getStudentPlusStatus(db, student.id);
+      const enforcePlusLock = stuPlus.billingEnabled && stuPlus.limits.lockAdvancedCasio;
+      const viewerRole: CasioViewerRole = stuPlus.isPlus ? "student_plus" : "student_free";
+      const unlockedCodesToday = new Set(
+        stuPlus.quotasToday.unlockedCasioSkillCodes.map((c) => c.toUpperCase()),
+      );
+      const remainingFreeUnlocksToday =
+        stuPlus.isPlus || !enforcePlusLock
+          ? 999_999
+          : Math.max(0, stuPlus.limits.freeCasioPlusUnlocksPerDay - unlockedCodesToday.size);
+
+      // 1) Dựng ngữ cảnh cá nhân hóa: chương đang học/kỳ thi + chủ đề yếu từ student_skill_mastery & student_weakness_snapshots
+      const upcoming = predictUpcomingExam(studentGrade, student.schoolName ?? "", now, {
+        examKind: student.upcomingExamKind ?? "",
+        examDate: student.upcomingExamDate ?? "",
+      });
+      const paced = computePacedLessonScope({
+        grade: studentGrade,
+        currentAlgebraCode: student.currentAlgebraCode ?? "",
+        currentGeometryCode: student.currentGeometryCode ?? "",
+        progressAnchoredAt: student.progressAnchoredAt ? student.progressAnchoredAt.getTime() : null,
+        upcomingExamKind: upcoming.examKind,
+        daysToExam: upcoming.daysToExam,
+        nowMs: now.getTime(),
+      });
+
+      const codeToChapter = new Map<string, number>();
+      for (const ch of PRECISION_CHAPTERS[studentGrade]) {
+        for (const l of ch.lessons) codeToChapter.set(l.code, ch.chapterNumber);
+      }
+      const focusChapters = new Set<number>();
+      for (const c of paced.focusCodes) {
+        const ch = codeToChapter.get(c);
+        if (ch) focusChapters.add(ch);
+      }
+      const examScopeChapters = new Set<number>();
+      for (const c of paced.examScopeCodes) {
+        const ch = codeToChapter.get(c);
+        if (ch) examScopeChapters.add(ch);
+      }
+
+      const weakChapters = new Set<number>();
+      const weakKeywords: string[] = [];
+      try {
+        const masteryRows = await db
+          .select({
+            knowledgeCode: schema.studentSkillMastery.knowledgeCode,
+            pMastery: schema.studentSkillMastery.pMastery,
+            streakWrong: schema.studentSkillMastery.streakWrong,
+          })
+          .from(schema.studentSkillMastery)
+          .where(eq(schema.studentSkillMastery.studentId, student.id));
+        for (const m of masteryRows) {
+          if (m.pMastery < 0.55 || m.streakWrong > 0) {
+            const ch = codeToChapter.get(m.knowledgeCode);
+            if (ch) weakChapters.add(ch);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        const [weakSnap] = await db
+          .select({ analysisJson: schema.studentWeaknessSnapshots.analysisJson })
+          .from(schema.studentWeaknessSnapshots)
+          .where(eq(schema.studentWeaknessSnapshots.studentId, student.id))
+          .limit(1);
+        if (weakSnap?.analysisJson) {
+          const parsed = JSON.parse(weakSnap.analysisJson) as {
+            weakTopics?: Array<{ topic?: string }>;
+            weaknesses?: Array<{ topic?: string }>;
+          };
+          for (const w of [...(parsed.weakTopics ?? []), ...(parsed.weaknesses ?? [])]) {
+            const kw = normalizeFeedText(w?.topic ?? "");
+            if (kw.length >= 4) weakKeywords.push(kw);
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const rankingCtx: VideoFeedRankingContext = {
+        studentGrade,
+        focusChapters,
+        examScopeChapters,
+        weakChapters,
+        weakKeywords: weakKeywords.slice(0, 12),
+      };
+
+      // 2) Tải toàn bộ trạng thái Tim / Lưu / Đã xem / Số bình luận một lần
+      const myFeedMarks = await db
+        .select()
+        .from(schema.studentFeedVideoMarks)
+        .where(eq(schema.studentFeedVideoMarks.studentId, student.id));
+      const myMarkMap = new Map<string, { liked: boolean; saved: boolean; watched: boolean }>();
+      for (const m of myFeedMarks) {
+        myMarkMap.set(`${m.targetKind}:${m.targetId}`, {
+          liked: Boolean(m.liked),
+          saved: Boolean(m.saved),
+          watched: m.watchedAt !== null,
+        });
+      }
+
+      const legacyMarks = await db
+        .select()
+        .from(schema.studentVideoMarks)
+        .where(eq(schema.studentVideoMarks.studentId, student.id));
+      for (const m of legacyMarks) {
+        const k = `solution_video:${m.videoId}`;
+        const prev = myMarkMap.get(k);
+        myMarkMap.set(k, {
+          liked: Boolean(prev?.liked || m.liked),
+          saved: Boolean(prev?.saved || m.saved),
+          watched: Boolean(prev?.watched),
+        });
+      }
+
+      const watchedSolRows = await db
+        .select({ videoId: schema.studentVideoProgress.videoId })
+        .from(schema.studentVideoProgress)
+        .where(eq(schema.studentVideoProgress.studentId, student.id));
+      const watchedSolSet = new Set(watchedSolRows.map((r) => r.videoId));
+
+      const feedLikeRows = await db
+        .select({
+          targetKind: schema.studentFeedVideoMarks.targetKind,
+          targetId: schema.studentFeedVideoMarks.targetId,
+          studentId: schema.studentFeedVideoMarks.studentId,
+        })
+        .from(schema.studentFeedVideoMarks)
+        .where(eq(schema.studentFeedVideoMarks.liked, true));
+      const likeUsersByKey = new Map<string, Set<number>>();
+      for (const r of feedLikeRows) {
+        const k = `${r.targetKind}:${r.targetId}`;
+        let set = likeUsersByKey.get(k);
+        if (!set) { set = new Set(); likeUsersByKey.set(k, set); }
+        set.add(r.studentId);
+      }
+      const legacyLikeRows = await db
+        .select({ videoId: schema.studentVideoMarks.videoId, studentId: schema.studentVideoMarks.studentId })
+        .from(schema.studentVideoMarks)
+        .where(eq(schema.studentVideoMarks.liked, true));
+      for (const r of legacyLikeRows) {
+        const k = `solution_video:${r.videoId}`;
+        let set = likeUsersByKey.get(k);
+        if (!set) { set = new Set(); likeUsersByKey.set(k, set); }
+        set.add(r.studentId);
+      }
+
+      const commentRows = await db
+        .select({
+          targetKind: schema.videoComments.targetKind,
+          targetId: schema.videoComments.targetId,
+        })
+        .from(schema.videoComments);
+      const commentCountByKey = new Map<string, number>();
+      for (const c of commentRows) {
+        const k = `${c.targetKind}:${c.targetId}`;
+        commentCountByKey.set(k, (commentCountByKey.get(k) ?? 0) + 1);
+      }
+
+      type Candidate = {
+        rankScore: number;
+        sortOrder: number;
+        item: {
+          key: string;
+          targetKind: "casio_skill" | "solution_video" | "course_lesson";
+          targetId: number;
+          slug: string;
+          category: "calculator" | "lesson";
+          title: string;
+          subtitle: string;
+          grade: string;
+          reasonTag: string;
+          videoUrl: string | null;
+          video580Url: string | null;
+          video880Url: string | null;
+          steps580Tex: string;
+          steps880Tex: string;
+          keys580: string[];
+          keys880: string[];
+          promptTex: string;
+          expectedTex: string;
+          tipTex: string;
+          locked: boolean;
+          lockReason: "login_required" | "plus_required" | null;
+          accessTier: "storefront" | "free_member" | "plus";
+          unlockedToday: boolean;
+          liked: boolean;
+          saved: boolean;
+          likeCount: number;
+          commentCount: number;
+          watched: boolean;
+          sharePath: string;
+        };
+      };
+
+      const candidates: Candidate[] = [];
+
+      const parseKeyArr = (raw: string | null | undefined): string[] => {
+        if (!raw) return [];
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+        } catch {
+          return [];
+        }
+      };
+
+      if (args.category === "calculator") {
+        const skills = await db
+          .select()
+          .from(schema.casioSkills)
+          .orderBy(asc(schema.casioSkills.sortOrder), asc(schema.casioSkills.id));
+
+        const linkedVidIds = [...new Set(skills.map((s) => s.videoId).filter((id): id is number => id !== null && id > 0))];
+        const linkedVidMap = new Map<number, string | null>();
+        if (linkedVidIds.length) {
+          const vRows = await db
+            .select({
+              id: schema.solutionVideos.id,
+              videoUrl: schema.solutionVideos.videoUrl,
+              videoBlobKey: schema.solutionVideos.videoBlobKey,
+            })
+            .from(schema.solutionVideos)
+            .where(inArray(schema.solutionVideos.id, linkedVidIds));
+          for (const v of vRows) {
+            let u = v.videoUrl?.trim() || null;
+            if (!u && v.videoBlobKey) {
+              try { u = await ctx.blobs.getUrl(v.videoBlobKey, { public: true }); } catch { u = null; }
+            }
+            linkedVidMap.set(v.id, u);
+          }
+        }
+
+        for (const row of skills) {
+          if (row.isActive === false) continue;
+          const accessTier = normalizeCasioAccessTier(
+            row.accessTier,
+            Boolean(row.showOnStorefront || row.storefrontFeatured),
+          );
+          const code = (row.code || row.skillCode || `skill-${row.id}`).trim();
+          const access = evaluateCasioSkillAccess({
+            accessTier,
+            viewerRole,
+            enforcePlusLock,
+            unlockedCodesToday,
+            code,
+          });
+          const inferredGradeNum = inferCasioGradeFromMeta({
+            grade: row.grade,
+            code,
+            topic: row.topic,
+            chapterTitle: row.chapterTitle,
+            title: row.title,
+          });
+          const chapterNum = inferCasioChapterNumber({
+            chapterNumber: row.chapterNumber,
+            chapterTitle: row.chapterTitle,
+            topic: row.topic,
+          });
+
+          let calcs: Record<string, { videoUrl?: string; stepsTex?: string; keys?: string[] }> = {};
+          try {
+            const parsed = JSON.parse(row.calculatorsJson || "{}") as Record<string, { videoUrl?: string; stepsTex?: string; keys?: string[] }>;
+            if (parsed && typeof parsed === "object") calcs = parsed;
+          } catch {
+            calcs = {};
+          }
+          const linkedUrl = row.videoId ? (linkedVidMap.get(row.videoId) ?? null) : null;
+          const fallbackUrl = row.videoUrl?.trim() || linkedUrl || null;
+          const raw580Url = calcs.fx580vnx?.videoUrl?.trim() || fallbackUrl;
+          const raw880Url = calcs.fx880btg?.videoUrl?.trim() || fallbackUrl;
+          if (!raw580Url && !raw880Url) continue;
+
+          const key = `casio_skill:${row.id}`;
+          const mark = myMarkMap.get(key);
+          const liked = Boolean(mark?.liked);
+          const saved = Boolean(mark?.saved);
+          const watched = Boolean(mark?.watched);
+          if (args.savedOnly && !saved) continue;
+
+          const steps580Tex = access.locked ? "" : (calcs.fx580vnx?.stepsTex || row.steps580Tex || row.steps580TexKntt || "");
+          const steps880Tex = access.locked ? "" : (calcs.fx880btg?.stepsTex || row.steps880Tex || row.steps880TexKntt || "");
+          const keys580 = access.locked ? [] : (calcs.fx580vnx?.keys?.length ? calcs.fx580vnx.keys : parseKeyArr(row.keys580Json || row.keys580JsonKntt));
+          const keys880 = access.locked ? [] : (calcs.fx880btg?.keys?.length ? calcs.fx880btg.keys : parseKeyArr(row.keys880Json || row.keys880JsonKntt));
+
+          const ranked = rankVideoCandidate(rankingCtx, {
+            grade: inferredGradeNum > 0 ? String(inferredGradeNum) : "",
+            chapterNumber: chapterNum,
+            searchText: `${row.title} ${row.topic} ${row.chapterTitle} ${row.lessonTitle} ${row.badge}`,
+            watched,
+            locked: access.locked,
+            sortOrder: row.sortOrder,
+          });
+
+          const subtitleParts = [
+            inferredGradeNum > 0 ? `Toán ${inferredGradeNum}` : "",
+            row.chapterTitle || row.topic,
+            row.badge,
+          ].filter(Boolean);
+
+          candidates.push({
+            rankScore: ranked.score,
+            sortOrder: row.sortOrder,
+            item: {
+              key,
+              targetKind: "casio_skill",
+              targetId: row.id,
+              slug: code,
+              category: "calculator",
+              title: row.title,
+              subtitle: subtitleParts.join(" · "),
+              grade: inferredGradeNum > 0 ? String(inferredGradeNum) : "",
+              reasonTag: ranked.reasonTag,
+              videoUrl: access.locked ? null : (raw580Url || raw880Url),
+              video580Url: access.locked ? null : raw580Url,
+              video880Url: access.locked ? null : raw880Url,
+              steps580Tex,
+              steps880Tex,
+              keys580,
+              keys880,
+              promptTex: row.promptTex ?? "",
+              expectedTex: access.locked ? "" : (row.expectedTex ?? ""),
+              tipTex: access.locked ? "" : (row.tipTex ?? ""),
+              locked: access.locked,
+              lockReason: access.lockReason,
+              accessTier,
+              unlockedToday: access.unlockedToday,
+              liked,
+              saved,
+              likeCount: likeUsersByKey.get(key)?.size ?? 0,
+              commentCount: commentCountByKey.get(key) ?? 0,
+              watched,
+              sharePath: buildSharePath("casio", code),
+            },
+          });
+        }
+      } else {
+        // category === "lesson": solution_videos công khai + lessons của khóa học đã ghi danh
+        const solRows = await db
+          .select({
+            id: schema.solutionVideos.id,
+            title: schema.solutionVideos.title,
+            kind: schema.solutionVideos.kind,
+            track: schema.solutionVideos.track,
+            summary: schema.solutionVideos.summary,
+            questionTex: schema.solutionVideos.questionTex,
+            bankLessonId: schema.solutionVideos.bankLessonId,
+            visibility: schema.solutionVideos.visibility,
+            videoBlobKey: schema.solutionVideos.videoBlobKey,
+            videoUrl: schema.solutionVideos.videoUrl,
+          })
+          .from(schema.solutionVideos)
+          .where(eq(schema.solutionVideos.visibility, "public"))
+          .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id));
+
+        const bankLessonIds = [...new Set(solRows.map((r) => r.bankLessonId).filter((id): id is number => id !== null))];
+        const bankLessonMap = new Map<number, { grade: string; chapter: string; title: string }>();
+        if (bankLessonIds.length) {
+          const blRows = await db
+            .select({
+              id: schema.bankLessons.id,
+              grade: schema.bankLessons.grade,
+              chapter: schema.bankLessons.chapter,
+              title: schema.bankLessons.title,
+            })
+            .from(schema.bankLessons)
+            .where(inArray(schema.bankLessons.id, bankLessonIds));
+          for (const bl of blRows) bankLessonMap.set(bl.id, bl);
+        }
+
+        const extractChapterNum = (text: string): number | null => {
+          const m = /chương\s*(\d+)|\bC(\d+)\b/i.exec(text);
+          if (!m) return null;
+          const n = Number(m[1] ?? m[2]);
+          return Number.isFinite(n) && n > 0 ? n : null;
+        };
+
+        for (const v of solRows) {
+          if (!v.videoUrl?.trim() && !v.videoBlobKey) continue;
+          const key = `solution_video:${v.id}`;
+          const mark = myMarkMap.get(key);
+          const liked = Boolean(mark?.liked);
+          const saved = Boolean(mark?.saved);
+          const watched = Boolean(mark?.watched || watchedSolSet.has(v.id));
+          if (args.savedOnly && !saved) continue;
+
+          const bl = v.bankLessonId ? bankLessonMap.get(v.bankLessonId) : undefined;
+          const gradeStr = bl?.grade || v.track || "";
+          const chNum = extractChapterNum(`${bl?.chapter ?? ""} ${bl?.title ?? ""} ${v.title}`);
+          const ranked = rankVideoCandidate(rankingCtx, {
+            grade: gradeStr,
+            chapterNumber: chNum,
+            searchText: `${v.title} ${v.track} ${bl?.chapter ?? ""} ${bl?.title ?? ""} ${v.summary}`,
+            watched,
+            locked: false,
+          });
+          // Chỉ resolve blob URL khi nằm gần trang hoặc ở bước cắt trang phía dưới
+          candidates.push({
+            rankScore: ranked.score,
+            sortOrder: v.id,
+            item: {
+              key,
+              targetKind: "solution_video",
+              targetId: v.id,
+              slug: "",
+              category: "lesson",
+              title: v.title,
+              subtitle: [bl?.grade || v.track, bl?.title || (v.kind === "solution" ? "Chữa bài tập" : "Bài giảng")].filter(Boolean).join(" · "),
+              grade: gradeStr.match(/\b(10|11|12)\b/)?.[1] ?? "",
+              reasonTag: ranked.reasonTag,
+              videoUrl: v.videoUrl?.trim() || (v.videoBlobKey ? `__BLOB__:${v.videoBlobKey}` : null),
+              video580Url: null,
+              video880Url: null,
+              steps580Tex: "",
+              steps880Tex: "",
+              keys580: [],
+              keys880: [],
+              promptTex: v.questionTex ?? "",
+              expectedTex: "",
+              tipTex: v.summary ?? "",
+              locked: false,
+              lockReason: null,
+              accessTier: "free_member",
+              unlockedToday: false,
+              liked,
+              saved,
+              likeCount: likeUsersByKey.get(key)?.size ?? 0,
+              commentCount: commentCountByKey.get(key) ?? 0,
+              watched,
+              sharePath: `/hoc/video?v=${v.id}`,
+            },
+          });
+        }
+
+        // Bổ sung bài giảng video từ các khóa học học sinh đã ghi danh / đã duyệt vào lớp
+        const enrolledCourseIds = new Set<number>();
+        const enrollments = await db
+          .select({ courseId: schema.courseEnrollments.courseId })
+          .from(schema.courseEnrollments)
+          .where(eq(schema.courseEnrollments.studentId, student.id));
+        for (const e of enrollments) enrolledCourseIds.add(e.courseId);
+        const memberships = await db
+          .select({ courseId: schema.classMemberships.courseId })
+          .from(schema.classMemberships)
+          .where(and(eq(schema.classMemberships.studentId, student.id), eq(schema.classMemberships.status, "approved")));
+        for (const m of memberships) enrolledCourseIds.add(m.courseId);
+
+        if (enrolledCourseIds.size > 0) {
+          const cIds = [...enrolledCourseIds];
+          const courseRows = await db
+            .select({ id: schema.courses.id, title: schema.courses.title, grade: schema.courses.grade })
+            .from(schema.courses)
+            .where(inArray(schema.courses.id, cIds));
+          const courseMap = new Map(courseRows.map((c) => [c.id, c]));
+          const lessonRows = await db
+            .select({
+              id: schema.lessons.id,
+              courseId: schema.lessons.courseId,
+              title: schema.lessons.title,
+              summary: schema.lessons.summary,
+              videoUrl: schema.lessons.videoUrl,
+              videoBlobKey: schema.lessons.videoBlobKey,
+              position: schema.lessons.position,
+            })
+            .from(schema.lessons)
+            .where(inArray(schema.lessons.courseId, cIds))
+            .orderBy(asc(schema.lessons.position), asc(schema.lessons.id));
+
+          for (const l of lessonRows) {
+            if (!l.videoUrl?.trim() && !l.videoBlobKey) continue;
+            const key = `course_lesson:${l.id}`;
+            const mark = myMarkMap.get(key);
+            const liked = Boolean(mark?.liked);
+            const saved = Boolean(mark?.saved);
+            const watched = Boolean(mark?.watched);
+            if (args.savedOnly && !saved) continue;
+
+            const course = courseMap.get(l.courseId);
+            const gradeStr = course?.grade ?? "";
+            const chNum = extractChapterNum(l.title);
+            const ranked = rankVideoCandidate(rankingCtx, {
+              grade: gradeStr,
+              chapterNumber: chNum,
+              searchText: `${l.title} ${course?.title ?? ""} ${l.summary}`,
+              watched,
+              locked: false,
+            });
+            candidates.push({
+              rankScore: ranked.score + 6, // Ưu tiên nhẹ bài giảng lớp đang học
+              sortOrder: l.position,
+              item: {
+                key,
+                targetKind: "course_lesson",
+                targetId: l.id,
+                slug: "",
+                category: "lesson",
+                title: l.title,
+                subtitle: [course?.grade, course?.title].filter(Boolean).join(" · "),
+                grade: gradeStr.match(/\b(10|11|12)\b/)?.[1] ?? "",
+                reasonTag: "Bài giảng lớp em",
+                videoUrl: l.videoUrl?.trim() || (l.videoBlobKey ? `__BLOB__:${l.videoBlobKey}` : null),
+                video580Url: null,
+                video880Url: null,
+                steps580Tex: "",
+                steps880Tex: "",
+                keys580: [],
+                keys880: [],
+                promptTex: "",
+                expectedTex: "",
+                tipTex: l.summary ?? "",
+                locked: false,
+                lockReason: null,
+                accessTier: "free_member",
+                unlockedToday: false,
+                liked,
+                saved,
+                likeCount: likeUsersByKey.get(key)?.size ?? 0,
+                commentCount: commentCountByKey.get(`solution_video:${l.id}`) ?? 0,
+                watched,
+                sharePath: `/hoc/video`,
+              },
+            });
+          }
+        }
+      }
+
+      // Sắp xếp theo điểm cá nhân hóa giảm dần
+      candidates.sort((a, b) => b.rankScore - a.rankScore || a.sortOrder - b.sortOrder);
+
+      const totalCount = candidates.length;
+      const sliced = candidates.slice(args.cursor, args.cursor + args.limit);
+      const nextCursor = args.cursor + sliced.length < totalCount ? args.cursor + sliced.length : null;
+
+      // Resolve __BLOB__: URL cho đúng các item trên trang hiện tại
+      const items = await Promise.all(
+        sliced.map(async ({ item }) => {
+          if (item.videoUrl?.startsWith("__BLOB__:")) {
+            const blobKey = item.videoUrl.slice("__BLOB__:".length);
+            let resolved: string | null = null;
+            try {
+              resolved = await ctx.blobs.getUrl(blobKey, { public: true });
+            } catch {
+              resolved = null;
+            }
+            return { ...item, videoUrl: resolved };
+          }
+          return item;
+        }),
+      );
+
+      return {
+        items,
+        nextCursor,
+        totalCount,
+        remainingFreeUnlocksToday,
+        isPlus: stuPlus.isPlus,
+      };
+    },
+  }),
+
+  toggleStudentFeedVideoMark: defineAction({
+    description: "Thả tim, lưu xem lại hoặc ghi nhận đã xem cho video trong Feed (hỗ trợ cả casio_skill, solution_video và course_lesson; tự đồng bộ student_video_marks cho solution_video).",
+    request: z.object({
+      ...studentCredsInput,
+      targetKind: z.enum(["casio_skill", "solution_video", "course_lesson"]),
+      targetId: z.number().int().positive(),
+      liked: z.boolean().optional(),
+      saved: z.boolean().optional(),
+      markWatched: z.boolean().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      liked: z.boolean(),
+      saved: z.boolean(),
+      likeCount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+      const nowMs = Date.now();
+
+      const [existing] = await db
+        .select()
+        .from(schema.studentFeedVideoMarks)
+        .where(
+          and(
+            eq(schema.studentFeedVideoMarks.studentId, student.id),
+            eq(schema.studentFeedVideoMarks.targetKind, args.targetKind),
+            eq(schema.studentFeedVideoMarks.targetId, args.targetId),
+          ),
+        )
+        .limit(1);
+
+      const nextLiked = args.liked !== undefined ? args.liked : Boolean(existing?.liked);
+      const nextSaved = args.saved !== undefined ? args.saved : Boolean(existing?.saved);
+      const nextWatchedAt = args.markWatched ? nowMs : (existing?.watchedAt ?? null);
+
+      if (existing) {
+        await db
+          .update(schema.studentFeedVideoMarks)
+          .set({
+            liked: nextLiked,
+            saved: nextSaved,
+            watchedAt: nextWatchedAt,
+            updatedAt: nowMs,
+          })
+          .where(eq(schema.studentFeedVideoMarks.id, existing.id));
+      } else {
+        await db.insert(schema.studentFeedVideoMarks).values({
+          studentId: student.id,
+          targetKind: args.targetKind,
+          targetId: args.targetId,
+          liked: nextLiked,
+          saved: nextSaved,
+          watchedAt: nextWatchedAt,
+          updatedAt: nowMs,
+        });
+      }
+
+      // Đồng bộ sang student_video_marks cũ nếu là solution_video để tab Ôn tập & bảng GV khớp 100%
+      if (args.targetKind === "solution_video" && (args.liked !== undefined || args.saved !== undefined)) {
+        const [legacy] = await db
+          .select()
+          .from(schema.studentVideoMarks)
+          .where(
+            and(
+              eq(schema.studentVideoMarks.studentId, student.id),
+              eq(schema.studentVideoMarks.videoId, args.targetId),
+            ),
+          )
+          .limit(1);
+        if (legacy) {
+          await db
+            .update(schema.studentVideoMarks)
+            .set({ liked: nextLiked, saved: nextSaved, updatedAt: new Date(nowMs) })
+            .where(eq(schema.studentVideoMarks.id, legacy.id));
+        } else {
+          try {
+            await db.insert(schema.studentVideoMarks).values({
+              studentId: student.id,
+              videoId: args.targetId,
+              liked: nextLiked,
+              saved: nextSaved,
+            });
+          } catch {
+            // Bỏ qua nếu videoId không có trong solution_videos
+          }
+        }
+      }
+
+      const likedRows = await db
+        .select({ studentId: schema.studentFeedVideoMarks.studentId })
+        .from(schema.studentFeedVideoMarks)
+        .where(
+          and(
+            eq(schema.studentFeedVideoMarks.targetKind, args.targetKind),
+            eq(schema.studentFeedVideoMarks.targetId, args.targetId),
+            eq(schema.studentFeedVideoMarks.liked, true),
+          ),
+        );
+      const likeUsers = new Set(likedRows.map((r) => r.studentId));
+      if (args.targetKind === "solution_video") {
+        const legacyLiked = await db
+          .select({ studentId: schema.studentVideoMarks.studentId })
+          .from(schema.studentVideoMarks)
+          .where(
+            and(
+              eq(schema.studentVideoMarks.videoId, args.targetId),
+              eq(schema.studentVideoMarks.liked, true),
+            ),
+          );
+        for (const r of legacyLiked) likeUsers.add(r.studentId);
+      }
+
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        liked: nextLiked,
+        saved: nextSaved,
+        likeCount: likeUsers.size,
+      };
+    },
+  }),
+
+  listVideoComments: defineAction({
+    description: "Lấy danh sách bình luận / hỏi đáp của một video (targetKind + targetId), hoặc danh sách bình luận mới nhất trên toàn bộ video cho Giáo viên/Admin (recentForAdmin: true).",
+    request: z.object({
+      ...studentCredsInput,
+      teacherToken: z.string().optional(),
+      targetKind: z.enum(["casio_skill", "solution_video"]).optional(),
+      targetId: z.number().int().positive().optional(),
+      recentForAdmin: z.boolean().optional().default(false),
+      limit: z.number().int().min(1).max(200).optional().default(60),
+      offset: z.number().int().min(0).optional().default(0),
+    }),
+    response: z.object({
+      totalCount: z.number(),
+      comments: z.array(z.object({
+        id: z.number(),
+        targetKind: z.enum(["casio_skill", "solution_video"]),
+        targetId: z.number(),
+        targetSummary: z.string(),
+        authorRole: z.enum(["student", "teacher", "admin"]),
+        authorId: z.number(),
+        authorName: z.string(),
+        content: z.string(),
+        createdAt: z.number(),
+        canDelete: z.boolean(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+
+      let viewerRole: "student" | "teacher" | "admin" | "guest" = "guest";
+      let viewerId = 0;
+
+      try {
+        const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+        viewerRole = acting.isOwner ? "admin" : "teacher";
+        viewerId = acting.teacherId;
+      } catch {
+        // Không phải GV/Admin
+      }
+
+      if (viewerRole === "guest" && (args.sessionToken?.trim() || args.accessCode?.trim())) {
+        try {
+          const stu = await studentByCreds(ctx, args);
+          viewerRole = "student";
+          viewerId = stu.id;
+        } catch {
+          // ignore
+        }
+      }
+
+      if (args.recentForAdmin && viewerRole !== "admin" && viewerRole !== "teacher") {
+        throw new Error("Chỉ Giáo viên hoặc Quản trị viên mới xem được tổng hợp bình luận video.");
+      }
+
+      const rows = args.recentForAdmin
+        ? await db
+            .select()
+            .from(schema.videoComments)
+            .orderBy(desc(schema.videoComments.createdAt), desc(schema.videoComments.id))
+        : args.targetKind && args.targetId
+          ? await db
+              .select()
+              .from(schema.videoComments)
+              .where(
+                and(
+                  eq(schema.videoComments.targetKind, args.targetKind),
+                  eq(schema.videoComments.targetId, args.targetId),
+                ),
+              )
+              .orderBy(asc(schema.videoComments.createdAt), asc(schema.videoComments.id))
+          : [];
+
+      const pageRows = rows.slice(args.offset, args.offset + args.limit);
+      const skillIds = [...new Set(pageRows.filter((r) => r.targetKind === "casio_skill").map((r) => r.targetId))];
+      const vidIds = [...new Set(pageRows.filter((r) => r.targetKind === "solution_video").map((r) => r.targetId))];
+
+      const skillTitles = new Map<number, string>();
+      if (skillIds.length) {
+        try {
+          const sRows = await db
+            .select({ id: schema.casioSkills.id, title: schema.casioSkills.title })
+            .from(schema.casioSkills)
+            .where(inArray(schema.casioSkills.id, skillIds));
+          for (const s of sRows) skillTitles.set(s.id, `Máy tính cầm tay · ${s.title}`);
+        } catch {
+          // ignore
+        }
+      }
+      const vidTitles = new Map<number, string>();
+      if (vidIds.length) {
+        const vRows = await db
+          .select({ id: schema.solutionVideos.id, title: schema.solutionVideos.title })
+          .from(schema.solutionVideos)
+          .where(inArray(schema.solutionVideos.id, vidIds));
+        for (const v of vRows) vidTitles.set(v.id, `Video bài giảng · ${v.title}`);
+      }
+
+      return {
+        totalCount: rows.length,
+        comments: pageRows.map((r) => ({
+          id: r.id,
+          targetKind: r.targetKind,
+          targetId: r.targetId,
+          targetSummary:
+            r.targetKind === "casio_skill"
+              ? (skillTitles.get(r.targetId) ?? `Bài bấm máy #${r.targetId}`)
+              : (vidTitles.get(r.targetId) ?? `Video #${r.targetId}`),
+          authorRole: r.authorRole,
+          authorId: r.authorId,
+          authorName: r.authorName,
+          content: r.content,
+          createdAt: r.createdAt,
+          canDelete:
+            viewerRole === "admin" ||
+            viewerRole === "teacher" ||
+            (viewerRole === "student" && r.authorRole === "student" && r.authorId === viewerId),
+        })),
+      };
+    },
+  }),
+
+  postVideoComment: defineAction({
+    description: "Học sinh, Giáo viên hoặc Admin đăng bình luận / hỏi đáp / trả lời trực tiếp dưới video.",
+    request: z.object({
+      ...studentCredsInput,
+      teacherToken: z.string().optional(),
+      targetKind: z.enum(["casio_skill", "solution_video"]),
+      targetId: z.number().int().positive(),
+      content: z.string().trim().min(1, "Hãy nhập nội dung bình luận.").max(1200),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      comment: z.object({
+        id: z.number(),
+        targetKind: z.enum(["casio_skill", "solution_video"]),
+        targetId: z.number(),
+        authorRole: z.enum(["student", "teacher", "admin"]),
+        authorId: z.number(),
+        authorName: z.string(),
+        content: z.string(),
+        createdAt: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+
+      let authorRole: "student" | "teacher" | "admin" = "student";
+      let authorId = 0;
+      let authorName = "";
+
+      if (args.teacherToken?.trim() || ctx.viewer?.isOwner) {
+        try {
+          const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+          authorRole = acting.isOwner ? "admin" : "teacher";
+          authorId = acting.teacherId;
+          if (acting.isOwner) {
+            authorName = "Quản trị viên (Thầy/Cô)";
+          } else {
+            const [t] = await db
+              .select({ name: schema.teachers.name })
+              .from(schema.teachers)
+              .where(eq(schema.teachers.id, acting.teacherId))
+              .limit(1);
+            authorName = t?.name ? `GV ${t.name}` : "Giáo viên";
+          }
+        } catch {
+          // Rơi xuống xác thực học sinh bên dưới nếu không phải GV
+        }
+      }
+
+      if (!authorName) {
+        const student = await studentByCreds(ctx, args);
+        authorRole = "student";
+        authorId = student.id;
+        authorName = student.name || `Học sinh #${student.id}`;
+      }
+
+      const nowMs = Date.now();
+      const [inserted] = await db
+        .insert(schema.videoComments)
+        .values({
+          targetKind: args.targetKind,
+          targetId: args.targetId,
+          authorRole,
+          authorId,
+          authorName,
+          content: args.content,
+          createdAt: nowMs,
+        })
+        .returning();
+
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        comment: {
+          id: inserted?.id ?? 0,
+          targetKind: args.targetKind,
+          targetId: args.targetId,
+          authorRole,
+          authorId,
+          authorName,
+          content: args.content,
+          createdAt: nowMs,
+        },
+      };
+    },
+  }),
+
+  deleteVideoComment: defineAction({
+    description: "Xóa bình luận video (Admin/Giáo viên xóa được mọi bình luận; Học sinh xóa được bình luận của chính mình).",
+    request: z.object({
+      ...studentCredsInput,
+      teacherToken: z.string().optional(),
+      commentId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+
+      const [existing] = await db
+        .select()
+        .from(schema.videoComments)
+        .where(eq(schema.videoComments.id, args.commentId))
+        .limit(1);
+      if (!existing) return { ok: true as const };
+
+      let allowed = false;
+      try {
+        await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+        allowed = true;
+      } catch {
+        // Kiểm tra chủ bình luận học sinh
+      }
+      if (!allowed) {
+        const student = await studentByCreds(ctx, args);
+        if (existing.authorRole === "student" && existing.authorId === student.id) {
+          allowed = true;
+        }
+      }
+      if (!allowed) {
+        throw new Error("Không có quyền xóa bình luận này.");
+      }
+
+      await db.delete(schema.videoComments).where(eq(schema.videoComments.id, args.commentId));
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 } satisfies ActionsModule;

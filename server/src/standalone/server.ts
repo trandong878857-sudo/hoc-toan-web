@@ -52,6 +52,7 @@ import { handleMathtypeApi } from "./mathtypeApi";
 import { handleCasioProxyRequest } from "../casioProxy";
 import { ensureCasioSkillsSchema } from "../casioSkillsService";
 import { ensureFeedbackAndSchoolExamsSchema } from "../feedbackAndSchoolExamsService";
+import { ensureVideoFeedSchema } from "../videoFeedService";
 import {
   buildAndroidAssetLinks,
   buildAppleAppSiteAssociation,
@@ -74,6 +75,7 @@ ensurePrecisionSchema(rt.db);
 ensureExamBundleSchema(rt.db);
 ensureCasioSkillsSchema(rt.db);
 ensureFeedbackAndSchoolExamsSchema(rt.db);
+ensureVideoFeedSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;

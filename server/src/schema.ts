@@ -1559,3 +1559,33 @@ export const schoolExamSchedules = sqliteTable("school_exam_schedules", {
 }, (table) => [
   index("school_exam_schedules_key_idx").on(table.schoolKey, table.examKind),
 ]);
+
+// Bình luận & Hỏi đáp dưới video (migration 0076 — hỗ trợ cả casio_skill & solution_video).
+export const videoComments = sqliteTable("video_comments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  targetKind: text("target_kind", { enum: ["casio_skill", "solution_video"] }).notNull(),
+  targetId: integer("target_id").notNull(),
+  authorRole: text("author_role", { enum: ["student", "teacher", "admin"] }).notNull().default("student"),
+  authorId: integer("author_id").notNull().default(0),
+  authorName: text("author_name").notNull(),
+  content: text("content").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("video_comments_target_idx").on(table.targetKind, table.targetId, table.createdAt),
+  index("video_comments_recent_idx").on(table.createdAt),
+]);
+
+// Đánh dấu Thả tim / Lưu xem lại / Đã xem thống nhất cho Feed Video (migration 0076).
+export const studentFeedVideoMarks = sqliteTable("student_feed_video_marks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  targetKind: text("target_kind", { enum: ["casio_skill", "solution_video", "course_lesson"] }).notNull(),
+  targetId: integer("target_id").notNull(),
+  liked: integer("liked", { mode: "boolean" }).notNull().default(false),
+  saved: integer("saved", { mode: "boolean" }).notNull().default(false),
+  watchedAt: integer("watched_at"),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("student_feed_video_marks_unique").on(table.studentId, table.targetKind, table.targetId),
+  index("student_feed_video_marks_target_idx").on(table.targetKind, table.targetId, table.liked),
+]);
