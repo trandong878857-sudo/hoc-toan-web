@@ -27,6 +27,13 @@ services:
       # server/config/owner.json (file đó chỉ có passwordHash).
       OWNER_EMAIL: "trandong878857@gmail.com"
       OWNER_COOKIE_SECURE: "1"
+      # Máy trộn Word tron-de-api chạy trên host (systemd, cổng 8000):
+      # container phải gọi qua host.docker.internal (extra_hosts bên dưới),
+      # KHÔNG phải 127.0.0.1 (đó là chính container). Giá trị đọc từ .env.
+      TRONDE_API_URL: "${TRONDE_API_URL:-http://host.docker.internal:8000}"
+      TRONDE_API_KEY: "${TRONDE_API_KEY:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./app.db:/app/app.db
       # WAL của SQLite: chỉ bind-mount mỗi app.db thì file -wal/-shm nằm
