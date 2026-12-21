@@ -148,7 +148,8 @@ describe("precisionEngine hard grade firewall & inference", () => {
     );
     expect(pred11.examKind).toBe("HK1");
     expect(pred11.examDate).toBe("2026-12-28");
-    expect(pred11.schoolNote).toContain("60 phút");
+    // Lịch riêng theo trường nay do Admin cấu hình (school_exam_schedules), mặc định không còn ghi chú cứng.
+    expect(pred11.schoolNote).toBe("");
 
     expect(filterCodesToGrade("11", ["11.15", "12.1", "11.16", "10.2"])).toEqual([
       "11.15",
