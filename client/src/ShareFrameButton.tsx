@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import qrcode from "qrcode-generator";
 import { api } from "./api";
 import { toast } from "./Toast";
@@ -288,17 +289,17 @@ export function ShareFrameButton({
 }: ShareFrameButtonProps) {
   const [busy, setBusy] = useState(false);
   const [popoverUrl, setPopoverUrl] = useState<string | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const canNativeShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   useEffect(() => {
     if (!popoverUrl) return;
-    const onOutside = (ev: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(ev.target as Node)) {
-        setPopoverUrl(null);
-      }
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setPopoverUrl(null);
     };
-    document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [popoverUrl]);
 
   const resolveShareUrl = useCallback(async (): Promise<string | null> => {
@@ -335,37 +336,35 @@ export function ShareFrameButton({
         );
         return;
       }
-
-      const shareTitle = clientLatexToPlain(title || "Học Gì Học Đi — Toán THPT", 90);
-      const shareText = stemTex
-        ? clientLatexToPlain(stemTex, 140)
-        : "Xem bài Toán & hướng dẫn bấm máy Casio trên Học Gì Học Đi";
-
-      const isMobileUa =
-        typeof navigator !== "undefined" &&
-        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-
-      if (isMobileUa && typeof navigator.share === "function") {
-        try {
-          await navigator.share({ title: shareTitle, text: shareText, url });
-          return;
-        } catch (err) {
-          if (err instanceof Error && err.name === "AbortError") return;
-          // Rơi về sao chép clipboard
-        }
-      }
-
-      const copied = await copyUrlToClipboard(url);
       setPopoverUrl(url);
-      if (copied) {
-        toast.success("Đã sao chép liên kết chia sẻ", "Dán trực tiếp vào Zalo hoặc Messenger để gửi bạn.");
-      } else {
-        toast.info("Sẵn sàng chia sẻ", "Sao chép liên kết trong khung vừa mở.");
-      }
     } catch {
       toast.error("Không tạo được liên kết chia sẻ", "Vui lòng thử lại sau giây lát.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!popoverUrl) return;
+    const copied = await copyUrlToClipboard(popoverUrl);
+    if (copied) {
+      toast.success("Đã sao chép đường link", "Dán trực tiếp vào Zalo hoặc Messenger để gửi bạn.");
+    } else {
+      toast.info("Hãy chọn và sao chép đường link trong ô phía trên.");
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (!popoverUrl || !canNativeShare) return;
+    try {
+      await navigator.share({ url: popoverUrl });
+      setPopoverUrl(null);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      const copied = await copyUrlToClipboard(popoverUrl);
+      if (copied) {
+        toast.success("Đã sao chép đường link", "Dán trực tiếp vào Zalo hoặc ứng dụng nhắn tin.");
+      }
     }
   };
 
@@ -380,7 +379,7 @@ export function ShareFrameButton({
       calc,
     });
     if (ok) {
-      toast.success("Đã tải ảnh thẻ bài tập (kèm QR)", "Em có thể kéo thả trực tiếp vào Zalo PC.");
+      toast.success("Đã tải ảnh đề kèm mã QR", "Em có thể gửi trực tiếp qua Zalo hoặc in ra giấy.");
       setPopoverUrl(null);
     } else {
       toast.error("Không tạo được ảnh thẻ", "Trình duyệt không hỗ trợ kết xuất ảnh.");
@@ -392,57 +391,85 @@ export function ShareFrameButton({
     return null;
   }
 
+  const shareSheet = popoverUrl ? (
+    <div
+      className="share-frame-modal-backdrop"
+      role="presentation"
+      onClick={() => setPopoverUrl(null)}
+    >
+      <div
+        className="share-frame-popover"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tùy chọn chia sẻ"
+        onClick={(ev) => ev.stopPropagation()}
+      >
+        <div className="share-frame-popover-head">
+          <strong>Chia sẻ liên kết</strong>
+          <button
+            type="button"
+            className="share-frame-popover-close"
+            onClick={() => setPopoverUrl(null)}
+            aria-label="Đóng"
+          >
+            ×
+          </button>
+        </div>
+        <input
+          type="text"
+          readOnly
+          value={popoverUrl}
+          className="share-frame-url-input"
+          aria-label="Đường link chia sẻ"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <div className="share-frame-popover-actions">
+          <button
+            type="button"
+            className="primary share-frame-action-btn"
+            onClick={() => void handleCopyLink()}
+          >
+            Sao chép đường link
+          </button>
+          {canNativeShare ? (
+            <button
+              type="button"
+              className="secondary share-frame-action-btn"
+              onClick={() => void handleNativeShare()}
+            >
+              Chia sẻ qua Zalo / Ứng dụng
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="secondary share-frame-action-btn share-frame-qr-btn"
+            onClick={handleDownloadCard}
+          >
+            <span>Lưu ảnh đề kèm mã QR</span>
+            <small>Tải ảnh chụp thẻ đề có sẵn mã QR để gửi hoặc in</small>
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
-    <div ref={wrapRef} className={`share-frame-wrap ${className}`.trim()}>
+    <div className={`share-frame-wrap ${className}`.trim()}>
       <button
         type="button"
         className={`share-frame-btn${compact ? " is-compact" : ""}`}
         onClick={() => void handleClick()}
         disabled={busy}
-        title="Chia sẻ liên kết hoặc ảnh thẻ kèm mã QR"
+        title="Chia sẻ liên kết hoặc ảnh đề kèm mã QR"
         aria-label={label || "Chia sẻ khung nội dung"}
       >
         <span aria-hidden="true">↗</span>
         <span>{busy ? "Đang tạo…" : label || (compact ? "Chia sẻ" : "Chia sẻ bài")}</span>
       </button>
 
-      {popoverUrl ? (
-        <div className="share-frame-popover" role="dialog" aria-label="Tùy chọn chia sẻ">
-          <div className="share-frame-popover-head">
-            <strong>Liên kết đã sao chép</strong>
-            <button
-              type="button"
-              className="share-frame-popover-close"
-              onClick={() => setPopoverUrl(null)}
-              aria-label="Đóng"
-            >
-              ×
-            </button>
-          </div>
-          <input
-            type="text"
-            readOnly
-            value={popoverUrl}
-            className="share-frame-url-input"
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <div className="share-frame-popover-actions">
-            <button
-              type="button"
-              className="secondary"
-              onClick={async () => {
-                await copyUrlToClipboard(popoverUrl);
-                toast.success("Đã sao chép lại liên kết");
-              }}
-            >
-              Sao chép lại
-            </button>
-            <button type="button" className="primary" onClick={handleDownloadCard}>
-              Tải ảnh thẻ bài tập (kèm QR)
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {shareSheet && typeof document !== "undefined"
+        ? createPortal(shareSheet, document.body)
+        : shareSheet}
     </div>
   );
 }

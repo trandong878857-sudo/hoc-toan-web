@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import katex from "katex";
-import { parseMathTextSegments } from "./MathText";
+import { normalizeEscapedNewlines, parseMathTextSegments } from "./MathText";
 import { stripCasioDisclaimerPrefix } from "./CasioPracticeLab";
 import { normalizeFormulaSummaryTex } from "./AdaptiveWrongHelp";
+import { stripChoiceLabelPrefix } from "./SharedFrameView";
 
 function assertAllMathRendersWithKatex(input: string) {
   const segs = parseMathTextSegments(input, false);
@@ -113,5 +114,46 @@ describe("MathText & AdaptiveWrongHelp LaTeX leak protection", () => {
       stripCasioDisclaimerPrefix("Cảnh báo giới hạn \\& miễn trừ sư phạm: Chỉ áp dụng kiểm chứng nhanh."),
     ).toBe("Chỉ áp dụng kiểm chứng nhanh.");
     expect(stripCasioDisclaimerPrefix("Lưu ý riêng không có tiền tố.")).toBe("Lưu ý riêng không có tiền tố.");
+  });
+
+  test("Literal escaped newlines (\\n, \\n\\n, \\n-) normalize cleanly before KaTeX parsing and never leak red \\n", () => {
+    const withSingle = "Bước 1: Tính đạo hàm $y' = 3x^2 - 3$\\nBước 2: Giải $y' = 0$";
+    const r1 = assertAllMathRendersWithKatex(withSingle);
+    expect(r1.textJoined).toContain("\n");
+    expect(r1.textJoined).not.toContain("\\n");
+    expect(r1.mathSegs.map((m) => m.value)).toEqual(["y' = 3x^2 - 3", "y' = 0"]);
+
+    const withDouble = "$$x^2 - 4 = 0$$\\n\\nTa suy ra $x = \\pm 2$.";
+    const r2 = assertAllMathRendersWithKatex(withDouble);
+    expect(r2.textJoined).toContain("\n\n");
+    expect(r2.textJoined).not.toContain("\\n");
+    expect(r2.mathSegs.map((m) => m.value)).toEqual(["x^2 - 4 = 0", "x = \\pm 2"]);
+
+    const withBullet = "Các nghiệm của phương trình:\\n- Trường hợp 1: $x = 1$\\n- Trường hợp 2: $x = -1$";
+    const r3 = assertAllMathRendersWithKatex(withBullet);
+    expect(r3.textJoined).toContain("\n- Trường hợp 1:");
+    expect(r3.textJoined).toContain("\n- Trường hợp 2:");
+    expect(r3.textJoined).not.toContain("\\n");
+
+    // \\n dính sát bên trong biểu thức toán không làm nổ KaTeX thành chữ đỏ \n
+    const insideMath = "$x = 1\\n y = 2$ và $a \\neq b, x \\notin A, \\nu = 2$";
+    const r4 = assertAllMathRendersWithKatex(insideMath);
+    expect(r4.mathSegs[0]!.value).not.toContain("\\n");
+    expect(r4.mathSegs[1]!.value).toContain("\\neq");
+    expect(r4.mathSegs[1]!.value).toContain("\\notin");
+    expect(r4.mathSegs[1]!.value).toContain("\\nu");
+
+    // Không phá cặp ngắt dòng \\ đứng trước biến n trong cases
+    const casesStr = String.raw`$\begin{cases} x = 1 \\ n = 2 \end{cases}$`;
+    expect(normalizeEscapedNewlines(casesStr)).toBe(casesStr);
+    assertAllMathRendersWithKatex(casesStr);
+  });
+
+  test("stripChoiceLabelPrefix removes duplicated option labels like A. A. 2 and C. C. 3", () => {
+    expect(stripChoiceLabelPrefix("A. 2", "multiple_choice")).toBe("2");
+    expect(stripChoiceLabelPrefix("A. A. 2", "multiple_choice")).toBe("2");
+    expect(stripChoiceLabelPrefix("C) C. 3", "multiple_choice")).toBe("3");
+    expect(stripChoiceLabelPrefix("a) Mệnh đề đúng", "true_false")).toBe("Mệnh đề đúng");
+    expect(stripChoiceLabelPrefix("$x = 5$", "multiple_choice")).toBe("$x = 5$");
   });
 });

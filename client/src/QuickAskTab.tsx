@@ -326,7 +326,33 @@ export function QuickAskTab({
   const recordSecRef = useRef(0);
   const apiAudioMimeRef = useRef<"audio/webm" | "audio/mp4" | "audio/ogg">("audio/webm");
 
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+
+  // Giữ khung cuộn gốc [data-generated-space-root] không bao giờ bị đẩy quá giới hạn
+  // tạo khoảng trống xanh nhạt trên iOS Safari khi bàn phím ảo bật/tắt.
+  const clampOuterScrollRoot = () => {
+    if (typeof document === "undefined") return;
+    const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+    if (!root) return;
+    const maxTop = Math.max(0, root.scrollHeight - root.clientHeight);
+    if (root.scrollTop > maxTop) {
+      root.scrollTop = maxTop;
+    }
+  };
+
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!vv) return;
+    const onViewportChange = () => {
+      window.requestAnimationFrame(clampOuterScrollRoot);
+    };
+    vv.addEventListener("resize", onViewportChange);
+    vv.addEventListener("scroll", onViewportChange);
+    return () => {
+      vv.removeEventListener("resize", onViewportChange);
+      vv.removeEventListener("scroll", onViewportChange);
+    };
+  }, []);
 
   const stateQuery = useQuery({
     queryKey: ["student-quick-ask", sessionToken || accessCode, selectedThreadId ?? "latest"],
@@ -488,7 +514,13 @@ export function QuickAskTab({
       if (res.threadId) setSelectedThreadId(res.threadId);
       await queryClient.invalidateQueries({ queryKey: ["student-quick-ask"] });
       await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
-      window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 80);
+      window.setTimeout(() => {
+        const feed = feedRef.current;
+        if (feed) {
+          feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+        }
+        clampOuterScrollRoot();
+      }, 80);
     },
     onError: (err) => {
       toast.fromError(err, "Chưa gửi được câu hỏi — lượt hôm nay không bị trừ");
@@ -543,35 +575,37 @@ export function QuickAskTab({
           {returnExamUrl ? (
             <button
               type="button"
-              className="secondary"
+              className="secondary quick-ask-hdr-btn"
               onClick={() => window.location.assign(returnExamUrl)}
             >
-              ← Quay lại bảng điểm bài thi
+              ← Bảng điểm
             </button>
           ) : null}
-          <CasioOpenButton compact />
+          <CasioOpenButton compact label="Máy tính" />
           {threads.length > 0 ? (
             <button
               type="button"
-              className="secondary"
+              className="secondary quick-ask-hdr-btn"
               aria-expanded={threadsDrawerOpen}
               onClick={() => setThreadsDrawerOpen((v) => !v)}
             >
               🕒 Lịch sử ({threads.length})
             </button>
           ) : null}
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              setDraftThreadActive(true);
-              setSelectedThreadId(undefined);
-              setContextMeta(null);
-              setThreadsDrawerOpen(false);
-            }}
-          >
-            ＋ Hỏi bài mới
-          </button>
+          {messages.length > 0 ? (
+            <button
+              type="button"
+              className="primary quick-ask-hdr-btn"
+              onClick={() => {
+                setDraftThreadActive(true);
+                setSelectedThreadId(undefined);
+                setContextMeta(null);
+                setThreadsDrawerOpen(false);
+              }}
+            >
+              ＋ Hỏi bài mới
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -638,7 +672,7 @@ export function QuickAskTab({
         </div>
       ) : null}
 
-      <div className="quick-ask-feed" role="log" aria-live="polite">
+      <div ref={feedRef} className={`quick-ask-feed${messages.length === 0 ? " is-empty-feed" : ""}`} role="log" aria-live="polite">
         {stateQuery.isPending && !draftThreadActive ? (
           <div className="loading">Đang mở khung Hỏi liền…</div>
         ) : messages.length === 0 ? (
@@ -708,7 +742,6 @@ export function QuickAskTab({
             <div className="quick-ask-msg-body">Đang đọc đề và phân tích từng bước…</div>
           </article>
         ) : null}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Thanh soạn thảo 3 đầu vào: Chữ · Ảnh (bắt buộc cắt 1 câu) · Ghi âm ≤ 30s */}
@@ -787,6 +820,7 @@ export function QuickAskTab({
             value={text}
             disabled={askMutation.isPending || isLocked}
             onChange={(e) => setText(e.target.value)}
+            onBlur={() => window.setTimeout(clampOuterScrollRoot, 120)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

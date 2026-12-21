@@ -1018,7 +1018,10 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
                 onClick={() => toggleFormCasioSkill(skill.code)}
                 title={`${skill.topic} (${skill.code})`}
               >
-                <span>{picked ? "✓ " : ""}{skill.title}</span>
+                <span>
+                  {picked ? "✓ " : ""}
+                  <MathText text={skill.title} inline allowTables={false} />
+                </span>
               </button>
             );
           })}
@@ -1750,7 +1753,7 @@ function QuestionLibrary({
                       onChange={() => togglePendingCasioCode(skill.code)}
                     />
                     <span>
-                      <b>{skill.title}</b>
+                      <b><MathText text={skill.title} inline allowTables={false} /></b>
                       <small>{skill.topic}</small>
                     </span>
                   </label>

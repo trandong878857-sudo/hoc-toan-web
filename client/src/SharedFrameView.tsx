@@ -13,6 +13,23 @@ const RETURN_TO_STORAGE_KEY = "ht-share-return-to";
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"];
 const STATEMENT_LETTERS = ["a", "b", "c", "d", "e", "f"];
 
+/** Cắt bỏ tiền tố nhãn phương án lặp sẵn trong dữ liệu (`A. `, `C) `, `a) `) trước khi ghép nhãn hiển thị. */
+export function stripChoiceLabelPrefix(raw: string, questionType?: string | null): string {
+  let out = String(raw ?? "").trim();
+  const re =
+    questionType === "true_false"
+      ? /^(?:\*\*)?\s*[a-fA-F]\s*[\.\):]\s*(?:\*\*)?\s*/
+      : /^(?:\*\*)?\s*[A-F]\s*[\.\):]\s*(?:\*\*)?\s*/;
+  let guard = 0;
+  while (guard < 3 && re.test(out)) {
+    const next = out.replace(re, "").trim();
+    if (!next || next === out) break;
+    out = next;
+    guard += 1;
+  }
+  return out;
+}
+
 export interface ParsedSharedFrameRoute {
   type: ShareFrameKind;
   slug: string;
@@ -275,11 +292,12 @@ export function SharedFrameView({
                 data.questionType === "true_false"
                   ? `${STATEMENT_LETTERS[idx] ?? idx + 1})`
                   : `${OPTION_LETTERS[idx] ?? idx + 1}.`;
+              const cleanChoice = stripChoiceLabelPrefix(choice, data.questionType);
               return (
                 <div key={idx} className="shared-frame-choice">
                   <strong>{prefix}</strong>
                   <div className="shared-frame-choice-body">
-                    <MathText>{choice}</MathText>
+                    <MathText>{cleanChoice}</MathText>
                   </div>
                 </div>
               );

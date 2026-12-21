@@ -81,6 +81,7 @@ import { join as joinPath, resolve as resolvePath } from "node:path";
 import {
   buildQuickAskHarvestPrompt,
   buildQuickAskPrompt,
+  normalizeEscapedNewlines,
   precheckQuickAskText,
   QUICK_ASK_REFUSAL_MESSAGE,
   quickAskAiResponseSchema,
@@ -26321,8 +26322,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         createdAt: now,
       }).returning({ id: schema.studentQuickAskMessages.id });
 
-      const finalReplyTex = aiRes.isMathTopic ? aiRes.replyTex.trim() : QUICK_ASK_REFUSAL_MESSAGE;
-      const finalFormulaTex = aiRes.isMathTopic ? aiRes.formulaSummaryTex.trim() : "";
+      const finalReplyTex = aiRes.isMathTopic ? normalizeEscapedNewlines(aiRes.replyTex.trim()) : QUICK_ASK_REFUSAL_MESSAGE;
+      const finalFormulaTex = aiRes.isMathTopic ? normalizeEscapedNewlines(aiRes.formulaSummaryTex.trim()) : "";
 
       const [tutMsg] = await db.insert(schema.studentQuickAskMessages).values({
         threadId,

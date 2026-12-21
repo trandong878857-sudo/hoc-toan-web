@@ -21,12 +21,36 @@ export function precheckQuickAskText(raw: string): { ok: true } | { ok: false; m
   return { ok: true };
 }
 
+const LATEX_N_COMMAND_RE =
+  /^(?:nabla|natural|ncong|nearrow|neg|neq|ne|nexists|ngeq|ngeqq|ngeqslant|ngtr|ni|nleftarrow|nLeftarrow|nleftrightarrow|nLeftrightarrow|nleq|nleqq|nleqslant|nless|nmid|noindent|nolimits|nonumber|normalsize|notag|notin|not|nparallel|nprec|npreceq|nrightarrow|nRightarrow|nshortmid|nshortparallel|nsim|nsubseteq|nsubseteqq|nsucc|nsucceq|nsupseteq|nsupseteqq|ntriangleleft|ntrianglelefteq|ntriangleright|ntrianglerighteq|nu|nvdash|nvDash|nVdash|nVDash|nwarrow|newline)(?![A-Za-z])/;
+
+/**
+ * Chuẩn hóa mọi chuỗi xuống dòng thoát literal (`\n`, `\r\n`) do LLM trả về trong JSON
+ * thành ký tự xuống dòng thật `\n` trước khi lưu/hiển thị, đồng thời bảo toàn tuyệt đối
+ * các lệnh LaTeX bắt đầu bằng `\n` như `\neq`, `\ne`, `\notin`, `\nu`, `\nabla`, `\neg`...
+ * và không phá cặp ngắt dòng `\\` đứng trước biến `n` trong môi trường `cases`/`aligned`.
+ */
+export function normalizeEscapedNewlines(raw: string): string {
+  if (!raw || !raw.includes("\\")) return raw;
+  return raw.replace(/(\\+)(r\\n|n)/g, (match, slashes: string, tail: string, offset: number, full: string) => {
+    if (slashes.length % 2 === 0) return match;
+    if (tail === "r\\n") {
+      return `${slashes.slice(0, -1)}\n`;
+    }
+    const afterBackslash = full.slice(offset + slashes.length);
+    if (LATEX_N_COMMAND_RE.test(afterBackslash)) {
+      return match;
+    }
+    return `${slashes.slice(0, -1)}\n`;
+  });
+}
+
 export const quickAskAiResponseSchema = z.object({
   isMathTopic: z.boolean(),
   multiProblemDetected: z.boolean().default(false),
   transcriptSummary: z.string().max(800).default(""),
-  replyTex: z.string().min(1).max(12_000),
-  formulaSummaryTex: z.string().max(2_000).default(""),
+  replyTex: z.string().min(1).max(12_000).transform(normalizeEscapedNewlines),
+  formulaSummaryTex: z.string().max(2_000).default("").transform(normalizeEscapedNewlines),
   suggestedTitle: z.string().max(120).default(""),
   harvestCandidate: z.boolean().default(false),
 });

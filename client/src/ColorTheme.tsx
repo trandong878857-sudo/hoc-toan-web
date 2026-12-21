@@ -169,7 +169,7 @@ export function ColorThemePicker() {
               type="button"
               role="radio"
               aria-checked={selected}
-              aria-label={`Theme ${option.name} — ${option.description.replaceAll("·", ",")}`}
+              aria-label={`Giao diện ${option.name}`}
               className={`color-theme-card${selected ? " selected" : ""}`}
               onClick={() => setColorTheme(option.id)}
             >
@@ -177,7 +177,6 @@ export function ColorThemePicker() {
                 {option.swatches.map((color) => <i key={color} style={{ background: color }} />)}
               </span>
               <span className="color-theme-name">{option.name}</span>
-              <span className="color-theme-desc">{option.description}</span>
               {selected ? <span className="color-theme-current"><CheckIcon />Đang dùng</span> : null}
             </button>
           );

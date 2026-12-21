@@ -619,7 +619,7 @@ export function CasioSkillReferenceStrip({
               className="casio-ref-chip"
               onClick={() => setActiveCode(skill.code)}
             >
-              <span>{skill.title}</span>
+              <span><MathText text={skill.title} inline allowTables={false} /></span>
               <span aria-hidden="true">→</span>
             </button>
           ))}

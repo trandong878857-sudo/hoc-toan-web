@@ -44,6 +44,30 @@ function findClosing(value: string, from: number, closing: string) {
   return -1;
 }
 
+const LATEX_N_COMMAND_RE =
+  /^(?:nabla|natural|ncong|nearrow|neg|neq|ne|nexists|ngeq|ngeqq|ngeqslant|ngtr|ni|nleftarrow|nLeftarrow|nleftrightarrow|nLeftrightarrow|nleq|nleqq|nleqslant|nless|nmid|noindent|nolimits|nonumber|normalsize|notag|notin|not|nparallel|nprec|npreceq|nrightarrow|nRightarrow|nshortmid|nshortparallel|nsim|nsubseteq|nsubseteqq|nsucc|nsucceq|nsupseteq|nsupseteqq|ntriangleleft|ntrianglelefteq|ntriangleright|ntrianglerighteq|nu|nvdash|nvDash|nVdash|nVDash|nwarrow|newline)(?![A-Za-z])/;
+
+/**
+ * Chuyển triệt để mọi chuỗi xuống dòng thoát literal (`\n`, `\r\n`) thành xuống dòng thật `\n`
+ * TRƯỚC KHI tách biểu thức KaTeX — kể cả khi dính sát `$...$` hay `$$...$$`, nhưng giữ nguyên
+ * mọi lệnh LaTeX bắt đầu bằng `\n` (`\neq`, `\ne`, `\notin`, `\nu`, `\nabla`, `\neg`...) và
+ * cặp ngắt dòng `\\` đứng trước biến `n` trong `cases`/`aligned`.
+ */
+export function normalizeEscapedNewlines(value: string): string {
+  if (!value || !value.includes("\\")) return value;
+  return value.replace(/(\\+)(r\\n|n)/g, (match, slashes: string, tail: string, offset: number, full: string) => {
+    if (slashes.length % 2 === 0) return match;
+    if (tail === "r\\n") {
+      return `${slashes.slice(0, -1)}\n`;
+    }
+    const afterBackslash = full.slice(offset + slashes.length);
+    if (LATEX_N_COMMAND_RE.test(afterBackslash)) {
+      return match;
+    }
+    return `${slashes.slice(0, -1)}\n`;
+  });
+}
+
 /** Chuyển lệnh khoảng trắng & ký tự thoát văn bản chuẩn LaTeX ngoài vùng toán ($...$) thành ký tự hiển thị sạch. */
 export function cleanStrayTeXSpacingInText(text: string): string {
   return text
@@ -412,7 +436,7 @@ function stripDapAn(value: string): string {
 // hoặc giáo viên tự dán \begin{tikzpicture}...\end{tikzpicture}) thành đoạn
 // riêng để vẽ lại thành hình; phần chữ/công thức còn lại đi đường cũ.
 function splitTikzBlocks(value: string, allowTables = true): MathSegment[] {
-  value = stripDapAn(value);
+  value = stripDapAn(normalizeEscapedNewlines(value));
   // Văn bản thường: qua bước tách bảng trước rồi mới tách công thức trong
   // dòng. Trong ô bảng, MathText được gọi với allowTables=false để bảng
   // lồng trong ô (nếu có) hiện thành chữ thường, không đệ quy thành bảng.
@@ -496,7 +520,7 @@ function renderWithMathJax(value: string, display: boolean) {
 }
 
 function sanitizeMathForKatex(raw: string): string {
-  let out = raw
+  let out = normalizeEscapedNewlines(raw)
     .replace(/\u2022/g, " \\cdot ")
     .replace(/\u00d7/g, " \\times ")
     .replace(/\u00f7/g, " \\div ")
@@ -645,7 +669,38 @@ function TexTableView({ table }: { table: TexTable }) {
   );
 }
 
-export function MathText({ children, className = "", allowTables = true }: { children: string; className?: string; allowTables?: boolean }) {
-  const segments = useMemo(() => splitTikzBlocks(children, allowTables), [children, allowTables]);
-  return <span className={`tex-content ${className}`.trim()}>{segments.map((segment, index) => segment.kind === "math" ? <RenderedFormula key={`${index}-${segment.value}`} value={segment.value} display={segment.display} /> : segment.kind === "tikz" ? <TikzFigure key={`${index}-tikz`} code={segment.value} renderLabel={(text) => <MathText>{text}</MathText>} /> : segment.kind === "table" && segment.table ? <TexTableView key={`${index}-table`} table={segment.table} /> : segment.kind === "image" ? <span key={`${index}-${segment.value}`} className="tex-image"><img src={segment.value} alt={segment.alt ?? ""} loading="lazy" /></span> : <InlineText key={`${index}-${segment.value}`} value={segment.value} />)}</span>;
+export function MathText({
+  children,
+  text,
+  inline = false,
+  className = "",
+  allowTables = true,
+}: {
+  children?: string;
+  text?: string;
+  inline?: boolean;
+  className?: string;
+  allowTables?: boolean;
+}) {
+  const source = text ?? children ?? "";
+  const segments = useMemo(() => splitTikzBlocks(source, allowTables), [source, allowTables]);
+  return (
+    <span className={`tex-content${inline ? " is-inline" : ""} ${className}`.trim()}>
+      {segments.map((segment, index) =>
+        segment.kind === "math" ? (
+          <RenderedFormula key={`${index}-${segment.value}`} value={segment.value} display={segment.display} />
+        ) : segment.kind === "tikz" ? (
+          <TikzFigure key={`${index}-tikz`} code={segment.value} renderLabel={(label) => <MathText>{label}</MathText>} />
+        ) : segment.kind === "table" && segment.table ? (
+          <TexTableView key={`${index}-table`} table={segment.table} />
+        ) : segment.kind === "image" ? (
+          <span key={`${index}-${segment.value}`} className="tex-image">
+            <img src={segment.value} alt={segment.alt ?? ""} loading="lazy" />
+          </span>
+        ) : (
+          <InlineText key={`${index}-${segment.value}`} value={segment.value} />
+        ),
+      )}
+    </span>
+  );
 }

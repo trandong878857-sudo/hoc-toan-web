@@ -1005,11 +1005,20 @@ export function DocxShufflePanel() {
       toast.info("Xác nhận đề LaTeX", "Hãy tích xác nhận bạn đã xem trước nội dung đề và khóa đáp án trước khi trộn.");
       return;
     }
-    if (numVersions > statusInfo.maxVersionsAllowed) {
-      toast.error(
-        "Vượt giới hạn số mã đề gói hiện tại",
-        `Tài khoản hiện trộn tối đa ${statusInfo.maxVersionsAllowed} mã đề/lần. Hãy nạp gói lượt (từ 10.000đ) để mở khóa tới 50 mã đề/lần.`,
+    if (statusInfo.billingEnabled && !statusInfo.isOwner && statusInfo.credits <= 0) {
+      toast.info(
+        "Bạn đã hết lượt tải đề trộn",
+        `Nạp gói lượt (từ ${formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)}) để tiếp tục trộn & tải trọn bộ ngay.`,
       );
+      void openPaymentModal();
+      return;
+    }
+    if (numVersions > statusInfo.maxVersionsAllowed) {
+      toast.info(
+        "Vượt giới hạn số mã đề gói hiện tại",
+        `Tài khoản hiện trộn tối đa ${statusInfo.maxVersionsAllowed} mã đề/lần. Nạp gói lượt để mở khóa tới 50 mã đề/lần.`,
+      );
+      void openPaymentModal();
       return;
     }
 
@@ -1082,6 +1091,14 @@ export function DocxShufflePanel() {
       }
 
       const payload: any = await r.json();
+      if (r.status === 402 || payload?.needPayment) {
+        toast.info(
+          "Cần nạp thêm lượt tải",
+          `Chọn gói nạp lượt (từ ${formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)}) để tiếp tục trộn & tải đề ngay.`,
+        );
+        void openPaymentModal();
+        return;
+      }
       if (!r.ok) {
         toast.error("Trộn đề thất bại", String(payload?.error ?? payload?.detail ?? `Lỗi (${r.status})`));
         return;
@@ -1112,7 +1129,10 @@ export function DocxShufflePanel() {
   };
 
   const openPaymentModal = async (pkgId?: string) => {
-    if (statusInfo.commerceMode === "hidden") return;
+    if (statusInfo.commerceMode === "hidden") {
+      toast.info("Tạm ẩn thanh toán", "Hệ thống hiện đang tạm ẩn tính năng nạp lượt trực tuyến.");
+      return;
+    }
     const chosenId = pkgId ?? selectedPkgId;
     setSelectedPkgId(chosenId);
     setPayModalOpen(true);
@@ -1163,6 +1183,15 @@ export function DocxShufflePanel() {
         triggerBrowserDownload(downloadUrl);
         return;
       }
+      if (statusInfo.credits <= 0) {
+        pendingDownloadUrlRef.current = downloadUrl;
+        toast.info(
+          "Cần nạp thêm lượt tải",
+          `Quét mã VietQR (từ ${formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} / ${statusInfo.packages[0]?.credits ?? 10} lượt) — thanh toán xong tệp sẽ tự tải xuống ngay.`,
+        );
+        void openPaymentModal();
+        return;
+      }
       const kind = shuffleResult.source_format === "tex" || sourceMode === "tex" ? "tex" : "docx";
       setUnlocking(true);
       try {
@@ -1193,7 +1222,7 @@ export function DocxShufflePanel() {
         setUnlocking(false);
       }
     },
-    [shuffleResult, jobUnlocked, statusInfo.isOwner, statusInfo.billingEnabled, sourceMode],
+    [shuffleResult, jobUnlocked, statusInfo.isOwner, statusInfo.billingEnabled, statusInfo.credits, statusInfo.packages, sourceMode],
   );
 
   // Tự động kiểm tra đơn nạp VietQR / SePay mỗi 2.5 giây khi hộp thoại thanh toán đang mở
@@ -2867,7 +2896,7 @@ export function DocxShufflePanel() {
                   ? `⬇ Tải trọn bộ ${shuffleResult.count} đề + đáp án (.zip)`
                   : statusInfo.credits > 0
                     ? `🔓 Mở khóa & Tải trọn bộ (.zip) — Dùng 1 lượt`
-                    : `💳 Nạp 10.000đ Mở khóa & Tải trọn bộ (.zip)`}
+                    : `💳 Nạp ${formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} Mở khóa & Tải trọn bộ (.zip)`}
               </button>
             ) : null}
           </div>
