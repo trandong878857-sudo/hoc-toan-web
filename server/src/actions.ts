@@ -9096,6 +9096,7 @@ const bulkBankFilterSchema = z.object({
   status: z.enum(["approved", "draft"]).optional(),
   visibility: z.enum(["public", "private"]).optional(),
   sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
+  hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
 });
 const bulkResultSchema = z.object({ ok: z.literal(true), changed: z.number(), skipped: z.number(), total: z.number() });
 type BulkStatusAction = z.infer<typeof bulkStatusActionSchema>;
@@ -9277,6 +9278,17 @@ async function bulkUpdateBankQuestionsImpl(
         .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))));
     const filter = args.filter;
     const query = (filter.search ?? "").toLocaleLowerCase("vi");
+    const videoLinkedSet = filter.hasSolutionVideo && filter.hasSolutionVideo !== "all"
+      ? new Set(
+          (await db
+            .select({ bankQuestionId: schema.solutionVideos.bankQuestionId })
+            .from(schema.solutionVideos)
+            .where(isNotNull(schema.solutionVideos.bankQuestionId))
+          )
+            .map((v) => v.bankQuestionId)
+            .filter((id): id is number => id !== null),
+        )
+      : null;
     rows = visibleRows.filter((row) =>
       (!filter.questionType || row.questionType === filter.questionType)
       && (!filter.level || row.level === filter.level)
@@ -9285,6 +9297,7 @@ async function bulkUpdateBankQuestionsImpl(
       && (!filter.status || row.status === filter.status)
       && (!filter.visibility || row.visibility === filter.visibility)
       && (!filter.sourceTag || row.tags.toLocaleLowerCase("vi").includes(filter.sourceTag))
+      && (!videoLinkedSet || (filter.hasSolutionVideo === "with" ? videoLinkedSet.has(row.id) : !videoLinkedSet.has(row.id)))
       && (!query || `${row.grade} ${row.lesson} ${row.promptTex} ${row.optionsJson} ${row.tags}`.toLocaleLowerCase("vi").includes(query)));
     total = rows.length;
   } else {
@@ -14277,6 +14290,7 @@ export const Actions = {
       status: z.enum(["approved", "draft"]).optional(),
       visibility: z.enum(["public", "private"]).optional(),
       sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
+      hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
       sortBy: z.enum(["newest", "draft_first", "grade_lesson", "level"]).default("newest"),
       // Lọc đúng một câu theo ID — báo cáo kiểm tra nhất quán dùng để mở
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
@@ -14285,7 +14299,7 @@ export const Actions = {
       teacherToken: z.string().optional(),
     }),
     response: z.object({
-      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), updatedAt: z.string() })),
+      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), solutionVideoTitle: z.string().nullable(), solutionVideoUrl: z.string().nullable(), updatedAt: z.string() })),
       // questionTotal = số câu KHỚP bộ lọc (để phân trang/tải thêm); summary
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
@@ -14342,6 +14356,33 @@ export const Actions = {
         : await db.select(lightSelect).from(schema.bankQuestions)
           .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))))
           .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id));
+      const videoRows = acting.isOwner
+        ? await db.select({
+          id: schema.solutionVideos.id,
+          title: schema.solutionVideos.title,
+          bankLessonId: schema.solutionVideos.bankLessonId,
+          bankQuestionId: schema.solutionVideos.bankQuestionId,
+          visibility: schema.solutionVideos.visibility,
+          videoBlobKey: schema.solutionVideos.videoBlobKey,
+          videoUrl: schema.solutionVideos.videoUrl,
+        }).from(schema.solutionVideos).orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id))
+        : await db.select({
+          id: schema.solutionVideos.id,
+          title: schema.solutionVideos.title,
+          bankLessonId: schema.solutionVideos.bankLessonId,
+          bankQuestionId: schema.solutionVideos.bankQuestionId,
+          visibility: schema.solutionVideos.visibility,
+          videoBlobKey: schema.solutionVideos.videoBlobKey,
+          videoUrl: schema.solutionVideos.videoUrl,
+        }).from(schema.solutionVideos)
+          .where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public"))))
+          .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id));
+      const videoByQuestion = new Map<number, (typeof videoRows)[number]>();
+      for (const video of videoRows) {
+        if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) {
+          videoByQuestion.set(video.bankQuestionId, video);
+        }
+      }
       const query = args.search.trim().toLocaleLowerCase("vi");
       const filtered = lightRows.filter((item) => (!args.id || item.id === args.id)
         && (!args.questionType || item.questionType === args.questionType)
@@ -14352,6 +14393,7 @@ export const Actions = {
         && (!args.status || item.status === args.status)
         && (!args.visibility || (item.status === "approved" && item.visibility === args.visibility))
         && (!args.sourceTag || item.tags.toLocaleLowerCase("vi").includes(args.sourceTag))
+        && (!args.hasSolutionVideo || args.hasSolutionVideo === "all" || (args.hasSolutionVideo === "with" ? videoByQuestion.has(item.id) : !videoByQuestion.has(item.id)))
         && (!query || `${item.grade} ${item.lesson} ${item.promptTex} ${item.optionsJson} ${item.tags}`.toLocaleLowerCase("vi").includes(query)));
       const gradeOrderScore = (g: string): number => {
         const m = g.match(/\b(10|11|12)\b/);
@@ -14376,14 +14418,6 @@ export const Actions = {
       // ngân hàng — đều tính phía máy chủ, client chỉ hiện.
       const catalogKeys = new Set(lessonCatalog.map((lesson) => lessonCatalogKey(lesson.grade, lesson.title)));
       const attemptStats = await bankQuestionAttemptStats(ctx, pageIds);
-      const videoRows = acting.isOwner
-        ? await db.select({ id: schema.solutionVideos.id, bankLessonId: schema.solutionVideos.bankLessonId, bankQuestionId: schema.solutionVideos.bankQuestionId, visibility: schema.solutionVideos.visibility }).from(schema.solutionVideos).orderBy(asc(schema.solutionVideos.id))
-        : await db.select({ id: schema.solutionVideos.id, bankLessonId: schema.solutionVideos.bankLessonId, bankQuestionId: schema.solutionVideos.bankQuestionId, visibility: schema.solutionVideos.visibility })
-          .from(schema.solutionVideos).where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")))).orderBy(asc(schema.solutionVideos.id));
-      const videoByQuestion = new Map<number, number>();
-      for (const video of videoRows) {
-        if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) videoByQuestion.set(video.bankQuestionId, video.id);
-      }
       // Trùng lặp NGUYÊN VĂN trong toàn ngân hàng (so theo đề đã chuẩn hoá
       // — rẻ, O(n)); trùng gần đúng (≥90%) vẫn chỉ báo ở lúc lưu câu mới.
       const duplicateOf = new Map<number, number>();
@@ -14426,6 +14460,15 @@ export const Actions = {
         publicVideos: videoVisibilityByLesson.get(lesson.id)?.publicVideos ?? 0,
         privateVideos: videoVisibilityByLesson.get(lesson.id)?.privateVideos ?? 0,
       }));
+      const pageVideoUrlByQuestion = new Map<number, string | null>();
+      await Promise.all(
+        pageIds.map(async (id) => {
+          const vid = videoByQuestion.get(id);
+          if (!vid) return;
+          const resolvedUrl = vid.videoBlobKey ? await ctx.blobs.getUrl(vid.videoBlobKey) : vid.videoUrl;
+          pageVideoUrlByQuestion.set(id, resolvedUrl ?? null);
+        }),
+      );
       const questions = pageIds.flatMap((id) => {
         const item = pageById.get(id);
         if (!item) return [];
@@ -14436,8 +14479,11 @@ export const Actions = {
         const stat = attemptStats.get(id) ?? { attempts: 0, correct: 0 };
         const correctRate = stat.attempts > 0 ? Math.round((stat.correct / stat.attempts) * 10000) / 10000 : null;
         const difficultyFlag: "too_easy" | "too_hard" | null = stat.attempts >= 10 && correctRate !== null ? (correctRate > 0.95 ? "too_easy" : correctRate < 0.2 ? "too_hard" : null) : null;
-        const solutionVideoId = videoByQuestion.get(id) ?? null;
-        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId }];
+        const linkedVideo = videoByQuestion.get(id) ?? null;
+        const solutionVideoId = linkedVideo?.id ?? null;
+        const solutionVideoTitle = linkedVideo?.title ?? null;
+        const solutionVideoUrl = linkedVideo ? (pageVideoUrlByQuestion.get(id) ?? null) : null;
+        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
       // Thống kê quy mô + cây nhóm: đếm từ hàng nhẹ trên toàn bộ ngân hàng.
       const countByLesson = new Map<string, { count: number; approvedCount: number; draftCount: number }>();
@@ -18028,6 +18074,12 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const visibility = acting.isOwner ? (args.visibility ?? existing?.visibility ?? "public") : "private";
       const bankQuestionId = args.bankQuestionId !== undefined ? args.bankQuestionId : existing?.bankQuestionId ?? null;
       const videoValues = { title: args.title, kind: args.kind, track, summary: args.summary, questionTex: args.questionTex, bankLessonId: lesson?.id ?? null, visibility, bankQuestionId, videoBlobKey, videoUrl: externalUrl };
+      if (bankQuestionId !== null) {
+        const unlinkConds = [eq(schema.solutionVideos.bankQuestionId, bankQuestionId)];
+        if (existing) unlinkConds.push(ne(schema.solutionVideos.id, existing.id));
+        if (!acting.isOwner) unlinkConds.push(eq(schema.solutionVideos.ownerId, acting.teacherId));
+        await db.update(schema.solutionVideos).set({ bankQuestionId: null, updatedAt: new Date() }).where(and(...unlinkConds));
+      }
       if (existing) {
         await db.update(schema.solutionVideos).set({ ...videoValues, updatedAt: new Date() }).where(eq(schema.solutionVideos.id, existing.id));
         await logTeacherWork(ctx, "Sửa video trong kho", args.title, acting.teacherId);
@@ -18039,6 +18091,49 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       await logTeacherWork(ctx, "Thêm video vào kho", args.title, acting.teacherId);
       ctx.invalidateQueries();
       return { id: inserted.id };
+    },
+  }),
+
+  linkSolutionVideoToQuestion: defineAction({
+    description: "Gắn một video có sẵn trong kho vào câu hỏi ngân hàng, hoặc gỡ liên kết video khỏi câu hỏi (giữ chặt phân quyền ownerId).",
+    request: z.object({
+      questionId: z.number().int().positive(),
+      videoId: z.number().int().positive().nullable(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ok: z.boolean(), videoId: z.number().nullable() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [question] = await db
+        .select({ id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId, status: schema.bankQuestions.status, visibility: schema.bankQuestions.visibility })
+        .from(schema.bankQuestions)
+        .where(eq(schema.bankQuestions.id, args.questionId))
+        .limit(1);
+      if (!question) throw new Error("Không tìm thấy câu hỏi ngân hàng.");
+      assertBankQuestionReadable(question, acting);
+
+      if (args.videoId !== null) {
+        const [video] = await db
+          .select({ id: schema.solutionVideos.id, ownerId: schema.solutionVideos.ownerId, title: schema.solutionVideos.title })
+          .from(schema.solutionVideos)
+          .where(eq(schema.solutionVideos.id, args.videoId))
+          .limit(1);
+        if (!video) throw new Error("Không tìm thấy video đã chọn trong kho.");
+        assertRowOwnerOrAdmin(video, acting);
+        const unlinkConds = [eq(schema.solutionVideos.bankQuestionId, args.questionId), ne(schema.solutionVideos.id, video.id)];
+        if (!acting.isOwner) unlinkConds.push(eq(schema.solutionVideos.ownerId, acting.teacherId));
+        await db.update(schema.solutionVideos).set({ bankQuestionId: null, updatedAt: new Date() }).where(and(...unlinkConds));
+        await db.update(schema.solutionVideos).set({ bankQuestionId: args.questionId, updatedAt: new Date() }).where(eq(schema.solutionVideos.id, video.id));
+        await logTeacherWork(ctx, "Gắn video bài giải cho câu hỏi", `#${args.questionId} ← ${video.title}`, acting.teacherId);
+      } else {
+        const unlinkConds = [eq(schema.solutionVideos.bankQuestionId, args.questionId)];
+        if (!acting.isOwner) unlinkConds.push(eq(schema.solutionVideos.ownerId, acting.teacherId));
+        await db.update(schema.solutionVideos).set({ bankQuestionId: null, updatedAt: new Date() }).where(and(...unlinkConds));
+        await logTeacherWork(ctx, "Gỡ video bài giải khỏi câu hỏi", `#${args.questionId}`, acting.teacherId);
+      }
+      ctx.invalidateQueries();
+      return { ok: true, videoId: args.videoId };
     },
   }),
 

@@ -10473,4 +10473,322 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-size: 0.8rem;
 }
 
+/* ===== Đợt 2/4: Video bài giải Kéo-Thả trong form câu hỏi & Bảng Ma trận đề hàng ngang ===== */
+.bank-video-attach-field {
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+  display: grid;
+  gap: 12px;
+}
+.bank-video-attach-field > legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-weight: 750;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+.bank-video-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 750;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--dim);
+}
+.bank-video-status-pill.has-video {
+  background: color-mix(in srgb, #10b981 14%, var(--surface));
+  border-color: color-mix(in srgb, #10b981 42%, var(--border));
+  color: #047857;
+}
+.bank-video-status-pill.is-pending {
+  background: color-mix(in srgb, #f59e0b 15%, var(--surface));
+  border-color: color-mix(in srgb, #f59e0b 45%, var(--border));
+  color: #b45309;
+}
+[data-theme="dark"] .bank-video-status-pill.has-video { color: #6ee7b7; }
+[data-theme="dark"] .bank-video-status-pill.is-pending { color: #fcd34d; }
+
+.bank-video-linked-box,
+.bank-video-editor-box {
+  display: grid;
+  gap: 10px;
+}
+.bank-video-linked-head,
+.bank-video-empty-bar,
+.bank-video-unlink-notice,
+.bank-video-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.bank-video-linked-head > div {
+  display: grid;
+  gap: 3px;
+}
+.bank-video-linked-head small,
+.bank-video-empty-bar > span,
+.bank-video-unlink-notice > span {
+  font-size: 0.85rem;
+  color: var(--dim);
+  line-height: 1.45;
+}
+.bank-video-linked-actions,
+.bank-video-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bank-video-mode-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bank-video-mode-tabs button {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.bank-video-mode-tabs button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.bank-video-dropzone {
+  border: 2px dashed color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 12px;
+  padding: 20px 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.bank-video-dropzone:hover,
+.bank-video-dropzone:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  outline: none;
+}
+.bank-video-dropzone.is-dragging {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  transform: scale(1.005);
+}
+.bank-video-dropzone.has-file {
+  border-style: solid;
+  border-color: color-mix(in srgb, #10b981 50%, var(--border));
+  background: color-mix(in srgb, #10b981 6%, var(--surface));
+}
+.bank-video-dropzone-icon {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+.bank-video-dropzone-text {
+  display: grid;
+  gap: 3px;
+}
+.bank-video-dropzone-text strong {
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.bank-video-dropzone-text small {
+  font-size: 0.8rem;
+  color: var(--dim);
+}
+.bank-video-picked-details,
+.bank-video-upload-pane,
+.bank-video-url-pane,
+.bank-video-existing-pane {
+  display: grid;
+  gap: 10px;
+}
+.bank-video-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.bank-video-title-row label {
+  flex: 1 1 240px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.84rem;
+}
+.bank-video-preview-wrap {
+  max-width: 480px;
+  width: 100%;
+}
+.bank-video-local-player {
+  width: 100%;
+  max-height: 270px;
+  border-radius: 10px;
+  background: #000;
+  display: block;
+}
+.bank-video-progress {
+  position: relative;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bank-video-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  transition: width 0.15s ease;
+}
+.bank-video-progress span {
+  position: relative;
+  z-index: 1;
+  font-size: 0.8rem;
+  font-weight: 750;
+  color: var(--text);
+}
+
+.bank-mini-badge.is-clickable {
+  cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+.bank-mini-badge.is-clickable:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.bank-quick-video-modal,
+.matrix-gen-modal {
+  width: min(720px, 94vw);
+  max-width: 720px;
+  display: grid;
+  gap: 14px;
+}
+.bank-quick-video-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bank-quick-video-head h3 {
+  margin: 2px 0 0;
+  font-size: 1.04rem;
+  line-height: 1.35;
+}
+.bank-quick-video-sub {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--dim);
+}
+
+/* Bảng Ma trận đề hàng ngang đồng bộ Ngân hàng câu hỏi */
+.matrix-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+.matrix-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 320px;
+}
+.matrix-toolbar-filters input[type="search"] {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.matrix-toolbar-filters select {
+  flex: 0 1 180px;
+}
+.matrix-toolbar-count {
+  font-size: 0.84rem;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.matrix-flat-table .matrix-col-title {
+  width: 42%;
+  min-width: 220px;
+}
+.matrix-flat-table .matrix-col-grade {
+  width: 18%;
+  min-width: 135px;
+  white-space: nowrap;
+}
+.matrix-flat-table .matrix-col-scale {
+  width: 17%;
+  min-width: 135px;
+  white-space: nowrap;
+}
+.matrix-flat-table .matrix-col-actions {
+  width: 23%;
+  min-width: 235px;
+  white-space: nowrap;
+}
+.matrix-title-cell {
+  display: grid;
+  gap: 2px;
+}
+.matrix-row-name {
+  font-size: 0.94rem;
+  font-weight: 750;
+  color: var(--text);
+  line-height: 1.35;
+}
+.matrix-row-sub {
+  font-size: 0.79rem;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+.matrix-scale-cell {
+  display: grid;
+  gap: 2px;
+  font-size: 0.84rem;
+}
+.matrix-scale-cell strong {
+  color: var(--text);
+  font-weight: 750;
+}
+.matrix-scale-cell span {
+  font-size: 0.77rem;
+  color: var(--dim);
+}
+.matrix-accordion-body .matrix-summary {
+  margin-top: 4px;
+}
+@media (max-width: 768px) {
+  .matrix-row-sub { max-width: 220px; }
+  .bank-video-preview-wrap { max-width: 100%; }
+}
+
+
 
