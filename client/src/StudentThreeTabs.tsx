@@ -12,7 +12,9 @@ import { FormulaRowsTable } from "./FormulaHandbook";
 import { formulaTierMeta, PreExamFormulaGate } from "./PreExamFormulaGate";
 import { SolutionVideoCenterPlayer } from "./QuestionBank";
 import { SolutionStepTutor } from "./SolutionStepTutor";
-import { BlueprintCaptureModal } from "./StudentCommitmentGate";
+import { BlueprintCaptureModal, StudentExamDateModal } from "./StudentCommitmentGate";
+import { StudentFeedbackButton } from "./StudentFeedbackModal";
+import { formatBlueprintActionLabel } from "./examDates";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { CasioOpenButton } from "./CasioDrawer";
 import { ShareFrameButton } from "./ShareFrameButton";
@@ -116,7 +118,9 @@ export function StudentTodayTab({
 
   const { startExam, isStarting } = useStartLibraryExam({ accessCode, sessionToken });
   const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [examDateModalOpen, setExamDateModalOpen] = useState(false);
   const [formulaGateOpen, setFormulaGateOpen] = useState(false);
+  const [formulaPreviewExpanded, setFormulaPreviewExpanded] = useState(false);
   const [formulaDoneToday, setFormulaDoneToday] = useState(() => {
     try {
       return window.localStorage.getItem(`ht-today-formula-done-${todayLocalKey()}`) === "1";
@@ -206,7 +210,7 @@ export function StudentTodayTab({
         </div>
       ) : null}
 
-      {/* Thẻ Mục tiêu 2 dòng + 1 nút gửi cấu trúc cô dặn */}
+      {/* Thẻ Mục tiêu 2 dòng + nút gửi cấu trúc bài thi động + Kế hoạch ôn */}
       <section className="today-goal-banner">
         <div className="today-goal-meta">
           <span className="today-grade-pill">
@@ -229,7 +233,14 @@ export function StudentTodayTab({
             className="secondary today-blueprint-btn"
             onClick={() => setBlueprintOpen(true)}
           >
-            📸 Gửi cấu trúc cô dặn
+            📸 {formatBlueprintActionLabel(s.upcomingExamKind, s.grade)}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setExamDateModalOpen(true)}
+          >
+            📅 Kế hoạch ôn{s.upcomingExamDate ? ` (${fmtShortDate(s.upcomingExamDate)})` : ""}
           </button>
           <button type="button" className="text-button" onClick={onEditCommitment}>
             Sửa vị trí bài trên lớp
@@ -287,18 +298,7 @@ export function StudentTodayTab({
           </div>
         ) : (
           <>
-            <div className="today-formula-preview-row">
-              {hub.step1Formulas.slice(0, 5).map((f) => {
-                const tm = formulaTierMeta(f.tier);
-                return (
-                  <span key={f.slug} className="today-formula-chip">
-                    <span className={`formula-tier-badge ${tm.className}`}>{tm.label}</span>
-                    {f.title}
-                  </span>
-                );
-              })}
-            </div>
-            <div className="row-actions">
+            <div className="row-actions" style={{ alignItems: "center", flexWrap: "wrap" }}>
               <button
                 type="button"
                 className="primary"
@@ -307,7 +307,30 @@ export function StudentTodayTab({
               >
                 ⚡ Bắt đầu khảo 90 giây →
               </button>
+              {hub.step1Formulas.length > 0 ? (
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-expanded={formulaPreviewExpanded}
+                  onClick={() => setFormulaPreviewExpanded((v) => !v)}
+                >
+                  {formulaPreviewExpanded ? "Ẩn danh sách công thức ▴" : `Xem trước ${Math.min(5, hub.step1Formulas.length)} công thức ▾`}
+                </button>
+              ) : null}
             </div>
+            {formulaPreviewExpanded ? (
+              <div className="today-formula-preview-row" style={{ marginTop: 8 }}>
+                {hub.step1Formulas.slice(0, 5).map((f) => {
+                  const tm = formulaTierMeta(f.tier);
+                  return (
+                    <span key={f.slug} className="today-formula-chip">
+                      <span className={`formula-tier-badge ${tm.className}`}>{tm.label}</span>
+                      {f.title}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
           </>
         )}
       </section>
@@ -484,13 +507,24 @@ export function StudentTodayTab({
                       />
                     )}
                     {microSubmitted ? (
-                      <SolutionStepTutor
-                        targetKind="bank"
-                        targetId={q.bankQuestionId}
-                        level={3}
-                        accessCode={accessCode}
-                        sessionToken={sessionToken}
-                      />
+                      <>
+                        <SolutionStepTutor
+                          targetKind="bank"
+                          targetId={q.bankQuestionId}
+                          level={3}
+                          accessCode={accessCode}
+                          sessionToken={sessionToken}
+                        />
+                        <div className="feedback-inline-row">
+                          <StudentFeedbackButton
+                            targetKind="bank_question"
+                            targetId={q.bankQuestionId}
+                            contextLabel={`Câu #${q.bankQuestionId} · ${q.lesson}`}
+                            accessCode={accessCode}
+                            sessionToken={sessionToken}
+                          />
+                        </div>
+                      </>
                     ) : null}
                   </article>
                 ))}
@@ -534,9 +568,21 @@ export function StudentTodayTab({
         accessCode={accessCode}
         sessionToken={sessionToken}
         defaultExamKind={
-          (s.upcomingExamKind as "GK1" | "HK1" | "GK2" | "HK2") || "HK1"
+          (s.upcomingExamKind as "GK1" | "HK1" | "GK2" | "HK2") || undefined
         }
         defaultExamDate={s.upcomingExamDate}
+      />
+      <StudentExamDateModal
+        open={examDateModalOpen}
+        mandatory={false}
+        grade={s.grade}
+        schoolName={s.schoolName}
+        initialExamKind={s.upcomingExamKind}
+        initialExamDate={s.upcomingExamDate}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        onDone={() => setExamDateModalOpen(false)}
+        onClose={() => setExamDateModalOpen(false)}
       />
     </div>
   );
@@ -1076,6 +1122,15 @@ function InlineChunkPractice({
                       accessCode={accessCode}
                       sessionToken={sessionToken}
                     />
+                    <div className="feedback-inline-row">
+                      <StudentFeedbackButton
+                        targetKind="library_question"
+                        targetId={q.id}
+                        contextLabel={`Câu #${q.id} · ${examTitle}`}
+                        accessCode={accessCode}
+                        sessionToken={sessionToken}
+                      />
+                    </div>
                   </div>
                 ) : null}
               </article>
@@ -1136,6 +1191,9 @@ export function StudentReviewTab({
   const { startExam, isStarting } = useStartLibraryExam({ accessCode, sessionToken });
   const [search, setSearch] = useState("");
   const [showOtherSchools, setShowOtherSchools] = useState(false);
+  // Bản đồ tổng quan 3 khối chính trên tab Ôn tập: MẶC ĐỊNH THU GỌN để hiển thị trọn trên 1 màn hình điện thoại
+  const [schoolExamsOpen, setSchoolExamsOpen] = useState(false);
+  const [chaptersOverviewOpen, setChaptersOverviewOpen] = useState(false);
   const [openTerms, setOpenTerms] = useState<Record<string, boolean>>({});
   const [openChapters, setOpenChapters] = useState<Record<number, boolean>>({});
   const [watchingVideoId, setWatchingVideoId] = useState<number | null>(initialVideoId ?? null);
@@ -1236,178 +1294,194 @@ export function StudentReviewTab({
   }
 
   const qNorm = search.trim().toLocaleLowerCase("vi");
+  const totalSchoolExams = hub.pastSchoolExamsByTerm.reduce((sum, g) => sum + g.exams.length, 0);
+  const isSchoolExamsOpen = Boolean(qNorm) || schoolExamsOpen;
+  const isChaptersOverviewOpen = Boolean(qNorm) || chaptersOverviewOpen;
 
   return (
     <div className="review-hub-stack">
-      {/* 1 ô tìm kiếm nhanh duy nhất + nút mở Máy tính Casio */}
+      {/* 1 ô tìm kiếm nhanh duy nhất + nút mở Máy tính cầm tay */}
       <div className="review-search-bar" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <input
           type="search"
           style={{ flex: "1 1 220px" }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={`🔍 Tìm nhanh đề, chương, công thức, video hoặc kỹ năng Casio Toán ${hub.studentGrade}…`}
+          placeholder={`🔍 Tìm nhanh đề, chương, công thức, video hoặc cách bấm máy Toán ${hub.studentGrade}…`}
           aria-label={`Tìm kiếm trong kho ôn tập Toán ${hub.studentGrade}`}
         />
         <CasioOpenButton compact label="Mở máy tính" />
       </div>
 
-      {/* ĐIỂM CHẠM 1: Phòng bấm máy & Video Casio song ánh ngay đầu mục Ôn tập */}
-      <StudentCasioVideoHub
-        studentGrade={hub.studentGrade}
-        searchQuery={search}
-        accessCode={accessCode}
-        sessionToken={sessionToken}
-      />
-
-      {/* KHU VỰC 1 (Ghim đầu trang): Đề thật các năm của trường & tỉnh em */}
+      {/* KHỐI 1: 🏛️ Đề thi trường & tỉnh em (mặc định thu gọn) */}
       <section className="data-panel review-section-card">
-        <div className="panel-head">
-          <div>
-            <h2>🏛️ Đề thật các năm của trường &amp; tỉnh em</h2>
+        <button
+          type="button"
+          className="review-overview-toggle"
+          aria-expanded={isSchoolExamsOpen}
+          onClick={() => setSchoolExamsOpen((v) => !v)}
+        >
+          <div className="review-overview-copy">
+            <h2>🏛️ Đề thi trường &amp; tỉnh em</h2>
             <span>
-              Chỉ hiển thị đề Toán {hub.studentGrade}
+              {totalSchoolExams} đề Toán {hub.studentGrade}
               {hub.schoolName ? ` · Ưu tiên ${hub.schoolName}` : ""}
             </span>
           </div>
-        </div>
+          <span className="review-overview-arrow" aria-hidden="true">
+            {isSchoolExamsOpen ? "▴" : "▾"}
+          </span>
+        </button>
 
-        <div className="review-term-list">
-          {hub.pastSchoolExamsByTerm.map((group) => {
-            const matchingExams = group.exams.filter((e) => {
-              if (!showOtherSchools) {
-                const hasLocal = group.exams.some((x) => x.isMySchool || x.isMyProvince);
-                if (hasLocal && !e.isMySchool && !e.isMyProvince) return false;
-              }
-              if (!qNorm) return true;
-              return `${e.title} ${e.school} ${e.province} ${e.schoolYear} ${group.label}`
-                .toLocaleLowerCase("vi")
-                .includes(qNorm);
-            });
-            const isOpen = qNorm ? matchingExams.length > 0 : Boolean(openTerms[group.term]);
-            return (
-              <div
-                key={group.term}
-                className={`review-term-accordion${group.isUpcoming ? " is-upcoming" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="review-term-trigger"
-                  aria-expanded={isOpen}
-                  onClick={() =>
-                    setOpenTerms((prev) => ({ ...prev, [group.term]: !prev[group.term] }))
+        {isSchoolExamsOpen ? (
+          <>
+            <div className="review-term-list" style={{ marginTop: 10 }}>
+              {hub.pastSchoolExamsByTerm.map((group) => {
+                const matchingExams = group.exams.filter((e) => {
+                  if (!showOtherSchools) {
+                    const hasLocal = group.exams.some((x) => x.isMySchool || x.isMyProvince);
+                    if (hasLocal && !e.isMySchool && !e.isMyProvince) return false;
                   }
-                >
-                  <span className="review-term-title">
-                    <b>{group.label}</b>
-                    {group.isUpcoming ? (
-                      <span className="review-upcoming-pill">Kỳ sắp thi</span>
+                  if (!qNorm) return true;
+                  return `${e.title} ${e.school} ${e.province} ${e.schoolYear} ${group.label}`
+                    .toLocaleLowerCase("vi")
+                    .includes(qNorm);
+                });
+                const isOpen = qNorm ? matchingExams.length > 0 : Boolean(openTerms[group.term]);
+                return (
+                  <div
+                    key={group.term}
+                    className={`review-term-accordion${group.isUpcoming ? " is-upcoming" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="review-term-trigger"
+                      aria-expanded={isOpen}
+                      onClick={() =>
+                        setOpenTerms((prev) => ({ ...prev, [group.term]: !prev[group.term] }))
+                      }
+                    >
+                      <span className="review-term-title">
+                        <b>{group.label}</b>
+                        {group.isUpcoming ? (
+                          <span className="review-upcoming-pill">Kỳ sắp thi</span>
+                        ) : null}
+                      </span>
+                      <span className="review-term-count">
+                        {matchingExams.length} đề {isOpen ? "▴" : "▾"}
+                      </span>
+                    </button>
+
+                    {isOpen ? (
+                      matchingExams.length > 0 ? (
+                        <div className="review-exam-rows">
+                          {matchingExams.map((exam) => (
+                            <article key={exam.libraryExamId} className="review-exam-row">
+                              <div className="review-exam-copy">
+                                <b>{exam.title}</b>
+                                <small>
+                                  {[
+                                    exam.isMySchool ? `⭐ ${exam.school}` : exam.school || exam.province,
+                                    exam.schoolYear,
+                                    `${exam.questionCount} câu`,
+                                    exam.difficultyLabel,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                              </div>
+                              <div className="review-exam-actions">
+                                <button
+                                  type="button"
+                                  className="primary"
+                                  disabled={isStarting}
+                                  onClick={() => startExam(exam.libraryExamId)}
+                                >
+                                  Làm bài
+                                </button>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="review-empty-line">
+                          Chưa có đề {group.label} Toán {hub.studentGrade} trong phạm vi đang lọc.
+                        </p>
+                      )
                     ) : null}
-                  </span>
-                  <span className="review-term-count">
-                    {matchingExams.length} đề {isOpen ? "▴" : "▾"}
-                  </span>
-                </button>
+                  </div>
+                );
+              })}
+            </div>
 
-                {isOpen ? (
-                  matchingExams.length > 0 ? (
-                    <div className="review-exam-rows">
-                      {matchingExams.map((exam) => (
-                        <article key={exam.libraryExamId} className="review-exam-row">
-                          <div className="review-exam-copy">
-                            <b>{exam.title}</b>
-                            <small>
-                              {[
-                                exam.isMySchool ? `⭐ ${exam.school}` : exam.school || exam.province,
-                                exam.schoolYear,
-                                `${exam.questionCount} câu`,
-                                exam.difficultyLabel,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </small>
-                          </div>
-                          <div className="review-exam-actions">
-                            <button
-                              type="button"
-                              className="primary"
-                              disabled={isStarting}
-                              onClick={() => startExam(exam.libraryExamId)}
-                            >
-                              Làm bài
-                            </button>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="review-empty-line">
-                      Chưa có đề {group.label} Toán {hub.studentGrade} trong phạm vi đang lọc.
-                    </p>
-                  )
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="review-other-schools-row">
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => setShowOtherSchools((v) => !v)}
-          >
-            {showOtherSchools
-              ? "Thu gọn — chỉ ưu tiên đề trường & tỉnh em"
-              : `Xem thêm đề các trường khác cùng khối ${hub.studentGrade} →`}
-          </button>
-        </div>
+            <div className="review-other-schools-row">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setShowOtherSchools((v) => !v)}
+              >
+                {showOtherSchools
+                  ? "Thu gọn — chỉ ưu tiên đề trường & tỉnh em"
+                  : `Xem thêm đề các trường khác cùng khối ${hub.studentGrade} →`}
+              </button>
+            </div>
+          </>
+        ) : null}
       </section>
 
-      {/* KHU VỰC 2 (Bên dưới): Các chương Toán [Khối em] */}
+      {/* KHỐI 2: 📚 Ôn tập các chương Toán {10/11/12} (mặc định thu gọn) */}
       <section className="data-panel review-section-card">
-        <div className="panel-head">
-          <div>
-            <h2>📚 Các chương Toán {hub.studentGrade}</h2>
+        <button
+          type="button"
+          className="review-overview-toggle"
+          aria-expanded={isChaptersOverviewOpen}
+          onClick={() => setChaptersOverviewOpen((v) => !v)}
+        >
+          <div className="review-overview-copy">
+            <h2>📚 Ôn tập các chương Toán {hub.studentGrade}</h2>
             <span>
-              {hub.chapters.length} chương SGK · Gồm mức vững, công thức, video &amp; đề rèn từng chương
+              {hub.chapters.length} chương SGK · Công thức, video &amp; luyện tập từng chương
             </span>
           </div>
-        </div>
+          <span className="review-overview-arrow" aria-hidden="true">
+            {isChaptersOverviewOpen ? "▴" : "▾"}
+          </span>
+        </button>
 
-        <div className="review-chapter-list">
-          {hub.chapters.map((ch) => {
-            const chapterMatchesSearch =
-              !qNorm ||
-              ch.title.toLocaleLowerCase("vi").includes(qNorm) ||
-              ch.formulas.some((f) => f.title.toLocaleLowerCase("vi").includes(qNorm)) ||
-              (ch.casioSkills ?? []).some((s) => `${s.title} ${s.topic} ${s.badge}`.toLocaleLowerCase("vi").includes(qNorm)) ||
-              ch.videos.some((v) => v.title.toLocaleLowerCase("vi").includes(qNorm)) ||
-              ch.practiceExams.some((e) => e.title.toLocaleLowerCase("vi").includes(qNorm));
-            if (!chapterMatchesSearch) return null;
+        {isChaptersOverviewOpen ? (
+          <div className="review-chapter-list" style={{ marginTop: 10 }}>
+            {hub.chapters.map((ch) => {
+              const chapterMatchesSearch =
+                !qNorm ||
+                ch.title.toLocaleLowerCase("vi").includes(qNorm) ||
+                ch.formulas.some((f) => f.title.toLocaleLowerCase("vi").includes(qNorm)) ||
+                (ch.casioSkills ?? []).some((s) => `${s.title} ${s.topic} ${s.badge}`.toLocaleLowerCase("vi").includes(qNorm)) ||
+                ch.videos.some((v) => v.title.toLocaleLowerCase("vi").includes(qNorm)) ||
+                ch.practiceExams.some((e) => e.title.toLocaleLowerCase("vi").includes(qNorm));
+              if (!chapterMatchesSearch) return null;
 
-            const isOpen = qNorm ? true : Boolean(openChapters[ch.chapterNumber]);
-            const pct = ch.masteryPercent ?? 0;
+              const isOpen = qNorm ? true : Boolean(openChapters[ch.chapterNumber]);
+              const pct = ch.masteryPercent ?? 0;
 
-            return (
-              <div key={ch.chapterNumber} className="review-chapter-card">
-                <button
-                  type="button"
-                  className="review-chapter-head"
-                  aria-expanded={isOpen}
-                  onClick={() =>
-                    setOpenChapters((prev) => ({
-                      ...prev,
-                      [ch.chapterNumber]: !prev[ch.chapterNumber],
-                    }))
-                  }
-                >
-                  <div className="review-chapter-info">
-                    <span className="review-chapter-num">Chương {ch.chapterNumber}</span>
-                    <b>{ch.title}</b>
-                  </div>
-                  <div className="review-chapter-right">
-                    <div className="review-bkt-wrap" title="Mức độ nắm vững kiến thức (BKT)">
+              return (
+                <div key={ch.chapterNumber} className="review-chapter-card">
+                  <button
+                    type="button"
+                    className="review-chapter-head"
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setOpenChapters((prev) => ({
+                        ...prev,
+                        [ch.chapterNumber]: !prev[ch.chapterNumber],
+                      }))
+                    }
+                  >
+                    <div className="review-chapter-info">
+                      <span className="review-chapter-num">Chương {ch.chapterNumber}</span>
+                      <b>{ch.title}</b>
+                    </div>
+                    <div className="review-chapter-right">
+                      <div className="review-bkt-wrap" title="Mức độ nắm vững kiến thức">
                       <div className="review-bkt-track">
                         <div
                           className={`review-bkt-fill status-${ch.status}`}
@@ -1626,8 +1700,18 @@ export function StudentReviewTab({
               </div>
             );
           })}
-        </div>
+          </div>
+        ) : null}
       </section>
+
+      {/* KHỐI 3: 🧮 Phòng bấm máy & Video (mặc định thu gọn) */}
+      <StudentCasioVideoHub
+        studentGrade={hub.studentGrade}
+        searchQuery={search}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        defaultCollapsed
+      />
     </div>
   );
 }

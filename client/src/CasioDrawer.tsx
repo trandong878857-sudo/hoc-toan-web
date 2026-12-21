@@ -907,11 +907,11 @@ export function CasioDrawer() {
         <button
           type="button"
           className="casio-minimized-pill"
-          title="Mở lại Máy tính Casio đang dùng (Phím tắt: Alt+C)"
+          title="Mở lại Máy tính cầm tay đang dùng (Phím tắt: Alt+C)"
           onClick={() => setDrawerState("open")}
         >
           <span aria-hidden="true">🧮</span>
-          <span>Casio {model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
+          <span>{model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
         </button>
       ) : null}
 
@@ -923,7 +923,7 @@ export function CasioDrawer() {
             isDesktop && floating ? " is-floating" : ""
           }${isInteracting ? " is-interacting" : ""}${peeking && floating ? " is-peeking" : ""}`}
           style={dynamicStyle}
-          aria-label="Máy tính Casio ảo"
+          aria-label="Máy tính cầm tay"
           aria-hidden={!isOpen}
         >
           {/* Mép kéo đổi bề rộng trên Desktop (chế độ ghim cạnh phải) */}
@@ -951,7 +951,7 @@ export function CasioDrawer() {
             className={`casio-drawer-head${isDesktop && floating ? " is-draggable" : ""}`}
             onPointerDown={startFloatMove}
           >
-            <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy tính Casio">
+            <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy tính cầm tay">
               <button
                 type="button"
                 role="tab"
@@ -988,7 +988,7 @@ export function CasioDrawer() {
                   <button
                     type="button"
                     className="casio-video-sample-btn"
-                    title="Mở nhanh danh sách video bấm máy mẫu song ánh fx-580VN X & fx-880BTG"
+                    title="Mở nhanh danh sách video bấm máy mẫu cho cả 2 đời máy fx-580VN X & fx-880BTG"
                     onClick={() => setVideoModalOpen(true)}
                   >
                     🎬 Video mẫu
@@ -997,7 +997,7 @@ export function CasioDrawer() {
                     type="casio"
                     slug={shareCtx?.slug || "tk-trung-binh-phuong-sai"}
                     calc={model}
-                    title={shareCtx?.title || `Hướng dẫn bấm máy Casio ${model === "880" ? "fx-880BTG" : "fx-580VN X"}`}
+                    title={shareCtx?.title || `Hướng dẫn bấm máy ${model === "880" ? "fx-880BTG" : "fx-580VN X"}`}
                     compact
                   />
                 </>

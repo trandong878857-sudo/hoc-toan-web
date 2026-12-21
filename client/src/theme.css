@@ -10790,5 +10790,233 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   .bank-video-preview-wrap { max-width: 100%; }
 }
 
+/* ===== Đợt 3/4: Bản đồ tổng quan 3 khối tab Ôn tập, Popup ngày thi 1 lần & Hệ thống Báo lỗi / Góp ý ===== */
+.review-overview-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.review-overview-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.review-overview-copy h2 {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.32;
+}
+.review-overview-copy span {
+  font-size: 0.84rem;
+  color: var(--dim);
+  line-height: 1.4;
+}
+.review-overview-arrow {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: var(--dim);
+}
+.review-overview-toggle[aria-expanded="true"] .review-overview-arrow {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  color: var(--accent);
+}
+
+.student-feedback-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.student-feedback-trigger:hover {
+  border-color: color-mix(in srgb, #f59e0b 55%, var(--border));
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 10%, var(--surface));
+}
+[data-theme="dark"] .student-feedback-trigger:hover {
+  color: #fcd34d;
+}
+.feedback-inline-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.feedback-modal-panel,
+.exam-date-modal-panel {
+  max-width: 520px;
+  width: min(520px, 94vw);
+  display: grid;
+  gap: 12px;
+}
+
+.admin-feedback-view {
+  display: grid;
+  gap: 16px;
+}
+.feedback-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.feedback-report-list {
+  display: grid;
+  gap: 12px;
+}
+.feedback-report-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+.feedback-report-card.status-open {
+  border-left-color: #f59e0b;
+}
+.feedback-report-card.status-reviewing {
+  border-left-color: #3b82f6;
+}
+.feedback-report-card.status-resolved {
+  border-left-color: #10b981;
+  opacity: 0.88;
+}
+.feedback-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.feedback-report-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.feedback-status-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+.feedback-status-pill.is-open {
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  color: #b45309;
+}
+.feedback-status-pill.is-reviewing {
+  background: color-mix(in srgb, #3b82f6 16%, var(--surface));
+  color: #1d4ed8;
+}
+.feedback-status-pill.is-resolved {
+  background: color-mix(in srgb, #10b981 16%, var(--surface));
+  color: #047857;
+}
+[data-theme="dark"] .feedback-status-pill.is-open { color: #fcd34d; }
+[data-theme="dark"] .feedback-status-pill.is-reviewing { color: #93c5fd; }
+[data-theme="dark"] .feedback-status-pill.is-resolved { color: #6ee7b7; }
+.feedback-report-time {
+  font-size: 0.78rem;
+  color: var(--dim);
+}
+.feedback-report-meta {
+  font-size: 0.84rem;
+  color: var(--dim);
+}
+.feedback-report-meta b {
+  color: var(--text);
+}
+.feedback-report-url code {
+  font-size: 0.78rem;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+.feedback-report-message {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 0.92rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.feedback-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.feedback-report-actions input {
+  flex: 1 1 260px;
+}
+
+.school-schedule-admin-box summary {
+  cursor: pointer;
+  display: grid;
+  gap: 3px;
+}
+.school-schedule-admin-box summary span {
+  font-size: 0.83rem;
+  color: var(--dim);
+}
+.school-schedule-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: 14px;
+}
+.school-schedule-note-field {
+  grid-column: span 2;
+}
+.school-schedule-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.school-schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+}
+@media (max-width: 640px) {
+  .school-schedule-note-field { grid-column: auto; }
+}
+
+
 
 

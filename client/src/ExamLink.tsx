@@ -25,6 +25,7 @@ import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { PreExamFormulaGate } from "./PreExamFormulaGate";
 import { StudentPlusModal, openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
+import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import {
   CasioGuideButton,
   CasioOpenButton,
@@ -1220,6 +1221,15 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                       sessionToken={sessionToken || undefined}
                       accessCode={studentAccessCode || undefined}
                     />
+                    <div className="feedback-inline-row">
+                      <StudentFeedbackButton
+                        targetKind={targetKind === "bank" ? "bank_question" : "library_question"}
+                        targetId={item.questionId}
+                        contextLabel={`Câu ${row.position} (#${item.questionId})`}
+                        sessionToken={sessionToken || undefined}
+                        accessCode={studentAccessCode || undefined}
+                      />
+                    </div>
                     <CasioSkillReferenceStrip skillCodes={item.casioSkillCodes} />
                   </>;
                 }

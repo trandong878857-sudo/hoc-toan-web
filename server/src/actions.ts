@@ -70,6 +70,12 @@ import {
   type CasioViewerRole,
 } from "./casioSkillsService";
 import {
+  ensureFeedbackAndSchoolExamsSchema,
+  findMatchingSchoolExamSchedule,
+  listSchoolExamSchedulesRaw,
+  normalizeSchoolScheduleKey,
+} from "./feedbackAndSchoolExamsService";
+import {
   buildCasioAiAuthorPrompt,
   casioAiDraftSchema,
   matchLessonToKnttCasioBlueprint,
@@ -5882,6 +5888,7 @@ const studentProfileSchema = z.object({
   progressAnchoredAt: z.number().nullable().optional(),
   upcomingExamKind: z.string().optional(),
   upcomingExamDate: z.string().optional(),
+  examDateConfirmedTerm: z.string().optional(),
 });
 
 // Hồ sơ học tập của một học sinh, đọc từ hàng students (migration 0042).
@@ -5918,6 +5925,7 @@ function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
     progressAnchoredAt: student.progressAnchoredAt ? student.progressAnchoredAt.getTime() : null,
     upcomingExamKind: student.upcomingExamKind ?? "",
     upcomingExamDate: student.upcomingExamDate ?? "",
+    examDateConfirmedTerm: student.examDateConfirmedTerm ?? "",
   };
 }
 
@@ -13532,6 +13540,11 @@ export const Actions = {
         await tx.delete(schema.studentExamAnswers).where(eq(schema.studentExamAnswers.studentId, studentId));
         await tx.delete(schema.classMemberships).where(eq(schema.classMemberships.studentId, studentId));
         await tx.delete(schema.courseEnrollments).where(eq(schema.courseEnrollments.studentId, studentId));
+        try {
+          await tx.delete(schema.studentFeedbackReports).where(eq(schema.studentFeedbackReports.studentId, studentId));
+        } catch {
+          // Bảng có thể chưa tồn tại trong DB test cũ
+        }
         // Token FCM không có khóa ngoại: xóa tường minh.
         await tx.delete(schema.pushTokens).where(and(eq(schema.pushTokens.ownerType, "student"), eq(schema.pushTokens.ownerId, studentId)));
         if (email) await tx.delete(schema.passwordLoginFailures).where(and(eq(schema.passwordLoginFailures.email, email), eq(schema.passwordLoginFailures.audience, "student")));
@@ -24118,6 +24131,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       currentGeometryCode: z.string().trim().max(20).optional(),
       upcomingExamKind: z.enum(["GK1", "HK1", "GK2", "HK2"]).optional(),
       upcomingExamDate: z.string().trim().max(20).optional(),
+      examDateConfirmedTerm: z.string().trim().max(40).optional(),
       examInterests: z.array(z.enum(["tn", "vact", "dgnl"])).max(3).optional(),
     }),
     response: z.object({
@@ -24135,6 +24149,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
+      ensureFeedbackAndSchoolExamsSchema(db);
 
       const now = new Date();
       const validCodes = validCodesSetForGrade(args.grade);
@@ -24154,10 +24169,25 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
 
+      const basePred = predictUpcomingExam(args.grade, args.schoolName, now);
+      const dbSchoolMatch = !args.upcomingExamDate
+        ? findMatchingSchoolExamSchedule(
+            db as unknown as Parameters<typeof findMatchingSchoolExamSchedule>[0],
+            args.schoolName,
+            args.grade,
+            args.upcomingExamKind ?? basePred.examKind,
+          )
+        : null;
       const upcoming = predictUpcomingExam(args.grade, args.schoolName, now, {
-        examKind: args.upcomingExamKind,
-        examDate: args.upcomingExamDate,
+        examKind: args.upcomingExamKind ?? dbSchoolMatch?.examKind,
+        examDate: args.upcomingExamDate || dbSchoolMatch?.examDate,
       });
+      if (dbSchoolMatch?.note && !upcoming.schoolNote) {
+        upcoming.schoolNote = dbSchoolMatch.note;
+      }
+      const resolvedConfirmedTerm =
+        args.examDateConfirmedTerm?.trim() ||
+        (args.upcomingExamDate?.trim() ? `2026-2027:${upcoming.examKind}` : student.examDateConfirmedTerm || "");
 
       const roundedRecent = Math.round(args.recentMathScore * 10) / 10;
       const roundedTarget = clampTargetMathScore(roundedRecent, args.targetMathScore);
@@ -24193,6 +24223,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           progressAnchoredAt: now,
           upcomingExamKind: upcoming.examKind,
           upcomingExamDate: upcoming.examDate,
+          examDateConfirmedTerm: resolvedConfirmedTerm,
           examInterests: JSON.stringify(interests),
           commitmentCompleted: true,
           profileCompleted: true,
@@ -24245,6 +24276,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
+      ensureFeedbackAndSchoolExamsSchema(db);
 
       const grade = (student.grade ?? "").trim();
       if (grade !== "10" && grade !== "11" && grade !== "12") {
@@ -24503,6 +24535,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
+      ensureFeedbackAndSchoolExamsSchema(db);
       seedFormulaCards(db);
 
       const now = new Date();
@@ -24517,10 +24550,22 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const recentScore = student.recentMathScore ?? student.latestMathScore ?? null;
       const targetScore = student.targetMathScore ?? (recentScore !== null ? Math.min(10, Math.round((recentScore + 1) * 10) / 10) : 8);
 
+      const baseUpcoming = predictUpcomingExam(grade, schoolName, now);
+      const dbSchoolSchedule = !student.upcomingExamDate
+        ? findMatchingSchoolExamSchedule(
+            db as unknown as Parameters<typeof findMatchingSchoolExamSchedule>[0],
+            schoolName,
+            grade,
+            (student.upcomingExamKind as "GK1" | "HK1" | "GK2" | "HK2") || baseUpcoming.examKind,
+          )
+        : null;
       const upcoming = predictUpcomingExam(grade, schoolName, now, {
-        examKind: student.upcomingExamKind ?? "",
-        examDate: student.upcomingExamDate ?? "",
+        examKind: student.upcomingExamKind || dbSchoolSchedule?.examKind || "",
+        examDate: student.upcomingExamDate || dbSchoolSchedule?.examDate || "",
       });
+      if (dbSchoolSchedule?.note && !upcoming.schoolNote) {
+        upcoming.schoolNote = dbSchoolSchedule.note;
+      }
       const paced = computePacedLessonScope({
         grade,
         currentAlgebraCode: student.currentAlgebraCode ?? "",
@@ -25285,6 +25330,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
+      ensureFeedbackAndSchoolExamsSchema(db);
       seedFormulaCards(db);
 
       const now = new Date();
@@ -25299,10 +25345,22 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const stuSchoolKey = normalizeSchoolKey(schoolName);
       const stuProvKey = normalizeSchoolKey(province);
       const recentScore = student.recentMathScore ?? student.latestMathScore ?? null;
+      const baseUpcoming = predictUpcomingExam(grade, schoolName, now);
+      const dbSchoolSchedule = !student.upcomingExamDate
+        ? findMatchingSchoolExamSchedule(
+            db as unknown as Parameters<typeof findMatchingSchoolExamSchedule>[0],
+            schoolName,
+            grade,
+            (student.upcomingExamKind as "GK1" | "HK1" | "GK2" | "HK2") || baseUpcoming.examKind,
+          )
+        : null;
       const upcoming = predictUpcomingExam(grade, schoolName, now, {
-        examKind: student.upcomingExamKind ?? "",
-        examDate: student.upcomingExamDate ?? "",
+        examKind: student.upcomingExamKind || dbSchoolSchedule?.examKind || "",
+        examDate: student.upcomingExamDate || dbSchoolSchedule?.examDate || "",
       });
+      if (dbSchoolSchedule?.note && !upcoming.schoolNote) {
+        upcoming.schoolNote = dbSchoolSchedule.note;
+      }
 
       // 1) Nạp toàn bộ đề thư viện qua TƯỜNG LỬA KHỐI CỨNG & DUYỆT CÔNG KHAI
       ensureLibraryVisibilitySchema(db);
@@ -25909,6 +25967,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
+      ensureFeedbackAndSchoolExamsSchema(db);
 
       const stuProfile = profileOf(student);
       const studentGrade: GradeCode =
@@ -28102,6 +28161,361 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         shareable: true,
         slug,
         path: buildSharePath("cau-hoi", slug, args.calc),
+      };
+    },
+  }),
+
+  // =========================================================================
+  // ĐỢT 3/4: Xác nhận ngày thi 1 lần, Lịch thi động theo trường & Báo lỗi/Góp ý
+  // =========================================================================
+
+  confirmStudentExamDate: defineAction({
+    description: "Học sinh xác nhận ngày thi kỳ sắp tới 1 lần duy nhất (lưu examDateConfirmedTerm để không bật popup lại trong cùng kỳ; có thể sửa bất cứ lúc nào trên tab Hôm nay).",
+    request: z.object({
+      ...studentCredsInput,
+      upcomingExamKind: z.enum(["GK1", "HK1", "GK2", "HK2"]),
+      upcomingExamDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày thi cần có định dạng YYYY-MM-DD."),
+      termKey: z.string().trim().min(3).max(40),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      profile: studentProfileSchema,
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      await db
+        .update(schema.students)
+        .set({
+          upcomingExamKind: args.upcomingExamKind,
+          upcomingExamDate: args.upcomingExamDate,
+          examDateConfirmedTerm: args.termKey,
+        })
+        .where(eq(schema.students.id, student.id));
+      ctx.invalidateQueries();
+      const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
+      return {
+        ok: true as const,
+        profile: profileOf(updated ?? student),
+      };
+    },
+  }),
+
+  listSchoolExamSchedules: defineAction({
+    description: "Danh sách lịch thi riêng theo từng trường do Admin cấu hình (chỉ tự gợi ý nếu khớp đúng tên trường của học sinh).",
+    request: z.object({}),
+    response: z.object({
+      schedules: z.array(z.object({
+        id: z.number(),
+        schoolName: z.string(),
+        schoolKey: z.string(),
+        grade: z.enum(["all", "10", "11", "12"]),
+        examKind: z.enum(["GK1", "HK1", "GK2", "HK2"]),
+        examDate: z.string(),
+        note: z.string(),
+        updatedAt: z.number(),
+      })),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const schedules = listSchoolExamSchedulesRaw(
+        db as unknown as Parameters<typeof listSchoolExamSchedulesRaw>[0],
+      );
+      return { schedules };
+    },
+  }),
+
+  saveSchoolExamSchedule: defineAction({
+    description: "Admin thêm hoặc cập nhật lịch thi riêng cho một trường cụ thể (thay thế hoàn toàn việc hardcode tên trường trong code).",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      schoolName: z.string().trim().min(2).max(160),
+      grade: z.enum(["all", "10", "11", "12"]).default("all"),
+      examKind: z.enum(["GK1", "HK1", "GK2", "HK2"]),
+      examDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày thi cần có định dạng YYYY-MM-DD."),
+      note: z.string().trim().max(240).optional().default(""),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      id: z.number(),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      if (!acting.isOwner) throw new Error("Chỉ Quản trị viên (Admin) mới được cấu hình lịch thi theo trường.");
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      const schoolKey = normalizeSchoolScheduleKey(args.schoolName);
+      if (!schoolKey) throw new Error("Tên trường chưa hợp lệ.");
+      const nowMs = Date.now();
+      if (args.id) {
+        await db
+          .update(schema.schoolExamSchedules)
+          .set({
+            schoolName: args.schoolName,
+            schoolKey,
+            grade: args.grade,
+            examKind: args.examKind,
+            examDate: args.examDate,
+            note: args.note ?? "",
+            updatedAt: nowMs,
+          })
+          .where(eq(schema.schoolExamSchedules.id, args.id));
+        ctx.invalidateQueries();
+        return { ok: true as const, id: args.id };
+      }
+      const [inserted] = await db
+        .insert(schema.schoolExamSchedules)
+        .values({
+          schoolName: args.schoolName,
+          schoolKey,
+          grade: args.grade,
+          examKind: args.examKind,
+          examDate: args.examDate,
+          note: args.note ?? "",
+          updatedAt: nowMs,
+        })
+        .returning({ id: schema.schoolExamSchedules.id });
+      ctx.invalidateQueries();
+      return { ok: true as const, id: inserted?.id ?? 0 };
+    },
+  }),
+
+  deleteSchoolExamSchedule: defineAction({
+    description: "Admin xóa một lịch thi riêng theo trường.",
+    request: z.object({
+      id: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      if (!acting.isOwner) throw new Error("Chỉ Quản trị viên (Admin) mới được xóa lịch thi theo trường.");
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      await db.delete(schema.schoolExamSchedules).where(eq(schema.schoolExamSchedules.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  submitStudentFeedback: defineAction({
+    description: "Học sinh gửi báo lỗi câu hỏi / công thức / video hoặc góp ý cải tiến phần mềm (tự đính kèm targetKind, targetId và pageUrl).",
+    request: z.object({
+      ...studentCredsInput,
+      category: z.enum(["wrong_answer", "tex_display", "video_issue", "feature_idea", "other"]),
+      targetKind: z.enum(["bank_question", "library_question", "casio_skill", "solution_video", "app"]).default("app"),
+      targetId: z.number().int().positive().nullable().optional(),
+      pageUrl: z.string().trim().max(400).optional().default(""),
+      message: z.string().trim().min(3, "Em hãy nhập ngắn gọn nội dung cần báo lỗi hoặc góp ý (tối thiểu 3 ký tự).").max(2000),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      id: z.number(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      const [inserted] = await db
+        .insert(schema.studentFeedbackReports)
+        .values({
+          studentId: student.id,
+          category: args.category,
+          targetKind: args.targetKind,
+          targetId: args.targetId ?? null,
+          pageUrl: (args.pageUrl ?? "").slice(0, 400),
+          message: args.message,
+          status: "open",
+          adminNote: "",
+          createdAt: Date.now(),
+          resolvedAt: null,
+        })
+        .returning({ id: schema.studentFeedbackReports.id });
+      ctx.invalidateQueries();
+      return { ok: true as const, id: inserted?.id ?? 0 };
+    },
+  }),
+
+  listStudentFeedback: defineAction({
+    description: "Admin / Giáo viên xem danh sách báo lỗi & góp ý từ học sinh, kèm lọc theo trạng thái/phân loại và số lượng đang mở (openCount).",
+    request: z.object({
+      status: z.enum(["all", "open", "reviewing", "resolved"]).optional().default("all"),
+      category: z.enum(["all", "wrong_answer", "tex_display", "video_issue", "feature_idea", "other"]).optional().default("all"),
+      limit: z.number().int().min(1).max(200).optional().default(100),
+      offset: z.number().int().min(0).optional().default(0),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      openCount: z.number(),
+      totalCount: z.number(),
+      reports: z.array(z.object({
+        id: z.number(),
+        studentId: z.number(),
+        studentName: z.string(),
+        studentGrade: z.string(),
+        studentSchool: z.string(),
+        category: z.enum(["wrong_answer", "tex_display", "video_issue", "feature_idea", "other"]),
+        targetKind: z.enum(["bank_question", "library_question", "casio_skill", "solution_video", "app"]),
+        targetId: z.number().nullable(),
+        targetSummary: z.string(),
+        pageUrl: z.string(),
+        message: z.string(),
+        status: z.enum(["open", "reviewing", "resolved"]),
+        adminNote: z.string(),
+        createdAt: z.number(),
+        resolvedAt: z.number().nullable(),
+      })),
+    }),
+    async handler(ctx, args) {
+      await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+
+      const allRows = await db
+        .select({
+          id: schema.studentFeedbackReports.id,
+          studentId: schema.studentFeedbackReports.studentId,
+          category: schema.studentFeedbackReports.category,
+          targetKind: schema.studentFeedbackReports.targetKind,
+          targetId: schema.studentFeedbackReports.targetId,
+          pageUrl: schema.studentFeedbackReports.pageUrl,
+          message: schema.studentFeedbackReports.message,
+          status: schema.studentFeedbackReports.status,
+          adminNote: schema.studentFeedbackReports.adminNote,
+          createdAt: schema.studentFeedbackReports.createdAt,
+          resolvedAt: schema.studentFeedbackReports.resolvedAt,
+          studentName: schema.students.name,
+          studentGrade: schema.students.grade,
+          studentSchool: schema.students.schoolName,
+        })
+        .from(schema.studentFeedbackReports)
+        .leftJoin(schema.students, eq(schema.studentFeedbackReports.studentId, schema.students.id))
+        .orderBy(desc(schema.studentFeedbackReports.createdAt), desc(schema.studentFeedbackReports.id));
+
+      const openCount = allRows.filter((r) => r.status === "open").length;
+      const filtered = allRows.filter(
+        (r) =>
+          (args.status === "all" || r.status === args.status) &&
+          (args.category === "all" || r.category === args.category),
+      );
+      const pageRows = filtered.slice(args.offset, args.offset + args.limit);
+
+      // Tra nhanh tiêu đề/bài học cho targetId đang hiển thị trên trang hiện tại
+      const bankIds = [...new Set(pageRows.filter((r) => r.targetKind === "bank_question" && r.targetId).map((r) => r.targetId!))];
+      const libIds = [...new Set(pageRows.filter((r) => r.targetKind === "library_question" && r.targetId).map((r) => r.targetId!))];
+      const vidIds = [...new Set(pageRows.filter((r) => r.targetKind === "solution_video" && r.targetId).map((r) => r.targetId!))];
+      const skillIds = [...new Set(pageRows.filter((r) => r.targetKind === "casio_skill" && r.targetId).map((r) => r.targetId!))];
+
+      const bankMap = new Map<number, string>();
+      if (bankIds.length) {
+        const bRows = await db
+          .select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+          .from(schema.bankQuestions)
+          .where(inArray(schema.bankQuestions.id, bankIds));
+        for (const b of bRows) bankMap.set(b.id, `Câu NH #${b.id} · ${b.grade} · ${b.lesson}`);
+      }
+      const libMap = new Map<number, string>();
+      if (libIds.length) {
+        const lRows = await db
+          .select({ id: schema.libraryExamQuestions.id, examId: schema.libraryExamQuestions.examId, position: schema.libraryExamQuestions.position })
+          .from(schema.libraryExamQuestions)
+          .where(inArray(schema.libraryExamQuestions.id, libIds));
+        for (const l of lRows) libMap.set(l.id, `Câu đề TV #${l.id} (Đề #${l.examId}, Câu ${l.position})`);
+      }
+      const vidMap = new Map<number, string>();
+      if (vidIds.length) {
+        const vRows = await db
+          .select({ id: schema.solutionVideos.id, title: schema.solutionVideos.title })
+          .from(schema.solutionVideos)
+          .where(inArray(schema.solutionVideos.id, vidIds));
+        for (const v of vRows) vidMap.set(v.id, `Video #${v.id} · ${v.title}`);
+      }
+      const skillMap = new Map<number, string>();
+      if (skillIds.length) {
+        try {
+          const sRows = await db
+            .select({ id: schema.casioSkills.id, title: schema.casioSkills.title })
+            .from(schema.casioSkills)
+            .where(inArray(schema.casioSkills.id, skillIds));
+          for (const s of sRows) skillMap.set(s.id, `Bài bấm máy #${s.id} · ${s.title}`);
+        } catch {
+          // ignore
+        }
+      }
+
+      const reports = pageRows.map((r) => {
+        let targetSummary = "Chung / Ứng dụng";
+        if (r.targetKind === "bank_question") {
+          targetSummary = r.targetId ? (bankMap.get(r.targetId) ?? `Câu hỏi ngân hàng #${r.targetId}`) : "Câu hỏi ngân hàng";
+        } else if (r.targetKind === "library_question") {
+          targetSummary = r.targetId ? (libMap.get(r.targetId) ?? `Câu hỏi đề thư viện #${r.targetId}`) : "Câu hỏi đề thư viện";
+        } else if (r.targetKind === "solution_video") {
+          targetSummary = r.targetId ? (vidMap.get(r.targetId) ?? `Video bài giải #${r.targetId}`) : "Video bài giải";
+        } else if (r.targetKind === "casio_skill") {
+          targetSummary = r.targetId ? (skillMap.get(r.targetId) ?? `Bài hướng dẫn bấm máy #${r.targetId}`) : "Phòng bấm máy & Video";
+        }
+        return {
+          id: r.id,
+          studentId: r.studentId,
+          studentName: r.studentName ?? `Học sinh #${r.studentId}`,
+          studentGrade: r.studentGrade ?? "",
+          studentSchool: r.studentSchool ?? "",
+          category: r.category,
+          targetKind: r.targetKind,
+          targetId: r.targetId ?? null,
+          targetSummary,
+          pageUrl: r.pageUrl ?? "",
+          message: r.message,
+          status: r.status,
+          adminNote: r.adminNote ?? "",
+          createdAt: r.createdAt,
+          resolvedAt: r.resolvedAt ?? null,
+        };
+      });
+
+      return {
+        openCount,
+        totalCount: filtered.length,
+        reports,
+      };
+    },
+  }),
+
+  updateStudentFeedbackStatus: defineAction({
+    description: "Admin / Giáo viên cập nhật trạng thái xử lý và ghi chú phản hồi cho 1 báo lỗi / góp ý học sinh.",
+    request: z.object({
+      id: z.number().int().positive(),
+      status: z.enum(["open", "reviewing", "resolved"]),
+      adminNote: z.string().trim().max(1500).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      id: z.number(),
+      status: z.enum(["open", "reviewing", "resolved"]),
+      resolvedAt: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      const resolvedAt = args.status === "resolved" ? Date.now() : null;
+      await db
+        .update(schema.studentFeedbackReports)
+        .set({
+          status: args.status,
+          ...(args.adminNote !== undefined ? { adminNote: args.adminNote } : {}),
+          resolvedAt,
+        })
+        .where(eq(schema.studentFeedbackReports.id, args.id));
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        id: args.id,
+        status: args.status,
+        resolvedAt,
       };
     },
   }),

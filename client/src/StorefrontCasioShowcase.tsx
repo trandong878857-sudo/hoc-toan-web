@@ -80,7 +80,7 @@ const BENTO_SPOTLIGHTS: BentoSpotlightSpec[] = [
     fallbackKeys580: ["menu", "5", "1", "3"],
     fallbackKeys880: ["menu", "5", "1", "3"],
     fallbackExpected: "$d = \\dfrac{|5\\cdot 1 + (-5)\\cdot 0 + (-5)\\cdot 1|}{\\sqrt{5^2+(-5)^2+(-5)^2}} = 0$ (hai đường cắt nhau).",
-    fallbackTip: "Khi dùng trên Casio, bấm `Abs` (SHIFT + `(`) để lấy độ dài vectơ tích có hướng và trị tuyệt đối tử số.",
+    fallbackTip: "Khi dùng trên máy tính cầm tay, bấm `Abs` (SHIFT + `(`) để lấy độ dài vectơ tích có hướng và trị tuyệt đối tử số.",
   },
   {
     id: "thong-ke-ghep-nhom",
@@ -97,7 +97,7 @@ const BENTO_SPOTLIGHTS: BentoSpotlightSpec[] = [
     fallbackKeys580: ["shift", "menu", "cursor-down", "3", "1", "menu", "6", "1"],
     fallbackKeys880: ["menu", "6", "1"],
     fallbackExpected: "$\\bar{x} = 28$, $\\sigma_x^2 = 56$, $\\sigma_x \\approx 7{,}48$.",
-    fallbackTip: "SGK GDPT 2018 dùng phương sai mẫu ghép nhóm $s^2 = \\sigma_x^2$ (dòng $\\sigma_x^2$ trên Casio), không chép nhầm dòng $s_x^2$ chia $n-1$.",
+    fallbackTip: "SGK GDPT 2018 dùng phương sai mẫu ghép nhóm $s^2 = \\sigma_x^2$ (dòng $\\sigma_x^2$ trên máy tính), không chép nhầm dòng $s_x^2$ chia $n-1$.",
   },
   {
     id: "verify-luong-giac",
@@ -205,17 +205,17 @@ export function StorefrontCasioShowcase({
     : null;
 
   return (
-    <section className="bento-casio-showcase" aria-label="Tuyệt kỹ Casio Thực chiến 30s">
+    <section className="bento-casio-showcase" aria-label="Phòng bấm máy & Video Thực chiến 30s">
       <div className="bento-casio-header">
         <div>
           <span className="bento-casio-kicker">⚡ MIỄN PHÍ TRẢI NGHIỆM NGAY — KHÔNG CẦN ĐĂNG NHẬP</span>
-          <h2>⚡ Tuyệt kỹ Casio Thực chiến 30s — Cầm máy bấm thử ngay</h2>
+          <h2>⚡ Hướng dẫn Bấm máy Thực chiến 30s — Cầm máy bấm thử ngay</h2>
           <p>
-            Xem nhanh video 9:16 song ánh cho cả hai đời máy và bấm thử trực tiếp trên bàn phím giả lập Casio ngay trên trang này.
+            Xem nhanh video 9:16 cho cả 2 đời máy 580 &amp; 880 và bấm thử trực tiếp trên máy tính cầm tay ngay trên trang này.
           </p>
         </div>
         <div className="bento-casio-controls">
-          <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy Casio trải nghiệm">
+          <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy trải nghiệm">
             <button
               type="button"
               role="tab"
@@ -292,15 +292,15 @@ export function StorefrontCasioShowcase({
           );
         })}
 
-        {/* Ô 6: Bàn phím Giả lập Casio song song fx-580VN X | fx-880BTG */}
+        {/* Ô 6: Máy tính cầm tay 2 đời máy fx-580VN X | fx-880BTG */}
         <article className="bento-casio-card bento-casio-launchpad">
           <div className="bento-casio-card-top">
             <span className="bento-badge-grade">TRỰC TIẾP TRÊN WEB</span>
-            <span className="bento-badge-time">2 ĐỜI MÁY CASIO</span>
+            <span className="bento-badge-time">2 ĐỜI MÁY 580 &amp; 880</span>
           </div>
-          <h3>🧮 Bàn phím Giả lập Casio song song</h3>
+          <h3>🧮 Máy tính cầm tay trực tuyến</h3>
           <p className="bento-casio-desc">
-            Mở ngay máy ảo <b>fx-580VN X</b> hoặc <b>fx-880BTG</b> chạy mượt cùng màn hình, tự do bấm thử không cần cài app.
+            Mở ngay máy <b>fx-580VN X</b> hoặc <b>fx-880BTG</b> chạy mượt cùng màn hình, tự do bấm thử không cần cài app.
           </p>
           <div className="bento-launchpad-btns">
             <button

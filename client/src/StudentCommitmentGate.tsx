@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
@@ -8,7 +8,14 @@ import {
   catalogSchoolNames,
   schoolOptionsFor,
 } from "./ExamLibrary";
-import { CHAPTERS, currentSchoolWeek, nextMilestone, weekPlan, type GradeCode } from "./schoolYear";
+import {
+  formatBlueprintActionLabel,
+  getNearestSchoolExamTerm,
+  normalizeSchoolMatchKey,
+  SCHOOL_EXAM_TERM_LABELS,
+  type SchoolExamTermKind,
+} from "./examDates";
+import { CHAPTERS, currentSchoolWeek, weekPlan, type GradeCode } from "./schoolYear";
 import { formatActionError, toast } from "./Toast";
 
 type StudentProfile = ApiResponse<typeof api, "getStudentDashboard">["profile"];
@@ -139,20 +146,6 @@ function computeClientTargetLadder(rawRecent: number, chosenTarget?: number | nu
   return { recentScore: s, minTarget, maxTarget, recommendedTarget, presets, stages, activeTarget };
 }
 
-function toIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function milestoneIdToExamKind(id: "gk1" | "ck1" | "gk2" | "ck2"): "GK1" | "HK1" | "GK2" | "HK2" {
-  if (id === "gk1") return "GK1";
-  if (id === "ck1") return "HK1";
-  if (id === "gk2") return "GK2";
-  return "HK2";
-}
-
 function compressImageFileToDataUrl(file: File, maxWidth = 1280): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -181,7 +174,7 @@ function compressImageFileToDataUrl(file: File, maxWidth = 1280): Promise<string
   });
 }
 
-// ===== Hộp chụp / dán cấu trúc đề cương cô dặn (parseClassroomBlueprintWithAi) =====
+// ===== Hộp chụp / dán cấu trúc đề thi (parseClassroomBlueprintWithAi) =====
 export function BlueprintCaptureModal({
   open,
   onClose,
@@ -203,10 +196,19 @@ export function BlueprintCaptureModal({
   const [textNote, setTextNote] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [imageName, setImageName] = useState("");
+  const fallbackKind = getNearestSchoolExamTerm("11").kind;
   const [examKind, setExamKind] = useState<"KTTX" | "GK1" | "HK1" | "GK2" | "HK2" | "THPT">(
-    defaultExamKind ?? "HK1",
+    defaultExamKind ?? fallbackKind,
   );
   const [examDate, setExamDate] = useState(defaultExamDate ?? "");
+
+  useEffect(() => {
+    if (defaultExamKind) setExamKind(defaultExamKind);
+  }, [defaultExamKind]);
+
+  useEffect(() => {
+    if (defaultExamDate) setExamDate(defaultExamDate);
+  }, [defaultExamDate]);
 
   const parseMutation = useMutation({
     mutationFn: () =>
@@ -254,20 +256,20 @@ export function BlueprintCaptureModal({
       className="profile-onboarding-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Gửi cấu trúc đề cương thầy cô dặn"
+      aria-label={`Gửi cấu trúc bài thi ${examKind}`}
       onClick={(e) => {
         if (e.target === e.currentTarget && !parseMutation.isPending) onClose();
       }}
     >
       <section className="profile-onboarding-panel blueprint-modal-panel">
         <div className="blueprint-modal-head">
-          <h2>📸 Gửi cấu trúc đề cương cô dặn</h2>
+          <h2>📸 Gửi cấu trúc bài thi {examKind}</h2>
           <button type="button" className="text-button" onClick={onClose} disabled={parseMutation.isPending}>
             Đóng
           </button>
         </div>
         <p className="form-note">
-          Chụp tờ đề cương hoặc dán 1 dòng tin nhắn Zalo thầy cô dặn — hệ thống tự dựng đúng khung ôn thi cho em.
+          Chụp tờ đề cương hoặc dán 1 dòng tin nhắn giáo viên gửi — hệ thống tự dựng đúng khung ôn thi cho em.
         </p>
 
         <div className="blueprint-inline-grid">
@@ -397,20 +399,35 @@ export function StudentCommitmentGate({
   );
   const [interests, setInterests] = useState<string[]>(profile.examInterests ?? []);
 
-  const predictedMilestone = useMemo(
-    () => nextMilestone(grade, new Date(), school),
-    [grade, school],
-  );
-  const [upcomingExamKind, setUpcomingExamKind] = useState<"GK1" | "HK1" | "GK2" | "HK2">(() => {
+  const schoolSchedulesQuery = useQuery({
+    queryKey: ["school-exam-schedules"],
+    queryFn: () => api.listSchoolExamSchedules({}),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const nearestTerm = useMemo(() => getNearestSchoolExamTerm(grade), [grade]);
+  const [upcomingExamKind, setUpcomingExamKind] = useState<SchoolExamTermKind>(() => {
     const k = (profile.upcomingExamKind ?? "").toUpperCase();
     if (k === "GK1" || k === "HK1" || k === "GK2" || k === "HK2") return k;
-    return predictedMilestone ? milestoneIdToExamKind(predictedMilestone.id) : "HK1";
+    return nearestTerm.kind;
   });
+
+  const matchedAdminSchedule = useMemo(() => {
+    const list = schoolSchedulesQuery.data?.schedules ?? [];
+    const stuKey = normalizeSchoolMatchKey(school);
+    if (!stuKey) return null;
+    const byTerm = list.filter(
+      (item) =>
+        item.examKind === upcomingExamKind &&
+        item.schoolKey &&
+        (stuKey === item.schoolKey || stuKey.includes(item.schoolKey) || item.schoolKey.includes(stuKey)),
+    );
+    return byTerm.find((item) => item.grade === grade) ?? byTerm.find((item) => item.grade === "all") ?? null;
+  }, [schoolSchedulesQuery.data?.schedules, school, upcomingExamKind, grade]);
+
   const [upcomingExamDate, setUpcomingExamDate] = useState(
-    profile.upcomingExamDate ||
-      (predictedMilestone
-        ? toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start)
-        : ""),
+    profile.upcomingExamDate || nearestTerm.defaultDateIso,
   );
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [formError, setFormError] = useState("");
@@ -442,11 +459,9 @@ export function StudentCommitmentGate({
     const est = estimateDefaultAnchor(nextGrade);
     setAlgebraCode(est.algebra);
     setGeometryCode(est.geometry);
-    const ms = nextMilestone(nextGrade, new Date(), school);
-    if (ms) {
-      setUpcomingExamKind(milestoneIdToExamKind(ms.id));
-      setUpcomingExamDate(toIsoDate(ms.mathExamDate ?? ms.start));
-    }
+    const nextNearest = getNearestSchoolExamTerm(nextGrade);
+    setUpcomingExamKind(nextNearest.kind);
+    setUpcomingExamDate(nextNearest.defaultDateIso);
   };
 
   const handleProvinceChange = (next: string) => {
@@ -551,6 +566,7 @@ export function StudentCommitmentGate({
         currentGeometryCode: startOfYear ? undefined : geometryCode,
         upcomingExamKind,
         upcomingExamDate: upcomingExamDate.trim() || undefined,
+        examDateConfirmedTerm: upcomingExamDate.trim() ? nearestTerm.termKey : undefined,
         examInterests: (grade === "12" ? interests : []) as ("tn" | "vact" | "dgnl")[],
       });
       if (mode === "edit" && name.trim() && name.trim() !== (studentName ?? "").trim()) {
@@ -586,7 +602,7 @@ export function StudentCommitmentGate({
     onError: (err) => setFormError(formatActionError(err)),
   });
 
-  const hasSchoolVerifiedDate = Boolean(predictedMilestone?.schoolOverride || predictedMilestone?.note);
+  const blueprintLabel = formatBlueprintActionLabel(upcomingExamKind, grade);
 
   return (
     <div
@@ -831,28 +847,27 @@ export function StudentCommitmentGate({
               </label>
             </div>
             <div className="commitment-chip-row">
-              {hasSchoolVerifiedDate && predictedMilestone ? (
+              {matchedAdminSchedule ? (
                 <button
                   type="button"
                   className="active"
                   onClick={() => {
-                    setUpcomingExamKind(milestoneIdToExamKind(predictedMilestone.id));
-                    setUpcomingExamDate(toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start));
+                    setUpcomingExamKind(matchedAdminSchedule.examKind);
+                    setUpcomingExamDate(matchedAdminSchedule.examDate);
                   }}
                 >
-                  ✓ Áp dụng lịch {school || "trường em"} ({toIsoDate(predictedMilestone.mathExamDate ?? predictedMilestone.start).slice(5).split("-").reverse().join("/")})
+                  ✓ Áp dụng lịch {matchedAdminSchedule.schoolName} ({matchedAdminSchedule.examDate.slice(5).split("-").reverse().join("/")})
                 </button>
               ) : null}
               <button
                 type="button"
                 onClick={() => {
-                  if (predictedMilestone) {
-                    setUpcomingExamKind(milestoneIdToExamKind(predictedMilestone.id));
-                    setUpcomingExamDate(toIsoDate(predictedMilestone.start));
-                  }
+                  const est = getNearestSchoolExamTerm(grade);
+                  setUpcomingExamKind(est.kind);
+                  setUpcomingExamDate(est.defaultDateIso);
                 }}
               >
-                Trường chưa báo — Tự dự đoán sớm 1 tuần
+                Trường chưa báo — Dùng ngày dự kiến
               </button>
               <button
                 type="button"
@@ -860,13 +875,13 @@ export function StudentCommitmentGate({
                   if (!profile.grade) {
                     toast.info(
                       "Lưu nhanh khối trước",
-                      "Em bấm Chốt mục tiêu trước hoặc vào thẳng nút Gửi cấu trúc cô dặn ở màn Hôm nay nhé.",
+                      `Em bấm Chốt mục tiêu trước hoặc vào thẳng nút ${blueprintLabel} ở màn Hôm nay nhé.`,
                     );
                   }
                   setBlueprintOpen(true);
                 }}
               >
-                📸 Chụp cấu trúc cô giao
+                📸 {blueprintLabel}
               </button>
             </div>
           </div>
@@ -906,6 +921,191 @@ export function StudentCommitmentGate({
         defaultExamKind={upcomingExamKind}
         defaultExamDate={upcomingExamDate}
       />
+    </div>
+  );
+}
+
+// ===== Popup bắt buộc nhập ngày thi 1 lần duy nhất cho kỳ sắp tới (và mở sửa lại ở mục Kế hoạch ôn tab Hôm nay) =====
+export function StudentExamDateModal({
+  open,
+  mandatory = false,
+  grade,
+  schoolName,
+  initialExamKind,
+  initialExamDate,
+  accessCode,
+  sessionToken,
+  onDone,
+  onClose,
+}: {
+  open: boolean;
+  mandatory?: boolean;
+  grade: string;
+  schoolName?: string;
+  initialExamKind?: string;
+  initialExamDate?: string;
+  accessCode?: string;
+  sessionToken?: string;
+  onDone: () => void;
+  onClose?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const safeGrade: GradeCode = grade === "10" || grade === "11" || grade === "12" ? grade : "11";
+  const nearest = useMemo(() => getNearestSchoolExamTerm(safeGrade), [safeGrade]);
+
+  const schedulesQuery = useQuery({
+    queryKey: ["school-exam-schedules"],
+    queryFn: () => api.listSchoolExamSchedules({}),
+    enabled: open,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const [examKind, setExamKind] = useState<SchoolExamTermKind>(() => {
+    const k = String(initialExamKind ?? "").toUpperCase();
+    if (k === "GK1" || k === "HK1" || k === "GK2" || k === "HK2") return k;
+    return nearest.kind;
+  });
+
+  const matchedAdminSchedule = useMemo(() => {
+    const list = schedulesQuery.data?.schedules ?? [];
+    const stuKey = normalizeSchoolMatchKey(schoolName ?? "");
+    if (!stuKey) return null;
+    const matches = list.filter(
+      (item) =>
+        item.examKind === examKind &&
+        item.schoolKey &&
+        (stuKey === item.schoolKey || stuKey.includes(item.schoolKey) || item.schoolKey.includes(stuKey)),
+    );
+    return matches.find((item) => item.grade === safeGrade) ?? matches.find((item) => item.grade === "all") ?? null;
+  }, [schedulesQuery.data?.schedules, schoolName, examKind, safeGrade]);
+
+  const [examDate, setExamDate] = useState(() => {
+    if (initialExamDate && /^\d{4}-\d{2}-\d{2}$/.test(initialExamDate)) return initialExamDate;
+    return nearest.defaultDateIso;
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    if (matchedAdminSchedule && !initialExamDate) {
+      setExamDate(matchedAdminSchedule.examDate);
+    }
+  }, [open, matchedAdminSchedule, initialExamDate]);
+
+  const confirmMut = useMutation({
+    mutationFn: () =>
+      api.confirmStudentExamDate({
+        accessCode: accessCode || undefined,
+        sessionToken: sessionToken || undefined,
+        upcomingExamKind: examKind,
+        upcomingExamDate: examDate,
+        termKey: nearest.termKey,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-today-hub"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-review-hub"] }),
+      ]);
+      toast.success(
+        "Đã chốt lịch ôn thi!",
+        `Hệ thống sẽ canh lộ trình theo kỳ ${SCHOOL_EXAM_TERM_LABELS[examKind]} (${examDate.split("-").reverse().join("/")}).`,
+      );
+      onDone();
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được ngày thi"),
+  });
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="profile-onboarding-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Xác nhận ngày thi sắp tới"
+      onClick={(e) => {
+        if (!mandatory && e.target === e.currentTarget && !confirmMut.isPending) onClose?.();
+      }}
+    >
+      <section className="profile-onboarding-panel exam-date-modal-panel">
+        <div className="blueprint-modal-head">
+          <div>
+            <span className="commitment-kicker">
+              {mandatory ? "XÁC NHẬN 1 LẦN DUY NHẤT" : "KẾ HOẠCH ÔN TẬP"}
+            </span>
+            <h2>📅 Ngày thi {SCHOOL_EXAM_TERM_LABELS[examKind]} của em</h2>
+          </div>
+          {!mandatory && onClose ? (
+            <button type="button" className="text-button" onClick={onClose} disabled={confirmMut.isPending}>
+              Đóng
+            </button>
+          ) : null}
+        </div>
+
+        <p className="form-note">
+          Nhập ngày thi 1 lần để hệ thống tự xếp lộ trình ôn đúng hạn cho em. Em có thể sửa lại bất cứ lúc nào ở mục Kế hoạch ôn trên tab Hôm nay.
+        </p>
+
+        <div className="commitment-two-col">
+          <label className="field">
+            <span>Kỳ kiểm tra sắp tới</span>
+            <select
+              value={examKind}
+              onChange={(e) => setExamKind(e.target.value as SchoolExamTermKind)}
+            >
+              {(Object.keys(SCHOOL_EXAM_TERM_LABELS) as SchoolExamTermKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {k} — {SCHOOL_EXAM_TERM_LABELS[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Ngày thi dự kiến</span>
+            <input
+              type="date"
+              required
+              value={examDate}
+              onChange={(e) => setExamDate(e.target.value)}
+            />
+          </label>
+        </div>
+
+        {matchedAdminSchedule ? (
+          <div className="commitment-chip-row">
+            <button
+              type="button"
+              className="active"
+              onClick={() => {
+                setExamKind(matchedAdminSchedule.examKind);
+                setExamDate(matchedAdminSchedule.examDate);
+              }}
+            >
+              ✓ Lịch {matchedAdminSchedule.schoolName}: {matchedAdminSchedule.examDate.split("-").reverse().join("/")}
+            </button>
+          </div>
+        ) : null}
+
+        {confirmMut.error ? <p className="error">{formatActionError(confirmMut.error)}</p> : null}
+
+        <div className="row-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={confirmMut.isPending || !/^\d{4}-\d{2}-\d{2}$/.test(examDate)}
+            onClick={() => confirmMut.mutate()}
+          >
+            {confirmMut.isPending ? "Đang lưu…" : "✓ Xác nhận ngày thi"}
+          </button>
+          {!mandatory && onClose ? (
+            <button type="button" className="secondary" disabled={confirmMut.isPending} onClick={onClose}>
+              Hủy
+            </button>
+          ) : null}
+        </div>
+      </section>
     </div>
   );
 }

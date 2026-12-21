@@ -17,6 +17,7 @@ import {
 } from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText";
 import { ShareFrameButton } from "./ShareFrameButton";
+import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import { openStudentPlusModal } from "./StudentPlusModal";
 import { toast } from "./Toast";
 
@@ -156,7 +157,7 @@ function StudentCasioSkillCard({
           ) : null}
           <div className="casio-lock-cta-box">
             <p className="form-note" style={{ margin: 0 }}>
-              Chuyên đề Thực chiến phòng thi gồm video dọc 9:16 song ánh 580/880, chuỗi phím bấm đầy đủ và đèn dẫn phím trực tiếp.
+              Chuyên đề Thực chiến phòng thi gồm video dọc 9:16 cho cả 2 đời máy 580 &amp; 880, chuỗi phím bấm đầy đủ và đèn dẫn phím trực tiếp.
             </p>
             <div className="row-actions" style={{ flexWrap: "wrap", marginTop: 8 }}>
               {remainingFreeUnlocksToday > 0 ? (
@@ -176,7 +177,7 @@ function StudentCasioSkillCard({
                 className={remainingFreeUnlocksToday > 0 ? "secondary" : "primary"}
                 onClick={() =>
                   openStudentPlusModal(
-                    "Nâng cấp Học Tốt Plus để mở trọn bộ chuyên đề bấm máy Casio Thực chiến 580 & 880 không giới hạn.",
+                    "Nâng cấp Học Tốt Plus để mở trọn bộ chuyên đề bấm máy Thực chiến 580 & 880 không giới hạn.",
                   )
                 }
               >
@@ -285,6 +286,11 @@ function StudentCasioSkillCard({
               stemTex={skill.promptTex}
               compact
             />
+            <StudentFeedbackButton
+              targetKind="casio_skill"
+              targetId={skill.id}
+              contextLabel={`Bài hướng dẫn bấm máy: ${skill.title}`}
+            />
           </div>
         </>
       )}
@@ -293,24 +299,27 @@ function StudentCasioSkillCard({
 }
 
 /**
- * Điểm chạm 1: Khối "🧮 Phòng bấm máy & Video Casio song ánh" đặt ngay đầu tab Ôn tập của Học sinh.
+ * Khối "🧮 Phòng bấm máy & Video" đặt trong bản đồ tổng quan 3 mục của tab Ôn tập.
+ * Mặc định thu gọn khi học sinh vừa mở tab Ôn tập; bấm tiêu đề để xổ chi tiết.
  */
 export function StudentCasioVideoHub({
   studentGrade,
   searchQuery,
   accessCode,
   sessionToken,
+  defaultCollapsed = true,
 }: {
   studentGrade: "10" | "11" | "12";
   searchQuery: string;
   accessCode?: string;
   sessionToken?: string;
+  defaultCollapsed?: boolean;
 }) {
   const casioVisible = useCasioEnabled();
   const queryClient = useQueryClient();
   const [gradeFilter, setGradeFilter] = useState<"all" | "10" | "11" | "12">(studentGrade);
   const [preferredModel, setPreferredModelState] = useState<CasioModel>(() => getPreferredCasioModel());
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [expandedAll, setExpandedAll] = useState(false);
 
   useEffect(() => {
@@ -374,56 +383,58 @@ export function StudentCasioVideoHub({
 
   if (!casioVisible) return null;
 
+  const isExpanded = Boolean(qNorm) || !collapsed;
   const visibleSkills =
     qNorm || expandedAll ? filteredSkills : filteredSkills.slice(0, 4);
   const remainingUnlocks = catalog.data?.remainingFreeUnlocksToday ?? 0;
 
   return (
     <section className="data-panel review-section-card student-casio-hub-card">
-      <div className="panel-head student-casio-hub-head">
-        <div>
-          <h2>🧮 Phòng bấm máy &amp; Video Casio song ánh</h2>
+      <button
+        type="button"
+        className="review-overview-toggle"
+        aria-expanded={isExpanded}
+        onClick={() => setCollapsed((v) => !v)}
+      >
+        <div className="review-overview-copy">
+          <h2>🧮 Phòng bấm máy &amp; Video</h2>
           <span>
             {allSkills.length > 0
-              ? `${allSkills.length} chuyên đề (580VN X & 880BTG) · Chọn đúng đời máy em đang dùng`
-              : "Đang tải kho video bấm máy Casio 580 & 880…"}
+              ? `${allSkills.length} bài hướng dẫn 2 đời máy 580 & 880 · Chọn đúng máy em đang dùng`
+              : "Hướng dẫn bấm máy 2 đời máy 580 & 880 kèm video minh họa"}
           </span>
         </div>
-        <div className="student-casio-hub-controls">
-          <div className="casio-model-tabs" role="tablist" aria-label="Đời máy Casio mặc định">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={preferredModel === "580"}
-              className={preferredModel === "580" ? "active" : ""}
-              onClick={() => handleModelChange("580")}
-            >
-              fx-580VN X
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={preferredModel === "880"}
-              className={preferredModel === "880" ? "active" : ""}
-              onClick={() => handleModelChange("880")}
-            >
-              fx-880BTG
-            </button>
-          </div>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setCollapsed((v) => !v)}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? "Mở rộng ▾" : "Thu gọn ▴"}
-          </button>
-        </div>
-      </div>
+        <span className="review-overview-arrow" aria-hidden="true">
+          {isExpanded ? "▴" : "▾"}
+        </span>
+      </button>
 
-      {!collapsed ? (
+      {isExpanded ? (
         <>
-          <div className="student-casio-grade-bar" role="tablist" aria-label="Lọc chuyên đề Casio theo khối">
+          <div className="student-casio-hub-controls" style={{ marginTop: 10 }}>
+            <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy cầm tay">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={preferredModel === "580"}
+                className={preferredModel === "580" ? "active" : ""}
+                onClick={() => handleModelChange("580")}
+              >
+                fx-580VN X
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={preferredModel === "880"}
+                className={preferredModel === "880" ? "active" : ""}
+                onClick={() => handleModelChange("880")}
+              >
+                fx-880BTG
+              </button>
+            </div>
+          </div>
+
+          <div className="student-casio-grade-bar" role="tablist" aria-label="Lọc bài hướng dẫn bấm máy theo khối">
             {(
               [
                 { key: "10", label: "Toán 10" },
@@ -452,10 +463,10 @@ export function StudentCasioVideoHub({
           </div>
 
           {catalog.isPending ? (
-            <p className="loading">Đang tải chuyên đề Casio…</p>
+            <p className="loading">Đang tải danh sách bài bấm máy…</p>
           ) : visibleSkills.length === 0 ? (
             <p className="review-empty-line">
-              Không tìm thấy chuyên đề Casio phù hợp với bộ lọc hiện tại.
+              Không tìm thấy bài hướng dẫn bấm máy phù hợp với bộ lọc hiện tại.
             </p>
           ) : (
             <>
@@ -481,7 +492,7 @@ export function StudentCasioVideoHub({
                   >
                     {expandedAll
                       ? "Thu gọn bớt"
-                      : `Xem tất cả chuyên đề ${gradeFilter === "all" ? "cả 3 khối" : `khối ${gradeFilter}`} (${filteredSkills.length} bài)`}
+                      : `Xem tất cả bài bấm máy ${gradeFilter === "all" ? "cả 3 khối" : `khối ${gradeFilter}`} (${filteredSkills.length} bài)`}
                   </button>
                 </div>
               ) : null}
@@ -520,7 +531,7 @@ export function ChapterCasioSkillsBlock({
         accessCode: accessCode || undefined,
       }),
     onSuccess: () => {
-      toast.success("Đã mở khóa chuyên đề Casio hôm nay");
+      toast.success("Đã mở khóa bài hướng dẫn bấm máy hôm nay");
       void queryClient.invalidateQueries({ queryKey: ["student-review-hub"] });
       void queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
       void queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
@@ -537,8 +548,8 @@ export function ChapterCasioSkillsBlock({
   return (
     <div className="review-subblock">
       <div className="chapter-casio-head">
-        <h4>🧮 Kỹ năng bấm máy chương này ({skills.length})</h4>
-        <div className="casio-model-tabs" role="tablist" aria-label="Đời máy Casio trong chương">
+        <h4>🧮 Hướng dẫn bấm máy chương này ({skills.length})</h4>
+        <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy cầm tay">
           {(["580", "880"] as const).map((m) => (
             <button
               key={m}
@@ -598,7 +609,7 @@ export function ChapterCasioSkillsBlock({
                       type="button"
                       className="secondary"
                       onClick={() =>
-                        openStudentPlusModal("Nâng cấp Học Tốt Plus để mở trọn bộ kỹ năng bấm máy Casio Thực chiến.")
+                        openStudentPlusModal("Nâng cấp Học Tốt Plus để mở trọn bộ hướng dẫn bấm máy Thực chiến.")
                       }
                     >
                       Mở với Học Tốt Plus
@@ -746,7 +757,7 @@ export function CasioDrawerVideoModal({
       className="casio-ref-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Tra cứu nhanh Video mẫu & Đèn dẫn phím Casio"
+      aria-label="Tra cứu nhanh Video mẫu & Hướng dẫn bấm máy"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -754,7 +765,7 @@ export function CasioDrawerVideoModal({
       <div className="casio-ref-modal casio-drawer-video-modal">
         <div className="casio-ref-modal-head">
           <div>
-            <h3>🎬 Video mẫu &amp; Đèn dẫn phím Casio</h3>
+            <h3>🎬 Video mẫu &amp; Hướng dẫn bấm máy</h3>
             <p className="form-note" style={{ margin: "2px 0 0" }}>
               Tra cứu nhanh ngay khi đang làm bài — không làm mất đáp án em đã chọn.
             </p>
@@ -784,7 +795,7 @@ export function CasioDrawerVideoModal({
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="Gõ từ khóa: tích phân, tiệm cận, phương sai, mặt phẳng, đạo hàm…"
-              aria-label="Lọc nhanh chuyên đề Casio"
+              aria-label="Lọc nhanh bài hướng dẫn bấm máy"
             />
             <div className="casio-model-tabs" role="tablist">
               {(["580", "880"] as const).map((m) => (
@@ -799,7 +810,7 @@ export function CasioDrawerVideoModal({
                     setPreferredCasioModel(m);
                   }}
                 >
-                  {m === "580" ? "580VN X" : "880BTG"}
+                  {m === "580" ? "fx-580VN X" : "fx-880BTG"}
                 </button>
               ))}
             </div>
@@ -808,10 +819,10 @@ export function CasioDrawerVideoModal({
           {catalog.isPending ? (
             <p className="loading">Đang tải danh sách video mẫu…</p>
           ) : filtered.length === 0 ? (
-            <p className="form-note">Không có chuyên đề nào khớp từ khóa "{keyword}".</p>
+            <p className="form-note">Không có bài hướng dẫn nào khớp từ khóa "{keyword}".</p>
           ) : (
             <div className="casio-drawer-modal-split">
-              <div className="casio-drawer-modal-list" role="listbox" aria-label="Danh sách chuyên đề Casio">
+              <div className="casio-drawer-modal-list" role="listbox" aria-label="Danh sách bài hướng dẫn bấm máy">
                 {filtered.map((s) => {
                   const selected = activeSkill?.code === s.code;
                   return (
@@ -874,7 +885,7 @@ export function CasioDrawerVideoModal({
                             className="secondary"
                             onClick={() => {
                               onClose();
-                              openStudentPlusModal("Mở trọn bộ chuyên đề Casio Thực chiến 580/880 với Học Tốt Plus.");
+                              openStudentPlusModal("Mở trọn bộ hướng dẫn bấm máy Thực chiến 580 & 880 với Học Tốt Plus.");
                             }}
                           >
                             Nâng cấp Học Tốt Plus

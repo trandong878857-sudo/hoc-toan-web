@@ -856,7 +856,7 @@ const TERM_LABELS: Record<"GK1" | "HK1" | "GK2" | "HK2", string> = {
 
 export function predictUpcomingExam(
   grade: GradeCode,
-  schoolName: string,
+  _schoolName: string,
   now: Date = new Date(),
   override?: { examKind?: string; examDate?: string },
 ): PredictedExamInfo {
@@ -879,9 +879,7 @@ export function predictUpcomingExam(
     }
   }
 
-  // Lịch mặc định Tây Ninh 2026–2027 (đã lùi sớm 1 tuần an toàn khớp client/src/schoolYear.ts)
-  const schoolKey = normalizeSchoolKey(schoolName);
-  const isHlk = schoolKey.includes("hoang le kha");
+  // Lịch mặc định năm học 2026–2027 (lịch riêng theo trường do Admin cấu hình trong bảng school_exam_schedules).
   const is12 = grade === "12";
 
   const milestones: Array<{
@@ -893,13 +891,9 @@ export function predictUpcomingExam(
     { kind: "GK1", startIso: "2026-10-19", endIso: "2026-10-31", note: "" },
     {
       kind: "HK1",
-      startIso: isHlk ? "2026-12-28" : "2026-12-28",
-      endIso: isHlk ? "2026-12-29" : "2027-01-09",
-      note: isHlk
-        ? is12
-          ? "Môn Toán: Sáng Thứ Hai 28/12 (7h25 · 90 phút)"
-          : "Môn Toán: Sáng Thứ Hai 28/12 (7h25 · 60 phút)"
-        : "",
+      startIso: "2026-12-28",
+      endIso: "2027-01-09",
+      note: "",
     },
     {
       kind: "GK2",

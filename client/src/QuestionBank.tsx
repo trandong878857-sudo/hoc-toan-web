@@ -17,6 +17,7 @@ import { lessonsForExamPeriod, nextMilestone, type GradeCode } from "./schoolYea
 import { ExamLibrary } from "./ExamLibrary";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp"; // Đợt 2 (05/12): tab "Thư viện đề" gộp vào mục Ngân hàng — ExamLibrary ở file riêng nên không tạo vòng import tròn (panel chia sẻ đã tách sang ./ExamSharePanels)
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
+import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import {
   CasioSkillReferenceStrip,
   CasioSkillsManagerPanel,
@@ -5286,7 +5287,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
         {showCasio && casioList.length > 0 ? (
           <section>
             <header>
-              <h3>🧮 Chuyên đề bấm máy Casio song ánh (fx-580VN X &amp; fx-880BTG)</h3>
+              <h3>🧮 Chuyên đề bấm máy 2 đời máy (fx-580VN X &amp; fx-880BTG)</h3>
               <span>{casioList.length} chuyên đề · {casioClipCount} video</span>
             </header>
             <div className="casio-twin-video-grid">
@@ -5541,6 +5542,13 @@ export function SolutionVideoCenterPlayer({ videoId, accessCode, sessionToken, w
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={bookmarkPath} fill={saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>
         <span>{saved ? "Đã lưu" : "Lưu"}</span>
       </button>
+      <StudentFeedbackButton
+        targetKind="solution_video"
+        targetId={video.id}
+        contextLabel={`Video #${video.id} · ${video.title}`}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+      />
     </div> : <p className="like-count-line"><span aria-hidden="true">♥</span> {likeCount} lượt thả tim từ học sinh</p>}
     <VideoDetail video={video} />
     {loggedIn ? <div className="watch-actions">{done ? <span className="watch-done">✓ Đã xem xong video này — hệ thống tự ghi nhận khi em xem đủ 80% thời lượng</span> : <span className="watch-auto-note">Hệ thống tự tính là đã xem xong khi em xem đủ 80% thời lượng video — không cần bấm nút nào; nhiệm vụ xem video này (nếu có) cũng tự hoàn thành.</span>}</div> : null}

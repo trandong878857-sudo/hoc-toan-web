@@ -1,0 +1,529 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import { SCHOOL_EXAM_TERM_LABELS, type SchoolExamTermKind } from "./examDates";
+import { formatActionError, toast } from "./Toast";
+
+export type FeedbackCategory =
+  | "wrong_answer"
+  | "tex_display"
+  | "video_issue"
+  | "feature_idea"
+  | "other";
+
+export type FeedbackTargetKind =
+  | "bank_question"
+  | "library_question"
+  | "casio_skill"
+  | "solution_video"
+  | "app";
+
+export type FeedbackStatus = "open" | "reviewing" | "resolved";
+
+export const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {
+  wrong_answer: "Sai đáp án / lời giải",
+  tex_display: "Lỗi hiển thị công thức toán",
+  video_issue: "Video không phát / lỗi hình tiếng",
+  feature_idea: "Góp ý tính năng mới",
+  other: "Khác",
+};
+
+export const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
+  open: "Mới gửi",
+  reviewing: "Đang kiểm tra",
+  resolved: "Đã xử lý",
+};
+
+function defaultCategoryForTarget(targetKind: FeedbackTargetKind): FeedbackCategory {
+  if (targetKind === "solution_video" || targetKind === "casio_skill") return "video_issue";
+  if (targetKind === "bank_question" || targetKind === "library_question") return "wrong_answer";
+  return "feature_idea";
+}
+
+function readStoredStudentCreds(
+  accessCode?: string,
+  sessionToken?: string,
+): { accessCode?: string; sessionToken?: string } {
+  if (sessionToken || accessCode) {
+    return {
+      sessionToken: sessionToken || undefined,
+      accessCode: accessCode || undefined,
+    };
+  }
+  try {
+    const s = window.localStorage.getItem("ht-student-session") ?? "";
+    const c = window.localStorage.getItem("ht-student-code") ?? "";
+    return {
+      sessionToken: s || undefined,
+      accessCode: c || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Nút nhỏ gọn "🚩 Báo lỗi / Góp ý" gắn tại 3 điểm chạm của Học sinh:
+ * 1) Cuối khung lời giải câu hỏi (bank_question / library_question)
+ * 2) Trong khung xem video (solution_video / casio_skill)
+ * 3) Trong menu Tài khoản / Hồ sơ học sinh (app)
+ */
+export function StudentFeedbackButton({
+  targetKind,
+  targetId,
+  contextLabel,
+  accessCode,
+  sessionToken,
+  compact = true,
+  label = "🚩 Báo lỗi / Góp ý",
+  className = "",
+}: {
+  targetKind: FeedbackTargetKind;
+  targetId?: number | null;
+  contextLabel?: string;
+  accessCode?: string;
+  sessionToken?: string;
+  compact?: boolean;
+  label?: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState<FeedbackCategory>(() => defaultCategoryForTarget(targetKind));
+  const [message, setMessage] = useState("");
+  const creds = readStoredStudentCreds(accessCode, sessionToken);
+  const loggedIn = Boolean(creds.sessionToken || creds.accessCode);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const submitMut = useMutation({
+    mutationFn: () =>
+      api.submitStudentFeedback({
+        ...creds,
+        category,
+        targetKind,
+        targetId: targetId ?? null,
+        pageUrl: typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "",
+        message: message.trim(),
+      }),
+    onSuccess: () => {
+      toast.success("Cảm ơn em đã góp ý!", "Báo lỗi / góp ý đã được gửi tới thầy cô & quản trị viên để kiểm tra.");
+      setMessage("");
+      setOpen(false);
+    },
+    onError: (err) => toast.fromError(err, "Chưa gửi được góp ý"),
+  });
+
+  if (!loggedIn) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`student-feedback-trigger${compact ? " is-compact" : ""} ${className}`.trim()}
+        onClick={(e) => {
+          e.stopPropagation();
+          setCategory(defaultCategoryForTarget(targetKind));
+          setOpen(true);
+        }}
+      >
+        {label}
+      </button>
+
+      {open ? (
+        <div
+          className="profile-onboarding-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Báo lỗi hoặc góp ý"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitMut.isPending) setOpen(false);
+          }}
+        >
+          <section className="profile-onboarding-panel feedback-modal-panel">
+            <div className="blueprint-modal-head">
+              <h2>🚩 Báo lỗi / Góp ý</h2>
+              <button
+                type="button"
+                className="text-button"
+                disabled={submitMut.isPending}
+                onClick={() => setOpen(false)}
+              >
+                Đóng
+              </button>
+            </div>
+            <p className="form-note">
+              {contextLabel
+                ? `Đính kèm tự động: ${contextLabel}`
+                : targetId
+                  ? `Đính kèm tự động: mục #${targetId}`
+                  : "Góp ý về trải nghiệm học tập, giao diện hoặc tính năng em muốn có thêm."}
+            </p>
+
+            <label className="field">
+              <span>Loại báo lỗi / góp ý</span>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as FeedbackCategory)}
+              >
+                {(Object.keys(FEEDBACK_CATEGORY_LABELS) as FeedbackCategory[]).map((key) => (
+                  <option key={key} value={key}>
+                    {FEEDBACK_CATEGORY_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span>Nội dung chi tiết</span>
+              <textarea
+                rows={4}
+                maxLength={2000}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Mô tả ngắn gọn chỗ em thấy sai hoặc điều em muốn góp ý…"
+              />
+            </label>
+
+            {submitMut.error ? <p className="error">{formatActionError(submitMut.error)}</p> : null}
+
+            <div className="row-actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={submitMut.isPending || message.trim().length < 3}
+                onClick={() => submitMut.mutate()}
+              >
+                {submitMut.isPending ? "Đang gửi…" : "Gửi báo lỗi / góp ý"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={submitMut.isPending}
+                onClick={() => setOpen(false)}
+              >
+                Hủy
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Bảng quản trị "📩 Góp ý & Báo lỗi" dành cho Admin & Giáo viên,
+ * kèm mục quản lý "📅 Lịch thi riêng theo trường" cho Admin (Owner).
+ */
+export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
+  const queryClient = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState<"all" | FeedbackStatus>("all");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | FeedbackCategory>("all");
+  const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
+
+  // State cho mục cấu hình Lịch thi riêng theo trường (Admin)
+  const [schoolName, setSchoolName] = useState("");
+  const [schoolGrade, setSchoolGrade] = useState<"all" | "10" | "11" | "12">("all");
+  const [schoolExamKind, setSchoolExamKind] = useState<SchoolExamTermKind>("HK1");
+  const [schoolExamDate, setSchoolExamDate] = useState("");
+  const [schoolNote, setSchoolNote] = useState("");
+
+  const feedbackQuery = useQuery({
+    queryKey: ["admin-student-feedback", statusFilter, categoryFilter],
+    queryFn: () =>
+      api.listStudentFeedback({
+        status: statusFilter,
+        category: categoryFilter,
+        limit: 150,
+        offset: 0,
+      }),
+  });
+
+  const schedulesQuery = useQuery({
+    queryKey: ["school-exam-schedules"],
+    queryFn: () => api.listSchoolExamSchedules({}),
+    enabled: isOwner,
+  });
+
+  const updateMut = useMutation({
+    mutationFn: (vars: { id: number; status: FeedbackStatus; adminNote?: string }) =>
+      api.updateStudentFeedbackStatus(vars),
+    onSuccess: async (_res, vars) => {
+      await queryClient.invalidateQueries({ queryKey: ["admin-student-feedback"] });
+      toast.success("Đã cập nhật trạng thái", `Mục #${vars.id} → ${FEEDBACK_STATUS_LABELS[vars.status]}.`);
+    },
+    onError: (err) => toast.fromError(err, "Không cập nhật được trạng thái"),
+  });
+
+  const saveScheduleMut = useMutation({
+    mutationFn: () =>
+      api.saveSchoolExamSchedule({
+        schoolName: schoolName.trim(),
+        grade: schoolGrade,
+        examKind: schoolExamKind,
+        examDate: schoolExamDate.trim(),
+        note: schoolNote.trim(),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["school-exam-schedules"] });
+      setSchoolName("");
+      setSchoolExamDate("");
+      setSchoolNote("");
+      toast.success("Đã lưu lịch thi theo trường", "Hệ thống chỉ tự gợi ý lịch này cho đúng học sinh của trường đã cấu hình.");
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được lịch thi trường"),
+  });
+
+  const deleteScheduleMut = useMutation({
+    mutationFn: (id: number) => api.deleteSchoolExamSchedule({ id }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["school-exam-schedules"] });
+      toast.success("Đã xóa lịch thi trường");
+    },
+    onError: (err) => toast.fromError(err, "Không xóa được lịch thi trường"),
+  });
+
+  const reports = feedbackQuery.data?.reports ?? [];
+  const openCount = feedbackQuery.data?.openCount ?? 0;
+
+  return (
+    <section className="admin-feedback-view">
+      <header className="studio-heading">
+        <div>
+          <span>{openCount > 0 ? `${openCount} mục đang chờ xử lý` : "Đã xử lý gọn"}</span>
+          <h1>📩 Góp ý &amp; Báo lỗi từ học sinh</h1>
+          <p>
+            Theo dõi báo lỗi đáp án, lỗi hiển thị công thức, sự cố video và góp ý cải tiến có đính kèm đúng mã câu hỏi / video / đường dẫn.
+          </p>
+        </div>
+      </header>
+
+      <div className="feedback-filter-bar">
+        <div className="bank-sort-pills" role="group" aria-label="Lọc theo trạng thái">
+          {(["all", "open", "reviewing", "resolved"] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              className={`bank-sort-btn${statusFilter === st ? " active" : ""}`}
+              aria-pressed={statusFilter === st}
+              onClick={() => setStatusFilter(st)}
+            >
+              {st === "all" ? "Tất cả" : FEEDBACK_STATUS_LABELS[st]}
+              {st === "open" && openCount > 0 ? ` (${openCount})` : ""}
+            </button>
+          ))}
+        </div>
+        <select
+          aria-label="Lọc theo loại góp ý"
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value as "all" | FeedbackCategory)}
+        >
+          <option value="all">Tất cả phân loại</option>
+          {(Object.keys(FEEDBACK_CATEGORY_LABELS) as FeedbackCategory[]).map((cat) => (
+            <option key={cat} value={cat}>
+              {FEEDBACK_CATEGORY_LABELS[cat]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {feedbackQuery.isPending ? (
+        <div className="loading">Đang tải danh sách báo lỗi &amp; góp ý…</div>
+      ) : feedbackQuery.error ? (
+        <p className="error">{formatActionError(feedbackQuery.error)}</p>
+      ) : reports.length === 0 ? (
+        <div className="inline-empty">
+          <b>Chưa có báo lỗi hoặc góp ý nào khớp bộ lọc.</b>
+          <span>Khi học sinh bấm nút “🚩 Báo lỗi / Góp ý” từ câu hỏi, video hoặc tài khoản, bản ghi sẽ hiện ngay tại đây.</span>
+        </div>
+      ) : (
+        <div className="feedback-report-list">
+          {reports.map((rep) => {
+            const noteVal = noteDrafts[rep.id] !== undefined ? noteDrafts[rep.id]! : rep.adminNote;
+            return (
+              <article key={rep.id} className={`feedback-report-card status-${rep.status}`}>
+                <div className="feedback-report-head">
+                  <div className="feedback-report-badges">
+                    <span className={`feedback-status-pill is-${rep.status}`}>
+                      {FEEDBACK_STATUS_LABELS[rep.status]}
+                    </span>
+                    <span className="library-chip strong">{FEEDBACK_CATEGORY_LABELS[rep.category]}</span>
+                    <span className="library-chip">{rep.targetSummary}</span>
+                  </div>
+                  <small className="feedback-report-time">
+                    #{rep.id} · {new Date(rep.createdAt).toLocaleString("vi-VN")}
+                  </small>
+                </div>
+
+                <div className="feedback-report-meta">
+                  <b>{rep.studentName}</b>
+                  {rep.studentGrade ? <span> · Lớp {rep.studentGrade}</span> : null}
+                  {rep.studentSchool ? <span> · {rep.studentSchool}</span> : null}
+                  {rep.pageUrl ? (
+                    <span className="feedback-report-url">
+                      {" "}· Trang: <code>{rep.pageUrl}</code>
+                    </span>
+                  ) : null}
+                </div>
+
+                <p className="feedback-report-message">{rep.message}</p>
+
+                <div className="feedback-report-actions">
+                  <input
+                    value={noteVal}
+                    onChange={(e) =>
+                      setNoteDrafts((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                    }
+                    placeholder="Ghi chú nội bộ / hướng xử lý của giáo viên hoặc Admin…"
+                    aria-label={`Ghi chú xử lý cho góp ý #${rep.id}`}
+                  />
+                  <div className="row-actions">
+                    {rep.status !== "reviewing" ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={updateMut.isPending}
+                        onClick={() =>
+                          updateMut.mutate({ id: rep.id, status: "reviewing", adminNote: noteVal })
+                        }
+                      >
+                        Đang kiểm tra
+                      </button>
+                    ) : null}
+                    {rep.status !== "resolved" ? (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={updateMut.isPending}
+                        onClick={() =>
+                          updateMut.mutate({ id: rep.id, status: "resolved", adminNote: noteVal })
+                        }
+                      >
+                        ✓ Đã xử lý
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={updateMut.isPending}
+                        onClick={() =>
+                          updateMut.mutate({ id: rep.id, status: "open", adminNote: noteVal })
+                        }
+                      >
+                        Mở lại
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {isOwner ? (
+        <details className="data-panel school-schedule-admin-box">
+          <summary>
+            <b>📅 Cấu hình lịch thi riêng theo trường ({schedulesQuery.data?.schedules.length ?? 0} mục)</b>
+            <span>Chỉ tự động gợi ý nếu tên trường của học sinh khớp cấu hình — không áp chung cho trường khác.</span>
+          </summary>
+
+          <form
+            className="school-schedule-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveScheduleMut.mutate();
+            }}
+          >
+            <label className="field">
+              <span>Tên trường</span>
+              <input
+                value={schoolName}
+                onChange={(e) => setSchoolName(e.target.value)}
+                required
+                minLength={2}
+                placeholder="Ví dụ: THPT Nguyễn Trãi"
+              />
+            </label>
+            <label className="field">
+              <span>Khối áp dụng</span>
+              <select value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as typeof schoolGrade)}>
+                <option value="all">Tất cả khối 10–12</option>
+                <option value="10">Khối 10</option>
+                <option value="11">Khối 11</option>
+                <option value="12">Khối 12</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Kỳ thi</span>
+              <select value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
+                {(Object.keys(SCHOOL_EXAM_TERM_LABELS) as SchoolExamTermKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {k} — {SCHOOL_EXAM_TERM_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Ngày thi môn Toán</span>
+              <input
+                type="date"
+                required
+                value={schoolExamDate}
+                onChange={(e) => setSchoolExamDate(e.target.value)}
+              />
+            </label>
+            <label className="field school-schedule-note-field">
+              <span>Ghi chú lịch (không bắt buộc)</span>
+              <input
+                value={schoolNote}
+                onChange={(e) => setSchoolNote(e.target.value)}
+                placeholder="Vd: Sáng Thứ Hai 7h25 · 60 phút"
+              />
+            </label>
+            <button
+              type="submit"
+              className="primary"
+              disabled={saveScheduleMut.isPending || schoolName.trim().length < 2 || !schoolExamDate}
+            >
+              {saveScheduleMut.isPending ? "Đang lưu…" : "+ Lưu lịch trường"}
+            </button>
+          </form>
+
+          {(schedulesQuery.data?.schedules.length ?? 0) > 0 ? (
+            <div className="school-schedule-list">
+              {(schedulesQuery.data?.schedules ?? []).map((item) => (
+                <div key={item.id} className="school-schedule-row">
+                  <div>
+                    <b>{item.schoolName}</b>
+                    <span>
+                      {" "}· {item.grade === "all" ? "Khối 10–12" : `Khối ${item.grade}`} · {item.examKind} ({item.examDate.split("-").reverse().join("/")})
+                    </span>
+                    {item.note ? <small> · {item.note}</small> : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="text-button muted"
+                    disabled={deleteScheduleMut.isPending}
+                    onClick={() => deleteScheduleMut.mutate(item.id)}
+                  >
+                    Xóa
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="form-note">Chưa có lịch thi riêng trường nào — hệ thống tự dự đoán kỳ thi theo lịch năm học chung.</p>
+          )}
+        </details>
+      ) : null}
+    </section>
+  );
+}

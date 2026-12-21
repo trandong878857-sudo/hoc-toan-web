@@ -351,7 +351,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
         <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
           <span className="library-chip strong">{item.topic}</span>
           {item.badge ? <span className="library-chip">{item.badge}</span> : null}
-          <span className="library-chip">🎬 {clipCount === 2 ? "Song ánh 580 & 880" : model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
+          <span className="library-chip">🎬 {clipCount === 2 ? "2 đời máy 580 & 880" : model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
         </div>
         <div className="casio-model-tabs" role="tablist" aria-label={`Chọn đời máy cho video ${item.title}`}>
           <button
@@ -360,7 +360,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
             aria-selected={model === "580"}
             className={model === "580" ? "active" : ""}
             disabled={!item.video580Url}
-            title={item.video580Url ? "Xem bản Casio fx-580VN X" : "Chưa có video bản fx-580VN X"}
+            title={item.video580Url ? "Xem bản fx-580VN X" : "Chưa có video bản fx-580VN X"}
             onClick={() => setModel("580")}
           >
             fx-580VN X
@@ -371,7 +371,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
             aria-selected={model === "880"}
             className={model === "880" ? "active" : ""}
             disabled={!item.video880Url}
-            title={item.video880Url ? "Xem bản Casio fx-880BTG" : "Chưa có video bản fx-880BTG"}
+            title={item.video880Url ? "Xem bản fx-880BTG" : "Chưa có video bản fx-880BTG"}
             onClick={() => setModel("880")}
           >
             fx-880BTG
@@ -684,7 +684,7 @@ export function CasioSkillReferenceStrip({
                   {activeSkill.lockReason === "login_required" ? (
                     <>
                       <p className="form-note" style={{ margin: 0 }}>
-                        Đăng nhập tài khoản học sinh miễn phí để mở trọn video bấm máy song ánh và đèn dẫn phím.
+                        Đăng nhập tài khoản học sinh miễn phí để mở trọn video hướng dẫn 2 đời máy 580 &amp; 880 và đèn dẫn phím.
                       </p>
                       <button
                         type="button"
@@ -697,13 +697,13 @@ export function CasioSkillReferenceStrip({
                   ) : (
                     <>
                       <p className="form-note" style={{ margin: 0 }}>
-                        Chuyên đề thuộc bộ Tuyệt kỹ Casio Thực chiến (Học Tốt Plus). Em có thể mở miễn phí 1 chuyên đề mỗi ngày tại mục Ôn tập hoặc nâng cấp Plus để mở toàn bộ.
+                        Chuyên đề thuộc bộ Hướng dẫn Bấm máy Thực chiến (Học Tốt Plus). Em có thể mở miễn phí 1 bài mỗi ngày tại mục Ôn tập hoặc nâng cấp Plus để mở toàn bộ.
                       </p>
                       <button
                         type="button"
                         className="primary"
                         onClick={() =>
-                          openStudentPlusModal("Mở trọn bộ chuyên đề Casio Thực chiến cùng Học Tốt Plus.")
+                          openStudentPlusModal("Mở trọn bộ hướng dẫn bấm máy Thực chiến cùng Học Tốt Plus.")
                         }
                       >
                         ⚡ Mở khóa với Học Tốt Plus

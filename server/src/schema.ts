@@ -183,6 +183,8 @@ export const students = sqliteTable("students", {
   progressAnchoredAt: integer("progress_anchored_at", { mode: "timestamp_ms" }),
   upcomingExamKind: text("upcoming_exam_kind").notNull().default(""),
   upcomingExamDate: text("upcoming_exam_date").notNull().default(""),
+  // Cờ đã xác nhận ngày thi 1 lần cho kỳ sắp tới (vd "2026-2027:HK1") — migration 0075.
+  examDateConfirmedTerm: text("exam_date_confirmed_term").notNull().default(""),
   lastPushReminderDate: text("last_push_reminder_date"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1519,4 +1521,41 @@ export const casioSkills = sqliteTable("casio_skills", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
   index("casio_skills_storefront_idx").on(table.showOnStorefront, table.sortOrder),
+]);
+
+// Hệ thống Báo lỗi & Góp ý của học sinh (migration 0075).
+export const studentFeedbackReports = sqliteTable("student_feedback_reports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  category: text("category", {
+    enum: ["wrong_answer", "tex_display", "video_issue", "feature_idea", "other"],
+  }).notNull().default("other"),
+  targetKind: text("target_kind", {
+    enum: ["bank_question", "library_question", "casio_skill", "solution_video", "app"],
+  }).notNull().default("app"),
+  targetId: integer("target_id"),
+  pageUrl: text("page_url").notNull().default(""),
+  message: text("message").notNull(),
+  status: text("status", { enum: ["open", "reviewing", "resolved"] }).notNull().default("open"),
+  adminNote: text("admin_note").notNull().default(""),
+  createdAt: integer("created_at").notNull(),
+  resolvedAt: integer("resolved_at"),
+}, (table) => [
+  index("student_feedback_status_idx").on(table.status, table.createdAt),
+  index("student_feedback_student_idx").on(table.studentId, table.createdAt),
+]);
+
+// Lịch thi riêng theo từng trường do Admin cấu hình động (migration 0075).
+// Không hardcode tên trường cụ thể vào giao diện học sinh — chỉ gợi ý khi school_name khớp.
+export const schoolExamSchedules = sqliteTable("school_exam_schedules", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  schoolName: text("school_name").notNull(),
+  schoolKey: text("school_key").notNull(),
+  grade: text("grade", { enum: ["all", "10", "11", "12"] }).notNull().default("all"),
+  examKind: text("exam_kind", { enum: ["GK1", "HK1", "GK2", "HK2"] }).notNull(),
+  examDate: text("exam_date").notNull(),
+  note: text("note").notNull().default(""),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("school_exam_schedules_key_idx").on(table.schoolKey, table.examKind),
 ]);

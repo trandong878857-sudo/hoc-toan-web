@@ -30,7 +30,9 @@ import {
 } from "./SharedFrameView";
 import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
-import { StudentCommitmentGate } from "./StudentCommitmentGate";
+import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
+import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
+import { getNearestSchoolExamTerm } from "./examDates";
 import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
 import {
   clearPendingQuickAskDraft,
@@ -102,7 +104,7 @@ type PhotoAnalysis = ApiResponse<typeof api, "analyzeWorksheetPhoto">["analysis"
 // khỏi đụng StudentSection "videos" của HS); "bank-import",
 // "bank-consistency", "bank-videos", "library" cũng chỉ còn trong
 // legacyTeacherSection.
-type TeacherSection ="docx-shuffle" |  "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales" | "scores";
+type TeacherSection ="docx-shuffle" |  "studio" | "bank-lessons" | "bank-questions" | "matrices" | "teacher-videos" | "students" | "storefront" | "ai-settings" | "teachers" | "sales" | "scores" | "feedback";
 
 const bankTabForSection = (section: TeacherSection): BankTab | null => {
   switch (section) {
@@ -134,6 +136,7 @@ const TEACHER_SECTION_PATHS: Partial<Record<TeacherSection, string>> = {
   "teacher-videos": "/video",
   sales: "/ban-khoa-hoc",
   scores: "/diem-so",
+  feedback: "/gop-y",
 "docx-shuffle": "/tron-de",
 };
 const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
@@ -148,9 +151,10 @@ const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/lop-hoc/hoc-sinh": "students",
   "/ban-khoa-hoc": "sales",
   "/diem-so": "scores",
+  "/gop-y": "feedback",
   "/tron-de": "docx-shuffle",
 };
-const TEACHER_SECTIONS: TeacherSection[] = ["docx-shuffle", "studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales", "scores"];
+const TEACHER_SECTIONS: TeacherSection[] = ["docx-shuffle", "studio", "bank-lessons", "bank-questions", "matrices", "teacher-videos", "students", "storefront", "ai-settings", "teachers", "sales", "scores", "feedback"];
 // Đợt 2 (05/12): "overview" và "catalog" đã bỏ khỏi phía giáo viên —
 // mục cũ còn lưu trong history.state / localStorage thì rơi về
 // "matrices" (mục mặc định mới) thay vì bị bỏ qua.
@@ -3373,6 +3377,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             <div className="profile-action-row">
               <button type="button" className="text-button" onClick={() => { setProfilePanelOpen(false); setProfileFormOpen(true); }}>Hồ sơ &amp; mốc bài</button>
               <button type="button" className="text-button" aria-expanded={studentAccountOpen} onClick={() => setStudentAccountOpen((value) => !value)}>Tài khoản</button>
+              <StudentFeedbackButton
+                targetKind="app"
+                contextLabel="Góp ý chung từ menu Tài khoản học sinh"
+                accessCode={accessCode || undefined}
+                sessionToken={sessionToken || undefined}
+              />
             </div>
           </div>
           {studentAccountOpen ? <section className="settings-section account-section" aria-label="Tài khoản của em">
@@ -3492,7 +3502,23 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         mode="edit"
         onDone={() => setProfileFormOpen(false)}
       />
-    ) : null}
+    ) : (() => {
+      const activeTermKey = getNearestSchoolExamTerm(data.profile.grade || "11").termKey;
+      const needsOneTimeExamDate = data.profile.examDateConfirmedTerm !== activeTermKey;
+      return needsOneTimeExamDate ? (
+        <StudentExamDateModal
+          open
+          mandatory
+          grade={data.profile.grade || "11"}
+          schoolName={data.profile.schoolName}
+          initialExamKind={data.profile.upcomingExamKind}
+          initialExamDate={data.profile.upcomingExamDate}
+          accessCode={accessCode || undefined}
+          sessionToken={sessionToken || undefined}
+          onDone={() => {}}
+        />
+      ) : null;
+    })()}
     <StudentPlusModal sessionToken={sessionToken || undefined} accessCode={accessCode || undefined} />
     <CasioDrawer />
   </div>;
@@ -5063,6 +5089,7 @@ type TeacherSummary = {
   courses: number;
   bankTotal: number;
   matrices: number; exams: number; pendingOrders: number;
+  openFeedbackCount?: number;
 };
 
 // Khung trái KHÔNG có mục Trợ lý giáo viên: lối vào duy nhất của trợ lý
@@ -5157,6 +5184,7 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
     { key: "teacher-videos", label: "Video", hint: "Kho video bài học · bài giải", icon: navIcons.video },
     { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal} câu` : undefined, icon: navIcons.questions },
     { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
+    { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
   ];
   // Dịch vụ cơ bản cho giáo viên tự đăng ký: Đề (gồm link thi trực
   // tuyến), Video, Ngân hàng. Bỏ "Khóa học" (studio), "Điểm số" theo
@@ -5737,6 +5765,7 @@ export function App() {
   // viên ngoài) để người ngoài không gọi thừa.
   const teacherScope = Boolean(workspace.data?.isOwner || workspace.data?.teacher);
   const bankShell = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }), enabled: teacherScope });
+  const feedbackShell = useQuery({ queryKey: ["admin-student-feedback", "open", "all"], queryFn: () => api.listStudentFeedback({ status: "open", category: "all", limit: 1, offset: 0 }), enabled: teacherScope, staleTime: 60_000 });
   // Đợt 2 (05/12): chỉ bankShell còn đọc .data (huy hiệu khung trái);
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
   // query key với màn con nên mở tab ra là có dữ liệu ngay, không tải
@@ -6142,6 +6171,7 @@ export function App() {
       matrices: bankShell.data?.matrices.length ?? 0,
       exams: bankShell.data?.exams.length ?? 0,
       pendingOrders: data.pendingOrders,
+      openFeedbackCount: feedbackShell.data?.openCount ?? 0,
     };
   })();
   if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} onLibrary={() => { if (studentCode || studentSession) { window.location.assign("/hoc/thu-vien"); return true; } window.location.assign("/?library=1"); return true; }} onCasioLab={() => navigatePublicRoute("/luyen-bam-may")} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><CasioDrawer /><SiteFooter /></div>;
@@ -6211,6 +6241,7 @@ export function App() {
     : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next); // Tab con thuộc đúng mục đang mở: trong mục gộp, các tab matrices / exams / library / import đều ở lại "matrices" (chỉ đổi bankTab); "lessons"/"questions"/"casio-skills" ở lại Ngân hàng; "videos" là mục Video.
       const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : (next === "questions" || next === "casio-skills") ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch { /* giữ trong phiên */ } syncSectionUrl(mapped, next); }} /></>
     : teacherSection === "teachers" ? <TeachersAdminPanel />
+    : teacherSection === "feedback" ? <AdminFeedbackPanel isOwner={Boolean(data.isOwner)} />
     : teacherSection === "ai-settings" ? <AiSettingsView />
     : null;
   return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" />

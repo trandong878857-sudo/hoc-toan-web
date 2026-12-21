@@ -248,17 +248,17 @@ export function CasioPracticeLab({
       }),
     onSuccess: (res) => {
       if (res.unlocked) {
-        toast.success("Đã mở chuyên đề Casio hôm nay!", "Em có thể xem trọn video 580/880 và bật đèn dẫn phím ngay bây giờ.");
+        toast.success("Đã mở bài hướng dẫn bấm máy hôm nay!", "Em có thể xem trọn video 580 & 880 và bật đèn dẫn phím ngay bây giờ.");
         void queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
         void queryClient.invalidateQueries({ queryKey: ["student-review-hub"] });
       } else {
-        openStudentPlusModal("Hôm nay em đã dùng hết lượt mở thử miễn phí chuyên đề Casio Plus.");
+        openStudentPlusModal("Hôm nay em đã dùng hết lượt mở thử miễn phí bài hướng dẫn bấm máy Plus.");
       }
     },
     onError: (err) => {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("NEED_PLUS_UPGRADE")) {
-        openStudentPlusModal("Hôm nay em đã dùng hết lượt mở thử miễn phí chuyên đề Casio Plus.");
+        openStudentPlusModal("Hôm nay em đã dùng hết lượt mở thử miễn phí bài hướng dẫn bấm máy Plus.");
         return;
       }
       toast.error(msg);
@@ -358,11 +358,11 @@ export function CasioPracticeLab({
 
   if (!casioVisible) {
     return (
-      <section className="casio-lab-page" aria-label="Phòng bấm máy Casio">
+      <section className="casio-lab-page" aria-label="Phòng bấm máy & Video">
         <div className="data-panel" style={{ maxWidth: 640, margin: "32px auto", textAlign: "center" }}>
-          <h1>🧮 Phòng bấm máy Casio tạm ẩn</h1>
+          <h1>🧮 Phòng bấm máy &amp; Video tạm ẩn</h1>
           <p className="form-note">
-            Quản trị viên hiện đang tạm tắt công cụ Máy tính Casio ảo. Em vẫn có thể vào Thư viện đề thi để luyện đề miễn phí nhé!
+            Quản trị viên hiện đang tạm tắt công cụ Máy tính cầm tay. Em vẫn có thể vào Thư viện đề thi để luyện đề miễn phí nhé!
           </p>
           <div className="row-actions" style={{ justifyContent: "center", marginTop: 14 }}>
             <button type="button" className="primary" onClick={onOpenLibrary}>
@@ -384,7 +384,7 @@ export function CasioPracticeLab({
   const canShowManageBtn = (isOwner || editable || Boolean(catalog.data?.isOwner)) && Boolean(onManageSkills);
 
   return (
-    <section className="casio-lab-page" aria-label="Phòng bấm máy Casio fx-580VN X và fx-880BTG">
+    <section className="casio-lab-page" aria-label="Phòng bấm máy & Video 580 và 880">
       <div className="public-showcase-top">
         <div className="row-actions" style={{ gap: 8, flexWrap: "wrap" }}>
           {isStudentLoggedIn && onBackToStudentPortal ? (
@@ -411,7 +411,7 @@ export function CasioPracticeLab({
           <button
             type="button"
             className="secondary"
-            title="Mở máy tính Casio ảo ngay trên màn hình (Phím tắt: Alt+C)"
+            title="Mở máy tính cầm tay ngay trên màn hình (Phím tắt: Alt+C)"
             onClick={() => openCasioDrawer({ model })}
           >
             🧮 Mở máy tính
@@ -426,7 +426,7 @@ export function CasioPracticeLab({
         <EditableSiteBlock blockKey="casioLabKicker" blocks={blocks} editable={editable} as="span" className="public-showcase-kicker" multiline={false} />
         <EditableSiteBlock blockKey="casioLabTitle" blocks={blocks} editable={editable} as="h1" multiline={false} />
         <EditableSiteBlock blockKey="casioLabIntro" blocks={blocks} editable={editable} as="p" />
-        <div className="student-casio-grade-bar" role="tablist" aria-label="Lọc chuyên đề Casio theo khối" style={{ marginTop: 10 }}>
+        <div className="student-casio-grade-bar" role="tablist" aria-label="Lọc bài hướng dẫn bấm máy theo khối" style={{ marginTop: 10 }}>
           {(["all", "10", "11", "12"] as const).map((g) => (
             <button
               key={g}
@@ -505,7 +505,7 @@ export function CasioPracticeLab({
                       {card.lockReason === "login_required" ? (
                         <>
                           <p className="form-note" style={{ margin: 0 }}>
-                            Đăng nhập tài khoản học sinh miễn phí để mở trọn video bấm máy song ánh và đèn dẫn phím.
+                            Đăng nhập tài khoản học sinh miễn phí để mở trọn video hướng dẫn 2 đời máy 580 &amp; 880 và đèn dẫn phím.
                           </p>
                           <div className="row-actions" style={{ flexWrap: "wrap" }}>
                             <button
@@ -520,7 +520,7 @@ export function CasioPracticeLab({
                       ) : (
                         <>
                           <p className="form-note" style={{ margin: 0 }}>
-                            Chuyên đề thuộc bộ Tuyệt kỹ Casio Thực chiến (Học Tốt Plus).
+                            Chuyên đề thuộc bộ Tuyệt kỹ Bấm máy Thực chiến (Học Tốt Plus).
                           </p>
                           <div className="row-actions" style={{ flexWrap: "wrap" }}>
                             {isStudentLoggedIn && remainingFreeUnlocksToday > 0 ? (
@@ -540,7 +540,7 @@ export function CasioPracticeLab({
                               className={isStudentLoggedIn && remainingFreeUnlocksToday > 0 ? "secondary" : "primary"}
                               onClick={() => {
                                 if (isStudentLoggedIn) {
-                                  openStudentPlusModal("Mở trọn bộ chuyên đề Casio Thực chiến cùng Học Tốt Plus.");
+                                  openStudentPlusModal("Mở trọn bộ hướng dẫn bấm máy Thực chiến cùng Học Tốt Plus.");
                                 } else {
                                   window.location.assign("/?auth=login");
                                 }
