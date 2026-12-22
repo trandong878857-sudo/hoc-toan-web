@@ -120,10 +120,20 @@ export function StorefrontShowcase({
 
   useEffect(() => {
     const onSelectFilter = (ev: Event) => {
-      const custom = ev as CustomEvent<{ filter?: TargetFilter }>;
+      const custom = ev as CustomEvent<{ filter?: TargetFilter; scrollToShelf?: boolean }>;
       const next = custom.detail?.filter;
       if (next === "all" || next === "tn_7plus" || next === "dgnl_vact_hsca" || next === "sat_math" || next === "sgk") {
         setFilter(next);
+        window.requestAnimationFrame(() => {
+          window.setTimeout(() => {
+            const shelf = document.getElementById("sr-shelf-exam-10-10");
+            if (shelf) {
+              shelf.scrollIntoView({ behavior: "smooth", block: "start" });
+              shelf.classList.add("sr-shelf-highlighted");
+              window.setTimeout(() => shelf.classList.remove("sr-shelf-highlighted"), 1600);
+            }
+          }, 70);
+        });
       }
     };
     const onBuyerEmailUpdated = (ev: Event) => {

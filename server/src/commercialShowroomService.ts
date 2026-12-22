@@ -146,6 +146,7 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
     sql`ALTER TABLE courses ADD COLUMN storefront_order INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE courses ADD COLUMN badge_text TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE courses ADD COLUMN default_learning_mode TEXT NOT NULL DEFAULT 'exam_only'`,
+    sql`ALTER TABLE courses ADD COLUMN admin_unpublished INTEGER NOT NULL DEFAULT 0`,
     // course_enrollments
     sql`ALTER TABLE course_enrollments ADD COLUMN enrolled_tier TEXT NOT NULL DEFAULT 'advanced'`,
     sql`ALTER TABLE course_enrollments ADD COLUMN paid_amount_vnd INTEGER NOT NULL DEFAULT 0`,
@@ -280,7 +281,8 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
         tripwire_credit_eligible INTEGER NOT NULL DEFAULT 1,
         is_featured INTEGER NOT NULL DEFAULT 0,
         storefront_order INTEGER NOT NULL DEFAULT 0,
-        status TEXT NOT NULL DEFAULT 'draft',
+        status TEXT NOT NULL DEFAULT 'published',
+        admin_unpublished INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
@@ -352,7 +354,19 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
   } catch {}
 
   initializedShowroomDbs.add(db);
+  try { d.run(sql`ALTER TABLE courses ADD COLUMN admin_unpublished INTEGER NOT NULL DEFAULT 0`); } catch {}
+  try { d.run(sql`ALTER TABLE product_bundles ADD COLUMN admin_unpublished INTEGER NOT NULL DEFAULT 0`); } catch {}
   seedPhase3CatalogDefaults(db);
+  // UX Round 2 (Mục 12): Mở hiển thị kệ Showroom 5 bậc trên DB live đúng 1 lần nếu Admin chưa chủ động ẩn
+  try {
+    dbRun(db, sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`);
+    const done = dbAll<{ flag_key: string }>(db, sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key = 'phase3_showroom_default_published_v1' LIMIT 1`);
+    if (done.length === 0) {
+      dbRun(db, sql`UPDATE courses SET status = 'published' WHERE storefront_shelf != 'none' AND owner_id = 0 AND COALESCE(admin_unpublished, 0) = 0`);
+      dbRun(db, sql`UPDATE product_bundles SET status = 'published' WHERE COALESCE(admin_unpublished, 0) = 0`);
+      dbRun(db, sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('phase3_showroom_default_published_v1', ${Date.now()})`);
+    }
+  } catch {}
 }
 
 /**
@@ -397,7 +411,7 @@ export function seedPhase3CatalogDefaults(db: unknown): void {
           duo_price_vnd, tripwire_credit_eligible, storefront_shelf, storefront_order,
           badge_text, default_learning_mode, created_at, updated_at
         ) VALUES (
-          ${item.title}, ${item.grade}, ${item.description}, ${item.priceVnd}, 'draft', 0, 0,
+          ${item.title}, ${item.grade}, ${item.description}, ${item.priceVnd}, 'published', 0, 0,
           ${item.productKind}, ${item.targetSegment}, ${item.listPriceVnd}, ${item.advancedPriceVnd},
           150000, 179000, 14,
           ${item.duoPriceVnd}, ${item.productKind === "tripwire_pack" ? 0 : 1}, ${item.shelf}, ${item.order},
@@ -559,7 +573,7 @@ export function seedPhase3CatalogDefaults(db: unknown): void {
             is_featured, storefront_order, status, created_at, updated_at
           ) VALUES (
             ${b.slug}, ${b.title}, ${b.subtitle}, ${b.badge}, 'Lớp 12', ${b.listPrice}, ${b.price},
-            'roadmap', ${b.plusDays}, 1, ${b.featured}, ${b.order}, 'draft', ${now}, ${now}
+            'roadmap', ${b.plusDays}, 1, ${b.featured}, ${b.order}, 'published', ${now}, ${now}
           )
         `,
       );

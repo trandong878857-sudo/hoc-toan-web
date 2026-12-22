@@ -111,12 +111,17 @@ export default function ExamCountdown({
 
   const handleJumpToPack = (filter: ShowroomExamTargetFilter) => {
     window.dispatchEvent(
-      new CustomEvent("ht:showroom-select-filter", { detail: { filter } }),
+      new CustomEvent("ht:showroom-select-filter", { detail: { filter, scrollToShelf: true } }),
     );
-    const el = document.getElementById("sr-shelf-exam-10-10");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    window.setTimeout(() => {
+      const el =
+        document.getElementById("sr-shelf-exam-10-10") ??
+        document.querySelector(".sr-root") ??
+        document.querySelector(".public-library-showcase");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 60);
   };
 
   const handleQuickPickAlert = (track: AlertTrackKey) => {

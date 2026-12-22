@@ -1455,6 +1455,10 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const [statusFilter, setStatusFilter] = useState<"" | "draft" | "published">("");
   const [visibilityFilter, setVisibilityFilter] = useState<"" | ExamVisibility>("");
   const [search, setSearch] = useState("");
+  /* UX_R2_EXAM_LIBRARY_SORT_AND_FILTER */
+  const [gradeFilter, setGradeFilter] = useState<"" | "10" | "11" | "12" | "common">("");
+  const [sortBy, setSortBy] = useState<"updated_desc" | "created_desc" | "school_year_desc" | "school_year_asc" | "term_order" | "school_asc" | "title_asc" | "questions_desc" | "attempts_desc">("updated_desc");
+  const [flatSortView, setFlatSortView] = useState<boolean>(false);
   const [includePastTerms, setIncludePastTerms] = useState(false);
   const [lengthFilter, setLengthFilter] = useState<"" | LengthFilter>("");
   // Học sinh xem 12 đề/lần, bấm "Xem thêm" nạp thêm 12 (máy chủ
@@ -1521,8 +1525,8 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     onError: (error) => toast.fromError(error, "Chưa xử lý được các đề đã chọn"),
   });
   const list = useQuery({
-    queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search, includePastTerms, lengthFilter, pageLimit],
-    queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms: mode === "teacher" ? true : includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined, limit: mode === "student" ? pageLimit : undefined }),
+    queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search, includePastTerms, lengthFilter, pageLimit, gradeFilter, sortBy],
+    queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms: mode === "teacher" ? true : includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined, limit: mode === "student" ? pageLimit : undefined , gradeFilter: gradeFilter || undefined, sortBy }),
     retry: false,
   });
   // Học sinh đã lưu trường: lần đầu thư viện tải xong thì mặc định lọc
@@ -1753,13 +1757,13 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     <div className="library-filters" role="group" aria-label="Bộ lọc thư viện đề thi">
       <label className="library-field"><span>Tỉnh / Thành phố</span>
         <select aria-label="Lọc theo tỉnh" value={province} onChange={(e) => { setProvince(e.target.value); setSchool(""); clearSelection(); }}>
-          <option value="">Tất cả tỉnh</option>
+          <option value="">Tất cả tỉnh</option><option value="__COMMON__">📦 Kho đề chung (Không gắn tỉnh)</option>
           {filterProvinces.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       <label className="library-field"><span>Trường</span>
         <select aria-label="Lọc theo trường" value={school} onChange={(e) => { setSchool(e.target.value); clearSelection(); }}>
-          <option value="">Tất cả trường</option>
+          <option value="">Tất cả trường</option><option value="__COMMON__">📦 Kho đề chung (Không gắn trường)</option>
           {filterSchoolOptions.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
@@ -1771,7 +1775,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       </label>
       <label className="library-field"><span>Loại kỳ thi</span>
         <select aria-label="Lọc theo loại kỳ thi" value={examType} onChange={(e) => { setExamType(e.target.value); clearSelection(); }}>
-          <option value="">Tất cả kỳ thi</option>
+          <option value="">Tất cả kỳ thi</option><optgroup label="Gộp chuẩn theo Học kỳ"><option value="TERM:GK1">Giữa học kỳ I (GK1 / GHK1)</option><option value="TERM:HK1">Cuối học kỳ I (HK1 / CK1)</option><option value="TERM:GK2">Giữa học kỳ II (GK2 / GHK2)</option><option value="TERM:HK2">Cuối học kỳ II (HK2 / CK2)</option><option value="TERM:THPT">Thi thử Tốt nghiệp THPT</option><option value="TERM:VACT">Đánh giá năng lực (V-ACT / ĐGNL)</option></optgroup>
           {(facets?.examTypes ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
@@ -1790,6 +1794,8 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           <option value="private">🔒 Riêng tư</option>
         </select>
       </label> : null}
+      <label className="library-field"><span>Khối lớp</span><select aria-label="Lọc theo khối lớp" value={gradeFilter} onChange={(ev) => { setGradeFilter(ev.target.value as "" | "10" | "11" | "12" | "common"); clearSelection(); }}><option value="">Tất cả khối</option><option value="10">Toán 10</option><option value="11">Toán 11</option><option value="12">Toán 12</option><option value="common">Đề chung / Tổng hợp</option></select></label>
+      <label className="library-field"><span>Sắp xếp theo</span><select aria-label="Sắp xếp danh sách đề thi" value={sortBy} onChange={(ev) => { const v = ev.target.value as typeof sortBy; setSortBy(v); if (v !== "updated_desc") setFlatSortView(true); }}><option value="updated_desc">Mới cập nhật gần nhất</option><option value="created_desc">Mới nhập gần nhất</option><option value="school_year_desc">Năm học: Mới → Cũ</option><option value="school_year_asc">Năm học: Cũ → Mới</option><option value="term_order">Thứ tự kỳ: GK1 → HK1 → GK2 → HK2</option><option value="school_asc">Tên trường (A → Z)</option><option value="title_asc">Tên đề thi (A → Z)</option><option value="questions_desc">Số câu hỏi (Nhiều → Ít)</option><option value="attempts_desc">Lượt làm bài (Nhiều → Ít)</option></select></label>
       {mode === "teacher" ? <label className="library-field grow"><span>Tìm theo tên đề / trường</span>
         <input aria-label="Tìm đề trong thư viện" value={search} onChange={(e) => { setSearch(e.target.value); clearSelection(); }} placeholder="Gõ vài chữ của tên đề hoặc tên trường…" />
       </label> : null}
@@ -1854,7 +1860,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                 ? <span className="bulk-lib-banner" role="status">Đã chọn {selectedExamIds.size} đề trên trang này. <button type="button" className="text-button" onClick={() => { setSelectAllFiltered(true); setBulkAction(null); setDeleteConfirmText(""); }}>Chọn tất cả {visibleExamCount} đề khớp bộ lọc</button></span>
                 : null}
           </div>
-          <div className="exams-view-toggle" role="group" aria-label="Chế độ hiển thị Thư viện đề thi">
+          <button type="button" className="secondary" style={{ padding: "6px 10px", fontSize: "0.8rem" }} onClick={() => setFlatSortView((v) => !v)}>{flatSortView || sortBy !== "updated_desc" ? "📂 Đang xem phẳng theo sắp xếp" : "🗂 Đang nhóm theo loại kỳ thi"}</button><div className="exams-view-toggle" role="group" aria-label="Chế độ hiển thị Thư viện đề thi">
             <button
               type="button"
               className={libraryViewMode === "row" ? "active" : ""}

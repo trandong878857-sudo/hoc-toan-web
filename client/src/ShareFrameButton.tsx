@@ -1,3 +1,71 @@
+
+/* UX_R2_MOBILE_QR_PNG_SHARE */
+async function exportCanvasQrPngCrossPlatform(
+  canvas: HTMLCanvasElement,
+  fileName: string,
+  shareTitle: string,
+): Promise<"downloaded" | "shared" | "opened_preview" | "cancelled" | "failed"> {
+  try {
+    const blob: Blob | null = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png"),
+    );
+    if (!blob) return "failed";
+
+    const isMobileDevice =
+      typeof navigator !== "undefined" &&
+      (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+        (navigator.maxTouchPoints > 1 && typeof window !== "undefined" && window.innerWidth < 1024));
+
+    if (
+      isMobileDevice &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function" &&
+      typeof File !== "undefined"
+    ) {
+      const pngFile = new File([blob], fileName, { type: "image/png" });
+      const canShareFiles =
+        typeof navigator.canShare === "function" ? navigator.canShare({ files: [pngFile] }) : false;
+      if (canShareFiles) {
+        try {
+          await navigator.share({
+            files: [pngFile],
+            title: shareTitle || "Bài tập Toán THPT — Học Gì Học Đi",
+          });
+          return "shared";
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") {
+            return "cancelled";
+          }
+        }
+      }
+    }
+
+    const blobUrl = URL.createObjectURL(blob);
+    const isIosInAppWebView =
+      typeof navigator !== "undefined" &&
+      /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+      /Zalo|FBAN|FBAV|Messenger|TikTok/i.test(navigator.userAgent);
+
+    if (isIosInAppWebView) {
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      return "opened_preview";
+    }
+
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = fileName;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+    return "downloaded";
+  } catch {
+    return "failed";
+  }
+}
+
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import qrcode from "qrcode-generator";
@@ -122,14 +190,14 @@ function wrapCanvasText(
 }
 
 /** Kết xuất ảnh thẻ bài tập PNG kèm mã QR ngay trên trình duyệt để thả vào Zalo PC. */
-function downloadShareCardPng(opts: {
+async function downloadShareCardPng(opts: {
   url: string;
   type: ShareFrameKind;
   title: string;
   subtitle?: string;
   stemPlain?: string;
   calc?: "580" | "880";
-}): boolean {
+}): Promise<"downloaded" | "shared" | "opened_preview" | "cancelled" | "failed"> {
   try {
     const W = 1080;
     const H = 640;
@@ -137,7 +205,7 @@ function downloadShareCardPng(opts: {
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return false;
+    if (!ctx) return "failed";
 
     // Nền sáng dịu đồng bộ màu thương hiệu Học Gì Học Đi
     const grad = ctx.createLinearGradient(0, 0, W, H);
@@ -261,16 +329,9 @@ function downloadShareCardPng(opts: {
     ctx.fillText("hocgihocdi.online", qrBoxX + qrBoxSize / 2, qrBoxY + qrBoxSize + 52);
     ctx.textAlign = "left";
 
-    const dataUrl = canvas.toDataURL("image/png");
-    const link = document.createElement("a");
-    link.href = dataUrl;
-    link.download = `hocgihocdi-${opts.type}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    return true;
+    return await exportCanvasQrPngCrossPlatform(canvas, `hocgihocdi-${opts.type}.png`, opts.title || "Bài tập Toán THPT");
   } catch {
-    return false;
+    return "failed";
   }
 }
 
@@ -368,9 +429,9 @@ export function ShareFrameButton({
     }
   };
 
-  const handleDownloadCard = () => {
+  const handleDownloadCard = async () => {
     if (!popoverUrl) return;
-    const ok = downloadShareCardPng({
+    const outcome = await downloadShareCardPng({
       url: popoverUrl,
       type,
       title: clientLatexToPlain(title || "Bài tập Toán THPT", 90),
@@ -378,7 +439,14 @@ export function ShareFrameButton({
       stemPlain: stemTex ? clientLatexToPlain(stemTex, 220) : undefined,
       calc,
     });
-    if (ok) {
+    if (outcome === "cancelled") return;
+    if (outcome === "shared") {
+      toast.success("Đã mở bảng Lưu / Chia sẻ ảnh QR", "Chọn 'Lưu hình ảnh' để lưu vào thư viện Ảnh hoặc gửi thẳng qua Zalo.");
+      setPopoverUrl(null);
+    } else if (outcome === "opened_preview") {
+      toast.info("Đã mở ảnh thẻ kèm mã QR", "Nhấn giữ 1 giây vào ảnh trên màn hình để Lưu về điện thoại nhé.");
+      setPopoverUrl(null);
+    } else if (outcome === "downloaded") {
       toast.success("Đã tải ảnh đề kèm mã QR", "Em có thể gửi trực tiếp qua Zalo hoặc in ra giấy.");
       setPopoverUrl(null);
     } else {

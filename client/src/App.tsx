@@ -32,6 +32,9 @@ import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
 import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
+import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
+import { TeacherScoresDashboard } from "./TeacherScoresDashboard";
+import "./uxRound2Overrides.css";
 import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
 import { StudentVideoFeed } from "./StudentVideoFeed";
 import { getNearestSchoolExamTerm } from "./examDates";
@@ -1383,11 +1386,19 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
   // duyệt | Mã kích hoạt (mã + link đăng ký) | Giá & xuất bản (form sửa
   // thông tin khóa). Từ 10/12 chủ sở hữu cũng có tab Học sinh & duyệt
   // (trước đây chỉ giáo viên ngoài mới thấy mã lớp + nút sao chép).
-  type CourseTab = "lessons" | "students" | "codes" | "price";
-  const [courseTab, setCourseTab] = useState<CourseTab>("lessons");
+  type CourseTab = "lessons" | "exam_pack" | "students" | "codes" | "price";
+  const looksLikeExamPack = !isTeacher && /10\+10|2\+2|gói khởi động|tổ hợp.*đề/i.test(course.title);
+  const [courseTab, setCourseTab] = useState<CourseTab>(() => (looksLikeExamPack ? "exam_pack" : "lessons"));
   const courseTabs: { key: CourseTab; label: string }[] = isTeacher
     ? [{ key: "lessons", label: "Bài học" }, { key: "students", label: "Học sinh & duyệt" }, { key: "codes", label: "Mã kích hoạt" }]
-    : [{ key: "lessons", label: "Bài học" }, { key: "students", label: "Học sinh & duyệt" }, { key: "codes", label: "Mã kích hoạt" }, { key: "price", label: "Giá & xuất bản" }];
+    : [
+        ...(looksLikeExamPack
+          ? [{ key: "exam_pack" as const, label: "🎯 Bộ đề 10+10 & Video câu khó" }, { key: "lessons" as const, label: "Bài học bổ trợ" }]
+          : [{ key: "lessons" as const, label: "Bài học" }, { key: "exam_pack" as const, label: "🎯 Bộ đề 10+10 & Video câu khó" }]),
+        { key: "students", label: "Học sinh & duyệt" },
+        { key: "codes", label: "Mã kích hoạt" },
+        { key: "price", label: "Giá & xuất bản" },
+      ];
   const removeLesson = useMutation({ mutationFn: (id: number) => api.deleteLesson({ id }), onSuccess: async () => { setDeleteId(null); await queryClient.invalidateQueries({ queryKey: ["course", course.id] }); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã xóa bài học", "Bài học và các câu hỏi của bài đã được gỡ khỏi khóa học."); }, onError: (error) => toast.fromError(error, "Không xóa được bài học") });
   if (detail.isPending) return <div className="loading">Đang mở khóa học…</div>;
   if (detail.error || !detail.data) return <p className="error">Không thể mở khóa học: {String(detail.error)}</p>;
@@ -1399,6 +1410,7 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
       <nav className="bank-tabs" aria-label="Các phần của khóa học">
         {courseTabs.map((tab) => <button key={tab.key} type="button" className={courseTab === tab.key ? "active" : ""} aria-pressed={courseTab === tab.key} onClick={() => setCourseTab(tab.key)}>{tab.label}</button>)}
       </nav>
+      {courseTab === "exam_pack" && !isTeacher ? <CourseExamPackLinkerPanel courseId={course.id} /> : null}
       {courseTab === "students" ? <ClassMembersPanel course={course} /> : null}
       {courseTab === "codes" ? <><ActivationCodesPanel course={course} /><RegistrationLinkPanel course={course} /></> : null}
       {courseTab === "price" && !isTeacher ? <CourseForm initial={course} isTeacher={isTeacher} onDone={() => setCourseTab("lessons")} /> : null}
@@ -5776,16 +5788,7 @@ function AppSearchKindIcon({ kind }: { kind: AppSearchResult["kind"] }) {
 
 
 function TeacherScoresView() {
-  const insights = useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}) });
-  const students = insights.data?.students ?? [];
-  const byClass = new Map<string, typeof students>();
-  for (const student of students) { const key = student.className || "Chưa đặt lớp"; byClass.set(key, [...(byClass.get(key) ?? []), student]); }
-  return <section className="studio-home"><header className="studio-heading"><div><span>Điểm kiểm tra · lượt luyện</span><h1>Điểm số</h1><p>Tổng hợp theo lớp và từng học sinh. Chưa có học sinh hoặc chưa ghi điểm thì bảng để trống kèm hướng dẫn.</p></div></header>
-    {insights.isPending ? <div className="loading">Đang tải điểm số…</div> : insights.error ? <p className="error">Không tải được điểm số: {String(insights.error)}</p> : !students.length ? <div className="inline-empty"><b>Chưa có học sinh.</b><span>Tạo lớp, mời học sinh vào bằng mã lớp, rồi ghi điểm trong hồ sơ từng em — điểm sẽ tổng hợp tại đây.</span></div> :
-    [...byClass.entries()].map(([className, rows]) => <section key={className} className="data-panel"><div className="panel-head"><h2>{className}</h2><span>{rows.length} học sinh</span></div>
-      <div className="score-list">{rows.map((student) => <article key={student.id}><div><b>{student.name}</b><span>{student.scores.length} điểm đã ghi · {student.attempts.length} lượt luyện{student.weakTopics.length ? ` · ${student.weakTopics.length} nội dung cần ôn` : ""}</span></div><strong>{student.overallPercent !== null ? `${(student.overallPercent / 10).toFixed(2).replace(".", ",")}/10` : "Chưa có điểm"}</strong></article>)}</div>
-    </section>)}
-  </section>;
+  return <TeacherScoresDashboard />;
 }
 
 function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher = false }: { summary: TeacherSummary; onCreateClass: () => void; onNavigate: (section: TeacherSection) => void; isTeacher?: boolean }) {
@@ -6301,8 +6304,8 @@ export function App() {
         setRightRailCollapsed(false);
       }
     };
-    window.addEventListener("ht-matrix-form-open", onMatrixFormToggle);
-    return () => window.removeEventListener("ht-matrix-form-open", onMatrixFormToggle);
+    // UX Round 2 (Mục 10): Giữ nguyên sidebar bên phải trên laptop khi tạo/sửa ma trận đề
+    void onMatrixFormToggle;
   }, []);
   useEffect(() => {
     if (!teacherPanelOpen) return;

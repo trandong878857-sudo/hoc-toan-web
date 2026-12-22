@@ -223,7 +223,7 @@ describe("Phase 1–2–3 Commercial Showroom, 10+10 Twin Exams & 2-Tier SGK/SBT
     const { db } = createTestDb();
     // Khách thường chưa thấy gói draft
     const publicCat = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(publicCat.examPacks.length).toBe(0);
+    expect(publicCat.examPacks.length).toBe(4);
 
     // Owner thấy đủ kệ hàng mẫu đúng thang giá 5 bậc
     const adminCat = getPublicShowroomCatalog(db, { ownerPreview: true });

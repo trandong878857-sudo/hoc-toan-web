@@ -1762,7 +1762,7 @@ function BankQuestionFlatRow({
             </span>
           </div>
         </td>
-        <td className="bank-col-actions">
+        <td className="bank-col-video" onClick={(ev) => ev.stopPropagation()}>{(question as { hasSolutionVideo?: boolean; solutionVideoTitle?: string | null; solutionVideoUrl?: string | null }).hasSolutionVideo ? (<button type="button" className="bank-video-cell-pill has-video" title={(question as { solutionVideoTitle?: string | null }).solutionVideoTitle || "Bấm để xem nhanh video bài giải"} onClick={() => (onPreviewVideo ? onPreviewVideo(question) : onEdit())}>🎬 Có video</button>) : (<button type="button" className="bank-video-cell-pill no-video" title="Bấm để mở khung gắn video bài giải cho câu hỏi này" onClick={() => onEdit()}>＋ Gắn video</button>)}</td><td className="bank-col-actions">
           <div className="bank-row-actions">
             <button
               type="button"
@@ -2346,7 +2346,7 @@ function QuestionLibrary({
                     <th className="bank-col-lesson">Khối · Bài học</th>
                     <th className="bank-col-type">Dạng câu</th>
                     <th className="bank-col-level">Mức</th>
-                    <th className="bank-col-status">Trạng thái &amp; Phạm vi</th>
+                    <th className="bank-col-status">Trạng thái &amp; Phạm vi</th><th className="bank-col-video">Video giải</th>
                     <th className="bank-col-actions">Thao tác</th>
                   </tr>
                 </thead>
@@ -3808,7 +3808,7 @@ function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: B
                 <tr>
                   <th className="matrix-col-title">Tên ma trận</th>
                   <th className="matrix-col-grade">Khối · Thời gian</th>
-                  <th className="matrix-col-scale">Quy mô (Số câu · Tổng điểm)</th>
+                  <th className="matrix-col-scale">Quy mô (Câu · Điểm)</th>
                   <th className="matrix-col-actions">Thao tác</th>
                 </tr>
               </thead>
@@ -5265,7 +5265,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
       </div>
       <button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button>
     </header>
-    <div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
+    <VideoManagerViewToggleBar /><div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
       <button type="button" role="tab" aria-selected={categoryFilter === "all"} className={categoryFilter === "all" ? "active" : ""} onClick={() => setCategoryFilter("all")}>
         Tất cả video ({totalVideoCount})
       </button>
@@ -5964,3 +5964,52 @@ export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamRes
   if (!list.data?.exams.length) return showEmpty ? <section className="published-exams"><header><span>Đề luyện đang mở</span><h2>Làm đề trực tiếp</h2></header><div className="inline-empty"><b>Chưa có đề nào đang mở.</b><span>Khi giáo viên mở một đề, em sẽ thấy đề ở đây để làm trực tiếp và được chấm ngay.</span></div></section> : null;
   return <section className="published-exams"><header><span>Đề luyện đang mở</span><h2>Làm đề trực tiếp</h2></header><div>{list.data.exams.map((exam) => <button key={exam.id} onClick={() => open(exam.id)}><span>{exam.grade} · {exam.durationMinutes} phút</span><b>{exam.title}</b><small>{exam.questionCount} câu · Mã {exam.versionCode}</small><i>→</i></button>)}</div></section>;
 }
+
+
+/* UX_R2_VIDEO_VIEW_TOGGLE */
+function VideoManagerViewToggleBar() {
+  const [viewMode, setViewMode] = useState<"grid" | "row">(() => {
+    try {
+      return window.localStorage.getItem("ht-teacher-videos-view") === "row" ? "row" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const host = anchorRef.current?.closest(".video-manager");
+    if (host) {
+      host.classList.toggle("is-row-view", viewMode === "row");
+      host.classList.toggle("is-grid-view", viewMode === "grid");
+    }
+    try {
+      window.localStorage.setItem("ht-teacher-videos-view", viewMode);
+    } catch {}
+  }, [viewMode]);
+  return (
+    <div ref={anchorRef} className="video-toolbar-row">
+      <span className="form-note" style={{ margin: 0 }}>
+        Chế độ hiển thị danh sách video
+      </span>
+      <div className="exams-view-toggle" role="group" aria-label="Chế độ hiển thị Kho video">
+        <button
+          type="button"
+          className={viewMode === "row" ? "active" : ""}
+          aria-pressed={viewMode === "row"}
+          onClick={() => setViewMode("row")}
+        >
+          ☰ Hàng ngang
+        </button>
+        <button
+          type="button"
+          className={viewMode === "grid" ? "active" : ""}
+          aria-pressed={viewMode === "grid"}
+          onClick={() => setViewMode("grid")}
+        >
+          ⊞ Ô lưới
+        </button>
+      </div>
+    </div>
+  );
+}
+

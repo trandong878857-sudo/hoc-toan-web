@@ -1,3 +1,4 @@
+/* UX_R2_REVIEW_OTHER_SCHOOLS_HINT */
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1422,7 +1423,7 @@ export function StudentReviewTab({
               >
                 {showOtherSchools
                   ? "Thu gọn — chỉ ưu tiên đề trường & tỉnh em"
-                  : `Xem thêm đề các trường khác cùng khối ${hub.studentGrade} →`}
+                  : `Xem tất cả đề các trường cùng khối ${hub.studentGrade} →`}
               </button>
             </div>
           </>

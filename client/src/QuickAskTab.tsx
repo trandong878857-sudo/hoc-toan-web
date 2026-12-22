@@ -273,12 +273,6 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-const STARTER_PROMPTS = [
-  "Giải thích giúp em cách xét tính đơn điệu của hàm số $y = x^3 - 3x + 1$",
-  "Tìm $m$ để phương trình $x^2 - 2mx + m + 2 = 0$ có hai nghiệm dương phân biệt",
-  "Em hay nhầm công thức số hạng tổng quát cấp số cộng và cấp số nhân, thầy giảng gọn giúp em nhé!",
-];
-
 export function QuickAskTab({
   accessCode,
   sessionToken,
@@ -302,6 +296,7 @@ export function QuickAskTab({
   const [threadsDrawerOpen, setThreadsDrawerOpen] = useState(false);
 
   const [text, setText] = useState("");
+  const [askMode, setAskMode] = useState<QuickAskModeKey>("step_by_step");
   const [contextMeta, setContextMeta] = useState<{ kind?: "general" | "bank" | "library" | "lesson"; id?: number; label?: string } | null>(null);
   const [returnExamUrl, setReturnExamUrl] = useState<string | null>(null);
 
@@ -482,7 +477,7 @@ export function QuickAskTab({
 
   const askMutation = useMutation({
     mutationFn: () =>
-      api.askQuickMathTutor({
+      api.askQuickMathTutor({ askMode, 
         ...creds,
         threadId: activeThreadId,
         text: text.trim(),
@@ -682,18 +677,7 @@ export function QuickAskTab({
             <p>
               Gõ câu hỏi, chụp ảnh (cắt gọn <b>1 câu</b>) hoặc bấm <b>🎤 Ghi âm</b> hỏi miệng — Gia sư sẽ giải từng bước dễ hiểu và chốt công thức cần nhớ.
             </p>
-            <div className="quick-ask-starters">
-              {STARTER_PROMPTS.map((sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  className="quick-ask-starter-btn"
-                  onClick={() => setText(sample)}
-                >
-                  <MathText>{sample}</MathText>
-                </button>
-              ))}
-            </div>
+            <div className="quick-ask-starters">{(((stateQuery.data as { upcomingLessonHint?: string } | undefined)?.upcomingLessonHint) ? <div className="quick-ask-week-banner">📅 {(stateQuery.data as { upcomingLessonHint?: string }).upcomingLessonHint}</div> : null)}{(((stateQuery.data as { suggestedStarters?: Array<{ tag: string; label: string; prompt: string; mode: QuickAskModeKey }> } | undefined)?.suggestedStarters) ?? buildGradeAwareFallbackStarters(studentGrade)).map((st) => (<button key={st.prompt} type="button" className="quick-ask-starter-btn" onClick={() => { setAskMode(st.mode); setText(st.prompt); }}><span className="quick-ask-starter-tag">{st.tag}</span><MathText>{st.prompt}</MathText></button>))}</div>
           </div>
         ) : (
           messages.map((msg) => (
@@ -745,7 +729,7 @@ export function QuickAskTab({
       </div>
 
       {/* Thanh soạn thảo 3 đầu vào: Chữ · Ảnh (bắt buộc cắt 1 câu) · Ghi âm ≤ 30s */}
-      <div className="quick-ask-composer">
+      <div className="quick-ask-composer"><div className="quick-ask-mode-strip" role="tablist" aria-label="Chọn mục đích hỏi để AI trả lời chuẩn xác nhất">{QUICK_ASK_MODE_CHIPS.map((chip) => (<button key={chip.key} type="button" role="tab" aria-selected={askMode === chip.key} className={`quick-ask-mode-chip${askMode === chip.key ? " active" : ""}`} onClick={() => setAskMode(chip.key)}>{chip.label}</button>))}</div>
         {contextMeta?.label ? (
           <div className="quick-ask-context-chip">
             <span>📎 Ngữ cảnh: {contextMeta.label}</span>
@@ -827,7 +811,7 @@ export function QuickAskTab({
                 handleSubmit();
               }
             }}
-            placeholder="Nhập đề Toán hoặc điều em đang vướng… (Enter để gửi)"
+            placeholder={QUICK_ASK_MODE_CHIPS.find((c) => c.key === askMode)?.placeholder ?? "Nhập đề Toán hoặc điều em đang vướng… (Enter để gửi)"}
             maxLength={3000}
           />
           <button
@@ -858,3 +842,108 @@ export function QuickAskTab({
     </section>
   );
 }
+
+
+/* UX_R2_QUICK_ASK_MODES */
+type QuickAskModeKey = "concept" | "step_by_step" | "hard_trap" | "check_one_question";
+
+const QUICK_ASK_MODE_CHIPS: Array<{
+  key: QuickAskModeKey;
+  label: string;
+  placeholder: string;
+}> = [
+  {
+    key: "concept",
+    label: "💡 Hiểu bài & công thức",
+    placeholder: "Hỏi khái niệm, định lý hoặc công thức em chưa rõ bản chất…",
+  },
+  {
+    key: "step_by_step",
+    label: "✍️ Giải mẫu từng bước",
+    placeholder: "Nhập đề bài tập hoặc chụp cắt 1 câu để Gia sư giải từng bước…",
+  },
+  {
+    key: "hard_trap",
+    label: "🧠 Gỡ câu khó & bẫy sai",
+    placeholder: "Gửi câu vận dụng hoặc câu chứa tham số m để mở nút thắt & tránh bẫy…",
+  },
+  {
+    key: "check_one_question",
+    label: "🔍 Dò nháp 1 câu vừa làm",
+    placeholder: "Gõ đề kèm đáp án nháp của em (hoặc chụp rõ 1 câu kèm dòng nháp) để Gia sư giải độc lập rồi dò lỗi…",
+  },
+];
+
+function buildGradeAwareFallbackStarters(rawGrade?: string): Array<{
+  tag: string;
+  label: string;
+  prompt: string;
+  mode: QuickAskModeKey;
+}> {
+  const g = (rawGrade ?? "").match(/\b(10|11|12)\b/)?.[1] ?? "12";
+  if (g === "10") {
+    return [
+      {
+        tag: "Đón trước bài tuần tới · Toán 10",
+        label: "Hàm số bậc hai & Dấu của tam thức bậc hai",
+        prompt: "Giảng dễ hiểu giúp em cách đọc tọa độ đỉnh và xét dấu tam thức bậc hai $f(x) = ax^2 + bx + c$ Toán 10.",
+        mode: "concept",
+      },
+      {
+        tag: "Bài tập trọng tâm · Toán 10",
+        label: "Hệ thức lượng trong tam giác & Vectơ",
+        prompt: "Cho tam giác $ABC$ có $AB = 5, AC = 8, \\widehat{A} = 60^\\circ$. Giải từng bước tính cạnh $BC$ và bán kính $R$.",
+        mode: "step_by_step",
+      },
+      {
+        tag: "Dò nháp 1 câu vừa làm · Toán 10",
+        label: "Kiểm tra bước biến đổi của em",
+        prompt: "Em vừa giải nháp bất phương trình $x^2 - 5x + 6 \\le 0$ ra $x \\in [2; 3]$. Nhờ Gia sư kiểm tra giúp em điều kiện và cách trình bày chuẩn nhé!",
+        mode: "check_one_question",
+      },
+    ];
+  }
+  if (g === "11") {
+    return [
+      {
+        tag: "Đón trước bài tuần tới · Toán 11",
+        label: "Phép tính lũy thừa & Lôgarit cơ bản",
+        prompt: "Giải thích trước giúp em quy tắc biến đổi $\\log_a(MN)$, $\\log_a\\left(\\frac{M}{N}\\right)$ và công thức đổi cơ số lôgarit Toán 11.",
+        mode: "concept",
+      },
+      {
+        tag: "Bài tập trọng tâm · Toán 11",
+        label: "Giới hạn hàm số & Tính liên tục",
+        prompt: "Hướng dẫn từng bước cách khử dạng vô định $\\frac{0}{0}$ của $\\lim_{x \\to 1} \\frac{\\sqrt{x+3}-2}{x-1}$ Toán 11.",
+        mode: "step_by_step",
+      },
+      {
+        tag: "Củng cố công thức · Toán 11",
+        label: "Cấp số cộng & Cấp số nhân",
+        prompt: "Phân biệt gọn công thức số hạng tổng quát và tổng $n$ số hạng đầu giữa Cấp số cộng và Cấp số nhân Toán 11.",
+        mode: "concept",
+      },
+    ];
+  }
+  return [
+    {
+      tag: "Đón trước bài tuần tới · Toán 12",
+      label: "Nguyên hàm & Tích phân cơ bản",
+      prompt: "Giải thích dễ hiểu mối liên hệ giữa Đạo hàm và Nguyên hàm kèm bảng nguyên hàm trọng tâm Toán 12 cần nhớ cho tuần tới.",
+      mode: "concept",
+    },
+    {
+      tag: "Câu vận dụng tham số · Toán 12",
+      label: "Đơn điệu & Cực trị hàm số chứa tham số m",
+      prompt: "Tìm $m$ để hàm số $y = \\frac{1}{3}x^3 - mx^2 + (2m-1)x + 2$ đồng biến trên khoảng $(2; +\\infty)$ và chỉ rõ bẫy điều kiện.",
+      mode: "hard_trap",
+    },
+    {
+      tag: "Hình học không gian Oxyz · Toán 12",
+      label: "Phương trình mặt phẳng & mặt cầu",
+      prompt: "Viết phương trình mặt cầu tâm $I(2;-1;3)$ tiếp xúc với mặt phẳng $(P): 2x - 2y + z - 3 = 0$ từng bước.",
+      mode: "step_by_step",
+    },
+  ];
+}
+

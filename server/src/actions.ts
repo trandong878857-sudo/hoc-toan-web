@@ -137,6 +137,22 @@ import {
   type SwappedQuestionDraft,
 } from "./commercialShowroomService";
 import {
+  augmentQuickAskPromptWithMode,
+  bindVideoToExamQuestionAdmin,
+  computePersonalizedQuickAskStarters,
+  extractStudentReinforcementTopics,
+  getCourseExamPackStudioAdmin,
+  inferCanonicalExamTerm,
+  listExamQuestionsWithVideoBinding,
+  matchesStrictLibraryFilter,
+  normalizeSchoolYearKey,
+  promoteOwnerApprovedSchoolExamsPublicOnce,
+  resolveVideoMapForBankQuestionIds,
+  sortLibraryExamsForTeacher,
+  unlinkExamFromCoursePackSlotAdmin,
+} from "./uxExperienceRound2Service";
+
+import {
   sendActivationCodeEmail,
   sendClassInviteEmail,
   sendLoginCodeEmail,
@@ -14726,6 +14742,23 @@ export const Actions = {
           videoByQuestion.set(video.bankQuestionId, video);
         }
       }
+      // UX_R2_BANK_VIDEO_RESOLVE: Bổ sung ánh xạ từ question_solution_videos & kế thừa parent_question_id (Đề đổi số 1-1)
+      try {
+        const extraVMap = resolveVideoMapForBankQuestionIds(db, lightRows.map((r) => r.id));
+        for (const [qid, vInfo] of extraVMap.entries()) {
+          if (!videoByQuestion.has(qid)) {
+            videoByQuestion.set(qid, {
+              id: vInfo.videoId ?? 0,
+              title: vInfo.inheritedFromParent ? `[Kế thừa câu gốc] ${vInfo.videoTitle}` : vInfo.videoTitle,
+              bankLessonId: null,
+              bankQuestionId: qid,
+              visibility: "public",
+              videoBlobKey: null,
+              videoUrl: vInfo.videoUrl,
+            });
+          }
+        }
+      } catch {}
       const query = args.search.trim().toLocaleLowerCase("vi");
       const filtered = lightRows.filter((item) => (!args.id || item.id === args.id)
         && (!args.questionType || item.questionType === args.questionType)
@@ -17122,6 +17155,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       school: z.string().trim().max(160).optional(),
       schoolYear: z.string().trim().max(40).optional(),
       examType: z.string().trim().max(80).optional(),
+      gradeFilter: z.enum(["10", "11", "12", "common"]).optional(),
+      sortBy: z.enum(["updated_desc", "created_desc", "school_year_desc", "school_year_asc", "term_order", "school_asc", "title_asc", "questions_desc", "attempts_desc"]).optional(),
       search: z.string().trim().max(120).optional(),
       // Xếp hạng/lọc mốc (examRanking): học sinh mặc định ẩn kỳ đã qua;
       // includePastTerms=true hoặc chọn chip kỳ cũ thì xem lại đề cũ.
@@ -17393,7 +17428,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         if (row.school && !schoolSeen.has(key)) { schoolSeen.add(key); schools.push({ province: row.province, school: row.school }); }
       }
       schools.sort((a, b) => a.school.localeCompare(b.school, "vi"));
-      const schoolYears = [...new Set(visible.map((row) => row.schoolYear).filter(Boolean))].sort((a, b) => b.localeCompare(a, "vi"));
+      const schoolYears = [...new Set(visible.map((row) => normalizeSchoolYearKey(row.schoolYear)).filter(Boolean))].sort((a, b) => b.localeCompare(a, "vi"));
       const examTypes = [...new Set(visible.map((row) => row.examType).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
       const query = (args.search ?? "").toLocaleLowerCase("vi");
       const studentFirewallProfile = viewer.student ? profileOf(viewer.student) : null;
@@ -17416,10 +17451,21 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
             isVact: sc ? sc.isVact : isVactExamContent(row.title, row.examType),
             examInterests: studentFirewallProfile?.examInterests ?? [],
           }))
-        && (!args.province || row.province === args.province || row.province === "")
-        && (!args.school || row.school === args.school || row.school === "")
-        && (!args.schoolYear || row.schoolYear === args.schoolYear)
-        && (!args.examType || row.examType === args.examType)
+        /* UX_R2_STRICT_LIBRARY_FILTER */
+        && matchesStrictLibraryFilter({
+          rowProvince: row.province,
+          rowSchool: row.school,
+          rowSchoolYear: row.schoolYear,
+          rowExamType: row.examType,
+          rowTitle: row.title,
+          rowGrade: sc?.grade || gradeByExam.get(row.id) || null,
+          inferredTerm: row.inferredTerm,
+          filterProvince: args.province,
+          filterSchool: args.school,
+          filterSchoolYear: args.schoolYear,
+          filterExamType: args.examType,
+          filterGrade: args.gradeFilter,
+        })
         && (!query || `${row.title} ${row.school} ${row.province} ${row.examType} ${row.schoolYear}`.toLocaleLowerCase("vi").includes(query));
       });
       const currentTerm: TermCode = args.currentTerm ?? currentTermFromMilestones(GENERIC_TERM_MILESTONES);
@@ -17451,6 +17497,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       if (args.lengthFilter) {
         const wanted: LengthLabel = args.lengthFilter;
         exams = exams.filter((exam) => exam.lengthLabel === wanted);
+      }
+      if (args.sortBy || viewer.canManage) {
+        exams = sortLibraryExamsForTeacher(exams, args.sortBy);
       }
       // Học sinh: xếp đề phù hợp với em trước (hợp khối + hợp kỳ thi +
       // hợp mức), rồi mới đến mới nhất. Đề không có thông tin mức vẫn hiện
@@ -26134,7 +26183,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ) {
           continue;
         }
-        const term = scope.term;
+        const term = (scope.term || inferCanonicalExamTerm(row.title, row.examType, row.inferredTerm)) as typeof scope.term;
         const ranking = rankExam({
           id: row.id,
           examType: row.examType,
@@ -26791,7 +26840,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       }
 
       // 1) Nạp toàn bộ đề thư viện qua TƯỜNG LỬA KHỐI CỨNG & DUYỆT CÔNG KHAI
+      /* UX_R2_REVIEW_HUB_SCHOOL_EXAMS */
       ensureLibraryVisibilitySchema(db);
+      promoteOwnerApprovedSchoolExamsPublicOnce(db);
       const rawLibExams = await db
         .select()
         .from(schema.libraryExams)
@@ -27566,6 +27617,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         updatedAt: z.number(),
       })),
       activeThreadId: z.number().nullable(),
+      upcomingLessonHint: z.string().optional(),
+      suggestedStarters: z.array(z.object({
+        tag: z.string(),
+        label: z.string(),
+        prompt: z.string(),
+        mode: z.enum(["concept", "step_by_step", "hard_trap", "check_one_question"]),
+      })).optional(),
       messages: z.array(z.object({
         id: z.number(),
         role: z.enum(["student", "tutor"]),
@@ -27601,8 +27659,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             .orderBy(asc(schema.studentQuickAskMessages.id))
             .limit(80)
         : [];
+      /* UX_R2_QUICK_ASK_PERSONALIZED */
+      const stuGradeNorm = (student.grade ?? "").match(/\b(10|11|12)\b/)?.[1] as "10" | "11" | "12" | undefined;
+      const reinfTopics = extractStudentReinforcementTopics(db, student.id, stuGradeNorm ?? "12");
+      const personalizedAsk = computePersonalizedQuickAskStarters({
+        studentGrade: student.grade,
+        weakTopics: reinfTopics,
+      });
       return {
         quota,
+        upcomingLessonHint: personalizedAsk.upcomingLessonHint,
+        suggestedStarters: personalizedAsk.starters,
         threads: threads.map((t) => ({
           id: t.id,
           title: t.title || "Cuộc hỏi mới",
@@ -27691,6 +27758,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       contextKind: z.enum(["general", "bank", "library", "lesson"]).optional(),
       contextId: z.number().int().positive().optional(),
       contextLabel: z.string().trim().max(240).optional(),
+      askMode: z.enum(["concept", "step_by_step", "hard_trap", "check_one_question"]).optional(),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -27873,13 +27941,19 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         .orderBy(asc(schema.studentQuickAskMessages.id))
         .limit(20);
 
-      const prompt = buildQuickAskPrompt({
+      const baseQuickPrompt = buildQuickAskPrompt({
         studentGrade: student.grade ?? "",
         history: prevMsgs.map((m) => ({ role: m.role, text: m.textContent })),
         currentText: args.text,
         hasImage,
         hasAudio,
         contextLabel: args.contextLabel,
+      });
+      const prompt = augmentQuickAskPromptWithMode({
+        basePrompt: baseQuickPrompt,
+        askMode: args.askMode,
+        studentGrade: student.grade,
+        hasImage,
       });
 
       const aiRes = await aiComplete(ctx, {
@@ -31218,6 +31292,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         SET title = COALESCE(${args.title ?? null}, title),
             description = COALESCE(${args.description ?? null}, description),
             status = COALESCE(${args.status ?? null}, status),
+            admin_unpublished = CASE WHEN ${args.status ?? null} = 'draft' THEN 1 WHEN ${args.status ?? null} = 'published' THEN 0 ELSE COALESCE(admin_unpublished, 0) END,
             product_kind = ${args.productKind},
             target_segment = ${args.targetSegment},
             storefront_shelf = ${args.storefrontShelf},
@@ -31478,6 +31553,78 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       `);
       ctx.invalidateQueries();
       return { ok: true as const, code: cleanCode };
+    },
+  }),
+
+
+  // ===== UX ROUND 2 (MỤC 03): TRẠM ĐẤU NỐI BỘ ĐỀ 10+10 & VIDEO TỪNG CÂU HỎI TRONG KHÓA HỌC =====
+  getCourseExamPackStudio: defineAction({
+    description: "Chỉ Chủ sở hữu: tải danh sách 10 Slot cặp đề (Gốc & Đổi số 1-1), thống kê độ phủ video câu khó, danh sách đề ứng viên và kho video.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return getCourseExamPackStudioAdmin(db, args.courseId);
+    },
+  }),
+
+  getExamSlotQuestionsAdmin: defineAction({
+    description: "Chỉ Chủ sở hữu: liệt kê toàn bộ câu hỏi của 1 đề trong Slot kèm trạng thái gắn/kế thừa video giải.",
+    request: z.object({
+      sourceKind: z.enum(["generated", "library"]),
+      examId: z.number().int().positive(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return {
+        questions: listExamQuestionsWithVideoBinding(db, args),
+      };
+    },
+  }),
+
+  bindExamQuestionVideoAdmin: defineAction({
+    description: "Chỉ Chủ sở hữu: gắn hoặc gỡ Video bài giải trực tiếp trên thực thể Câu hỏi (tự động kế thừa sang mọi đề và câu đổi số 1-1).",
+    request: z.object({
+      bankQuestionId: z.number().int().positive().nullable().optional(),
+      libraryQuestionId: z.number().int().positive().nullable().optional(),
+      solutionVideoId: z.number().int().positive().nullable().optional(),
+      videoTitle: z.string().trim().max(240).optional(),
+      videoUrl: z.string().trim().max(1000).optional(),
+      clearVideo: z.boolean().optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      bankQuestionId: z.number(),
+      cleared: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const res = bindVideoToExamQuestionAdmin(db, args);
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+  unlinkExamFromShowroomSlot: defineAction({
+    description: "Chỉ Chủ sở hữu: gỡ liên kết một đề khỏi Slot trong gói 10+10.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      slotNumber: z.number().int().min(1).max(30),
+      variantRole: z.enum(["original", "twin"]),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const res = unlinkExamFromCoursePackSlotAdmin(db, args);
+      ctx.invalidateQueries();
+      return res;
     },
   }),
 
