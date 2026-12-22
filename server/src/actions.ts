@@ -115,7 +115,21 @@ import {
   validateStepTutorInput,
 } from "./adaptive/solutionStepTutor";
 import { Privileged } from "../.generated/privileged.contract";
-import { sendActivationCodeEmail, sendClassInviteEmail, sendLoginCodeEmail } from "./standalone/mail";
+import {
+  sendActivationCodeEmail,
+  sendClassInviteEmail,
+  sendLoginCodeEmail,
+  sendOrderReceiptEmail,
+} from "./standalone/mail";
+import {
+  ensurePromoSchema,
+  listPromoCodesAdmin,
+  recordPaidPromoRedemption,
+  savePromoCodeAdmin,
+  togglePromoCodeAdmin,
+  validatePromoCodeForAmount,
+} from "./promoService";
+import { reconcilePendingOrdersWithSepayApi } from "./sepayReconcile";
 import {
   buildSepayPgCheckout,
   extractOrderCodeFromSepayPayload,
@@ -125,6 +139,7 @@ import {
   SEPAY_WEBHOOK_PATH,
   verifySepayPgIpnRequest,
   verifySepaySignature,
+  type SepayWebhookPayload,
 } from "./sepay";
 export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
 import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr";
@@ -870,13 +885,25 @@ async function issueTeacherSession(ctx: Ctx, teacherId: number): Promise<string>
   return sessionToken;
 }
 
+const MAX_CONCURRENT_STUDENT_SESSIONS = 2;
+const previewRateBucket = new Map<string, number[]>();
+
 async function issueStudentSession(ctx: Ctx, studentId: number): Promise<string> {
   const db = ctx.db<typeof schema>();
   const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
   const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const tokenHash = await sha256Hex(sessionToken);
-  await db.delete(schema.studentSessions).where(eq(schema.studentSessions.studentId, studentId));
   await db.insert(schema.studentSessions).values({ studentId, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
+  // Giới hạn tối đa 2 thiết bị đăng nhập đồng thời (máy tính + điện thoại) — xóa các phiên cũ từ thứ 3 trở đi
+  const activeSessions = await db
+    .select({ id: schema.studentSessions.id })
+    .from(schema.studentSessions)
+    .where(eq(schema.studentSessions.studentId, studentId))
+    .orderBy(desc(schema.studentSessions.id));
+  const staleIds = activeSessions.slice(MAX_CONCURRENT_STUDENT_SESSIONS).map((s) => s.id);
+  if (staleIds.length > 0) {
+    await db.delete(schema.studentSessions).where(inArray(schema.studentSessions.id, staleIds));
+  }
   return sessionToken;
 }
 
@@ -8950,10 +8977,37 @@ async function fulfillOrderPaid(
   } catch (err) {
     console.warn(`[order] Không thể tự ghi danh trực tiếp cho đơn #${order.id}:`, err);
   }
+  // Ghi nhận lượt dùng mã giảm giá & cộng thưởng lượt trộn đề cho Đại sứ GV (idempotent theo order_code)
+  if ((order.promoCode ?? "").trim()) {
+    try {
+      recordPaidPromoRedemption(db, {
+        code: order.promoCode,
+        orderKind: "course",
+        orderCode: order.orderCode ?? `COURSE-${order.id}`,
+        buyerEmail: order.learnerEmail,
+        originalAmountVnd: order.originalAmountVnd || order.amountVnd,
+        discountAmountVnd: order.discountAmountVnd || 0,
+        finalAmountVnd: order.amountVnd,
+      });
+    } catch {
+      // Không chặn kích hoạt khóa học
+    }
+  }
   const mailed = await sendActivationCodeEmail({
     email: order.learnerEmail, studentName: order.learnerName,
     courseTitle: course?.title ?? "Khóa học", activationCode: created.plain,
   }).catch(() => ({ ok: false }));
+  void sendOrderReceiptEmail({
+    email: order.learnerEmail,
+    recipientName: order.learnerName,
+    orderCode: order.orderCode ?? `COURSE-${order.id}`,
+    itemLabel: course?.title ?? "Khóa học Toán THPT",
+    amountVnd: order.amountVnd,
+    originalAmountVnd: order.originalAmountVnd || order.amountVnd,
+    discountAmountVnd: order.discountAmountVnd || 0,
+    promoCode: order.promoCode || undefined,
+    validityText: "Mở khóa trực tiếp trên tài khoản & trọn bộ bài học của khóa",
+  }).catch(() => undefined);
   if (!mailed.ok) {
     console.warn(`[sepay] Đã cấp mã cho đơn #${order.id} nhưng gửi mail thất bại — giáo viên xem mã ở trang Đơn hàng.`);
   }
@@ -10683,7 +10737,12 @@ export const Actions = {
         durationMinutes: lesson.durationMinutes,
         // Khóa chưa mở bằng mã kích hoạt: chỉ trả tiêu đề bài học để xem
         // lộ trình — không trả đường dẫn video và không trả câu hỏi.
-        videoUrl: access.locked ? null : lesson.videoBlobKey ? await ctx.blobs.getUrl(lesson.videoBlobKey, { expiresInSeconds: 3600 }) : lesson.videoUrl,
+        // Khóa trả phí ký URL tạm thời 7200 giây (2 giờ) qua LocalBlobClient để bảo vệ học liệu số.
+        videoUrl: access.locked
+          ? null
+          : lesson.videoBlobKey
+            ? await ctx.blobs.getUrl(lesson.videoBlobKey, { public: course.priceVnd > 0 ? false : undefined, expiresInSeconds: 7200 })
+            : lesson.videoUrl,
         hasVideo: Boolean(lesson.videoBlobKey || lesson.videoUrl),
         position: lesson.position,
         questions: access.locked ? [] : (byLesson.get(lesson.id) ?? []).map((question) => ({
@@ -11049,6 +11108,8 @@ export const Actions = {
       learnerName: z.string().trim().min(2).max(100).optional(),
       learnerEmail: z.string().trim().email().max(200).optional(),
       guestGrade: z.string().trim().max(16).optional(),
+      promoCode: z.string().trim().max(30).optional(),
+      checkSepayNow: z.boolean().optional(),
       ...studentCredsInput,
     }),
     response: z.object({
@@ -11073,6 +11134,10 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       ensureStudentPlusSchema(db);
+      ensurePromoSchema(db);
+      if (args.checkSepayNow) {
+        await reconcilePendingOrdersWithSepayApi(ctx).catch(() => undefined);
+      }
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course || course.status !== "published" || course.ownerId !== 0) throw new Error("Khóa học hiện chưa mở đăng ký. Chỉ khóa học của đơn vị vận hành mới bán trên trang web ở giai đoạn hiện tại.");
       if (course.priceVnd <= 0) throw new Error("Khóa học này miễn phí — không cần mua.");
@@ -11116,7 +11181,33 @@ export const Actions = {
       const pendings = await db.select().from(schema.orders)
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "pending")))
         .orderBy(desc(schema.orders.createdAt));
-      const reusable = pendings.find((row) => row.orderCode && normalizeEmail(row.learnerEmail) === learnerEmail && row.expiresAt && row.expiresAt.getTime() > now.getTime());
+      const cleanPromoInput = (args.promoCode ?? "").trim();
+      let appliedPromoCode = "";
+      let originalAmountVnd = course.priceVnd;
+      let discountAmountVnd = 0;
+      let finalAmountVnd = course.priceVnd;
+      if (cleanPromoInput) {
+        const promoRes = validatePromoCodeForAmount(db, {
+          code: cleanPromoInput,
+          scope: "course",
+          baseAmountVnd: course.priceVnd,
+          tier: course.packageTier || "class_full",
+          buyerEmail: learnerEmail,
+        });
+        if (!promoRes.valid) throw new Error(promoRes.reason || "Mã giảm giá không hợp lệ.");
+        appliedPromoCode = promoRes.code ?? "";
+        originalAmountVnd = promoRes.originalAmountVnd;
+        discountAmountVnd = promoRes.discountAmountVnd;
+        finalAmountVnd = promoRes.finalAmountVnd;
+      }
+      const reusable = pendings.find(
+        (row) =>
+          row.orderCode &&
+          normalizeEmail(row.learnerEmail) === learnerEmail &&
+          row.expiresAt &&
+          row.expiresAt.getTime() > now.getTime() &&
+          (!appliedPromoCode || (row.promoCode === appliedPromoCode && row.amountVnd === finalAmountVnd)),
+      );
       if (reusable) {
         if (isGuest && claimTokenHash) {
           await db.update(schema.orders).set({
@@ -11136,13 +11227,16 @@ export const Actions = {
         courseId: args.courseId,
         learnerName,
         learnerEmail,
-        amountVnd: course.priceVnd,
+        amountVnd: finalAmountVnd,
         orderCode,
         expiresAt,
         guestGrade: cleanGuestGrade,
         packageTier: course.packageTier || "class_full",
         claimTokenHash,
         emailExistedAtCreate: emailExistedAtCreate ? 1 : 0,
+        promoCode: appliedPromoCode,
+        originalAmountVnd,
+        discountAmountVnd,
       }).returning();
       if (!inserted) throw new Error("Không thể ghi nhận đăng ký.");
       ctx.invalidateQueries();
@@ -13584,14 +13678,7 @@ export const Actions = {
         throw new Error(remaining > 0 ? `Mã chưa đúng. Còn ${remaining} lần thử cho mã này.` : "Mã chưa đúng và đã bị khóa. Hãy xin mã mới.");
       }
       await db.update(schema.studentLoginCodes).set({ usedAt: new Date() }).where(eq(schema.studentLoginCodes.id, row.id));
-      const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
-      const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-      const tokenHash = await sha256Hex(sessionToken);
-      // Đăng nhập mới thì thu hồi các phiên cũ của cùng học sinh này để
-      // phiên không tích lũy không giới hạn (mỗi lần đăng nhập trước đây
-      // đều insert thêm một phiên 30 ngày).
-      await db.delete(schema.studentSessions).where(eq(schema.studentSessions.studentId, student.id));
-      await db.insert(schema.studentSessions).values({ studentId: student.id, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
+      const sessionToken = await issueStudentSession(ctx, student.id);
       return { sessionToken, student: { id: student.id, name: student.name, className: student.className, email: student.email, hasPassword: Boolean(student.passwordHash) } };
     },
   }),
@@ -24054,6 +24141,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     request: z.object({
       ...studentCredsInput,
       packageId: z.string().trim().min(1).max(40),
+      promoCode: z.string().trim().max(30).optional(),
     }),
     response: z.object({
       orderCode: z.string(),
@@ -24061,6 +24149,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       packageLabel: z.string(),
       durationDays: z.number(),
       amountVnd: z.number(),
+      originalAmountVnd: z.number().optional(),
+      discountAmountVnd: z.number().optional(),
+      promoCode: z.string().optional(),
       status: z.enum(["pending", "paid", "expired"]),
       qrPayload: z.string().nullable(),
       sepayPgCheckout: z.object({
@@ -24085,6 +24176,27 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (!bankSettingsComplete(bankRow) && !pgCfg.configured) {
         throw new Error("Hệ thống chưa cấu hình tài khoản ngân hàng VietQR hoặc cổng thanh toán SePay.");
       }
+      let promoCode = "";
+      let originalAmountVnd: number | undefined;
+      let discountAmountVnd = 0;
+      let overrideAmountVnd: number | undefined;
+      if (args.promoCode?.trim()) {
+        const settings = getStudentPlusSettings(db);
+        const pkg = settings.packages.find((p) => p.id === args.packageId && p.enabled) ?? settings.packages.find((p) => p.id === args.packageId);
+        if (!pkg) throw new Error("Không tìm thấy gói Học sinh Plus này.");
+        const promoRes = validatePromoCodeForAmount(db, {
+          code: args.promoCode,
+          scope: "student_plus",
+          baseAmountVnd: pkg.amountVnd,
+          tier: pkg.tier,
+          buyerEmail: student.email ?? "",
+        });
+        if (!promoRes.valid) throw new Error(promoRes.reason || "Mã giảm giá không hợp lệ.");
+        promoCode = promoRes.code ?? "";
+        originalAmountVnd = promoRes.originalAmountVnd;
+        discountAmountVnd = promoRes.discountAmountVnd;
+        overrideAmountVnd = promoRes.finalAmountVnd;
+      }
       const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
       return createStudentPlusOrder(db, {
         studentId: student.id,
@@ -24098,6 +24210,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         sepayConfigured: (sepayWebhookReady || pgCfg.configured) && getShuffleBillingSettings(db).sepayAutoEnabled,
         origin,
         sepayPgConfig: pgCfg,
+        promoCode,
+        originalAmountVnd,
+        discountAmountVnd,
+        overrideAmountVnd,
       });
     },
   }),
@@ -24110,6 +24226,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       learnerName: z.string().trim().min(2).max(100).optional(),
       learnerEmail: z.string().trim().email().max(200).optional(),
       guestGrade: z.enum(["10", "11", "12"]).optional(),
+      promoCode: z.string().trim().max(30).optional(),
     }),
     response: z.object({
       orderCode: z.string(),
@@ -24118,6 +24235,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       packageTier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]),
       durationDays: z.number(),
       amountVnd: z.number(),
+      originalAmountVnd: z.number().optional(),
+      discountAmountVnd: z.number().optional(),
+      promoCode: z.string().optional(),
       status: z.enum(["pending", "paid", "expired"]),
       qrPayload: z.string().nullable(),
       sepayPgCheckout: z.object({
@@ -24180,6 +24300,28 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         claimTokenHash = sha256HexSync(checkoutClaimToken);
       }
 
+      let promoCode = "";
+      let originalAmountVnd: number | undefined;
+      let discountAmountVnd = 0;
+      let overrideAmountVnd: number | undefined;
+      if (args.promoCode?.trim()) {
+        const settings = getStudentPlusSettings(db);
+        const pkg = settings.packages.find((p) => p.id === args.packageId && p.enabled) ?? settings.packages.find((p) => p.id === args.packageId);
+        if (!pkg) throw new Error("Không tìm thấy gói Học sinh Plus này.");
+        const promoRes = validatePromoCodeForAmount(db, {
+          code: args.promoCode,
+          scope: "student_plus",
+          baseAmountVnd: pkg.amountVnd,
+          tier: pkg.tier,
+          buyerEmail: studentEmail,
+        });
+        if (!promoRes.valid) throw new Error(promoRes.reason || "Mã giảm giá không hợp lệ.");
+        promoCode = promoRes.code ?? "";
+        originalAmountVnd = promoRes.originalAmountVnd;
+        discountAmountVnd = promoRes.discountAmountVnd;
+        overrideAmountVnd = promoRes.finalAmountVnd;
+      }
+
       const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
       const created = createStudentPlusOrder(db, {
         studentId,
@@ -24196,11 +24338,276 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         guestGrade,
         claimTokenHash,
         emailExistedAtCreate,
+        promoCode,
+        originalAmountVnd,
+        discountAmountVnd,
+        overrideAmountVnd,
       });
       return {
         ...created,
         ...(checkoutClaimToken ? { checkoutClaimToken } : {}),
         emailExistedAtCreate,
+      };
+    },
+  }),
+
+  validatePromoCode: defineAction({
+    description: "Kiểm tra công khai mã giảm giá / mã đại sứ giáo viên và trả giá sau giảm (khóa sàn VietQR >= 10.000đ).",
+    request: z.object({
+      code: z.string().trim().min(1).max(30),
+      scope: z.enum(["student_plus", "course", "shuffle"]),
+      packageId: z.string().trim().max(40).optional(),
+      courseId: z.number().int().positive().optional(),
+      buyerEmail: z.string().trim().max(200).optional(),
+    }),
+    response: z.object({
+      valid: z.boolean(),
+      reason: z.string().optional(),
+      code: z.string().optional(),
+      label: z.string().optional(),
+      originalAmountVnd: z.number(),
+      discountAmountVnd: z.number(),
+      finalAmountVnd: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensurePromoSchema(db);
+      let baseAmountVnd = 0;
+      let tier: string | undefined;
+      if (args.scope === "student_plus") {
+        const settings = getStudentPlusSettings(db);
+        const pkg =
+          settings.packages.find((p) => p.id === args.packageId && p.enabled) ??
+          settings.packages.find((p) => p.id === args.packageId) ??
+          settings.packages[0];
+        if (!pkg) throw new Error("Không tìm thấy gói Học sinh Plus.");
+        baseAmountVnd = pkg.amountVnd;
+        tier = pkg.tier;
+      } else if (args.scope === "course") {
+        if (!args.courseId) throw new Error("Thiếu mã khóa học cần áp mã.");
+        const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
+        if (!course) throw new Error("Không tìm thấy khóa học này.");
+        baseAmountVnd = course.priceVnd;
+        tier = course.packageTier;
+      } else {
+        const sh = getShuffleBillingSettings(db);
+        const pkg = sh.packages.find((p) => p.id === args.packageId) ?? sh.packages[0];
+        if (!pkg) throw new Error("Không tìm thấy gói lượt trộn đề.");
+        baseAmountVnd = pkg.amountVnd;
+      }
+      const res = validatePromoCodeForAmount(db, {
+        code: args.code,
+        scope: args.scope,
+        baseAmountVnd,
+        tier,
+        buyerEmail: args.buyerEmail,
+      });
+      return {
+        valid: res.valid,
+        reason: res.reason,
+        code: res.code,
+        label: res.label,
+        originalAmountVnd: res.originalAmountVnd,
+        discountAmountVnd: res.discountAmountVnd,
+        finalAmountVnd: res.finalAmountVnd,
+      };
+    },
+  }),
+
+  listPromoCodesAdmin: defineAction({
+    description: "Owner xem danh sách mã giảm giá & thống kê doanh thu/lượt thưởng Đại sứ Giáo viên.",
+    request: z.object({}),
+    response: z.object({
+      promos: z.array(z.object({
+        id: z.number(),
+        code: z.string(),
+        label: z.string(),
+        discountKind: z.enum(["percent", "fixed_vnd"]),
+        discountValue: z.number(),
+        maxDiscountVnd: z.number().nullable(),
+        minOrderVnd: z.number(),
+        applicableScopes: z.enum(["all", "student_plus", "course", "shuffle"]),
+        applicableTiers: z.array(z.string()),
+        maxUses: z.number().nullable(),
+        maxUsesPerEmail: z.number(),
+        usedCount: z.number(),
+        affiliateTeacherId: z.number().nullable(),
+        affiliateTeacherName: z.string(),
+        affiliateTeacherEmail: z.string(),
+        rewardTeacherCredits: z.number(),
+        rewardCommissionPercent: z.number(),
+        startsAt: z.number().nullable(),
+        expiresAt: z.number().nullable(),
+        enabled: z.boolean(),
+        paidOrdersCount: z.number(),
+        totalRevenueVnd: z.number(),
+        totalDiscountVnd: z.number(),
+        totalRewardedCredits: z.number(),
+        totalCommissionVnd: z.number(),
+      })),
+      totals: z.object({
+        totalRedemptions: z.number(),
+        totalRevenueVnd: z.number(),
+        totalRewardedCredits: z.number(),
+        totalCommissionVnd: z.number(),
+      }),
+    }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      return listPromoCodesAdmin(ctx.db<typeof schema>());
+    },
+  }),
+
+  savePromoCodeAdmin: defineAction({
+    description: "Owner tạo hoặc cập nhật mã giảm giá / mã Đại sứ Giáo viên.",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      code: z.string().trim().min(3).max(24),
+      label: z.string().trim().max(140).optional(),
+      discountKind: z.enum(["percent", "fixed_vnd"]).default("percent"),
+      discountValue: z.number().int().positive(),
+      maxDiscountVnd: z.number().int().positive().nullable().optional(),
+      minOrderVnd: z.number().int().min(0).optional(),
+      applicableScopes: z.enum(["all", "student_plus", "course", "shuffle"]).default("all"),
+      applicableTiers: z.array(z.string()).optional(),
+      maxUses: z.number().int().positive().nullable().optional(),
+      maxUsesPerEmail: z.number().int().min(1).max(100).optional(),
+      affiliateTeacherId: z.number().int().positive().nullable().optional(),
+      affiliateTeacherEmail: z.string().trim().max(200).optional(),
+      rewardTeacherCredits: z.number().int().min(0).max(500).optional(),
+      rewardCommissionPercent: z.number().int().min(0).max(50).optional(),
+      startsAt: z.number().int().nullable().optional(),
+      expiresAt: z.number().int().nullable().optional(),
+      enabled: z.boolean().optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      promo: z.object({
+        id: z.number(),
+        code: z.string(),
+        label: z.string(),
+        discountKind: z.enum(["percent", "fixed_vnd"]),
+        discountValue: z.number(),
+        enabled: z.boolean(),
+      }),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const promo = savePromoCodeAdmin(ctx.db<typeof schema>(), args);
+      ctx.invalidateQueries();
+      return { ok: true, promo };
+    },
+  }),
+
+  togglePromoCodeAdmin: defineAction({
+    description: "Owner bật hoặc tắt nhanh một mã giảm giá.",
+    request: z.object({
+      id: z.number().int().positive(),
+      enabled: z.boolean(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const res = togglePromoCodeAdmin(ctx.db<typeof schema>(), args.id, args.enabled);
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+  getCourseOrPackPreview: defineAction({
+    description: "Chế độ Làm thử miễn phí 5 câu đầu trên mọi Bộ đề / Khóa luyện đề trả phí: chỉ cắt tối đa 5 câu đầu tiên, cắt sạch lời giải từ câu 6 trở đi và trả số liệu thực tế từ DB.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+    }),
+    response: z.object({
+      courseId: z.number(),
+      courseTitle: z.string(),
+      grade: z.string(),
+      priceVnd: z.number(),
+      totalLessons: z.number(),
+      totalQuestions: z.number(),
+      realAttemptCount: z.number(),
+      previewLessonTitle: z.string(),
+      questions: z.array(z.object({
+        id: z.number(),
+        promptTex: z.string(),
+        options: z.array(z.string()),
+        correctIndex: z.number(),
+        explanationTex: z.string(),
+        topic: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      // Rate limit chống cào hàng loạt đề xem thử (30 lượt/phút mỗi phiên/khóa học)
+      const rlKey = `preview:${args.courseId}`;
+      const rlNow = Date.now();
+      const prevHits = (previewRateBucket.get(rlKey) ?? []).filter((ts) => rlNow - ts < 60_000);
+      if (prevHits.length >= 60) {
+        throw new Error("Bạn thao tác xem thử quá nhanh — vui lòng đợi ít giây rồi thử lại.");
+      }
+      prevHits.push(rlNow);
+      previewRateBucket.set(rlKey, prevHits);
+      const db = ctx.db<typeof schema>();
+      const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
+      if (!course || course.status !== "published") {
+        throw new Error("Khóa học / bộ đề này hiện không mở xem thử.");
+      }
+      const lessonRows = await db
+        .select({ id: schema.lessons.id, title: schema.lessons.title, position: schema.lessons.position })
+        .from(schema.lessons)
+        .where(eq(schema.lessons.courseId, course.id))
+        .orderBy(asc(schema.lessons.position), asc(schema.lessons.id));
+      const lessonIds = lessonRows.map((l) => l.id);
+      const allQuestionRows = lessonIds.length
+        ? await db
+            .select()
+            .from(schema.questions)
+            .where(inArray(schema.questions.lessonId, lessonIds))
+            .orderBy(asc(schema.questions.lessonId), asc(schema.questions.position), asc(schema.questions.id))
+        : [];
+      let previewLessonTitle = lessonRows[0]?.title ?? course.title;
+      const byLesson = new Map<number, typeof allQuestionRows>();
+      for (const q of allQuestionRows) {
+        const list = byLesson.get(q.lessonId) ?? [];
+        list.push(q);
+        byLesson.set(q.lessonId, list);
+      }
+      let sourceList: typeof allQuestionRows = [];
+      for (const l of lessonRows) {
+        const list = byLesson.get(l.id) ?? [];
+        if (list.length > 0) {
+          previewLessonTitle = l.title;
+          sourceList = list;
+          break;
+        }
+      }
+      // CHỈ cắt đúng tối đa 5 câu đầu tiên — tuyệt đối không trả câu thứ 6 hay lời giải câu 6+
+      const previewFive = sourceList.slice(0, 5).map((q) => ({
+        id: q.id,
+        promptTex: q.prompt,
+        options: [q.optionA, q.optionB, q.optionC, q.optionD],
+        correctIndex: q.correctIndex,
+        explanationTex: q.explanation ?? "",
+        topic: q.topic ?? "",
+      }));
+      let realAttemptCount = 0;
+      if (lessonIds.length > 0) {
+        const attRows = await db
+          .select({ id: schema.quizAttempts.id })
+          .from(schema.quizAttempts)
+          .where(inArray(schema.quizAttempts.lessonId, lessonIds));
+        if (attRows.length >= 10) realAttemptCount = attRows.length;
+      }
+      return {
+        courseId: course.id,
+        courseTitle: course.title,
+        grade: course.grade,
+        priceVnd: course.priceVnd,
+        totalLessons: lessonRows.length,
+        totalQuestions: allQuestionRows.length,
+        realAttemptCount,
+        previewLessonTitle,
+        questions: previewFive,
       };
     },
   }),
@@ -24511,10 +24918,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   getStudentPlusOrderStatus: defineAction({
-    description: "Kiểm tra trạng thái đơn thanh toán Học sinh Plus theo orderCode.",
+    description: "Kiểm tra trạng thái đơn thanh toán Học sinh Plus theo orderCode (hỗ trợ kích hoạt đối soát bù SePay API có throttle 20s khi người dùng bấm Kiểm tra lại).",
     request: z.object({
       ...studentCredsInput,
       orderCode: z.string().trim().min(4).max(40),
+      checkSepayNow: z.boolean().optional(),
     }),
     response: z.object({
       found: z.boolean(),
@@ -24535,7 +24943,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         const student = await studentByCreds(ctx, args);
         studentId = student.id;
       }
-      return getStudentPlusOrderStatus(db, { orderCode: args.orderCode, studentId, isOwner });
+      let current = getStudentPlusOrderStatus(db, { orderCode: args.orderCode, studentId, isOwner });
+      if (args.checkSepayNow && current.found && current.status === "pending") {
+        await reconcilePendingOrdersWithSepayApi(ctx).catch(() => undefined);
+        current = getStudentPlusOrderStatus(db, { orderCode: args.orderCode, studentId, isOwner });
+      }
+      return current;
     },
   }),
 
@@ -30555,6 +30968,15 @@ export async function handleSepayWebhook(
   }
   const payload = parseSepayWebhookPayload(parsed);
   if (!payload) return { status: 400, body: { success: false, message: "invalid payload" } };
+  return processVerifiedSepayPayload(ctx, payload, rawBody);
+}
+
+/** Xử lý idempotent một giao dịch SePay đã được xác thực (dùng chung cho Webhook và SePay Catch-up Poller). */
+export async function processVerifiedSepayPayload(
+  ctx: Ctx,
+  payload: SepayWebhookPayload,
+  rawBody: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const txId = String(payload.id);
   const db = ctx.db<typeof schema>();
 

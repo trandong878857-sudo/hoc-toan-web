@@ -75,6 +75,10 @@ export const orders = sqliteTable("orders", {
   claimTokenHash: text("claim_token_hash").notNull().default(""),
   claimTokenUsedAt: integer("claim_token_used_at"),
   emailExistedAtCreate: integer("email_existed_at_create").notNull().default(0),
+  // Lưu vết mã giảm giá / Đại sứ Giáo viên (migration 0078)
+  promoCode: text("promo_code").notNull().default(""),
+  originalAmountVnd: integer("original_amount_vnd").notNull().default(0),
+  discountAmountVnd: integer("discount_amount_vnd").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1620,4 +1624,47 @@ export const aiSimilarQuestionVariants = sqliteTable("ai_similar_question_varian
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   index("ai_similar_variants_source_idx").on(table.sourceKind, table.sourceQuestionId),
+]);
+
+// Mã giảm giá (Voucher) & Tiếp thị liên kết Đại sứ Giáo viên (migration 0078).
+export const promoCodes = sqliteTable("promo_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  code: text("code").notNull().unique(),
+  label: text("label").notNull().default(""),
+  discountKind: text("discount_kind", { enum: ["percent", "fixed_vnd"] }).notNull().default("percent"),
+  discountValue: integer("discount_value").notNull(),
+  maxDiscountVnd: integer("max_discount_vnd"),
+  minOrderVnd: integer("min_order_vnd").notNull().default(0),
+  applicableScopes: text("applicable_scopes", { enum: ["all", "student_plus", "course", "shuffle"] }).notNull().default("all"),
+  applicableTiersJson: text("applicable_tiers_json").notNull().default("[]"),
+  maxUses: integer("max_uses"),
+  maxUsesPerEmail: integer("max_uses_per_email").notNull().default(1),
+  usedCount: integer("used_count").notNull().default(0),
+  affiliateTeacherId: integer("affiliate_teacher_id"),
+  rewardTeacherCredits: integer("reward_teacher_credits").notNull().default(0),
+  rewardCommissionPercent: integer("reward_commission_percent").notNull().default(0),
+  startsAt: integer("starts_at"),
+  expiresAt: integer("expires_at"),
+  enabled: integer("enabled").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const promoRedemptions = sqliteTable("promo_redemptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  promoCodeId: integer("promo_code_id").notNull(),
+  code: text("code").notNull(),
+  orderKind: text("order_kind", { enum: ["student_plus", "course", "shuffle"] }).notNull(),
+  orderCode: text("order_code").notNull().unique(),
+  buyerEmail: text("buyer_email").notNull().default(""),
+  originalAmountVnd: integer("original_amount_vnd").notNull(),
+  discountAmountVnd: integer("discount_amount_vnd").notNull(),
+  finalAmountVnd: integer("final_amount_vnd").notNull(),
+  affiliateTeacherId: integer("affiliate_teacher_id"),
+  rewardedCredits: integer("rewarded_credits").notNull().default(0),
+  commissionVnd: integer("commission_vnd").notNull().default(0),
+  paidAt: integer("paid_at").notNull(),
+}, (table) => [
+  index("promo_redemptions_code_email_idx").on(table.promoCodeId, table.buyerEmail),
+  index("promo_redemptions_affiliate_idx").on(table.affiliateTeacherId, table.paidAt),
 ]);

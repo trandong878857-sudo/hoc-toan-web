@@ -109,6 +109,11 @@ export function StudentPlusModal({
   const [reviewNoticed, setReviewNoticed] = useState(false);
   const [upgradePreview, setUpgradePreview] = useState<ApiResponse<typeof api, "previewTierUpgrade"> | null>(null);
   const [confirmSprint, setConfirmSprint] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [appliedPromoCode, setAppliedPromoCode] = useState("");
+  const [promoMsg, setPromoMsg] = useState("");
+  const [promoErr, setPromoErr] = useState("");
+  const [checkingSepay, setCheckingSepay] = useState(false);
   const pollRef = useRef<number | null>(null);
 
   const compliance = usePublicComplianceConfig();
@@ -162,12 +167,38 @@ export function StudentPlusModal({
     }
   }, [sessionToken, accessCode]);
 
+  const applyPromo = useMutation({
+    mutationFn: (code: string) =>
+      api.validatePromoCode({
+        code,
+        scope: "student_plus",
+        packageId: (status?.packages ?? []).find((p) => p.enabled)?.id,
+      }),
+    onSuccess: (res) => {
+      if (res.valid && res.code) {
+        setAppliedPromoCode(res.code);
+        setPromoErr("");
+        setPromoMsg(`✓ Đã áp mã ${res.code} (${res.label || "ưu đãi"}) — giảm ngay khi tạo mã QR.`);
+      } else {
+        setAppliedPromoCode("");
+        setPromoMsg("");
+        setPromoErr(res.reason || "Mã ưu đãi không hợp lệ.");
+      }
+    },
+    onError: (err) => {
+      setAppliedPromoCode("");
+      setPromoMsg("");
+      setPromoErr(formatActionError(err));
+    },
+  });
+
   const createOrder = useMutation({
     mutationFn: (packageId: string) =>
       api.createStudentPlusOrder({
         sessionToken: sessionToken || undefined,
         accessCode: accessCode || undefined,
         packageId,
+        promoCode: appliedPromoCode || undefined,
       }),
     onSuccess: (res) => {
       setOrder(res);
@@ -428,6 +459,38 @@ export function StudentPlusModal({
                 ? "Hệ thống tự động kiểm tra giao dịch mỗi 3 giây — chuyển khoản xong sẽ mở khóa Plus ngay tại đây."
                 : "Sau khi chuyển khoản đúng mã đơn, quản trị viên sẽ xác nhận và cộng ngày Plus cho em."}
             </div>
+            <div className="row-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={checkingSepay}
+                onClick={async () => {
+                  setCheckingSepay(true);
+                  try {
+                    const res = await api.getStudentPlusOrderStatus({
+                      sessionToken: sessionToken || undefined,
+                      accessCode: accessCode || undefined,
+                      orderCode: order.orderCode,
+                      checkSepayNow: true,
+                    });
+                    if (res.found && res.status === "paid") {
+                      setPaidDone(true);
+                      await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
+                      toast.success("Đã kích hoạt Học Tốt Plus!", `Đã cộng +${res.durationDays ?? ""} ngày Plus.`);
+                      onUpgraded?.();
+                    } else {
+                      toast.info("Chưa ghi nhận giao dịch vào", "Đợi thêm 5–10 giây sau khi chuyển khoản rồi bấm kiểm tra lại nhé.");
+                    }
+                  } catch (err) {
+                    toast.fromError(err, "Chưa đối soát được");
+                  } finally {
+                    setCheckingSepay(false);
+                  }
+                }}
+              >
+                {checkingSepay ? "Đang đối soát SePay…" : "🔄 Kiểm tra lại — tiền đã vào chưa?"}
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -452,6 +515,32 @@ export function StudentPlusModal({
               <p className="form-note">Hiện chưa có gói Học Tốt Plus nào đang mở bán.</p>
             ) : (
               <>
+                <div className="field" style={{ marginBottom: 12 }}>
+                  <span>Mã ưu đãi / Mã giới thiệu của thầy cô (nếu có)</span>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      value={promoInput}
+                      onChange={(e) => {
+                        setPromoInput(e.target.value.toUpperCase());
+                        if (appliedPromoCode) setAppliedPromoCode("");
+                        if (promoErr) setPromoErr("");
+                      }}
+                      placeholder="VD: THAYDONG20"
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={applyPromo.isPending || promoInput.trim().length < 3}
+                      onClick={() => applyPromo.mutate(promoInput.trim())}
+                    >
+                      {applyPromo.isPending ? "Đang kiểm tra…" : "Áp dụng"}
+                    </button>
+                  </div>
+                  {promoMsg ? <small style={{ color: "#15803d", fontWeight: 700 }}>{promoMsg}</small> : null}
+                  {promoErr ? <small className="error">{promoErr}</small> : null}
+                </div>
+
                 <PersonalDataConsentCheckbox
                   id="student-plus-consent"
                   checked={consentChecked}

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
 import { formatActionError, toast } from "./Toast";
 
-type BillingTab = "compliance" | "student_plus" | "teacher_shuffle" | "course_orders" | "sepay_logs";
+type BillingTab = "compliance" | "student_plus" | "promo_codes" | "teacher_shuffle" | "course_orders" | "sepay_logs";
 
 type ShufflePackageDraft = {
   id: string;
@@ -464,6 +464,56 @@ export function BillingAdminCenter({
   const shuffleOrders = shuffleOverview.data?.orders ?? [];
   const sepayLogs = shuffleOverview.data?.sepayLogs ?? [];
 
+  // 3) Dữ liệu Mã giảm giá & Đại sứ Giáo viên (Phase 2)
+  const promosQuery = useQuery({
+    queryKey: ["promo-codes-admin"],
+    queryFn: () => api.listPromoCodesAdmin({}),
+    enabled: tab === "promo_codes",
+    retry: false,
+  });
+  const [promoCodeInput, setPromoCodeInput] = useState("");
+  const [promoLabelInput, setPromoLabelInput] = useState("");
+  const [promoKind, setPromoKind] = useState<"percent" | "fixed_vnd">("percent");
+  const [promoValue, setPromoValue] = useState("20");
+  const [promoMaxDiscount, setPromoMaxDiscount] = useState("");
+  const [promoScope, setPromoScope] = useState<"all" | "student_plus" | "course" | "shuffle">("all");
+  const [promoMaxUses, setPromoMaxUses] = useState("");
+  const [promoTeacherEmail, setPromoTeacherEmail] = useState("");
+  const [promoRewardCredits, setPromoRewardCredits] = useState("2");
+  const [promoCommissionPct, setPromoCommissionPct] = useState("0");
+
+  const savePromo = useMutation({
+    mutationFn: () =>
+      api.savePromoCodeAdmin({
+        code: promoCodeInput.trim(),
+        label: promoLabelInput.trim() || undefined,
+        discountKind: promoKind,
+        discountValue: Math.max(1, Math.round(Number(promoValue) || 10)),
+        maxDiscountVnd: promoMaxDiscount.trim() ? Math.max(1000, Math.round(Number(promoMaxDiscount) || 0)) : null,
+        applicableScopes: promoScope,
+        maxUses: promoMaxUses.trim() ? Math.max(1, Math.round(Number(promoMaxUses) || 1)) : null,
+        affiliateTeacherEmail: promoTeacherEmail.trim() || undefined,
+        rewardTeacherCredits: Math.max(0, Math.round(Number(promoRewardCredits) || 0)),
+        rewardCommissionPercent: Math.max(0, Math.round(Number(promoCommissionPct) || 0)),
+        enabled: true,
+      }),
+    onSuccess: async (res) => {
+      setPromoCodeInput("");
+      setPromoLabelInput("");
+      await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] });
+      toast.success("Đã lưu mã giảm giá", `Mã ${res.promo.code} đã sẵn sàng áp dụng.`);
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được mã giảm giá"),
+  });
+
+  const togglePromo = useMutation({
+    mutationFn: (args: { id: number; enabled: boolean }) => api.togglePromoCodeAdmin(args),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] });
+    },
+    onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái mã"),
+  });
+
   return (
     <div className="billing-admin-center">
       <nav className="bank-tabs billing-admin-tabs" role="tablist" aria-label="Trung tâm Quản trị Thu phí">
@@ -484,6 +534,15 @@ export function BillingAdminCenter({
           onClick={() => setTab("student_plus")}
         >
           Học sinh Plus ({plusOrders.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "promo_codes"}
+          className={tab === "promo_codes" ? "active" : ""}
+          onClick={() => setTab("promo_codes")}
+        >
+          🎟️ Mã giảm giá &amp; Đại sứ GV
         </button>
         <button
           type="button"
@@ -931,6 +990,158 @@ export function BillingAdminCenter({
             </div>
           </div>
         )
+      ) : null}
+
+      {/* ===== TAB 1B: MÃ GIẢM GIÁ & ĐẠI SỨ GIÁO VIÊN ===== */}
+      {tab === "promo_codes" ? (
+        <div className="billing-tab-stack">
+          <div className="data-panel billing-card">
+            <h3>Tạo nhanh Mã giảm giá / Mã Đại sứ Giáo viên</h3>
+            <p className="form-note">
+              Học sinh có thể nhập mã hoặc mở link dạng <code>https://hocgihocdi.online/bang-gia?ref=MÃ_CỦA_THẦY</code>. Khi đơn chuyển sang <b>paid</b>, hệ thống tự cộng lượt trộn đề thưởng vào ví giáo viên đại sứ.
+            </p>
+            <div className="compliance-form-grid">
+              <label>
+                <span>Mã ưu đãi (3–24 ký tự không dấu)</span>
+                <input
+                  value={promoCodeInput}
+                  onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                  placeholder="VD: KHAITRUONG30 hoặc THAYDONG20"
+                />
+              </label>
+              <label>
+                <span>Mô tả hiển thị cho người mua</span>
+                <input
+                  value={promoLabelInput}
+                  onChange={(e) => setPromoLabelInput(e.target.value)}
+                  placeholder="VD: Ưu đãi mùa thi giảm 20%"
+                />
+              </label>
+              <label>
+                <span>Kiểu giảm giá</span>
+                <select value={promoKind} onChange={(e) => setPromoKind(e.target.value === "fixed_vnd" ? "fixed_vnd" : "percent")}>
+                  <option value="percent">Giảm theo phần trăm (%)</option>
+                  <option value="fixed_vnd">Giảm số tiền cố định (VNĐ)</option>
+                </select>
+              </label>
+              <label>
+                <span>{promoKind === "percent" ? "Mức giảm (1–90%)" : "Số tiền giảm (VNĐ)"}</span>
+                <input type="number" min={1} value={promoValue} onChange={(e) => setPromoValue(e.target.value)} />
+              </label>
+              <label>
+                <span>Trần giảm tối đa (VNĐ, để trống = không giới hạn)</span>
+                <input type="number" min={0} step={1000} value={promoMaxDiscount} onChange={(e) => setPromoMaxDiscount(e.target.value)} placeholder="VD: 50000" />
+              </label>
+              <label>
+                <span>Phạm vi áp dụng</span>
+                <select value={promoScope} onChange={(e) => setPromoScope(e.target.value as "all" | "student_plus" | "course" | "shuffle")}>
+                  <option value="all">Tất cả (Plus, Khóa học, Trộn đề)</option>
+                  <option value="student_plus">Chỉ Học Tốt Plus</option>
+                  <option value="course">Chỉ Khóa học / Bộ đề</option>
+                  <option value="shuffle">Chỉ Trộn đề GV</option>
+                </select>
+              </label>
+              <label>
+                <span>Giới hạn tổng lượt (để trống = không giới hạn)</span>
+                <input type="number" min={1} value={promoMaxUses} onChange={(e) => setPromoMaxUses(e.target.value)} placeholder="VD: 100" />
+              </label>
+              <label>
+                <span>Email Giáo viên Đại sứ (nếu là mã giới thiệu)</span>
+                <input type="email" value={promoTeacherEmail} onChange={(e) => setPromoTeacherEmail(e.target.value)} placeholder="email.giaovien@gmail.com" />
+              </label>
+              <label>
+                <span>Thưởng lượt trộn đề / mỗi đơn paid</span>
+                <input type="number" min={0} max={500} value={promoRewardCredits} onChange={(e) => setPromoRewardCredits(e.target.value)} />
+              </label>
+              <label>
+                <span>% ghi nhận hoa hồng đối soát (0–50%)</span>
+                <input type="number" min={0} max={50} value={promoCommissionPct} onChange={(e) => setPromoCommissionPct(e.target.value)} />
+              </label>
+            </div>
+            <div className="row-actions" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="primary"
+                disabled={savePromo.isPending || promoCodeInput.trim().length < 3}
+                onClick={() => savePromo.mutate()}
+              >
+                {savePromo.isPending ? "Đang lưu…" : "Lưu mã giảm giá"}
+              </button>
+            </div>
+          </div>
+
+          <div className="data-panel billing-card">
+            <div className="billing-card-head">
+              <h3>Danh sách mã &amp; Thống kê Đại sứ Giáo viên</h3>
+              {promosQuery.data ? (
+                <small>
+                  Tổng {promosQuery.data.totals.totalRedemptions} đơn paid · Doanh thu{" "}
+                  <b>{vnd.format(promosQuery.data.totals.totalRevenueVnd)}</b> · Đã thưởng{" "}
+                  <b>{promosQuery.data.totals.totalRewardedCredits}</b> lượt trộn
+                </small>
+              ) : null}
+            </div>
+            {promosQuery.isPending ? (
+              <p className="loading">Đang tải danh sách mã…</p>
+            ) : promosQuery.error ? (
+              <p className="error">{formatActionError(promosQuery.error)}</p>
+            ) : (promosQuery.data?.promos ?? []).length === 0 ? (
+              <p className="form-note">Chưa có mã giảm giá nào. Tạo mã đầu tiên ở khung phía trên.</p>
+            ) : (
+              <div className="billing-pkg-table-wrap">
+                <table className="billing-pkg-table">
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Mức giảm</th>
+                      <th>Phạm vi</th>
+                      <th>Đã dùng</th>
+                      <th>Đại sứ GV</th>
+                      <th>Doanh thu / Thưởng</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(promosQuery.data?.promos ?? []).map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          <code>{p.code}</code>
+                          {p.label ? <div style={{ fontSize: "0.82em", opacity: 0.78 }}>{p.label}</div> : null}
+                        </td>
+                        <td>
+                          {p.discountKind === "percent" ? `${p.discountValue}%` : vnd.format(p.discountValue)}
+                          {p.maxDiscountVnd ? ` (tối đa ${vnd.format(p.maxDiscountVnd)})` : ""}
+                        </td>
+                        <td>{p.applicableScopes}</td>
+                        <td>{p.usedCount}{p.maxUses ? ` / ${p.maxUses}` : ""}</td>
+                        <td>
+                          {p.affiliateTeacherId ? (
+                            <span>{p.affiliateTeacherName || `GV #${p.affiliateTeacherId}`}<br /><small>{p.affiliateTeacherEmail}</small></span>
+                          ) : "Hệ thống"}
+                        </td>
+                        <td>
+                          <b>{vnd.format(p.totalRevenueVnd)}</b> ({p.paidOrdersCount} đơn)
+                          {p.totalRewardedCredits > 0 ? <div style={{ fontSize: "0.82em" }}>+{p.totalRewardedCredits} lượt trộn</div> : null}
+                          {p.totalCommissionVnd > 0 ? <div style={{ fontSize: "0.82em" }}>HH: {vnd.format(p.totalCommissionVnd)}</div> : null}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={p.enabled ? "secondary" : "primary"}
+                            disabled={togglePromo.isPending}
+                            onClick={() => togglePromo.mutate({ id: p.id, enabled: !p.enabled })}
+                          >
+                            {p.enabled ? "Đang bật (Tắt)" : "Đang tắt (Bật)"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       ) : null}
 
       {/* ===== TAB 1: HỌC SINH PLUS ===== */}

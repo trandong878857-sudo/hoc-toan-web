@@ -133,7 +133,7 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient {
     async getUrl(key, opts) {
       const row = getRow.get(key) as any;
       if (!row) throw new Error(`blob not found: ${key}`);
-      if (opts?.public === true || row.visibility === "public") {
+      if (opts?.public === true || (opts?.public !== false && row.visibility === "public")) {
         return mediaUrl(key);
       }
       const exp = Math.floor(Date.now() / 1000) + (opts?.expiresInSeconds ?? 3600);

@@ -13,6 +13,8 @@ import {
 import { getEffectiveSepayPgConfig } from "./shuffleService";
 import { getComplianceIfInitialized, type CommerceMode } from "./complianceService";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
+import { ensurePromoSchema, recordPaidPromoRedemption } from "./promoService";
+import { sendOrderReceiptEmail } from "./standalone/mail";
 
 export type StudentPackageTier = "exam_only" | "exam_pro" | "self_paced_plus";
 export type EffectiveStudentTier = "free" | "exam_only" | "exam_pro" | "self_paced_plus" | "class_full";
@@ -473,6 +475,9 @@ export function ensureStudentPlusSchema(db: unknown): void {
   } catch {
     // Bỏ qua
   }
+
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
 
   const now = Date.now();
   const defaultPkgs = JSON.stringify(DEFAULT_STUDENT_PLUS_PACKAGES);
@@ -1583,6 +1588,9 @@ export function getOrCreateStepTutorSession(
   )[0];
   if (latest) return mapStepTutorSession(latest);
 
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   const ts = opts.videoTimestampSec ?? null;
   const focus = (opts.focusedStepTex ?? "").slice(0, 1200);
@@ -1630,6 +1638,9 @@ export function saveStepTutorSession(
   },
 ): void {
   ensureStudentPlusSchema(db);
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   const d = db as AnyDrizzleDb;
   const msgJson = JSON.stringify(opts.messages.slice(-40));
@@ -1651,6 +1662,9 @@ export function markStepTutorSessionUnderstood(
   opts: { sessionId: number; studentId: number },
 ): { ok: boolean; sessionId: number } {
   ensureStudentPlusSchema(db);
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   const d = db as AnyDrizzleDb;
   d.run(sql`
@@ -1859,6 +1873,9 @@ export function createStudentPlusOrder(
     upgradeFromTier?: string;
     upgradeCreditVnd?: number;
     overrideAmountVnd?: number;
+    promoCode?: string;
+    originalAmountVnd?: number;
+    discountAmountVnd?: number;
   },
 ) {
   ensureStudentPlusSchema(db);
@@ -1872,11 +1889,17 @@ export function createStudentPlusOrder(
   if (!pkg) throw new Error("Chưa có gói Học sinh Plus hợp lệ.");
 
   const pkgTier = normalizePackageTier(pkg.tier, pkg.id, pkg.days);
+  const originalAmountVnd = Math.max(0, Math.round(opts.originalAmountVnd ?? pkg.amountVnd));
+  const discountAmountVnd = Math.max(0, Math.round(opts.discountAmountVnd ?? 0));
+  const promoCode = (opts.promoCode ?? "").trim().toUpperCase();
   const effectiveAmountVnd =
     opts.overrideAmountVnd !== undefined && opts.overrideAmountVnd >= 10_000
       ? Math.round(opts.overrideAmountVnd)
-      : pkg.amountVnd;
+      : Math.max(10_000, originalAmountVnd - discountAmountVnd);
   const orderCode = generateUniqueOrderCodeAcrossAllTables(db);
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   const expiresAt = now + 24 * 3600_000;
 
@@ -1922,11 +1945,13 @@ export function createStudentPlusOrder(
     INSERT INTO student_plus_orders (
       order_code, student_id, student_email, student_name, package_id, package_label,
       duration_days, amount_vnd, received_vnd, status, expires_at, created_at,
-      guest_grade, package_tier, claim_token_hash, email_existed_at_create, upgrade_from_tier, upgrade_credit_vnd
+      guest_grade, package_tier, claim_token_hash, email_existed_at_create, upgrade_from_tier, upgrade_credit_vnd,
+      promo_code, original_amount_vnd, discount_amount_vnd
     ) VALUES (
       ${orderCode}, ${opts.studentId}, ${opts.studentEmail}, ${opts.studentName},
       ${pkg.id}, ${pkg.label}, ${pkg.days}, ${effectiveAmountVnd}, 0, 'pending', ${expiresAt}, ${now},
-      ${guestGrade}, ${pkgTier}, ${claimTokenHash}, ${emailExisted}, ${upgradeFromTier}, ${upgradeCreditVnd}
+      ${guestGrade}, ${pkgTier}, ${claimTokenHash}, ${emailExisted}, ${upgradeFromTier}, ${upgradeCreditVnd},
+      ${promoCode}, ${originalAmountVnd}, ${discountAmountVnd}
     )
   `);
 
@@ -1937,6 +1962,9 @@ export function createStudentPlusOrder(
     packageTier: pkgTier,
     durationDays: pkg.days,
     amountVnd: effectiveAmountVnd,
+    originalAmountVnd,
+    discountAmountVnd,
+    promoCode,
     upgradeCreditVnd,
     status: "pending" as const,
     qrPayload,
@@ -2008,14 +2036,19 @@ function activatePaidStudentPlusOrder(
   db: unknown,
   row: {
     id: number;
+    order_code?: string | null;
     student_id: number;
     student_email?: string | null;
     student_name?: string | null;
     guest_grade?: string | null;
     package_id?: string | null;
+    package_label?: string | null;
     package_tier?: string | null;
     duration_days: number;
     amount_vnd: number;
+    original_amount_vnd?: number | null;
+    discount_amount_vnd?: number | null;
+    promo_code?: string | null;
     upgrade_from_tier?: string | null;
     upgrade_credit_vnd?: number | null;
   },
@@ -2047,6 +2080,38 @@ function activatePaidStudentPlusOrder(
     replaceExpiry: isUpgrade,
     nowMs: now,
   });
+  // Ghi nhận lượt dùng mã giảm giá & thưởng lượt trộn đề cho Đại sứ Giáo viên (idempotent theo order_code)
+  if ((row.promo_code ?? "").trim() && (row.order_code ?? "").trim()) {
+    try {
+      recordPaidPromoRedemption(db, {
+        code: row.promo_code ?? "",
+        orderKind: "student_plus",
+        orderCode: row.order_code ?? "",
+        buyerEmail: row.student_email ?? "",
+        originalAmountVnd: Number(row.original_amount_vnd ?? row.amount_vnd),
+        discountAmountVnd: Number(row.discount_amount_vnd ?? 0),
+        finalAmountVnd: Number(row.amount_vnd),
+        nowMs: now,
+      });
+    } catch {
+      // Không chặn kích hoạt quyền lợi học sinh nếu ghi log promo lỗi
+    }
+  }
+  // Gửi biên lai điện tử tự động (best-effort, không chặn webhook)
+  if ((row.student_email ?? "").includes("@") && (row.order_code ?? "").trim()) {
+    const expStr = new Date(granted.expiresAt).toLocaleDateString("vi-VN");
+    void sendOrderReceiptEmail({
+      email: row.student_email ?? "",
+      recipientName: row.student_name ?? "em",
+      orderCode: row.order_code ?? "",
+      itemLabel: row.package_label || "Gói Học Tốt Plus",
+      amountVnd: Number(row.amount_vnd),
+      originalAmountVnd: Number(row.original_amount_vnd ?? row.amount_vnd),
+      discountAmountVnd: Number(row.discount_amount_vnd ?? 0),
+      promoCode: row.promo_code ?? undefined,
+      validityText: `+${row.duration_days} ngày sử dụng (hạn đến ${expStr})`,
+    }).catch(() => undefined);
+  }
   return { studentId: resolved.studentId, createdStudent: resolved.created, granted };
 }
 
@@ -2134,6 +2199,9 @@ export function tryFulfillSepayStudentPlusOrder(
       note: `Đơn Học sinh Plus ${row.order_code}: đã nhận ${nextReceived}đ / ${row.amount_vnd}đ.`,
     };
   }
+
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
 
   const now = Date.now();
   const res = d.run(sql`
@@ -2226,6 +2294,9 @@ export function tryFulfillSepayPgStudentPlusOrder(
   }
 
   const d = db as AnyDrizzleDb;
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   const res = d.run(sql`
     UPDATE student_plus_orders
@@ -2282,6 +2353,9 @@ export function adminMarkStudentPlusOrderPaid(
   }
 
   const d = db as AnyDrizzleDb;
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
   d.run(sql`
     UPDATE student_plus_orders
@@ -2609,6 +2683,9 @@ export function createTierUpgradeOrder(
 export function getStudentPlusAdminOverview(db: unknown) {
   ensureStudentPlusSchema(db);
   const settings = getStudentPlusSettings(db);
+  // Đảm bảo bảng mã giảm giá & cột lưu vết trên orders/student_plus_orders luôn sẵn sàng
+  ensurePromoSchema(db);
+
   const now = Date.now();
 
   const orders: StudentPlusOrderRow[] = dbAll<{

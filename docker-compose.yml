@@ -19,8 +19,15 @@ services:
       - "3000:3000"
     environment:
       PORT: "3000"
-      SMTP_USER: "trandong878857@gmail.com"
+      MAIL_FROM: "${MAIL_FROM:-}"
+      MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      BREVO_API_KEY: "${BREVO_API_KEY:-}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_USER: "${SMTP_USER:-trandong878857@gmail.com}"
       SMTP_PASS: "${SMTP_PASS:-}"
+      SEPAY_API_TOKEN: "${SEPAY_API_TOKEN:-}"
       # Email đăng nhập của chủ sở hữu ở cổng đăng nhập chung (tab Giáo viên):
       # nhập đúng email này thì hiện ô mật khẩu owner, email khác thì gửi mã
       # OTP giáo viên. Đọc qua action getOwnerLoginEmail; không lưu trong

@@ -28,6 +28,15 @@ import { seedFormulaCards } from "../adaptive/formulaService";
 import { ensurePrecisionSchema } from "../adaptive/precisionEngine";
 import { ensureExamBundleSchema } from "../examShareBundleService";
 import { ensureStudentPlusSchema } from "../studentPlusService";
+import { ensurePromoSchema } from "../promoService";
+import {
+  buildOgBannerSvg,
+  buildRobotsTxt,
+  buildSitemapXml,
+  injectRouteSeoHtml,
+  resolveRouteSeoMeta,
+} from "../seoService";
+import { reconcilePendingOrdersWithSepayApi } from "../sepayReconcile";
 import {
   assertCompliancePaymentAllowed,
   ensureComplianceSchema,
@@ -71,6 +80,7 @@ const ACTION_TIMEOUT_MS = 3_600_000;
 const rt = initRuntime(STANDALONE_DIR);
 ensureShuffleSchema(rt.db);
 ensureStudentPlusSchema(rt.db);
+ensurePromoSchema(rt.db);
 ensureComplianceSchema(rt.db);
 ensurePrecisionSchema(rt.db);
 ensureExamBundleSchema(rt.db);
@@ -1426,6 +1436,40 @@ const server = Bun.serve({
         },
       });
     }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/robots.txt") {
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      return new Response(req.method === "HEAD" ? null : buildRobotsTxt(reqOrigin), {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "public, max-age=3600",
+        },
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap.xml") {
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const xml = buildSitemapXml(rt.db, reqOrigin);
+      return new Response(req.method === "HEAD" ? null : xml, {
+        status: 200,
+        headers: {
+          "content-type": "application/xml; charset=utf-8",
+          "cache-control": "public, max-age=1800",
+        },
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/og-banner.svg" || pathname === "/og-banner.png")) {
+      return new Response(req.method === "HEAD" ? null : buildOgBannerSvg(), {
+        status: 200,
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": "public, max-age=86400",
+        },
+      });
+    }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/s/")) {
       const parts = pathname.slice("/s/".length).split("/").filter(Boolean);
       const rawType = parts[0] ?? "";
@@ -1473,8 +1517,23 @@ const server = Bun.serve({
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
       });
     }
-    if (req.method === "GET") {
-      return handleStatic(pathname);
+    if (req.method === "GET" || req.method === "HEAD") {
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const seoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOrigin);
+      if (seoMeta) {
+        const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
+        if (await indexFile.exists()) {
+          const baseHtml = await indexFile.text();
+          const injected = injectRouteSeoHtml(baseHtml, seoMeta);
+          return new Response(req.method === "HEAD" ? null : injected, {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+          });
+        }
+      }
+      if (req.method === "GET") return handleStatic(pathname);
     }
     return new Response("not found", { status: 404 });
   },
@@ -1512,4 +1571,27 @@ if (process.env.DISABLE_EXAM_NEWS_RSS !== "1") {
     void runScheduledExamNewsRss();
   }, EXAM_NEWS_RSS_INTERVAL_MS);
   if (typeof periodicTimer.unref === "function") periodicTimer.unref();
+}
+
+// Đối soát bù giao dịch SePay tự động sau khi máy chủ mất điện / rớt mạng (SePay Catch-up Poller).
+if (process.env.DISABLE_SEPAY_POLLER !== "1") {
+  const runSepayCatchUp = async () => {
+    try {
+      const ctx = makeCtx(rt, { kind: "local", isOwner: true });
+      const res = await reconcilePendingOrdersWithSepayApi(ctx);
+      if (res.ran && res.fulfilledCount > 0) {
+        console.log(`[sepay-poller] Đã đối soát bù thành công ${res.fulfilledCount} đơn hàng chờ.`);
+      }
+    } catch (err) {
+      console.warn(`[sepay-poller] Lỗi đối soát bù:`, err instanceof Error ? err.message : String(err));
+    }
+  };
+  const sepayInitTimer = setTimeout(() => {
+    void runSepayCatchUp();
+  }, 15_000);
+  if (typeof sepayInitTimer.unref === "function") sepayInitTimer.unref();
+  const sepayLoopTimer = setInterval(() => {
+    void runSepayCatchUp();
+  }, 3 * 60 * 1000);
+  if (typeof sepayLoopTimer.unref === "function") sepayLoopTimer.unref();
 }

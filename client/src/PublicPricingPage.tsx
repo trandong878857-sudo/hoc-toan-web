@@ -93,6 +93,22 @@ export function PublicPricingPage({
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [guestGrade, setGuestGrade] = useState<"10" | "11" | "12">("12");
+  const [promoCodeInput, setPromoCodeInput] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("ref")?.trim().toUpperCase() ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    label: string;
+    originalAmountVnd: number;
+    discountAmountVnd: number;
+    finalAmountVnd: number;
+  } | null>(null);
+  const [promoError, setPromoError] = useState("");
+  const [checkingSepay, setCheckingSepay] = useState(false);
   const [studentCheckout, setStudentCheckout] = useState<GuestOrMemberPlusCheckout | null>(null);
   const [teacherCheckout, setTeacherCheckout] = useState<TeacherOrderCheckout | null>(null);
   const [checkoutError, setCheckoutError] = useState("");
@@ -107,12 +123,42 @@ export function PublicPricingPage({
   const hasStudentCreds = Boolean(studentSession || studentCode);
   const hasTeacherCreds = Boolean(getTeacherToken());
 
+  const applyPromo = useMutation({
+    mutationFn: (vars: { code: string; packageId: string }) =>
+      api.validatePromoCode({
+        code: vars.code,
+        scope: "student_plus",
+        packageId: vars.packageId,
+        buyerEmail: guestEmail.trim() || undefined,
+      }),
+    onSuccess: (res) => {
+      if (res.valid && res.code) {
+        setPromoError("");
+        setAppliedPromo({
+          code: res.code,
+          label: res.label || "Đã áp dụng ưu đãi",
+          originalAmountVnd: res.originalAmountVnd,
+          discountAmountVnd: res.discountAmountVnd,
+          finalAmountVnd: res.finalAmountVnd,
+        });
+      } else {
+        setAppliedPromo(null);
+        setPromoError(res.reason || "Mã ưu đãi không hợp lệ.");
+      }
+    },
+    onError: (err) => {
+      setAppliedPromo(null);
+      setPromoError(formatActionError(err));
+    },
+  });
+
   const createStudentOrder = useMutation({
     mutationFn: (packageId: string) =>
       api.createGuestOrMemberPlusOrder({
         sessionToken: studentSession || undefined,
         accessCode: studentCode || undefined,
         packageId,
+        promoCode: appliedPromo?.code || undefined,
         ...(!hasStudentCreds
           ? {
               learnerName: guestName.trim(),
@@ -314,6 +360,11 @@ export function PublicPricingPage({
     setCheckoutError("");
     setPaidDone(false);
     setAuthVerifyInfo(null);
+    setAppliedPromo(null);
+    setPromoError("");
+    if (plan.kind === "student_plus" && promoCodeInput.trim().length >= 3) {
+      applyPromo.mutate({ code: promoCodeInput.trim(), packageId: plan.id });
+    }
   };
 
   const handleConfirmOrder = () => {
@@ -800,6 +851,54 @@ export function PublicPricingPage({
                 <div className="student-plus-poll-note" role="status">
                   Hệ thống tự động kiểm tra giao dịch mỗi 3 giây — chuyển khoản xong sẽ tự kích hoạt &amp; mở phòng học ngay tại đây.
                 </div>
+                <div className="row-actions" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={checkingSepay}
+                    onClick={async () => {
+                      setCheckingSepay(true);
+                      try {
+                        if (studentCheckout.checkoutClaimToken) {
+                          const res = await api.claimPaidCheckoutSession({
+                            orderType: "student_plus",
+                            orderCode: studentCheckout.orderCode,
+                            checkoutClaimToken: studentCheckout.checkoutClaimToken,
+                          });
+                          if (res.paid && res.sessionToken) {
+                            setPaidDone(true);
+                            onStudentSession?.(res.sessionToken);
+                            onNavigate("/");
+                            return;
+                          }
+                          if (res.paid && res.requiresAuthVerification) {
+                            setAuthVerifyInfo({ email: res.email ?? guestEmail.trim(), notice: res.notice || "Thanh toán thành công! Vui lòng xác thực tài khoản." });
+                            return;
+                          }
+                        } else if (hasStudentCreds) {
+                          const res = await api.getStudentPlusOrderStatus({
+                            sessionToken: studentSession || undefined,
+                            accessCode: studentCode || undefined,
+                            orderCode: studentCheckout.orderCode,
+                            checkSepayNow: true,
+                          });
+                          if (res.found && res.status === "paid") {
+                            setPaidDone(true);
+                            toast.success("Đã nhận thanh toán!", "Gói của em đã được kích hoạt.");
+                            return;
+                          }
+                        }
+                        toast.info("Chưa thấy giao dịch vào", "Nếu em vừa chuyển khoản, đợi thêm 5–10 giây rồi bấm kiểm tra lại nhé.");
+                      } catch (err) {
+                        toast.fromError(err, "Chưa kiểm tra được giao dịch");
+                      } finally {
+                        setCheckingSepay(false);
+                      }
+                    }}
+                  >
+                    {checkingSepay ? "Đang đối soát SePay…" : "🔄 Kiểm tra lại — tiền đã vào chưa?"}
+                  </button>
+                </div>
               </div>
             ) : teacherCheckout ? (
               <div className="student-plus-checkout">
@@ -836,7 +935,19 @@ export function PublicPricingPage({
                   </div>
                   <div>
                     <dt>Tổng thanh toán</dt>
-                    <dd><strong className="pricing-confirm-amount">{vnd.format(selectedPlan.amountVnd)}</strong> (đã gồm mọi chi phí)</dd>
+                    <dd>
+                      {appliedPromo && selectedPlan.kind === "student_plus" ? (
+                        <>
+                          <s style={{ opacity: 0.6, marginRight: 8 }}>{vnd.format(appliedPromo.originalAmountVnd)}</s>
+                          <strong className="pricing-confirm-amount">{vnd.format(appliedPromo.finalAmountVnd)}</strong>{" "}
+                          <small>(đã giảm {vnd.format(appliedPromo.discountAmountVnd)} với mã <code>{appliedPromo.code}</code>)</small>
+                        </>
+                      ) : (
+                        <>
+                          <strong className="pricing-confirm-amount">{vnd.format(selectedPlan.amountVnd)}</strong> (đã gồm mọi chi phí)
+                        </>
+                      )}
+                    </dd>
                   </div>
                   <div>
                     <dt>Đơn vị cung cấp</dt>
@@ -848,6 +959,38 @@ export function PublicPricingPage({
                   </div>
                 </dl>
                 <p className="form-note">{selectedPlan.summary}</p>
+
+                {selectedPlan.kind === "student_plus" ? (
+                  <div className="field" style={{ margin: "10px 0" }}>
+                    <span>Mã ưu đãi / Mã giới thiệu của thầy cô (nếu có)</span>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        value={promoCodeInput}
+                        onChange={(e) => {
+                          setPromoCodeInput(e.target.value.toUpperCase());
+                          if (appliedPromo) setAppliedPromo(null);
+                          if (promoError) setPromoError("");
+                        }}
+                        placeholder="VD: THAYDONG20"
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={applyPromo.isPending || promoCodeInput.trim().length < 3}
+                        onClick={() => applyPromo.mutate({ code: promoCodeInput.trim(), packageId: selectedPlan.id })}
+                      >
+                        {applyPromo.isPending ? "Đang kiểm tra…" : "Áp dụng"}
+                      </button>
+                    </div>
+                    {appliedPromo ? (
+                      <small style={{ color: "#15803d", fontWeight: 700 }}>
+                        ✓ {appliedPromo.label} — giảm {vnd.format(appliedPromo.discountAmountVnd)}
+                      </small>
+                    ) : null}
+                    {promoError ? <small className="error">{promoError}</small> : null}
+                  </div>
+                ) : null}
 
                 {selectedPlan.kind === "student_plus" && !hasStudentCreds ? (
                   <div className="pricing-guest-fields" style={{ display: "grid", gap: 10, margin: "10px 0 12px" }}>

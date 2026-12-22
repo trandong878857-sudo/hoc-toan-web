@@ -19,7 +19,7 @@ import {
 import { PublicPricingPage } from "./PublicPricingPage";
 import { LegalPolicyPage, parseLegalPolicySlug } from "./LegalPolicyPages";
 import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
-import { CasioDrawer, useCasioEnabled } from "./CasioDrawer";
+import { CasioDrawer, CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
 import { CasioPracticeLab } from "./CasioPracticeLab";
 import { StorefrontCasioShowcase } from "./StorefrontCasioShowcase";
 import {
@@ -1536,6 +1536,11 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [guestGrade, setGuestGrade] = useState<"10" | "11" | "12">("12");
+  const [promoCodeInput, setPromoCodeInput] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get("ref")?.trim().toUpperCase() ?? ""; } catch { return ""; }
+  });
+  const [appliedPromo, setAppliedPromo] = useState<{ code: string; label: string; originalAmountVnd: number; discountAmountVnd: number; finalAmountVnd: number } | null>(null);
+  const [promoError, setPromoError] = useState("");
   const [consent, setConsent] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
   const [order, setOrder] = useState<PlacedOrder | null>(null);
@@ -1602,12 +1607,31 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
     catch { /* Clipboard bị chặn — chép tay từ màn hình */ }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay.");
   };
+  const applyPromo = useMutation({
+    mutationFn: () => api.validatePromoCode({
+      code: promoCodeInput.trim(),
+      scope: "course",
+      courseId,
+      buyerEmail: email.trim() || undefined,
+    }),
+    onSuccess: (res) => {
+      if (res.valid && res.code) {
+        setPromoError("");
+        setAppliedPromo({ code: res.code, label: res.label || "Đã áp mã ưu đãi", originalAmountVnd: res.originalAmountVnd, discountAmountVnd: res.discountAmountVnd, finalAmountVnd: res.finalAmountVnd });
+      } else {
+        setAppliedPromo(null);
+        setPromoError(res.reason || "Mã ưu đãi không hợp lệ.");
+      }
+    },
+    onError: (err) => { setAppliedPromo(null); setPromoError(formatActionError(err)); },
+  });
   const place = useMutation({
     mutationFn: () => api.placeOrder({
       courseId,
       learnerName: name.trim() || undefined,
       learnerEmail: email.trim() || undefined,
       guestGrade: !loggedIn ? guestGrade : undefined,
+      promoCode: appliedPromo?.code || undefined,
       accessCode,
       sessionToken,
     }),
@@ -1645,7 +1669,7 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
     onError: (error) => toast.fromError(error, "Không ghi nhận được"),
   });
   const refresh = useMutation({
-    mutationFn: () => api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || undefined, accessCode, sessionToken }),
+    mutationFn: () => api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || undefined, checkSepayNow: true, accessCode, sessionToken }),
     onSuccess: async (result) => {
       setOrder(result);
       if (result.status === "paid") {
@@ -1686,7 +1710,15 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
     )}
   </div>;
   if (panelState === "form") return <div className="order-panel buy-panel">
-    <h2>Mua khóa học — {money.format(priceVnd)}</h2>
+    <h2>
+      Mua khóa học —{" "}
+      {appliedPromo ? (
+        <>
+          <s style={{ opacity: 0.55, marginRight: 8 }}>{money.format(appliedPromo.originalAmountVnd)}</s>
+          {money.format(appliedPromo.finalAmountVnd)}
+        </>
+      ) : money.format(priceVnd)}
+    </h2>
     <p>Quét mã VietQR chuyển khoản đúng số tiền và <b>đúng nội dung mã đơn</b> — hệ thống đối chiếu tự động qua SePay và mở thẳng khóa học ngay sau vài giây.</p>
     {loggedIn ? <p className="gate-note">Em đã đăng nhập — họ tên và email lấy từ hồ sơ của em (để trống 2 ô dưới cũng được).</p> : null}
     <form onSubmit={(event) => {
@@ -1701,6 +1733,22 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
       <Field required={!loggedIn} label="Họ và tên"><input value={name} onChange={(e) => setName(e.target.value)} required={!loggedIn} minLength={loggedIn ? undefined : 2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
       <Field required={!loggedIn} label="Email của em (hoặc phụ huynh)"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required={!loggedIn} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
       {!loggedIn ? <div className="field"><span>Khối lớp</span><div className="status-chips" role="radiogroup" aria-label="Chọn khối lớp">{(["10", "11", "12"] as const).map((g) => <button key={g} type="button" className={guestGrade === g ? "active" : ""} onClick={() => setGuestGrade(g)}>Lớp {g}</button>)}</div></div> : null}
+      <div className="field">
+        <span>Mã ưu đãi / Mã giới thiệu của thầy cô (nếu có)</span>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            value={promoCodeInput}
+            onChange={(e) => { setPromoCodeInput(e.target.value.toUpperCase()); if (appliedPromo) setAppliedPromo(null); if (promoError) setPromoError(""); }}
+            placeholder="VD: THAYDONG20"
+            style={{ flex: 1 }}
+          />
+          <button type="button" className="secondary" disabled={applyPromo.isPending || promoCodeInput.trim().length < 3} onClick={() => applyPromo.mutate()}>
+            {applyPromo.isPending ? "Đang kiểm tra…" : "Áp dụng"}
+          </button>
+        </div>
+        {appliedPromo ? <small style={{ color: "#15803d", fontWeight: 700 }}>✓ {appliedPromo.label} — giảm {money.format(appliedPromo.discountAmountVnd)}</small> : null}
+        {promoError ? <small className="error">{promoError}</small> : null}
+      </div>
       <PersonalDataConsentCheckbox id={`buy-course-consent-${courseId}`} checked={consent} onChange={(next) => { setConsent(next); if (!next) setReviewNoticed(false); }} />
       {reviewNoticed ? <div className="pricing-review-notice-box" role="alert"><strong>Thông báo trạng thái thẩm định Bộ Công Thương</strong><p>{compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}</p></div> : null}
       {place.error ? <p className="error">{String(place.error)}</p> : null}
@@ -1750,12 +1798,108 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
   </div>;
 }
 
+function CoursePreviewFiveQuestions({ courseId, onUnlockClick }: { courseId: number; onUnlockClick: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const preview = useQuery({
+    queryKey: ["course-preview-5", courseId],
+    queryFn: () => api.getCourseOrPackPreview({ courseId }),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const data = preview.data;
+  if (!data || data.questions.length === 0) return null;
+  const correctCount = submitted
+    ? data.questions.filter((q) => answers[q.id] === q.correctIndex).length
+    : 0;
+  return (
+    <div className="order-panel" style={{ marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <b>👀 Làm thử {data.questions.length} câu đầu miễn phí</b>
+          <p className="gate-note" style={{ margin: "4px 0 0" }}>
+            {data.totalQuestions} câu hỏi trong {data.totalLessons} bài
+            {data.realAttemptCount >= 10 ? ` · ${data.realAttemptCount.toLocaleString("vi-VN")} lượt làm bài thực tế` : ""}
+          </p>
+        </div>
+        <button type="button" className={open ? "secondary" : "primary"} onClick={() => setOpen((v) => !v)}>
+          {open ? "Thu gọn bài làm thử" : `👀 Làm thử ${data.questions.length} câu đầu miễn phí`}
+        </button>
+      </div>
+      {open ? (
+        <div style={{ marginTop: 14, display: "grid", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <small>Bài mẫu: <b>{data.previewLessonTitle}</b> (tối đa 5 câu đầu)</small>
+            <CasioOpenButton compact />
+          </div>
+          {data.questions.map((q, idx) => {
+            const picked = answers[q.id];
+            const isCorrect = submitted && picked === q.correctIndex;
+            return (
+              <fieldset key={q.id} className={`adaptive-drill-question${submitted ? (isCorrect ? " correct" : " wrong") : ""}`}>
+                <legend><small>Câu mẫu {idx + 1}/{data.questions.length}</small></legend>
+                <MathText>{q.promptTex}</MathText>
+                <div className="generated-options">
+                  {q.options.map((opt, optIdx) => (
+                    <label key={optIdx}>
+                      <input
+                        type="radio"
+                        name={`preview-q-${q.id}`}
+                        checked={picked === optIdx}
+                        disabled={submitted}
+                        onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                      />
+                      <span><b>{String.fromCharCode(65 + optIdx)}.</b> <MathText>{opt}</MathText></span>
+                    </label>
+                  ))}
+                </div>
+                {submitted ? (
+                  <div className="explanation">
+                    <b>{isCorrect ? "✓ Chính xác" : `Đáp án đúng: ${String.fromCharCode(65 + q.correctIndex)}`}</b>
+                    {q.explanationTex ? <MathText className="explanation-text">{q.explanationTex}</MathText> : null}
+                  </div>
+                ) : null}
+              </fieldset>
+            );
+          })}
+          {!submitted ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={Object.keys(answers).length === 0}
+              onClick={() => setSubmitted(true)}
+            >
+              Chấm ngay {data.questions.length} câu làm thử
+            </button>
+          ) : (
+            <div className="pricing-review-notice-box" role="status">
+              <strong>
+                Em làm đúng {correctCount}/{data.questions.length} câu mẫu — Mở khóa trọn bộ {data.totalQuestions} câu &amp; luyện câu tương tự ngay qua VietQR!
+              </strong>
+              <div className="row-actions" style={{ marginTop: 8 }}>
+                <button type="button" className="primary" onClick={onUnlockClick}>
+                  Mở khóa trọn bộ qua VietQR ↓
+                </button>
+                <button type="button" className="secondary" onClick={() => { setAnswers({}); setSubmitted(false); }}>
+                  Làm lại 5 câu mẫu
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, initialLessonId }: { courseId: number; onBack: () => void; accessCode?: string; sessionToken?: string; onSession: (token: string) => void; initialLessonId?: number | null }) {
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ["course-learner", courseId, accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getCourse({ id: courseId, accessCode, sessionToken }) });
   const [lessonId, setLessonId] = useState<number | null>(initialLessonId ?? null);
   const learningRef = useRef<HTMLDivElement | null>(null);
   const lessonVideoRef = useRef<HTMLDivElement | null>(null);
+  const buyPanelRef = useRef<HTMLDivElement | null>(null);
   const [activationCode, setActivationCode] = useState("");
   // Mã kích hoạt khách đã nhập trước khi đăng nhập: đăng nhập xong tự
   // nhập luôn, không bắt gõ lại (mua kiểu web bán hàng, Alpha 10/12).
@@ -1805,15 +1949,42 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
   ) : null}
   {!native && course.priceVnd > 0 && !detail.data.bankConfigured && !(enrolled && !locked) ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
   {locked ? <div className="order-panel activation-panel-public">
+    {!native && course.priceVnd > 0 ? <CoursePreviewFiveQuestions courseId={courseId} onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} /> : null}
     <h2>Mở khóa học bằng mã kích hoạt</h2>
-    {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận thủ công rồi gửi mã kích hoạt qua email. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
+    {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận tự động qua SePay rồi mở thẳng khóa học. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
     {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
     {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
     {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
-    {!native && course.priceVnd > 0 ? <BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /> : null}
+    {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
   </div> : null}
   {treeGrade ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-  <div className="learning-layout" ref={learningRef}><aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>∑</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
+  <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
+    {!locked && course.priceVnd > 0 && (accessCode || sessionToken) ? (
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+          opacity: 0.05,
+          zIndex: 2,
+          display: "grid",
+          gridTemplateColumns: "repeat(3, 1fr)",
+          gap: 48,
+          padding: 32,
+          fontSize: 14,
+          fontWeight: 800,
+          transform: "rotate(-18deg)",
+          userSelect: "none",
+        }}
+      >
+        {Array.from({ length: 9 }).map((_, idx) => (
+          <span key={idx}>hocgihocdi.online · {accessCode ? `HS-${accessCode.slice(0, 6)}` : "Học viên chính thức"}</span>
+        ))}
+      </div>
+    ) : null}
+    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>∑</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
 }
 
 function WeakTopicChart({ topics }: { topics: StudentDashboardData["weakTopics"] }) {
