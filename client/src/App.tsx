@@ -1529,22 +1529,73 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
 type PlacedOrder = ApiResponse<typeof api, "placeOrder">;
 
 function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, accessCode, sessionToken, pendingCode, onCodeReceived, onSession }: { courseId: number; courseTitle: string; priceVnd: number; bankConfigured: boolean; accessCode?: string; sessionToken?: string; pendingCode?: string; onCodeReceived: (code: string) => void; onSession: (token: string) => void }) {
+  const queryClient = useQueryClient();
   const compliance = usePublicComplianceConfig();
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const courseSalesDisabled = commerceMode === "hidden" || compliance.data?.enableCourseSales === false;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [guestGrade, setGuestGrade] = useState<"10" | "11" | "12">("12");
   const [consent, setConsent] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
   const [order, setOrder] = useState<PlacedOrder | null>(null);
   const [copied, setCopied] = useState("");
+  const [authVerifyInfo, setAuthVerifyInfo] = useState<{ email: string; notice: string } | null>(null);
+  const [verifyOtp, setVerifyOtp] = useState("");
+  const [verifyPassword, setVerifyPassword] = useState("");
+  const [verifyMode, setVerifyMode] = useState<"otp" | "password">("otp");
   const loggedIn = Boolean(accessCode || sessionToken);
-  // Khách chưa đăng nhập: bấm "Mua khóa học" mới mở hộp đăng ký/đăng
-  // nhập (không bắt đăng nhập trước ở cổng). Khách đã nhập mã kích hoạt
-  // thì mở sẵn hộp ở tab đăng nhập để mã tự nhập sau khi đăng nhập xong.
   const [authOpen, setAuthOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<"register" | "login">("register");
-  useEffect(() => { if (pendingCode) { setAuthTab("login"); setAuthOpen(true); } }, [pendingCode]); useEffect(() => { if (!order || order.status !== "pending") return; let active = true; const timer = setInterval(async () => { try { const res = await api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || order.learnerEmail, accessCode, sessionToken }); if (!active) return; if (res.status === "paid" && res.activationCode) { setOrder(res); toast.success("Thanh toán khóa học thành công!", "Hệ thống đã cấp mã kích hoạt tự động — bấm mở khóa học ngay bên dưới."); } } catch { /* ignore */ } }, 3500); return () => { active = false; clearInterval(timer); }; }, [order, courseId, name, email, accessCode, sessionToken]);
+  const [authTab, setAuthTab] = useState<"register" | "login">("login");
+  useEffect(() => { if (pendingCode) { setAuthTab("login"); setAuthOpen(true); } }, [pendingCode]);
+  useEffect(() => {
+    if (!order || order.status !== "pending" || authVerifyInfo) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        if (!loggedIn && order.checkoutClaimToken) {
+          const claimed = await api.claimPaidCheckoutSession({
+            orderType: "course",
+            orderCode: order.orderCode,
+            checkoutClaimToken: order.checkoutClaimToken,
+          });
+          if (!active || !claimed.paid) return;
+          if (claimed.requiresAuthVerification) {
+            setAuthVerifyInfo({
+              email: claimed.email ?? order.learnerEmail,
+              notice:
+                claimed.notice ||
+                `Thanh toán thành công! Khóa học đã mở trong tài khoản ${claimed.email ?? order.learnerEmail} — hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email.`,
+            });
+            return;
+          }
+          if (claimed.sessionToken) {
+            try {
+              window.sessionStorage.setItem(
+                "ht-post-checkout-banner",
+                claimed.notice ||
+                  "Khóa học đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",
+              );
+            } catch { /* ignore */ }
+            toast.success("Thanh toán khóa học thành công!", "Khóa học đã mở trực tiếp — đang vào học ngay.");
+            onSession(claimed.sessionToken);
+            await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+            await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+          }
+          return;
+        }
+        const res = await api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || order.learnerEmail, accessCode, sessionToken });
+        if (!active) return;
+        if (res.status === "paid") {
+          setOrder(res);
+          await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+          await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+          toast.success("Thanh toán khóa học thành công!", "Khóa học đã mở khóa tự động trên tài khoản của em.");
+        }
+      } catch { /* ignore */ }
+    }, 3000);
+    return () => { active = false; clearInterval(timer); };
+  }, [order, courseId, name, email, accessCode, sessionToken, loggedIn, authVerifyInfo, onSession, queryClient]);
   const copyText = async (text: string, key: string) => {
     if (!text) return;
     try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 2500); return; }
@@ -1552,42 +1603,92 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay.");
   };
   const place = useMutation({
-    mutationFn: () => api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || undefined, accessCode, sessionToken }),
-    onSuccess: (result) => { setOrder(result); },
+    mutationFn: () => api.placeOrder({
+      courseId,
+      learnerName: name.trim() || undefined,
+      learnerEmail: email.trim() || undefined,
+      guestGrade: !loggedIn ? guestGrade : undefined,
+      accessCode,
+      sessionToken,
+    }),
+    onSuccess: (result) => {
+      setOrder(result);
+      if (result.checkoutClaimToken) {
+        try { window.sessionStorage.setItem(`ht-claim-${result.orderCode}`, result.checkoutClaimToken); } catch { /* ignore */ }
+      }
+    },
     onError: (error) => toast.fromError(error, "Không tạo được đơn mua"),
+  });
+  const verifyExistingOtp = useMutation({
+    mutationFn: () => api.verifyEmailLoginCode({ email: authVerifyInfo?.email ?? "", code: verifyOtp.trim() }),
+    onSuccess: async (res) => {
+      toast.success("Đăng nhập thành công!", "Khóa học đã mở trực tiếp trên tài khoản của em.");
+      onSession(res.sessionToken);
+      await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+      await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+    },
+    onError: (err) => toast.fromError(err, "Mã 6 số chưa đúng"),
+  });
+  const verifyExistingPassword = useMutation({
+    mutationFn: () => api.loginStudentWithPassword({ email: authVerifyInfo?.email ?? "", password: verifyPassword }),
+    onSuccess: async (res) => {
+      toast.success("Đăng nhập thành công!", "Khóa học đã mở trực tiếp trên tài khoản của em.");
+      onSession(res.sessionToken);
+      await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+      await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+    },
+    onError: (err) => toast.fromError(err, "Mật khẩu chưa đúng"),
   });
   const claim = useMutation({
     mutationFn: () => api.markOrderClaimedPaid({ orderId: order!.orderId, learnerEmail: order!.learnerEmail }),
-    onSuccess: (result) => { setOrder((prev) => prev ? { ...prev, claimedPaidAt: result.claimedPaidAt } : prev); toast.success("Đã ghi nhận", "Đơn vị vận hành sẽ đối chiếu tiền vào với mã đơn, bấm xác nhận rồi gửi mã kích hoạt qua email của em."); },
+    onSuccess: (result) => { setOrder((prev) => prev ? { ...prev, claimedPaidAt: result.claimedPaidAt } : prev); toast.success("Đã ghi nhận", "Đơn vị vận hành sẽ đối chiếu tiền vào với mã đơn, bấm xác nhận rồi kích hoạt khóa học cho em."); },
     onError: (error) => toast.fromError(error, "Không ghi nhận được"),
   });
   const refresh = useMutation({
     mutationFn: () => api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || undefined, accessCode, sessionToken }),
-    onSuccess: (result) => { setOrder(result); if (result.status === "paid" && result.activationCode) toast.success("Đã thanh toán", "Mã kích hoạt đã về — nhập mã vào ô phía trên để mở khóa."); },
+    onSuccess: async (result) => {
+      setOrder(result);
+      if (result.status === "paid") {
+        await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+        await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+        toast.success("Đã thanh toán", "Khóa học đã được mở khóa cho tài khoản của em.");
+      }
+    },
     onError: (error) => toast.fromError(error, "Không kiểm tra được đơn"),
   });
-  // Trạng thái panel theo buyFlow.ts (khách → nút mua → hộp đăng ký/đăng
-  // nhập → form tạo đơn → QR; đơn đã trả → mã kích hoạt). Chưa có ngân
-  // hàng thì đừng mời mua bằng QR: học sinh điền form rồi mới biết không
-  // trả được, mà lời hứa "tự gửi mã, không cần chờ giáo viên" lúc đó
-  // cũng sai. Hiện thông báo liên hệ giáo viên thay form.
-  const panelState = resolveBuyPanelState({ loggedIn, bankConfigured, hasOrder: Boolean(order), orderPaid: order?.status === "paid" && Boolean(order.activationCode), authOpen });
+  // Luồng 1 bước: cho phép cả Khách chưa đăng nhập hiện thẳng form gọn + VietQR mà không bị ép đăng nhập trước
+  const panelState = resolveBuyPanelState({ loggedIn: true, bankConfigured, hasOrder: Boolean(order), orderPaid: order?.status === "paid" && Boolean(order.activationCode), authOpen: false });
   if (courseSalesDisabled) return null;
   if (panelState === "no-bank") return <div className="order-panel buy-panel">
     <h2>Mua khóa học</h2>
-    <p>Khóa này chưa mở mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học; đơn vị vận hành đối chiếu tiền và mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email cho em nhé.</p>
+    <p>Khóa này chưa mở mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học nhé.</p>
   </div>;
-  if (panelState === "auth") return <CourseAuthBox courseId={courseId} pendingCode={pendingCode} initialTab={authTab} onSession={(token) => { setAuthOpen(false); onSession(token); }} onClose={() => setAuthOpen(false)} />;
-  if (panelState === "cta") return <div className="order-panel buy-panel">
-    <h2>Mua khóa học</h2>
-    <p>Mua như mua hàng online: bấm nút dưới, đăng ký tài khoản (hoặc đăng nhập nếu đã có), tạo đơn rồi chuyển khoản đúng số tiền và đúng nội dung mã đơn. Đơn vị vận hành đối chiếu tiền vào với mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email của em.</p>
-    <button className="primary big" onClick={() => { setAuthTab("register"); setAuthOpen(true); }}>Mua khóa học — {money.format(priceVnd)}</button>
-    <div className="row-actions"><button type="button" className="text-button" onClick={() => { setAuthTab("login"); setAuthOpen(true); }}>Đã có tài khoản — đăng nhập để mua</button></div>
+  if (!loggedIn && authOpen) return <CourseAuthBox courseId={courseId} pendingCode={pendingCode} initialTab={authTab} onSession={(token) => { setAuthOpen(false); onSession(token); }} onClose={() => setAuthOpen(false)} />;
+  if (authVerifyInfo) return <div className="order-panel buy-panel">
+    <h2>Thanh toán thành công!</h2>
+    <p>{authVerifyInfo.notice}</p>
+    <div className="row-actions" style={{ marginBottom: 10 }}>
+      <button type="button" className={verifyMode === "otp" ? "primary" : "secondary"} onClick={() => setVerifyMode("otp")}>Nhập mã 6 số qua email</button>
+      <button type="button" className={verifyMode === "password" ? "primary" : "secondary"} onClick={() => setVerifyMode("password")}>Nhập mật khẩu</button>
+    </div>
+    {verifyMode === "otp" ? (
+      <form onSubmit={(e) => { e.preventDefault(); if (verifyOtp.trim().length === 6) verifyExistingOtp.mutate(); }}>
+        <OtpSixDigitsInput value={verifyOtp} onChange={setVerifyOtp} onComplete={() => { if (!verifyExistingOtp.isPending) verifyExistingOtp.mutate(); }} disabled={verifyExistingOtp.isPending} ariaLabel={`Mã 6 số gửi tới ${authVerifyInfo.email}`} />
+        {verifyExistingOtp.error ? <p className="error">{formatActionError(verifyExistingOtp.error)}</p> : null}
+        <button type="submit" className="primary" style={{ marginTop: 10 }} disabled={verifyExistingOtp.isPending || verifyOtp.length < 6}>{verifyExistingOtp.isPending ? "Đang xác thực…" : "Xác thực & vào học ngay"}</button>
+      </form>
+    ) : (
+      <form onSubmit={(e) => { e.preventDefault(); if (verifyPassword) verifyExistingPassword.mutate(); }}>
+        <Field label={`Mật khẩu tài khoản ${authVerifyInfo.email}`}><input type="password" value={verifyPassword} onChange={(e) => setVerifyPassword(e.target.value)} autoComplete="current-password" /></Field>
+        {verifyExistingPassword.error ? <p className="error">{formatActionError(verifyExistingPassword.error)}</p> : null}
+        <button type="submit" className="primary" disabled={verifyExistingPassword.isPending || !verifyPassword}>{verifyExistingPassword.isPending ? "Đang đăng nhập…" : "Đăng nhập & vào học ngay"}</button>
+      </form>
+    )}
   </div>;
   if (panelState === "form") return <div className="order-panel buy-panel">
-    <h2>Mua khóa học — chuyển khoản theo mã đơn</h2>
-    <p>Chuyển khoản đúng số tiền và <b>đúng nội dung mã đơn</b>. Đơn vị vận hành đối chiếu tiền vào với mã đơn, xác nhận thủ công rồi gửi mã kích hoạt qua email của em.</p>
-    <p className="gate-note">Em đã đăng nhập — họ tên và email lấy từ hồ sơ của em (để trống 2 ô dưới cũng được).</p>
+    <h2>Mua khóa học — {money.format(priceVnd)}</h2>
+    <p>Quét mã VietQR chuyển khoản đúng số tiền và <b>đúng nội dung mã đơn</b> — hệ thống đối chiếu tự động qua SePay và mở thẳng khóa học ngay sau vài giây.</p>
+    {loggedIn ? <p className="gate-note">Em đã đăng nhập — họ tên và email lấy từ hồ sơ của em (để trống 2 ô dưới cũng được).</p> : null}
     <form onSubmit={(event) => {
       event.preventDefault();
       if (!consent) return;
@@ -1597,12 +1698,14 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
       }
       place.mutate();
     }}>
-      <Field label="Họ tên của em"><input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
-      <Field label="Email nhận mã kích hoạt"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
+      <Field required={!loggedIn} label="Họ và tên"><input value={name} onChange={(e) => setName(e.target.value)} required={!loggedIn} minLength={loggedIn ? undefined : 2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field>
+      <Field required={!loggedIn} label="Email của em (hoặc phụ huynh)"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required={!loggedIn} autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
+      {!loggedIn ? <div className="field"><span>Khối lớp</span><div className="status-chips" role="radiogroup" aria-label="Chọn khối lớp">{(["10", "11", "12"] as const).map((g) => <button key={g} type="button" className={guestGrade === g ? "active" : ""} onClick={() => setGuestGrade(g)}>Lớp {g}</button>)}</div></div> : null}
       <PersonalDataConsentCheckbox id={`buy-course-consent-${courseId}`} checked={consent} onChange={(next) => { setConsent(next); if (!next) setReviewNoticed(false); }} />
       {reviewNoticed ? <div className="pricing-review-notice-box" role="alert"><strong>Thông báo trạng thái thẩm định Bộ Công Thương</strong><p>{compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}</p></div> : null}
       {place.error ? <p className="error">{String(place.error)}</p> : null}
-      <button className="primary" disabled={place.isPending || !consent}>{place.isPending ? "Đang tạo đơn…" : "Tiếp tục thanh toán"}</button>
+      <button className="primary" disabled={place.isPending || !consent || (!loggedIn && (name.trim().length < 2 || !email.trim()))}>{place.isPending ? "Đang tạo mã VietQR…" : loggedIn ? "Hiện mã QR thanh toán" : "Hiện mã VietQR thanh toán ngay"}</button>
+      {!loggedIn ? <div className="row-actions" style={{ marginTop: 8 }}><button type="button" className="text-button" onClick={() => { setAuthTab("login"); setAuthOpen(true); }}>Đã có tài khoản? Đăng nhập trước để cộng trực tiếp</button></div> : null}
     </form>
   </div>;
   // Tới đây panelState chỉ còn "qr" hoặc "paid" nên chắc chắn đã có đơn.
@@ -3104,10 +3207,47 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     if (pushUrl) syncStudentSectionUrl(next);
   };
   const [sectionSettled, setSectionSettled] = useState(false);
+  const [postCheckoutBanner, setPostCheckoutBanner] = useState<string>(() => {
+    try {
+      const msg = window.sessionStorage.getItem("ht-post-checkout-banner") ?? "";
+      if (msg) window.sessionStorage.removeItem("ht-post-checkout-banner");
+      return msg;
+    } catch { return ""; }
+  });
+  const queryClientStudent = useQueryClient();
+  const switchLearningMode = useMutation({
+    mutationFn: (mode: "exam_only" | "roadmap") =>
+      api.setStudentLearningMode({
+        accessCode: accessCode || undefined,
+        sessionToken: sessionToken || undefined,
+        mode,
+      }),
+    onSuccess: async (res) => {
+      await queryClientStudent.invalidateQueries({ queryKey: ["student-dashboard"] });
+      await queryClientStudent.invalidateQueries({ queryKey: ["student-dashboard-session"] });
+      if (res.learningMode === "exam_only") {
+        pickSection("review");
+        toast.success("Đã chuyển sang Chế độ Luyện đề thuần", "Ẩn mục Hôm nay và bỏ các cửa sổ hỏi mục tiêu để em tập trung giải đề.");
+      } else {
+        pickSection("today");
+        toast.success("Đã chuyển sang Chế độ Lộ trình đầy đủ", "Mở lại mục Hôm nay theo tiến độ học trên trường.");
+      }
+    },
+    onError: (err) => toast.fromError(err, "Chưa đổi được chế độ học"),
+  });
   useEffect(() => {
     if (!dashboardQuery.data || sectionSettled) return;
+    const ent = dashboardQuery.data.profile.entitlements;
     const fromPath = studentSectionForPath(window.location.pathname);
-    const next: StudentSection = initialSection ?? fromPath ?? "today";
+    const defaultTab: StudentSection = ent?.showTodayTab === false ? "review" : "today";
+    const candidate: StudentSection = initialSection ?? fromPath ?? defaultTab;
+    const next: StudentSection =
+      (candidate === "today" && ent?.showTodayTab === false) ||
+      (candidate === "ask" && ent?.showAskTab === false) ||
+      (candidate === "video" && ent?.showVideoTab === false) ||
+      (candidate === "classroom" && ent?.showClassTab === false)
+        ? "review"
+        : candidate;
     if (next !== section) {
       setSection(next);
       try { window.localStorage.setItem("ht-student-section", next); } catch { /* giữ trong phiên */ }
@@ -3278,17 +3418,25 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const missionsInfo = missionsData.data;
   const pendingTasks = (missionsInfo?.tasks ?? []).filter((task) => task.status === "pending");
   const enrolledIds = new Set(myEnrollments.data?.courseIds ?? []);
-  const needsCommitment = !data.profile.commitmentCompleted;
+  const entitlements = data.profile.entitlements;
+  const needsCommitment = !data.profile.commitmentCompleted && !entitlements?.skipMandatoryCommitment;
 
-  // 5 MỤC CHÍNH GỌN ĐẸP: Hôm nay · Hỏi liền · Video · Trên lớp · Ôn tập
+  // Bộ tab linh hoạt theo Kiến trúc 4 tầng & Chế độ học (entitlements)
   type StudentNavItem = { key: StudentSection; label: string; hint: string; badge?: string; icon: ReactNode };
-  const navItems: StudentNavItem[] = [
+  const allNavItems: StudentNavItem[] = [
     { key: "today", label: "🎯 Hôm nay", hint: "Công thức & bài trúng đích", icon: navIcons.missions },
     { key: "ask", label: "💬 Hỏi liền", hint: "Chụp ảnh / nói hỏi Gia sư AI", icon: navIcons.chat },
     { key: "video", label: "🎬 Video", hint: "Vuốt học máy tính & bài giảng", icon: navIcons.video },
     { key: "classroom", label: "🏫 Trên lớp", hint: enrolled ? "Bài thầy giao & lớp học" : "Nhập mã vào lớp", badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, icon: navIcons.book },
-    { key: "review", label: "📘 Ôn tập", hint: data.profile.grade ? `Đề trường & Toán ${data.profile.grade}` : "Đề trường & chương SGK", icon: navIcons.library },
+    { key: "review", label: entitlements?.showTodayTab === false ? "📘 Bộ đề & Ôn tập" : "📘 Ôn tập", hint: data.profile.grade ? `Đề trường & Toán ${data.profile.grade}` : "Đề trường & chương SGK", icon: navIcons.library },
   ];
+  const navItems = allNavItems.filter((item) => {
+    if (item.key === "today") return entitlements?.showTodayTab !== false;
+    if (item.key === "ask") return entitlements?.showAskTab !== false;
+    if (item.key === "video") return entitlements?.showVideoTab !== false;
+    if (item.key === "classroom") return entitlements?.showClassTab !== false;
+    return true;
+  });
 
   const courseGradeOf = (grade: string): string | null => {
     const g = (grade ?? "").trim();
@@ -3325,6 +3473,15 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         })}
       </nav>
       <main className="student-center">
+        {postCheckoutBanner ? (
+          <div className="pricing-review-notice-box" role="status" style={{ marginBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <span>🎉 {postCheckoutBanner}</span>
+            <div className="row-actions">
+              <button type="button" className="secondary" onClick={() => { setProfilePanelOpen(true); setStudentAccountOpen(true); setStudentPasswordFormOpen(true); setPostCheckoutBanner(""); }}>Đặt mật khẩu</button>
+              <button type="button" className="text-button" aria-label="Đóng thông báo" onClick={() => setPostCheckoutBanner("")}>✕</button>
+            </div>
+          </div>
+        ) : null}
         {section === "today" ? (
           <StudentTodayTab
             accessCode={accessCode || undefined}
@@ -3401,7 +3558,40 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
               <div><dt>Email</dt><dd>{data.student.email ?? "Đăng nhập bằng mã học sinh"}</dd></div>
               {data.student.className ? <div><dt>Lớp</dt><dd>{data.student.className}</dd></div> : null}
               <div><dt>Mật khẩu</dt><dd>{data.student.hasPassword ? "Đã đặt mật khẩu" : "Chưa đặt mật khẩu"}</dd></div>
+              <div><dt>Chế độ học</dt><dd>{data.profile.learningMode === "exam_only" ? "Luyện đề thuần" : "Lộ trình đầy đủ"}</dd></div>
             </dl>
+            <div className="settings-section" style={{ marginTop: 8 }}>
+              <div className="row-actions" style={{ flexWrap: "wrap", gap: 6 }}>
+                <button
+                  type="button"
+                  className={data.profile.learningMode === "exam_only" ? "primary" : "secondary"}
+                  disabled={switchLearningMode.isPending}
+                  onClick={() => switchLearningMode.mutate("exam_only")}
+                >
+                  Luyện đề thuần
+                </button>
+                <button
+                  type="button"
+                  className={data.profile.learningMode !== "exam_only" ? "primary" : "secondary"}
+                  disabled={switchLearningMode.isPending}
+                  onClick={() => switchLearningMode.mutate("roadmap")}
+                >
+                  Lộ trình đầy đủ
+                </button>
+                {entitlements?.showClassTab === false ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setProfilePanelOpen(false);
+                      pickSection("classroom");
+                    }}
+                  >
+                    🏫 Nhập mã vào lớp
+                  </button>
+                ) : null}
+              </div>
+            </div>
             {sessionToken ? <>
               <button type="button" className="text-button" onClick={() => setStudentPasswordFormOpen((value) => !value)}>{data.student.hasPassword ? "Đổi mật khẩu" : "Đặt mật khẩu"}</button>
               {studentPasswordFormOpen ? <div className="teacher-panel-result"><PasswordSetForm requireCurrent={data.student.hasPassword} title={data.student.hasPassword ? "Đổi mật khẩu đăng nhập của em." : "Đặt mật khẩu đăng nhập của em."} submitLabel={data.student.hasPassword ? "Đổi mật khẩu" : "Đặt mật khẩu"} cancelLabel="Hủy" busy={changeStudentPassword.isPending} onSubmit={(password, currentPassword) => changeStudentPassword.mutate({ newPassword: password, currentPassword })} onCancel={() => setStudentPasswordFormOpen(false)} /></div> : null}
@@ -3485,13 +3675,17 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       </aside>
     </div>
     <BottomNav
-      tabs={[
-        { key: "today", label: "Hôm nay", icon: navIcons.missions, active: section === "today", onSelect: () => pickSection("today") },
-        { key: "ask", label: "Hỏi liền", icon: navIcons.chat, active: section === "ask", onSelect: () => pickSection("ask") },
-        { key: "video", label: "Video", icon: navIcons.video, active: section === "video", onSelect: () => pickSection("video") },
-        { key: "classroom", label: "Trên lớp", icon: navIcons.book, badge: pendingTasks.length ? `${pendingTasks.length} chưa nộp` : undefined, active: section === "classroom", onSelect: () => pickSection("classroom") },
-        { key: "review", label: "Ôn tập", icon: navIcons.library, active: section === "review", onSelect: () => pickSection("review") },
-      ]}
+      tabs={navItems.map((item) => ({
+        key: item.key,
+        label: item.key === "today" ? "Hôm nay" : item.key === "ask" ? "Hỏi liền" : item.key === "video" ? "Video" : item.key === "classroom" ? "Trên lớp" : "Ôn tập",
+        icon: item.icon,
+        badge: item.badge,
+        active: section === item.key,
+        onSelect: () => {
+          if (item.key !== "review") setReviewVideoId(null);
+          pickSection(item.key);
+        },
+      }))}
     />
     {profilePanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setProfilePanelOpen(false)} /> : null}
     {needsCommitment ? (
@@ -3514,7 +3708,8 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       />
     ) : (() => {
       const activeTermKey = getNearestSchoolExamTerm(data.profile.grade || "11").termKey;
-      const needsOneTimeExamDate = data.profile.examDateConfirmedTerm !== activeTermKey;
+      const needsOneTimeExamDate =
+        !entitlements?.skipMandatoryExamDate && data.profile.examDateConfirmedTerm !== activeTermKey;
       return needsOneTimeExamDate ? (
         <StudentExamDateModal
           open
@@ -5957,6 +6152,13 @@ export function App() {
     if (code) {
       const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath);
+      else {
+        try {
+          const raw = window.sessionStorage.getItem("ht-pending-checkout");
+          const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null;
+          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) navigatePublicRoute(parsed.returnTo);
+        } catch { /* ignore */ }
+      }
     }
   };
   const onStudentSession = (token: string) => {
@@ -5968,6 +6170,13 @@ export function App() {
     if (token) {
       const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath);
+      else {
+        try {
+          const raw = window.sessionStorage.getItem("ht-pending-checkout");
+          const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null;
+          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) navigatePublicRoute(parsed.returnTo);
+        } catch { /* ignore */ }
+      }
     }
   };
   useEffect(() => {
@@ -6030,6 +6239,7 @@ export function App() {
         <PublicPricingPage
           studentSession={studentSession}
           studentCode={studentCode}
+          onStudentSession={onStudentSession}
           onNavigate={navigatePublicRoute}
         />
       </div>

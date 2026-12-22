@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { api, getTeacherToken, type CreateStudentPlusOrderResponse } from "./api";
+import { api, getTeacherToken, type ApiResponse } from "./api";
 import {
   HIDDEN_BLOCK_FALLBACK_MESSAGE,
   LegalFooter,
@@ -8,8 +8,14 @@ import {
   REVIEW_BLOCK_FALLBACK_MESSAGE,
   usePublicComplianceConfig,
 } from "./LegalFooter";
+import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { QrCodeImage } from "./QrCode";
 import { formatActionError, toast } from "./Toast";
+
+type GuestOrMemberPlusCheckout = ApiResponse<typeof api, "createGuestOrMemberPlusOrder">;
+
+const PENDING_CHECKOUT_STORAGE_KEY = "ht-pending-checkout";
+const POST_CHECKOUT_BANNER_KEY = "ht-post-checkout-banner";
 
 const vnd = new Intl.NumberFormat("vi-VN", {
   style: "currency",
@@ -70,10 +76,12 @@ function submitSepayPgForm(checkout: { checkoutUrl: string; fields: Record<strin
 export function PublicPricingPage({
   studentSession,
   studentCode,
+  onStudentSession,
   onNavigate,
 }: {
   studentSession?: string;
   studentCode?: string;
+  onStudentSession?: (token: string) => void;
   onNavigate: (path: string) => void;
 }) {
   const compliance = usePublicComplianceConfig();
@@ -82,23 +90,49 @@ export function PublicPricingPage({
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
-  const [studentCheckout, setStudentCheckout] = useState<CreateStudentPlusOrderResponse | null>(null);
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestGrade, setGuestGrade] = useState<"10" | "11" | "12">("12");
+  const [studentCheckout, setStudentCheckout] = useState<GuestOrMemberPlusCheckout | null>(null);
   const [teacherCheckout, setTeacherCheckout] = useState<TeacherOrderCheckout | null>(null);
   const [checkoutError, setCheckoutError] = useState("");
+  const [copiedKey, setCopiedKey] = useState("");
+  const [paidDone, setPaidDone] = useState(false);
+  const [authVerifyInfo, setAuthVerifyInfo] = useState<{ email: string; notice: string } | null>(null);
+  const [verifyMode, setVerifyMode] = useState<"otp" | "password">("otp");
+  const [verifyOtp, setVerifyOtp] = useState("");
+  const [verifyPassword, setVerifyPassword] = useState("");
+  const pollRef = useRef<number | null>(null);
 
   const hasStudentCreds = Boolean(studentSession || studentCode);
   const hasTeacherCreds = Boolean(getTeacherToken());
 
   const createStudentOrder = useMutation({
     mutationFn: (packageId: string) =>
-      api.createStudentPlusOrder({
+      api.createGuestOrMemberPlusOrder({
         sessionToken: studentSession || undefined,
         accessCode: studentCode || undefined,
         packageId,
+        ...(!hasStudentCreds
+          ? {
+              learnerName: guestName.trim(),
+              learnerEmail: guestEmail.trim(),
+              guestGrade,
+            }
+          : {}),
       }),
     onSuccess: (res) => {
       setCheckoutError("");
+      setPaidDone(false);
+      setAuthVerifyInfo(null);
       setStudentCheckout(res);
+      if (res.checkoutClaimToken) {
+        try {
+          window.sessionStorage.setItem(`ht-claim-${res.orderCode}`, res.checkoutClaimToken);
+        } catch {
+          // ignore
+        }
+      }
     },
     onError: (err) => {
       const msg = formatActionError(err);
@@ -106,6 +140,129 @@ export function PublicPricingPage({
       toast.error("Chưa khởi tạo được thanh toán", msg);
     },
   });
+
+  const verifyExistingOtp = useMutation({
+    mutationFn: () => api.verifyEmailLoginCode({ email: authVerifyInfo?.email ?? "", code: verifyOtp.trim() }),
+    onSuccess: (res) => {
+      toast.success("Đăng nhập thành công!", "Gói dịch vụ đã được mở khóa trên tài khoản của em.");
+      onStudentSession?.(res.sessionToken);
+      onNavigate("/");
+    },
+    onError: (err) => toast.fromError(err, "Mã 6 số chưa đúng"),
+  });
+
+  const verifyExistingPassword = useMutation({
+    mutationFn: () => api.loginStudentWithPassword({ email: authVerifyInfo?.email ?? "", password: verifyPassword }),
+    onSuccess: (res) => {
+      toast.success("Đăng nhập thành công!", "Gói dịch vụ đã được mở khóa trên tài khoản của em.");
+      onStudentSession?.(res.sessionToken);
+      onNavigate("/");
+    },
+    onError: (err) => toast.fromError(err, "Mật khẩu chưa đúng"),
+  });
+
+  const copyField = async (text: string, key: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(""), 2000);
+    } catch {
+      toast.info("Không sao chép tự động được", "Em hãy bôi đen và sao chép thủ công nhé.");
+    }
+  };
+
+  // Tự mở lại đúng gói nếu khách vừa bấm "Đã có tài khoản? Đăng nhập trước" rồi quay lại
+  useEffect(() => {
+    if (!cfg || selectedPlan) return;
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_CHECKOUT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { kind?: string; targetId?: string };
+      if (parsed.kind === "student_plus" && parsed.targetId && hasStudentCreds) {
+        const pkg = (cfg.pricing.studentPlus.packages ?? []).find((p) => p.id === parsed.targetId && p.enabled);
+        window.sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY);
+        if (pkg) {
+          setSelectedPlan({
+            kind: "student_plus",
+            id: pkg.id,
+            label: `Học Tốt Plus — ${pkg.label}`,
+            amountVnd: pkg.amountVnd,
+            durationLabel: `${pkg.days} ngày sử dụng`,
+            summary: `Mở khóa kho đề, lời giải chi tiết, Sổ tay công thức 9+, Gia sư AI (${cfg.pricing.studentPlus.plusAiTurnsPerDay} lượt/ngày).`,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [cfg, hasStudentCreds, selectedPlan]);
+
+  // Tự động kiểm tra thanh toán mỗi 3 giây ngay trong khung QR
+  useEffect(() => {
+    if (!studentCheckout || paidDone || authVerifyInfo) return;
+    let cancelled = false;
+    const checkOnce = async () => {
+      try {
+        if (studentCheckout.checkoutClaimToken) {
+          const res = await api.claimPaidCheckoutSession({
+            orderType: "student_plus",
+            orderCode: studentCheckout.orderCode,
+            checkoutClaimToken: studentCheckout.checkoutClaimToken,
+          });
+          if (cancelled || !res.paid) return;
+          if (res.requiresAuthVerification) {
+            setAuthVerifyInfo({
+              email: res.email ?? guestEmail.trim(),
+              notice:
+                res.notice ||
+                `Thanh toán thành công! Gói đã được cộng vào tài khoản ${res.email ?? guestEmail.trim()} — em hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email để vào học ngay.`,
+            });
+            return;
+          }
+          if (res.sessionToken) {
+            setPaidDone(true);
+            try {
+              window.sessionStorage.setItem(
+                POST_CHECKOUT_BANNER_KEY,
+                res.notice ||
+                  "Tài khoản đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",
+              );
+            } catch {
+              // ignore
+            }
+            toast.success("Thanh toán thành công!", "Đang mở thẳng vào phòng luyện đề cho em…");
+            onStudentSession?.(res.sessionToken);
+            onNavigate("/");
+          }
+        } else if (hasStudentCreds) {
+          const res = await api.getStudentPlusOrderStatus({
+            sessionToken: studentSession || undefined,
+            accessCode: studentCode || undefined,
+            orderCode: studentCheckout.orderCode,
+          });
+          if (cancelled) return;
+          if (res.found && res.status === "paid") {
+            setPaidDone(true);
+            toast.success("Đã kích hoạt gói thành công!", `Đã cộng +${res.durationDays ?? ""} ngày sử dụng.`);
+          }
+        }
+      } catch {
+        // Thử lại nhịp sau
+      }
+    };
+    void checkOnce();
+    pollRef.current = window.setInterval(() => {
+      void checkOnce();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [studentCheckout, paidDone, authVerifyInfo, hasStudentCreds, studentSession, studentCode, guestEmail, onStudentSession, onNavigate]);
 
   const createTeacherOrder = useMutation({
     mutationFn: async (packageId: string) => {
@@ -142,6 +299,10 @@ export function PublicPricingPage({
     setStudentCheckout(null);
     setTeacherCheckout(null);
     setCheckoutError("");
+    setPaidDone(false);
+    setAuthVerifyInfo(null);
+    setVerifyOtp("");
+    setVerifyPassword("");
   };
 
   const openOrderModal = (plan: SelectedPlan) => {
@@ -151,6 +312,8 @@ export function PublicPricingPage({
     setStudentCheckout(null);
     setTeacherCheckout(null);
     setCheckoutError("");
+    setPaidDone(false);
+    setAuthVerifyInfo(null);
   };
 
   const handleConfirmOrder = () => {
@@ -166,8 +329,14 @@ export function PublicPricingPage({
     }
     if (selectedPlan.kind === "student_plus") {
       if (!hasStudentCreds) {
-        window.location.assign("/?auth=login");
-        return;
+        if (guestName.trim().length < 2) {
+          setCheckoutError("Em hãy nhập họ và tên (ít nhất 2 ký tự).");
+          return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim())) {
+          setCheckoutError("Em hãy nhập email đúng định dạng để nhận xác nhận và mở tài khoản.");
+          return;
+        }
       }
       createStudentOrder.mutate(selectedPlan.id);
     } else {
@@ -432,6 +601,35 @@ export function PublicPricingPage({
               </section>
             ) : null}
 
+            {/* 4. LỚP HỌC THÊM KÈM GIÁO VIÊN (TẦNG 4 — KHÔNG BÁN TỰ ĐỘNG) */}
+            <section className="pricing-section" aria-labelledby="pricing-class-heading">
+              <div className="pricing-section-head">
+                <h2 id="pricing-class-heading">Lớp học thêm kèm Giáo viên (Tầng 4)</h2>
+                <p>Học trực tiếp cùng Giáo viên bộ môn theo mã lớp riêng, chấm bài &amp; theo dõi lộ trình hàng tuần.</p>
+              </div>
+              <div className="pricing-grid pricing-grid-single">
+                <article className="pricing-card">
+                  <div className="pricing-card-head">
+                    <span className="pricing-badge">Duyệt qua Mã lớp</span>
+                    <h3>Lớp kèm Giáo viên (Toán 10 · 11 · 12)</h3>
+                    <div className="pricing-amount">Theo lớp học <span>/ Giáo viên xét duyệt</span></div>
+                  </div>
+                  <p className="pricing-card-desc">
+                    Lớp học kèm Giáo viên không mở mua tự động — học sinh nhập mã lớp do Giáo viên cấp để gửi yêu cầu tham gia (kiểm tra khớp khối lớp).
+                  </p>
+                  <div className="pricing-card-foot">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => onNavigate("/?auth=login")}
+                    >
+                      Đăng ký xin vào lớp kèm Giáo viên (nhập mã lớp) →
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </section>
+
             <section className="legal-card pricing-foot-note">
               <h3>Quy trình đặt mua &amp; kích hoạt dịch vụ</h3>
               <ol>
@@ -467,7 +665,79 @@ export function PublicPricingPage({
               </button>
             </div>
 
-            {studentCheckout ? (
+            {authVerifyInfo ? (
+              <div className="student-plus-checkout">
+                <div className="pricing-review-notice-box" role="status" style={{ marginBottom: 12 }}>
+                  <strong>✓ Thanh toán thành công!</strong>
+                  <p>{authVerifyInfo.notice}</p>
+                </div>
+                <div className="row-actions" style={{ marginBottom: 10 }}>
+                  <button type="button" className={verifyMode === "otp" ? "primary" : "secondary"} onClick={() => setVerifyMode("otp")}>
+                    Nhập mã 6 số qua email
+                  </button>
+                  <button type="button" className={verifyMode === "password" ? "primary" : "secondary"} onClick={() => setVerifyMode("password")}>
+                    Nhập mật khẩu
+                  </button>
+                </div>
+                {verifyMode === "otp" ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (verifyOtp.trim().length === 6) verifyExistingOtp.mutate();
+                    }}
+                  >
+                    <OtpSixDigitsInput
+                      value={verifyOtp}
+                      onChange={setVerifyOtp}
+                      onComplete={() => {
+                        if (!verifyExistingOtp.isPending) verifyExistingOtp.mutate();
+                      }}
+                      disabled={verifyExistingOtp.isPending}
+                      ariaLabel={`Mã 6 số gửi tới ${authVerifyInfo.email}`}
+                    />
+                    {verifyExistingOtp.error ? <p className="error">{formatActionError(verifyExistingOtp.error)}</p> : null}
+                    <div className="row-actions" style={{ marginTop: 12 }}>
+                      <button type="submit" className="primary" disabled={verifyExistingOtp.isPending || verifyOtp.length < 6}>
+                        {verifyExistingOtp.isPending ? "Đang xác thực…" : "Xác thực & vào học ngay"}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (verifyPassword) verifyExistingPassword.mutate();
+                    }}
+                  >
+                    <label className="field">
+                      <span>Mật khẩu tài khoản {authVerifyInfo.email}</span>
+                      <input
+                        type="password"
+                        value={verifyPassword}
+                        onChange={(e) => setVerifyPassword(e.target.value)}
+                        placeholder="Nhập mật khẩu"
+                        autoComplete="current-password"
+                      />
+                    </label>
+                    {verifyExistingPassword.error ? <p className="error">{formatActionError(verifyExistingPassword.error)}</p> : null}
+                    <div className="row-actions" style={{ marginTop: 12 }}>
+                      <button type="submit" className="primary" disabled={verifyExistingPassword.isPending || !verifyPassword}>
+                        {verifyExistingPassword.isPending ? "Đang đăng nhập…" : "Đăng nhập & vào học ngay"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ) : paidDone ? (
+              <div className="student-plus-success">
+                <span className="formula-done-icon" aria-hidden="true">✓</span>
+                <h3>Đã kích hoạt gói thành công!</h3>
+                <p className="form-note">Quyền lợi đã được mở khóa trực tiếp trên tài khoản của em.</p>
+                <button type="button" className="primary" onClick={() => { closeModal(); onNavigate("/"); }}>
+                  Vào học ngay →
+                </button>
+              </div>
+            ) : studentCheckout ? (
               <div className="student-plus-checkout">
                 <p>
                   Mã đơn hàng: <code>{studentCheckout.orderCode}</code> · Số tiền:{" "}
@@ -482,12 +752,54 @@ export function PublicPricingPage({
                     💳 Thanh toán ngay qua cổng SePay
                   </button>
                 ) : null}
-                {studentCheckout.qrPayload ? (
-                  <div className="student-plus-qr-box">
-                    <QrCodeImage payload={studentCheckout.qrPayload} alt={`Mã VietQR đơn ${studentCheckout.orderCode}`} />
-                    <small>Quét bằng ứng dụng ngân hàng · Nội dung: {studentCheckout.orderCode}</small>
+                <div className="student-plus-qr-layout">
+                  {studentCheckout.qrPayload ? (
+                    <div className="student-plus-qr-box">
+                      <QrCodeImage payload={studentCheckout.qrPayload} alt={`Mã VietQR đơn ${studentCheckout.orderCode}`} />
+                      <small>Quét bằng ứng dụng ngân hàng bất kỳ</small>
+                    </div>
+                  ) : null}
+                  <div className="student-plus-bank-rows">
+                    {studentCheckout.bankName ? (
+                      <div className="student-plus-copy-row"><span>Ngân hàng</span><b>{studentCheckout.bankName}</b></div>
+                    ) : null}
+                    {studentCheckout.accountHolder ? (
+                      <div className="student-plus-copy-row"><span>Chủ tài khoản</span><b>{studentCheckout.accountHolder}</b></div>
+                    ) : null}
+                    {studentCheckout.accountNumber ? (
+                      <div className="student-plus-copy-row">
+                        <span>Số tài khoản</span>
+                        <div className="student-plus-copy-val">
+                          <code>{studentCheckout.accountNumber}</code>
+                          <button type="button" className="secondary" onClick={() => void copyField(studentCheckout.accountNumber, "acc")}>
+                            {copiedKey === "acc" ? "Đã chép" : "Sao chép"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                    <div className="student-plus-copy-row">
+                      <span>Số tiền</span>
+                      <div className="student-plus-copy-val">
+                        <b>{vnd.format(studentCheckout.amountVnd)}</b>
+                        <button type="button" className="secondary" onClick={() => void copyField(String(studentCheckout.amountVnd), "amt")}>
+                          {copiedKey === "amt" ? "Đã chép" : "Sao chép"}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="student-plus-copy-row">
+                      <span>Nội dung CK (chính xác)</span>
+                      <div className="student-plus-copy-val">
+                        <code>{studentCheckout.orderCode}</code>
+                        <button type="button" className="secondary" onClick={() => void copyField(studentCheckout.orderCode, "code")}>
+                          {copiedKey === "code" ? "Đã chép" : "Sao chép"}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                ) : null}
+                </div>
+                <div className="student-plus-poll-note" role="status">
+                  Hệ thống tự động kiểm tra giao dịch mỗi 3 giây — chuyển khoản xong sẽ tự kích hoạt &amp; mở phòng học ngay tại đây.
+                </div>
               </div>
             ) : teacherCheckout ? (
               <div className="student-plus-checkout">
@@ -537,6 +849,45 @@ export function PublicPricingPage({
                 </dl>
                 <p className="form-note">{selectedPlan.summary}</p>
 
+                {selectedPlan.kind === "student_plus" && !hasStudentCreds ? (
+                  <div className="pricing-guest-fields" style={{ display: "grid", gap: 10, margin: "10px 0 12px" }}>
+                    <label className="field">
+                      <span>Họ và tên <span className="required-mark">*</span></span>
+                      <input
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Ví dụ: Nguyễn Văn A"
+                        autoComplete="name"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Email của em (hoặc phụ huynh) <span className="required-mark">*</span></span>
+                      <input
+                        type="email"
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        placeholder="Ví dụ: email@gmail.com"
+                        autoComplete="email"
+                      />
+                    </label>
+                    <div className="field">
+                      <span>Khối lớp đang học</span>
+                      <div className="status-chips" role="radiogroup" aria-label="Chọn khối lớp">
+                        {(["10", "11", "12"] as const).map((g) => (
+                          <button
+                            key={g}
+                            type="button"
+                            className={guestGrade === g ? "active" : ""}
+                            onClick={() => setGuestGrade(g)}
+                          >
+                            Lớp {g}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
                 <PersonalDataConsentCheckbox
                   id="pricing-order-consent"
                   checked={consentChecked}
@@ -567,13 +918,41 @@ export function PublicPricingPage({
                     onClick={handleConfirmOrder}
                   >
                     {createStudentOrder.isPending || createTeacherOrder.isPending
-                      ? "Đang khởi tạo đơn…"
-                      : "Tiếp tục thanh toán"}
+                      ? "Đang khởi tạo mã VietQR…"
+                      : selectedPlan.kind === "student_plus" && !hasStudentCreds
+                        ? "Hiện mã VietQR thanh toán ngay"
+                        : "Hiện mã QR thanh toán"}
                   </button>
                   <button type="button" className="secondary" onClick={closeModal}>
                     Đóng
                   </button>
                 </div>
+
+                {selectedPlan.kind === "student_plus" && !hasStudentCreds ? (
+                  <div style={{ marginTop: 10, textAlign: "center" }}>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.setItem(
+                            PENDING_CHECKOUT_STORAGE_KEY,
+                            JSON.stringify({
+                              returnTo: window.location.pathname + window.location.search,
+                              kind: "student_plus",
+                              targetId: selectedPlan.id,
+                            }),
+                          );
+                        } catch {
+                          // ignore
+                        }
+                        window.location.assign("/?auth=login");
+                      }}
+                    >
+                      Đã có tài khoản? Đăng nhập trước để cộng trực tiếp
+                    </button>
+                  </div>
+                ) : null}
               </>
             )}
           </div>

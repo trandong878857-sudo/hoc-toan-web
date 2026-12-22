@@ -3,6 +3,7 @@
 // Khởi tạo bảng SQLite hoàn toàn additive (CREATE TABLE IF NOT EXISTS / ALTER TABLE ADD COLUMN bọc try-catch).
 
 import { sql } from "drizzle-orm";
+import { VIETQR_BANKS } from "./vietqr";
 
 export type CommerceMode = "live" | "review" | "hidden";
 export type LegalEntityType = "Hộ kinh doanh" | "Doanh nghiệp";
@@ -30,6 +31,7 @@ export interface SiteComplianceConfig {
   contactPhone: string;
   contactEmail: string;
   hostingDisclosure: string;
+  bankBin: string;
   bankName: string;
   bankBranch: string;
   bankAccountNumber: string;
@@ -61,6 +63,7 @@ export const DEFAULT_SITE_COMPLIANCE_CONFIG: SiteComplianceConfig = {
   contactPhone: "",
   contactEmail: "",
   hostingDisclosure: "Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare",
+  bankBin: "",
   bankName: "",
   bankBranch: "",
   bankAccountNumber: "",
@@ -128,6 +131,7 @@ export function ensureComplianceSchema(db: unknown): void {
         contact_phone TEXT NOT NULL DEFAULT '',
         contact_email TEXT NOT NULL DEFAULT '',
         hosting_disclosure TEXT NOT NULL DEFAULT 'Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare',
+        bank_bin TEXT NOT NULL DEFAULT '',
         bank_name TEXT NOT NULL DEFAULT '',
         bank_branch TEXT NOT NULL DEFAULT '',
         bank_account_number TEXT NOT NULL DEFAULT '',
@@ -161,6 +165,7 @@ export function ensureComplianceSchema(db: unknown): void {
     sql`ALTER TABLE site_compliance_settings ADD COLUMN contact_phone TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN contact_email TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN hosting_disclosure TEXT NOT NULL DEFAULT 'Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare'`,
+    sql`ALTER TABLE site_compliance_settings ADD COLUMN bank_bin TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bank_branch TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bank_account_number TEXT NOT NULL DEFAULT ''`,
@@ -280,6 +285,7 @@ type ComplianceRow = {
   contact_phone: string;
   contact_email: string;
   hosting_disclosure: string;
+  bank_bin?: string;
   bank_name: string;
   bank_branch: string;
   bank_account_number: string;
@@ -292,11 +298,26 @@ type ComplianceRow = {
   updated_at: number;
 };
 
+export function inferBankBinFromName(bankName: string): string {
+  const norm = bankName.trim().toLowerCase().replace(/\s+/g, "");
+  if (!norm) return "";
+  for (const bank of VIETQR_BANKS) {
+    const target = bank.name.toLowerCase().replace(/\s+/g, "");
+    if (norm === target || norm.includes(target) || target.includes(norm)) {
+      return bank.bin;
+    }
+  }
+  return "";
+}
+
 function rowToConfig(row: ComplianceRow | undefined): SiteComplianceConfig {
   if (!row) return { ...DEFAULT_SITE_COMPLIANCE_CONFIG };
   const bctProfileUrl = cleanText(row.bct_profile_url, 500);
   const bctCustomHtml = sanitizeBctCustomHtml(cleanText(row.bct_custom_html, 2000));
   const bctVerified = Boolean(row.bct_verified) && (isValidOnlineGovUrl(bctProfileUrl) || Boolean(bctCustomHtml));
+  const bankName = cleanText(row.bank_name, 140);
+  const rawBin = cleanText(row.bank_bin ?? "", 6).replace(/\D/g, "");
+  const bankBin = /^\d{6}$/.test(rawBin) ? rawBin : inferBankBinFromName(bankName);
   return {
     commerceMode: normalizeCommerceMode(row.commerce_mode),
     enableStudentPlusSales: Boolean(row.enable_student_plus_sales ?? 1),
@@ -315,7 +336,8 @@ function rowToConfig(row: ComplianceRow | undefined): SiteComplianceConfig {
     contactEmail: cleanText(row.contact_email, 160),
     hostingDisclosure:
       cleanText(row.hosting_disclosure, 260) || DEFAULT_SITE_COMPLIANCE_CONFIG.hostingDisclosure,
-    bankName: cleanText(row.bank_name, 140),
+    bankBin,
+    bankName,
     bankBranch: cleanText(row.bank_branch, 160),
     bankAccountNumber: cleanText(row.bank_account_number, 60),
     bankAccountHolder: cleanText(row.bank_account_holder, 160),
@@ -383,6 +405,11 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       : current.hostingDisclosure;
   const nextBankName =
     patch.bankName !== undefined ? cleanText(patch.bankName, 140) : current.bankName;
+  const rawNextBankBin =
+    patch.bankBin !== undefined ? cleanText(patch.bankBin, 6).replace(/\D/g, "") : current.bankBin;
+  const nextBankBin = /^\d{6}$/.test(rawNextBankBin)
+    ? rawNextBankBin
+    : inferBankBinFromName(nextBankName);
   const nextBankBranch =
     patch.bankBranch !== undefined ? cleanText(patch.bankBranch, 160) : current.bankBranch;
   const nextBankAccountNumber =
@@ -412,13 +439,13 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       id, commerce_mode, enable_student_plus_sales, enable_teacher_plan_sales, enable_course_sales,
       entity_type, legal_name, registration_number, tax_code, issue_date, issued_by,
       registered_address, representative_name, representative_title, contact_phone, contact_email,
-      hosting_disclosure, bank_name, bank_branch, bank_account_number, bank_account_holder,
+      hosting_disclosure, bank_bin, bank_name, bank_branch, bank_account_number, bank_account_holder,
       bct_verified, bct_profile_url, bct_custom_html, enable_casio_emulator, force_casio_in_review, updated_at
     ) VALUES (
       1, ${nextCommerceMode}, ${nextEnableStudentPlus ? 1 : 0}, ${nextEnableTeacherPlan ? 1 : 0}, ${nextEnableCourse ? 1 : 0},
       ${nextEntityType}, ${nextLegalName}, ${nextRegNum}, ${nextTaxCode}, ${nextIssueDate}, ${nextIssuedBy},
       ${nextRegisteredAddress}, ${nextRepName}, ${nextRepTitle}, ${nextPhone}, ${nextEmail},
-      ${nextHosting}, ${nextBankName}, ${nextBankBranch}, ${nextBankAccountNumber}, ${nextBankAccountHolder},
+      ${nextHosting}, ${nextBankBin}, ${nextBankName}, ${nextBankBranch}, ${nextBankAccountNumber}, ${nextBankAccountHolder},
       ${nextBctVerified ? 1 : 0}, ${nextProfileUrl}, ${nextCustomHtml}, ${nextEnableCasio ? 1 : 0}, ${nextForceCasioInReview ? 1 : 0}, ${now}
     )
     ON CONFLICT(id) DO UPDATE SET
@@ -438,6 +465,7 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       contact_phone = excluded.contact_phone,
       contact_email = excluded.contact_email,
       hosting_disclosure = excluded.hosting_disclosure,
+      bank_bin = excluded.bank_bin,
       bank_name = excluded.bank_name,
       bank_branch = excluded.bank_branch,
       bank_account_number = excluded.bank_account_number,

@@ -32,6 +32,7 @@ import {
   assertCompliancePaymentAllowed,
   ensureComplianceSchema,
   getSiteComplianceConfig,
+  inferBankBinFromName,
   REVIEW_PAYMENT_BLOCK_MESSAGE,
 } from "../complianceService";
 import {
@@ -483,12 +484,20 @@ async function getOwnerBankInfo() {
     .from(schema.teacherPaymentInstructions)
     .where(eq(schema.teacherPaymentInstructions.teacherId, 0))
     .limit(1);
+  const cfg = getSiteComplianceConfig(db);
+  const bankName = (row?.bankName ?? "").trim() || cfg.bankName;
+  const bankBin =
+    (row?.bankBin ?? "").trim() ||
+    cfg.bankBin ||
+    inferBankBinFromName(bankName);
+  const bankAccountNumber = (row?.bankAccountNumber ?? "").trim() || cfg.bankAccountNumber;
+  const bankAccountHolder = (row?.bankAccountHolder ?? "").trim() || cfg.bankAccountHolder;
   const sepayConfigured = Boolean(loadSepayWebhookSecret());
   return {
-    bankName: row?.bankName ?? "",
-    bankBin: row?.bankBin ?? "",
-    bankAccountNumber: row?.bankAccountNumber ?? "",
-    bankAccountHolder: row?.bankAccountHolder ?? "",
+    bankName,
+    bankBin,
+    bankAccountNumber,
+    bankAccountHolder,
     sepayConfigured,
   };
 }

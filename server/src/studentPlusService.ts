@@ -3,7 +3,7 @@
 // Khởi tạo bảng SQLite hoàn toàn additive (CREATE TABLE IF NOT EXISTS / ALTER TABLE ADD COLUMN bọc try-catch),
 // tuyệt đối bảo toàn dữ liệu sống app.db và không xung đột với đơn Khóa học hay đơn Trộn đề.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
   buildSepayPgCheckout,
@@ -14,6 +14,30 @@ import { getEffectiveSepayPgConfig } from "./shuffleService";
 import { getComplianceIfInitialized, type CommerceMode } from "./complianceService";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
 
+export type StudentPackageTier = "exam_only" | "exam_pro" | "self_paced_plus";
+export type EffectiveStudentTier = "free" | "exam_only" | "exam_pro" | "self_paced_plus" | "class_full";
+export type StudentLearningMode = "exam_only" | "roadmap";
+
+export interface StudentEntitlements {
+  skipMandatoryCommitment: boolean;
+  skipMandatoryExamDate: boolean;
+  hideBlueprintPrompt: boolean;
+  showTodayTab: boolean;
+  showVideoTab: boolean;
+  showAskTab: boolean;
+  showClassTab: boolean;
+  allowSimilarBankDrill: boolean;
+  allowAiSimilarGen: boolean;
+}
+
+export interface StudentEntitlementsResult {
+  effectiveTier: EffectiveStudentTier;
+  learningMode: StudentLearningMode;
+  entitlements: StudentEntitlements;
+  activeSchoolYear: string;
+  enrolledClassCount: number;
+}
+
 export interface StudentPlusPackage {
   id: string;
   label: string;
@@ -21,6 +45,7 @@ export interface StudentPlusPackage {
   amountVnd: number;
   badge: string;
   enabled: boolean;
+  tier?: StudentPackageTier;
 }
 
 export interface StudentPlusSettings {
@@ -117,6 +142,7 @@ export const DEFAULT_STUDENT_PLUS_PACKAGES: StudentPlusPackage[] = [
     amountVnd: 39_000,
     badge: "Phổ biến mùa thi",
     enabled: true,
+    tier: "exam_pro",
   },
   {
     id: "plus150",
@@ -125,6 +151,7 @@ export const DEFAULT_STUDENT_PLUS_PACKAGES: StudentPlusPackage[] = [
     amountVnd: 119_000,
     badge: "Tiết kiệm",
     enabled: true,
+    tier: "self_paced_plus",
   },
   {
     id: "plus300",
@@ -133,8 +160,49 @@ export const DEFAULT_STUDENT_PLUS_PACKAGES: StudentPlusPackage[] = [
     amountVnd: 199_000,
     badge: "Trọn gói 12",
     enabled: true,
+    tier: "self_paced_plus",
   },
 ];
+
+export function normalizePackageTier(
+  raw: unknown,
+  fallbackId?: string,
+  days?: number,
+): StudentPackageTier {
+  if (raw === "exam_only" || raw === "exam_pro" || raw === "self_paced_plus") return raw;
+  const id = String(fallbackId ?? "").toLowerCase();
+  if (id.includes("exam_only") || id.includes("luyende_thuan") || id.includes("de_thuan")) return "exam_only";
+  if (id === "plus14" || id.includes("exam_pro") || (typeof days === "number" && days <= 30)) return "exam_pro";
+  return "self_paced_plus";
+}
+
+export function tierRank(tier: EffectiveStudentTier): number {
+  switch (tier) {
+    case "free":
+      return 0;
+    case "exam_only":
+      return 1;
+    case "exam_pro":
+      return 2;
+    case "self_paced_plus":
+      return 3;
+    case "class_full":
+      return 4;
+  }
+}
+
+/** Năm học hiện hành theo lịch Việt Nam (từ 01/07 năm Y đến 30/06 năm Y+1, mặc định tối thiểu 2026-2027 cho dữ liệu hiện tại). */
+export function currentSchoolYear(nowMs: number = Date.now()): string {
+  const vn = new Date(nowMs + 7 * 3600_000);
+  const y = vn.getUTCFullYear();
+  const m = vn.getUTCMonth() + 1;
+  if (y < 2026 || (y === 2026 && m <= 6)) return "2026-2027";
+  return m >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+export function sha256Hex(raw: string): string {
+  return createHash("sha256").update(raw).digest("hex");
+}
 
 const DAY_MS = 86_400_000;
 const initializedDbs = new WeakSet<object>();
@@ -351,6 +419,61 @@ export function ensureStudentPlusSchema(db: unknown): void {
     // Cột đã tồn tại hoặc bảng chưa tạo trong môi trường unit test cô lập
   }
 
+  for (const tierAlterSql of [
+    sql`ALTER TABLE student_plus_subscriptions ADD COLUMN active_tier TEXT NOT NULL DEFAULT 'self_paced_plus'`,
+    sql`ALTER TABLE student_plus_subscriptions ADD COLUMN last_paid_amount_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE student_plus_subscriptions ADD COLUMN last_paid_at INTEGER`,
+    sql`ALTER TABLE student_plus_subscriptions ADD COLUMN last_duration_days INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE student_plus_subscriptions ADD COLUMN school_year TEXT NOT NULL DEFAULT '2026-2027'`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN guest_grade TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN package_tier TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN claim_token_hash TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN claim_token_used_at INTEGER`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN email_existed_at_create INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN upgrade_from_tier TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE student_plus_orders ADD COLUMN upgrade_credit_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE students ADD COLUMN learning_mode TEXT NOT NULL DEFAULT 'roadmap'`,
+    sql`ALTER TABLE courses ADD COLUMN product_kind TEXT NOT NULL DEFAULT 'class_course'`,
+    sql`ALTER TABLE courses ADD COLUMN package_tier TEXT NOT NULL DEFAULT 'class_full'`,
+    sql`ALTER TABLE courses ADD COLUMN features_json TEXT NOT NULL DEFAULT '{}'`,
+    sql`ALTER TABLE courses ADD COLUMN school_year TEXT NOT NULL DEFAULT '2026-2027'`,
+    sql`ALTER TABLE orders ADD COLUMN guest_grade TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN package_tier TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN claim_token_hash TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN claim_token_used_at INTEGER`,
+    sql`ALTER TABLE orders ADD COLUMN email_existed_at_create INTEGER NOT NULL DEFAULT 0`,
+  ]) {
+    try {
+      d.run(tierAlterSql);
+    } catch {
+      // Cột đã tồn tại hoặc bảng chưa khởi tạo trong môi trường unit test cô lập
+    }
+  }
+
+  try {
+    d.run(sql`
+      CREATE TABLE IF NOT EXISTS ai_similar_question_variants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        source_kind TEXT NOT NULL,
+        source_question_id INTEGER NOT NULL,
+        grade TEXT NOT NULL DEFAULT '',
+        lesson TEXT NOT NULL DEFAULT '',
+        question_type TEXT NOT NULL DEFAULT 'mc',
+        level INTEGER NOT NULL DEFAULT 2,
+        prompt_tex TEXT NOT NULL,
+        options_json TEXT NOT NULL DEFAULT '[]',
+        answer_tex TEXT NOT NULL DEFAULT '',
+        explanation_tex TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      )
+    `);
+    d.run(
+      sql`CREATE INDEX IF NOT EXISTS ai_similar_variants_source_idx ON ai_similar_question_variants (source_kind, source_question_id)`,
+    );
+  } catch {
+    // Bỏ qua
+  }
+
   const now = Date.now();
   const defaultPkgs = JSON.stringify(DEFAULT_STUDENT_PLUS_PACKAGES);
   try {
@@ -388,8 +511,9 @@ function normalizePackages(raw: unknown): StudentPlusPackage[] {
     const amountVnd = Math.max(1000, Math.min(50_000_000, Math.round(Number(obj.amountVnd ?? 0))));
     const badge = String(obj.badge ?? "").trim().slice(0, 60);
     const enabled = obj.enabled !== false;
+    const tier = normalizePackageTier(obj.tier, id, days);
     if (!id || !label || !Number.isFinite(days) || !Number.isFinite(amountVnd)) continue;
-    cleaned.push({ id: id.slice(0, 40), label: label.slice(0, 120), days, amountVnd, badge, enabled });
+    cleaned.push({ id: id.slice(0, 40), label: label.slice(0, 120), days, amountVnd, badge, enabled, tier });
   }
   return cleaned.length > 0 ? cleaned : DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p }));
 }
@@ -714,34 +838,94 @@ export function studentHasEnrolledFreePlus(db: unknown, studentId: number): bool
   return false;
 }
 
+export interface StudentPlusSubscriptionRow {
+  studentId: number;
+  expiresAt: number;
+  totalDaysPurchased: number;
+  activeTier: StudentPackageTier;
+  lastPaidAmountVnd: number;
+  lastPaidAt: number | null;
+  lastDurationDays: number;
+  schoolYear: string;
+  updatedAt: number;
+}
+
 export function getStudentPlusSubscription(
   db: unknown,
   studentId: number,
-): { studentId: number; expiresAt: number; totalDaysPurchased: number; updatedAt: number } | null {
+): StudentPlusSubscriptionRow | null {
   ensureStudentPlusSchema(db);
   const row = dbAll<{
     student_id: number;
     expires_at: number;
     total_days_purchased: number;
+    active_tier?: string | null;
+    last_paid_amount_vnd?: number | null;
+    last_paid_at?: number | null;
+    last_duration_days?: number | null;
+    school_year?: string | null;
     updated_at: number;
   }>(
     db,
-    sql`SELECT student_id, expires_at, total_days_purchased, updated_at FROM student_plus_subscriptions WHERE student_id = ${studentId} LIMIT 1`,
+    sql`SELECT student_id, expires_at, total_days_purchased, active_tier, last_paid_amount_vnd, last_paid_at, last_duration_days, school_year, updated_at FROM student_plus_subscriptions WHERE student_id = ${studentId} LIMIT 1`,
   )[0];
   if (!row) return null;
   return {
     studentId: Number(row.student_id),
     expiresAt: Number(row.expires_at),
     totalDaysPurchased: Number(row.total_days_purchased ?? 0),
+    activeTier: normalizePackageTier(row.active_tier),
+    lastPaidAmountVnd: Math.max(0, Number(row.last_paid_amount_vnd ?? 0)),
+    lastPaidAt: row.last_paid_at ? Number(row.last_paid_at) : null,
+    lastDurationDays: Math.max(0, Number(row.last_duration_days ?? 0)),
+    schoolYear: (row.school_year ?? "").trim() || currentSchoolYear(),
     updatedAt: Number(row.updated_at ?? 0),
   };
 }
 
-/** Cộng (hoặc trừ) ngày Plus cho học sinh — cộng dồn không mất ngày cũ còn lại. */
+/** Tự động điền điểm kiểm tra Toán gần nhất từ trung bình >= 2 đề đã làm khi nâng lên lộ trình. */
+function maybeAutoFillRecentMathScore(db: unknown, studentId: number): void {
+  if (!tableExists(db, "students") || !tableExists(db, "exam_attempts")) return;
+  try {
+    const st = dbAll<{ recent_math_score?: number | null }>(
+      db,
+      sql`SELECT recent_math_score FROM students WHERE id = ${studentId} LIMIT 1`,
+    )[0];
+    if (!st || (st.recent_math_score !== null && st.recent_math_score !== undefined)) return;
+    const attempts = dbAll<{ score: number | null; max_score: number | null }>(
+      db,
+      sql`
+        SELECT score, max_score FROM exam_attempts
+        WHERE student_id = ${studentId} AND submitted_at IS NOT NULL AND score IS NOT NULL AND max_score IS NOT NULL AND max_score > 0
+        ORDER BY submitted_at DESC
+        LIMIT 10
+      `,
+    );
+    if (attempts.length < 2) return;
+    const sum10 = attempts.reduce((acc, a) => acc + Math.max(0, Math.min(10, (Number(a.score) / Number(a.max_score)) * 10)), 0);
+    const avg10 = Math.round((sum10 / attempts.length) * 10) / 10;
+    const d = db as AnyDrizzleDb;
+    d.run(sql`UPDATE students SET recent_math_score = ${avg10} WHERE id = ${studentId} AND recent_math_score IS NULL`);
+  } catch {
+    // Bỏ qua trong DB test tối giản
+  }
+}
+
+/** Cộng (hoặc trừ) ngày Plus cho học sinh — cộng dồn không mất ngày cũ còn lại, đồng thời cập nhật tầng & dữ liệu tính bù nhảy tầng. */
 export function grantStudentPlusDays(
   db: unknown,
-  opts: { studentId: number; deltaDays: number; countAsPurchase?: boolean; nowMs?: number },
-): { studentId: number; expiresAt: number; totalDaysPurchased: number } {
+  opts: {
+    studentId: number;
+    deltaDays: number;
+    countAsPurchase?: boolean;
+    activeTier?: StudentPackageTier;
+    paidAmountVnd?: number;
+    durationDays?: number;
+    schoolYear?: string;
+    replaceExpiry?: boolean;
+    nowMs?: number;
+  },
+): { studentId: number; expiresAt: number; totalDaysPurchased: number; activeTier: StudentPackageTier } {
   ensureStudentPlusSchema(db);
   const now = opts.nowMs ?? Date.now();
   const delta = Math.round(opts.deltaDays);
@@ -749,7 +933,9 @@ export function grantStudentPlusDays(
   const currentExpiresAt = existing?.expiresAt ?? 0;
 
   let nextExpires: number;
-  if (delta >= 0) {
+  if (opts.replaceExpiry && delta > 0) {
+    nextExpires = now + delta * DAY_MS;
+  } else if (delta >= 0) {
     nextExpires = Math.max(now, currentExpiresAt) + delta * DAY_MS;
   } else {
     nextExpires = Math.max(0, currentExpiresAt + delta * DAY_MS);
@@ -757,21 +943,269 @@ export function grantStudentPlusDays(
   const addPurchased = opts.countAsPurchase && delta > 0 ? delta : 0;
   const nextTotalPurchased = Math.max(0, (existing?.totalDaysPurchased ?? 0) + addPurchased);
 
+  const existingActive = Boolean(existing && existing.expiresAt > now);
+  let nextTier: StudentPackageTier = existing?.activeTier ?? "self_paced_plus";
+  if (opts.activeTier) {
+    if (!existingActive || opts.replaceExpiry || tierRank(opts.activeTier) >= tierRank(nextTier)) {
+      nextTier = opts.activeTier;
+    }
+  } else if (!existing) {
+    nextTier = "self_paced_plus";
+  }
+
+  const nextPaidAmount =
+    opts.paidAmountVnd !== undefined && opts.paidAmountVnd > 0
+      ? Math.round(opts.paidAmountVnd)
+      : (existing?.lastPaidAmountVnd ?? 0);
+  const nextPaidAt =
+    opts.paidAmountVnd !== undefined && opts.paidAmountVnd > 0
+      ? now
+      : (existing?.lastPaidAt ?? null);
+  const nextDurationDays =
+    opts.durationDays !== undefined && opts.durationDays > 0
+      ? Math.round(opts.durationDays)
+      : delta > 0
+        ? delta
+        : (existing?.lastDurationDays ?? 0);
+  const nextSchoolYear = (opts.schoolYear ?? "").trim() || currentSchoolYear(now);
+
   const d = db as AnyDrizzleDb;
   d.run(sql`
-    INSERT INTO student_plus_subscriptions (student_id, expires_at, total_days_purchased, updated_at)
-    VALUES (${opts.studentId}, ${nextExpires}, ${nextTotalPurchased}, ${now})
+    INSERT INTO student_plus_subscriptions (
+      student_id, expires_at, total_days_purchased, active_tier, last_paid_amount_vnd, last_paid_at, last_duration_days, school_year, updated_at
+    )
+    VALUES (
+      ${opts.studentId}, ${nextExpires}, ${nextTotalPurchased}, ${nextTier}, ${nextPaidAmount}, ${nextPaidAt}, ${nextDurationDays}, ${nextSchoolYear}, ${now}
+    )
     ON CONFLICT(student_id) DO UPDATE SET
       expires_at = excluded.expires_at,
       total_days_purchased = excluded.total_days_purchased,
+      active_tier = excluded.active_tier,
+      last_paid_amount_vnd = excluded.last_paid_amount_vnd,
+      last_paid_at = excluded.last_paid_at,
+      last_duration_days = excluded.last_duration_days,
+      school_year = excluded.school_year,
       updated_at = excluded.updated_at
   `);
+
+  if (tableExists(db, "students")) {
+    try {
+      if (nextTier === "self_paced_plus" && opts.replaceExpiry) {
+        d.run(sql`UPDATE students SET learning_mode = 'roadmap' WHERE id = ${opts.studentId}`);
+        maybeAutoFillRecentMathScore(db, opts.studentId);
+      } else if ((nextTier === "exam_only" || nextTier === "exam_pro") && opts.activeTier) {
+        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`);
+      }
+    } catch {
+      // Bỏ qua nếu bảng students tối giản thiếu cột
+    }
+  }
 
   return {
     studentId: opts.studentId,
     expiresAt: nextExpires,
     totalDaysPurchased: nextTotalPurchased,
+    activeTier: nextTier,
   };
+}
+
+/** Tổng hợp quyền 4 tầng (OR-union của lớp học, gói Plus còn hạn và khóa học/bộ đề đã ghi danh). */
+export function resolveStudentEntitlements(
+  db: unknown,
+  student: { id: number; learningMode?: string | null },
+  nowMs: number = Date.now(),
+): StudentEntitlementsResult {
+  ensureStudentPlusSchema(db);
+  const activeSchoolYear = currentSchoolYear(nowMs);
+  let effectiveTier: EffectiveStudentTier = "free";
+  let enrolledClassCount = 0;
+
+  const promoteTier = (candidate: EffectiveStudentTier) => {
+    if (tierRank(candidate) > tierRank(effectiveTier)) {
+      effectiveTier = candidate;
+    }
+  };
+
+  // (a) Kiểm tra lớp học đã duyệt trong class_memberships
+  if (tableExists(db, "class_memberships")) {
+    try {
+      const approved = dbAll<{ cnt: number }>(
+        db,
+        sql`SELECT COUNT(*) AS cnt FROM class_memberships WHERE student_id = ${student.id} AND status = 'approved'`,
+      )[0];
+      enrolledClassCount = Math.max(0, Number(approved?.cnt ?? 0));
+      if (enrolledClassCount > 0) {
+        promoteTier("class_full");
+      }
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  // (b) Kiểm tra gói student_plus_subscriptions còn hạn
+  const sub = getStudentPlusSubscription(db, student.id);
+  if (sub && sub.expiresAt > nowMs) {
+    promoteTier(sub.activeTier);
+  }
+
+  // (c) Kiểm tra course_enrollments gắn với courses (package_tier + features_json)
+  let featureOverrides: Record<string, unknown> = {};
+  if (tableExists(db, "course_enrollments") && tableExists(db, "courses")) {
+    try {
+      const enrolledCourses = dbAll<{
+        package_tier?: string | null;
+        product_kind?: string | null;
+        features_json?: string | null;
+      }>(
+        db,
+        sql`
+          SELECT c.package_tier, c.product_kind, c.features_json
+          FROM course_enrollments ce
+          INNER JOIN courses c ON c.id = ce.course_id
+          WHERE ce.student_id = ${student.id}
+        `,
+      );
+      for (const c of enrolledCourses) {
+        const pt = String(c.package_tier ?? "").trim();
+        if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") {
+          promoteTier(pt);
+        } else if (c.product_kind === "exam_pack") {
+          promoteTier("exam_only");
+        } else if (c.product_kind === "self_paced_course") {
+          promoteTier("self_paced_plus");
+        } else {
+          promoteTier("class_full");
+        }
+        if (c.features_json && c.features_json.trim().startsWith("{")) {
+          try {
+            const parsed = JSON.parse(c.features_json) as Record<string, unknown>;
+            for (const [k, v] of Object.entries(parsed)) {
+              if (v === true) featureOverrides[k] = true;
+            }
+          } catch {
+            // Bỏ qua JSON lỗi
+          }
+        }
+      }
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  let rawLearningMode = student.learningMode;
+  if (!rawLearningMode && tableExists(db, "students")) {
+    try {
+      const row = dbAll<{ learning_mode?: string | null }>(
+        db,
+        sql`SELECT learning_mode FROM students WHERE id = ${student.id} LIMIT 1`,
+      )[0];
+      rawLearningMode = row?.learning_mode ?? null;
+    } catch {
+      rawLearningMode = null;
+    }
+  }
+  const resolvedTier = effectiveTier as EffectiveStudentTier;
+  const learningMode: StudentLearningMode = rawLearningMode === "exam_only" ? "exam_only" : "roadmap";
+  const isPureExamTier = resolvedTier === "exam_only" || resolvedTier === "exam_pro";
+
+  const entitlements: StudentEntitlements = {
+    skipMandatoryCommitment: learningMode === "exam_only" || isPureExamTier,
+    skipMandatoryExamDate: learningMode === "exam_only" || isPureExamTier,
+    hideBlueprintPrompt: learningMode === "exam_only" || isPureExamTier,
+    showTodayTab: learningMode === "roadmap" && !isPureExamTier,
+    showVideoTab: Boolean(featureOverrides.showVideoTab) || resolvedTier !== "exam_only",
+    showAskTab: Boolean(featureOverrides.showAskTab) || resolvedTier !== "exam_only",
+    showClassTab: Boolean(featureOverrides.showClassTab) || resolvedTier === "class_full" || enrolledClassCount > 0,
+    allowSimilarBankDrill: true,
+    allowAiSimilarGen:
+      Boolean(featureOverrides.allowAiSimilarGen) ||
+      resolvedTier === "exam_pro" ||
+      resolvedTier === "self_paced_plus" ||
+      resolvedTier === "class_full",
+  };
+
+  return {
+    effectiveTier: resolvedTier,
+    learningMode,
+    entitlements,
+    activeSchoolYear,
+    enrolledClassCount,
+  };
+}
+
+/** Đảm bảo có tài khoản students cho đơn đã thanh toán (tự tạo nếu khách chưa đăng nhập & email mới). */
+export function ensureStudentForPaidOrder(
+  db: unknown,
+  opts: {
+    studentId: number;
+    email: string;
+    name: string;
+    guestGrade?: string;
+    packageTier?: string;
+    nowMs?: number;
+  },
+): { studentId: number; created: boolean } {
+  ensureStudentPlusSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const d = db as AnyDrizzleDb;
+  const normalizedEmail = opts.email.trim().toLowerCase();
+  const tier = String(opts.packageTier ?? "").trim();
+  const defaultLearningMode: StudentLearningMode =
+    tier === "exam_only" || tier === "exam_pro" ? "exam_only" : "roadmap";
+
+  if (opts.studentId > 0) {
+    if (tableExists(db, "students") && defaultLearningMode === "exam_only") {
+      try {
+        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`);
+      } catch {
+        // Bỏ qua
+      }
+    }
+    return { studentId: opts.studentId, created: false };
+  }
+
+  if (!tableExists(db, "students")) {
+    return { studentId: 0, created: false };
+  }
+
+  if (normalizedEmail) {
+    const existing = dbAll<{ id: number; commitment_completed?: number | null }>(
+      db,
+      sql`SELECT id, commitment_completed FROM students WHERE LOWER(TRIM(email)) = ${normalizedEmail} LIMIT 1`,
+    )[0];
+    if (existing) {
+      if (defaultLearningMode === "exam_only" && !existing.commitment_completed) {
+        try {
+          d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${existing.id}`);
+        } catch {
+          // Bỏ qua
+        }
+      }
+      return { studentId: Number(existing.id), created: false };
+    }
+  }
+
+  const displayName = opts.name.trim() || (normalizedEmail ? normalizedEmail.split("@")[0] : "Học sinh") || "Học sinh";
+  const cleanGrade = ["10", "11", "12"].includes((opts.guestGrade ?? "").trim())
+    ? (opts.guestGrade ?? "").trim()
+    : "12";
+  const randomCodeHash = sha256Hex(`auto-student-${randomBytes(16).toString("hex")}-${now}`);
+
+  d.run(sql`
+    INSERT INTO students (
+      name, email, grade, class_name, access_code_hash, password_hash, learning_mode, created_at
+    ) VALUES (
+      ${displayName}, ${normalizedEmail || null}, ${cleanGrade}, '', ${randomCodeHash}, NULL, ${defaultLearningMode}, ${now}
+    )
+  `);
+  const inserted = dbAll<{ id: number }>(
+    db,
+    sql`SELECT id FROM students WHERE access_code_hash = ${randomCodeHash} ORDER BY id DESC LIMIT 1`,
+  )[0];
+  if (!inserted) {
+    throw new Error("Không tạo được tài khoản học sinh tự động cho đơn đã thanh toán.");
+  }
+  return { studentId: Number(inserted.id), created: true };
 }
 
 export function getStudentPlusStatus(
@@ -1419,6 +1853,12 @@ export function createStudentPlusOrder(
     sepayConfigured: boolean;
     origin?: string;
     sepayPgConfig?: SepayPgConfig;
+    guestGrade?: string;
+    claimTokenHash?: string;
+    emailExistedAtCreate?: boolean;
+    upgradeFromTier?: string;
+    upgradeCreditVnd?: number;
+    overrideAmountVnd?: number;
   },
 ) {
   ensureStudentPlusSchema(db);
@@ -1431,6 +1871,11 @@ export function createStudentPlusOrder(
     settings.packages[0];
   if (!pkg) throw new Error("Chưa có gói Học sinh Plus hợp lệ.");
 
+  const pkgTier = normalizePackageTier(pkg.tier, pkg.id, pkg.days);
+  const effectiveAmountVnd =
+    opts.overrideAmountVnd !== undefined && opts.overrideAmountVnd >= 10_000
+      ? Math.round(opts.overrideAmountVnd)
+      : pkg.amountVnd;
   const orderCode = generateUniqueOrderCodeAcrossAllTables(db);
   const now = Date.now();
   const expiresAt = now + 24 * 3600_000;
@@ -1443,7 +1888,7 @@ export function createStudentPlusOrder(
       qrPayload = buildVietQrPayload({
         bin: cleanBin,
         accountNumber: cleanAcc,
-        amount: pkg.amountVnd,
+        amount: effectiveAmountVnd,
         purpose: orderCode,
       });
     } catch {
@@ -1460,7 +1905,7 @@ export function createStudentPlusOrder(
       ? buildSepayPgCheckout({
           config: pgCfg,
           orderCode,
-          amountVnd: pkg.amountVnd,
+          amountVnd: effectiveAmountVnd,
           description: `Thanh toan don hang ${orderCode}`,
           origin,
           returnQueryPrefix: "/?plus=1",
@@ -1468,13 +1913,20 @@ export function createStudentPlusOrder(
       : null;
 
   const d = db as AnyDrizzleDb;
+  const guestGrade = (opts.guestGrade ?? "").trim();
+  const claimTokenHash = (opts.claimTokenHash ?? "").trim();
+  const emailExisted = opts.emailExistedAtCreate ? 1 : 0;
+  const upgradeFromTier = (opts.upgradeFromTier ?? "").trim();
+  const upgradeCreditVnd = Math.max(0, Math.round(opts.upgradeCreditVnd ?? 0));
   d.run(sql`
     INSERT INTO student_plus_orders (
       order_code, student_id, student_email, student_name, package_id, package_label,
-      duration_days, amount_vnd, received_vnd, status, expires_at, created_at
+      duration_days, amount_vnd, received_vnd, status, expires_at, created_at,
+      guest_grade, package_tier, claim_token_hash, email_existed_at_create, upgrade_from_tier, upgrade_credit_vnd
     ) VALUES (
       ${orderCode}, ${opts.studentId}, ${opts.studentEmail}, ${opts.studentName},
-      ${pkg.id}, ${pkg.label}, ${pkg.days}, ${pkg.amountVnd}, 0, 'pending', ${expiresAt}, ${now}
+      ${pkg.id}, ${pkg.label}, ${pkg.days}, ${effectiveAmountVnd}, 0, 'pending', ${expiresAt}, ${now},
+      ${guestGrade}, ${pkgTier}, ${claimTokenHash}, ${emailExisted}, ${upgradeFromTier}, ${upgradeCreditVnd}
     )
   `);
 
@@ -1482,8 +1934,10 @@ export function createStudentPlusOrder(
     orderCode,
     packageId: pkg.id,
     packageLabel: pkg.label,
+    packageTier: pkgTier,
     durationDays: pkg.days,
-    amountVnd: pkg.amountVnd,
+    amountVnd: effectiveAmountVnd,
+    upgradeCreditVnd,
     status: "pending" as const,
     qrPayload,
     sepayPgCheckout,
@@ -1550,6 +2004,52 @@ function digitsOnlyAccount(acc: string): string {
   return acc.replace(/\D/g, "");
 }
 
+function activatePaidStudentPlusOrder(
+  db: unknown,
+  row: {
+    id: number;
+    student_id: number;
+    student_email?: string | null;
+    student_name?: string | null;
+    guest_grade?: string | null;
+    package_id?: string | null;
+    package_tier?: string | null;
+    duration_days: number;
+    amount_vnd: number;
+    upgrade_from_tier?: string | null;
+    upgrade_credit_vnd?: number | null;
+  },
+  now: number,
+) {
+  const pkgTier = normalizePackageTier(row.package_tier, row.package_id ?? undefined, Number(row.duration_days));
+  const resolved = ensureStudentForPaidOrder(db, {
+    studentId: Number(row.student_id ?? 0),
+    email: row.student_email ?? "",
+    name: row.student_name ?? "",
+    guestGrade: row.guest_grade ?? "",
+    packageTier: pkgTier,
+    nowMs: now,
+  });
+  const d = db as AnyDrizzleDb;
+  if (resolved.studentId > 0 && resolved.studentId !== Number(row.student_id ?? 0)) {
+    d.run(sql`UPDATE student_plus_orders SET student_id = ${resolved.studentId} WHERE id = ${row.id}`);
+  }
+  const isUpgrade = Boolean((row.upgrade_from_tier ?? "").trim());
+  const effectivePaidBasis = Number(row.amount_vnd) + Math.max(0, Number(row.upgrade_credit_vnd ?? 0));
+  const granted = grantStudentPlusDays(db, {
+    studentId: resolved.studentId,
+    deltaDays: Number(row.duration_days),
+    countAsPurchase: true,
+    activeTier: pkgTier,
+    paidAmountVnd: effectivePaidBasis,
+    durationDays: Number(row.duration_days),
+    schoolYear: currentSchoolYear(now),
+    replaceExpiry: isUpgrade,
+    nowMs: now,
+  });
+  return { studentId: resolved.studentId, createdStudent: resolved.created, granted };
+}
+
 export function tryFulfillSepayStudentPlusOrder(
   db: unknown,
   opts: {
@@ -1571,9 +2071,15 @@ export function tryFulfillSepayStudentPlusOrder(
     order_code: string;
     student_id: number;
     student_email: string;
+    student_name: string;
+    guest_grade?: string | null;
+    package_id?: string | null;
+    package_tier?: string | null;
     duration_days: number;
     amount_vnd: number;
     received_vnd: number;
+    upgrade_from_tier?: string | null;
+    upgrade_credit_vnd?: number | null;
     status: string;
     expires_at: number;
   }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
@@ -1649,18 +2155,13 @@ export function tryFulfillSepayStudentPlusOrder(
     };
   }
 
-  grantStudentPlusDays(db, {
-    studentId: Number(row.student_id),
-    deltaDays: Number(row.duration_days),
-    countAsPurchase: true,
-    nowMs: now,
-  });
+  const activated = activatePaidStudentPlusOrder(db, row, now);
 
   return {
     matched: true,
     logStatus: "fulfilled",
     message: "fulfilled",
-    note: `Đã cộng +${row.duration_days} ngày Học sinh Plus cho đơn ${row.order_code} (${row.student_email || `student#${row.student_id}`}).`,
+    note: `Đã cộng +${row.duration_days} ngày Học sinh Plus cho đơn ${row.order_code} (${row.student_email || `student#${activated.studentId}`}).`,
   };
 }
 
@@ -1683,9 +2184,15 @@ export function tryFulfillSepayPgStudentPlusOrder(
     order_code: string;
     student_id: number;
     student_email: string;
+    student_name: string;
+    guest_grade?: string | null;
+    package_id?: string | null;
+    package_tier?: string | null;
     duration_days: number;
     amount_vnd: number;
     received_vnd: number;
+    upgrade_from_tier?: string | null;
+    upgrade_credit_vnd?: number | null;
     status: string;
     expires_at: number;
   }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
@@ -1739,18 +2246,13 @@ export function tryFulfillSepayPgStudentPlusOrder(
     };
   }
 
-  grantStudentPlusDays(db, {
-    studentId: Number(row.student_id),
-    deltaDays: Number(row.duration_days),
-    countAsPurchase: true,
-    nowMs: now,
-  });
+  const activated = activatePaidStudentPlusOrder(db, row, now);
 
   return {
     matched: true,
     logStatus: "fulfilled",
     message: "fulfilled",
-    note: `SePay PG đã cộng +${row.duration_days} ngày Học sinh Plus cho đơn ${row.order_code} (${row.student_email || `student#${row.student_id}`}).`,
+    note: `SePay PG đã cộng +${row.duration_days} ngày Học sinh Plus cho đơn ${row.order_code} (${row.student_email || `student#${activated.studentId}`}).`,
   };
 }
 
@@ -1762,8 +2264,15 @@ export function adminMarkStudentPlusOrderPaid(
   const row = dbAll<{
     id: number;
     student_id: number;
+    student_email?: string | null;
+    student_name?: string | null;
+    guest_grade?: string | null;
+    package_id?: string | null;
+    package_tier?: string | null;
     duration_days: number;
     amount_vnd: number;
+    upgrade_from_tier?: string | null;
+    upgrade_credit_vnd?: number | null;
     status: string;
   }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`)[0];
   if (!row) throw new Error("Không tìm thấy đơn Học sinh Plus.");
@@ -1782,13 +2291,319 @@ export function adminMarkStudentPlusOrderPaid(
         paid_at = ${now}
     WHERE id = ${row.id}
   `);
-  const updated = grantStudentPlusDays(db, {
-    studentId: Number(row.student_id),
-    deltaDays: Number(row.duration_days),
-    countAsPurchase: true,
-    nowMs: now,
+  const activated = activatePaidStudentPlusOrder(db, row, now);
+  return { ok: true, daysAdded: Number(row.duration_days), expiresAt: activated.granted.expiresAt };
+}
+
+export interface TierUpgradePreview {
+  allowed: boolean;
+  reason?: string;
+  requiresClassCode?: boolean;
+  currentTier: EffectiveStudentTier;
+  targetTier: EffectiveStudentTier;
+  targetPackageId: string;
+  targetPackageLabel: string;
+  targetAmountVnd: number;
+  targetDays: number;
+  creditVnd: number;
+  payableVnd: number;
+  creditRule: "none" | "full_48h" | "pro_rata" | "exam_pack_unused";
+  sprintWarning: boolean;
+  sprintWarningMessage?: string;
+  schoolYear: string;
+}
+
+/** Xem trước điều kiện & số tiền bù khi học sinh nhảy tầng (Module 4). */
+export function previewTierUpgrade(
+  db: unknown,
+  opts: {
+    studentId: number;
+    targetPackageId: string;
+    targetTierOverride?: EffectiveStudentTier;
+    nowMs?: number;
+  },
+): TierUpgradePreview {
+  ensureStudentPlusSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const activeSchoolYear = currentSchoolYear(now);
+  const ent = resolveStudentEntitlements(db, { id: opts.studentId }, now);
+  const currentTier = ent.effectiveTier;
+
+  if (opts.targetTierOverride === "class_full" || opts.targetPackageId === "class_full") {
+    return {
+      allowed: false,
+      requiresClassCode: true,
+      reason: "Lớp kèm Giáo viên (Tầng 4) không bán tự động — em hãy bấm Đăng ký xin vào lớp kèm Giáo viên và nhập mã lớp.",
+      currentTier,
+      targetTier: "class_full",
+      targetPackageId: "class_full",
+      targetPackageLabel: "Lớp học thêm kèm Giáo viên",
+      targetAmountVnd: 0,
+      targetDays: 0,
+      creditVnd: 0,
+      payableVnd: 0,
+      creditRule: "none",
+      sprintWarning: false,
+      schoolYear: activeSchoolYear,
+    };
+  }
+
+  const settings = getStudentPlusSettings(db);
+  const pkg = settings.packages.find((p) => p.id === opts.targetPackageId && p.enabled)
+    ?? settings.packages.find((p) => p.id === opts.targetPackageId);
+  if (!pkg) {
+    return {
+      allowed: false,
+      reason: "Không tìm thấy gói đích hợp lệ.",
+      currentTier,
+      targetTier: currentTier,
+      targetPackageId: opts.targetPackageId,
+      targetPackageLabel: "",
+      targetAmountVnd: 0,
+      targetDays: 0,
+      creditVnd: 0,
+      payableVnd: 0,
+      creditRule: "none",
+      sprintWarning: false,
+      schoolYear: activeSchoolYear,
+    };
+  }
+
+  const targetTier = normalizePackageTier(pkg.tier, pkg.id, pkg.days);
+  if (tierRank(targetTier) <= tierRank(currentTier)) {
+    return {
+      allowed: false,
+      reason: "Chỉ hỗ trợ nâng lên gói tầng cao hơn; không hỗ trợ hạ tầng hoàn tiền ngược.",
+      currentTier,
+      targetTier,
+      targetPackageId: pkg.id,
+      targetPackageLabel: pkg.label,
+      targetAmountVnd: pkg.amountVnd,
+      targetDays: pkg.days,
+      creditVnd: 0,
+      payableVnd: pkg.amountVnd,
+      creditRule: "none",
+      sprintWarning: false,
+      schoolYear: activeSchoolYear,
+    };
+  }
+
+  // Kiểm tra cảnh báo nước rút (< 14 ngày tới ngày thi hoặc tháng 5-6 lớp 12) khi nâng lên gói dài hạn >= 150 ngày
+  let sprintWarning = false;
+  let sprintWarningMessage: string | undefined;
+  if (targetTier === "self_paced_plus" && pkg.days >= 150 && tableExists(db, "students")) {
+    try {
+      const st = dbAll<{ grade?: string | null; upcoming_exam_date?: string | null }>(
+        db,
+        sql`SELECT grade, upcoming_exam_date FROM students WHERE id = ${opts.studentId} LIMIT 1`,
+      )[0];
+      const vnDate = new Date(now + 7 * 3600_000);
+      const vnMonth = vnDate.getUTCMonth() + 1;
+      const gradeStr = String(st?.grade ?? "");
+      const isGrade12Late = gradeStr.includes("12") && (vnMonth === 5 || vnMonth === 6);
+      let daysToExam: number | null = null;
+      if (st?.upcoming_exam_date && /^\d{4}-\d{2}-\d{2}/.test(st.upcoming_exam_date)) {
+        const examTs = Date.parse(`${st.upcoming_exam_date.slice(0, 10)}T00:00:00+07:00`);
+        if (Number.isFinite(examTs)) {
+          daysToExam = Math.ceil((examTs - now) / DAY_MS);
+        }
+      }
+      if ((daysToExam !== null && daysToExam >= 0 && daysToExam < 14) || isGrade12Late) {
+        sprintWarning = true;
+        sprintWarningMessage =
+          "Kỳ thi của em chỉ còn rất gần — em có thể ưu tiên chọn gói Vé Nước Rút (Luyện đề Pro) cho tiết kiệm, hoặc xác nhận tiếp tục nếu vẫn muốn mua gói dài hạn.";
+      }
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  // Tính khấu trừ (Upgrade Credit)
+  let creditVnd = 0;
+  let creditRule: TierUpgradePreview["creditRule"] = "none";
+
+  const sub = getStudentPlusSubscription(db, opts.studentId);
+  const subEligible = Boolean(
+    sub &&
+      sub.expiresAt > now &&
+      sub.lastPaidAmountVnd > 0 &&
+      (sub.schoolYear === activeSchoolYear || !sub.schoolYear),
+  );
+
+  if (subEligible && sub) {
+    const elapsedMs = sub.lastPaidAt ? Math.max(0, now - sub.lastPaidAt) : Number.POSITIVE_INFINITY;
+    let submittedExamsCount = 0;
+    if (sub.lastPaidAt && tableExists(db, "exam_attempts")) {
+      try {
+        const cntRow = dbAll<{ cnt: number }>(
+          db,
+          sql`
+            SELECT COUNT(*) AS cnt
+            FROM exam_attempts
+            WHERE student_id = ${opts.studentId}
+              AND submitted_at IS NOT NULL
+              AND submitted_at >= ${sub.lastPaidAt}
+          `,
+        )[0];
+        submittedExamsCount = Math.max(0, Number(cntRow?.cnt ?? 0));
+      } catch {
+        submittedExamsCount = 0;
+      }
+    }
+
+    if (elapsedMs <= 48 * 3600_000 && submittedExamsCount <= 3) {
+      creditVnd = sub.lastPaidAmountVnd;
+      creditRule = "full_48h";
+    } else {
+      const remainingMs = Math.max(0, sub.expiresAt - now);
+      const totalDurationMs = Math.max(DAY_MS, (sub.lastDurationDays || 30) * DAY_MS);
+      const ratio = Math.min(1, remainingMs / totalDurationMs);
+      creditVnd = Math.floor((sub.lastPaidAmountVnd * ratio) / 1000) * 1000;
+      creditRule = "pro_rata";
+    }
+  } else if (tableExists(db, "orders") && tableExists(db, "courses")) {
+    // Fallback: bộ đề lẻ exam_pack mua đứt trong vòng 30 ngày đầu
+    try {
+      const recentPack = dbAll<{
+        course_id: number;
+        amount_vnd: number;
+        paid_at: number | null;
+        created_at: number;
+        school_year?: string | null;
+      }>(
+        db,
+        sql`
+          SELECT o.course_id, o.amount_vnd, o.paid_at, o.created_at, c.school_year
+          FROM orders o
+          INNER JOIN courses c ON c.id = o.course_id
+          WHERE o.status = 'paid'
+            AND c.product_kind = 'exam_pack'
+            AND (o.student_id = ${opts.studentId})
+            AND COALESCE(o.paid_at, o.created_at) >= ${now - 30 * DAY_MS}
+          ORDER BY COALESCE(o.paid_at, o.created_at) DESC
+          LIMIT 1
+        `,
+      )[0];
+      if (recentPack && (!recentPack.school_year || recentPack.school_year === activeSchoolYear)) {
+        let totalItems = 1;
+        let openedItems = 0;
+        if (tableExists(db, "lessons")) {
+          const totalRow = dbAll<{ cnt: number }>(
+            db,
+            sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${recentPack.course_id}`,
+          )[0];
+          totalItems = Math.max(1, Number(totalRow?.cnt ?? 1));
+        }
+        if (tableExists(db, "lesson_completions")) {
+          const doneRow = dbAll<{ cnt: number }>(
+            db,
+            sql`
+              SELECT COUNT(*) AS cnt
+              FROM lesson_completions lc
+              INNER JOIN lessons l ON l.id = lc.lesson_id
+              WHERE lc.student_id = ${opts.studentId} AND l.course_id = ${recentPack.course_id}
+            `,
+          )[0];
+          openedItems = Math.max(0, Number(doneRow?.cnt ?? 0));
+        }
+        const unusedRatio = Math.max(0, Math.min(1, (totalItems - openedItems) / totalItems));
+        creditVnd = Math.floor((Number(recentPack.amount_vnd) * unusedRatio) / 1000) * 1000;
+        if (creditVnd > 0) creditRule = "exam_pack_unused";
+      }
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  if (creditVnd >= pkg.amountVnd) {
+    return {
+      allowed: false,
+      reason: "Giá trị khấu trừ hiện tại đã bằng hoặc vượt giá gói đích — không áp dụng nâng tầng tự động.",
+      currentTier,
+      targetTier,
+      targetPackageId: pkg.id,
+      targetPackageLabel: pkg.label,
+      targetAmountVnd: pkg.amountVnd,
+      targetDays: pkg.days,
+      creditVnd,
+      payableVnd: 0,
+      creditRule,
+      sprintWarning,
+      sprintWarningMessage,
+      schoolYear: activeSchoolYear,
+    };
+  }
+
+  const payableVnd = Math.max(10_000, pkg.amountVnd - creditVnd);
+  return {
+    allowed: true,
+    currentTier,
+    targetTier,
+    targetPackageId: pkg.id,
+    targetPackageLabel: pkg.label,
+    targetAmountVnd: pkg.amountVnd,
+    targetDays: pkg.days,
+    creditVnd,
+    payableVnd,
+    creditRule,
+    sprintWarning,
+    sprintWarningMessage,
+    schoolYear: activeSchoolYear,
+  };
+}
+
+export function createTierUpgradeOrder(
+  db: unknown,
+  opts: {
+    studentId: number;
+    studentEmail: string;
+    studentName: string;
+    targetPackageId: string;
+    confirmSprintWarning?: boolean;
+    bankBin: string;
+    bankName: string;
+    bankAccountNumber: string;
+    bankAccountHolder: string;
+    sepayConfigured: boolean;
+    origin?: string;
+    sepayPgConfig?: SepayPgConfig;
+    nowMs?: number;
+  },
+) {
+  const preview = previewTierUpgrade(db, {
+    studentId: opts.studentId,
+    targetPackageId: opts.targetPackageId,
+    nowMs: opts.nowMs,
   });
-  return { ok: true, daysAdded: Number(row.duration_days), expiresAt: updated.expiresAt };
+  if (!preview.allowed) {
+    throw new Error(preview.reason || "Không đủ điều kiện nâng tầng gói này.");
+  }
+  if (preview.sprintWarning && !opts.confirmSprintWarning) {
+    throw new Error(
+      preview.sprintWarningMessage ||
+        "Kỳ thi đã cận kề — vui lòng xác nhận rõ nếu em vẫn muốn nâng lên gói dài hạn.",
+    );
+  }
+  const order = createStudentPlusOrder(db, {
+    studentId: opts.studentId,
+    studentEmail: opts.studentEmail,
+    studentName: opts.studentName,
+    packageId: preview.targetPackageId,
+    bankBin: opts.bankBin,
+    bankName: opts.bankName,
+    bankAccountNumber: opts.bankAccountNumber,
+    bankAccountHolder: opts.bankAccountHolder,
+    sepayConfigured: opts.sepayConfigured,
+    origin: opts.origin,
+    sepayPgConfig: opts.sepayPgConfig,
+    upgradeFromTier: preview.currentTier,
+    upgradeCreditVnd: preview.creditVnd,
+    overrideAmountVnd: preview.payableVnd,
+  });
+  return {
+    ...order,
+    preview,
+  };
 }
 
 export function getStudentPlusAdminOverview(db: unknown) {

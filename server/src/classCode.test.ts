@@ -52,6 +52,10 @@ beforeAll(() => {
       owner_id INTEGER NOT NULL DEFAULT 0,
       class_code TEXT,
       auto_approve INTEGER NOT NULL DEFAULT 0,
+      product_kind TEXT NOT NULL DEFAULT 'class_course',
+      package_tier TEXT NOT NULL DEFAULT 'class_full',
+      features_json TEXT NOT NULL DEFAULT '{}',
+      school_year TEXT NOT NULL DEFAULT '2026-2027',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );

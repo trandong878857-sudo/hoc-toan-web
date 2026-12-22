@@ -53,9 +53,9 @@ type ShuffleAdminOverviewData = {
 };
 
 const DEFAULT_STUDENT_PLUS_PKGS: StudentPlusPackageItem[] = [
-  { id: "plus14", label: "Vé Nước Rút Mùa Thi", days: 14, amountVnd: 39000, badge: "Phổ biến mùa thi", enabled: true },
-  { id: "plus150", label: "Gói Học Kỳ Plus", days: 150, amountVnd: 119000, badge: "Tiết kiệm", enabled: true },
-  { id: "plus300", label: "Gói Trọn Năm + TN THPT & V-ACT", days: 300, amountVnd: 199000, badge: "Trọn gói 12", enabled: true },
+  { id: "plus14", label: "Vé Nước Rút Mùa Thi", days: 14, amountVnd: 39000, badge: "Phổ biến mùa thi", enabled: true, tier: "exam_pro" },
+  { id: "plus150", label: "Gói Học Kỳ Plus", days: 150, amountVnd: 119000, badge: "Tiết kiệm", enabled: true, tier: "self_paced_plus" },
+  { id: "plus300", label: "Gói Trọn Năm + TN THPT & V-ACT", days: 300, amountVnd: 199000, badge: "Trọn gói 12", enabled: true, tier: "self_paced_plus" },
 ];
 
 const vnd = new Intl.NumberFormat("vi-VN", {
@@ -87,6 +87,11 @@ export function BillingAdminCenter({
     queryFn: () => api.getPublicComplianceConfig({}),
     retry: false,
   });
+  const bankSettingsQuery = useQuery({
+    queryKey: ["bank-settings"],
+    queryFn: () => api.getBankSettings({}),
+    retry: false,
+  });
 
   const [commerceMode, setCommerceMode] = useState<"live" | "review" | "hidden">("review");
   const [enableStudentPlusSales, setEnableStudentPlusSales] = useState(true);
@@ -104,6 +109,7 @@ export function BillingAdminCenter({
   const [contactPhone, setContactPhone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [hostingDisclosure, setHostingDisclosure] = useState("Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare");
+  const [compBankBin, setCompBankBin] = useState("");
   const [compBankName, setCompBankName] = useState("");
   const [compBankBranch, setCompBankBranch] = useState("");
   const [compBankAccountNumber, setCompBankAccountNumber] = useState("");
@@ -135,6 +141,7 @@ export function BillingAdminCenter({
     setContactPhone(c.contactPhone);
     setContactEmail(c.contactEmail);
     setHostingDisclosure(c.hostingDisclosure);
+    setCompBankBin(c.bankBin || "");
     setCompBankName(c.bankName);
     setCompBankBranch(c.bankBranch);
     setCompBankAccountNumber(c.bankAccountNumber);
@@ -175,6 +182,7 @@ export function BillingAdminCenter({
         contactPhone,
         contactEmail,
         hostingDisclosure,
+        bankBin: compBankBin,
         bankName: compBankName,
         bankBranch: compBankBranch,
         bankAccountNumber: compBankAccountNumber,
@@ -186,6 +194,7 @@ export function BillingAdminCenter({
     onSuccess: async (saved) => {
       setCompSyncedAt(-1);
       await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] });
+      await queryClient.invalidateQueries({ queryKey: ["bank-settings"] });
       await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
       await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
       const modeLabel =
@@ -821,11 +830,30 @@ export function BillingAdminCenter({
               </p>
               <div className="compliance-form-grid">
                 <label>
-                  <span>Tên ngân hàng</span>
+                  <span>Ngân hàng Napas (tự đồng bộ VietQR)</span>
+                  <select
+                    value={compBankBin}
+                    onChange={(e) => {
+                      const nextBin = e.target.value;
+                      setCompBankBin(nextBin);
+                      const picked = (bankSettingsQuery.data?.banks ?? []).find((b) => b.bin === nextBin);
+                      if (picked) setCompBankName(picked.name);
+                    }}
+                  >
+                    <option value="">-- Chọn ngân hàng Napas --</option>
+                    {(bankSettingsQuery.data?.banks ?? []).map((b) => (
+                      <option key={b.bin} value={b.bin}>
+                        {b.name} ({b.bin})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>Tên hiển thị ngân hàng</span>
                   <input
                     value={compBankName}
                     onChange={(e) => setCompBankName(e.target.value)}
-                    placeholder="VD: Ngân hàng TMCP Quân Đội (MB Bank)"
+                    placeholder="VD: MB Bank / Vietcombank"
                   />
                 </label>
                 <label>
@@ -1129,12 +1157,33 @@ export function BillingAdminCenter({
                       setPlusPackages((prev) => [
                         ...prev,
                         {
+                          id: `exam_only_${Date.now().toString(36).slice(-4)}`,
+                          label: "Gói Luyện Đề Thuần",
+                          days: 30,
+                          amountVnd: 29000,
+                          badge: "Tập trung giải đề",
+                          enabled: true,
+                          tier: "exam_only",
+                        },
+                      ])
+                    }
+                  >
+                    + Thêm gói Luyện đề thuần
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      setPlusPackages((prev) => [
+                        ...prev,
+                        {
                           id: `plus${Date.now().toString(36).slice(-4)}`,
                           label: "Gói Plus mới",
                           days: 30,
                           amountVnd: 59000,
                           badge: "",
                           enabled: true,
+                          tier: "exam_pro",
                         },
                       ])
                     }
@@ -1160,6 +1209,7 @@ export function BillingAdminCenter({
                   <thead>
                     <tr>
                       <th>Tên gói</th>
+                      <th>Tầng quyền lợi</th>
                       <th>Số ngày</th>
                       <th>Giá (VNĐ)</th>
                       <th>Nhãn nổi bật</th>
@@ -1179,6 +1229,27 @@ export function BillingAdminCenter({
                               )
                             }
                           />
+                        </td>
+                        <td>
+                          <select
+                            value={pkg.tier ?? (pkg.days <= 30 ? "exam_pro" : "self_paced_plus")}
+                            onChange={(e) =>
+                              setPlusPackages((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx
+                                    ? {
+                                        ...p,
+                                        tier: e.target.value as "exam_only" | "exam_pro" | "self_paced_plus",
+                                      }
+                                    : p,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="exam_only">Tầng 1: Luyện đề thuần</option>
+                            <option value="exam_pro">Tầng 2: Luyện đề Pro</option>
+                            <option value="self_paced_plus">Tầng 3: Tự học lộ trình Plus</option>
+                          </select>
                         </td>
                         <td>
                           <input

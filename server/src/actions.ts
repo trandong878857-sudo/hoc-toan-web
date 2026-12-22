@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
 import {
   ensureExamBundleSchema,
@@ -23,6 +24,8 @@ import {
   checkAndUnlockExplanationQuota,
   consumeQuickAskQuota,
   createStudentPlusOrder,
+  createTierUpgradeOrder,
+  ensureStudentForPaidOrder,
   ensureStudentPlusSchema,
   generateUniqueOrderCodeAcrossAllTables,
   getOrCreateStepTutorSession,
@@ -33,8 +36,11 @@ import {
   getStudentPlusStatus,
   grantStudentPlusDays,
   markStepTutorSessionUnderstood,
+  previewTierUpgrade,
   recordQuickAskOffTopicStrike,
+  resolveStudentEntitlements,
   saveStepTutorSession,
+  sha256Hex as sha256HexSync,
   tryFulfillSepayPgStudentPlusOrder,
   tryFulfillSepayStudentPlusOrder,
   updateStudentPlusSettings,
@@ -44,6 +50,7 @@ import {
   assertCompliancePaymentAllowed,
   getSiteComplianceConfig,
   HIDDEN_PAYMENT_BLOCK_MESSAGE,
+  inferBankBinFromName,
   isCasioEmulatorVisible,
   REVIEW_PAYMENT_BLOCK_MESSAGE,
   saveSiteComplianceConfig,
@@ -386,9 +393,41 @@ async function getPaymentInstructions(ctx: Ctx, teacherId: number): Promise<stri
   return row?.paymentInstructions ?? "";
 }
 
+/** Hợp nhất nguồn Ngân hàng Owner: đọc ưu tiên teacher_payment_instructions(teacherId=0), nếu trống/thiếu fallback sang site_compliance_settings(id=1). */
+export async function resolveEffectiveOwnerBank(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db
+    .select()
+    .from(schema.teacherPaymentInstructions)
+    .where(eq(schema.teacherPaymentInstructions.teacherId, 0))
+    .limit(1);
+  if (row && row.bankBin && row.bankAccountNumber) {
+    return row;
+  }
+  const cfg = getSiteComplianceConfig(db);
+  const bankName = (row?.bankName ?? "").trim() || cfg.bankName;
+  const bankBin =
+    (row?.bankBin ?? "").trim() ||
+    cfg.bankBin ||
+    inferBankBinFromName(bankName);
+  const bankAccountNumber = (row?.bankAccountNumber ?? "").trim() || cfg.bankAccountNumber;
+  const bankAccountHolder = (row?.bankAccountHolder ?? "").trim() || cfg.bankAccountHolder;
+  if (!bankBin && !bankAccountNumber && !bankName && !row) return null;
+  return {
+    teacherId: 0,
+    paymentInstructions: row?.paymentInstructions ?? "",
+    bankName,
+    bankBin,
+    bankAccountNumber,
+    bankAccountHolder,
+    updatedAt: row?.updatedAt ?? new Date(cfg.updatedAt || Date.now()),
+  };
+}
+
 /** Hàng thông tin thanh toán của một giáo viên (hướng dẫn chữ + ngân hàng
- * nhận tiền, migration 0052). Chưa lưu thì null. */
+ * nhận tiền, migration 0052). Với teacherId = 0 tự fallback sang site_compliance_settings. */
 async function getBankSettingsRow(ctx: Ctx, teacherId: number) {
+  if (teacherId === 0) return resolveEffectiveOwnerBank(ctx);
   const db = ctx.db<typeof schema>();
   const [row] = await db.select().from(schema.teacherPaymentInstructions).where(eq(schema.teacherPaymentInstructions.teacherId, teacherId)).limit(1);
   return row ?? null;
@@ -5895,11 +5934,25 @@ const studentProfileSchema = z.object({
   upcomingExamKind: z.string().optional(),
   upcomingExamDate: z.string().optional(),
   examDateConfirmedTerm: z.string().optional(),
+  // Kiến trúc 4 tầng & Chế độ luyện đề thuần (migration 0077).
+  effectiveTier: z.enum(["free", "exam_only", "exam_pro", "self_paced_plus", "class_full"]).optional(),
+  learningMode: z.enum(["exam_only", "roadmap"]).optional(),
+  entitlements: z.object({
+    skipMandatoryCommitment: z.boolean(),
+    skipMandatoryExamDate: z.boolean(),
+    hideBlueprintPrompt: z.boolean(),
+    showTodayTab: z.boolean(),
+    showVideoTab: z.boolean(),
+    showAskTab: z.boolean(),
+    showClassTab: z.boolean(),
+    allowSimilarBankDrill: z.boolean(),
+    allowAiSimilarGen: z.boolean(),
+  }).optional(),
 });
 
 // Hồ sơ học tập của một học sinh, đọc từ hàng students (migration 0042).
 // examInterests lưu JSON — file cũ/máy khác ghi sai định dạng thì trả [].
-function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
+function profileOf(student: StudentRow, db?: unknown): z.infer<typeof studentProfileSchema> {
   let interests: string[] = [];
   try {
     const parsed: unknown = JSON.parse(student.examInterests ?? "[]");
@@ -5911,6 +5964,9 @@ function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
       return Array.isArray(parsed) ? parsed.filter((i): i is string => typeof i === "string") : [];
     } catch { return []; }
   };
+  const resolved = db
+    ? resolveStudentEntitlements(db, { id: student.id, learningMode: student.learningMode })
+    : null;
   return {
     grade: student.grade ?? "", latestMathScore: student.latestMathScore ?? null,
     province: student.province ?? "", schoolName: student.schoolName ?? "",
@@ -5932,6 +5988,9 @@ function profileOf(student: StudentRow): z.infer<typeof studentProfileSchema> {
     upcomingExamKind: student.upcomingExamKind ?? "",
     upcomingExamDate: student.upcomingExamDate ?? "",
     examDateConfirmedTerm: student.examDateConfirmedTerm ?? "",
+    effectiveTier: resolved?.effectiveTier,
+    learningMode: resolved?.learningMode ?? (student.learningMode === "exam_only" ? "exam_only" : "roadmap"),
+    entitlements: resolved?.entitlements,
   };
 }
 
@@ -6063,7 +6122,7 @@ async function loadStudentDashboard(ctx: Ctx, student: StudentRow): Promise<z.in
   const dayOf = (date: Date) => date.toISOString().slice(0, 10);
   return {
     student: { id: student.id, name: student.name, className: student.className, email: student.email, province: student.province ?? "", schoolName: student.schoolName ?? "", hasPassword: Boolean(student.passwordHash) },
-    profile: profileOf(student),
+    profile: profileOf(student, db),
     enrolled: enrolledRows.length > 0 || courseEnrollmentRows.length > 0,
     scores: [
       ...scoreRows.map((row) => ({ id: row.id, testName: row.testName, score: row.scoreHundredths / 100, maxScore: row.maxScoreHundredths / 100, takenOn: row.takenOn, weakTopic: row.weakTopic, source: "Điểm giáo viên ghi" })),
@@ -8871,7 +8930,26 @@ async function fulfillOrderPaid(
   }
   const created = await createOneActivationCode(ctx, order.courseId);
   await db.update(schema.orders).set({ activationCodeId: created.id, updatedAt: new Date() }).where(eq(schema.orders.id, order.id));
-  const [course] = await db.select({ title: schema.courses.title }).from(schema.courses).where(eq(schema.courses.id, order.courseId)).limit(1);
+  const [course] = await db.select({ title: schema.courses.title, packageTier: schema.courses.packageTier }).from(schema.courses).where(eq(schema.courses.id, order.courseId)).limit(1);
+  // Kích hoạt thẳng vào course_enrollments (tự tạo tài khoản nếu khách chưa có) — không ép copy-paste mã kích hoạt thủ công
+  try {
+    const resolved = ensureStudentForPaidOrder(db, {
+      studentId: 0,
+      email: order.learnerEmail,
+      name: order.learnerName,
+      guestGrade: order.guestGrade ?? "",
+      packageTier: order.packageTier || course?.packageTier || "class_full",
+    });
+    if (resolved.studentId > 0) {
+      await db.insert(schema.courseEnrollments).values({
+        studentId: resolved.studentId,
+        courseId: order.courseId,
+        activationCodeId: created.id,
+      }).onConflictDoNothing();
+    }
+  } catch (err) {
+    console.warn(`[order] Không thể tự ghi danh trực tiếp cho đơn #${order.id}:`, err);
+  }
   const mailed = await sendActivationCodeEmail({
     email: order.learnerEmail, studentName: order.learnerName,
     courseTitle: course?.title ?? "Khóa học", activationCode: created.plain,
@@ -9658,7 +9736,7 @@ interface AdaptiveAttemptItem {
   correctAnswer?: string | null;
 }
 
-/** 3 câu ôn nhanh cùng mã kiến thức, dễ hơn hoặc bằng mức câu đã sai. */
+/** 3 câu ôn nhanh cùng mã kiến thức, dễ hơn hoặc bằng mức câu đã sai (đã bỏ .limit(500) vô điều kiện). */
 async function findAdaptiveDrill(
   ctx: Ctx,
   knowledgeCode: string,
@@ -9669,27 +9747,52 @@ async function findAdaptiveDrill(
   const db = ctx.db<typeof schema>();
   const targetLevel = Math.max(1, difficultyLevel - 1);
   const drill: AdaptiveResultInfo["drill"] = [];
+  const seenIds = new Set<number>([excludeQuestionId]);
+  const alreadyCorrectIds = new Set<number>();
+  if (studentId) {
+    try {
+      const solved = await db.select({ questionId: schema.studentAttemptEvents.questionId })
+        .from(schema.studentAttemptEvents)
+        .where(and(
+          eq(schema.studentAttemptEvents.studentId, studentId),
+          eq(schema.studentAttemptEvents.questionSource, "bank"),
+          eq(schema.studentAttemptEvents.isCorrect, true),
+        ))
+        .orderBy(desc(schema.studentAttemptEvents.id))
+        .limit(500);
+      for (const s of solved) alreadyCorrectIds.add(s.questionId);
+    } catch {
+      // Bỏ qua
+    }
+  }
   const pushBankQuestion = (row: typeof schema.bankQuestions.$inferSelect, level: number) => {
-    if (drill.length >= 3 || row.id === excludeQuestionId) return;
+    if (drill.length >= 3 || seenIds.has(row.id)) return;
     if (row.questionType !== "multiple_choice" || row.status !== "approved") return;
     const options = safeStringArray(row.optionsJson);
     if (options.length < 2) return;
+    seenIds.add(row.id);
     drill.push({ questionId: row.id, promptTex: row.promptTex, options, difficultyLevel: level });
   };
-  // Đường chính: câu đã có meta cùng mã kiến thức, mức <= mức đích.
+  // Đường chính: lọc trực tiếp trên SQL theo knowledgeCode (không dùng .limit(500) toàn bảng nữa).
+  const codePattern = `%"${knowledgeCode}"%`;
   const candidates = await db.select().from(schema.questionAdaptiveMeta)
     .where(and(
       eq(schema.questionAdaptiveMeta.questionSource, "bank"),
       eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
-    )).limit(500);
-  const metaRows = candidates
-    .filter((row) => row.difficultyLevel <= targetLevel
-      && parseKnowledgeCodes(row.knowledgeCodesJson).includes(knowledgeCode));
-  // Ưu tiên IRT khi ứng viên đã hiệu chuẩn: theta từ lịch sử thật của
-  // học sinh (câu có tham số), chọn tối đa thông tin Fisher; chưa có
-  // tham số thì fallback BKT + difficulty_level như cũ.
+      like(schema.questionAdaptiveMeta.knowledgeCodesJson, codePattern),
+    ))
+    .limit(200);
+  const exactMatches = candidates.filter((row) => parseKnowledgeCodes(row.knowledgeCodesJson).includes(knowledgeCode));
+  const levelMatches = exactMatches.filter((row) => row.difficultyLevel <= targetLevel);
+  const metaRows = levelMatches.length >= 3 ? levelMatches : exactMatches;
+  // Ưu tiên IRT khi ứng viên đã hiệu chuẩn, đồng thời ưu tiên câu học sinh chưa làm đúng.
   const irtRows = metaRows.filter((row) => row.irtA !== null && row.irtB !== null && row.irtC !== null);
-  let orderedRows = [...metaRows].sort((a, b) => a.difficultyLevel - b.difficultyLevel);
+  let orderedRows = [...metaRows].sort((a, b) => {
+    const aSolved = alreadyCorrectIds.has(a.questionId) ? 1 : 0;
+    const bSolved = alreadyCorrectIds.has(b.questionId) ? 1 : 0;
+    if (aSolved !== bSolved) return aSolved - bSolved;
+    return a.difficultyLevel - b.difficultyLevel || a.questionId - b.questionId;
+  });
   if (irtRows.length) {
     let theta = 0;
     if (studentId) {
@@ -9704,7 +9807,7 @@ async function findAdaptiveDrill(
           ? [{ correct: event.isCorrect, params: { a: meta.irtA, b: meta.irtB, c: meta.irtC } }] : [];
       }));
     }
-    const picked: typeof irtRows = []; const used = new Set<number>([excludeQuestionId]);
+    const picked: typeof irtRows = []; const used = new Set<number>([excludeQuestionId, ...alreadyCorrectIds]);
     while (picked.length < 12) {
       const next = selectNextItem(theta,
         irtRows.map((row) => ({ id: row.questionId, a: row.irtA as number, b: row.irtB as number, c: row.irtC as number })), used);
@@ -9715,7 +9818,7 @@ async function findAdaptiveDrill(
     }
     orderedRows = [...picked, ...orderedRows.filter((row) => !picked.includes(row))];
   }
-  const metaIds = orderedRows.slice(0, 12).map((row) => row.questionId);
+  const metaIds = orderedRows.slice(0, 18).map((row) => row.questionId);
   if (metaIds.length) {
     const questions = await db.select().from(schema.bankQuestions)
       .where(inArray(schema.bankQuestions.id, metaIds));
@@ -9725,23 +9828,43 @@ async function findAdaptiveDrill(
       if (row) pushBankQuestion(row, row.level);
     }
   }
-  // Dự phòng khi chưa sinh meta: câu ngân hàng cùng bài (mã "12.9" ->
-  // Lớp 12, Bài 9), mức thấp trước. Đây là đường chạy thật ngay từ đầu
-  // vì ngân hàng đã gắn grade/lesson cho từng câu.
+  // Dự phòng khi meta có < 3 câu: truy vấn trực tiếp bank_questions cùng grade + lesson (ưu tiên câu chưa làm đúng).
   if (drill.length < 3) {
+    let fallbackGrade = "";
+    let fallbackLesson = "";
     const match = /^(10|11|12)\.(\d{1,2})$/.exec(knowledgeCode);
     if (match) {
+      fallbackGrade = `Lớp ${match[1]}`;
+      fallbackLesson = `Bài ${Number(match[2])}%`;
+    } else if (excludeQuestionId > 0) {
+      const [srcRow] = await db.select({ grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+        .from(schema.bankQuestions).where(eq(schema.bankQuestions.id, excludeQuestionId)).limit(1);
+      if (srcRow?.grade && srcRow?.lesson) {
+        fallbackGrade = srcRow.grade;
+        fallbackLesson = srcRow.lesson;
+      }
+    }
+    if (fallbackGrade && fallbackLesson) {
       const rows = await db.select().from(schema.bankQuestions)
         .where(and(
-          eq(schema.bankQuestions.grade, `Lớp ${match[1]}`),
+          eq(schema.bankQuestions.grade, fallbackGrade),
           eq(schema.bankQuestions.questionType, "multiple_choice"),
           eq(schema.bankQuestions.status, "approved"),
           eq(schema.bankQuestions.visibility, "public"),
-          like(schema.bankQuestions.lesson, `Bài ${Number(match[2])}%`),
+          fallbackLesson.endsWith("%")
+            ? like(schema.bankQuestions.lesson, fallbackLesson)
+            : eq(schema.bankQuestions.lesson, fallbackLesson),
         )).limit(200);
-      rows
-        .filter((row) => lessonNumberOf(row.lesson) === Number(match[2]))
-        .sort((a, b) => a.level - b.level || a.id - b.id)
+      const filtered = match
+        ? rows.filter((row) => lessonNumberOf(row.lesson) === Number(match[2]))
+        : rows;
+      filtered
+        .sort((a, b) => {
+          const aSolved = alreadyCorrectIds.has(a.id) ? 1 : 0;
+          const bSolved = alreadyCorrectIds.has(b.id) ? 1 : 0;
+          if (aSolved !== bSolved) return aSolved - bSolved;
+          return a.level - b.level || a.id - b.id;
+        })
         .forEach((row) => pushBankQuestion(row, row.level));
     }
   }
@@ -10920,11 +11043,12 @@ export const Actions = {
   // hoạt và gửi về email học sinh; giáo viên vẫn xác nhận tay được.
 
   placeOrder: defineAction({
-    description: "Học sinh đăng ký mua một khóa học đang mở bán, tạo đơn chờ thanh toán (mã đơn + VietQR). Đơn chờ cũ còn hạn thì dùng lại, không tạo mới.",
+    description: "Học sinh (hoặc khách chưa đăng nhập) đăng ký mua một khóa học/bộ đề đang mở bán, tạo đơn chờ thanh toán (mã đơn + VietQR + checkoutClaimToken chống mất đơn).",
     request: z.object({
       courseId: z.number().int().positive(),
       learnerName: z.string().trim().min(2).max(100).optional(),
       learnerEmail: z.string().trim().email().max(200).optional(),
+      guestGrade: z.string().trim().max(16).optional(),
       ...studentCredsInput,
     }),
     response: z.object({
@@ -10943,28 +11067,29 @@ export const Actions = {
         })
         .nullable()
         .optional(),
+      checkoutClaimToken: z.string().optional(),
+      emailExistedAtCreate: z.boolean().optional(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course || course.status !== "published" || course.ownerId !== 0) throw new Error("Khóa học hiện chưa mở đăng ký. Chỉ khóa học của đơn vị vận hành mới bán trên trang web ở giai đoạn hiện tại.");
       if (course.priceVnd <= 0) throw new Error("Khóa học này miễn phí — không cần mua.");
-      // Học sinh đã đăng nhập: dùng họ tên + email trong hồ sơ của em.
       let learnerName = args.learnerName?.trim() ?? "";
       let learnerEmail = args.learnerEmail?.trim() ?? "";
+      let loggedStudent: StudentRow | null = null;
       if (args.sessionToken || args.accessCode) {
-        const student = await studentByCreds(ctx, args).catch(() => null);
-        if (student) {
-          learnerName = student.name;
-          if (student.email) learnerEmail = student.email;
+        loggedStudent = await studentByCreds(ctx, args).catch(() => null);
+        if (loggedStudent) {
+          learnerName = loggedStudent.name;
+          if (loggedStudent.email) learnerEmail = loggedStudent.email;
         }
       }
       if (!learnerName || learnerName.length < 2) throw new Error("Hãy nhập họ tên của em.");
-      if (!learnerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(learnerEmail)) throw new Error("Hãy nhập email đúng định dạng để nhận mã kích hoạt.");
+      if (!learnerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(learnerEmail)) throw new Error("Hãy nhập email đúng định dạng để nhận xác nhận và mở khóa học.");
       learnerEmail = normalizeEmail(learnerEmail);
       const now = new Date();
-      // Đã mua rồi (cùng khóa + email): trả lại đơn đã trả kèm mã kích hoạt
-      // thay vì tạo đơn mới — học sinh quay lại trang vẫn thấy mã của mình.
       const paidRows = await db.select().from(schema.orders)
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "paid")))
         .orderBy(desc(schema.orders.createdAt)).limit(5);
@@ -10972,22 +11097,57 @@ export const Actions = {
       if (paidMine) return orderCheckoutResponse(ctx, course, paidMine);
       assertCompliancePaymentAllowed(db, "course");
       if (!getShuffleBillingSettings(db).courseSalesEnabled) throw new Error("Hệ thống đang tạm dừng nhận đơn đăng ký mua khóa học mới. Em vui lòng quay lại sau hoặc liên hệ giáo viên nhé.");
-      // Một đơn chờ cho mỗi (khóa, email): đơn chờ cũ còn hạn thì dùng
-      // lại (cùng mã đơn + mã QR), không tạo đơn mới.
+      const isGuest = !loggedStudent;
+      let checkoutClaimToken: string | undefined;
+      let claimTokenHash = "";
+      let emailExistedAtCreate = false;
+      if (isGuest) {
+        checkoutClaimToken = randomBytes(24).toString("hex");
+        claimTokenHash = sha256HexSync(checkoutClaimToken);
+        const [existingStudent] = await db.select({ id: schema.students.id })
+          .from(schema.students)
+          .where(eq(schema.students.email, learnerEmail))
+          .limit(1);
+        emailExistedAtCreate = Boolean(existingStudent);
+      }
+      const cleanGuestGrade = ["10", "11", "12"].includes((args.guestGrade ?? "").trim())
+        ? (args.guestGrade ?? "").trim()
+        : (course.grade.match(/(10|11|12)/)?.[1] ?? "12");
       const pendings = await db.select().from(schema.orders)
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "pending")))
         .orderBy(desc(schema.orders.createdAt));
       const reusable = pendings.find((row) => row.orderCode && normalizeEmail(row.learnerEmail) === learnerEmail && row.expiresAt && row.expiresAt.getTime() > now.getTime());
-      if (reusable) return orderCheckoutResponse(ctx, course, reusable);
+      if (reusable) {
+        if (isGuest && claimTokenHash) {
+          await db.update(schema.orders).set({
+            guestGrade: cleanGuestGrade,
+            packageTier: course.packageTier || "class_full",
+            claimTokenHash,
+            emailExistedAtCreate: emailExistedAtCreate ? 1 : 0,
+            updatedAt: now,
+          }).where(eq(schema.orders.id, reusable.id));
+        }
+        const resp = await orderCheckoutResponse(ctx, course, reusable);
+        return { ...resp, ...(checkoutClaimToken ? { checkoutClaimToken, emailExistedAtCreate } : {}) };
+      }
       const orderCode = generateUniqueOrderCodeAcrossAllTables(db);
       const expiresAt = new Date(now.getTime() + ORDER_EXPIRY_MS);
       const [inserted] = await db.insert(schema.orders).values({
-        courseId: args.courseId, learnerName, learnerEmail, amountVnd: course.priceVnd,
-        orderCode, expiresAt,
+        courseId: args.courseId,
+        learnerName,
+        learnerEmail,
+        amountVnd: course.priceVnd,
+        orderCode,
+        expiresAt,
+        guestGrade: cleanGuestGrade,
+        packageTier: course.packageTier || "class_full",
+        claimTokenHash,
+        emailExistedAtCreate: emailExistedAtCreate ? 1 : 0,
       }).returning();
       if (!inserted) throw new Error("Không thể ghi nhận đăng ký.");
       ctx.invalidateQueries();
-      return orderCheckoutResponse(ctx, course, inserted);
+      const resp = await orderCheckoutResponse(ctx, course, inserted);
+      return { ...resp, ...(checkoutClaimToken ? { checkoutClaimToken, emailExistedAtCreate } : {}) };
     },
   }),
 
@@ -12343,6 +12503,19 @@ export const Actions = {
       const set = { ...rest, updatedAt: new Date() };
       await db.insert(schema.teacherPaymentInstructions).values(values)
         .onConflictDoUpdate({ target: schema.teacherPaymentInstructions.teacherId, set });
+      // Đồng bộ 2 chiều Owner (teacherId = 0) -> site_compliance_settings(id = 1)
+      if (acting.teacherId === 0) {
+        try {
+          saveSiteComplianceConfig(db, {
+            bankBin: nextBin,
+            ...(args.bankName !== undefined ? { bankName: args.bankName.trim() } : {}),
+            bankAccountNumber: nextAccount,
+            ...(args.accountHolder !== undefined ? { bankAccountHolder: args.accountHolder.trim() } : {}),
+          });
+        } catch {
+          // Không chặn lưu nếu bảng compliance chưa khởi tạo trong test cô lập
+        }
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -14162,7 +14335,11 @@ export const Actions = {
       // (được giáo viên mời / vào từ lúc khóa còn miễn phí) thì giữ
       // nguyên quyền ở nhánh trên; chỉ chặn lượt xin vào MỚI.
       if (course.priceVnd > 0) throw new Error("Khóa này có phí — em cần mua khóa rồi nhập mã kích hoạt để vào, không vào được bằng mã lớp.");
-      const status: "pending" | "approved" = course.autoApprove ? "approved" : "pending";
+      // Kiểm tra khớp khối lớp: nếu học sinh lệch khối với lớp học -> bắt buộc Giáo viên duyệt thủ công, không autoApprove
+      const studentGradeNum = (student.grade ?? "").match(/(10|11|12)/)?.[1] ?? "";
+      const courseGradeNum = (course.grade ?? "").match(/(10|11|12)/)?.[1] ?? "";
+      const gradeMismatch = Boolean(studentGradeNum && courseGradeNum && studentGradeNum !== courseGradeNum);
+      const status: "pending" | "approved" = course.autoApprove && !gradeMismatch ? "approved" : "pending";
       await db.insert(schema.classMemberships).values({ courseId: course.id, studentId: student.id, status });
       return { status, courseTitle: course.title, teacherName };
     },
@@ -17981,7 +18158,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       }).where(eq(schema.students.id, student.id));
       ctx.invalidateQueries();
       const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
-      return { ok: true, profile: profileOf(updated ?? student), name: (updated ?? student).name };
+      return { ok: true, profile: profileOf(updated ?? student, db), name: (updated ?? student).name };
     },
   }),
 
@@ -21908,10 +22085,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   adaptiveSubmitDrill: defineAction({
-    description: "Học sinh trả lời một câu ôn nhanh (drill) từ ngân hàng: máy chủ chấm, ghi sự kiện adaptive_drill và cập nhật mastery, trả đáp án đúng + lời giải.",
+    description: "Học sinh trả lời một câu ôn nhanh (drill) từ ngân hàng hoặc biến thể AI: máy chủ chấm, ghi sự kiện adaptive_drill và cập nhật mastery, trả đáp án đúng + lời giải.",
     request: z.object({
       ...studentCredsInput,
-      questionId: z.number().int().positive(),
+      questionId: z.number().int().min(0).default(0),
+      variantId: z.number().int().positive().optional(),
       selectedIndex: z.number().int().min(0).max(7),
       timeSpentMs: z.number().int().min(0).max(3600000).default(0),
     }),
@@ -21925,6 +22103,25 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      if (args.variantId) {
+        ensureStudentPlusSchema(db);
+        const [variant] = await db.select().from(schema.aiSimilarQuestionVariants)
+          .where(eq(schema.aiSimilarQuestionVariants.id, args.variantId)).limit(1);
+        if (!variant) throw new Error("Không tìm thấy câu biến thể này.");
+        const correctIndex = correctOptionIndex(variant.answerTex);
+        if (correctIndex === null) throw new Error("Câu biến thể chưa có đáp án chuẩn.");
+        const correct = args.selectedIndex === correctIndex;
+        return {
+          correct,
+          correctIndex,
+          answerTex: OPTION_LETTERS[correctIndex] ?? variant.answerTex,
+          explanationTex: variant.explanationTex,
+          isRapidGuess: false,
+        };
+      }
+      if (!args.questionId || args.questionId <= 0) {
+        throw new Error("Thiếu mã câu hỏi cần chấm.");
+      }
       const aiQuota = checkAndConsumeAiTurnQuota(db, student.id);
       if (!aiQuota.allowed) {
         throw new Error(
@@ -21958,8 +22155,6 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       } catch {
         // Việc nền — vẫn trả kết quả chấm câu ôn.
       }
-      // Sai do đoán nhanh: khóa đáp án + lời giải (correctIndex = -1),
-      // chỉ trả cờ để giao diện hiện cảnh báo khóa.
       const lockSolution = isRapidGuess && !correct;
       return {
         correct,
@@ -21967,6 +22162,362 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         answerTex: lockSolution ? "" : (OPTION_LETTERS[correctIndex] ?? row.answerTex),
         explanationTex: lockSolution ? "" : row.explanationTex,
         isRapidGuess,
+      };
+    },
+  }),
+
+  getSelfPracticeSimilarQuestions: defineAction({
+    description: "Học sinh tự phục vụ luyện thêm 5 câu tương tự cùng dạng từ ngân hàng chuẩn hóa (mở cho mọi tầng từ exam_only trở lên) hoặc sinh/lấy cache biến thể AI đã kiểm chứng đáp án (từ exam_pro trở lên).",
+    request: z.object({
+      ...studentCredsInput,
+      sourceKind: z.enum(["bank", "library", "lesson"]),
+      questionId: z.number().int().positive(),
+      count: z.number().int().min(1).max(10).default(5),
+      mode: z.enum(["bank_first", "ai_variant"]).default("bank_first"),
+      excludeVariantIds: z.array(z.number().int().positive()).max(50).optional(),
+    }),
+    response: z.object({
+      items: z.array(z.object({
+        source: z.enum(["bank", "ai_variant"]),
+        questionId: z.number(),
+        variantId: z.number().optional(),
+        promptTex: z.string(),
+        options: z.array(z.string()),
+        questionType: z.string(),
+        difficultyLevel: z.number(),
+        grade: z.string(),
+        lesson: z.string(),
+      })),
+      bankCount: z.number(),
+      aiVariantCount: z.number(),
+      allowAiSimilarGen: z.boolean(),
+      effectiveTier: z.enum(["free", "exam_only", "exam_pro", "self_paced_plus", "class_full"]),
+      upgradeRequiredForAi: z.boolean().optional(),
+      notice: z.string().optional(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const ent = resolveStudentEntitlements(db, { id: student.id, learningMode: student.learningMode });
+      const targetCount = Math.max(1, Math.min(10, args.count ?? 5));
+
+      // 1. Đọc thông tin câu gốc (bank / library / lesson)
+      let srcGrade = student.grade ? `Lớp ${student.grade.replace(/\D/g, "")}` : "";
+      let srcLesson = "";
+      let srcLevel = 2;
+      let srcPrompt = "";
+      let srcOptions: string[] = [];
+      let srcAnswer = "";
+      let srcExplanation = "";
+      let srcKnowledgeCode: string | null = null;
+      let excludeBankId = 0;
+
+      if (args.sourceKind === "bank") {
+        const [q] = await db.select().from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.questionId)).limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi gốc trong ngân hàng.");
+        srcGrade = q.grade;
+        srcLesson = q.lesson;
+        srcLevel = q.level;
+        srcPrompt = q.promptTex;
+        srcOptions = safeStringArray(q.optionsJson);
+        srcAnswer = q.answerTex;
+        srcExplanation = q.explanationTex;
+        excludeBankId = q.id;
+        srcKnowledgeCode = knowledgeCodeFromBankLesson(q.grade, q.lesson);
+      } else if (args.sourceKind === "library") {
+        const [q] = await db.select().from(schema.libraryExamQuestions).where(eq(schema.libraryExamQuestions.id, args.questionId)).limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi gốc trong thư viện đề.");
+        srcPrompt = q.promptTex;
+        srcOptions = safeStringArray(q.optionsJson);
+        srcAnswer = q.answerTex;
+        srcExplanation = q.explanationTex;
+        if (q.bankQuestionId) {
+          excludeBankId = q.bankQuestionId;
+          const [bq] = await db.select().from(schema.bankQuestions).where(eq(schema.bankQuestions.id, q.bankQuestionId)).limit(1);
+          if (bq) {
+            srcGrade = bq.grade;
+            srcLesson = bq.lesson;
+            srcLevel = bq.level;
+            srcKnowledgeCode = knowledgeCodeFromBankLesson(bq.grade, bq.lesson);
+          }
+        }
+      } else {
+        const [q] = await db.select().from(schema.questions).where(eq(schema.questions.id, args.questionId)).limit(1);
+        if (!q) throw new Error("Không tìm thấy câu hỏi gốc trong bài học.");
+        srcPrompt = q.prompt;
+        srcOptions = [q.optionA, q.optionB, q.optionC, q.optionD].filter(Boolean);
+        srcAnswer = OPTION_LETTERS[q.correctIndex] ?? "A";
+        srcExplanation = q.explanation ?? "";
+        srcLesson = q.topic ?? "";
+        const [lessonRow] = await db.select({ courseId: schema.lessons.courseId, title: schema.lessons.title })
+          .from(schema.lessons).where(eq(schema.lessons.id, q.lessonId)).limit(1);
+        if (lessonRow) {
+          if (!srcLesson) srcLesson = lessonRow.title;
+          const [c] = await db.select({ grade: schema.courses.grade }).from(schema.courses).where(eq(schema.courses.id, lessonRow.courseId)).limit(1);
+          if (c?.grade) srcGrade = c.grade;
+        }
+        srcKnowledgeCode = knowledgeCodeFromBankLesson(srcGrade, srcLesson);
+      }
+
+      if (!srcKnowledgeCode) {
+        const metaSrc = args.sourceKind === "bank" ? "bank" : args.sourceKind === "library" ? "library" : "lesson";
+        const [metaRow] = await db.select().from(schema.questionAdaptiveMeta)
+          .where(and(
+            eq(schema.questionAdaptiveMeta.questionSource, metaSrc),
+            eq(schema.questionAdaptiveMeta.questionId, args.questionId),
+          )).limit(1);
+        const codes = metaRow ? parseKnowledgeCodes(metaRow.knowledgeCodesJson) : [];
+        if (codes[0]) srcKnowledgeCode = codes[0];
+      }
+
+      const items: Array<{
+        source: "bank" | "ai_variant";
+        questionId: number;
+        variantId?: number;
+        promptTex: string;
+        options: string[];
+        questionType: string;
+        difficultyLevel: number;
+        grade: string;
+        lesson: string;
+      }> = [];
+      let bankCount = 0;
+      let aiVariantCount = 0;
+
+      // Bước 1: Lọc từ kho chuẩn hóa bank_questions (ưu tiên câu học sinh chưa từng làm đúng)
+      if (args.mode === "bank_first") {
+        const solvedSet = new Set<number>();
+        try {
+          const solved = await db.select({ questionId: schema.studentAttemptEvents.questionId })
+            .from(schema.studentAttemptEvents)
+            .where(and(
+              eq(schema.studentAttemptEvents.studentId, student.id),
+              eq(schema.studentAttemptEvents.questionSource, "bank"),
+              eq(schema.studentAttemptEvents.isCorrect, true),
+            ))
+            .orderBy(desc(schema.studentAttemptEvents.id))
+            .limit(500);
+          for (const s of solved) solvedSet.add(s.questionId);
+        } catch {
+          // Bỏ qua
+        }
+
+        const pickedIds = new Set<number>(excludeBankId > 0 ? [excludeBankId] : []);
+        const minLevel = Math.max(1, srcLevel - 1);
+        const maxLevel = Math.max(minLevel, srcLevel);
+        const pushRow = (r: typeof schema.bankQuestions.$inferSelect) => {
+          if (items.length >= targetCount || pickedIds.has(r.id)) return;
+          if (r.status !== "approved" || r.questionType !== "multiple_choice") return;
+          const opts = safeStringArray(r.optionsJson);
+          if (opts.length < 2) return;
+          pickedIds.add(r.id);
+          bankCount += 1;
+          items.push({
+            source: "bank",
+            questionId: r.id,
+            promptTex: r.promptTex,
+            options: opts,
+            questionType: r.questionType,
+            difficultyLevel: r.level,
+            grade: r.grade,
+            lesson: r.lesson,
+          });
+        };
+
+        // (1a) Truy vấn SQL lọc theo knowledgeCode trong question_adaptive_meta
+        if (srcKnowledgeCode) {
+          const codePattern = `%"${srcKnowledgeCode}"%`;
+          const metaHits = await db.select().from(schema.questionAdaptiveMeta)
+            .where(and(
+              eq(schema.questionAdaptiveMeta.questionSource, "bank"),
+              eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
+              like(schema.questionAdaptiveMeta.knowledgeCodesJson, codePattern),
+            ))
+            .limit(150);
+          const candidateIds = metaHits
+            .filter((m) => parseKnowledgeCodes(m.knowledgeCodesJson).includes(srcKnowledgeCode!))
+            .sort((a, b) => {
+              const aSolved = solvedSet.has(a.questionId) ? 1 : 0;
+              const bSolved = solvedSet.has(b.questionId) ? 1 : 0;
+              if (aSolved !== bSolved) return aSolved - bSolved;
+              const aInRange = a.difficultyLevel >= minLevel && a.difficultyLevel <= maxLevel ? 0 : 1;
+              const bInRange = b.difficultyLevel >= minLevel && b.difficultyLevel <= maxLevel ? 0 : 1;
+              if (aInRange !== bInRange) return aInRange - bInRange;
+              return a.difficultyLevel - b.difficultyLevel || a.questionId - b.questionId;
+            })
+            .slice(0, 30)
+            .map((m) => m.questionId);
+          if (candidateIds.length) {
+            const qRows = await db.select().from(schema.bankQuestions)
+              .where(inArray(schema.bankQuestions.id, candidateIds));
+            const byId = new Map(qRows.map((r) => [r.id, r]));
+            for (const cid of candidateIds) {
+              const r = byId.get(cid);
+              if (r && r.visibility === "public") pushRow(r);
+            }
+          }
+        }
+
+        // (1b) Fallback trực tiếp trên bank_questions cùng (grade, lesson)
+        if (items.length < targetCount && srcGrade && srcLesson) {
+          const lNum = lessonNumberOf(srcLesson);
+          const rows = await db.select().from(schema.bankQuestions)
+            .where(and(
+              eq(schema.bankQuestions.grade, srcGrade),
+              eq(schema.bankQuestions.questionType, "multiple_choice"),
+              eq(schema.bankQuestions.status, "approved"),
+              eq(schema.bankQuestions.visibility, "public"),
+              lNum !== null ? like(schema.bankQuestions.lesson, `Bài ${lNum}%`) : eq(schema.bankQuestions.lesson, srcLesson),
+            ))
+            .limit(200);
+          const matching = lNum !== null
+            ? rows.filter((r) => lessonNumberOf(r.lesson) === lNum)
+            : rows;
+          matching
+            .sort((a, b) => {
+              const aSolved = solvedSet.has(a.id) ? 1 : 0;
+              const bSolved = solvedSet.has(b.id) ? 1 : 0;
+              if (aSolved !== bSolved) return aSolved - bSolved;
+              const aInRange = a.level >= minLevel && a.level <= maxLevel ? 0 : 1;
+              const bInRange = b.level >= minLevel && b.level <= maxLevel ? 0 : 1;
+              if (aInRange !== bInRange) return aInRange - bInRange;
+              return a.level - b.level || a.id - b.id;
+            })
+            .forEach(pushRow);
+        }
+      }
+
+      // Bước 2: Biến thể AI có kiểm duyệt & cache (mở khi allowAiSimilarGen === true)
+      const wantAi = args.mode === "ai_variant" || (bankCount < 3 && ent.entitlements.allowAiSimilarGen);
+      if (wantAi) {
+        if (!ent.entitlements.allowAiSimilarGen) {
+          return {
+            items,
+            bankCount,
+            aiVariantCount: 0,
+            allowAiSimilarGen: false,
+            effectiveTier: ent.effectiveTier,
+            upgradeRequiredForAi: true,
+            notice: "Nâng lên gói Luyện đề Pro để mở AI tạo biến thể mới tương tự câu này cùng video bài giải & hướng dẫn bấm máy 580/880.",
+          };
+        }
+        const excludedVariants = new Set(args.excludeVariantIds ?? []);
+        const cached = await db.select().from(schema.aiSimilarQuestionVariants)
+          .where(and(
+            eq(schema.aiSimilarQuestionVariants.sourceKind, args.sourceKind),
+            eq(schema.aiSimilarQuestionVariants.sourceQuestionId, args.questionId),
+          ))
+          .orderBy(desc(schema.aiSimilarQuestionVariants.id))
+          .limit(10);
+        const usableCached = cached.filter((v) => !excludedVariants.has(v.id));
+        for (const v of usableCached) {
+          if (items.length >= targetCount) break;
+          const opts = safeStringArray(v.optionsJson);
+          if (opts.length < 4) continue;
+          aiVariantCount += 1;
+          items.push({
+            source: "ai_variant",
+            questionId: 0,
+            variantId: v.id,
+            promptTex: v.promptTex,
+            options: opts,
+            questionType: v.questionType,
+            difficultyLevel: v.level,
+            grade: v.grade,
+            lesson: v.lesson,
+          });
+          if (args.mode === "ai_variant") break;
+        }
+
+        // Nếu chưa có biến thể mới trong cache và học sinh chủ động bấm tạo biến thể (hoặc kho quá ít)
+        const needGenerate = (args.mode === "ai_variant" && aiVariantCount === 0) || (args.mode === "bank_first" && items.length === 0);
+        if (needGenerate && srcPrompt.trim().length >= 8) {
+          const quota = checkAndConsumeAiTurnQuota(db, student.id);
+          if (!quota.allowed) {
+            return {
+              items,
+              bankCount,
+              aiVariantCount,
+              allowAiSimilarGen: true,
+              effectiveTier: ent.effectiveTier,
+              notice: quota.isPlus
+                ? `Em đã dùng hết trần ${quota.limit} lượt AI hôm nay — ngày mai hệ thống sẽ làm mới lại nhé.`
+                : "Em đã dùng hết lượt AI miễn phí hôm nay.",
+            };
+          }
+          try {
+            const variantSchema = z.object({
+              promptTex: z.string().min(10).max(2000),
+              options: z.array(z.string().min(1).max(400)).length(4),
+              correctLetter: z.enum(["A", "B", "C", "D"]),
+              explanationTex: z.string().min(10).max(2500),
+            });
+            const aiPrompt = [
+              "Bạn là giáo viên Toán THPT Việt Nam. Hãy tạo ĐÚNG 1 câu trắc nghiệm 4 phương án A, B, C, D tương tự về dạng toán và độ khó với câu gốc dưới đây bằng cách đổi số liệu / hệ số / hàm số tương đương.",
+              "QUY TẮC BẮT BUỘC:",
+              "1. Tự giải kiểm tra kỹ kết quả số học/đại số; đáp án đúng phải trùng khớp tuyệt đối với 1 trong 4 phương án (ghi rõ correctLetter là A, B, C hoặc D), 3 phương án còn lại khác nhau và là lỗi nhiễu hợp lý.",
+              "2. Viết công thức Toán bằng LaTeX chuẩn trong dấu $...$; tuyệt đối KHÔNG dùng ký hiệu tổng chữ viết tắt Hy Lạp (không dùng lệnh \\sum hay ký tự tổng đặc biệt) trong đề bài và lời giải.",
+              "3. Trả về đúng JSON theo schema.",
+              `Khối/Bài: ${srcGrade || "Toán THPT"} - ${srcLesson || "Tổng hợp"}`,
+              `Câu gốc: ${srcPrompt}`,
+              srcOptions.length ? `Các phương án gốc: ${srcOptions.join(" | ")}` : "",
+              srcAnswer ? `Đáp án gốc: ${srcAnswer}` : "",
+              srcExplanation ? `Lời giải gốc tham khảo: ${srcExplanation.slice(0, 600)}` : "",
+            ].filter(Boolean).join("\n");
+
+            const generated = await aiComplete(ctx, {
+              prompt: aiPrompt,
+              schema: variantSchema,
+              deadlineMs: 25_000,
+              attemptTimeoutMs: 12_000,
+            });
+            const stripForbidden = (s: string) => s.replace(/\\sum\b/g, "tổng ").replace(/\u2211/g, "tổng ");
+            const cleanPrompt = stripForbidden(generated.promptTex.trim());
+            const cleanOptions = generated.options.map((o) => stripForbidden(o.trim()));
+            const cleanExplanation = stripForbidden(generated.explanationTex.trim());
+            const distinctOpts = new Set(cleanOptions.map((o) => o.toLowerCase()));
+            if (cleanPrompt.length >= 10 && distinctOpts.size === 4) {
+              const [savedVariant] = await db.insert(schema.aiSimilarQuestionVariants).values({
+                sourceKind: args.sourceKind,
+                sourceQuestionId: args.questionId,
+                grade: srcGrade || "",
+                lesson: srcLesson || "",
+                questionType: "multiple_choice",
+                level: srcLevel || 2,
+                promptTex: cleanPrompt,
+                optionsJson: JSON.stringify(cleanOptions),
+                answerTex: generated.correctLetter,
+                explanationTex: cleanExplanation,
+                createdAt: Date.now(),
+              }).returning();
+              if (savedVariant) {
+                aiVariantCount += 1;
+                items.push({
+                  source: "ai_variant",
+                  questionId: 0,
+                  variantId: savedVariant.id,
+                  promptTex: savedVariant.promptTex,
+                  options: cleanOptions,
+                  questionType: "multiple_choice",
+                  difficultyLevel: savedVariant.level,
+                  grade: savedVariant.grade,
+                  lesson: savedVariant.lesson,
+                });
+              }
+            }
+          } catch {
+            // Không làm lỗi cả màn ôn tập nếu AI tạm bận
+          }
+        }
+      }
+
+      return {
+        items,
+        bankCount,
+        aiVariantCount,
+        allowAiSimilarGen: ent.entitlements.allowAiSimilarGen,
+        effectiveTier: ent.effectiveTier,
       };
     },
   }),
@@ -22092,33 +22643,14 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             // Không để lỗi tra cứu thẻ công thức chặn kết quả chấm bài
           }
         }
-        const targetLevel = Math.max(1, (meta?.difficultyLevel ?? 2) - 1);
-        const candidates = await db.select().from(schema.questionAdaptiveMeta)
-          .where(and(
-            eq(schema.questionAdaptiveMeta.questionSource, "bank"),
-            eq(schema.questionAdaptiveMeta.difficultyLevel, targetLevel),
-            eq(schema.questionAdaptiveMeta.healthStatus, "ok"),
-          )).limit(300);
-        const drillIds = candidates
-          .filter((row) => row.questionId !== args.questionId
-            && parseKnowledgeCodes(row.knowledgeCodesJson).includes(primaryCode))
-          .slice(0, 3)
-          .map((row) => row.questionId);
-        if (drillIds.length) {
-          const questions = await db.select().from(schema.bankQuestions)
-            .where(inArray(schema.bankQuestions.id, drillIds));
-          const byId = new Map(questions.map((row) => [row.id, row]));
-          for (const id of drillIds) {
-            const row = byId.get(id);
-            if (!row) continue;
-            drill.push({
-              questionId: row.id,
-              promptTex: row.promptTex,
-              options: safeStringArray(row.optionsJson),
-              difficultyLevel: targetLevel,
-            });
-          }
-        }
+        const foundDrill = await findAdaptiveDrill(
+          ctx,
+          primaryCode,
+          args.questionId,
+          meta?.difficultyLevel ?? 2,
+          student.id,
+        );
+        drill.push(...foundDrill);
       }
 
       const message = rapid
@@ -23430,6 +23962,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         amountVnd: z.number(),
         badge: z.string(),
         enabled: z.boolean(),
+        tier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]).optional(),
       })),
     }),
     async handler(ctx, args) {
@@ -23569,6 +24102,414 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     },
   }),
 
+  createGuestOrMemberPlusOrder: defineAction({
+    description: "Luồng mua gói Học sinh 1 bước (dùng cho cả Học sinh đã đăng nhập lẫn Khách mới chưa đăng nhập): trả thẳng mã VietQR + SePay PG và checkoutClaimToken chống mất đơn & chống chiếm tài khoản.",
+    request: z.object({
+      ...studentCredsInput,
+      packageId: z.string().trim().min(1).max(40),
+      learnerName: z.string().trim().min(2).max(100).optional(),
+      learnerEmail: z.string().trim().email().max(200).optional(),
+      guestGrade: z.enum(["10", "11", "12"]).optional(),
+    }),
+    response: z.object({
+      orderCode: z.string(),
+      packageId: z.string(),
+      packageLabel: z.string(),
+      packageTier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]),
+      durationDays: z.number(),
+      amountVnd: z.number(),
+      status: z.enum(["pending", "paid", "expired"]),
+      qrPayload: z.string().nullable(),
+      sepayPgCheckout: z.object({
+        checkoutUrl: z.string(),
+        fields: z.record(z.string(), z.union([z.string(), z.number()])),
+        env: z.enum(["sandbox", "production"]),
+      }).nullable(),
+      bankName: z.string(),
+      bankBin: z.string(),
+      accountNumber: z.string(),
+      accountHolder: z.string(),
+      sepayConfigured: z.boolean(),
+      expiresAt: z.string(),
+      checkoutClaimToken: z.string().optional(),
+      emailExistedAtCreate: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      assertCompliancePaymentAllowed(db, "student_plus");
+      const bankRow = await getBankSettingsRow(ctx, 0);
+      const pgCfg = getEffectiveSepayPgConfig(db);
+      const sepayWebhookReady = Boolean(loadSepayWebhookSecret());
+      if (!bankSettingsComplete(bankRow) && !pgCfg.configured) {
+        throw new Error("Hệ thống chưa cấu hình tài khoản ngân hàng VietQR hoặc cổng thanh toán SePay.");
+      }
+
+      let student: StudentRow | null = null;
+      if (args.sessionToken || args.accessCode) {
+        student = await studentByCreds(ctx, args).catch(() => null);
+      }
+
+      let studentId = 0;
+      let studentName = "";
+      let studentEmail = "";
+      let guestGrade = args.guestGrade ?? "12";
+      let checkoutClaimToken: string | undefined;
+      let claimTokenHash = "";
+      let emailExistedAtCreate = false;
+
+      if (student) {
+        studentId = student.id;
+        studentName = student.name;
+        studentEmail = student.email ?? "";
+        guestGrade = (student.grade?.match(/(10|11|12)/)?.[1] as "10" | "11" | "12" | undefined) ?? guestGrade;
+        emailExistedAtCreate = true;
+      } else {
+        studentName = args.learnerName?.trim() ?? "";
+        studentEmail = normalizeEmail(args.learnerEmail ?? "");
+        if (studentName.length < 2) throw new Error("Hãy nhập họ và tên của em.");
+        if (!studentEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(studentEmail)) {
+          throw new Error("Hãy nhập email đúng định dạng để nhận xác nhận đơn hàng.");
+        }
+        const [existing] = await db.select({ id: schema.students.id })
+          .from(schema.students)
+          .where(eq(schema.students.email, studentEmail))
+          .limit(1);
+        emailExistedAtCreate = Boolean(existing);
+        checkoutClaimToken = randomBytes(24).toString("hex");
+        claimTokenHash = sha256HexSync(checkoutClaimToken);
+      }
+
+      const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
+      const created = createStudentPlusOrder(db, {
+        studentId,
+        studentEmail,
+        studentName,
+        packageId: args.packageId,
+        bankBin: bankRow?.bankBin ?? "",
+        bankName: bankRow?.bankName ?? "",
+        bankAccountNumber: bankRow?.bankAccountNumber ?? "",
+        bankAccountHolder: bankRow?.bankAccountHolder ?? "",
+        sepayConfigured: (sepayWebhookReady || pgCfg.configured) && getShuffleBillingSettings(db).sepayAutoEnabled,
+        origin,
+        sepayPgConfig: pgCfg,
+        guestGrade,
+        claimTokenHash,
+        emailExistedAtCreate,
+      });
+      return {
+        ...created,
+        ...(checkoutClaimToken ? { checkoutClaimToken } : {}),
+        emailExistedAtCreate,
+      };
+    },
+  }),
+
+  claimPaidCheckoutSession: defineAction({
+    description: "Kiểm tra đơn Guest checkout đã thanh toán chưa và nhận phiên đăng nhập an toàn qua checkoutClaimToken (Trường hợp A email mới -> cấp sessionToken tự đăng nhập; Trường hợp B email đã tồn tại -> từ chối cấp session trực tiếp, gửi mã 6 số chống chiếm tài khoản).",
+    request: z.object({
+      orderType: z.enum(["student_plus", "course"]),
+      orderCode: z.string().trim().min(4).max(40),
+      checkoutClaimToken: z.string().trim().min(16).max(128),
+    }),
+    response: z.object({
+      paid: z.boolean(),
+      status: z.enum(["pending", "paid", "expired", "not_found"]),
+      requiresAuthVerification: z.boolean().optional(),
+      email: z.string().optional(),
+      loginCodeSent: z.boolean().optional(),
+      sessionToken: z.string().optional(),
+      student: z.object({
+        id: z.number(),
+        name: z.string(),
+        className: z.string(),
+        email: z.string().nullable(),
+        hasPassword: z.boolean(),
+      }).optional(),
+      notice: z.string().optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      const tokenHash = sha256HexSync(args.checkoutClaimToken.trim());
+      const now = Date.now();
+      const CLAIM_WINDOW_MS = 30 * 60_000;
+
+      if (args.orderType === "student_plus") {
+        const rows = db.all<{
+          id: number;
+          order_code: string;
+          student_id: number;
+          student_email: string;
+          status: string;
+          expires_at: number;
+          paid_at: number | null;
+          claim_token_hash: string;
+          claim_token_used_at: number | null;
+          email_existed_at_create: number;
+        }>(sql`SELECT * FROM student_plus_orders WHERE order_code = ${args.orderCode} LIMIT 1`);
+        const row = rows[0];
+        if (!row) return { paid: false, status: "not_found" as const };
+        if (!row.claim_token_hash || row.claim_token_hash !== tokenHash) {
+          throw new Error("Mã xác nhận phiên thanh toán không hợp lệ.");
+        }
+        if (row.status !== "paid") {
+          return { paid: false, status: (row.expires_at <= now ? "expired" : "pending") as "expired" | "pending" };
+        }
+        const paidAt = Number(row.paid_at ?? now);
+        if (now - paidAt > CLAIM_WINDOW_MS) {
+          throw new Error("Phiên tự động đăng nhập sau thanh toán đã quá 30 phút — em hãy đăng nhập bằng email nhé.");
+        }
+        const email = normalizeEmail(row.student_email ?? "");
+        const [student] = row.student_id > 0
+          ? await db.select().from(schema.students).where(eq(schema.students.id, Number(row.student_id))).limit(1)
+          : email
+            ? await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1)
+            : [];
+        if (!student) throw new Error("Không tìm thấy tài khoản học sinh gắn với đơn này.");
+
+        // Trường hợp B: Email đã tồn tại lúc tạo đơn -> TUYỆT ĐỐI KHÔNG tự cấp sessionToken (chống Account Takeover)
+        if (Number(row.email_existed_at_create) === 1) {
+          let loginCodeSent = false;
+          if (!row.claim_token_used_at && student.email) {
+            try {
+              await createStudentLoginCode(ctx, student, "login");
+              loginCodeSent = true;
+            } catch {
+              loginCodeSent = false;
+            }
+            db.run(sql`UPDATE student_plus_orders SET claim_token_used_at = ${now} WHERE id = ${row.id}`);
+          }
+          return {
+            paid: true,
+            status: "paid" as const,
+            requiresAuthVerification: true,
+            email: student.email ?? email,
+            loginCodeSent,
+            notice: `Thanh toán thành công! Gói đã được cộng trực tiếp vào tài khoản ${student.email ?? email} — em hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email để vào học ngay.`,
+          };
+        }
+
+        // Trường hợp A: Tài khoản mới tạo từ chính đơn này -> cấp sessionToken tự đăng nhập ngay (1 lần duy nhất)
+        if (row.claim_token_used_at) {
+          throw new Error("Phiên đăng nhập một lần của đơn này đã được sử dụng — em hãy đăng nhập bằng email nhé.");
+        }
+        const res = db.run(sql`
+          UPDATE student_plus_orders
+          SET claim_token_used_at = ${now}
+          WHERE id = ${row.id} AND claim_token_used_at IS NULL
+        `) as { changes?: number } | undefined;
+        if (res && typeof res.changes === "number" && res.changes === 0) {
+          throw new Error("Phiên đăng nhập một lần của đơn này đã được sử dụng.");
+        }
+        const sessionToken = await issueStudentSession(ctx, student.id);
+        return {
+          paid: true,
+          status: "paid" as const,
+          requiresAuthVerification: false,
+          sessionToken,
+          email: student.email ?? email,
+          student: {
+            id: student.id,
+            name: student.name,
+            className: student.className,
+            email: student.email,
+            hasPassword: Boolean(student.passwordHash),
+          },
+          notice: "Tài khoản đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",
+        };
+      }
+
+      // orderType === "course"
+      const [order] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, args.orderCode)).limit(1);
+      if (!order) return { paid: false, status: "not_found" as const };
+      if (!order.claimTokenHash || order.claimTokenHash !== tokenHash) {
+        throw new Error("Mã xác nhận phiên thanh toán không hợp lệ.");
+      }
+      if (order.status !== "paid") {
+        const expired = order.expiresAt ? order.expiresAt.getTime() <= now : false;
+        return { paid: false, status: (expired ? "expired" : "pending") as "expired" | "pending" };
+      }
+      const paidAt = order.updatedAt ? order.updatedAt.getTime() : now;
+      if (now - paidAt > CLAIM_WINDOW_MS) {
+        throw new Error("Phiên tự động đăng nhập sau thanh toán đã quá 30 phút — em hãy đăng nhập bằng email nhé.");
+      }
+      const email = normalizeEmail(order.learnerEmail);
+      const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
+      if (!student) throw new Error("Không tìm thấy tài khoản học sinh gắn với đơn này.");
+
+      if (Number(order.emailExistedAtCreate ?? 0) === 1) {
+        let loginCodeSent = false;
+        if (!order.claimTokenUsedAt && student.email) {
+          try {
+            await createStudentLoginCode(ctx, student, "login");
+            loginCodeSent = true;
+          } catch {
+            loginCodeSent = false;
+          }
+          await db.update(schema.orders).set({ claimTokenUsedAt: now }).where(eq(schema.orders.id, order.id));
+        }
+        return {
+          paid: true,
+          status: "paid" as const,
+          requiresAuthVerification: true,
+          email: student.email ?? email,
+          loginCodeSent,
+          notice: `Thanh toán thành công! Khóa học đã mở trực tiếp trong tài khoản ${student.email ?? email} — em hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email để vào học ngay.`,
+        };
+      }
+
+      if (order.claimTokenUsedAt) {
+        throw new Error("Phiên đăng nhập một lần của đơn này đã được sử dụng — em hãy đăng nhập bằng email nhé.");
+      }
+      await db.update(schema.orders).set({ claimTokenUsedAt: now }).where(eq(schema.orders.id, order.id));
+      const sessionToken = await issueStudentSession(ctx, student.id);
+      return {
+        paid: true,
+        status: "paid" as const,
+        requiresAuthVerification: false,
+        sessionToken,
+        email: student.email ?? email,
+        student: {
+          id: student.id,
+          name: student.name,
+          className: student.className,
+          email: student.email,
+          hasPassword: Boolean(student.passwordHash),
+        },
+        notice: "Khóa học đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",
+      };
+    },
+  }),
+
+  setStudentLearningMode: defineAction({
+    description: "Học sinh tự chuyển đổi qua lại giữa chế độ Luyện đề thuần (exam_only) và Lộ trình đầy đủ (roadmap) trong Hồ sơ/Tài khoản.",
+    request: z.object({
+      ...studentCredsInput,
+      mode: z.enum(["exam_only", "roadmap"]),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      learningMode: z.enum(["exam_only", "roadmap"]),
+      effectiveTier: z.enum(["free", "exam_only", "exam_pro", "self_paced_plus", "class_full"]),
+      entitlements: z.object({
+        skipMandatoryCommitment: z.boolean(),
+        skipMandatoryExamDate: z.boolean(),
+        hideBlueprintPrompt: z.boolean(),
+        showTodayTab: z.boolean(),
+        showVideoTab: z.boolean(),
+        showAskTab: z.boolean(),
+        showClassTab: z.boolean(),
+        allowSimilarBankDrill: z.boolean(),
+        allowAiSimilarGen: z.boolean(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      ensureStudentPlusSchema(db);
+      await db.update(schema.students).set({ learningMode: args.mode }).where(eq(schema.students.id, student.id));
+      ctx.invalidateQueries();
+      const resolved = resolveStudentEntitlements(db, { id: student.id, learningMode: args.mode });
+      return {
+        ok: true,
+        learningMode: resolved.learningMode,
+        effectiveTier: resolved.effectiveTier,
+        entitlements: resolved.entitlements,
+      };
+    },
+  }),
+
+  previewTierUpgrade: defineAction({
+    description: "Xem trước điều kiện nhảy tầng & công thức tính bù Pro-rata (trong 48h + <=3 đề khấu trừ 100%, sau 48h tính theo ngày còn lại, giữ sàn payable >= 10.000đ và cảnh báo nước rút nếu sát kỳ thi).",
+    request: z.object({
+      ...studentCredsInput,
+      targetPackageId: z.string().trim().min(1).max(40),
+    }),
+    response: z.object({
+      allowed: z.boolean(),
+      reason: z.string().optional(),
+      requiresClassCode: z.boolean().optional(),
+      currentTier: z.enum(["free", "exam_only", "exam_pro", "self_paced_plus", "class_full"]),
+      targetTier: z.enum(["free", "exam_only", "exam_pro", "self_paced_plus", "class_full"]),
+      targetPackageId: z.string(),
+      targetPackageLabel: z.string(),
+      targetAmountVnd: z.number(),
+      targetDays: z.number(),
+      creditVnd: z.number(),
+      payableVnd: z.number(),
+      creditRule: z.enum(["none", "full_48h", "pro_rata", "exam_pack_unused"]),
+      sprintWarning: z.boolean(),
+      sprintWarningMessage: z.string().optional(),
+      schoolYear: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      return previewTierUpgrade(db, {
+        studentId: student.id,
+        targetPackageId: args.targetPackageId,
+      });
+    },
+  }),
+
+  createTierUpgradeOrder: defineAction({
+    description: "Tạo đơn nâng tầng tính bù Pro-rata qua VietQR / SePay PG cho học sinh đang giữ gói thấp hơn trong cùng năm học.",
+    request: z.object({
+      ...studentCredsInput,
+      targetPackageId: z.string().trim().min(1).max(40),
+      confirmSprintWarning: z.boolean().optional(),
+    }),
+    response: z.object({
+      orderCode: z.string(),
+      packageId: z.string(),
+      packageLabel: z.string(),
+      packageTier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]),
+      durationDays: z.number(),
+      amountVnd: z.number(),
+      upgradeCreditVnd: z.number(),
+      status: z.enum(["pending", "paid", "expired"]),
+      qrPayload: z.string().nullable(),
+      sepayPgCheckout: z.object({
+        checkoutUrl: z.string(),
+        fields: z.record(z.string(), z.union([z.string(), z.number()])),
+        env: z.enum(["sandbox", "production"]),
+      }).nullable(),
+      bankName: z.string(),
+      bankBin: z.string(),
+      accountNumber: z.string(),
+      accountHolder: z.string(),
+      sepayConfigured: z.boolean(),
+      expiresAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      const student = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>();
+      assertCompliancePaymentAllowed(db, "student_plus");
+      const bankRow = await getBankSettingsRow(ctx, 0);
+      const pgCfg = getEffectiveSepayPgConfig(db);
+      const sepayWebhookReady = Boolean(loadSepayWebhookSecret());
+      if (!bankSettingsComplete(bankRow) && !pgCfg.configured) {
+        throw new Error("Hệ thống chưa cấu hình tài khoản ngân hàng VietQR hoặc cổng thanh toán SePay.");
+      }
+      const origin = (process.env.PUBLIC_ORIGIN ?? "https://hocgihocdi.online").trim().replace(/\/+$/, "");
+      return createTierUpgradeOrder(db, {
+        studentId: student.id,
+        studentEmail: student.email ?? "",
+        studentName: student.name,
+        targetPackageId: args.targetPackageId,
+        confirmSprintWarning: args.confirmSprintWarning,
+        bankBin: bankRow?.bankBin ?? "",
+        bankName: bankRow?.bankName ?? "",
+        bankAccountNumber: bankRow?.bankAccountNumber ?? "",
+        bankAccountHolder: bankRow?.bankAccountHolder ?? "",
+        sepayConfigured: (sepayWebhookReady || pgCfg.configured) && getShuffleBillingSettings(db).sepayAutoEnabled,
+        origin,
+        sepayPgConfig: pgCfg,
+      });
+    },
+  }),
+
   getStudentPlusOrderStatus: defineAction({
     description: "Kiểm tra trạng thái đơn thanh toán Học sinh Plus theo orderCode.",
     request: z.object({
@@ -23627,6 +24568,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           amountVnd: z.number(),
           badge: z.string(),
           enabled: z.boolean(),
+          tier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]).optional(),
         })),
         updatedAt: z.number(),
       }),
@@ -23698,6 +24640,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         amountVnd: z.number().int().min(1000).max(50_000_000),
         badge: z.string().trim().max(60).default(""),
         enabled: z.boolean().default(true),
+        tier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]).optional(),
       })).optional(),
     }),
     response: z.object({
@@ -23726,6 +24669,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           amountVnd: z.number(),
           badge: z.string(),
           enabled: z.boolean(),
+          tier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]).optional(),
         })),
         updatedAt: z.number(),
       }),
@@ -24247,7 +25191,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         .limit(1);
       return {
         ok: true,
-        profile: profileOf(updated ?? student),
+        profile: profileOf(updated ?? student, db),
         upcomingExam: upcoming,
       };
     },
@@ -26673,6 +27617,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       contactPhone: z.string(),
       contactEmail: z.string(),
       hostingDisclosure: z.string(),
+      bankBin: z.string(),
       bankName: z.string(),
       bankBranch: z.string(),
       bankAccountNumber: z.string(),
@@ -26707,6 +27652,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               amountVnd: z.number(),
               badge: z.string(),
               enabled: z.boolean(),
+              tier: z.enum(["exam_only", "exam_pro", "self_paced_plus"]).optional(),
             }),
           ),
         }),
@@ -26735,6 +27681,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return {
         ...cfg,
         casioVisible: isCasioEmulatorVisible(cfg),
+        bankBin: cfg.bankBin || bankRow?.bankBin || inferBankBinFromName(cfg.bankName || bankRow?.bankName || ""),
         bankName: cfg.bankName || bankRow?.bankName || "",
         bankAccountNumber: cfg.bankAccountNumber || bankRow?.bankAccountNumber || "",
         bankAccountHolder: cfg.bankAccountHolder || bankRow?.bankAccountHolder || "",
@@ -26786,6 +27733,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       contactPhone: z.string().max(60).optional(),
       contactEmail: z.string().max(160).optional(),
       hostingDisclosure: z.string().max(260).optional(),
+      bankBin: z.string().max(10).optional(),
       bankName: z.string().max(140).optional(),
       bankBranch: z.string().max(160).optional(),
       bankAccountNumber: z.string().max(60).optional(),
@@ -26813,6 +27761,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       contactPhone: z.string(),
       contactEmail: z.string(),
       hostingDisclosure: z.string(),
+      bankBin: z.string(),
       bankName: z.string(),
       bankBranch: z.string(),
       bankAccountNumber: z.string(),
@@ -26829,6 +27778,41 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       const saved = saveSiteComplianceConfig(db, args);
+      // Đồng bộ 2 chiều site_compliance_settings(id = 1) -> teacher_payment_instructions(teacherId = 0)
+      const syncBin = saved.bankBin || inferBankBinFromName(saved.bankName);
+      const syncAcc = normalizeBankAccount(saved.bankAccountNumber);
+      if (/^\d{6}$/.test(syncBin) && /^\d{6,19}$/.test(syncAcc)) {
+        try {
+          const [existingInst] = await db
+            .select({ paymentInstructions: schema.teacherPaymentInstructions.paymentInstructions })
+            .from(schema.teacherPaymentInstructions)
+            .where(eq(schema.teacherPaymentInstructions.teacherId, 0))
+            .limit(1);
+          await db
+            .insert(schema.teacherPaymentInstructions)
+            .values({
+              teacherId: 0,
+              paymentInstructions: existingInst?.paymentInstructions ?? "",
+              bankName: saved.bankName,
+              bankBin: syncBin,
+              bankAccountNumber: syncAcc,
+              bankAccountHolder: saved.bankAccountHolder,
+              updatedAt: new Date(),
+            })
+            .onConflictDoUpdate({
+              target: schema.teacherPaymentInstructions.teacherId,
+              set: {
+                bankName: saved.bankName,
+                bankBin: syncBin,
+                bankAccountNumber: syncAcc,
+                bankAccountHolder: saved.bankAccountHolder,
+                updatedAt: new Date(),
+              },
+            });
+        } catch {
+          // Không chặn lưu nếu bảng teacher_payment_instructions chưa có trong DB test cô lập
+        }
+      }
       ctx.invalidateQueries();
       return {
         ...saved,
@@ -28205,7 +29189,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const [updated] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
       return {
         ok: true as const,
-        profile: profileOf(updated ?? student),
+        profile: profileOf(updated ?? student, db),
       };
     },
   }),

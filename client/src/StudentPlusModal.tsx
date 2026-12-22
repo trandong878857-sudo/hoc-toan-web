@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
+  type ApiResponse,
   type CreateStudentPlusOrderResponse,
   type StudentPlusPackageItem,
   type StudentPlusStatus,
@@ -106,6 +107,8 @@ export function StudentPlusModal({
   const [returnOrderCode, setReturnOrderCode] = useState<string | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
+  const [upgradePreview, setUpgradePreview] = useState<ApiResponse<typeof api, "previewTierUpgrade"> | null>(null);
+  const [confirmSprint, setConfirmSprint] = useState(false);
   const pollRef = useRef<number | null>(null);
 
   const compliance = usePublicComplianceConfig();
@@ -124,6 +127,8 @@ export function StudentPlusModal({
       setPaidDone(false);
       setConsentChecked(false);
       setReviewNoticed(false);
+      setUpgradePreview(null);
+      setConfirmSprint(false);
       setOpen(true);
     };
     window.addEventListener(OPEN_EVENT, handler);
@@ -169,6 +174,47 @@ export function StudentPlusModal({
       setPaidDone(false);
     },
     onError: (err) => toast.fromError(err, "Chưa tạo được đơn nâng cấp Plus"),
+  });
+
+  const checkUpgrade = useMutation({
+    mutationFn: (targetPackageId: string) =>
+      api.previewTierUpgrade({
+        sessionToken: sessionToken || undefined,
+        accessCode: accessCode || undefined,
+        targetPackageId,
+      }),
+    onSuccess: (preview, targetPackageId) => {
+      if (preview.allowed && preview.creditVnd > 0) {
+        setUpgradePreview(preview);
+        setConfirmSprint(false);
+      } else if (preview.sprintWarning && preview.allowed) {
+        setUpgradePreview(preview);
+        setConfirmSprint(false);
+      } else {
+        setUpgradePreview(null);
+        createOrder.mutate(targetPackageId);
+      }
+    },
+    onError: (_err, targetPackageId) => {
+      setUpgradePreview(null);
+      createOrder.mutate(targetPackageId);
+    },
+  });
+
+  const createUpgrade = useMutation({
+    mutationFn: (vars: { targetPackageId: string; confirmSprintWarning?: boolean }) =>
+      api.createTierUpgradeOrder({
+        sessionToken: sessionToken || undefined,
+        accessCode: accessCode || undefined,
+        targetPackageId: vars.targetPackageId,
+        confirmSprintWarning: vars.confirmSprintWarning,
+      }),
+    onSuccess: (res) => {
+      setUpgradePreview(null);
+      setOrder(res);
+      setPaidDone(false);
+    },
+    onError: (err) => toast.fromError(err, "Chưa tạo được đơn nâng tầng"),
   });
 
   // Tự động kiểm tra trạng thái đơn mỗi 3 giây cho cả đơn vừa tạo lẫn đơn quay về từ SePay
@@ -422,6 +468,51 @@ export function StudentPlusModal({
                   </div>
                 ) : null}
 
+                {upgradePreview ? (
+                  <div className="pricing-review-notice-box" style={{ marginBottom: 14 }}>
+                    <strong>🔄 Tính bù nâng tầng tự động ({upgradePreview.targetPackageLabel})</strong>
+                    <p style={{ margin: "6px 0" }}>
+                      Giá gốc gói đích: <b>{vnd.format(upgradePreview.targetAmountVnd)}</b> · Khấu trừ gói đang dùng:{" "}
+                      <b>-{vnd.format(upgradePreview.creditVnd)}</b>{" "}
+                      ({upgradePreview.creditRule === "full_48h" ? "100% trong 48 giờ đầu" : "Pro-rata theo thời gian còn lại"}) →{" "}
+                      Số tiền cần thanh toán bù: <strong>{vnd.format(upgradePreview.payableVnd)}</strong>
+                    </p>
+                    {upgradePreview.sprintWarning ? (
+                      <div style={{ margin: "8px 0", padding: "8px 10px", borderRadius: 8, background: "rgba(245, 158, 11, 0.14)" }}>
+                        <p style={{ margin: "0 0 6px" }}>⚠️ {upgradePreview.sprintWarningMessage}</p>
+                        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.9em" }}>
+                          <input
+                            type="checkbox"
+                            checked={confirmSprint}
+                            onChange={(e) => setConfirmSprint(e.target.checked)}
+                          />
+                          <span>Em đã hiểu kỳ thi sắp tới gần và vẫn muốn nâng lên gói dài hạn này.</span>
+                        </label>
+                      </div>
+                    ) : null}
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={createUpgrade.isPending || (upgradePreview.sprintWarning && !confirmSprint)}
+                        onClick={() =>
+                          createUpgrade.mutate({
+                            targetPackageId: upgradePreview.targetPackageId,
+                            confirmSprintWarning: confirmSprint,
+                          })
+                        }
+                      >
+                        {createUpgrade.isPending
+                          ? "Đang tạo mã VietQR bù…"
+                          : `Hiện mã QR thanh toán bù (${vnd.format(upgradePreview.payableVnd)})`}
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setUpgradePreview(null)}>
+                        Chọn gói khác
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="student-plus-pkg-grid">
                   {enabledPackages.map((pkg) => {
                     const perDay = Math.max(100, Math.round(pkg.amountVnd / Math.max(1, pkg.days)));
@@ -434,17 +525,21 @@ export function StudentPlusModal({
                         <button
                           type="button"
                           className="primary"
-                          disabled={!consentChecked || createOrder.isPending}
+                          disabled={!consentChecked || createOrder.isPending || checkUpgrade.isPending || createUpgrade.isPending}
                           onClick={() => {
                             if (!consentChecked) return;
                             if (commerceMode === "review") {
                               setReviewNoticed(true);
                               return;
                             }
-                            createOrder.mutate(pkg.id);
+                            if (status?.isPlus && status.source === "subscription") {
+                              checkUpgrade.mutate(pkg.id);
+                            } else {
+                              createOrder.mutate(pkg.id);
+                            }
                           }}
                         >
-                          {createOrder.isPending ? "Đang tạo đơn…" : "Chọn gói này"}
+                          {createOrder.isPending || checkUpgrade.isPending ? "Đang tạo đơn…" : "Hiện mã QR thanh toán"}
                         </button>
                       </article>
                     );

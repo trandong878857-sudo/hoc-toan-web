@@ -15,6 +15,11 @@ export const courses = sqliteTable("courses", {
   ownerId: integer("owner_id").notNull().default(0),
   classCode: text("class_code"),
   autoApprove: integer("auto_approve", { mode: "boolean" }).notNull().default(false),
+  // Phân tầng sản phẩm 4 tầng (migration 0077)
+  productKind: text("product_kind", { enum: ["exam_pack", "self_paced_course", "class_course"] }).notNull().default("class_course"),
+  packageTier: text("package_tier", { enum: ["exam_only", "exam_pro", "self_paced_plus", "class_full"] }).notNull().default("class_full"),
+  featuresJson: text("features_json").notNull().default("{}"),
+  schoolYear: text("school_year").notNull().default("2026-2027"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -64,6 +69,12 @@ export const orders = sqliteTable("orders", {
   sepayTransactionId: text("sepay_transaction_id"),
   activationCodeId: integer("activation_code_id").references(() => activationCodes.id, { onDelete: "set null" }),
   paidVia: text("paid_via", { enum: ["manual", "sepay"] }).notNull().default("manual"),
+  // Guest checkout 1 bước & chống chiếm tài khoản (migration 0077)
+  guestGrade: text("guest_grade").notNull().default(""),
+  packageTier: text("package_tier").notNull().default(""),
+  claimTokenHash: text("claim_token_hash").notNull().default(""),
+  claimTokenUsedAt: integer("claim_token_used_at"),
+  emailExistedAtCreate: integer("email_existed_at_create").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -185,6 +196,8 @@ export const students = sqliteTable("students", {
   upcomingExamDate: text("upcoming_exam_date").notNull().default(""),
   // Cờ đã xác nhận ngày thi 1 lần cho kỳ sắp tới (vd "2026-2027:HK1") — migration 0075.
   examDateConfirmedTerm: text("exam_date_confirmed_term").notNull().default(""),
+  // Chế độ giao diện: 'exam_only' (luyện đề thuần) | 'roadmap' (lộ trình đầy đủ) — migration 0077.
+  learningMode: text("learning_mode", { enum: ["exam_only", "roadmap"] }).notNull().default("roadmap"),
   lastPushReminderDate: text("last_push_reminder_date"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1457,6 +1470,7 @@ export const siteComplianceSettings = sqliteTable("site_compliance_settings", {
   hostingDisclosure: text("hosting_disclosure")
     .notNull()
     .default("Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare"),
+  bankBin: text("bank_bin").notNull().default(""),
   bankName: text("bank_name").notNull().default(""),
   bankBranch: text("bank_branch").notNull().default(""),
   bankAccountNumber: text("bank_account_number").notNull().default(""),
@@ -1588,4 +1602,22 @@ export const studentFeedVideoMarks = sqliteTable("student_feed_video_marks", {
 }, (table) => [
   uniqueIndex("student_feed_video_marks_unique").on(table.studentId, table.targetKind, table.targetId),
   index("student_feed_video_marks_target_idx").on(table.targetKind, table.targetId, table.liked),
+]);
+
+// Cache câu hỏi biến thể do AI sinh & kiểm chứng đáp án (migration 0077).
+export const aiSimilarQuestionVariants = sqliteTable("ai_similar_question_variants", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sourceKind: text("source_kind", { enum: ["bank", "library", "lesson"] }).notNull().default("bank"),
+  sourceQuestionId: integer("source_question_id").notNull(),
+  grade: text("grade").notNull().default(""),
+  lesson: text("lesson").notNull().default(""),
+  questionType: text("question_type").notNull().default("multiple_choice"),
+  level: integer("level").notNull().default(2),
+  promptTex: text("prompt_tex").notNull(),
+  optionsJson: text("options_json").notNull().default("[]"),
+  answerTex: text("answer_tex").notNull().default(""),
+  explanationTex: text("explanation_tex").notNull().default(""),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("ai_similar_variants_source_idx").on(table.sourceKind, table.sourceQuestionId),
 ]);
