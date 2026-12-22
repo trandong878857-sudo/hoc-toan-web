@@ -1,0 +1,3508 @@
+// Phân hệ Thương mại Giai đoạn 1–2–3 cho Học Gì Học Đi (hocgihocdi.online):
+// - Kiến trúc Gói Đề Thực Chiến 10+10 nối ExamLink + Video chọn lọc từng câu + Kế thừa video sang Đề Song Sinh đổi số 1-1
+// - Khóa Học Ghi Sẵn 2 Tầng: Cơ bản SGK (249k) -> Chuyển gói bù chênh lệch (+150k trong 14 ngày / +179k sau 14 ngày) lên Nâng cao (+SBT) giữ 100% tiến độ
+// - Ví khấu trừ 100% Gói Mồi 39.000đ trong 7 ngày (tripwire_credits), Gói Combo (product_bundles) và Gói Đôi Bạn Cùng Bàn (2 tài khoản độc lập)
+// - Hệ thống Mã giảm giá (promo_codes) & Đại sứ Giáo viên (tự cộng lượt trộn vào teacher_shuffle_wallets)
+// - Làm thử 5 câu + xem 1 video chữa trên Mặt tiền không cần đăng nhập (chống lộ câu thứ 6..N)
+// - Luồng video bảo mật ký HMAC (/api/media/solution-stream/:videoId) & SEO tự động (/robots.txt, /sitemap.xml)
+
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { sql } from "drizzle-orm";
+import {
+  assertCompliancePaymentAllowed,
+  getSiteComplianceConfig,
+  REVIEW_PAYMENT_BLOCK_MESSAGE,
+  HIDDEN_PAYMENT_BLOCK_MESSAGE,
+  type CommerceMode,
+} from "./complianceService";
+import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
+import { ensureStudentPlusSchema } from "./studentPlusService";
+import { ensureShuffleSchema } from "./shuffleService";
+import {
+  sendDuoPartnerInviteEmail,
+  sendExamAlertMilestoneEmail,
+  sendExamAlertWelcomeEmail,
+  sendShowroomReceiptEmail,
+} from "./standalone/mail";
+
+export type ProductKind = "tripwire_pack" | "exam_pack" | "course_2tier";
+export type TargetSegment =
+  | "tn_7plus"
+  | "tn_85plus"
+  | "dgnl_vact_hsca"
+  | "sat_math"
+  | "sgk_10"
+  | "sgk_11"
+  | "sgk_12";
+export type StorefrontShelf = "none" | "tripwire" | "exam_10_10" | "sgk_sbt";
+export type CourseTier = "basic" | "advanced";
+export type ExamFlavor = "tn_thpt" | "dgnl" | "sat_math";
+export type StudentLearningMode = "roadmap" | "exam_only";
+
+type AnyDrizzleDb = {
+  run: (q: ReturnType<typeof sql>) => unknown;
+  all: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[];
+};
+
+const initializedShowroomDbs = new WeakSet<object>();
+const seededShowroomDbs = new WeakSet<object>();
+
+function dbRun(db: unknown, query: ReturnType<typeof sql>): void {
+  const d = db as AnyDrizzleDb;
+  if (typeof d?.run === "function") {
+    d.run(query);
+  }
+}
+
+function dbAll<T = Record<string, unknown>>(db: unknown, query: ReturnType<typeof sql>): T[] {
+  const d = db as AnyDrizzleDb;
+  if (typeof d?.all === "function") {
+    return d.all<T>(query) ?? [];
+  }
+  return [];
+}
+
+function tableExists(db: unknown, name: string): boolean {
+  return Boolean(
+    dbAll<{ name: string }>(
+      db,
+      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${name} LIMIT 1`,
+    )[0],
+  );
+}
+
+export function sha256HexSync(input: string): string {
+  return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+export function normalizeEmailAddr(raw: string): string {
+  return (raw ?? "").trim().toLowerCase();
+}
+
+function getStreamHmacSecret(): string {
+  return (
+    process.env.MEDIA_STREAM_SECRET?.trim() ||
+    process.env.SEPAY_WEBHOOK_SECRET?.trim() ||
+    "hocgihocdi-showroom-hmac-2026-default-key"
+  );
+}
+
+export function signSolutionVideoStreamUrl(opts: {
+  videoId: number;
+  viewerTag?: string;
+  ttlMs?: number;
+}): string {
+  const exp = Date.now() + (opts.ttlMs ?? 30 * 60 * 1000);
+  const viewer = (opts.viewerTag ?? "member").slice(0, 64);
+  const payload = `${opts.videoId}:${exp}:${viewer}`;
+  const sig = createHmac("sha256", getStreamHmacSecret())
+    .update(payload, "utf8")
+    .digest("hex")
+    .slice(0, 32);
+  return `/api/media/solution-stream/${opts.videoId}?exp=${exp}&v=${encodeURIComponent(viewer)}&sig=${sig}`;
+}
+
+export function verifySolutionVideoStreamSignature(opts: {
+  videoId: number;
+  exp: number;
+  viewerTag: string;
+  sig: string;
+  nowMs?: number;
+}): boolean {
+  const now = opts.nowMs ?? Date.now();
+  if (!Number.isFinite(opts.exp) || opts.exp < now) return false;
+  if (!opts.sig || opts.sig.length !== 32) return false;
+  const payload = `${opts.videoId}:${opts.exp}:${opts.viewerTag}`;
+  const expected = createHmac("sha256", getStreamHmacSecret())
+    .update(payload, "utf8")
+    .digest("hex")
+    .slice(0, 32);
+  try {
+    return timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(opts.sig, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+export function ensureCommercialShowroomSchema(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (initializedShowroomDbs.has(db)) return;
+  const d = db as AnyDrizzleDb;
+  if (typeof d.run !== "function") return;
+
+  // 1. Bổ sung các cột additive trên bảng hiện có (bọc try-catch để chạy được cả trên DB test tối giản)
+  const alters: Array<ReturnType<typeof sql>> = [
+    // courses
+    sql`ALTER TABLE courses ADD COLUMN product_kind TEXT NOT NULL DEFAULT 'course_2tier'`,
+    sql`ALTER TABLE courses ADD COLUMN target_segment TEXT NOT NULL DEFAULT 'sgk_12'`,
+    sql`ALTER TABLE courses ADD COLUMN list_price_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE courses ADD COLUMN advanced_price_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE courses ADD COLUMN early_upgrade_diff_vnd INTEGER NOT NULL DEFAULT 150000`,
+    sql`ALTER TABLE courses ADD COLUMN late_upgrade_diff_vnd INTEGER NOT NULL DEFAULT 179000`,
+    sql`ALTER TABLE courses ADD COLUMN early_upgrade_days INTEGER NOT NULL DEFAULT 14`,
+    sql`ALTER TABLE courses ADD COLUMN duo_price_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE courses ADD COLUMN tripwire_credit_eligible INTEGER NOT NULL DEFAULT 1`,
+    sql`ALTER TABLE courses ADD COLUMN storefront_shelf TEXT NOT NULL DEFAULT 'none'`,
+    sql`ALTER TABLE courses ADD COLUMN storefront_order INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE courses ADD COLUMN badge_text TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE courses ADD COLUMN default_learning_mode TEXT NOT NULL DEFAULT 'exam_only'`,
+    // course_enrollments
+    sql`ALTER TABLE course_enrollments ADD COLUMN enrolled_tier TEXT NOT NULL DEFAULT 'advanced'`,
+    sql`ALTER TABLE course_enrollments ADD COLUMN paid_amount_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE course_enrollments ADD COLUMN basic_enrolled_at INTEGER`,
+    sql`ALTER TABLE course_enrollments ADD COLUMN upgraded_at INTEGER`,
+    // orders
+    sql`ALTER TABLE orders ADD COLUMN order_purpose TEXT NOT NULL DEFAULT 'new_purchase'`,
+    sql`ALTER TABLE orders ADD COLUMN target_tier TEXT NOT NULL DEFAULT 'basic'`,
+    sql`ALTER TABLE orders ADD COLUMN bundle_id INTEGER`,
+    sql`ALTER TABLE orders ADD COLUMN is_duo_order INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE orders ADD COLUMN partner_name TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN partner_email TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN tripwire_credit_id INTEGER`,
+    sql`ALTER TABLE orders ADD COLUMN tripwire_discount_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE orders ADD COLUMN promo_code TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE orders ADD COLUMN original_amount_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE orders ADD COLUMN discount_amount_vnd INTEGER NOT NULL DEFAULT 0`,
+    sql`ALTER TABLE orders ADD COLUMN claim_token_hash TEXT`,
+    sql`ALTER TABLE orders ADD COLUMN claimed_session_at INTEGER`,
+    sql`ALTER TABLE orders ADD COLUMN buyer_grade TEXT NOT NULL DEFAULT '12'`,
+    // students
+    sql`ALTER TABLE students ADD COLUMN learning_mode TEXT NOT NULL DEFAULT 'roadmap'`,
+    // bank_questions & library_exam_questions (dòng dõi Đề Song Sinh đổi số 1-1)
+    sql`ALTER TABLE bank_questions ADD COLUMN parent_question_id INTEGER`,
+    sql`ALTER TABLE library_exam_questions ADD COLUMN parent_question_id INTEGER`,
+    // exam_share_links (khóa bảo vệ đề nằm trong gói trả phí)
+    sql`ALTER TABLE exam_share_links ADD COLUMN required_course_id INTEGER`,
+    // lessons & questions (hỗ trợ 2 ngăn SGK vs SBT)
+    sql`ALTER TABLE lessons ADD COLUMN summary_pdf_blob_key TEXT`,
+    sql`ALTER TABLE lessons ADD COLUMN advanced_video_blob_key TEXT`,
+    sql`ALTER TABLE lessons ADD COLUMN advanced_video_url TEXT`,
+    sql`ALTER TABLE questions ADD COLUMN content_tier TEXT NOT NULL DEFAULT 'basic'`,
+    // student_sessions (theo dõi thiết bị giới hạn 2 thiết bị Giai đoạn 2)
+    sql`ALTER TABLE student_sessions ADD COLUMN device_hint TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE student_sessions ADD COLUMN last_seen_at INTEGER`,
+  ];
+
+  for (const q of alters) {
+    try {
+      d.run(q);
+    } catch {
+      // Cột đã tồn tại hoặc bảng chưa được khởi tạo trong unit test cô lập
+    }
+  }
+
+  // 2. Tạo các bảng mới Giai đoạn 2 & 3
+  const creates: Array<ReturnType<typeof sql>> = [
+    sql`
+      CREATE TABLE IF NOT EXISTS exam_alert_subscribers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE,
+        student_name TEXT NOT NULL DEFAULT '',
+        grade TEXT NOT NULL DEFAULT '12_2k9',
+        exam_keys_json TEXT NOT NULL DEFAULT '["vact","hsca","tot_nghiep"]',
+        consent_accepted INTEGER NOT NULL DEFAULT 1,
+        consent_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        source_tag TEXT NOT NULL DEFAULT 'exam_countdown_2k9',
+        unsubscribe_token TEXT NOT NULL,
+        welcome_sent_at INTEGER,
+        converted_order_code TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `,
+    sql`CREATE INDEX IF NOT EXISTS idx_exam_alert_subscribers_status ON exam_alert_subscribers(status)`,
+    sql`
+      CREATE TABLE IF NOT EXISTS exam_alert_dispatch_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        subscriber_id INTEGER NOT NULL,
+        milestone_key TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        UNIQUE(subscriber_id, milestone_key)
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS course_exam_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        slot_number INTEGER NOT NULL,
+        variant_role TEXT NOT NULL DEFAULT 'original',
+        title_override TEXT NOT NULL DEFAULT '',
+        generated_exam_id INTEGER,
+        library_exam_id INTEGER,
+        share_link_id INTEGER,
+        duration_minutes INTEGER NOT NULL DEFAULT 90,
+        exam_flavor TEXT NOT NULL DEFAULT 'tn_thpt',
+        is_free_preview INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(course_id, slot_number, variant_role)
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS lesson_bank_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lesson_id INTEGER NOT NULL,
+        bank_question_id INTEGER NOT NULL,
+        content_tier TEXT NOT NULL DEFAULT 'basic',
+        section_kind TEXT NOT NULL DEFAULT 'sgk_exercise',
+        position INTEGER NOT NULL DEFAULT 0,
+        is_free_preview INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        UNIQUE(lesson_id, bank_question_id)
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS tripwire_credits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_id INTEGER,
+        buyer_email TEXT NOT NULL,
+        source_order_id INTEGER NOT NULL UNIQUE,
+        credit_amount_vnd INTEGER NOT NULL DEFAULT 39000,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        redeemed_order_code TEXT,
+        redeemed_at INTEGER
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS product_bundles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL DEFAULT '',
+        badge_text TEXT NOT NULL DEFAULT '',
+        grade TEXT NOT NULL DEFAULT 'Lớp 12',
+        list_price_vnd INTEGER NOT NULL,
+        price_vnd INTEGER NOT NULL,
+        grant_learning_mode TEXT NOT NULL DEFAULT 'roadmap',
+        grant_plus_days INTEGER NOT NULL DEFAULT 0,
+        tripwire_credit_eligible INTEGER NOT NULL DEFAULT 1,
+        is_featured INTEGER NOT NULL DEFAULT 0,
+        storefront_order INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS product_bundle_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bundle_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        granted_tier TEXT NOT NULL DEFAULT 'advanced',
+        UNIQUE(bundle_id, course_id)
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS promo_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL DEFAULT '',
+        discount_kind TEXT NOT NULL DEFAULT 'percent',
+        discount_value INTEGER NOT NULL,
+        max_discount_vnd INTEGER,
+        min_order_vnd INTEGER NOT NULL DEFAULT 0,
+        applicable_scopes TEXT NOT NULL DEFAULT 'all',
+        max_uses INTEGER,
+        max_uses_per_email INTEGER NOT NULL DEFAULT 1,
+        used_count INTEGER NOT NULL DEFAULT 0,
+        affiliate_teacher_id INTEGER,
+        reward_teacher_credits INTEGER NOT NULL DEFAULT 0,
+        reward_commission_percent INTEGER NOT NULL DEFAULT 0,
+        starts_at INTEGER,
+        expires_at INTEGER,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS promo_redemptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        promo_code_id INTEGER NOT NULL,
+        code TEXT NOT NULL,
+        order_kind TEXT NOT NULL DEFAULT 'course',
+        order_code TEXT NOT NULL UNIQUE,
+        buyer_email TEXT NOT NULL DEFAULT '',
+        original_amount_vnd INTEGER NOT NULL,
+        discount_amount_vnd INTEGER NOT NULL,
+        final_amount_vnd INTEGER NOT NULL,
+        affiliate_teacher_id INTEGER,
+        rewarded_credits INTEGER NOT NULL DEFAULT 0,
+        commission_vnd INTEGER NOT NULL DEFAULT 0,
+        paid_at INTEGER NOT NULL
+      )
+    `,
+  ];
+
+  for (const c of creates) {
+    try {
+      d.run(c);
+    } catch {
+      // Bỏ qua nếu đã tồn tại
+    }
+  }
+
+  try {
+    d.run(sql`CREATE INDEX IF NOT EXISTS idx_bank_q_parent ON bank_questions(parent_question_id)`);
+  } catch {}
+  try {
+    d.run(sql`CREATE INDEX IF NOT EXISTS idx_tripwire_email ON tripwire_credits(buyer_email, expires_at)`);
+  } catch {}
+
+  initializedShowroomDbs.add(db);
+  seedPhase3CatalogDefaults(db);
+}
+
+/**
+ * Khởi tạo khung sản phẩm mẫu Thang giá 5 bậc ở trạng thái 'draft' (chỉ chạy 1 lần khi chưa có kệ hàng nào).
+ * Không bao giờ tự đăng 'published' khi thầy chưa gắn đề thật.
+ */
+export function seedPhase3CatalogDefaults(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (seededShowroomDbs.has(db)) return;
+  seededShowroomDbs.add(db);
+  if (!tableExists(db, "courses") || !tableExists(db, "product_bundles")) return;
+
+  const existingShelf = dbAll<{ cnt: number }>(
+    db,
+    sql`SELECT COUNT(*) AS cnt FROM courses WHERE storefront_shelf != 'none'`,
+  )[0]?.cnt ?? 0;
+  if (existingShelf > 0) return;
+
+  const now = Date.now();
+  const insertDraftCourse = (item: {
+    title: string;
+    grade: string;
+    description: string;
+    productKind: ProductKind;
+    targetSegment: TargetSegment;
+    listPriceVnd: number;
+    priceVnd: number;
+    advancedPriceVnd: number;
+    duoPriceVnd: number;
+    shelf: StorefrontShelf;
+    order: number;
+    badge: string;
+    learningMode: StudentLearningMode;
+  }): number => {
+    dbRun(
+      db,
+      sql`
+        INSERT INTO courses (
+          title, grade, description, price_vnd, status, owner_id, auto_approve,
+          product_kind, target_segment, list_price_vnd, advanced_price_vnd,
+          early_upgrade_diff_vnd, late_upgrade_diff_vnd, early_upgrade_days,
+          duo_price_vnd, tripwire_credit_eligible, storefront_shelf, storefront_order,
+          badge_text, default_learning_mode, created_at, updated_at
+        ) VALUES (
+          ${item.title}, ${item.grade}, ${item.description}, ${item.priceVnd}, 'draft', 0, 0,
+          ${item.productKind}, ${item.targetSegment}, ${item.listPriceVnd}, ${item.advancedPriceVnd},
+          150000, 179000, 14,
+          ${item.duoPriceVnd}, ${item.productKind === "tripwire_pack" ? 0 : 1}, ${item.shelf}, ${item.order},
+          ${item.badge}, ${item.learningMode}, ${now}, ${now}
+        )
+      `,
+    );
+    return dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+  };
+
+  try {
+    insertDraftCourse({
+      title: "Gói Khởi Động 2+2 Đề Thực Chiến & Casio Chọn Lọc",
+      grade: "Lớp 12",
+      description: "2 đề chuẩn online + video chữa câu chốt điểm + 2 đề tương tự đổi số 1-1. Khấu trừ lại đủ 100% (39.000đ) khi nâng cấp trong 7 ngày.",
+      productKind: "tripwire_pack",
+      targetSegment: "tn_7plus",
+      listPriceVnd: 99000,
+      priceVnd: 39000,
+      advancedPriceVnd: 0,
+      duoPriceVnd: 0,
+      shelf: "tripwire",
+      order: 1,
+      badge: "VÉ KHỞI ĐỘNG · HOÀN 100% KHI NÂNG CẤP",
+      learningMode: "exam_only",
+    });
+
+    const id7Plus = insertDraftCourse({
+      title: "Tổ Hợp 10+10 Đề Chắc Điểm 7+ Tốt Nghiệp THPT",
+      grade: "Lớp 12",
+      description: "10 đề chuẩn cấu trúc mới làm trực tuyến + video thầy chữa các câu chốt điểm 6.0-7.5 + 10 đề tương tự đổi số 1-1 khóa chắc phản xạ.",
+      productKind: "exam_pack",
+      targetSegment: "tn_7plus",
+      listPriceVnd: 350000,
+      priceVnd: 199000,
+      advancedPriceVnd: 0,
+      duoPriceVnd: 338000,
+      shelf: "exam_10_10",
+      order: 1,
+      badge: "MỤC TIÊU 7+ CHẮC ĐIỂM",
+      learningMode: "exam_only",
+    });
+
+    insertDraftCourse({
+      title: "Tổ Hợp 10+10 Đề Bứt Phá 8.5+ Tốt Nghiệp THPT",
+      grade: "Lớp 12",
+      description: "Tăng cường video phân tích các câu vận dụng thực tế, xác suất có điều kiện, Oxyz và tối ưu hàm số chuẩn cấu trúc mới kèm 10 đề đổi số 1-1.",
+      productKind: "exam_pack",
+      targetSegment: "tn_85plus",
+      listPriceVnd: 420000,
+      priceVnd: 249000,
+      advancedPriceVnd: 0,
+      duoPriceVnd: 418000,
+      shelf: "exam_10_10",
+      order: 2,
+      badge: "BỨT PHÁ 8.5+ ĐẠI HỌC TOP",
+      learningMode: "exam_only",
+    });
+
+    const idDgnl = insertDraftCourse({
+      title: "Tổ Hợp 10+10 Đề ĐGNL V-ACT & Chuyên Biệt",
+      grade: "Lớp 12",
+      description: "10 đề Tư duy Toán & Phân tích số liệu thực chiến + video chữa câu phân loại + 10 đề tương tự đổi số 1-1 giữ nguyên cấu trúc bảng biểu.",
+      productKind: "exam_pack",
+      targetSegment: "dgnl_vact_hsca",
+      listPriceVnd: 499000,
+      priceVnd: 299000,
+      advancedPriceVnd: 0,
+      duoPriceVnd: 518000,
+      shelf: "exam_10_10",
+      order: 3,
+      badge: "ĐGNL V-ACT & CHUYÊN BIỆT",
+      learningMode: "exam_only",
+    });
+
+    insertDraftCourse({
+      title: "Tổ Hợp 10+10 Đề Digital SAT Math Thực Chiến",
+      grade: "Lớp 11-12",
+      description: "10 đề chuẩn Module 1 & Module 2 Digital SAT + video phân tích bẫy tư duy 650-780+ + 10 đề tương tự đổi số 1-1 luyện tốc độ.",
+      productKind: "exam_pack",
+      targetSegment: "sat_math",
+      listPriceVnd: 799000,
+      priceVnd: 399000,
+      advancedPriceVnd: 0,
+      duoPriceVnd: 698000,
+      shelf: "exam_10_10",
+      order: 4,
+      badge: "DIGITAL SAT MATH 750+",
+      learningMode: "exam_only",
+    });
+
+    const idSgk12 = insertDraftCourse({
+      title: "Toán 12 Kết Nối Tri Thức — Học Sẵn Cả Năm (SGK & SBT)",
+      grade: "Lớp 12",
+      description: "Ngăn Cơ bản: Video bài giảng SGK 16:9 + Ví dụ & Bài tập SGK. Ngăn Nâng cao: Mở rộng trọn bộ bài tập Sách bài tập & vận dụng.",
+      productKind: "course_2tier",
+      targetSegment: "sgk_12",
+      listPriceVnd: 399000,
+      priceVnd: 249000,
+      advancedPriceVnd: 399000,
+      duoPriceVnd: 438000,
+      shelf: "sgk_sbt",
+      order: 1,
+      badge: "TỰ HỌC CẢ NĂM · NÂNG CẤP LINH HOẠT",
+      learningMode: "roadmap",
+    });
+
+    insertDraftCourse({
+      title: "Toán 11 Kết Nối Tri Thức — Học Sẵn Cả Năm (SGK & SBT)",
+      grade: "Lớp 11",
+      description: "Nắm trọn gốc SGK Toán 11 bằng video 16:9 tinh gọn, nâng cấp mở khóa Sách bài tập bất cứ lúc nào mà vẫn giữ nguyên tiến độ.",
+      productKind: "course_2tier",
+      targetSegment: "sgk_11",
+      listPriceVnd: 399000,
+      priceVnd: 249000,
+      advancedPriceVnd: 399000,
+      duoPriceVnd: 438000,
+      shelf: "sgk_sbt",
+      order: 2,
+      badge: "SGK & SÁCH BÀI TẬP LỚP 11",
+      learningMode: "roadmap",
+    });
+
+    insertDraftCourse({
+      title: "Toán 10 Kết Nối Tri Thức — Học Sẵn Cả Năm (SGK & SBT)",
+      grade: "Lớp 10",
+      description: "Xây nền tảng Toán 10 vững chắc ngay từ Chương I với video bài giảng SGK 16:9, ví dụ mẫu và tầng bài tập SBT nâng cao.",
+      productKind: "course_2tier",
+      targetSegment: "sgk_10",
+      listPriceVnd: 399000,
+      priceVnd: 249000,
+      advancedPriceVnd: 399000,
+      duoPriceVnd: 438000,
+      shelf: "sgk_sbt",
+      order: 3,
+      badge: "SGK & SÁCH BÀI TẬP LỚP 10",
+      learningMode: "roadmap",
+    });
+
+    // Seed 3 gói Combo mẫu (draft)
+    const insertBundle = (b: {
+      slug: string;
+      title: string;
+      subtitle: string;
+      badge: string;
+      listPrice: number;
+      price: number;
+      plusDays: number;
+      featured: number;
+      order: number;
+      items: Array<{ courseId: number; tier: CourseTier }>;
+    }) => {
+      dbRun(
+        db,
+        sql`
+          INSERT OR IGNORE INTO product_bundles (
+            slug, title, subtitle, badge_text, grade, list_price_vnd, price_vnd,
+            grant_learning_mode, grant_plus_days, tripwire_credit_eligible,
+            is_featured, storefront_order, status, created_at, updated_at
+          ) VALUES (
+            ${b.slug}, ${b.title}, ${b.subtitle}, ${b.badge}, 'Lớp 12', ${b.listPrice}, ${b.price},
+            'roadmap', ${b.plusDays}, 1, ${b.featured}, ${b.order}, 'draft', ${now}, ${now}
+          )
+        `,
+      );
+      const bid = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM product_bundles WHERE slug = ${b.slug} LIMIT 1`,
+      )[0]?.id;
+      if (bid) {
+        for (const it of b.items) {
+          if (it.courseId > 0) {
+            dbRun(
+              db,
+              sql`INSERT OR IGNORE INTO product_bundle_items (bundle_id, course_id, granted_tier) VALUES (${bid}, ${it.courseId}, ${it.tier})`,
+            );
+          }
+        }
+      }
+    };
+
+    insertBundle({
+      slug: "combo-kep-tn-dgnl",
+      title: "Combo Song Hành Tốt Nghiệp + ĐGNL (40 Đề Thực Chiến)",
+      subtitle: "Gồm trọn bộ 10+10 Đề 7+ TN THPT và 10+10 Đề ĐGNL V-ACT / Chuyên biệt.",
+      badge: "TIẾT KIỆM 99.000Đ",
+      listPrice: 498000,
+      price: 399000,
+      plusDays: 90,
+      featured: 0,
+      order: 1,
+      items: [
+        { courseId: id7Plus, tier: "advanced" },
+        { courseId: idDgnl, tier: "advanced" },
+      ],
+    });
+
+    insertBundle({
+      slug: "combo-ve-dich-75-tn",
+      title: "Combo Quốc Dân Về Đích 7.5+ (Khóa SGK+SBT Nâng Cao + 20 Đề 7+)",
+      subtitle: "Học chắc toàn bộ SGK + Sách bài tập Toán 12 cả năm kèm 20 đề thực chiến 7+ và 180 ngày Casio Plus.",
+      badge: "ĐƯỢC CHỌN NHIỀU NHẤT · TIẾT KIỆM 99K",
+      listPrice: 598000,
+      price: 499000,
+      plusDays: 180,
+      featured: 1,
+      order: 2,
+      items: [
+        { courseId: idSgk12, tier: "advanced" },
+        { courseId: id7Plus, tier: "advanced" },
+      ],
+    });
+
+    insertBundle({
+      slug: "combo-toan-dien-2k9",
+      title: "Combo Toàn Diện Cả Năm (SGK+SBT + 20 Đề TN + 20 Đề ĐGNL + Casio V3)",
+      subtitle: "Mở khóa trọn gói mọi học liệu lớp 12 và 365 ngày Học Tốt Plus & 46 video Casio V3.",
+      badge: "TRỌN GÓI VIP · TIẾT KIỆM 248K",
+      listPrice: 897000,
+      price: 649000,
+      plusDays: 365,
+      featured: 0,
+      order: 3,
+      items: [
+        { courseId: idSgk12, tier: "advanced" },
+        { courseId: id7Plus, tier: "advanced" },
+        { courseId: idDgnl, tier: "advanced" },
+      ],
+    });
+  } catch {
+    // Giữ an toàn nếu schema test tùy biến
+  }
+}
+
+// ===== 1. Đồng bộ 2 chiều Ngân hàng Owner (teacher_id = 0 <-> site_compliance_settings) =====
+export interface UnifiedOwnerBank {
+  bankBin: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  paymentInstructions: string;
+  configured: boolean;
+}
+
+export function resolveUnifiedOwnerBank(db: unknown): UnifiedOwnerBank {
+  ensureComplianceSchemaSafe(db);
+  let tRow:
+    | {
+        bank_name: string;
+        bank_bin: string;
+        bank_account_number: string;
+        bank_account_holder: string;
+        payment_instructions: string;
+      }
+    | undefined;
+  if (tableExists(db, "teacher_payment_instructions")) {
+    tRow = dbAll<{
+      bank_name: string;
+      bank_bin: string;
+      bank_account_number: string;
+      bank_account_holder: string;
+      payment_instructions: string;
+    }>(
+      db,
+      sql`SELECT bank_name, bank_bin, bank_account_number, bank_account_holder, payment_instructions FROM teacher_payment_instructions WHERE teacher_id = 0 LIMIT 1`,
+    )[0];
+  }
+  const cCfg = getSiteComplianceConfig(db);
+
+  const bankBin = (tRow?.bank_bin || cCfg.bankBin || "").replace(/\D+/g, "");
+  const accountNumber = (tRow?.bank_account_number || cCfg.bankAccountNumber || "").replace(/\D+/g, "");
+  const bankName = (tRow?.bank_name || cCfg.bankName || "").trim();
+  const accountHolder = (tRow?.bank_account_holder || cCfg.bankAccountHolder || "").trim();
+  const paymentInstructions = (tRow?.payment_instructions || "").trim();
+  const configured = /^\d{6}$/.test(bankBin) && /^\d{6,19}$/.test(accountNumber);
+
+  return {
+    bankBin,
+    bankName,
+    accountNumber,
+    accountHolder,
+    paymentInstructions,
+    configured,
+  };
+}
+
+function ensureComplianceSchemaSafe(db: unknown) {
+  try {
+    getSiteComplianceConfig(db);
+  } catch {}
+}
+
+export function syncTeacherZeroBankToCompliance(
+  db: unknown,
+  info: { bankBin: string; bankName: string; accountNumber: string; accountHolder: string },
+): void {
+  if (!tableExists(db, "site_compliance_settings")) return;
+  try {
+    dbRun(
+      db,
+      sql`
+        UPDATE site_compliance_settings
+        SET bank_bin = ${info.bankBin},
+            bank_name = ${info.bankName},
+            bank_account_number = ${info.accountNumber},
+            bank_account_holder = ${info.accountHolder},
+            updated_at = ${Date.now()}
+        WHERE id = 1
+      `,
+    );
+  } catch {}
+}
+
+// ===== 2. Ví khấu trừ Gói mồi 39.000đ trong 7 ngày & Mã giảm giá (Voucher / Đại sứ GV) =====
+export interface ActiveTripwireCredit {
+  id: number;
+  creditAmountVnd: number;
+  expiresAt: number;
+  remainingHours: number;
+}
+
+export function findActiveTripwireCredit(
+  db: unknown,
+  opts: { studentId?: number | null; buyerEmail?: string | null; nowMs?: number },
+): ActiveTripwireCredit | null {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const cleanEmail = normalizeEmailAddr(opts.buyerEmail ?? "");
+  let row: { id: number; credit_amount_vnd: number; expires_at: number } | undefined;
+
+  if (opts.studentId && opts.studentId > 0 && cleanEmail) {
+    row = dbAll<{ id: number; credit_amount_vnd: number; expires_at: number }>(
+      db,
+      sql`
+        SELECT id, credit_amount_vnd, expires_at
+        FROM tripwire_credits
+        WHERE redeemed_order_code IS NULL
+          AND expires_at > ${now}
+          AND (student_id = ${opts.studentId} OR buyer_email = ${cleanEmail})
+        ORDER BY credit_amount_vnd DESC, expires_at ASC
+        LIMIT 1
+      `,
+    )[0];
+  } else if (opts.studentId && opts.studentId > 0) {
+    row = dbAll<{ id: number; credit_amount_vnd: number; expires_at: number }>(
+      db,
+      sql`
+        SELECT id, credit_amount_vnd, expires_at
+        FROM tripwire_credits
+        WHERE redeemed_order_code IS NULL
+          AND expires_at > ${now}
+          AND student_id = ${opts.studentId}
+        ORDER BY credit_amount_vnd DESC, expires_at ASC
+        LIMIT 1
+      `,
+    )[0];
+  } else if (cleanEmail) {
+    row = dbAll<{ id: number; credit_amount_vnd: number; expires_at: number }>(
+      db,
+      sql`
+        SELECT id, credit_amount_vnd, expires_at
+        FROM tripwire_credits
+        WHERE redeemed_order_code IS NULL
+          AND expires_at > ${now}
+          AND buyer_email = ${cleanEmail}
+        ORDER BY credit_amount_vnd DESC, expires_at ASC
+        LIMIT 1
+      `,
+    )[0];
+  }
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    creditAmountVnd: row.credit_amount_vnd,
+    expiresAt: row.expires_at,
+    remainingHours: Math.max(1, Math.ceil((row.expires_at - now) / 3_600_000)),
+  };
+}
+
+export interface PromoValidationResult {
+  valid: boolean;
+  code: string;
+  label: string;
+  discountVnd: number;
+  promoId: number | null;
+  affiliateTeacherId: number | null;
+  rewardTeacherCredits: number;
+  rewardCommissionPercent: number;
+  reason?: string;
+}
+
+export function evaluatePromoCode(
+  db: unknown,
+  opts: {
+    rawCode?: string | null;
+    amountAfterCreditsVnd: number;
+    scope: "course" | "student_plus" | "shuffle";
+    buyerEmail?: string | null;
+    nowMs?: number;
+  },
+): PromoValidationResult {
+  ensureCommercialShowroomSchema(db);
+  const code = (opts.rawCode ?? "").trim().toUpperCase();
+  if (!code) {
+    return {
+      valid: false,
+      code: "",
+      label: "",
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+    };
+  }
+  const now = opts.nowMs ?? Date.now();
+  const row = dbAll<{
+    id: number;
+    code: string;
+    label: string;
+    discount_kind: string;
+    discount_value: number;
+    max_discount_vnd: number | null;
+    min_order_vnd: number;
+    applicable_scopes: string;
+    max_uses: number | null;
+    max_uses_per_email: number;
+    used_count: number;
+    affiliate_teacher_id: number | null;
+    reward_teacher_credits: number;
+    reward_commission_percent: number;
+    starts_at: number | null;
+    expires_at: number | null;
+    enabled: number;
+  }>(db, sql`SELECT * FROM promo_codes WHERE code = ${code} LIMIT 1`)[0];
+
+  if (!row || !row.enabled) {
+    return {
+      valid: false,
+      code,
+      label: "",
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: "Mã ưu đãi không tồn tại hoặc đã tạm tắt.",
+    };
+  }
+  if (row.starts_at && now < row.starts_at) {
+    return {
+      valid: false,
+      code,
+      label: row.label,
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: "Mã ưu đãi này chưa tới giờ mở.",
+    };
+  }
+  if (row.expires_at && now > row.expires_at) {
+    return {
+      valid: false,
+      code,
+      label: row.label,
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: "Mã ưu đãi đã hết hạn sử dụng.",
+    };
+  }
+  if (row.max_uses !== null && row.used_count >= row.max_uses) {
+    return {
+      valid: false,
+      code,
+      label: row.label,
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: "Mã ưu đãi đã hết lượt sử dụng.",
+    };
+  }
+  if (row.applicable_scopes !== "all" && row.applicable_scopes !== opts.scope) {
+    return {
+      valid: false,
+      code,
+      label: row.label,
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: "Mã ưu đãi không áp dụng cho nhóm gói này.",
+    };
+  }
+  if (opts.amountAfterCreditsVnd < row.min_order_vnd) {
+    return {
+      valid: false,
+      code,
+      label: row.label,
+      discountVnd: 0,
+      promoId: null,
+      affiliateTeacherId: null,
+      rewardTeacherCredits: 0,
+      rewardCommissionPercent: 0,
+      reason: `Đơn tối thiểu ${row.min_order_vnd.toLocaleString("vi-VN")}đ mới áp dụng được mã này.`,
+    };
+  }
+  const cleanEmail = normalizeEmailAddr(opts.buyerEmail ?? "");
+  if (cleanEmail && row.max_uses_per_email > 0) {
+    const usedByEmail =
+      dbAll<{ cnt: number }>(
+        db,
+        sql`SELECT COUNT(*) AS cnt FROM promo_redemptions WHERE promo_code_id = ${row.id} AND buyer_email = ${cleanEmail}`,
+      )[0]?.cnt ?? 0;
+    if (usedByEmail >= row.max_uses_per_email) {
+      return {
+        valid: false,
+        code,
+        label: row.label,
+        discountVnd: 0,
+        promoId: null,
+        affiliateTeacherId: null,
+        rewardTeacherCredits: 0,
+        rewardCommissionPercent: 0,
+        reason: "Email này đã dùng hết lượt của mã ưu đãi.",
+      };
+    }
+  }
+
+  let rawDiscount =
+    row.discount_kind === "fixed_vnd"
+      ? row.discount_value
+      : Math.round((opts.amountAfterCreditsVnd * row.discount_value) / 100 / 1000) * 1000;
+  if (row.max_discount_vnd !== null && rawDiscount > row.max_discount_vnd) {
+    rawDiscount = row.max_discount_vnd;
+  }
+  rawDiscount = Math.max(0, Math.min(rawDiscount, opts.amountAfterCreditsVnd - 10_000));
+
+  return {
+    valid: true,
+    code: row.code,
+    label: row.label || `Giảm ${rawDiscount.toLocaleString("vi-VN")}đ`,
+    discountVnd: rawDiscount,
+    promoId: row.id,
+    affiliateTeacherId: row.affiliate_teacher_id,
+    rewardTeacherCredits: row.reward_teacher_credits,
+    rewardCommissionPercent: row.reward_commission_percent,
+  };
+}
+
+// ===== 3. Tính giá thanh toán Showroom (Gói đề, Khóa 2 tầng, Bù chênh lệch SBT, Combo, Đôi bạn cùng bàn) =====
+export interface ShowroomPricingQuote {
+  commerceMode: CommerceMode;
+  reviewNotice: string | null;
+  targetKind: "course" | "bundle";
+  targetId: number;
+  title: string;
+  orderPurpose: "new_purchase" | "tier_upgrade" | "bundle_purchase";
+  targetTier: CourseTier;
+  isDuoOrder: boolean;
+  listPriceVnd: number;
+  basePriceVnd: number;
+  priorEnrollmentDeductionVnd: number;
+  tripwireCreditId: number | null;
+  tripwireDiscountVnd: number;
+  promoCode: string;
+  promoLabel: string;
+  promoDiscountVnd: number;
+  promoError: string | null;
+  finalAmountVnd: number;
+  isWithinEarlyUpgradeWindow: boolean;
+  earlyUpgradeDaysRemaining: number | null;
+}
+
+export function previewShowroomCheckout(
+  db: unknown,
+  opts: {
+    targetKind: "course" | "bundle";
+    targetId: number;
+    tier?: CourseTier;
+    orderPurpose?: "new_purchase" | "tier_upgrade" | "bundle_purchase";
+    isDuo?: boolean;
+    studentId?: number | null;
+    buyerEmail?: string | null;
+    promoCode?: string | null;
+    nowMs?: number;
+  },
+): ShowroomPricingQuote {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const compliance = getSiteComplianceConfig(db);
+  const reviewNotice =
+    compliance.commerceMode === "review"
+      ? REVIEW_PAYMENT_BLOCK_MESSAGE
+      : compliance.commerceMode === "hidden"
+        ? HIDDEN_PAYMENT_BLOCK_MESSAGE
+        : null;
+
+  let resolvedStudentId = opts.studentId ?? null;
+  const cleanEmail = normalizeEmailAddr(opts.buyerEmail ?? "");
+  if (!resolvedStudentId && cleanEmail && tableExists(db, "students")) {
+    resolvedStudentId =
+      dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM students WHERE lower(email) = ${cleanEmail} LIMIT 1`,
+      )[0]?.id ?? null;
+  }
+
+  if (opts.targetKind === "bundle") {
+    const bundle = dbAll<{
+      id: number;
+      title: string;
+      list_price_vnd: number;
+      price_vnd: number;
+      tripwire_credit_eligible: number;
+      status: string;
+    }>(db, sql`SELECT * FROM product_bundles WHERE id = ${opts.targetId} LIMIT 1`)[0];
+    if (!bundle) throw new Error("Không tìm thấy gói Combo này.");
+
+    const bItems = dbAll<{ course_id: number; granted_tier: string }>(
+      db,
+      sql`SELECT course_id, granted_tier FROM product_bundle_items WHERE bundle_id = ${bundle.id}`,
+    );
+
+    // Khấu trừ khóa lẻ học sinh đã mở trong vòng 30 ngày gần nhất
+    let priorDeduction = 0;
+    if (resolvedStudentId && bItems.length && tableExists(db, "course_enrollments")) {
+      const thirtyDaysAgo = now - 30 * 86_400_000;
+      for (const it of bItems) {
+        const enr = dbAll<{ paid_amount_vnd: number; created_at: number }>(
+          db,
+          sql`SELECT paid_amount_vnd, created_at FROM course_enrollments WHERE student_id = ${resolvedStudentId} AND course_id = ${it.course_id} LIMIT 1`,
+        )[0];
+        if (enr && enr.paid_amount_vnd > 0 && Number(enr.created_at) >= thirtyDaysAgo) {
+          priorDeduction += enr.paid_amount_vnd;
+        }
+      }
+    }
+
+    const basePriceVnd = bundle.price_vnd;
+    priorDeduction = Math.min(priorDeduction, Math.max(0, basePriceVnd - 99_000));
+    let running = basePriceVnd - priorDeduction;
+
+    const tw = bundle.tripwire_credit_eligible
+      ? findActiveTripwireCredit(db, { studentId: resolvedStudentId, buyerEmail: cleanEmail, nowMs: now })
+      : null;
+    const twDiscount = tw ? Math.min(tw.creditAmountVnd, Math.max(0, running - 50_000)) : 0;
+    running -= twDiscount;
+
+    const promo = evaluatePromoCode(db, {
+      rawCode: opts.promoCode,
+      amountAfterCreditsVnd: running,
+      scope: "course",
+      buyerEmail: cleanEmail,
+      nowMs: now,
+    });
+    const floorVnd = Math.max(99_000, Math.round(basePriceVnd * 0.6) - priorDeduction);
+    const promoDiscount = promo.valid ? Math.max(0, Math.min(promo.discountVnd, running - floorVnd)) : 0;
+    const finalAmountVnd = Math.max(10_000, running - promoDiscount);
+
+    return {
+      commerceMode: compliance.commerceMode,
+      reviewNotice,
+      targetKind: "bundle",
+      targetId: bundle.id,
+      title: bundle.title,
+      orderPurpose: "bundle_purchase",
+      targetTier: "advanced",
+      isDuoOrder: false,
+      listPriceVnd: bundle.list_price_vnd,
+      basePriceVnd,
+      priorEnrollmentDeductionVnd: priorDeduction,
+      tripwireCreditId: twDiscount > 0 && tw ? tw.id : null,
+      tripwireDiscountVnd: twDiscount,
+      promoCode: promo.valid ? promo.code : "",
+      promoLabel: promo.valid ? promo.label : "",
+      promoDiscountVnd: promoDiscount,
+      promoError: opts.promoCode?.trim() && !promo.valid ? (promo.reason ?? "Mã không hợp lệ") : null,
+      finalAmountVnd,
+      isWithinEarlyUpgradeWindow: false,
+      earlyUpgradeDaysRemaining: null,
+    };
+  }
+
+  // targetKind === "course"
+  const course = dbAll<{
+    id: number;
+    title: string;
+    price_vnd: number;
+    list_price_vnd: number;
+    advanced_price_vnd: number;
+    early_upgrade_diff_vnd: number;
+    late_upgrade_diff_vnd: number;
+    early_upgrade_days: number;
+    duo_price_vnd: number;
+    tripwire_credit_eligible: number;
+    product_kind: ProductKind;
+  }>(db, sql`SELECT * FROM courses WHERE id = ${opts.targetId} LIMIT 1`)[0];
+  if (!course) throw new Error("Không tìm thấy gói học hoặc bộ đề.");
+
+  const existingEnr =
+    resolvedStudentId && tableExists(db, "course_enrollments")
+      ? dbAll<{
+          enrolled_tier: string;
+          paid_amount_vnd: number;
+          basic_enrolled_at: number | null;
+          created_at: number;
+        }>(
+          db,
+          sql`SELECT enrolled_tier, paid_amount_vnd, basic_enrolled_at, created_at FROM course_enrollments WHERE student_id = ${resolvedStudentId} AND course_id = ${course.id} LIMIT 1`,
+        )[0]
+      : undefined;
+
+  const isUpgrade =
+    opts.orderPurpose === "tier_upgrade" ||
+    (course.product_kind === "course_2tier" &&
+      existingEnr?.enrolled_tier === "basic" &&
+      (opts.tier === "advanced"));
+
+  let basePriceVnd = course.price_vnd;
+  let listPriceVnd = course.list_price_vnd > 0 ? course.list_price_vnd : course.price_vnd;
+  let targetTier: CourseTier =
+    course.product_kind === "course_2tier" ? (opts.tier ?? "basic") : "advanced";
+  let orderPurpose: "new_purchase" | "tier_upgrade" = "new_purchase";
+  let isDuoOrder = Boolean(opts.isDuo && course.duo_price_vnd > 0 && !isUpgrade);
+  let isWithinEarly = false;
+  let earlyDaysRemaining: number | null = null;
+
+  if (isUpgrade) {
+    if (existingEnr?.enrolled_tier === "advanced") {
+      throw new Error("Tài khoản của em đã ở Gói Nâng cao (+Sách bài tập) của khóa này rồi.");
+    }
+    orderPurpose = "tier_upgrade";
+    targetTier = "advanced";
+    isDuoOrder = false;
+    const anchorMs = Number(existingEnr?.basic_enrolled_at ?? existingEnr?.created_at ?? now);
+    const windowMs = (course.early_upgrade_days || 14) * 86_400_000;
+    const elapsed = Math.max(0, now - anchorMs);
+    isWithinEarly = elapsed <= windowMs;
+    earlyDaysRemaining = isWithinEarly ? Math.max(1, Math.ceil((windowMs - elapsed) / 86_400_000)) : 0;
+    basePriceVnd = isWithinEarly
+      ? course.early_upgrade_diff_vnd || 150_000
+      : course.late_upgrade_diff_vnd || 179_000;
+    listPriceVnd = Math.max(basePriceVnd, course.late_upgrade_diff_vnd || 179_000);
+  } else if (isDuoOrder) {
+    basePriceVnd = course.duo_price_vnd;
+    listPriceVnd = (course.price_vnd || basePriceVnd) * 2;
+  } else if (course.product_kind === "course_2tier" && targetTier === "advanced" && course.advanced_price_vnd > 0) {
+    basePriceVnd = course.advanced_price_vnd;
+    listPriceVnd = Math.max(course.list_price_vnd, course.price_vnd + (course.late_upgrade_diff_vnd || 179_000));
+  }
+
+  let running = basePriceVnd;
+  const canUseTripwire =
+    course.product_kind !== "tripwire_pack" &&
+    Boolean(course.tripwire_credit_eligible) &&
+    orderPurpose === "new_purchase";
+  const tw = canUseTripwire
+    ? findActiveTripwireCredit(db, { studentId: resolvedStudentId, buyerEmail: cleanEmail, nowMs: now })
+    : null;
+  const twDiscount = tw ? Math.min(tw.creditAmountVnd, Math.max(0, running - 30_000)) : 0;
+  running -= twDiscount;
+
+  const promo = evaluatePromoCode(db, {
+    rawCode: opts.promoCode,
+    amountAfterCreditsVnd: running,
+    scope: "course",
+    buyerEmail: cleanEmail,
+    nowMs: now,
+  });
+  const floorVnd = Math.max(20_000, Math.round(basePriceVnd * 0.6));
+  const promoDiscount = promo.valid ? Math.max(0, Math.min(promo.discountVnd, running - floorVnd)) : 0;
+  const finalAmountVnd = Math.max(10_000, running - promoDiscount);
+
+  return {
+    commerceMode: compliance.commerceMode,
+    reviewNotice,
+    targetKind: "course",
+    targetId: course.id,
+    title: course.title,
+    orderPurpose,
+    targetTier,
+    isDuoOrder,
+    listPriceVnd,
+    basePriceVnd,
+    priorEnrollmentDeductionVnd: 0,
+    tripwireCreditId: twDiscount > 0 && tw ? tw.id : null,
+    tripwireDiscountVnd: twDiscount,
+    promoCode: promo.valid ? promo.code : "",
+    promoLabel: promo.valid ? promo.label : "",
+    promoDiscountVnd: promoDiscount,
+    promoError: opts.promoCode?.trim() && !promo.valid ? (promo.reason ?? "Mã không hợp lệ") : null,
+    finalAmountVnd,
+    isWithinEarlyUpgradeWindow: isWithinEarly,
+    earlyUpgradeDaysRemaining: earlyDaysRemaining,
+  };
+}
+
+function generateShowroomOrderCode(db: unknown): string {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const bytes = randomBytes(8);
+    let suffix = "";
+    for (let i = 0; i < 8; i += 1) {
+      suffix += ORDER_CODE_ALPHABET[(bytes[i] ?? 0) % ORDER_CODE_ALPHABET.length];
+    }
+    const code = `HT${suffix}`;
+    const hit = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM orders WHERE order_code = ${code} LIMIT 1`,
+    )[0];
+    if (!hit) return code;
+  }
+  return `HT${Date.now().toString(36).toUpperCase().slice(-8)}`;
+}
+
+export interface CreatedShowroomOrder {
+  orderId: number;
+  orderCode: string;
+  amountVnd: number;
+  status: "pending" | "paid";
+  expiresAtMs: number;
+  claimToken: string;
+  quote: ShowroomPricingQuote;
+  bank: UnifiedOwnerBank;
+  qrPayload: string | null;
+}
+
+export function createShowroomOrder(
+  db: unknown,
+  opts: {
+    targetKind: "course" | "bundle";
+    targetId: number;
+    tier?: CourseTier;
+    orderPurpose?: "new_purchase" | "tier_upgrade" | "bundle_purchase";
+    isDuo?: boolean;
+    learnerName: string;
+    learnerEmail: string;
+    buyerGrade?: string;
+    partnerName?: string;
+    partnerEmail?: string;
+    promoCode?: string;
+    studentId?: number | null;
+    nowMs?: number;
+  },
+): CreatedShowroomOrder {
+  ensureCommercialShowroomSchema(db);
+  assertCompliancePaymentAllowed(db, "course");
+
+  const learnerName = (opts.learnerName ?? "").trim();
+  const learnerEmail = normalizeEmailAddr(opts.learnerEmail ?? "");
+  if (learnerName.length < 2) throw new Error("Hãy nhập họ và tên của em (tối thiểu 2 ký tự).");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(learnerEmail)) {
+    throw new Error("Hãy nhập địa chỉ email hợp lệ để mở khóa tự động và nhận biên lai.");
+  }
+
+  let partnerName = "";
+  let partnerEmail = "";
+  if (opts.isDuo) {
+    partnerName = (opts.partnerName ?? "").trim();
+    partnerEmail = normalizeEmailAddr(opts.partnerEmail ?? "");
+    if (partnerName.length < 2) throw new Error("Hãy nhập họ tên bạn cùng học trong gói Đôi bạn cùng bàn.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(partnerEmail)) {
+      throw new Error("Hãy nhập email hợp lệ của bạn cùng học.");
+    }
+    if (partnerEmail === learnerEmail) {
+      throw new Error("Email bạn cùng học phải khác email của em để tạo 2 tài khoản độc lập.");
+    }
+  }
+
+  const now = opts.nowMs ?? Date.now();
+  const quote = previewShowroomCheckout(db, {
+    targetKind: opts.targetKind,
+    targetId: opts.targetId,
+    tier: opts.tier,
+    orderPurpose: opts.orderPurpose,
+    isDuo: opts.isDuo,
+    studentId: opts.studentId,
+    buyerEmail: learnerEmail,
+    promoCode: opts.promoCode,
+    nowMs: now,
+  });
+
+  // Xác định anchor course_id cho bảng orders (nếu mua bundle thì trỏ về khóa đầu tiên trong bundle để thỏa FK bảng orders)
+  let anchorCourseId = quote.targetId;
+  if (quote.targetKind === "bundle") {
+    const firstCourse = dbAll<{ course_id: number }>(
+      db,
+      sql`SELECT course_id FROM product_bundle_items WHERE bundle_id = ${quote.targetId} ORDER BY id ASC LIMIT 1`,
+    )[0];
+    if (!firstCourse) {
+      throw new Error("Gói Combo này chưa được gắn khóa học thành phần.");
+    }
+    anchorCourseId = firstCourse.course_id;
+  }
+
+  const rawClaimToken = randomBytes(24).toString("hex");
+  const claimTokenHash = sha256HexSync(rawClaimToken);
+  const orderCode = generateShowroomOrderCode(db);
+  const expiresAtMs = now + 24 * 3_600_000;
+  const gradeClean = ["10", "11", "12"].includes((opts.buyerGrade ?? "").trim())
+    ? (opts.buyerGrade ?? "12").trim()
+    : "12";
+
+  dbRun(
+    db,
+    sql`
+      INSERT INTO orders (
+        course_id, learner_name, learner_email, amount_vnd, status,
+        order_code, expires_at, paid_via, created_at, updated_at,
+        order_purpose, target_tier, bundle_id, is_duo_order, partner_name, partner_email,
+        tripwire_credit_id, tripwire_discount_vnd, promo_code, original_amount_vnd,
+        discount_amount_vnd, claim_token_hash, buyer_grade
+      ) VALUES (
+        ${anchorCourseId}, ${learnerName}, ${learnerEmail}, ${quote.finalAmountVnd}, 'pending',
+        ${orderCode}, ${expiresAtMs}, 'sepay', ${now}, ${now},
+        ${quote.orderPurpose}, ${quote.targetTier}, ${quote.targetKind === "bundle" ? quote.targetId : null},
+        ${quote.isDuoOrder ? 1 : 0}, ${partnerName}, ${partnerEmail},
+        ${quote.tripwireCreditId}, ${quote.tripwireDiscountVnd}, ${quote.promoCode},
+        ${quote.basePriceVnd}, ${quote.tripwireDiscountVnd + quote.promoDiscountVnd + quote.priorEnrollmentDeductionVnd},
+        ${claimTokenHash}, ${gradeClean}
+      )
+    `,
+  );
+
+  const orderId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+  const bank = resolveUnifiedOwnerBank(db);
+  const qrPayload = bank.configured
+    ? buildVietQrPayload({
+        bin: bank.bankBin,
+        accountNumber: bank.accountNumber,
+        amount: quote.finalAmountVnd,
+        purpose: orderCode,
+      })
+    : null;
+
+  return {
+    orderId,
+    orderCode,
+    amountVnd: quote.finalAmountVnd,
+    status: "pending",
+    expiresAtMs,
+    claimToken: rawClaimToken,
+    quote,
+    bank,
+    qrPayload,
+  };
+}
+
+function findOrCreateStudentForEmail(
+  db: unknown,
+  opts: {
+    email: string;
+    name: string;
+    grade: string;
+    preferredLearningMode: StudentLearningMode;
+    nowMs: number;
+  },
+): { studentId: number; wasExisting: boolean } {
+  const cleanEmail = normalizeEmailAddr(opts.email);
+  const existing = dbAll<{ id: number; learning_mode?: string }>(
+    db,
+    sql`SELECT id, learning_mode FROM students WHERE lower(email) = ${cleanEmail} LIMIT 1`,
+  )[0];
+  if (existing) {
+    // Nếu tài khoản chưa hoàn tất cam kết mà mua gói đề thuần -> chuyển sang exam_only để vào thi ngay
+    if (opts.preferredLearningMode === "exam_only") {
+      const stu = dbAll<{ commitment_completed: number }>(
+        db,
+        sql`SELECT commitment_completed FROM students WHERE id = ${existing.id} LIMIT 1`,
+      )[0];
+      if (stu && !stu.commitment_completed) {
+        try {
+          dbRun(db, sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${existing.id}`);
+        } catch {}
+      }
+    }
+    return { studentId: existing.id, wasExisting: true };
+  }
+
+  const randomCodeHash = sha256HexSync(`auto:${cleanEmail}:${randomBytes(16).toString("hex")}`);
+  dbRun(
+    db,
+    sql`
+      INSERT INTO students (
+        name, class_name, email, access_code_hash, owner_id, grade,
+        learning_mode, created_at
+      ) VALUES (
+        ${opts.name || "Học sinh"}, '', ${cleanEmail}, ${randomCodeHash}, 0, ${opts.grade || "12"},
+        ${opts.preferredLearningMode}, ${opts.nowMs}
+      )
+    `,
+  );
+  const newId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+  return { studentId: newId, wasExisting: false };
+}
+
+function upsertCourseEnrollmentWithTier(
+  db: unknown,
+  opts: {
+    studentId: number;
+    courseId: number;
+    grantedTier: CourseTier;
+    paidDeltaVnd: number;
+    activationCodeId?: number | null;
+    nowMs: number;
+  },
+): void {
+  const existing = dbAll<{
+    id: number;
+    enrolled_tier: string;
+    paid_amount_vnd: number;
+    basic_enrolled_at: number | null;
+  }>(
+    db,
+    sql`SELECT id, enrolled_tier, paid_amount_vnd, basic_enrolled_at FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${opts.courseId} LIMIT 1`,
+  )[0];
+
+  if (existing) {
+    const nextTier: CourseTier =
+      existing.enrolled_tier === "advanced" || opts.grantedTier === "advanced" ? "advanced" : "basic";
+    const upgradedAt =
+      existing.enrolled_tier === "basic" && nextTier === "advanced" ? opts.nowMs : null;
+    dbRun(
+      db,
+      sql`
+        UPDATE course_enrollments
+        SET enrolled_tier = ${nextTier},
+            paid_amount_vnd = ${Number(existing.paid_amount_vnd || 0) + opts.paidDeltaVnd},
+            upgraded_at = COALESCE(${upgradedAt}, upgraded_at),
+            activation_code_id = COALESCE(${opts.activationCodeId ?? null}, activation_code_id)
+        WHERE id = ${existing.id}
+      `,
+    );
+    return;
+  }
+
+  dbRun(
+    db,
+    sql`
+      INSERT INTO course_enrollments (
+        student_id, course_id, activation_code_id, created_at,
+        enrolled_tier, paid_amount_vnd, basic_enrolled_at, upgraded_at
+      ) VALUES (
+        ${opts.studentId}, ${opts.courseId}, ${opts.activationCodeId ?? null}, ${opts.nowMs},
+        ${opts.grantedTier}, ${opts.paidDeltaVnd},
+        ${opts.grantedTier === "basic" ? opts.nowMs : null},
+        ${opts.grantedTier === "advanced" ? opts.nowMs : null}
+      )
+    `,
+  );
+}
+
+function grantStudentPlusDaysDirect(db: unknown, studentId: number, days: number, nowMs: number): void {
+  if (days <= 0) return;
+  try {
+    ensureStudentPlusSchema(db);
+    const cur = dbAll<{ expires_at: number; total_days_purchased: number }>(
+      db,
+      sql`SELECT expires_at, total_days_purchased FROM student_plus_subscriptions WHERE student_id = ${studentId} LIMIT 1`,
+    )[0];
+    const baseMs = cur && cur.expires_at > nowMs ? cur.expires_at : nowMs;
+    const nextExp = baseMs + days * 86_400_000;
+    const totalDays = (cur?.total_days_purchased ?? 0) + days;
+    dbRun(
+      db,
+      sql`
+        INSERT INTO student_plus_subscriptions (student_id, expires_at, total_days_purchased, updated_at)
+        VALUES (${studentId}, ${nextExp}, ${totalDays}, ${nowMs})
+        ON CONFLICT(student_id) DO UPDATE SET
+          expires_at = excluded.expires_at,
+          total_days_purchased = excluded.total_days_purchased,
+          updated_at = excluded.updated_at
+      `,
+    );
+  } catch {}
+}
+
+/**
+ * Thực thi kích hoạt tự động toàn diện khi đơn trong bảng `orders` được thanh toán (SePay / Manual).
+ * Trả về chi tiết kích hoạt để gửi mail biên lai và cho trình duyệt auto-claim phiên học.
+ */
+export async function fulfillShowroomOrderSideEffects(
+  db: unknown,
+  orderId: number,
+  activationCodeId?: number | null,
+  nowMs = Date.now(),
+): Promise<{
+  buyerStudentId: number;
+  partnerStudentId: number | null;
+  tripwireCreditEarnedVnd: number;
+}> {
+  ensureCommercialShowroomSchema(db);
+  const order = dbAll<{
+    id: number;
+    course_id: number;
+    learner_name: string;
+    learner_email: string;
+    amount_vnd: number;
+    order_code: string | null;
+    order_purpose: string;
+    target_tier: string;
+    bundle_id: number | null;
+    is_duo_order: number;
+    partner_name: string;
+    partner_email: string;
+    tripwire_credit_id: number | null;
+    tripwire_discount_vnd: number;
+    promo_code: string;
+    original_amount_vnd: number;
+    discount_amount_vnd: number;
+    buyer_grade: string;
+  }>(db, sql`SELECT * FROM orders WHERE id = ${orderId} LIMIT 1`)[0];
+
+  if (!order) throw new Error("Không tìm thấy đơn hàng để kích hoạt.");
+
+  const course = dbAll<{
+    id: number;
+    title: string;
+    product_kind: ProductKind;
+    default_learning_mode: StudentLearningMode;
+  }>(
+    db,
+    sql`SELECT id, title, product_kind, default_learning_mode FROM courses WHERE id = ${order.course_id} LIMIT 1`,
+  )[0];
+
+  let preferredMode: StudentLearningMode =
+    course?.default_learning_mode === "exam_only" ||
+    course?.product_kind === "exam_pack" ||
+    course?.product_kind === "tripwire_pack"
+      ? "exam_only"
+      : "roadmap";
+
+  let receiptTitle = course?.title ?? "Gói học tập";
+  let bundlePlusDays = 0;
+  let bundleItems: Array<{ course_id: number; granted_tier: CourseTier }> = [];
+
+  if (order.order_purpose === "bundle_purchase" && order.bundle_id) {
+    const bundle = dbAll<{
+      id: number;
+      title: string;
+      grant_learning_mode: string;
+      grant_plus_days: number;
+    }>(db, sql`SELECT * FROM product_bundles WHERE id = ${order.bundle_id} LIMIT 1`)[0];
+    if (bundle) {
+      receiptTitle = bundle.title;
+      preferredMode = bundle.grant_learning_mode === "exam_only" ? "exam_only" : "roadmap";
+      bundlePlusDays = bundle.grant_plus_days || 0;
+      bundleItems = dbAll<{ course_id: number; granted_tier: CourseTier }>(
+        db,
+        sql`SELECT course_id, granted_tier FROM product_bundle_items WHERE bundle_id = ${bundle.id}`,
+      );
+    }
+  }
+
+  const buyer = findOrCreateStudentForEmail(db, {
+    email: order.learner_email,
+    name: order.learner_name,
+    grade: order.buyer_grade || "12",
+    preferredLearningMode: preferredMode,
+    nowMs,
+  });
+
+  const grantedTier: CourseTier =
+    order.target_tier === "advanced" ||
+    course?.product_kind === "exam_pack" ||
+    course?.product_kind === "tripwire_pack"
+      ? "advanced"
+      : "basic";
+
+  if (bundleItems.length > 0) {
+    const perItemShare = Math.round(order.amount_vnd / bundleItems.length);
+    for (const bi of bundleItems) {
+      upsertCourseEnrollmentWithTier(db, {
+        studentId: buyer.studentId,
+        courseId: bi.course_id,
+        grantedTier: bi.granted_tier === "basic" ? "basic" : "advanced",
+        paidDeltaVnd: perItemShare,
+        nowMs,
+      });
+    }
+    if (bundlePlusDays > 0) {
+      grantStudentPlusDaysDirect(db, buyer.studentId, bundlePlusDays, nowMs);
+    }
+  } else {
+    upsertCourseEnrollmentWithTier(db, {
+      studentId: buyer.studentId,
+      courseId: order.course_id,
+      grantedTier,
+      paidDeltaVnd: order.is_duo_order ? Math.round(order.amount_vnd / 2) : order.amount_vnd,
+      activationCodeId,
+      nowMs,
+    });
+  }
+
+  // Xử lý tài khoản thứ 2 độc lập cho gói "Đôi bạn cùng bàn"
+  let partnerStudentId: number | null = null;
+  if (order.is_duo_order && order.partner_email) {
+    const partner = findOrCreateStudentForEmail(db, {
+      email: order.partner_email,
+      name: order.partner_name || "Bạn cùng lớp",
+      grade: order.buyer_grade || "12",
+      preferredLearningMode: preferredMode,
+      nowMs,
+    });
+    partnerStudentId = partner.studentId;
+    upsertCourseEnrollmentWithTier(db, {
+      studentId: partner.studentId,
+      courseId: order.course_id,
+      grantedTier,
+      paidDeltaVnd: Math.round(order.amount_vnd / 2),
+      nowMs,
+    });
+  }
+
+  // Đóng dấu đã sử dụng tripwire_credit nếu đơn này có trừ 39k
+  const orderCodeStr = order.order_code || `ORD${order.id}`;
+  if (order.tripwire_credit_id && order.tripwire_discount_vnd > 0) {
+    dbRun(
+      db,
+      sql`
+        UPDATE tripwire_credits
+        SET redeemed_order_code = ${orderCodeStr},
+            redeemed_at = ${nowMs}
+        WHERE id = ${order.tripwire_credit_id} AND redeemed_order_code IS NULL
+      `,
+    );
+  }
+
+  // Sinh tripwire_credits mới (hạn 7 ngày) nếu học sinh vừa mua gói mồi tripwire_pack
+  let tripwireCreditEarnedVnd = 0;
+  if (course?.product_kind === "tripwire_pack" && order.amount_vnd > 0) {
+    tripwireCreditEarnedVnd = order.amount_vnd;
+    dbRun(
+      db,
+      sql`
+        INSERT OR IGNORE INTO tripwire_credits (
+          student_id, buyer_email, source_order_id, credit_amount_vnd, created_at, expires_at
+        ) VALUES (
+          ${buyer.studentId}, ${normalizeEmailAddr(order.learner_email)}, ${order.id},
+          ${order.amount_vnd}, ${nowMs}, ${nowMs + 7 * 86_400_000}
+        )
+      `,
+    );
+  }
+
+  // Ghi nhận lượt dùng Mã giảm giá & Cộng thưởng lượt trộn đề cho Đại sứ Giáo viên
+  if (order.promo_code) {
+    const promoRow = dbAll<{
+      id: number;
+      code: string;
+      affiliate_teacher_id: number | null;
+      reward_teacher_credits: number;
+      reward_commission_percent: number;
+    }>(db, sql`SELECT * FROM promo_codes WHERE code = ${order.promo_code} LIMIT 1`)[0];
+
+    if (promoRow) {
+      const existingRed = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM promo_redemptions WHERE order_code = ${orderCodeStr} LIMIT 1`,
+      )[0];
+      if (!existingRed) {
+        const commissionVnd = Math.round((order.amount_vnd * (promoRow.reward_commission_percent || 0)) / 100);
+        dbRun(
+          db,
+          sql`
+            INSERT INTO promo_redemptions (
+              promo_code_id, code, order_kind, order_code, buyer_email,
+              original_amount_vnd, discount_amount_vnd, final_amount_vnd,
+              affiliate_teacher_id, rewarded_credits, commission_vnd, paid_at
+            ) VALUES (
+              ${promoRow.id}, ${promoRow.code}, 'course', ${orderCodeStr}, ${normalizeEmailAddr(order.learner_email)},
+              ${order.original_amount_vnd || order.amount_vnd}, ${order.discount_amount_vnd || 0}, ${order.amount_vnd},
+              ${promoRow.affiliate_teacher_id}, ${promoRow.reward_teacher_credits || 0}, ${commissionVnd}, ${nowMs}
+            )
+          `,
+        );
+        dbRun(
+          db,
+          sql`UPDATE promo_codes SET used_count = used_count + 1, updated_at = ${nowMs} WHERE id = ${promoRow.id}`,
+        );
+        if (promoRow.affiliate_teacher_id && promoRow.affiliate_teacher_id > 0 && promoRow.reward_teacher_credits > 0) {
+          try {
+            ensureShuffleSchema(db);
+            dbRun(
+              db,
+              sql`
+                INSERT INTO teacher_shuffle_wallets (teacher_id, credits, total_purchased, free_grant_claimed, canonical_email, updated_at)
+                VALUES (${promoRow.affiliate_teacher_id}, ${promoRow.reward_teacher_credits}, 0, 0, '', ${nowMs})
+                ON CONFLICT(teacher_id) DO UPDATE SET
+                  credits = teacher_shuffle_wallets.credits + ${promoRow.reward_teacher_credits},
+                  updated_at = ${nowMs}
+              `,
+            );
+          } catch {}
+        }
+      }
+    }
+  }
+
+  // Tự động đánh dấu chuyển đổi (Lead -> Paid) nếu học sinh từng đăng ký nhận chuông nhắc lịch thi 2K9
+  try {
+    const cleanBuyerMail = normalizeEmailAddr(order.learner_email);
+    if (cleanBuyerMail) {
+      dbRun(
+        db,
+        sql`
+          UPDATE exam_alert_subscribers
+          SET converted_order_code = COALESCE(converted_order_code, ${orderCodeStr}),
+              updated_at = ${nowMs}
+          WHERE email = ${cleanBuyerMail}
+        `,
+      );
+    }
+    if (order.is_duo_order && order.partner_email) {
+      const cleanPartnerMail = normalizeEmailAddr(order.partner_email);
+      if (cleanPartnerMail) {
+        dbRun(
+          db,
+          sql`
+            UPDATE exam_alert_subscribers
+            SET converted_order_code = COALESCE(converted_order_code, ${orderCodeStr}),
+                updated_at = ${nowMs}
+            WHERE email = ${cleanPartnerMail}
+          `,
+        );
+      }
+    }
+  } catch {}
+
+  // Gửi biên lai điện tử & thư mời bạn cùng bàn (không làm gãy luồng webhook nếu mạng mail chập chờn)
+  const tierLabel =
+    order.order_purpose === "tier_upgrade"
+      ? "Nâng cấp lên Gói Nâng cao (+Sách bài tập)"
+      : course?.product_kind === "course_2tier"
+        ? grantedTier === "advanced"
+          ? "Gói Nâng cao (SGK + Sách bài tập)"
+          : "Gói Cơ bản (Nền tảng SGK)"
+        : undefined;
+
+  await sendShowroomReceiptEmail({
+    email: order.learner_email,
+    studentName: order.learner_name,
+    itemTitle: receiptTitle,
+    orderCode: orderCodeStr,
+    amountVnd: order.amount_vnd,
+    tierLabel,
+    partnerEmail: order.is_duo_order && order.partner_email ? order.partner_email : undefined,
+    tripwireCreditEarnedVnd: tripwireCreditEarnedVnd > 0 ? tripwireCreditEarnedVnd : undefined,
+  }).catch(() => undefined);
+
+  if (order.is_duo_order && order.partner_email) {
+    await sendDuoPartnerInviteEmail({
+      partnerEmail: order.partner_email,
+      partnerName: order.partner_name || "Bạn cùng lớp",
+      buyerName: order.learner_name,
+      itemTitle: receiptTitle,
+      orderCode: orderCodeStr,
+    }).catch(() => undefined);
+  }
+
+  return {
+    buyerStudentId: buyer.studentId,
+    partnerStudentId,
+    tripwireCreditEarnedVnd,
+  };
+}
+
+/**
+ * Cho phép trình duyệt người vừa thanh toán nhận phiên đăng nhập tự động (checkoutClaimToken)
+ * nếu tài khoản mới chưa đặt mật khẩu — hoặc yêu cầu xác thực OTP nếu tài khoản cũ đã có mật khẩu/lịch sử để chống chiếm quyền!
+ */
+export function claimPaidShowroomOrderSession(
+  db: unknown,
+  opts: { orderCode: string; claimToken: string; deviceHint?: string; nowMs?: number },
+): {
+  claimed: boolean;
+  requiresEmailLogin: boolean;
+  sessionToken: string | null;
+  learnerEmail: string;
+  learningMode: StudentLearningMode;
+} {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const order = dbAll<{
+    id: number;
+    status: string;
+    learner_email: string;
+    claim_token_hash: string | null;
+    claimed_session_at: number | null;
+  }>(db, sql`SELECT id, status, learner_email, claim_token_hash, claimed_session_at FROM orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
+
+  if (!order || order.status !== "paid") {
+    throw new Error("Đơn hàng chưa ở trạng thái đã thanh toán.");
+  }
+  const providedHash = sha256HexSync((opts.claimToken ?? "").trim());
+  if (!order.claim_token_hash || order.claim_token_hash !== providedHash) {
+    throw new Error("Mã xác nhận phiên thanh toán không hợp lệ.");
+  }
+  if (order.claimed_session_at) {
+    return {
+      claimed: false,
+      requiresEmailLogin: true,
+      sessionToken: null,
+      learnerEmail: order.learner_email,
+      learningMode: "exam_only",
+    };
+  }
+
+  const stu = dbAll<{
+    id: number;
+    password_hash: string | null;
+    learning_mode: string;
+  }>(
+    db,
+    sql`SELECT id, password_hash, learning_mode FROM students WHERE lower(email) = ${normalizeEmailAddr(order.learner_email)} LIMIT 1`,
+  )[0];
+  if (!stu) {
+    throw new Error("Chưa tìm thấy hồ sơ học sinh tương ứng với đơn hàng.");
+  }
+
+  // Bảo mật chống chiếm tài khoản: nếu email này đã từng đặt mật khẩu riêng -> gói vẫn đã được mở cho chủ email, nhưng yêu cầu đăng nhập đúng chủ!
+  if (stu.password_hash) {
+    dbRun(db, sql`UPDATE orders SET claimed_session_at = ${now} WHERE id = ${order.id}`);
+    return {
+      claimed: false,
+      requiresEmailLogin: true,
+      sessionToken: null,
+      learnerEmail: order.learner_email,
+      learningMode: stu.learning_mode === "exam_only" ? "exam_only" : "roadmap",
+    };
+  }
+
+  // Giới hạn tối đa 2 thiết bị hoạt động đồng thời (Giai đoạn 2): thu hồi phiên cũ thứ 3 trở đi
+  const activeSessions = dbAll<{ id: number }>(
+    db,
+    sql`SELECT id FROM student_sessions WHERE student_id = ${stu.id} AND expires_at > ${now} ORDER BY created_at DESC`,
+  );
+  if (activeSessions.length >= 2) {
+    for (const old of activeSessions.slice(1)) {
+      dbRun(db, sql`DELETE FROM student_sessions WHERE id = ${old.id}`);
+    }
+  }
+
+  const rawSession = randomBytes(32).toString("hex");
+  const tokenHash = sha256HexSync(rawSession);
+  const expiresAt = now + 30 * 86_400_000;
+  dbRun(
+    db,
+    sql`
+      INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
+      VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${now})
+    `,
+  );
+  dbRun(db, sql`UPDATE orders SET claimed_session_at = ${now} WHERE id = ${order.id}`);
+
+  return {
+    claimed: true,
+    requiresEmailLogin: false,
+    sessionToken: rawSession,
+    learnerEmail: order.learner_email,
+    learningMode: stu.learning_mode === "exam_only" ? "exam_only" : "roadmap",
+  };
+}
+
+// ===== 4. Tra cứu Video từng câu có tự động kế thừa sang Đề Đổi Số (Zero-Waste Inheritance) =====
+export interface ResolvedQuestionSolutionVideo {
+  videoId: number;
+  title: string;
+  streamUrl: string;
+  inheritedFromOriginal: boolean;
+}
+
+export function resolveBankQuestionSolutionVideos(
+  db: unknown,
+  bankQuestionIds: number[],
+  viewerTag = "student",
+): Map<number, ResolvedQuestionSolutionVideo> {
+  ensureCommercialShowroomSchema(db);
+  const out = new Map<number, ResolvedQuestionSolutionVideo>();
+  const uniq = [...new Set(bankQuestionIds.filter((id) => Number.isInteger(id) && id > 0))];
+  if (!uniq.length || !tableExists(db, "solution_videos") || !tableExists(db, "bank_questions")) {
+    return out;
+  }
+
+  const parentMap = new Map<number, number>();
+  for (const qid of uniq) {
+    const qRow = dbAll<{ id: number; parent_question_id: number | null }>(
+      db,
+      sql`SELECT id, parent_question_id FROM bank_questions WHERE id = ${qid} LIMIT 1`,
+    )[0];
+    if (qRow?.parent_question_id && qRow.parent_question_id > 0) {
+      parentMap.set(qid, qRow.parent_question_id);
+    }
+  }
+
+  const allLookupIds = [...new Set([...uniq, ...parentMap.values()])];
+  const videoByBankQ = new Map<number, { id: number; title: string }>();
+  for (const lookId of allLookupIds) {
+    const vRow = dbAll<{ id: number; title: string; video_blob_key: string | null; video_url: string | null }>(
+      db,
+      sql`
+        SELECT id, title, video_blob_key, video_url
+        FROM solution_videos
+        WHERE bank_question_id = ${lookId}
+          AND (video_blob_key IS NOT NULL OR (video_url IS NOT NULL AND video_url != ''))
+        ORDER BY id DESC
+        LIMIT 1
+      `,
+    )[0];
+    if (vRow) {
+      videoByBankQ.set(lookId, { id: vRow.id, title: vRow.title });
+    }
+  }
+
+  for (const qid of uniq) {
+    const direct = videoByBankQ.get(qid);
+    if (direct) {
+      out.set(qid, {
+        videoId: direct.id,
+        title: direct.title,
+        streamUrl: signSolutionVideoStreamUrl({ videoId: direct.id, viewerTag }),
+        inheritedFromOriginal: false,
+      });
+      continue;
+    }
+    const parentId = parentMap.get(qid);
+    if (parentId) {
+      const inherited = videoByBankQ.get(parentId);
+      if (inherited) {
+        out.set(qid, {
+          videoId: inherited.id,
+          title: inherited.title,
+          streamUrl: signSolutionVideoStreamUrl({ videoId: inherited.id, viewerTag }),
+          inheritedFromOriginal: true,
+        });
+      }
+    }
+  }
+
+  return out;
+}
+
+// ===== 5. Danh mục Showroom Mặt tiền 3 Kệ & API Làm thử 5 câu (Chống rò rỉ câu 6..N) =====
+export interface ShowroomCourseCard {
+  id: number;
+  title: string;
+  grade: string;
+  description: string;
+  productKind: ProductKind;
+  targetSegment: TargetSegment;
+  storefrontShelf: StorefrontShelf;
+  badgeText: string;
+  listPriceVnd: number;
+  priceVnd: number;
+  advancedPriceVnd: number;
+  earlyUpgradeDiffVnd: number;
+  lateUpgradeDiffVnd: number;
+  earlyUpgradeDays: number;
+  duoPriceVnd: number;
+  status: "draft" | "published";
+  originalExamCount: number;
+  twinExamCount: number;
+  lessonCount: number;
+  enrolledTier: CourseTier | null;
+}
+
+export interface ShowroomBundleCard {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  grade: string;
+  listPriceVnd: number;
+  priceVnd: number;
+  grantPlusDays: number;
+  isFeatured: boolean;
+  status: "draft" | "published";
+  items: Array<{ courseId: number; courseTitle: string; grantedTier: CourseTier }>;
+}
+
+export function getPublicShowroomCatalog(
+  db: unknown,
+  opts: { ownerPreview?: boolean; studentId?: number | null; buyerEmail?: string | null },
+) {
+  ensureCommercialShowroomSchema(db);
+  const compliance = getSiteComplianceConfig(db);
+  const includeDrafts = Boolean(opts.ownerPreview);
+
+  const rawCourses = dbAll<{
+    id: number;
+    title: string;
+    grade: string;
+    description: string;
+    product_kind: ProductKind;
+    target_segment: TargetSegment;
+    storefront_shelf: StorefrontShelf;
+    badge_text: string;
+    list_price_vnd: number;
+    price_vnd: number;
+    advanced_price_vnd: number;
+    early_upgrade_diff_vnd: number;
+    late_upgrade_diff_vnd: number;
+    early_upgrade_days: number;
+    duo_price_vnd: number;
+    status: "draft" | "published";
+    storefront_order: number;
+  }>(
+    db,
+    sql`
+      SELECT * FROM courses
+      WHERE owner_id = 0
+        AND storefront_shelf != 'none'
+      ORDER BY storefront_order ASC, id ASC
+    `,
+  ).filter((c) => includeDrafts || c.status === "published");
+
+  const enrollmentMap = new Map<number, CourseTier>();
+  if (opts.studentId && tableExists(db, "course_enrollments")) {
+    const enrs = dbAll<{ course_id: number; enrolled_tier: string }>(
+      db,
+      sql`SELECT course_id, enrolled_tier FROM course_enrollments WHERE student_id = ${opts.studentId}`,
+    );
+    for (const e of enrs) {
+      enrollmentMap.set(e.course_id, e.enrolled_tier === "basic" ? "basic" : "advanced");
+    }
+  }
+
+  const cards: ShowroomCourseCard[] = rawCourses.map((c) => {
+    const examCounts = dbAll<{ variant_role: string; cnt: number }>(
+      db,
+      sql`SELECT variant_role, COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ${c.id} GROUP BY variant_role`,
+    );
+    const origCnt = examCounts.find((r) => r.variant_role === "original")?.cnt ?? 0;
+    const twinCnt = examCounts.find((r) => r.variant_role === "twin")?.cnt ?? 0;
+    const lessonCnt = tableExists(db, "lessons")
+      ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${c.id}`)[0]?.cnt ?? 0
+      : 0;
+
+    return {
+      id: c.id,
+      title: c.title,
+      grade: c.grade,
+      description: c.description,
+      productKind: c.product_kind,
+      targetSegment: c.target_segment,
+      storefrontShelf: c.storefront_shelf,
+      badgeText: c.badge_text,
+      listPriceVnd: c.list_price_vnd > 0 ? c.list_price_vnd : c.price_vnd,
+      priceVnd: c.price_vnd,
+      advancedPriceVnd: c.advanced_price_vnd,
+      earlyUpgradeDiffVnd: c.early_upgrade_diff_vnd || 150_000,
+      lateUpgradeDiffVnd: c.late_upgrade_diff_vnd || 179_000,
+      earlyUpgradeDays: c.early_upgrade_days || 14,
+      duoPriceVnd: c.duo_price_vnd || 0,
+      status: c.status,
+      originalExamCount: origCnt || (c.product_kind === "tripwire_pack" ? 2 : 10),
+      twinExamCount: twinCnt || (c.product_kind === "tripwire_pack" ? 2 : 10),
+      lessonCount: lessonCnt,
+      enrolledTier: enrollmentMap.get(c.id) ?? null,
+    };
+  });
+
+  const rawBundles = dbAll<{
+    id: number;
+    slug: string;
+    title: string;
+    subtitle: string;
+    badge_text: string;
+    grade: string;
+    list_price_vnd: number;
+    price_vnd: number;
+    grant_plus_days: number;
+    is_featured: number;
+    status: "draft" | "published";
+  }>(
+    db,
+    sql`SELECT * FROM product_bundles ORDER BY storefront_order ASC, id ASC`,
+  ).filter((b) => includeDrafts || b.status === "published");
+
+  const bundles: ShowroomBundleCard[] = rawBundles.map((b) => {
+    const items = dbAll<{ course_id: number; granted_tier: string; title: string }>(
+      db,
+      sql`
+        SELECT bi.course_id, bi.granted_tier, COALESCE(c.title, 'Khóa học') AS title
+        FROM product_bundle_items bi
+        LEFT JOIN courses c ON c.id = bi.course_id
+        WHERE bi.bundle_id = ${b.id}
+      `,
+    );
+    return {
+      id: b.id,
+      slug: b.slug,
+      title: b.title,
+      subtitle: b.subtitle,
+      badgeText: b.badge_text,
+      grade: b.grade,
+      listPriceVnd: b.list_price_vnd,
+      priceVnd: b.price_vnd,
+      grantPlusDays: b.grant_plus_days,
+      isFeatured: Boolean(b.is_featured),
+      status: b.status,
+      items: items.map((it) => ({
+        courseId: it.course_id,
+        courseTitle: it.title,
+        grantedTier: it.granted_tier === "basic" ? "basic" : "advanced",
+      })),
+    };
+  });
+
+  const activeTripwire = findActiveTripwireCredit(db, {
+    studentId: opts.studentId,
+    buyerEmail: opts.buyerEmail,
+  });
+
+  return {
+    commerceMode: compliance.commerceMode,
+    bankConfigured: resolveUnifiedOwnerBank(db).configured,
+    activeTripwireCredit: activeTripwire,
+    tripwireCard: cards.find((c) => c.storefrontShelf === "tripwire") ?? null,
+    examPacks: cards.filter((c) => c.storefrontShelf === "exam_10_10"),
+    twoTierCourses: cards.filter((c) => c.storefrontShelf === "sgk_sbt"),
+    bundles,
+  };
+}
+
+export interface ShowroomPreviewQuestion {
+  questionId: number;
+  questionType: "multiple_choice" | "true_false" | "short_answer" | "essay";
+  level: number;
+  contentTier: CourseTier;
+  promptTex: string;
+  sharedStemTex: string;
+  options: string[];
+  answerTex: string;
+  explanationTex: string;
+  solutionVideo: ResolvedQuestionSolutionVideo | null;
+}
+
+/**
+ * Trích xuất tối đa 5 câu làm thử cho InstantPreviewDrawer trên Mặt tiền.
+ * TUYỆT ĐỐI KHÔNG gửi câu thứ 6 trở đi qua mạng để bảo vệ bản quyền bộ đề!
+ */
+export function getShowroomInstantPreview(
+  db: unknown,
+  courseId: number,
+): {
+  courseId: number;
+  title: string;
+  productKind: ProductKind;
+  sampleLessonVideoUrl: string | null;
+  totalQuestionsInFullPack: number;
+  previewQuestions: ShowroomPreviewQuestion[];
+} {
+  ensureCommercialShowroomSchema(db);
+  const course = dbAll<{ id: number; title: string; product_kind: ProductKind }>(
+    db,
+    sql`SELECT id, title, product_kind FROM courses WHERE id = ${courseId} LIMIT 1`,
+  )[0];
+  if (!course) throw new Error("Không tìm thấy gói học cần xem thử.");
+
+  let sampleLessonVideoUrl: string | null = null;
+  const previewQuestions: ShowroomPreviewQuestion[] = [];
+  let totalInPack = 0;
+
+  if (course.product_kind === "exam_pack" || course.product_kind === "tripwire_pack") {
+    const slot = dbAll<{
+      generated_exam_id: number | null;
+      library_exam_id: number | null;
+    }>(
+      db,
+      sql`
+        SELECT generated_exam_id, library_exam_id
+        FROM course_exam_items
+        WHERE course_id = ${courseId}
+        ORDER BY is_free_preview DESC, slot_number ASC
+        LIMIT 1
+      `,
+    )[0];
+
+    if (slot?.generated_exam_id && tableExists(db, "generated_exam_questions")) {
+      totalInPack =
+        dbAll<{ cnt: number }>(
+          db,
+          sql`SELECT COUNT(*) AS cnt FROM generated_exam_questions WHERE exam_id = ${slot.generated_exam_id}`,
+        )[0]?.cnt ?? 0;
+
+      const rawQs = dbAll<{
+        id: number;
+        question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
+        level: number;
+        prompt_tex: string;
+        shared_stem_tex: string;
+        options_json: string;
+        answer_tex: string;
+        explanation_tex: string;
+      }>(
+        db,
+        sql`
+          SELECT bq.id, bq.question_type, bq.level, bq.prompt_tex, bq.shared_stem_tex,
+                 bq.options_json, bq.answer_tex, bq.explanation_tex
+          FROM generated_exam_questions geq
+          INNER JOIN bank_questions bq ON bq.id = geq.bank_question_id
+          WHERE geq.exam_id = ${slot.generated_exam_id}
+          ORDER BY geq.position ASC
+          LIMIT 15
+        `,
+      );
+
+      const videoMap = resolveBankQuestionSolutionVideos(
+        db,
+        rawQs.map((q) => q.id),
+        "preview",
+      );
+      // Ưu tiên lấy 2 câu không có video (câu dễ) + 3 câu có video (câu chốt điểm) để học sinh trải nghiệm đúng triết lý của thầy!
+      const withVid = rawQs.filter((q) => videoMap.has(q.id));
+      const withoutVid = rawQs.filter((q) => !videoMap.has(q.id));
+      const picked = [...withoutVid.slice(0, 2), ...withVid.slice(0, 3)];
+      for (const rem of rawQs) {
+        if (picked.length >= 5) break;
+        if (!picked.some((p) => p.id === rem.id)) picked.push(rem);
+      }
+
+      for (const q of picked.slice(0, 5)) {
+        previewQuestions.push({
+          questionId: q.id,
+          questionType: q.question_type,
+          level: q.level,
+          contentTier: "basic",
+          promptTex: q.prompt_tex,
+          sharedStemTex: q.shared_stem_tex || "",
+          options: safeParseStringArray(q.options_json),
+          answerTex: q.answer_tex,
+          explanationTex: q.explanation_tex,
+          solutionVideo: videoMap.get(q.id) ?? null,
+        });
+      }
+    } else if (slot?.library_exam_id && tableExists(db, "library_exam_questions")) {
+      totalInPack =
+        dbAll<{ cnt: number }>(
+          db,
+          sql`SELECT COUNT(*) AS cnt FROM library_exam_questions WHERE exam_id = ${slot.library_exam_id}`,
+        )[0]?.cnt ?? 0;
+
+      const rawLibQs = dbAll<{
+        id: number;
+        bank_question_id: number | null;
+        question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
+        level: number;
+        prompt_tex: string;
+        shared_stem_tex: string;
+        options_json: string;
+        answer_tex: string;
+        explanation_tex: string;
+      }>(
+        db,
+        sql`
+          SELECT id, bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
+                 options_json, answer_tex, explanation_tex
+          FROM library_exam_questions
+          WHERE exam_id = ${slot.library_exam_id}
+          ORDER BY position ASC
+          LIMIT 5
+        `,
+      );
+      const bankIds = rawLibQs.map((q) => q.bank_question_id).filter((id): id is number => id !== null);
+      const videoMap = resolveBankQuestionSolutionVideos(db, bankIds, "preview");
+      for (const q of rawLibQs.slice(0, 5)) {
+        previewQuestions.push({
+          questionId: q.id,
+          questionType: q.question_type,
+          level: q.level,
+          contentTier: "basic",
+          promptTex: q.prompt_tex,
+          sharedStemTex: q.shared_stem_tex || "",
+          options: safeParseStringArray(q.options_json),
+          answerTex: q.answer_tex,
+          explanationTex: q.explanation_tex,
+          solutionVideo: q.bank_question_id ? (videoMap.get(q.bank_question_id) ?? null) : null,
+        });
+      }
+    }
+  } else {
+    // Khóa học 2 tầng SGK & SBT
+    if (tableExists(db, "lessons")) {
+      const firstLesson = dbAll<{ id: number; video_url: string | null; video_blob_key: string | null }>(
+        db,
+        sql`SELECT id, video_url, video_blob_key FROM lessons WHERE course_id = ${courseId} ORDER BY position ASC, id ASC LIMIT 1`,
+      )[0];
+      if (firstLesson) {
+        sampleLessonVideoUrl = firstLesson.video_blob_key
+          ? `/media/${firstLesson.video_blob_key}`
+          : firstLesson.video_url || null;
+
+        if (tableExists(db, "lesson_bank_items") && tableExists(db, "bank_questions")) {
+          const items = dbAll<{
+            id: number;
+            content_tier: string;
+            question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
+            level: number;
+            prompt_tex: string;
+            shared_stem_tex: string;
+            options_json: string;
+            answer_tex: string;
+            explanation_tex: string;
+          }>(
+            db,
+            sql`
+              SELECT bq.id, lbi.content_tier, bq.question_type, bq.level, bq.prompt_tex,
+                     bq.shared_stem_tex, bq.options_json, bq.answer_tex, bq.explanation_tex
+              FROM lesson_bank_items lbi
+              INNER JOIN bank_questions bq ON bq.id = lbi.bank_question_id
+              WHERE lbi.lesson_id = ${firstLesson.id}
+              ORDER BY lbi.position ASC
+              LIMIT 5
+            `,
+          );
+          const videoMap = resolveBankQuestionSolutionVideos(db, items.map((x) => x.id), "preview");
+          for (const q of items.slice(0, 5)) {
+            previewQuestions.push({
+              questionId: q.id,
+              questionType: q.question_type,
+              level: q.level,
+              contentTier: q.content_tier === "advanced" ? "advanced" : "basic",
+              promptTex: q.prompt_tex,
+              sharedStemTex: q.shared_stem_tex || "",
+              options: safeParseStringArray(q.options_json),
+              answerTex: q.answer_tex,
+              explanationTex: q.explanation_tex,
+              solutionVideo: videoMap.get(q.id) ?? null,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    courseId: course.id,
+    title: course.title,
+    productKind: course.product_kind,
+    sampleLessonVideoUrl,
+    totalQuestionsInFullPack: Math.max(totalInPack, previewQuestions.length),
+    previewQuestions: previewQuestions.slice(0, 5),
+  };
+}
+
+// ===== 6. Không gian học bên trong Gói Đề 10+10 & Khóa 2 Tầng SGK/SBT (2 câu SBT mở thử/chương) =====
+export function getCourseCommercialWorkspace(
+  db: unknown,
+  opts: {
+    courseId: number;
+    studentId: number | null;
+    isOwner: boolean;
+    nowMs?: number;
+  },
+) {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const course = dbAll<{
+    id: number;
+    title: string;
+    grade: string;
+    product_kind: ProductKind;
+    price_vnd: number;
+    advanced_price_vnd: number;
+    early_upgrade_diff_vnd: number;
+    late_upgrade_diff_vnd: number;
+    early_upgrade_days: number;
+  }>(db, sql`SELECT * FROM courses WHERE id = ${opts.courseId} LIMIT 1`)[0];
+  if (!course) throw new Error("Không tìm thấy gói học.");
+
+  let enrolled = opts.isOwner;
+  let enrolledTier: CourseTier | null = opts.isOwner ? "advanced" : null;
+  let isWithinEarlyWindow = false;
+  let earlyDaysRemaining: number | null = null;
+  let upgradePriceVnd = course.late_upgrade_diff_vnd || 179_000;
+
+  if (!opts.isOwner && opts.studentId && tableExists(db, "course_enrollments")) {
+    const enr = dbAll<{
+      enrolled_tier: string;
+      basic_enrolled_at: number | null;
+      created_at: number;
+    }>(
+      db,
+      sql`SELECT enrolled_tier, basic_enrolled_at, created_at FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${course.id} LIMIT 1`,
+    )[0];
+    if (enr) {
+      enrolled = true;
+      enrolledTier = enr.enrolled_tier === "basic" ? "basic" : "advanced";
+      if (enrolledTier === "basic") {
+        const anchor = Number(enr.basic_enrolled_at ?? enr.created_at ?? now);
+        const winMs = (course.early_upgrade_days || 14) * 86_400_000;
+        const elapsed = Math.max(0, now - anchor);
+        isWithinEarlyWindow = elapsed <= winMs;
+        earlyDaysRemaining = isWithinEarlyWindow ? Math.max(1, Math.ceil((winMs - elapsed) / 86_400_000)) : 0;
+        upgradePriceVnd = isWithinEarlyWindow
+          ? course.early_upgrade_diff_vnd || 150_000
+          : course.late_upgrade_diff_vnd || 179_000;
+      }
+    }
+  }
+
+  // Danh sách cặp Đề gốc & Đề đổi số 1-1
+  const rawSlots = dbAll<{
+    id: number;
+    slot_number: number;
+    variant_role: string;
+    title_override: string;
+    generated_exam_id: number | null;
+    library_exam_id: number | null;
+    share_link_id: number | null;
+    duration_minutes: number;
+    exam_flavor: ExamFlavor;
+    is_free_preview: number;
+  }>(
+    db,
+    sql`SELECT * FROM course_exam_items WHERE course_id = ${course.id} ORDER BY slot_number ASC, variant_role DESC`,
+  );
+
+  const slotMap = new Map<
+    number,
+    {
+      slotNumber: number;
+      original: {
+        itemId: number;
+        title: string;
+        shareToken: string | null;
+        durationMinutes: number;
+        examFlavor: ExamFlavor;
+      } | null;
+      twin: {
+        itemId: number;
+        title: string;
+        shareToken: string | null;
+        durationMinutes: number;
+        examFlavor: ExamFlavor;
+      } | null;
+    }
+  >();
+
+  for (const s of rawSlots) {
+    if (!slotMap.has(s.slot_number)) {
+      slotMap.set(s.slot_number, { slotNumber: s.slot_number, original: null, twin: null });
+    }
+    const entry = slotMap.get(s.slot_number)!;
+    let shareToken: string | null = null;
+    if (enrolled && s.share_link_id && tableExists(db, "exam_share_links")) {
+      shareToken =
+        dbAll<{ token: string }>(
+          db,
+          sql`SELECT token FROM exam_share_links WHERE id = ${s.share_link_id} LIMIT 1`,
+        )[0]?.token ?? null;
+    }
+    const fallbackTitle =
+      s.variant_role === "twin"
+        ? `Đề tương tự đổi số ${String(s.slot_number).padStart(2, "0")}B`
+        : `Đề chuẩn thực chiến ${String(s.slot_number).padStart(2, "0")}`;
+    const resolved = {
+      itemId: s.id,
+      title: s.title_override || fallbackTitle,
+      shareToken,
+      durationMinutes: s.duration_minutes,
+      examFlavor: s.exam_flavor,
+    };
+    if (s.variant_role === "twin") entry.twin = resolved;
+    else entry.original = resolved;
+  }
+
+  // Danh sách bài tập theo tầng cho từng lesson (SGK vs SBT — mở 2 câu SBT đầu tiên làm thử cho gói basic)
+  const lessonItemsByLesson: Record<
+    number,
+    {
+      basicQuestions: Array<{
+        questionId: number;
+        sectionKind: string;
+        questionType: string;
+        promptTex: string;
+        options: string[];
+        answerTex: string;
+        explanationTex: string;
+      }>;
+      advancedPreviewAndUnlocked: Array<{
+        questionId: number;
+        sectionKind: string;
+        questionType: string;
+        promptTex: string;
+        options: string[];
+        answerTex: string;
+        explanationTex: string;
+        isFreeSample: boolean;
+      }>;
+      lockedAdvancedCount: number;
+    }
+  > = {};
+
+  if (course.product_kind === "course_2tier" && enrolled && tableExists(db, "lessons") && tableExists(db, "lesson_bank_items")) {
+    const lessons = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM lessons WHERE course_id = ${course.id} ORDER BY position ASC, id ASC`,
+    );
+    let freeSbtGrantedInCourse = 0;
+    for (const les of lessons) {
+      const rows = dbAll<{
+        bank_question_id: number;
+        content_tier: string;
+        section_kind: string;
+        is_free_preview: number;
+        question_type: string;
+        prompt_tex: string;
+        options_json: string;
+        answer_tex: string;
+        explanation_tex: string;
+      }>(
+        db,
+        sql`
+          SELECT lbi.bank_question_id, lbi.content_tier, lbi.section_kind, lbi.is_free_preview,
+                 bq.question_type, bq.prompt_tex, bq.options_json, bq.answer_tex, bq.explanation_tex
+          FROM lesson_bank_items lbi
+          INNER JOIN bank_questions bq ON bq.id = lbi.bank_question_id
+          WHERE lbi.lesson_id = ${les.id}
+          ORDER BY lbi.position ASC, lbi.id ASC
+        `,
+      );
+      const basicQs: typeof lessonItemsByLesson[number]["basicQuestions"] = [];
+      const advQs: typeof lessonItemsByLesson[number]["advancedPreviewAndUnlocked"] = [];
+      let lockedAdv = 0;
+
+      for (const r of rows) {
+        if (r.content_tier !== "advanced") {
+          basicQs.push({
+            questionId: r.bank_question_id,
+            sectionKind: r.section_kind,
+            questionType: r.question_type,
+            promptTex: r.prompt_tex,
+            options: safeParseStringArray(r.options_json),
+            answerTex: r.answer_tex,
+            explanationTex: r.explanation_tex,
+          });
+        } else {
+          const allowAsSample = Boolean(r.is_free_preview) || freeSbtGrantedInCourse < 2;
+          if (enrolledTier === "advanced" || allowAsSample) {
+            if (enrolledTier !== "advanced" && allowAsSample) {
+              freeSbtGrantedInCourse += 1;
+            }
+            advQs.push({
+              questionId: r.bank_question_id,
+              sectionKind: r.section_kind,
+              questionType: r.question_type,
+              promptTex: r.prompt_tex,
+              options: safeParseStringArray(r.options_json),
+              answerTex: r.answer_tex,
+              explanationTex: r.explanation_tex,
+              isFreeSample: enrolledTier !== "advanced",
+            });
+          } else {
+            lockedAdv += 1;
+          }
+        }
+      }
+
+      lessonItemsByLesson[les.id] = {
+        basicQuestions: basicQs,
+        advancedPreviewAndUnlocked: advQs,
+        lockedAdvancedCount: lockedAdv,
+      };
+    }
+  }
+
+  return {
+    courseId: course.id,
+    title: course.title,
+    productKind: course.product_kind,
+    enrolled,
+    enrolledTier,
+    upgradeOffer:
+      enrolled && enrolledTier === "basic" && course.product_kind === "course_2tier"
+        ? {
+            upgradePriceVnd,
+            isWithinEarlyWindow,
+            earlyDaysRemaining,
+          }
+        : null,
+    examSlots: [...slotMap.values()].sort((a, b) => a.slotNumber - b.slotNumber),
+    lessonItemsByLesson,
+  };
+}
+
+/**
+ * Gắn một đề (generated hoặc library) vào khe Gói Đề 10+10 và tự tạo exam_share_links bảo vệ theo required_course_id.
+ */
+export function linkExamToCoursePackSlot(
+  db: unknown,
+  opts: {
+    courseId: number;
+    slotNumber: number;
+    variantRole: "original" | "twin";
+    sourceKind: "generated" | "library";
+    examId: number;
+    titleOverride?: string;
+    durationMinutes?: number;
+    examFlavor?: ExamFlavor;
+    isFreePreview?: boolean;
+    nowMs?: number;
+  },
+): { slotItemId: number; shareLinkId: number; shareToken: string } {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const duration = opts.durationMinutes ?? 90;
+  const token = `pk_${opts.courseId}_${opts.slotNumber}${opts.variantRole === "twin" ? "b" : "a"}_${randomBytes(6).toString("hex")}`;
+
+  dbRun(
+    db,
+    sql`
+      INSERT INTO exam_share_links (
+        exam_id, library_exam_id, token, enabled, shuffle_questions, shuffle_options,
+        monitor_tab_switch, duration_minutes, result_visibility, show_answers, hide_wrong_answers,
+        access_mode, formula_gate_mode, is_self_service, owner_id, created_at, required_course_id
+      ) VALUES (
+        ${opts.sourceKind === "generated" ? opts.examId : null},
+        ${opts.sourceKind === "library" ? opts.examId : null},
+        ${token}, 1, 0, 0, 0, ${duration}, 'immediate', 1, 0,
+        'registered', 'off', 0, 0, ${now}, ${opts.courseId}
+      )
+    `,
+  );
+  const shareLinkId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+  dbRun(
+    db,
+    sql`
+      INSERT INTO course_exam_items (
+        course_id, slot_number, variant_role, title_override,
+        generated_exam_id, library_exam_id, share_link_id,
+        duration_minutes, exam_flavor, is_free_preview, created_at, updated_at
+      ) VALUES (
+        ${opts.courseId}, ${opts.slotNumber}, ${opts.variantRole}, ${(opts.titleOverride ?? "").trim()},
+        ${opts.sourceKind === "generated" ? opts.examId : null},
+        ${opts.sourceKind === "library" ? opts.examId : null},
+        ${shareLinkId}, ${duration}, ${opts.examFlavor ?? "tn_thpt"},
+        ${opts.isFreePreview ? 1 : 0}, ${now}, ${now}
+      )
+      ON CONFLICT(course_id, slot_number, variant_role) DO UPDATE SET
+        title_override = excluded.title_override,
+        generated_exam_id = excluded.generated_exam_id,
+        library_exam_id = excluded.library_exam_id,
+        share_link_id = excluded.share_link_id,
+        duration_minutes = excluded.duration_minutes,
+        exam_flavor = excluded.exam_flavor,
+        is_free_preview = excluded.is_free_preview,
+        updated_at = excluded.updated_at
+    `,
+  );
+  const slotItemId =
+    dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM course_exam_items WHERE course_id = ${opts.courseId} AND slot_number = ${opts.slotNumber} AND variant_role = ${opts.variantRole} LIMIT 1`,
+    )[0]?.id ?? 0;
+
+  return { slotItemId, shareLinkId, shareToken: token };
+}
+
+/**
+ * Kiểm tra quyền mở link đề thuộc Gói Đề trả phí (chống chia sẻ lậu link /e/:token ra nhóm ngoài).
+ */
+export function assertStudentCanAccessProtectedShareLink(
+  db: unknown,
+  opts: { linkId: number; studentId: number | null; isOwnerOrTeacher: boolean },
+): void {
+  if (opts.isOwnerOrTeacher) return;
+  if (!tableExists(db, "exam_share_links")) return;
+  const row = dbAll<{ required_course_id: number | null }>(
+    db,
+    sql`SELECT required_course_id FROM exam_share_links WHERE id = ${opts.linkId} LIMIT 1`,
+  )[0];
+  if (!row || !row.required_course_id) return;
+  if (!opts.studentId) {
+    throw new Error("Đề thực chiến này thuộc Gói luyện đề trả phí — em hãy đăng nhập bằng tài khoản đã mở gói để vào làm bài nhé.");
+  }
+  const enr = dbAll<{ id: number }>(
+    db,
+    sql`SELECT id FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${row.required_course_id} LIMIT 1`,
+  )[0];
+  if (!enr) {
+    throw new Error("Tài khoản của em chưa mở Gói luyện đề chứa bài thi này. Hãy mở khóa gói trên Mặt tiền để làm trọn bộ nhé.");
+  }
+}
+
+// ===== 7. Công cụ Admin Nhân Bản Đề Song Sinh (Đổi Số 1-1) =====
+export interface SourceQuestionForSwap {
+  sourceBankQuestionId: number;
+  position: number;
+  grade: string;
+  lesson: string;
+  questionType: "multiple_choice" | "true_false" | "short_answer" | "essay";
+  level: number;
+  promptTex: string;
+  sharedStemTex: string;
+  options: string[];
+  answerTex: string;
+  explanationTex: string;
+  casioSkillCodesJson: string;
+}
+
+export interface SwappedQuestionDraft {
+  sourceBankQuestionId: number;
+  position: number;
+  promptTex: string;
+  sharedStemTex: string;
+  options: string[];
+  answerTex: string;
+  explanationTex: string;
+}
+
+export function groupQuestionsBySharedStem(
+  questions: SourceQuestionForSwap[],
+): SourceQuestionForSwap[][] {
+  const clusters: SourceQuestionForSwap[][] = [];
+  for (const q of questions) {
+    const stem = q.sharedStemTex.trim();
+    const prev = clusters[clusters.length - 1];
+    if (stem && prev && prev[0]?.sharedStemTex.trim() === stem) {
+      prev.push(q);
+    } else {
+      clusters.push([q]);
+    }
+  }
+  return clusters;
+}
+
+export function validateSwappedQuestionDraft(
+  src: SourceQuestionForSwap,
+  draft: SwappedQuestionDraft,
+  examFlavor: ExamFlavor = "tn_thpt",
+): { ok: boolean; issue: string | null } {
+  if (!draft.promptTex.trim()) return { ok: false, issue: "Đề bài đổi số bị rỗng." };
+  if (src.questionType === "multiple_choice") {
+    if (draft.options.length !== 4 || draft.options.some((o) => !o.trim())) {
+      return { ok: false, issue: "Câu trắc nghiệm đổi số phải có đủ 4 lựa chọn không rỗng." };
+    }
+    const uniq = new Set(draft.options.map((o) => o.trim()));
+    if (uniq.size < 4) {
+      return { ok: false, issue: "Các phương án nhiễu của câu đổi số bị trùng nhau." };
+    }
+    if (!["A", "B", "C", "D"].includes(draft.answerTex.trim().toUpperCase())) {
+      return { ok: false, issue: "Đáp án trắc nghiệm phải là A, B, C hoặc D." };
+    }
+  } else if (src.questionType === "true_false") {
+    if (draft.options.length !== 4) {
+      return { ok: false, issue: "Câu Đúng/Sai phải có đủ 4 mệnh đề a, b, c, d." };
+    }
+  } else if (src.questionType === "short_answer") {
+    const ans = draft.answerTex.trim();
+    if (!ans) return { ok: false, issue: "Câu trả lời ngắn thiếu đáp án." };
+    const maxLen = examFlavor === "sat_math" ? 6 : 4;
+    if (ans.length > maxLen) {
+      return { ok: false, issue: `Đáp án trả lời ngắn "${ans}" dài quá ${maxLen} ô ký tự.` };
+    }
+  }
+  return { ok: true, issue: null };
+}
+
+export function persistClonedNumberSwapExam(
+  db: unknown,
+  opts: {
+    sourceExamTitle: string;
+    grade: string;
+    durationMinutes: number;
+    targetTitle?: string;
+    examFlavor?: ExamFlavor;
+    sources: SourceQuestionForSwap[];
+    swapped: SwappedQuestionDraft[];
+    autoLinkCourseId?: number;
+    slotNumber?: number;
+    approveImmediately?: boolean;
+    nowMs?: number;
+  },
+): {
+  newGeneratedExamId: number;
+  questionCount: number;
+  warningCount: number;
+  linkedSlotItemId: number | null;
+} {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const statusVal = opts.approveImmediately ? "approved" : "draft";
+  const swapByPos = new Map(opts.swapped.map((s) => [s.position, s]));
+
+  const newTitle = (opts.targetTitle ?? "").trim() || `${opts.sourceExamTitle} (Đề Song Sinh Đổi Số)`;
+  dbRun(
+    db,
+    sql`
+      INSERT INTO generated_exams (
+        matrix_id, title, grade, duration_minutes, version_code, published,
+        owner_id, lineage_kind, practice_lesson, created_at
+      ) VALUES (
+        NULL, ${newTitle}, ${opts.grade || "Lớp 12"}, ${opts.durationMinutes || 90}, 'TWIN', ${opts.approveImmediately ? 1 : 0},
+        0, 'root', '', ${now}
+      )
+    `,
+  );
+  const newExamId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+  let warningCount = 0;
+  for (const src of opts.sources) {
+    const draft = swapByPos.get(src.position);
+    if (!draft) throw new Error(`Thiếu dữ liệu câu đổi số tại vị trí câu ${src.position}.`);
+    const check = validateSwappedQuestionDraft(src, draft, opts.examFlavor ?? "tn_thpt");
+    if (!check.ok) warningCount += 1;
+
+    dbRun(
+      db,
+      sql`
+        INSERT INTO bank_questions (
+          grade, lesson, question_type, level, prompt_tex, options_json,
+          answer_tex, explanation_tex, tags, status, visibility,
+          shared_stem_tex, has_casio_guide, casio_skill_codes,
+          owner_id, parent_question_id, created_at, updated_at
+        ) VALUES (
+          ${src.grade}, ${src.lesson}, ${src.questionType}, ${src.level},
+          ${draft.promptTex}, ${JSON.stringify(draft.options)},
+          ${draft.answerTex.trim()}, ${draft.explanationTex},
+          ${check.issue ? `twin_swap,can_kiem_tra:${check.issue}` : "twin_swap"},
+          ${statusVal}, 'private',
+          ${draft.sharedStemTex || ""}, 0, ${src.casioSkillCodesJson || "[]"},
+          0, ${src.sourceBankQuestionId}, ${now}, ${now}
+        )
+      `,
+    );
+    const newBankQId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+    dbRun(
+      db,
+      sql`
+        INSERT INTO generated_exam_questions (exam_id, bank_question_id, position, option_order_json)
+        VALUES (${newExamId}, ${newBankQId}, ${src.position}, '[0,1,2,3]')
+      `,
+    );
+  }
+
+  let linkedSlotItemId: number | null = null;
+  if (opts.autoLinkCourseId && opts.slotNumber) {
+    const linked = linkExamToCoursePackSlot(db, {
+      courseId: opts.autoLinkCourseId,
+      slotNumber: opts.slotNumber,
+      variantRole: "twin",
+      sourceKind: "generated",
+      examId: newExamId,
+      durationMinutes: opts.durationMinutes,
+      examFlavor: opts.examFlavor,
+      nowMs: now,
+    });
+    linkedSlotItemId = linked.slotItemId;
+  }
+
+  return {
+    newGeneratedExamId: newExamId,
+    questionCount: opts.sources.length,
+    warningCount,
+    linkedSlotItemId,
+  };
+}
+
+// ===== 8. SEO Google Tự động (/robots.txt & /sitemap.xml) =====
+export function buildDynamicRobotsTxt(origin: string): string {
+  const base = origin.replace(/\/+$/, "");
+  return [
+    "User-agent: *",
+    "Allow: /",
+    "Allow: /bang-gia",
+    "Allow: /luyen-bam-may",
+    "Allow: /chinh-sach/",
+    "Allow: /s/",
+    "Disallow: /owner/",
+    "Disallow: /actions",
+    "Disallow: /api/",
+    "Disallow: /sepay-webhook",
+    "Disallow: /casio-proxy/",
+    `Sitemap: ${base}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+export function buildDynamicSitemapXml(db: unknown, origin: string): string {
+  ensureCommercialShowroomSchema(db);
+  const base = origin.replace(/\/+$/, "");
+  const urls: string[] = [
+    `${base}/`,
+    `${base}/bang-gia`,
+    `${base}/luyen-bam-may`,
+    `${base}/chinh-sach/bao-ve-du-lieu-ca-nhan`,
+    `${base}/chinh-sach/dieu-khoan-giao-dich`,
+    `${base}/chinh-sach/thanh-toan`,
+    `${base}/chinh-sach/hoan-tien-huy-goi`,
+  ];
+
+  if (tableExists(db, "casio_skills")) {
+    const skills = dbAll<{ code: string }>(
+      db,
+      sql`SELECT code FROM casio_skills WHERE access_tier IN ('storefront', 'free_member') ORDER BY id ASC LIMIT 100`,
+    );
+    for (const sk of skills) {
+      urls.push(`${base}/s/casio/${encodeURIComponent(sk.code)}`);
+    }
+  }
+  if (tableExists(db, "library_exams")) {
+    const exams = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM library_exams WHERE visibility = 'public' AND status = 'published' ORDER BY id DESC LIMIT 200`,
+    );
+    for (const ex of exams) {
+      urls.push(`${base}/s/exam/${ex.id}`);
+    }
+  }
+
+  const escXml = (u: string) =>
+    u.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    urls.map((u) => `  <url><loc>${escXml(u)}</loc></url>`).join("\n") +
+    `\n</urlset>\n`
+  );
+}
+
+function safeParseStringArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? ""));
+  } catch {}
+  return [];
+}
+
+
+// ============================================================================
+// PHỄU THU HÚT HỌC SINH 2K9: ĐĂNG KÝ NHẬN EMAIL NHẮC LỊCH MỞ CỔNG THI 2027
+// ============================================================================
+
+export type ExamAlertTrackKey = "vact" | "hsca" | "sat" | "tot_nghiep";
+
+export const EXAM_ALERT_TRACK_CATALOG: Record<
+  ExamAlertTrackKey,
+  {
+    key: ExamAlertTrackKey;
+    title: string;
+    shortLabel: string;
+    scheduleSummary: string;
+    portalUrl: string;
+    portalLabel: string;
+  }
+> = {
+  vact: {
+    key: "vact",
+    title: "ĐGNL ĐHQG TP.HCM (V-ACT 2027 — Đợt 1 & Đợt 2)",
+    shortLabel: "V-ACT ĐHQG-HCM",
+    scheduleSummary:
+      "Đợt 1 mở đăng ký 22/01–12/02/2027 (thi 28/03/2027); Đợt 2 mở đăng ký 12/04–22/04/2027 (thi 23/05/2027)",
+    portalUrl: "https://thinangluc.vnuhcm.edu.vn",
+    portalLabel: "Cổng đăng ký V-ACT (ĐHQG-HCM)",
+  },
+  hsca: {
+    key: "hsca",
+    title: "ĐGNL Chuyên biệt ĐH Sư phạm TP.HCM (H-SCA 2027)",
+    shortLabel: "H-SCA ĐHSP TP.HCM",
+    scheduleSummary:
+      "Bắn thông báo ngay trong ngày ĐHSP TP.HCM công bố lịch mở cổng chính thức các đợt dự kiến tháng 4–5/2027",
+    portalUrl: "https://dgnl.hcmue.edu.vn",
+    portalLabel: "Cổng H-SCA (ĐHSP TP.HCM)",
+  },
+  sat: {
+    key: "sat",
+    title: "Digital SAT 2027 (College Board — Đợt Xuân & Hè)",
+    shortLabel: "Digital SAT 2027",
+    scheduleSummary:
+      "Đợt 06/03/2027 (hạn ĐK chuẩn 19/02/2027), Đợt 01/05/2027 (hạn 16/04/2027) và Đợt 05/06/2027 (hạn 21/05/2027)",
+    portalUrl: "https://satsuite.collegeboard.org/sat/dates-deadlines",
+    portalLabel: "Cổng đăng ký SAT (College Board)",
+  },
+  tot_nghiep: {
+    key: "tot_nghiep",
+    title: "Kỳ thi Tốt nghiệp THPT 2027 (11–12/06/2027 dự kiến)",
+    shortLabel: "Tốt nghiệp THPT 2027",
+    scheduleSummary:
+      "Nhắc mở cổng đăng ký trực tuyến trên Hệ thống Quản lý thi Bộ GD&ĐT (dự kiến cuối T4 – đầu T5/2027) & trước ngày thi 7 ngày",
+    portalUrl: "https://thisinh.thitotnghiepthpt.edu.vn",
+    portalLabel: "Cổng đăng ký dự thi Bộ GD&ĐT",
+  },
+};
+
+const VALID_ALERT_KEYS: ExamAlertTrackKey[] = ["vact", "hsca", "sat", "tot_nghiep"];
+
+function examAlertHmacSecret(): string {
+  return (
+    process.env.EXAM_ALERT_HMAC_SECRET ||
+    process.env.SOLUTION_STREAM_SECRET ||
+    process.env.OWNER_SESSION_SECRET ||
+    "hocgihocdi-exam-alert-hmac-2027"
+  );
+}
+
+export function buildExamAlertUnsubscribeToken(email: string): string {
+  const clean = normalizeEmailAddr(email);
+  return createHmac("sha256", examAlertHmacSecret())
+    .update(`unsub:${clean}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+export function buildExamAlertUnsubscribeUrl(email: string, origin = "https://hocgihocdi.online"): string {
+  const clean = normalizeEmailAddr(email);
+  const base = origin.replace(/\/+$/, "");
+  const token = buildExamAlertUnsubscribeToken(clean);
+  return `${base}/api/exam-alerts/unsubscribe?email=${encodeURIComponent(clean)}&token=${encodeURIComponent(token)}`;
+}
+
+export async function subscribeExamRegistrationAlert(
+  db: unknown,
+  opts: {
+    email: string;
+    studentName?: string;
+    grade?: string;
+    examKeys: string[];
+    personalDataConsent: boolean;
+    sourceTag?: string;
+    origin?: string;
+    nowMs?: number;
+  },
+): Promise<{
+  ok: true;
+  subscriberId: number;
+  isNew: boolean;
+  subscribedExams: ExamAlertTrackKey[];
+  totalActiveSubscribers: number;
+}> {
+  ensureCommercialShowroomSchema(db);
+  if (!opts.personalDataConsent) {
+    throw new Error(
+      "Em cần tích ô đồng ý nhận email nhắc lịch theo Chính sách bảo vệ dữ liệu cá nhân trước khi đăng ký.",
+    );
+  }
+  const cleanEmail = normalizeEmailAddr(opts.email);
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("Vui lòng nhập địa chỉ email hợp lệ (ví dụ: minhkhoi2k9@gmail.com).");
+  }
+  const normalizedKeys = Array.from(
+    new Set(
+      (opts.examKeys || []).filter((k): k is ExamAlertTrackKey =>
+        VALID_ALERT_KEYS.includes(k as ExamAlertTrackKey),
+      ),
+    ),
+  );
+  if (normalizedKeys.length === 0) {
+    throw new Error("Vui lòng chọn ít nhất 1 kỳ thi muốn nhận email nhắc lịch mở cổng.");
+  }
+
+  const nowMs = opts.nowMs ?? Date.now();
+  const cleanName = (opts.studentName ?? "").trim().slice(0, 120);
+  const cleanGrade = (opts.grade ?? "12_2k9").trim().slice(0, 40) || "12_2k9";
+  const cleanSource = (opts.sourceTag ?? "exam_countdown_2k9").trim().slice(0, 60);
+  const unsubToken = buildExamAlertUnsubscribeToken(cleanEmail);
+  const keysJson = JSON.stringify(normalizedKeys);
+
+  const existing = dbAll<{
+    id: number;
+    exam_keys_json: string;
+    status: string;
+    welcome_sent_at: number | null;
+  }>(
+    db,
+    sql`SELECT id, exam_keys_json, status, welcome_sent_at FROM exam_alert_subscribers WHERE email = ${cleanEmail} LIMIT 1`,
+  )[0];
+
+  let subscriberId = 0;
+  const isNew = !existing;
+  const tracksChanged =
+    !existing || existing.status !== "active" || existing.exam_keys_json !== keysJson;
+
+  if (!existing) {
+    dbRun(
+      db,
+      sql`
+        INSERT INTO exam_alert_subscribers (
+          email, student_name, grade, exam_keys_json, consent_accepted, consent_at,
+          status, source_tag, unsubscribe_token, welcome_sent_at, created_at, updated_at
+        ) VALUES (
+          ${cleanEmail}, ${cleanName}, ${cleanGrade}, ${keysJson}, 1, ${nowMs},
+          'active', ${cleanSource}, ${unsubToken}, ${nowMs}, ${nowMs}, ${nowMs}
+        )
+      `,
+    );
+    const inserted = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM exam_alert_subscribers WHERE email = ${cleanEmail} LIMIT 1`,
+    )[0];
+    subscriberId = inserted?.id ?? 0;
+  } else {
+    subscriberId = existing.id;
+    dbRun(
+      db,
+      sql`
+        UPDATE exam_alert_subscribers
+        SET student_name = CASE WHEN ${cleanName} <> '' THEN ${cleanName} ELSE student_name END,
+            grade = ${cleanGrade},
+            exam_keys_json = ${keysJson},
+            consent_accepted = 1,
+            consent_at = ${nowMs},
+            status = 'active',
+            unsubscribe_token = ${unsubToken},
+            updated_at = ${nowMs}
+        WHERE id = ${existing.id}
+      `,
+    );
+  }
+
+  if (tracksChanged) {
+    const origin = opts.origin || process.env.PUBLIC_SITE_URL || "https://hocgihocdi.online";
+    const tracks = normalizedKeys.map((k) => {
+      const cat = EXAM_ALERT_TRACK_CATALOG[k];
+      return {
+        key: cat.key,
+        title: cat.title,
+        scheduleSummary: cat.scheduleSummary,
+        portalUrl: cat.portalUrl,
+      };
+    });
+    await sendExamAlertWelcomeEmail({
+      email: cleanEmail,
+      studentName: cleanName,
+      tracks,
+      unsubscribeUrl: buildExamAlertUnsubscribeUrl(cleanEmail, origin),
+      siteOrigin: origin,
+    }).catch(() => undefined);
+
+    dbRun(
+      db,
+      sql`UPDATE exam_alert_subscribers SET welcome_sent_at = ${nowMs} WHERE id = ${subscriberId}`,
+    );
+  }
+
+  const countRow = dbAll<{ c: number }>(
+    db,
+    sql`SELECT COUNT(*) AS c FROM exam_alert_subscribers WHERE status = 'active'`,
+  )[0];
+
+  return {
+    ok: true,
+    subscriberId,
+    isNew,
+    subscribedExams: normalizedKeys,
+    totalActiveSubscribers: Number(countRow?.c ?? 1),
+  };
+}
+
+export function unsubscribeExamAlertByToken(
+  db: unknown,
+  opts: { email: string; token: string; nowMs?: number },
+): { ok: boolean; message: string } {
+  ensureCommercialShowroomSchema(db);
+  const cleanEmail = normalizeEmailAddr(opts.email);
+  if (!cleanEmail || !opts.token) {
+    return { ok: false, message: "Liên kết hủy đăng ký không hợp lệ." };
+  }
+  const expected = buildExamAlertUnsubscribeToken(cleanEmail);
+  if (opts.token.trim() !== expected) {
+    return { ok: false, message: "Mã xác thực hủy đăng ký không khớp." };
+  }
+  const nowMs = opts.nowMs ?? Date.now();
+  dbRun(
+    db,
+    sql`
+      UPDATE exam_alert_subscribers
+      SET status = 'unsubscribed', updated_at = ${nowMs}
+      WHERE email = ${cleanEmail}
+    `,
+  );
+  return {
+    ok: true,
+    message: `Đã hủy nhận email nhắc lịch thi cho địa chỉ ${cleanEmail}. Em có thể bật lại bất cứ lúc nào trên hocgihocdi.online.`,
+  };
+}
+
+export interface ExamRegistrationMilestoneDef {
+  milestoneKey: string;
+  dateIso: string; // YYYY-MM-DD (giờ Việt Nam)
+  examKey: ExamAlertTrackKey;
+  headline: string;
+  bodyText: string;
+}
+
+export const EXAM_REGISTRATION_ALERT_MILESTONES: ExamRegistrationMilestoneDef[] = [
+  {
+    milestoneKey: "vact1_2027_open_minus_3d",
+    dateIso: "2027-01-19",
+    examKey: "vact",
+    headline: "Còn 3 ngày mở cổng đăng ký ĐGNL ĐHQG-HCM (V-ACT 2027 — Đợt 1)",
+    bodyText:
+      "Cổng đăng ký V-ACT Đợt 1 sẽ chính thức mở từ ngày 22/01/2027 đến 12/02/2027 (ngày thi 28/03/2027). Em chuẩn bị sẵn ảnh thẻ, CCCD và email cá nhân để đăng ký sớm nhé!",
+  },
+  {
+    milestoneKey: "vact1_2027_open_day",
+    dateIso: "2027-01-22",
+    examKey: "vact",
+    headline: "HÔM NAY mở cổng đăng ký V-ACT 2027 — Đợt 1 (ĐHQG TP.HCM)",
+    bodyText:
+      "Cổng thinangluc.vnuhcm.edu.vn đã mở nhận đăng ký Đợt 1 (tới 12/02/2027). Lưu ý sau khi chọn địa điểm thi, em nhớ hoàn tất bước đóng lệ phí 360.000đ và kiểm tra trạng thái Đã thanh toán!",
+  },
+  {
+    milestoneKey: "vact1_2027_close_minus_2d",
+    dateIso: "2027-02-10",
+    examKey: "vact",
+    headline: "Còn 48 giờ khóa cổng đăng ký & đóng lệ phí V-ACT 2027 — Đợt 1",
+    bodyText:
+      "Hạn chót đăng ký V-ACT Đợt 1 là ngày 12/02/2027. Em đăng nhập lại cổng ĐHQG-HCM kiểm tra chắc chắn hồ sơ đã ở trạng thái hoàn tất thanh toán nhé!",
+  },
+  {
+    milestoneKey: "sat_mar_2027_close_minus_3d",
+    dateIso: "2027-02-16",
+    examKey: "sat",
+    headline: "Còn 3 ngày hết hạn đăng ký chuẩn Digital SAT đợt 06/03/2027",
+    bodyText:
+      "Hạn đăng ký chuẩn (không mất phí đăng ký muộn) cho kỳ thi Digital SAT ngày 06/03/2027 sẽ đóng vào ngày 19/02/2027 trên cổng College Board.",
+  },
+  {
+    milestoneKey: "sat_mar_2027_close_day",
+    dateIso: "2027-02-19",
+    examKey: "sat",
+    headline: "Hôm nay hạn chót đăng ký chuẩn Digital SAT đợt 06/03/2027",
+    bodyText:
+      "Hôm nay (19/02/2027) là hạn cuối đăng ký chuẩn kỳ thi Digital SAT ngày 06/03/2027 trước khi chuyển sang khung phí đăng ký muộn.",
+  },
+  {
+    milestoneKey: "vact2_2027_open_minus_3d",
+    dateIso: "2027-04-09",
+    examKey: "vact",
+    headline: "Còn 3 ngày mở cổng đăng ký V-ACT 2027 — Đợt 2 (ĐHQG TP.HCM)",
+    bodyText:
+      "Đợt 2 V-ACT 2027 mở đăng ký từ 12/04 đến 22/04/2027 (thi ngày 23/05/2027) — cơ hội vàng để cải thiện điểm số xét tuyển đại học!",
+  },
+  {
+    milestoneKey: "vact2_2027_open_day",
+    dateIso: "2027-04-12",
+    examKey: "vact",
+    headline: "HÔM NAY mở cổng đăng ký V-ACT 2027 — Đợt 2 (12/04–22/04/2027)",
+    bodyText:
+      "Cổng đăng ký V-ACT Đợt 2 đã mở trên thinangluc.vnuhcm.edu.vn và chỉ kéo dài 11 ngày (tới 22/04/2027). Em vào hoàn tất hồ sơ sớm nhé!",
+  },
+  {
+    milestoneKey: "sat_may_2027_close_minus_3d",
+    dateIso: "2027-04-13",
+    examKey: "sat",
+    headline: "Còn 3 ngày hết hạn đăng ký chuẩn Digital SAT đợt 01/05/2027",
+    bodyText:
+      "Hạn đăng ký chuẩn cho kỳ thi Digital SAT ngày 01/05/2027 là ngày 16/04/2027 trên College Board.",
+  },
+  {
+    milestoneKey: "vact2_2027_close_minus_2d",
+    dateIso: "2027-04-20",
+    examKey: "vact",
+    headline: "Còn 48 giờ khóa cổng đăng ký V-ACT 2027 — Đợt 2",
+    bodyText:
+      "Cổng đăng ký V-ACT Đợt 2 sẽ đóng vào ngày 22/04/2027. Em kiểm tra lại biên lai đóng lệ phí trên hệ thống ĐHQG-HCM nhé!",
+  },
+  {
+    milestoneKey: "sat_jun_2027_close_minus_3d",
+    dateIso: "2027-05-18",
+    examKey: "sat",
+    headline: "Còn 3 ngày hết hạn đăng ký chuẩn Digital SAT đợt 05/06/2027",
+    bodyText:
+      "Hạn đăng ký chuẩn cho kỳ thi Digital SAT ngày 05/06/2027 đóng vào ngày 21/05/2027.",
+  },
+  {
+    milestoneKey: "tot_nghiep_2027_exam_minus_7d",
+    dateIso: "2027-06-04",
+    examKey: "tot_nghiep",
+    headline: "Còn 7 ngày tới Kỳ thi Tốt nghiệp THPT 2027 (11–12/06/2027 dự kiến)",
+    bodyText:
+      "Chỉ còn 1 tuần nước rút trước kỳ thi Tốt nghiệp THPT 2027! Em kiểm tra lại Giấy báo dự thi trên thisinh.thitotnghiepthpt.edu.vn và rà lại các câu chốt điểm nhé.",
+  },
+];
+
+function vietnamDateIso(nowMs: number): string {
+  const vn = new Date(nowMs + 7 * 3600 * 1000);
+  const y = vn.getUTCFullYear();
+  const m = String(vn.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(vn.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export async function processDueExamRegistrationAlerts(
+  db: unknown,
+  opts?: { targetDateIso?: string; origin?: string; nowMs?: number },
+): Promise<{ checkedDateIso: string; sentCount: number; matchedMilestones: string[] }> {
+  ensureCommercialShowroomSchema(db);
+  const nowMs = opts?.nowMs ?? Date.now();
+  const dateIso = opts?.targetDateIso || vietnamDateIso(nowMs);
+  const dueMilestones = EXAM_REGISTRATION_ALERT_MILESTONES.filter((m) => m.dateIso === dateIso);
+  if (dueMilestones.length === 0) {
+    return { checkedDateIso: dateIso, sentCount: 0, matchedMilestones: [] };
+  }
+
+  const origin = opts?.origin || process.env.PUBLIC_SITE_URL || "https://hocgihocdi.online";
+  const activeSubs = dbAll<{
+    id: number;
+    email: string;
+    student_name: string;
+    exam_keys_json: string;
+  }>(
+    db,
+    sql`SELECT id, email, student_name, exam_keys_json FROM exam_alert_subscribers WHERE status = 'active'`,
+  );
+
+  let sentCount = 0;
+  for (const ms of dueMilestones) {
+    const cat = EXAM_ALERT_TRACK_CATALOG[ms.examKey];
+    for (const sub of activeSubs) {
+      const keys = safeParseStringArray(sub.exam_keys_json);
+      if (!keys.includes(ms.examKey)) continue;
+      const already = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM exam_alert_dispatch_logs WHERE subscriber_id = ${sub.id} AND milestone_key = ${ms.milestoneKey} LIMIT 1`,
+      )[0];
+      if (already) continue;
+
+      dbRun(
+        db,
+        sql`INSERT OR IGNORE INTO exam_alert_dispatch_logs (subscriber_id, milestone_key, sent_at) VALUES (${sub.id}, ${ms.milestoneKey}, ${nowMs})`,
+      );
+      await sendExamAlertMilestoneEmail({
+        email: sub.email,
+        studentName: sub.student_name,
+        examTitle: cat.title,
+        headline: ms.headline,
+        bodyText: ms.bodyText,
+        portalUrl: cat.portalUrl,
+        portalLabel: cat.portalLabel,
+        unsubscribeUrl: buildExamAlertUnsubscribeUrl(sub.email, origin),
+        siteOrigin: origin,
+      }).catch(() => undefined);
+      sentCount += 1;
+    }
+  }
+
+  return {
+    checkedDateIso: dateIso,
+    sentCount,
+    matchedMilestones: dueMilestones.map((m) => m.milestoneKey),
+  };
+}
+
+export async function broadcastExamAlertAdmin(
+  db: unknown,
+  opts: {
+    examKey: ExamAlertTrackKey;
+    milestoneKey: string;
+    headline: string;
+    bodyText: string;
+    portalUrl?: string;
+    origin?: string;
+    nowMs?: number;
+  },
+): Promise<{ ok: true; sentCount: number; milestoneKey: string }> {
+  ensureCommercialShowroomSchema(db);
+  const nowMs = opts.nowMs ?? Date.now();
+  const origin = opts.origin || process.env.PUBLIC_SITE_URL || "https://hocgihocdi.online";
+  const cat = EXAM_ALERT_TRACK_CATALOG[opts.examKey];
+  const cleanMilestone =
+    opts.milestoneKey.trim().replace(/[^a-zA-Z0-9_-]/g, "_") ||
+    `manual_${opts.examKey}_${nowMs}`;
+
+  const activeSubs = dbAll<{
+    id: number;
+    email: string;
+    student_name: string;
+    exam_keys_json: string;
+  }>(
+    db,
+    sql`SELECT id, email, student_name, exam_keys_json FROM exam_alert_subscribers WHERE status = 'active'`,
+  );
+
+  let sentCount = 0;
+  for (const sub of activeSubs) {
+    const keys = safeParseStringArray(sub.exam_keys_json);
+    if (!keys.includes(opts.examKey)) continue;
+    const already = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM exam_alert_dispatch_logs WHERE subscriber_id = ${sub.id} AND milestone_key = ${cleanMilestone} LIMIT 1`,
+    )[0];
+    if (already) continue;
+
+    dbRun(
+      db,
+      sql`INSERT OR IGNORE INTO exam_alert_dispatch_logs (subscriber_id, milestone_key, sent_at) VALUES (${sub.id}, ${cleanMilestone}, ${nowMs})`,
+    );
+    await sendExamAlertMilestoneEmail({
+      email: sub.email,
+      studentName: sub.student_name,
+      examTitle: cat.title,
+      headline: opts.headline.trim(),
+      bodyText: opts.bodyText.trim(),
+      portalUrl: (opts.portalUrl ?? "").trim() || cat.portalUrl,
+      portalLabel: cat.portalLabel,
+      unsubscribeUrl: buildExamAlertUnsubscribeUrl(sub.email, origin),
+      siteOrigin: origin,
+    }).catch(() => undefined);
+    sentCount += 1;
+  }
+
+  return { ok: true, sentCount, milestoneKey: cleanMilestone };
+}
+
+export function getExamAlertSubscribersOverviewAdmin(db: unknown): {
+  totalActive: number;
+  totalUnsubscribed: number;
+  totalConvertedPaid: number;
+  byExam: Record<ExamAlertTrackKey, number>;
+  recentSubscribers: Array<{
+    id: number;
+    email: string;
+    studentName: string;
+    grade: string;
+    examKeys: string[];
+    status: string;
+    convertedOrderCode: string | null;
+    createdAt: number;
+  }>;
+  csvContent: string;
+} {
+  ensureCommercialShowroomSchema(db);
+  const rows = dbAll<{
+    id: number;
+    email: string;
+    student_name: string;
+    grade: string;
+    exam_keys_json: string;
+    status: string;
+    converted_order_code: string | null;
+    created_at: number;
+  }>(
+    db,
+    sql`SELECT id, email, student_name, grade, exam_keys_json, status, converted_order_code, created_at FROM exam_alert_subscribers ORDER BY created_at DESC LIMIT 2000`,
+  );
+
+  let totalActive = 0;
+  let totalUnsubscribed = 0;
+  let totalConvertedPaid = 0;
+  const byExam: Record<ExamAlertTrackKey, number> = {
+    vact: 0,
+    hsca: 0,
+    sat: 0,
+    tot_nghiep: 0,
+  };
+
+  for (const r of rows) {
+    if (r.converted_order_code) totalConvertedPaid += 1;
+    if (r.status === "active") {
+      totalActive += 1;
+      const keys = safeParseStringArray(r.exam_keys_json);
+      for (const k of VALID_ALERT_KEYS) {
+        if (keys.includes(k)) byExam[k] += 1;
+      }
+    } else {
+      totalUnsubscribed += 1;
+    }
+  }
+
+  const escCsv = (val: string) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+  const csvLines = [
+    ["Email", "Ho_Ten", "Khoi_Lop", "Ky_Thi_Dang_Ky_Nhac", "Trang_Thai", "Ma_Don_Chuyen_Doi", "Ngay_Dang_Ky"].join(","),
+    ...rows.map((r) =>
+      [
+        escCsv(r.email),
+        escCsv(r.student_name),
+        escCsv(r.grade),
+        escCsv(safeParseStringArray(r.exam_keys_json).join("|")),
+        escCsv(r.status),
+        escCsv(r.converted_order_code ?? ""),
+        escCsv(new Date(r.created_at).toISOString()),
+      ].join(","),
+    ),
+  ];
+
+  return {
+    totalActive,
+    totalUnsubscribed,
+    totalConvertedPaid,
+    byExam,
+    recentSubscribers: rows.slice(0, 50).map((r) => ({
+      id: r.id,
+      email: r.email,
+      studentName: r.student_name,
+      grade: r.grade,
+      examKeys: safeParseStringArray(r.exam_keys_json),
+      status: r.status,
+      convertedOrderCode: r.converted_order_code,
+      createdAt: r.created_at,
+    })),
+    csvContent: "\uFEFF" + csvLines.join("\n"),
+  };
+}

@@ -478,6 +478,25 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       updated_at = excluded.updated_at
   `);
 
+  const cleanAcc = nextBankAccountNumber.replace(/\D+/g, "");
+  if (typeof nextBankBin === "string" && nextBankBin.length === 6 && cleanAcc.length >= 6 && tableExists(db, "teacher_payment_instructions")) {
+    try {
+      d.run(sql`
+        INSERT INTO teacher_payment_instructions (
+          teacher_id, payment_instructions, bank_name, bank_bin, bank_account_number, bank_account_holder, updated_at
+        ) VALUES (
+          0, '', ${nextBankName}, ${nextBankBin}, ${cleanAcc}, ${nextBankAccountHolder}, ${now}
+        )
+        ON CONFLICT(teacher_id) DO UPDATE SET
+          bank_name = excluded.bank_name,
+          bank_bin = excluded.bank_bin,
+          bank_account_number = excluded.bank_account_number,
+          bank_account_holder = excluded.bank_account_holder,
+          updated_at = excluded.updated_at
+      `);
+    } catch {}
+  }
+
   return getSiteComplianceConfig(db);
 }
 

@@ -116,6 +116,27 @@ import {
 } from "./adaptive/solutionStepTutor";
 import { Privileged } from "../.generated/privileged.contract";
 import {
+  assertStudentCanAccessProtectedShareLink,
+  broadcastExamAlertAdmin as runBroadcastExamAlertAdmin,
+  claimPaidShowroomOrderSession,
+  createShowroomOrder,
+  ensureCommercialShowroomSchema,
+  fulfillShowroomOrderSideEffects,
+  getCourseCommercialWorkspace,
+  getExamAlertSubscribersOverviewAdmin,
+  getPublicShowroomCatalog,
+  getShowroomInstantPreview,
+  groupQuestionsBySharedStem,
+  linkExamToCoursePackSlot,
+  persistClonedNumberSwapExam,
+  previewShowroomCheckout,
+  resolveBankQuestionSolutionVideos,
+  subscribeExamRegistrationAlert as runSubscribeExamRegistrationAlert,
+  syncTeacherZeroBankToCompliance,
+  type SourceQuestionForSwap,
+  type SwappedQuestionDraft,
+} from "./commercialShowroomService";
+import {
   sendActivationCodeEmail,
   sendClassInviteEmail,
   sendLoginCodeEmail,
@@ -6655,6 +6676,7 @@ interface ShareAttemptResultItem {
   essayComment?: string;
   // Tham chiếu Bài tập nền bấm máy Casio (migration 0072).
   casioSkillCodes?: string[];
+  solutionVideo?: { videoId: number; title: string; streamUrl: string; inheritedFromOriginal: boolean } | null;
   // Thích ứng (migration 0058): chỉ có ở lượt nộp của học sinh đã đăng
   // nhập sau đợt nối submit; lượt khách/kết quả cũ không có trường này.
   adaptive?: AdaptiveResultInfo;
@@ -6757,6 +6779,12 @@ const shareAttemptResultSchema = z.object({
   essayGraded: z.boolean().optional(),
   essayComment: z.string().optional(),
   casioSkillCodes: z.array(z.string()).optional(),
+  solutionVideo: z.object({
+    videoId: z.number(),
+    title: z.string(),
+    streamUrl: z.string(),
+    inheritedFromOriginal: z.boolean(),
+  }).nullable().optional(),
   adaptive: adaptiveResultSchema.optional(),
 });
 
@@ -7203,11 +7231,30 @@ async function attachCasioSkillCodesToShareResults(
       }
     }
   }
-  if (!codeMap.size) return results;
+  const bankIdByItemId = new Map<number, number>();
+  if (link.libraryExamId !== null) {
+    for (const chunk of chunkIds(questionIds)) {
+      const lRows = await db.select({ id: schema.libraryExamQuestions.id, bankQuestionId: schema.libraryExamQuestions.bankQuestionId })
+        .from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.id, chunk));
+      for (const lr of lRows) {
+        if (lr.bankQuestionId !== null) bankIdByItemId.set(lr.id, lr.bankQuestionId);
+      }
+    }
+  } else if (link.examId !== null) {
+    for (const qid of questionIds) bankIdByItemId.set(qid, qid);
+  }
+  const solVideoByBankId = resolveBankQuestionSolutionVideos(db, [...bankIdByItemId.values()], "exam-review");
+  if (!codeMap.size && !solVideoByBankId.size) return results;
   return results.map((item) => {
     if (!item.answerTex && !item.explanationTex && !item.explanationLocked) return item;
     const codes = codeMap.get(item.questionId);
-    return codes && codes.length ? { ...item, casioSkillCodes: codes } : item;
+    const bId = bankIdByItemId.get(item.questionId);
+    const solVid = bId ? (solVideoByBankId.get(bId) ?? null) : null;
+    return {
+      ...item,
+      ...(codes && codes.length ? { casioSkillCodes: codes } : {}),
+      ...(solVid ? { solutionVideo: solVid } : {}),
+    };
   });
 }
 
@@ -8957,6 +9004,9 @@ async function fulfillOrderPaid(
   }
   const created = await createOneActivationCode(ctx, order.courseId);
   await db.update(schema.orders).set({ activationCodeId: created.id, updatedAt: new Date() }).where(eq(schema.orders.id, order.id));
+  await fulfillShowroomOrderSideEffects(db, order.id, created.id).catch((err) => {
+    console.warn(`[showroom] Loi kich hoat phu tro cho don #${order.id}:`, err instanceof Error ? err.message : String(err));
+  });
   const [course] = await db.select({ title: schema.courses.title, packageTier: schema.courses.packageTier }).from(schema.courses).where(eq(schema.courses.id, order.courseId)).limit(1);
   // Kích hoạt thẳng vào course_enrollments (tự tạo tài khoản nếu khách chưa có) — không ép copy-paste mã kích hoạt thủ công
   try {
@@ -12585,6 +12635,14 @@ export const Actions = {
       if (nextAccount && !/^\d{6,19}$/.test(nextAccount)) throw new Error("Số tài khoản phải là 6–19 chữ số.");
       if (nextBin && !nextAccount) throw new Error("Đã nhập mã BIN thì cần nhập số tài khoản.");
       if (nextAccount && !nextBin) throw new Error("Đã nhập số tài khoản thì cần chọn ngân hàng (mã BIN).");
+      if (acting.teacherId === 0 && nextBin && nextAccount) {
+        syncTeacherZeroBankToCompliance(db, {
+          bankBin: nextBin,
+          bankName: args.bankName !== undefined ? args.bankName.trim() : (existing?.bankName ?? ""),
+          accountNumber: nextAccount,
+          accountHolder: args.accountHolder !== undefined ? args.accountHolder.trim() : (existing?.bankAccountHolder ?? ""),
+        });
+      }
       const values = {
         teacherId: acting.teacherId,
         paymentInstructions: args.paymentInstructions,
@@ -20631,8 +20689,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         return { alreadySubmitted: false, attemptId: created.attemptId, deadlineAt: created.deadlineMs, questions: created.questions, savedAnswers: {}, tabSwitchCount: 0, resumed: false, guestToken, guestName, guestClass };
       }
       // Link giới hạn: chỉ học sinh đã đăng ký email (đăng nhập OTP) như trước.
-      if (!args.sessionToken) throw new Error("Hãy đăng nhập bằng email trước.");
-      const student = await studentBySession(ctx, args.sessionToken);
+      if (!args.sessionToken && !args.accessCode) throw new Error("Hãy đăng nhập bằng tài khoản học sinh trước.");
+      const student = args.sessionToken ? await studentBySession(ctx, args.sessionToken) : await studentByCode(ctx, args.accessCode!);
+      assertStudentCanAccessProtectedShareLink(db, {
+        linkId: link.id,
+        studentId: student.id,
+        isOwnerOrTeacher: Boolean(ctx.viewer?.isOwner),
+      });
       const [existing] = await db.select().from(schema.examAttempts)
         .where(and(eq(schema.examAttempts.linkId, link.id), eq(schema.examAttempts.studentId, student.id), eq(schema.examAttempts.status, "in_progress")))
         .orderBy(desc(schema.examAttempts.id)).limit(1);
@@ -30927,6 +30990,547 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return { ok: true as const };
     },
   }),
+
+  // ===== GIAI ĐOẠN 3: SHOWROOM 3 KỆ HÀNG, GÓI ĐỀ 10+10 ĐỔI SỐ 1-1, KHÓA 2 TẦNG SGK/SBT, COMBO & MUA ĐÔI =====
+  getShowroomCatalog: defineAction({
+    description: "Lấy danh mục Mặt tiền Showroom 3 kệ hàng (Vé mồi 39k, Gói đề 10+10, Khóa 2 tầng SGK/SBT và Bộ 3 Combo) kèm ví khấu trừ 39k đang hoạt động.",
+    request: z.object({
+      ...studentCredsInput,
+      buyerEmail: z.string().trim().max(200).optional(),
+      ownerPreview: z.boolean().optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      ensureCommercialShowroomSchema(db);
+      let studentId: number | null = null;
+      let studentEmail: string | null = args.buyerEmail ?? null;
+      let learningMode: "roadmap" | "exam_only" = "roadmap";
+      if (args.sessionToken || args.accessCode) {
+        const stu = await studentByCreds(ctx, args).catch(() => null);
+        if (stu) {
+          studentId = stu.id;
+          if (!studentEmail && stu.email) studentEmail = stu.email;
+          const rawMode = (stu as unknown as { learning_mode?: string; learningMode?: string }).learning_mode ?? (stu as unknown as { learningMode?: string }).learningMode;
+          if (rawMode === "exam_only") learningMode = "exam_only";
+        }
+      }
+      const isOwner = Boolean(ctx.viewer?.isOwner);
+      const catalog = getPublicShowroomCatalog(db, {
+        ownerPreview: isOwner && Boolean(args.ownerPreview ?? true),
+        studentId,
+        buyerEmail: studentEmail,
+      });
+      return { ...catalog, studentLearningMode: learningMode };
+    },
+  }),
+
+  getShowroomPreview: defineAction({
+    description: "Lấy dữ liệu Học thử & Làm thử tức thì (tối đa 5 câu + 1 video chữa chọn lọc, chống lộ câu 6..N) cho InstantPreviewDrawer trên Mặt tiền.",
+    request: z.object({ courseId: z.number().int().positive() }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      return getShowroomInstantPreview(db, args.courseId);
+    },
+  }),
+
+  previewShowroomOrder: defineAction({
+    description: "Tính toán trực tiếp giá thanh toán Showroom (hỗ trợ Gói Cơ bản SGK, Nâng cao +SBT, Bù chênh lệch +150k/+179k, Đôi bạn cùng bàn, Combo, tự trừ ví mồi 39k và áp Mã giảm giá).",
+    request: z.object({
+      ...studentCredsInput,
+      targetKind: z.enum(["course", "bundle"]),
+      targetId: z.number().int().positive(),
+      tier: z.enum(["basic", "advanced"]).optional(),
+      orderPurpose: z.enum(["new_purchase", "tier_upgrade", "bundle_purchase"]).optional(),
+      isDuo: z.boolean().optional(),
+      buyerEmail: z.string().trim().max(200).optional(),
+      promoCode: z.string().trim().max(40).optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      let studentId: number | null = null;
+      let email = args.buyerEmail ?? "";
+      if (args.sessionToken || args.accessCode) {
+        const stu = await studentByCreds(ctx, args).catch(() => null);
+        if (stu) {
+          studentId = stu.id;
+          if (!email && stu.email) email = stu.email;
+        }
+      }
+      return previewShowroomCheckout(db, {
+        targetKind: args.targetKind,
+        targetId: args.targetId,
+        tier: args.tier,
+        orderPurpose: args.orderPurpose,
+        isDuo: args.isDuo,
+        studentId,
+        buyerEmail: email,
+        promoCode: args.promoCode,
+      });
+    },
+  }),
+
+  placeShowroomOrder: defineAction({
+    description: "Tạo đơn thanh toán VietQR 1 bước ngay trên Mặt tiền / Phòng học (không ép chuyển trang đăng nhập, hỗ trợ cả khách mới, học sinh cũ, chuyển gói SBT, Combo và Đôi bạn cùng bàn).",
+    request: z.object({
+      ...studentCredsInput,
+      targetKind: z.enum(["course", "bundle"]),
+      targetId: z.number().int().positive(),
+      tier: z.enum(["basic", "advanced"]).optional(),
+      orderPurpose: z.enum(["new_purchase", "tier_upgrade", "bundle_purchase"]).optional(),
+      isDuo: z.boolean().optional(),
+      learnerName: z.string().trim().max(120).optional(),
+      learnerEmail: z.string().trim().max(200).optional(),
+      buyerGrade: z.string().trim().max(10).optional(),
+      partnerName: z.string().trim().max(120).optional(),
+      partnerEmail: z.string().trim().max(200).optional(),
+      promoCode: z.string().trim().max(40).optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      let studentId: number | null = null;
+      let learnerName = args.learnerName?.trim() ?? "";
+      let learnerEmail = args.learnerEmail?.trim() ?? "";
+      let buyerGrade = args.buyerGrade?.trim() ?? "12";
+      if (args.sessionToken || args.accessCode) {
+        const stu = await studentByCreds(ctx, args).catch(() => null);
+        if (stu) {
+          studentId = stu.id;
+          if (!learnerName) learnerName = stu.name;
+          if (!learnerEmail && stu.email) learnerEmail = stu.email;
+          if (stu.grade) buyerGrade = stu.grade;
+        }
+      }
+      const created = createShowroomOrder(db, {
+        targetKind: args.targetKind,
+        targetId: args.targetId,
+        tier: args.tier,
+        orderPurpose: args.orderPurpose,
+        isDuo: args.isDuo,
+        learnerName,
+        learnerEmail,
+        buyerGrade,
+        partnerName: args.partnerName,
+        partnerEmail: args.partnerEmail,
+        promoCode: args.promoCode,
+        studentId,
+      });
+      ctx.invalidateQueries();
+      return created;
+    },
+  }),
+
+  pollShowroomOrderStatus: defineAction({
+    description: "Kiểm tra trạng thái thanh toán đơn Showroom mỗi 3 giây và tự động nhận phiên học (checkoutClaimToken) ngay khi SePay báo paid.",
+    request: z.object({
+      orderCode: z.string().trim().min(4).max(32),
+      claimToken: z.string().trim().max(120).optional(),
+      deviceHint: z.string().trim().max(120).optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [ord] = await db
+        .select({
+          id: schema.orders.id,
+          courseId: schema.orders.courseId,
+          status: schema.orders.status,
+          amountVnd: schema.orders.amountVnd,
+          learnerEmail: schema.orders.learnerEmail,
+        })
+        .from(schema.orders)
+        .where(eq(schema.orders.orderCode, args.orderCode))
+        .limit(1);
+      if (!ord) throw new Error("Không tìm thấy đơn hàng.");
+      if (ord.status !== "paid") {
+        return { status: "pending" as const, courseId: ord.courseId, claim: null };
+      }
+      let claim: ReturnType<typeof claimPaidShowroomOrderSession> | null = null;
+      if (args.claimToken) {
+        try {
+          claim = claimPaidShowroomOrderSession(db, {
+            orderCode: args.orderCode,
+            claimToken: args.claimToken,
+            deviceHint: args.deviceHint,
+          });
+        } catch {
+          claim = null;
+        }
+      }
+      return { status: "paid" as const, courseId: ord.courseId, claim };
+    },
+  }),
+
+  getCourseCommercialDetail: defineAction({
+    description: "Lấy cấu trúc Gói Đề 10+10 (10 cặp Đề chuẩn & Đề đổi số 1-1) hoặc Khóa 2 tầng SGK/SBT (kèm 2 câu SBT mở thử/chương và ưu đãi bù +150k/+179k).",
+    request: z.object({
+      ...studentCredsInput,
+      courseId: z.number().int().positive(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      let studentId: number | null = null;
+      if (args.sessionToken || args.accessCode) {
+        const stu = await studentByCreds(ctx, args).catch(() => null);
+        if (stu) studentId = stu.id;
+      }
+      return getCourseCommercialWorkspace(db, {
+        courseId: args.courseId,
+        studentId,
+        isOwner: Boolean(ctx.viewer?.isOwner),
+      });
+    },
+  }),
+
+  saveShowroomCourseMeta: defineAction({
+    description: "Chỉ Chủ sở hữu: cấu hình kệ trưng bày Mặt tiền, phân loại gói (tripwire_pack / exam_pack / course_2tier), giá niêm yết, giá Cơ bản SGK, giá Nâng cao SBT, mức bù sớm/muộn và giá Đôi bạn cùng bàn.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      title: z.string().trim().min(2).max(200).optional(),
+      description: z.string().trim().max(2000).optional(),
+      status: z.enum(["draft", "published"]).optional(),
+      productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]),
+      targetSegment: z.enum(["tn_7plus", "tn_85plus", "dgnl_vact_hsca", "sat_math", "sgk_10", "sgk_11", "sgk_12"]),
+      storefrontShelf: z.enum(["none", "tripwire", "exam_10_10", "sgk_sbt"]),
+      storefrontOrder: z.number().int().min(0).max(999).default(0),
+      badgeText: z.string().trim().max(120).default(""),
+      listPriceVnd: z.number().int().min(0).max(100_000_000),
+      priceVnd: z.number().int().min(0).max(100_000_000),
+      advancedPriceVnd: z.number().int().min(0).max(100_000_000).default(0),
+      earlyUpgradeDiffVnd: z.number().int().min(0).max(100_000_000).default(150_000),
+      lateUpgradeDiffVnd: z.number().int().min(0).max(100_000_000).default(179_000),
+      earlyUpgradeDays: z.number().int().min(1).max(90).default(14),
+      duoPriceVnd: z.number().int().min(0).max(100_000_000).default(0),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCommercialShowroomSchema(db);
+      const learningMode = args.productKind === "course_2tier" ? "roadmap" : "exam_only";
+      const d = db as unknown as { run: (q: ReturnType<typeof sql>) => unknown };
+      d.run(sql`
+        UPDATE courses
+        SET title = COALESCE(${args.title ?? null}, title),
+            description = COALESCE(${args.description ?? null}, description),
+            status = COALESCE(${args.status ?? null}, status),
+            product_kind = ${args.productKind},
+            target_segment = ${args.targetSegment},
+            storefront_shelf = ${args.storefrontShelf},
+            storefront_order = ${args.storefrontOrder},
+            badge_text = ${args.badgeText},
+            list_price_vnd = ${args.listPriceVnd},
+            price_vnd = ${args.priceVnd},
+            advanced_price_vnd = ${args.advancedPriceVnd},
+            early_upgrade_diff_vnd = ${args.earlyUpgradeDiffVnd},
+            late_upgrade_diff_vnd = ${args.lateUpgradeDiffVnd},
+            early_upgrade_days = ${args.earlyUpgradeDays},
+            duo_price_vnd = ${args.duoPriceVnd},
+            default_learning_mode = ${learningMode},
+            updated_at = ${Date.now()}
+        WHERE id = ${args.courseId}
+      `);
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  linkExamToShowroomSlot: defineAction({
+    description: "Chỉ Chủ sở hữu: gắn một Đề gốc hoặc Đề đổi số vào Slot 1..10 của Gói đề và tự cấp link thi bảo mật.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      slotNumber: z.number().int().min(1).max(30),
+      variantRole: z.enum(["original", "twin"]),
+      sourceKind: z.enum(["generated", "library"]),
+      examId: z.number().int().positive(),
+      titleOverride: z.string().trim().max(200).optional(),
+      durationMinutes: z.number().int().min(10).max(240).default(90),
+      examFlavor: z.enum(["tn_thpt", "dgnl", "sat_math"]).default("tn_thpt"),
+      isFreePreview: z.boolean().default(false),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const res = linkExamToCoursePackSlot(db, args);
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+  cloneExamWithNumberSwap: defineAction({
+    description: "Chỉ Chủ sở hữu: Nhân bản Đề Song Sinh đổi số 1-1 từ một đề đã tạo (gom nhóm câu dùng chung sharedStemTex, tự giải đáp án mới qua chuỗi AI, kiểm tra hậu kiểm định dạng, nối parent_question_id để kế thừa video chữa của đề gốc).",
+    privileged: [Privileged.callGeminiWebAsk, Privileged.callGemini, Privileged.callGroq, Privileged.callFreeLLMAPI, Privileged.callOpenRouter],
+    request: z.object({
+      sourceGeneratedExamId: z.number().int().positive(),
+      targetTitle: z.string().trim().max(200).optional(),
+      examFlavor: z.enum(["tn_thpt", "dgnl", "sat_math"]).default("tn_thpt"),
+      autoLinkCourseId: z.number().int().positive().optional(),
+      slotNumber: z.number().int().min(1).max(30).optional(),
+      approveImmediately: z.boolean().default(false),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCommercialShowroomSchema(db);
+      const [srcExam] = await db
+        .select()
+        .from(schema.generatedExams)
+        .where(eq(schema.generatedExams.id, args.sourceGeneratedExamId))
+        .limit(1);
+      if (!srcExam) throw new Error("Không tìm thấy đề gốc cần nhân bản đổi số.");
+
+      const qLinks = await db
+        .select()
+        .from(schema.generatedExamQuestions)
+        .where(eq(schema.generatedExamQuestions.examId, srcExam.id))
+        .orderBy(asc(schema.generatedExamQuestions.position));
+      if (!qLinks.length) throw new Error("Đề gốc chưa có câu hỏi nào.");
+
+      const bankIds = qLinks.map((l) => l.bankQuestionId);
+      const bankRows = await db
+        .select()
+        .from(schema.bankQuestions)
+        .where(inArray(schema.bankQuestions.id, bankIds));
+      const bankById = new Map(bankRows.map((b) => [b.id, b]));
+
+      const sources: SourceQuestionForSwap[] = qLinks.flatMap((l) => {
+        const b = bankById.get(l.bankQuestionId);
+        if (!b) return [];
+        return [{
+          sourceBankQuestionId: b.id,
+          position: l.position,
+          grade: b.grade,
+          lesson: b.lesson,
+          questionType: b.questionType,
+          level: b.level,
+          promptTex: b.promptTex,
+          sharedStemTex: b.sharedStemTex ?? "",
+          options: safeStringArray(b.optionsJson),
+          answerTex: b.answerTex,
+          explanationTex: b.explanationTex,
+          casioSkillCodesJson: b.casioSkillCodes ?? "[]",
+        }];
+      });
+
+      const clusters = groupQuestionsBySharedStem(sources);
+      const swapClusterSchema = z.object({
+        sharedStemTex: z.string(),
+        items: z.array(
+          z.object({
+            position: z.number().int(),
+            promptTex: z.string(),
+            options: z.array(z.string()),
+            answerTex: z.string(),
+            explanationTex: z.string(),
+          }),
+        ),
+      });
+
+      const swappedDrafts: SwappedQuestionDraft[] = [];
+      for (const cluster of clusters) {
+        const prompt = [
+          "Bạn là chuyên gia biên soạn đề thi Toán THPT / ĐGNL / SAT chuẩn xác tuyệt đối.",
+          "Hãy tạo phiên bản ĐỀ TƯƠNG TỰ CHỈ ĐỔI SỐ LIỆU (1-1) cho cụm câu hỏi dưới đây:",
+          "- Giữ nguyên 100% dạng toán, cấu trúc tư duy, độ khó và loại câu hỏi (multiple_choice = 4 phương án khác nhau đôi một, answerTex là A/B/C/D; true_false = 4 mệnh đề, answerTex giữ khuôn Đúng/Sai như câu gốc; short_answer = kết quả gọn đẹp tối đa 4 ký tự cho TN THPT hoặc 5 ký tự cho SAT).",
+          "- Không dùng ký hiệu tổng chữ Hy Lạp in hoa (viết tường minh phép cộng).",
+          "- Nếu cụm câu có sharedStemTex chung, hãy đổi số liệu ở sharedStemTex trước rồi tính toàn bộ các câu con theo đúng số liệu mới đó.",
+          "- Tự giải lại từng bước trong explanationTex để đảm bảo đáp án answerTex chính xác 100%.",
+          `Dữ liệu câu gốc JSON: ${JSON.stringify({
+            sharedStemTex: cluster[0]?.sharedStemTex ?? "",
+            items: cluster.map((c) => ({
+              position: c.position,
+              questionType: c.questionType,
+              promptTex: c.promptTex,
+              options: c.options,
+              answerTex: c.answerTex,
+              explanationTex: c.explanationTex,
+            })),
+          })}`,
+        ].join("\n");
+
+        const aiOut = await aiComplete(ctx, {
+          prompt,
+          schema: swapClusterSchema,
+          deadlineMs: 45_000,
+        });
+
+        for (const srcItem of cluster) {
+          const matched = aiOut.items.find((x) => x.position === srcItem.position) ?? aiOut.items[0];
+          if (!matched) throw new Error(`AI không trả về câu đổi số cho câu vị trí ${srcItem.position}.`);
+          swappedDrafts.push({
+            sourceBankQuestionId: srcItem.sourceBankQuestionId,
+            position: srcItem.position,
+            promptTex: matched.promptTex,
+            sharedStemTex: srcItem.sharedStemTex ? aiOut.sharedStemTex : "",
+            options: matched.options,
+            answerTex: matched.answerTex,
+            explanationTex: matched.explanationTex,
+          });
+        }
+      }
+
+      const persisted = persistClonedNumberSwapExam(db, {
+        sourceExamTitle: srcExam.title,
+        grade: srcExam.grade,
+        durationMinutes: srcExam.durationMinutes,
+        targetTitle: args.targetTitle,
+        examFlavor: args.examFlavor,
+        sources,
+        swapped: swappedDrafts,
+        autoLinkCourseId: args.autoLinkCourseId,
+        slotNumber: args.slotNumber,
+        approveImmediately: args.approveImmediately,
+      });
+      ctx.invalidateQueries();
+      return persisted;
+    },
+  }),
+
+  upsertShowroomBundle: defineAction({
+    description: "Chỉ Chủ sở hữu: cập nhật giá, trạng thái nháp/mở bán và quyền lợi của Gói Combo trên Kệ 3 Mặt tiền.",
+    request: z.object({
+      bundleId: z.number().int().positive(),
+      title: z.string().trim().min(2).max(200),
+      subtitle: z.string().trim().max(500).default(""),
+      badgeText: z.string().trim().max(120).default(""),
+      listPriceVnd: z.number().int().min(10_000).max(100_000_000),
+      priceVnd: z.number().int().min(10_000).max(100_000_000),
+      grantPlusDays: z.number().int().min(0).max(1095).default(0),
+      status: z.enum(["draft", "published"]),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCommercialShowroomSchema(db);
+      const d = db as unknown as { run: (q: ReturnType<typeof sql>) => unknown };
+      d.run(sql`
+        UPDATE product_bundles
+        SET title = ${args.title},
+            subtitle = ${args.subtitle},
+            badge_text = ${args.badgeText},
+            list_price_vnd = ${args.listPriceVnd},
+            price_vnd = ${args.priceVnd},
+            grant_plus_days = ${args.grantPlusDays},
+            status = ${args.status},
+            updated_at = ${Date.now()}
+        WHERE id = ${args.bundleId}
+      `);
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  upsertPromoCodeAdmin: defineAction({
+    description: "Chỉ Chủ sở hữu: tạo hoặc cập nhật Mã giảm giá (Voucher) và Mã giới thiệu Đại sứ Giáo viên.",
+    request: z.object({
+      code: z.string().trim().min(3).max(24),
+      label: z.string().trim().max(160).default(""),
+      discountKind: z.enum(["percent", "fixed_vnd"]).default("percent"),
+      discountValue: z.number().int().min(1).max(10_000_000),
+      maxDiscountVnd: z.number().int().min(1000).nullable().optional(),
+      minOrderVnd: z.number().int().min(0).default(0),
+      maxUses: z.number().int().min(1).nullable().optional(),
+      affiliateTeacherId: z.number().int().positive().nullable().optional(),
+      rewardTeacherCredits: z.number().int().min(0).max(500).default(0),
+      rewardCommissionPercent: z.number().int().min(0).max(60).default(0),
+      enabled: z.boolean().default(true),
+    }),
+    response: z.object({ ok: z.literal(true), code: z.string() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      ensureCommercialShowroomSchema(db);
+      const cleanCode = args.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      if (cleanCode.length < 3) throw new Error("Mã giảm giá cần từ 3 ký tự chữ/số trở lên.");
+      const now = Date.now();
+      const d = db as unknown as { run: (q: ReturnType<typeof sql>) => unknown };
+      d.run(sql`
+        INSERT INTO promo_codes (
+          code, label, discount_kind, discount_value, max_discount_vnd, min_order_vnd,
+          applicable_scopes, max_uses, max_uses_per_email, used_count,
+          affiliate_teacher_id, reward_teacher_credits, reward_commission_percent,
+          enabled, created_at, updated_at
+        ) VALUES (
+          ${cleanCode}, ${args.label}, ${args.discountKind}, ${args.discountValue},
+          ${args.maxDiscountVnd ?? null}, ${args.minOrderVnd}, 'all', ${args.maxUses ?? null}, 1, 0,
+          ${args.affiliateTeacherId ?? null}, ${args.rewardTeacherCredits}, ${args.rewardCommissionPercent},
+          ${args.enabled ? 1 : 0}, ${now}, ${now}
+        )
+        ON CONFLICT(code) DO UPDATE SET
+          label = excluded.label,
+          discount_kind = excluded.discount_kind,
+          discount_value = excluded.discount_value,
+          max_discount_vnd = excluded.max_discount_vnd,
+          min_order_vnd = excluded.min_order_vnd,
+          max_uses = excluded.max_uses,
+          affiliate_teacher_id = excluded.affiliate_teacher_id,
+          reward_teacher_credits = excluded.reward_teacher_credits,
+          reward_commission_percent = excluded.reward_commission_percent,
+          enabled = excluded.enabled,
+          updated_at = excluded.updated_at
+      `);
+      ctx.invalidateQueries();
+      return { ok: true as const, code: cleanCode };
+    },
+  }),
+
+  subscribeExamRegistrationAlert: defineAction({
+    description: "Phễu học sinh 2K9: đăng ký nhận email nhắc lịch mở cổng đăng ký thi V-ACT, H-SCA, Digital SAT và Tốt nghiệp THPT miễn phí (chuẩn Luật Bảo vệ dữ liệu cá nhân).",
+    request: z.object({
+      email: z.string().trim().min(5).max(200),
+      studentName: z.string().trim().max(120).optional(),
+      grade: z.string().trim().max(40).optional(),
+      examKeys: z.array(z.enum(["vact", "hsca", "sat", "tot_nghiep"])).min(1).max(4),
+      personalDataConsent: z.boolean(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      return runSubscribeExamRegistrationAlert(db, {
+        email: args.email,
+        studentName: args.studentName,
+        grade: args.grade,
+        examKeys: args.examKeys,
+        personalDataConsent: args.personalDataConsent,
+      });
+    },
+  }),
+
+  getExamAlertFunnelOverviewAdmin: defineAction({
+    description: "Chỉ Chủ sở hữu: thống kê phễu học sinh 2K9 đăng ký nhận nhắc lịch thi, tỉ lệ chuyển đổi sang đơn trả phí và xuất CSV.",
+    request: z.object({}),
+    response: z.any(),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return getExamAlertSubscribersOverviewAdmin(db);
+    },
+  }),
+
+  broadcastExamAlertAdmin: defineAction({
+    description: "Chỉ Chủ sở hữu: bắn email thông báo mở cổng chính thức (ví dụ khi ĐHSP TP.HCM công bố lịch H-SCA 2027) tới đúng tệp học sinh đã đăng ký theo dõi kỳ thi đó.",
+    request: z.object({
+      examKey: z.enum(["vact", "hsca", "sat", "tot_nghiep"]),
+      milestoneKey: z.string().trim().min(3).max(80),
+      headline: z.string().trim().min(5).max(200),
+      bodyText: z.string().trim().min(10).max(2000),
+      portalUrl: z.string().trim().max(300).optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      return runBroadcastExamAlertAdmin(db, args);
+    },
+  }),
+
 } satisfies ActionsModule;
 
 // ===== Webhook SePay (migration 0052) =====

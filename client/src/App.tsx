@@ -31,6 +31,7 @@ import {
 import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
+import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
 import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
 import { StudentVideoFeed } from "./StudentVideoFeed";
 import { getNearestSchoolExamTerm } from "./examDates";
@@ -455,7 +456,7 @@ function ExamCardsAdminManager({ blocks }: { blocks?: SiteBlock[] }) {
             type="button"
             className="text-button muted"
             onClick={() => {
-              if (window.confirm("Khôi phục 4 kỳ thi mặc định năm 2027?")) {
+              if (window.confirm("Khôi phục 5 kỳ thi mặc định năm 2027?")) {
                 setCards(DEFAULT_DYNAMIC_EXAM_CARDS);
               }
             }}
@@ -1957,6 +1958,7 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
     {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
     {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
   </div> : null}
+  <CourseCommercialWorkspacePanel courseId={courseId} activeLessonId={activeLesson?.id ?? null} accessCode={accessCode} sessionToken={sessionToken} />
   {treeGrade ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
   <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
     {!locked && course.priceVnd > 0 && (accessCode || sessionToken) ? (
@@ -1984,7 +1986,7 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
         ))}
       </div>
     ) : null}
-    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>∑</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
+    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>▶</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
 }
 
 function WeakTopicChart({ topics }: { topics: StudentDashboardData["weakTopics"] }) {
@@ -4724,7 +4726,7 @@ function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }
 // Không còn nhóm nút đăng nhập dưới giới thiệu (trùng header — Alpha
 // 13/12): đăng nhập/đăng ký chỉ ở header, mở màn chọn học sinh/giáo viên;
 // giáo viên tự đăng ký dịch vụ cơ bản ở mục riêng trên mặt tiền.
-function Storefront({ onLogin, onLibrary, onCasioLab, editable = false }: { courses?: CourseSummary[]; onOpen?: (id: number) => void; onLogin?: (intent: AuthIntent) => void; onLibrary?: () => void; onCasioLab?: () => void; editable?: boolean }) {
+function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, accessCode, sessionToken, onClaimedSession }: { courses?: CourseSummary[]; onOpen?: (id: number) => void; onLogin?: (intent: AuthIntent) => void; onLibrary?: () => void; onCasioLab?: () => void; editable?: boolean; accessCode?: string; sessionToken?: string; onClaimedSession?: (token: string, courseId: number) => void }) {
   const compliance = usePublicComplianceConfig();
   const hideSalesUi = (compliance.data?.commerceMode ?? "review") === "hidden";
   const hideCourseSales = hideSalesUi || compliance.data?.enableCourseSales === false;
@@ -4753,12 +4755,6 @@ function Storefront({ onLogin, onLibrary, onCasioLab, editable = false }: { cour
       <EditableSiteBlock blockKey="heroTitle" blocks={blocks} editable={editable} as="h1" />
       <EditableSiteBlock blockKey="heroIntro" blocks={blocks} editable={editable} as="p" />
     </SiteSection>
-    <SiteSection sectionKey="featuresSection" label="Thẻ tính năng" blocks={blocks} editable={editable} className="storefront-features">
-      <div className="storefront-points">
-        {featureKeys.map(([titleKey, textKey]) => <article key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-point-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="p" /></article>)}
-      </div>
-    </SiteSection>
-    <StorefrontCasioShowcase onOpenCasioLab={onCasioLab} />
     <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={editable} className="storefront-exam-wrap">
       <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" multiline={false} />} cards={dynamicExamCards} editable={editable} />
     </SiteSection>
@@ -4777,6 +4773,19 @@ function Storefront({ onLogin, onLibrary, onCasioLab, editable = false }: { cour
         </div> : <EditableSiteBlock blockKey="newsEmpty" blocks={blocks} editable={editable} as="p" className="storefront-news-empty" />}
       </SiteSection>
     ) : null}
+    <StorefrontShowcase
+      accessCode={accessCode}
+      sessionToken={sessionToken}
+      ownerPreview={editable}
+      onOpenCourse={onOpen}
+      onClaimedSession={onClaimedSession}
+    />
+    <SiteSection sectionKey="featuresSection" label="Thẻ tính năng" blocks={blocks} editable={editable} className="storefront-features">
+      <div className="storefront-points">
+        {featureKeys.map(([titleKey, textKey]) => <article key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-point-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="p" /></article>)}
+      </div>
+    </SiteSection>
+    <StorefrontCasioShowcase onOpenCasioLab={onCasioLab} />
     <SiteSection sectionKey="librarySection" label="Thư viện đề thi" blocks={blocks} editable={editable} id="thu-vien-de-thi" className="library-stats" ariaLabel="Thư viện đề thi">
       <EditableSiteBlock blockKey="libraryTitle" blocks={blocks} editable={editable} as="h2" />
       <EditableSiteBlock blockKey="introInfo" blocks={blocks} editable={editable} as="p" className="storefront-block-text" />
@@ -5282,6 +5291,13 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
       <div className="page-wrap visitor-courses-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <CourseInfoBlock editable={ownerPreview} />
+        <StorefrontShowcase
+          accessCode={studentCode || undefined}
+          sessionToken={sessionToken || undefined}
+          ownerPreview={ownerPreview}
+          onOpenCourse={onOpen}
+          onClaimedSession={(tok, cId) => { onSession(tok); onOpen(cId); }}
+        />
         <Catalog courses={courses} ownerPreview={false} onOpen={onOpen} />
       </div>
       <CasioDrawer />
@@ -5304,7 +5320,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   return <>
     <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
-    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} onCasioLab={openCasioLab} editable={ownerPreview} /></div>
+    <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} onCasioLab={openCasioLab} editable={ownerPreview} accessCode={studentCode || undefined} sessionToken={sessionToken || undefined} onClaimedSession={(tok, cId) => { onSession(tok); onOpen(cId); }} /></div>
     <CasioDrawer />
     <SiteFooter editable={ownerPreview} />
   </>;

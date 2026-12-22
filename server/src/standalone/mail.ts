@@ -459,3 +459,180 @@ export async function sendOrderReceiptEmail(opts: {
     logLabel: `bien lai don ${opts.orderCode} cho ${opts.email}`,
   });
 }
+
+/** Biên lai điện tử cho đơn Showroom (Gói đề 10+10, Khóa SGK/SBT, Chuyển gói, Combo, Gói mồi 39k). */
+export async function sendShowroomReceiptEmail(opts: {
+  email: string;
+  studentName: string;
+  itemTitle: string;
+  orderCode: string;
+  amountVnd: number;
+  tierLabel?: string;
+  partnerEmail?: string;
+  tripwireCreditEarnedVnd?: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
+  const moneyStr = `${opts.amountVnd.toLocaleString("vi-VN")} đ`;
+  const subject = `Biên lai mở khóa: ${opts.itemTitle} (#${opts.orderCode}) — Học Gì Học Đi`;
+  const extraNote = opts.tripwireCreditEarnedVnd
+    ? `\nĐặc biệt: Em đã được cộng ${opts.tripwireCreditEarnedVnd.toLocaleString("vi-VN")} đ vào Ví nâng cấp (hiệu lực 7 ngày) để trừ thẳng khi mua Gói 10+10 Đề hoặc Khóa SGK/Combo!\n`
+    : opts.partnerEmail
+      ? `\nĐơn Đôi bạn cùng bàn: Hệ thống cũng đã mở tài khoản riêng và gửi thư mời học tới bạn cùng lớp (${opts.partnerEmail}).\n`
+      : "";
+  const text =
+    `Chào em ${opts.studentName},\n\n` +
+    `Học Gì Học Đi xác nhận đã nhận thanh toán ${moneyStr} cho mã đơn ${opts.orderCode}.\n` +
+    `Sản phẩm đã kích hoạt tự động: ${opts.itemTitle}${opts.tierLabel ? ` (${opts.tierLabel})` : ""}.\n` +
+    extraNote +
+    `\nTruy cập vào học ngay bằng email ${opts.email} tại: ${siteUrl}\n\n` +
+    `Chúc em ôn luyện chắc tay và bứt phá điểm số!\nĐội ngũ Học Gì Học Đi`;
+  const html =
+    `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.55;color:#111827;">` +
+    `<h2 style="color:#1e3a8a;margin-bottom:8px;">Đã mở khóa tự động thành công!</h2>` +
+    `<p>Chào em <strong>${escapeHtml(opts.studentName)}</strong>,</p>` +
+    `<p>Hệ thống <strong>Học Gì Học Đi</strong> đã nhận thanh toán và kích hoạt ngay gói học vào tài khoản <strong>${escapeHtml(opts.email)}</strong>:</p>` +
+    `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin:14px 0;">` +
+    `<div><strong>Gói đã mở:</strong> ${escapeHtml(opts.itemTitle)}${opts.tierLabel ? ` · <em>${escapeHtml(opts.tierLabel)}</em>` : ""}</div>` +
+    `<div><strong>Mã đơn:</strong> <code>${escapeHtml(opts.orderCode)}</code></div>` +
+    `<div><strong>Số tiền thanh toán:</strong> <strong>${escapeHtml(moneyStr)}</strong></div>` +
+    (opts.partnerEmail ? `<div><strong>Bạn cùng học đã được mở khóa riêng:</strong> ${escapeHtml(opts.partnerEmail)}</div>` : "") +
+    (opts.tripwireCreditEarnedVnd ? `<div style="margin-top:8px;color:#047857;"><strong>Ưu đãi 7 ngày:</strong> Ví nâng cấp của em đã có sẵn <strong>${opts.tripwireCreditEarnedVnd.toLocaleString("vi-VN")} đ</strong> để trừ thẳng khi mở Gói 10+10 Đề hoặc Khóa học!</div>` : "") +
+    `</div>` +
+    `<p><a href="${escapeHtml(siteUrl)}" style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
+    `<p style="font-size:13px;color:#64748b;">Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này (hotro@hocgihocdi.online).</p>` +
+    `</div>`;
+  return deliverMail({ to: opts.email, subject, text, html, logLabel: `bien lai showroom ${opts.orderCode} cho ${opts.email}` });
+}
+
+/** Thư mời bạn cùng bàn trong gói Mua chung 2 tài khoản độc lập. */
+export async function sendDuoPartnerInviteEmail(opts: {
+  partnerEmail: string;
+  partnerName: string;
+  buyerName: string;
+  itemTitle: string;
+  orderCode: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
+  const loginUrl = `${siteUrl}/?auth=login`;
+  const subject = `${opts.buyerName} vừa mở khóa "${opts.itemTitle}" cùng em — Học Gì Học Đi`;
+  const text =
+    `Chào em ${opts.partnerName},\n\n` +
+    `Bạn ${opts.buyerName} vừa đăng ký gói Đôi bạn cùng bàn "${opts.itemTitle}" (mã đơn ${opts.orderCode}) và gắn email ${opts.partnerEmail} của em làm tài khoản học độc lập thứ 2.\n\n` +
+    `Tài khoản của em có bảng điểm và cây tiến độ hoàn toàn riêng biệt. Em bấm vào ${loginUrl} và chọn "Đăng nhập bằng mã email" với địa chỉ ${opts.partnerEmail} để vào học ngay nhé!\n\n` +
+    `Đội ngũ Học Gì Học Đi`;
+  const html =
+    `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.55;color:#111827;">` +
+    `<h2 style="color:#1e3a8a;margin-bottom:8px;">Vé học Đôi bạn cùng bàn của em đã sẵn sàng!</h2>` +
+    `<p>Chào em <strong>${escapeHtml(opts.partnerName)}</strong>,</p>` +
+    `<p>Bạn <strong>${escapeHtml(opts.buyerName)}</strong> vừa hoàn tất gói Đôi bạn cùng bàn và mở tặng em quyền truy cập độc lập vào gói <strong>${escapeHtml(opts.itemTitle)}</strong> trên Học Gì Học Đi.</p>` +
+    `<p>Em có cây điểm số, lịch sử làm đề và tiến độ học riêng biệt 100% trên email <strong>${escapeHtml(opts.partnerEmail)}</strong>.</p>` +
+    `<p><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:11px 20px;background:#059669;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Nhận tài khoản &amp; vào làm đề ngay</a></p>` +
+    `<p style="font-size:13px;color:#64748b;">Mẹo: Khi vào trang đăng nhập, em chọn "Đăng nhập bằng mã email" và nhập đúng ${escapeHtml(opts.partnerEmail)} để nhận mã 6 số lần đầu.</p>` +
+    `</div>`;
+  return deliverMail({ to: opts.partnerEmail, subject, text, html, logLabel: `moi doi ban cung ban ${opts.orderCode} cho ${opts.partnerEmail}` });
+}
+
+
+/** Thư xác nhận ngay khi học sinh 2K9 bật chuông nhắc lịch mở cổng đăng ký thi 2027. */
+export async function sendExamAlertWelcomeEmail(opts: {
+  email: string;
+  studentName: string;
+  tracks: Array<{ key: string; title: string; scheduleSummary: string; portalUrl: string }>;
+  unsubscribeUrl: string;
+  siteOrigin?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const siteUrl = (opts.siteOrigin || process.env.PUBLIC_SITE_URL || "https://hocgihocdi.online").replace(/\/+$/, "");
+  const greetName = opts.studentName.trim() || "em học sinh 2K9";
+  const subject = `[Đã bật chuông nhắc] Lịch mở cổng đăng ký ${opts.tracks.length} kỳ thi 2027 của ${greetName} — Học Gì Học Đi`;
+  const linesText = opts.tracks
+    .map((t) => `- ${t.title}: ${t.scheduleSummary} | Cổng chính thống: ${t.portalUrl}`)
+    .join("\n");
+  const text =
+    `Chào ${greetName},\n\n` +
+    `Hệ thống Học Gì Học Đi (${siteUrl}) đã bật chuông nhắc tự động cho các kỳ thi em chọn:\n` +
+    `${linesText}\n\n` +
+    `Em sẽ nhận email nhắc trước 3 ngày mở cổng, sáng ngày mở cổng và 48 giờ trước khi khóa cổng nộp lệ phí.\n` +
+    `Quà tặng khởi động: Em có thể vào ${siteUrl} làm thử miễn phí 5 câu chốt điểm hoặc trải nghiệm Gói Khởi Động 2+2 Đề (39.000đ — hoàn cọc 100% vào Ví nâng cấp trong 7 ngày).\n\n` +
+    `Hủy nhận email nhắc lịch 1 chạm bất cứ lúc nào tại: ${opts.unsubscribeUrl}\n` +
+    `Đội ngũ Học Gì Học Đi`;
+
+  const tracksHtml = opts.tracks
+    .map(
+      (t) =>
+        `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin:8px 0;">` +
+        `<div style="font-weight:800;color:#0f172a;">✓ ${escapeHtml(t.title)}</div>` +
+        `<div style="font-size:13px;color:#334155;margin-top:3px;">${escapeHtml(t.scheduleSummary)}</div>` +
+        `<div style="margin-top:5px;"><a href="${escapeHtml(t.portalUrl)}" style="color:#2563eb;font-weight:700;font-size:13px;text-decoration:none;">Cổng đăng ký chính thống: ${escapeHtml(t.portalUrl)} ↗</a></div>` +
+        `</div>`,
+    )
+    .join("");
+
+  const html =
+    `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:580px;line-height:1.55;color:#111827;">` +
+    `<h2 style="color:#1e3a8a;margin-bottom:8px;">Chuông nhắc lịch mở cổng thi 2027 của em đã bật!</h2>` +
+    `<p>Chào <strong>${escapeHtml(greetName)}</strong>,</p>` +
+    `<p>Hệ thống <strong>Học Gì Học Đi</strong> đã ghi nhận lịch nhắc tự động (trước 3 ngày mở cổng, ngày mở cổng và 48 giờ trước khi khóa cổng nộp lệ phí) cho các kỳ thi em chọn:</p>` +
+    tracksHtml +
+    `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:14px 16px;margin:16px 0;">` +
+    `<div style="font-weight:800;color:#1e3a8a;">Quà khởi động dành riêng cho thành viên bật chuông nhắc:</div>` +
+    `<p style="margin:6px 0 10px;font-size:13.5px;color:#1e293b;">Trong lúc chờ mở cổng, em có thể làm thử trực tiếp 5 câu chốt điểm miễn phí hoặc mở <strong>Vé Khởi Động 2+2 Đề Thực Chiến &amp; Casio (39.000 đ)</strong> — được hoàn lại đủ 100% vào Ví nâng cấp khi đăng ký bất kỳ Gói 10+10 Đề nào!</p>` +
+    `<a href="${escapeHtml(siteUrl)}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:13.5px;">Làm thử đề &amp; xem video chữa mẫu ngay →</a>` +
+    `</div>` +
+    `<p style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;">` +
+    `Hộ kinh doanh Học Gì Học Đi · Nếu không muốn nhận chuông nhắc nữa, em bấm <a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:#64748b;">hủy đăng ký 1 chạm tại đây</a>.` +
+    `</p></div>`;
+
+  return deliverMail({
+    to: opts.email,
+    subject,
+    text,
+    html,
+    logLabel: `xac nhan nhac lich thi 2027 cho ${opts.email}`,
+  });
+}
+
+/** Thư bắn tự động khi đến mốc mở cổng / sắp đóng cổng hoặc khi ĐHSP công bố lịch H-SCA chính thức. */
+export async function sendExamAlertMilestoneEmail(opts: {
+  email: string;
+  studentName: string;
+  examTitle: string;
+  headline: string;
+  bodyText: string;
+  portalUrl: string;
+  portalLabel: string;
+  unsubscribeUrl: string;
+  siteOrigin?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const siteUrl = (opts.siteOrigin || process.env.PUBLIC_SITE_URL || "https://hocgihocdi.online").replace(/\/+$/, "");
+  const greetName = opts.studentName.trim() || "em học sinh 2K9";
+  const subject = `[Nhắc lịch thi] ${opts.headline} — Học Gì Học Đi`;
+  const text =
+    `Chào ${greetName},\n\n` +
+    `${opts.examTitle}: ${opts.headline}\n` +
+    `${opts.bodyText}\n\n` +
+    `- Cổng đăng ký chính thống (${opts.portalLabel}): ${opts.portalUrl}\n` +
+    `- Luyện bộ 10+10 Đề thực chiến sát kỳ thi này tại: ${siteUrl}\n\n` +
+    `Hủy nhận chuông nhắc 1 chạm: ${opts.unsubscribeUrl}`;
+
+  const html =
+    `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:580px;line-height:1.55;color:#111827;">` +
+    `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#fee2e2;color:#be123c;font-size:12px;font-weight:800;">NHẮC MỐC ĐĂNG KÝ DỰ THI 2027</span>` +
+    `<h2 style="color:#0f172a;margin:10px 0 8px;">${escapeHtml(opts.headline)}</h2>` +
+    `<p>Chào <strong>${escapeHtml(greetName)}</strong>,</p>` +
+    `<p>${escapeHtml(opts.bodyText)}</p>` +
+    `<p style="margin:16px 0;">` +
+    `<a href="${escapeHtml(opts.portalUrl)}" style="display:inline-block;padding:11px 18px;background:#059669;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;margin-right:8px;">Mở ${escapeHtml(opts.portalLabel)} ↗</a>` +
+    `<a href="${escapeHtml(siteUrl)}" style="display:inline-block;padding:11px 18px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Luyện bộ 10+10 Đề thực chiến →</a>` +
+    `</p>` +
+    `<p style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;">` +
+    `Hủy nhận email nhắc lịch 1 chạm: <a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:#64748b;">Bấm vào đây</a>.` +
+    `</p></div>`;
+
+  return deliverMail({
+    to: opts.email,
+    subject,
+    text,
+    html,
+    logLabel: `nhac moc ky thi (${opts.examTitle}) cho ${opts.email}`,
+  });
+}

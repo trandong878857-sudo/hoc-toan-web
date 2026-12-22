@@ -1,18 +1,22 @@
-// ===== Đồng hồ đếm ngược kỳ thi trên mặt tiền (mục 2 lộ trình) =====
+// ===== Đồng hồ đếm ngược kỳ thi trên mặt tiền (mục 2 lộ trình + Showroom 10+10) =====
 // Ngày thi nằm Ở MỘT CHỖ DUY NHẤT là file này. Khi H-SCA công bố lịch
 // chính thức (cron đang theo dõi hằng ngày), chỉ cần sửa entry H-SCA dưới
 // đây (thêm examDate) rồi deploy lại — không sửa chỗ khác.
-// Nguồn ngày thi: file nghiên cứu
-// ~/workspace/goals/online-math-learning-app/files/nghien-cuu-lich-thi-2026-2027.md
-// - V-ACT 2027: công bố tại hội nghị ĐHQG-HCM 27/11/2026 (VTV, Tuổi Trẻ,
-//   VnExpress, Lao Động đưa tin thống nhất).
+// Nguồn ngày thi chính thống:
+// - V-ACT 2027: công bố tại hội nghị ĐHQG-HCM 27/11/2026 (cổng thinangluc.vnuhcm.edu.vn).
 // - Tốt nghiệp THPT 2027: ngày thi 11–12/06/2027 DỰ KIẾN theo
 //   QĐ 2308/QĐ-BGDĐT — phải luôn hiện chữ "dự kiến" cạnh ngày này.
 // - H-SCA 2027: CHƯA CÓ NGÀY chính thức — không bịa ngày, không đếm
 //   ngược giả; chỉ hiện "Chưa có lịch chính thức — dự kiến tháng 4–5/2027".
+// - Digital SAT 2027: lịch SAT Weekend quốc tế của College Board
+//   (Đợt Xuân 06/03/2027, hạn đăng ký chuẩn 19/02/2027; tiếp theo 01/05 & 05/06/2027).
+
+export type ShowroomExamTargetFilter = "tn_7plus" | "dgnl_vact_hsca" | "sat_math";
 
 export type ExamCountdownEntry = {
   id: string;
+  // Nhãn đơn vị tổ chức ngắn gọn trên đầu thẻ.
+  codeBadge?: string;
   // Tên kỳ thi hiển thị trên thẻ.
   name: string;
   // Ngày thi đầu tiên (đếm ngược tính tới ngày này). null = chưa có lịch.
@@ -23,44 +27,84 @@ export type ExamCountdownEntry = {
   tentative?: boolean;
   // Dòng đợt đăng ký, vd "Đăng ký: 22/01–12/02/2027". Bỏ trống nếu chưa có.
   registration?: string;
-  // Link trang thông tin chính thống của kỳ thi (chỉ link chính thống).
+  // Ghi chú ngắn về cấu trúc bài thi / ngày công bố điểm.
+  extraNote?: string;
+  // Link trang thông tin / đăng ký chính thống của kỳ thi (chỉ HTTPS chính thống).
   infoUrl: string;
   infoLabel: string;
+  // Link cổng đăng ký trực tuyến phụ (vd Hệ thống QLT thisinh.thitotnghiepthpt.edu.vn).
+  secondaryUrl?: string;
+  secondaryLabel?: string;
+  // Bộ lọc nối thẳng xuống Kệ 01 (Gói đề 10+10) trên Mặt tiền Showroom.
+  targetFilter?: ShowroomExamTargetFilter;
+  packCtaLabel?: string;
 };
 
 export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
   {
     id: "vact-1",
+    codeBadge: "ĐHQG TP.HCM · ĐỢT 1",
     name: "V-ACT 2027 — Đợt 1",
     examDate: new Date(2027, 2, 28),
     registration: "Đăng ký: 22/01–12/02/2027",
+    extraNote: "120 câu / 150 phút · Công bố điểm: 10/04/2027",
     infoUrl: "https://thinangluc.vnuhcm.edu.vn",
     infoLabel: "Cổng đăng ký V-ACT (ĐHQG-HCM)",
+    targetFilter: "dgnl_vact_hsca",
+    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
   },
   {
     id: "vact-2",
+    codeBadge: "ĐHQG TP.HCM · ĐỢT 2",
     name: "V-ACT 2027 — Đợt 2",
     examDate: new Date(2027, 4, 23),
     registration: "Đăng ký: 12–22/04/2027",
+    extraNote: "Cơ hội cải thiện điểm · Công bố điểm: 05/06/2027",
     infoUrl: "https://thinangluc.vnuhcm.edu.vn",
     infoLabel: "Cổng đăng ký V-ACT (ĐHQG-HCM)",
+    targetFilter: "dgnl_vact_hsca",
+    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
   },
   {
     id: "hsca",
+    codeBadge: "ĐH SƯ PHẠM TP.HCM",
     name: "Đánh giá năng lực chuyên biệt (H-SCA) 2027",
     examDate: null,
     dateText: "Chưa có lịch chính thức",
+    registration: "Dự kiến tổ chức các đợt tháng 4–5/2027",
+    extraNote: "Môn Toán chuyên biệt · Theo dõi thông báo mở cổng",
     infoUrl: "https://dgnl.hcmue.edu.vn",
-    infoLabel: "Trang H-SCA (ĐH Sư phạm TP.HCM)",
+    infoLabel: "Cổng H-SCA (ĐH Sư phạm TP.HCM)",
+    targetFilter: "dgnl_vact_hsca",
+    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
   },
   {
     id: "tot-nghiep",
+    codeBadge: "QUỐC GIA · BỘ GD&ĐT",
     name: "Thi tốt nghiệp THPT 2027",
     examDate: new Date(2027, 5, 11),
     dateText: "11–12/06/2027",
     tentative: true,
+    registration: "ĐK trực tuyến dự kiến cuối T4 – đầu T5",
+    extraNote: "Theo QĐ 2308/QĐ-BGDĐT · Đủ 3 phần cấu trúc mới",
     infoUrl: "https://moet.gov.vn",
     infoLabel: "Bộ Giáo dục và Đào tạo",
+    secondaryUrl: "https://thisinh.thitotnghiepthpt.edu.vn",
+    secondaryLabel: "Cổng ĐK dự thi Bộ GD&ĐT",
+    targetFilter: "tn_7plus",
+    packCtaLabel: "Ôn bộ 10+10 Đề TN 7+/8.5+",
+  },
+  {
+    id: "sat-2027",
+    codeBadge: "QUỐC TẾ · COLLEGE BOARD",
+    name: "Digital SAT 2027 — Đợt Xuân",
+    examDate: new Date(2027, 2, 6),
+    registration: "Hạn ĐK chuẩn: 19/02/2027 (ĐK muộn: 23/02)",
+    extraNote: "Các đợt kế tiếp: 01/05 & 05/06/2027 · 2 Module thích ứng",
+    infoUrl: "https://satsuite.collegeboard.org/sat/dates-deadlines",
+    infoLabel: "Cổng đăng ký SAT (College Board)",
+    targetFilter: "sat_math",
+    packCtaLabel: "Ôn bộ 10+10 Đề SAT",
   },
 ];
 

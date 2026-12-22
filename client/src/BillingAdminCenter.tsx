@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
 import { formatActionError, toast } from "./Toast";
+import { ShowroomAdminTab } from "./StorefrontShowcase";
 
-type BillingTab = "compliance" | "student_plus" | "promo_codes" | "teacher_shuffle" | "course_orders" | "sepay_logs";
+type BillingTab = "compliance" | "showroom" | "student_plus" | "promo_codes" | "teacher_shuffle" | "course_orders" | "sepay_logs";
 
 type ShufflePackageDraft = {
   id: string;
@@ -571,7 +572,21 @@ export function BillingAdminCenter({
         >
           Cổng SePay &amp; Nhật ký ({sepayLogs.length})
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "showroom"}
+          className={tab === "showroom" ? "active" : ""}
+          onClick={() => setTab("showroom")}
+        >
+          Showroom 10+10 &amp; Phễu 2K9
+        </button>
       </nav>
+      {tab === "showroom" ? (
+        <div className="data-panel billing-card">
+          <ShowroomAdminTab />
+        </div>
+      ) : null}
 
       {/* ===== TAB 0: PHÁP LÝ & CÔNG TẮC BÁN HÀNG ===== */}
       {tab === "compliance" ? (

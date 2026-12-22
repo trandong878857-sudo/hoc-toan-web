@@ -1230,6 +1230,32 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                         accessCode={studentAccessCode || undefined}
                       />
                     </div>
+                    {item.solutionVideo ? (
+                      <div
+                        className="solution-video-inline-card"
+                        style={{
+                          marginTop: 10,
+                          padding: 12,
+                          borderRadius: 12,
+                          background: "rgba(37,99,235,0.07)",
+                          border: "1px solid rgba(37,99,235,0.28)",
+                        }}
+                      >
+                        <strong style={{ display: "block", marginBottom: 8, fontSize: 13.5, color: "#1d4ed8" }}>
+                          {item.solutionVideo.inheritedFromOriginal
+                            ? "Xem lại video phương pháp từ câu tương ứng ở Đề gốc:"
+                            : "Xem video thầy chữa chi tiết câu chốt điểm này:"}
+                        </strong>
+                        <video
+                          src={item.solutionVideo.streamUrl}
+                          controls
+                          controlsList="nodownload"
+                          disablePictureInPicture
+                          playsInline
+                          style={{ width: "100%", maxHeight: 340, borderRadius: 10, background: "#000" }}
+                        />
+                      </div>
+                    ) : null}
                     <CasioSkillReferenceStrip skillCodes={item.casioSkillCodes} />
                   </>;
                 }

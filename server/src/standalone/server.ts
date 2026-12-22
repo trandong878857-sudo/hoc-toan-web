@@ -64,6 +64,12 @@ import { ensureCasioSkillsSchema } from "../casioSkillsService";
 import { ensureFeedbackAndSchoolExamsSchema } from "../feedbackAndSchoolExamsService";
 import { ensureVideoFeedSchema } from "../videoFeedService";
 import {
+  ensureCommercialShowroomSchema,
+  processDueExamRegistrationAlerts,
+  unsubscribeExamAlertByToken,
+  verifySolutionVideoStreamSignature,
+} from "../commercialShowroomService";
+import {
   buildAndroidAssetLinks,
   buildAppleAppSiteAssociation,
   buildSharedFrameOgHtml,
@@ -87,6 +93,7 @@ ensureExamBundleSchema(rt.db);
 ensureCasioSkillsSchema(rt.db);
 ensureFeedbackAndSchoolExamsSchema(rt.db);
 ensureVideoFeedSchema(rt.db);
+ensureCommercialShowroomSchema(rt.db);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
@@ -101,6 +108,7 @@ const RATE_LIMITED_ACTIONS = new Set([
   "getClassByCode",
   "previewExamByShareCode",
   "forkExamByShareCode",
+  "subscribeExamRegistrationAlert",
 ]);
 const rateLimitHits = new Map<string, number[]>();
 function rateLimitExceeded(key: string, maxAttempts: number, windowMs: number): boolean {
@@ -1343,6 +1351,53 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     const pathname = url.pathname;
+    if (req.method === "GET" && pathname === "/api/exam-alerts/unsubscribe") {
+      const email = url.searchParams.get("email") ?? "";
+      const token = url.searchParams.get("token") ?? "";
+      const res = unsubscribeExamAlertByToken(rt.db, { email, token });
+      const htmlBody =
+        `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>` +
+        `<title>Cập nhật chuông nhắc lịch thi — Học Gì Học Đi</title></head>` +
+        `<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;">` +
+        `<div style="max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:26px;box-shadow:0 10px 30px rgba(15,23,42,0.06);text-align:center;">` +
+        `<h2 style="margin-top:0;color:${res.ok ? "#059669" : "#be123c"};">${res.ok ? "Đã hủy nhận chuông nhắc lịch thi" : "Không thể xác thực yêu cầu"}</h2>` +
+        `<p style="line-height:1.55;font-size:14.5px;color:#334155;">${res.message.replace(/</g, "&lt;")}</p>` +
+        `<a href="/" style="display:inline-block;margin-top:10px;padding:10px 18px;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:700;font-size:14px;">Quay về Mặt tiền Học Gì Học Đi</a>` +
+        `</div></body></html>`;
+      return new Response(htmlBody, {
+        status: res.ok ? 200 : 400,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    const solStreamMatch = /^\/api\/media\/solution-stream\/(\d+)$/.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && solStreamMatch) {
+      const videoId = Number(solStreamMatch[1]);
+      const exp = Number(url.searchParams.get("exp") ?? "0");
+      const viewerTag = url.searchParams.get("v") ?? "";
+      const sig = url.searchParams.get("sig") ?? "";
+      if (!verifySolutionVideoStreamSignature({ videoId, exp, viewerTag, sig })) {
+        return new Response("forbidden", { status: 403, headers: { "cache-control": "no-store" } });
+      }
+      const [vRow] = await rt.db
+        .select({ blobKey: schema.solutionVideos.videoBlobKey, videoUrl: schema.solutionVideos.videoUrl })
+        .from(schema.solutionVideos)
+        .where(eq(schema.solutionVideos.id, videoId))
+        .limit(1);
+      if (!vRow) return new Response("not found", { status: 404 });
+      if (vRow.blobKey) {
+        const signedInternal = await rt.blobs.getUrl(vRow.blobKey, { expiresInSeconds: 1800 }).catch(() => null);
+        if (!signedInternal) return new Response("not found", { status: 404 });
+        const internalUrl = new URL(signedInternal, url.origin);
+        return handleMedia(new Request(internalUrl.toString(), { headers: req.headers, method: req.method }), internalUrl.pathname);
+      }
+      if (vRow.videoUrl) {
+        if (vRow.videoUrl.startsWith("/casio-videos/")) {
+          return handleCasioVideo(req, vRow.videoUrl);
+        }
+        return Response.redirect(vRow.videoUrl, 302);
+      }
+      return new Response("not found", { status: 404 });
+    }
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });
     }
@@ -1571,6 +1626,13 @@ if (process.env.DISABLE_EXAM_NEWS_RSS !== "1") {
     void runScheduledExamNewsRss();
   }, EXAM_NEWS_RSS_INTERVAL_MS);
   if (typeof periodicTimer.unref === "function") periodicTimer.unref();
+
+  const examAlertTimer = setInterval(() => {
+    void processDueExamRegistrationAlerts(rt.db).catch((err) => {
+      console.warn("[exam-alerts] Quét nhắc lịch mở cổng gặp lỗi êm:", err instanceof Error ? err.message : String(err));
+    });
+  }, 6 * 60 * 60 * 1000);
+  if (typeof examAlertTimer.unref === "function") examAlertTimer.unref();
 }
 
 // Đối soát bù giao dịch SePay tự động sau khi máy chủ mất điện / rớt mạng (SePay Catch-up Poller).
