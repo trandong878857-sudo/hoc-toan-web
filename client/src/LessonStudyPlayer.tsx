@@ -1,0 +1,1765 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import "./lesson-study-player.css";
+
+export type LessonTier = "sgk" | "sbt";
+
+export interface SceneTimelineItem {
+  scene: number;
+  label: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface QuickAskPrefillPayload {
+  contextKind: string;
+  contextId: number;
+  contextLabel: string;
+  promptText: string;
+}
+
+export interface LessonStudyApiAdapter {
+  getLessonStudyRoom: (input: any) => Promise<any>;
+  recordLessonStudyMedia: (input: any) => Promise<any>;
+  submitLessonQuickCheck: (input: any) => Promise<any>;
+  submitLessonExerciseAttempt: (input: any) => Promise<any>;
+  getLessonTwinExercise: (input: any) => Promise<any>;
+}
+
+export interface LessonStudyPlayerProps {
+  courseId: number;
+  initialLessonId?: number | null;
+  bankLessonId?: number | null;
+  accessCode?: string;
+  sessionToken?: string;
+  ownerPreview?: boolean;
+  api?: LessonStudyApiAdapter;
+  /** Truyền component <MathText /> (Ae) của hệ thống để render KaTeX + TikZ + Bảng biến thiên */
+  renderMath?: (tex: string) => React.ReactNode;
+  /** Slot gắn thanh Hỏi Gia sư AI ngay tại khung hình video (xx) nếu có */
+  renderVideoStepTutor?: (args: {
+    videoContainerRef: React.RefObject<HTMLDivElement | null>;
+    lessonId: number;
+  }) => React.ReactNode;
+  /** Callback mở tab Hỏi liền (QuickAsk check_one_question) kèm ngữ cảnh bài tập đang làm */
+  onOpenQuickAsk?: (prefill: QuickAskPrefillPayload) => void;
+  /** Callback mở modal nâng cấp Ngăn 2 (SBT) trên Web khi không ở chế độ duyệt Store */
+  onRequestTierUpgrade?: () => void;
+  /** Cờ ẩn nút thanh toán ngoài khi chạy trong shell Mobile / chế độ review Store */
+  hideExternalUpgradeCta?: boolean;
+  /** Đồng bộ bài học đang chọn ra ngoài CourseLearnerView */
+  onActiveLessonChange?: (lessonId: number) => void;
+}
+
+async function defaultRpcCall(action: string, input: Record<string, any>): Promise<any> {
+  const res = await fetch("/actions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, args: input }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.error) {
+    throw new Error(json?.error?.message || json?.error || `Lỗi gọi ${action} (${res.status})`);
+  }
+  return json?.data !== undefined ? json.data : json;
+}
+
+const DEFAULT_API: LessonStudyApiAdapter = {
+  getLessonStudyRoom: (input) => defaultRpcCall("getLessonStudyRoom", input),
+  recordLessonStudyMedia: (input) => defaultRpcCall("recordLessonStudyMedia", input),
+  submitLessonQuickCheck: (input) => defaultRpcCall("submitLessonQuickCheck", input),
+  submitLessonExerciseAttempt: (input) => defaultRpcCall("submitLessonExerciseAttempt", input),
+  getLessonTwinExercise: (input) => defaultRpcCall("getLessonTwinExercise", input),
+};
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"; url: string } {
+  try {
+    const parsed = new URL(rawUrl, typeof window !== "undefined" ? window.location.origin : "https://hocgihocdi.online");
+    if (parsed.hostname === "youtu.be") {
+      const id = parsed.pathname.split("/").filter(Boolean)[0];
+      if (id) return { kind: "iframe", url: `https://www.youtube.com/embed/${id}` };
+    }
+    if (parsed.hostname.includes("youtube.com")) {
+      const id = parsed.searchParams.get("v");
+      if (id) return { kind: "iframe", url: `https://www.youtube.com/embed/${id}` };
+    }
+    if (parsed.hostname.includes("vimeo.com")) {
+      const id = parsed.pathname.split("/").filter(Boolean)[0];
+      if (id && /^\d+$/.test(id)) return { kind: "iframe", url: `https://player.vimeo.com/video/${id}` };
+    }
+  } catch {
+    // relative path /lesson-videos/...
+  }
+  return { kind: "video", url: rawUrl };
+}
+
+function FallbackMathRenderer({ tex }: { tex: string }) {
+  const html = useMemo(() => {
+    const w = typeof window !== "undefined" ? (window as any) : null;
+    if (!tex) return "";
+    if (w?.katex?.renderToString) {
+      return String(tex)
+        .replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => {
+          try {
+            return w.katex.renderToString(expr, { displayMode: true, throwOnError: false });
+          } catch {
+            return expr;
+          }
+        })
+        .replace(/\$([^$\n]+?)\$/g, (_, expr) => {
+          try {
+            return w.katex.renderToString(expr, { displayMode: false, throwOnError: false });
+          } catch {
+            return expr;
+          }
+        });
+    }
+    return "";
+  }, [tex]);
+
+  if (html) {
+    return <span className="tex-content" dangerouslySetInnerHTML={{ __html: html }} />;
+  }
+  return <span className="tex-content" style={{ whiteSpace: "pre-wrap" }}>{tex}</span>;
+}
+
+export function LessonStudyPlayer({
+  courseId,
+  initialLessonId,
+  bankLessonId,
+  accessCode,
+  sessionToken,
+  ownerPreview,
+  api = DEFAULT_API,
+  renderMath,
+  renderVideoStepTutor,
+  onOpenQuickAsk,
+  onRequestTierUpgrade,
+  hideExternalUpgradeCta = false,
+  onActiveLessonChange,
+}: LessonStudyPlayerProps) {
+  const [activeLessonId, setActiveLessonId] = useState<number | undefined>(
+    initialLessonId ? Number(initialLessonId) : undefined
+  );
+  const [tier, setTier] = useState<LessonTier>("sgk");
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+
+  const [room, setRoom] = useState<any | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>("");
+
+  // Step 1 video & PDF state
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const [currentSec, setCurrentSec] = useState<number>(0);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [showInlineFormulas, setShowInlineFormulas] = useState<boolean>(false);
+  const reported80Ref = useRef<boolean>(false);
+  const lastSavedSecRef = useRef<number>(0);
+
+  // Step 2 Quick Check state
+  const [qcSelections, setQcSelections] = useState<Record<string, number>>({});
+  const [qcResult, setQcResult] = useState<any | null>(null);
+  const [qcSubmitting, setQcSubmitting] = useState<boolean>(false);
+
+  // Step 3 SGK Exercises state
+  const [exFilter, setExFilter] = useState<"all" | "core" | "application" | "retry">("all");
+  const [activeQuestionId, setActiveQuestionId] = useState<number | null>(null);
+  const [mcDraft, setMcDraft] = useState<Record<number, number>>({});
+  const [tfDraft, setTfDraft] = useState<Record<number, Array<boolean | null>>>({});
+  const [shortDraft, setShortDraft] = useState<Record<number, string>>({});
+  const [essayRubricDraft, setEssayRubricDraft] = useState<
+    Record<number, "matched" | "partial" | "need_help">
+  >({});
+  const [essayFinalDraft, setEssayFinalDraft] = useState<Record<number, string>>({});
+  const [hintOpenMap, setHintOpenMap] = useState<Record<number, boolean>>({});
+  const [exFeedbackMap, setExFeedbackMap] = useState<Record<number, any>>({});
+  const [exSubmittingId, setExSubmittingId] = useState<number | null>(null);
+
+  // Inline Solution Video & Casio 580/880 & Twin 1-1 state
+  const [openSolutionVideoForId, setOpenSolutionVideoForId] = useState<number | null>(null);
+  const [casioDrawerOpen, setCasioDrawerOpen] = useState<boolean>(false);
+  const [casioModel, setCasioModel] = useState<"580" | "880">("580");
+  const [twinMap, setTwinMap] = useState<Record<number, any>>({});
+  const [twinLoadingForId, setTwinLoadingForId] = useState<number | null>(null);
+  const [twinFeedbackMap, setTwinFeedbackMap] = useState<Record<number, any>>({});
+
+  const MathOut = (tex: string | null | undefined) => {
+    const clean = String(tex ?? "");
+    if (!clean) return null;
+    return renderMath ? renderMath(clean) : <FallbackMathRenderer tex={clean} />;
+  };
+
+  useEffect(() => {
+    if (initialLessonId && Number(initialLessonId) !== activeLessonId) {
+      setActiveLessonId(Number(initialLessonId));
+    }
+  }, [initialLessonId]);
+
+  const fetchRoom = async (opts?: { keepStep?: boolean; targetLessonId?: number; targetTier?: LessonTier }) => {
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const data = await api.getLessonStudyRoom({
+        courseId,
+        lessonId: opts?.targetLessonId ?? activeLessonId,
+        bankLessonId: bankLessonId ?? undefined,
+        tier: opts?.targetTier ?? tier,
+        accessCode,
+        sessionToken,
+        ownerPreview,
+      });
+      setRoom(data);
+      if (data?.lessonMeta?.lessonId) {
+        setActiveLessonId(Number(data.lessonMeta.lessonId));
+        onActiveLessonChange?.(Number(data.lessonMeta.lessonId));
+      }
+      reported80Ref.current = Boolean(data?.step1Lecture?.videoCompleted);
+      setCurrentSec(Number(data?.step1Lecture?.resumeSec ?? 0));
+
+      // Initialize Quick Check saved selections
+      const initQc: Record<string, number> = {};
+      for (const c of data?.step2QuickCheck?.cards ?? []) {
+        if (typeof c.selectedIndex === "number" && c.selectedIndex >= 0) {
+          initQc[c.id] = c.selectedIndex;
+        }
+      }
+      setQcSelections(initQc);
+      setQcResult(null);
+
+      // Select first exercise in tray
+      const firstEx = data?.step3Exercises?.items?.[0];
+      setActiveQuestionId(firstEx ? Number(firstEx.questionId) : null);
+      if (!opts?.keepStep) {
+        setActiveStep(1);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Chưa tải được dữ liệu Phòng học 4 bước.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchRoom({ keepStep: false });
+  }, [courseId, activeLessonId, tier, accessCode, sessionToken]);
+
+  // Group syllabus items by chapter
+  const groupedSyllabus = useMemo(() => {
+    const groups: Array<{ chapterTitle: string; lessons: any[] }> = [];
+    for (const item of room?.syllabus ?? []) {
+      const ch = String(item.chapterTitle || "Lộ trình bài học");
+      const last = groups[groups.length - 1];
+      if (last && last.chapterTitle === ch) {
+        last.lessons.push(item);
+      } else {
+        groups.push({ chapterTitle: ch, lessons: [item] });
+      }
+    }
+    return groups;
+  }, [room?.syllabus]);
+
+  // Active scene detection on video playback
+  const sceneTimeline: SceneTimelineItem[] = room?.step1Lecture?.sceneTimeline ?? [];
+  const currentSceneNumber = useMemo(() => {
+    for (let i = sceneTimeline.length - 1; i >= 0; i--) {
+      const item = sceneTimeline[i];
+      if (item && currentSec >= item.startSec - 0.3) {
+        return item.scene;
+      }
+    }
+    return sceneTimeline[0]?.scene ?? null;
+  }, [sceneTimeline, currentSec]);
+
+  const handleSeekScene = (startSec: number) => {
+    setCurrentSec(startSec);
+    const v = videoElRef.current;
+    if (v) {
+      try {
+        v.currentTime = startSec;
+        void v.play();
+      } catch {
+        // ignore autoplay restriction
+      }
+    }
+  };
+
+  const handleChangeSpeed = (rate: number) => {
+    setPlaybackRate(rate);
+    if (videoElRef.current) {
+      videoElRef.current.playbackRate = rate;
+    }
+  };
+
+  const handleVideoTimeUpdate = () => {
+    const v = videoElRef.current;
+    if (!v || !Number.isFinite(v.currentTime)) return;
+    const nowSec = v.currentTime;
+    setCurrentSec(nowSec);
+
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Number(room?.step1Lecture?.durationSec || 0);
+    const pct = dur > 0 ? Math.min(100, Math.round((nowSec / dur) * 100)) : 0;
+
+    if (pct >= 80 && !reported80Ref.current && room?.lessonMeta?.lessonId) {
+      reported80Ref.current = true;
+      void api
+        .recordLessonStudyMedia({
+          courseId,
+          lessonId: room.lessonMeta.lessonId,
+          bankLessonId: room.lessonMeta.bankLessonId,
+          tier,
+          eventKind: "video_progress",
+          currentTimeSec: nowSec,
+          watchedPct: pct,
+          accessCode,
+          sessionToken,
+        })
+        .then((res) => {
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  step1Lecture: { ...prev.step1Lecture, videoCompleted: true, maxWatchedPct: res.maxWatchedPct },
+                  step4Summary: {
+                    ...prev.step4Summary,
+                    masteryPct: res.masteryPct,
+                    lessonCompleted: res.lessonCompleted,
+                  },
+                }
+              : prev
+          );
+        })
+        .catch(() => {});
+    } else if (Math.abs(nowSec - lastSavedSecRef.current) >= 25 && room?.lessonMeta?.lessonId) {
+      lastSavedSecRef.current = nowSec;
+      void api
+        .recordLessonStudyMedia({
+          courseId,
+          lessonId: room.lessonMeta.lessonId,
+          bankLessonId: room.lessonMeta.bankLessonId,
+          tier,
+          eventKind: "video_progress",
+          currentTimeSec: nowSec,
+          watchedPct: pct,
+          accessCode,
+          sessionToken,
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleOpenOnePagePdf = (url: string) => {
+    if (!url) return;
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    if (room?.lessonMeta?.lessonId) {
+      void api
+        .recordLessonStudyMedia({
+          courseId,
+          lessonId: room.lessonMeta.lessonId,
+          bankLessonId: room.lessonMeta.bankLessonId,
+          tier,
+          eventKind: "pdf_open",
+          accessCode,
+          sessionToken,
+        })
+        .then(() => {
+          setRoom((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  step1Lecture: {
+                    ...prev.step1Lecture,
+                    onePageSheet: { ...prev.step1Lecture.onePageSheet, pdfOpened: true },
+                  },
+                }
+              : prev
+          );
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleSubmitQuickCheck = async () => {
+    if (!room?.lessonMeta?.lessonId) return;
+    setQcSubmitting(true);
+    try {
+      const res = await api.submitLessonQuickCheck({
+        courseId,
+        lessonId: room.lessonMeta.lessonId,
+        bankLessonId: room.lessonMeta.bankLessonId,
+        tier,
+        answers: qcSelections,
+        accessCode,
+        sessionToken,
+      });
+      setQcResult(res);
+      setRoom((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              step2QuickCheck: {
+                ...prev.step2QuickCheck,
+                score: Math.max(prev.step2QuickCheck.score, res.score),
+                passed: res.bestPassed,
+                attempted: true,
+              },
+              step4Summary: {
+                ...prev.step4Summary,
+                masteryPct: res.masteryPct,
+                lessonCompleted: res.lessonCompleted,
+              },
+            }
+          : prev
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Chưa nộp được bài chốt nhanh lý thuyết.");
+    } finally {
+      setQcSubmitting(false);
+    }
+  };
+
+  const filteredExercises = useMemo(() => {
+    const items: any[] = room?.step3Exercises?.items ?? [];
+    if (exFilter === "core") return items.filter((i) => i.roleTag === "core");
+    if (exFilter === "application") return items.filter((i) => i.roleTag === "application");
+    if (exFilter === "retry") {
+      return items.filter((i) => {
+        const st = exFeedbackMap[i.questionId]?.status ?? i.attemptState?.status;
+        return st === "wrong" || st === "peeked";
+      });
+    }
+    return items;
+  }, [room?.step3Exercises?.items, exFilter, exFeedbackMap]);
+
+  const activeExercise = useMemo(() => {
+    const all: any[] = room?.step3Exercises?.items ?? [];
+    return (
+      filteredExercises.find((e) => Number(e.questionId) === Number(activeQuestionId)) ??
+      filteredExercises[0] ??
+      all[0] ??
+      null
+    );
+  }, [filteredExercises, room?.step3Exercises?.items, activeQuestionId]);
+
+  const submitExercise = async (
+    exercise: any,
+    actionKind: "submit" | "peek_solution",
+    opts?: { isTwin?: boolean; baseQuestionId?: number }
+  ) => {
+    if (!room?.lessonMeta?.lessonId || !exercise) return;
+    const qId = Number(exercise.questionId);
+    setExSubmittingId(qId);
+    try {
+      const answerPayload =
+        actionKind === "submit"
+          ? {
+              choiceIndex: mcDraft[qId],
+              tfChoices: tfDraft[qId],
+              shortText: shortDraft[qId],
+              essaySelfCheck: essayRubricDraft[qId] ?? "matched",
+              essayFinalValue: essayFinalDraft[qId],
+            }
+          : undefined;
+
+      const res = await api.submitLessonExerciseAttempt({
+        courseId,
+        lessonId: room.lessonMeta.lessonId,
+        bankLessonId: room.lessonMeta.bankLessonId,
+        tier,
+        questionId: qId,
+        sourceKind: exercise.sourceKind,
+        isTwin: opts?.isTwin,
+        baseQuestionId: opts?.baseQuestionId,
+        actionKind,
+        answer: answerPayload,
+        accessCode,
+        sessionToken,
+      });
+
+      if (opts?.isTwin && opts.baseQuestionId) {
+        setTwinFeedbackMap((prev) => ({ ...prev, [opts.baseQuestionId!]: res }));
+        if (res.correct) {
+          setExFeedbackMap((prev) => ({
+            ...prev,
+            [opts.baseQuestionId!]: {
+              ...(prev[opts.baseQuestionId!] ?? {}),
+              status: "twin_verified",
+              promptTwinToLockMastery: false,
+            },
+          }));
+        }
+      } else {
+        setExFeedbackMap((prev) => ({ ...prev, [qId]: res }));
+      }
+
+      setRoom((prev: any) => {
+        if (!prev) return prev;
+        const trackId = Number(res.trackQuestionId);
+        const updatedItems = (prev.step3Exercises?.items ?? []).map((it: any) =>
+          Number(it.questionId) === trackId
+            ? {
+                ...it,
+                attemptState: {
+                  ...it.attemptState,
+                  status: res.status,
+                  credit: res.credit,
+                },
+                explanationTex: res.explanationTex || it.explanationTex,
+                correctAnswerDisplay: res.correctAnswerDisplay || it.correctAnswerDisplay,
+              }
+            : it
+        );
+        return {
+          ...prev,
+          step3Exercises: {
+            ...prev.step3Exercises,
+            items: updatedItems,
+            solvedCount: res.progress.exercisesSolvedCount,
+            twinSolvedCount: res.progress.twinSolvedCount,
+            peekedPendingTwinCount: res.progress.peekedPendingTwinCount,
+          },
+          step4Summary: {
+            ...prev.step4Summary,
+            masteryPct: res.progress.masteryPct,
+            lessonCompleted: res.progress.lessonCompleted,
+          },
+        };
+      });
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Chưa chấm được bài tập này.");
+    } finally {
+      setExSubmittingId(null);
+    }
+  };
+
+  const handleLoadTwin = async (baseExercise: any) => {
+    const baseId = Number(baseExercise.questionId);
+    setTwinLoadingForId(baseId);
+    try {
+      const existingTwinId = twinMap[baseId]?.twinExercise?.questionId;
+      const trayIds = (room?.step3Exercises?.items ?? []).map((i: any) => Number(i.questionId));
+      const excludeIds = existingTwinId ? [...trayIds, Number(existingTwinId)] : trayIds;
+      const res = await api.getLessonTwinExercise({
+        courseId,
+        lessonId: room?.lessonMeta?.lessonId,
+        questionId: baseId,
+        excludeIds,
+        accessCode,
+        sessionToken,
+      });
+      setTwinMap((prev) => ({ ...prev, [baseId]: res }));
+      setTwinFeedbackMap((prev) => {
+        const copy = { ...prev };
+        delete copy[baseId];
+        return copy;
+      });
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Chưa rút được câu tương tự đổi số 1–1.");
+    } finally {
+      setTwinLoadingForId(null);
+    }
+  };
+
+  const triggerQuickAskForExercise = (exercise: any, fb?: any) => {
+    const payload: QuickAskPrefillPayload = fb?.quickAskPrefill ?? {
+      contextKind: "bank_question",
+      contextId: Number(exercise.questionId),
+      contextLabel: `${exercise.sgkBadge} (#${exercise.questionId})`,
+      promptText: `Em đang làm ${exercise.sgkBadge}: "${String(exercise.promptTex ?? "").slice(
+        0,
+        140
+      )}...". Nhờ Gia sư AI dò nháp từng bước và chỉ chỗ dễ mắc bẫy giúp em ạ!`,
+    };
+    if (onOpenQuickAsk) {
+      onOpenQuickAsk(payload);
+      return;
+    }
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem("ht-quick-ask-prefill", JSON.stringify(payload));
+        window.dispatchEvent(new CustomEvent("ht-open-quick-ask", { detail: payload }));
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  };
+
+  if (loading && !room) {
+    return (
+      <div className="lsp-root">
+        <div className="lsp-card">
+          <strong>Đang mở Phòng học 4 bước…</strong>
+          <span>Đang đồng bộ video phân cảnh, phiếu PDF 1 trang và khay bài tập SGK.</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (errorMsg && !room) {
+    return (
+      <div className="lsp-root">
+        <div className="lsp-card">
+          <p className="error">{errorMsg}</p>
+          <div>
+            <button type="button" className="secondary" onClick={() => void fetchRoom()}>
+              Tải lại Phòng học
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!room || room.locked) return null;
+
+  const meta = room.lessonMeta;
+  const s1 = room.step1Lecture;
+  const s2 = room.step2QuickCheck;
+  const s3 = room.step3Exercises;
+  const s4 = room.step4Summary;
+  const embedVideo = s1?.videoUrl ? resolveEmbedVideoUrl(s1.videoUrl) : null;
+
+  const renderInteractiveQuestionBody = (
+    ex: any,
+    feedback: any,
+    opts?: { isTwin?: boolean; baseQuestionId?: number }
+  ) => {
+    const qId = Number(ex.questionId);
+    const qType = String(ex.questionType || "multiple_choice");
+    const status = feedback?.status ?? ex.attemptState?.status ?? "unattempted";
+    const explanationTex = feedback?.explanationTex ?? ex.explanationTex;
+    const correctAnswerDisplay = feedback?.correctAnswerDisplay ?? ex.correctAnswerDisplay;
+    const diagnosis = feedback?.diagnosis ?? ex.attemptState?.lastDiagnosis;
+    const isBusy = exSubmittingId === qId;
+
+    const canSubmit =
+      qType === "multiple_choice"
+        ? typeof mcDraft[qId] === "number"
+        : qType === "true_false"
+        ? (tfDraft[qId] ?? []).filter((v) => typeof v === "boolean").length >=
+          Math.min(4, Math.max(1, (ex.options ?? []).length || 4))
+        : qType === "short_answer"
+        ? Boolean((shortDraft[qId] ?? "").trim())
+        : true;
+
+    return (
+      <>
+        {ex.sharedStemTex ? (
+          <div className="lsp-callout" style={{ background: "var(--lsp-surface-alt)" }}>
+            {MathOut(ex.sharedStemTex)}
+          </div>
+        ) : null}
+
+        <div style={{ fontSize: "0.98rem", lineHeight: 1.65 }}>{MathOut(ex.promptTex)}</div>
+
+        {/* 1. MULTIPLE CHOICE */}
+        {qType === "multiple_choice" && (
+          <div className="lsp-option-list" role="radiogroup" aria-label="Chọn 1 đáp án đúng">
+            {(ex.options ?? []).map((optTex: string, idx: number) => {
+              const letter = String.fromCharCode(65 + idx);
+              const selected = mcDraft[qId] === idx;
+              const isRight = correctAnswerDisplay === letter;
+              const isWrongChosen = Boolean(correctAnswerDisplay) && selected && !isRight;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`lsp-option-btn${selected ? " is-selected" : ""}${
+                    isRight ? " is-right" : ""
+                  }${isWrongChosen ? " is-wrong-choice" : ""}`}
+                  onClick={() => setMcDraft((p) => ({ ...p, [qId]: idx }))}
+                >
+                  <span className="lsp-option-letter">{letter}</span>
+                  <span style={{ flex: 1 }}>{MathOut(optTex)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 2. TRUE / FALSE 4 MỆNH ĐỀ */}
+        {qType === "true_false" && (
+          <div className="lsp-tf-grid">
+            {(ex.options ?? []).map((stmtTex: string, idx: number) => {
+              const label = String.fromCharCode(97 + idx);
+              const currentVal = tfDraft[qId]?.[idx] ?? null;
+              const stmtFb = feedback?.statementResults?.[idx];
+              return (
+                <div key={idx} className="lsp-tf-row">
+                  <div>
+                    <strong>{label}) </strong>
+                    {MathOut(stmtTex)}
+                    {stmtFb && !stmtFb.correct && stmtFb.diagnosis ? (
+                      <div style={{ marginTop: 4, fontSize: "0.81rem", color: "var(--lsp-err)" }}>
+                        ↳ {MathOut(stmtFb.diagnosis)}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="lsp-tf-toggle-pair">
+                    <button
+                      type="button"
+                      className={`lsp-tf-btn${currentVal === true ? " is-true-active" : ""}`}
+                      onClick={() =>
+                        setTfDraft((p) => {
+                          const arr = [...(p[qId] ?? [null, null, null, null])];
+                          arr[idx] = true;
+                          return { ...p, [qId]: arr };
+                        })
+                      }
+                    >
+                      Đúng
+                    </button>
+                    <button
+                      type="button"
+                      className={`lsp-tf-btn${currentVal === false ? " is-false-active" : ""}`}
+                      onClick={() =>
+                        setTfDraft((p) => {
+                          const arr = [...(p[qId] ?? [null, null, null, null])];
+                          arr[idx] = false;
+                          return { ...p, [qId]: arr };
+                        })
+                      }
+                    >
+                      Sai
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 3. SHORT ANSWER (TRẢ LỜI NGẮN — HỖ TRỢ DẤU PHẨY & DẤU CHẤM) */}
+        {qType === "short_answer" && (
+          <div className="lsp-short-wrap">
+            <input
+              type="text"
+              inputMode="decimal"
+              className="lsp-short-input"
+              placeholder="Nhập đáp số (VD: -0,375 hoặc 1403)"
+              value={shortDraft[qId] ?? ""}
+              onChange={(e) => setShortDraft((p) => ({ ...p, [qId]: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && canSubmit && !isBusy) {
+                  void submitExercise(ex, "submit", opts);
+                }
+              }}
+            />
+            <div className="lsp-keypad-mini" aria-label="Phím nhanh ký hiệu số">
+              {["-", ",", "/"].map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  className="lsp-key-btn"
+                  onClick={() =>
+                    setShortDraft((p) => ({ ...p, [qId]: `${p[qId] ?? ""}${sym}` }))
+                  }
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 4. ESSAY (TỰ LUẬN SGK CHỐT ĐÁP SỐ / TỰ ĐỐI CHIẾU RUBRIC + HỎI AI) */}
+        {qType === "essay" && (
+          <div style={{ display: "grid", gap: 10 }}>
+            <input
+              type="text"
+              className="lsp-short-input"
+              placeholder="Đáp số cuối cùng trên giấy nháp (nếu là bài tính toán)"
+              value={essayFinalDraft[qId] ?? ""}
+              onChange={(e) => setEssayFinalDraft((p) => ({ ...p, [qId]: e.target.value }))}
+            />
+            <div className="lsp-chip-group" role="group" aria-label="Tự đánh giá bài làm tự luận">
+              {(
+                [
+                  { key: "matched", label: "✓ Đã trình bày ra nháp & khớp hướng" },
+                  { key: "partial", label: "~ Đúng ý chính nhưng còn lấn cấn" },
+                  { key: "need_help", label: "? Cần xem bài giải mẫu & hỏi AI" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={`lsp-filter-chip${
+                    (essayRubricDraft[qId] ?? "matched") === opt.key ? " is-active" : ""
+                  }`}
+                  onClick={() => setEssayRubricDraft((p) => ({ ...p, [qId]: opt.key }))}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* PROGRESSIVE 1-LINE HINT */}
+        {hintOpenMap[qId] && ex.hintTex ? (
+          <div className="lsp-callout lsp-callout-hint">
+            <strong>💡 Gợi ý mở hướng: </strong>
+            {MathOut(ex.hintTex)}
+          </div>
+        ) : null}
+
+        {/* PRIMARY ACTION TOOLBAR */}
+        <div className="lsp-toolbar">
+          <button
+            type="button"
+            className="primary"
+            disabled={!canSubmit || isBusy}
+            onClick={() => void submitExercise(ex, "submit", opts)}
+          >
+            {isBusy
+              ? "Đang chấm…"
+              : qType === "essay"
+              ? "Chốt bước làm & đối chiếu lời giải mẫu"
+              : "Chấm bài ngay"}
+          </button>
+
+          {ex.hintTex ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setHintOpenMap((p) => ({ ...p, [qId]: !p[qId] }))}
+            >
+              {hintOpenMap[qId] ? "Ẩn gợi ý" : "💡 Gợi ý 1 dòng"}
+            </button>
+          ) : null}
+
+          {ex.casioSkill ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setCasioDrawerOpen((o) => !o)}
+            >
+              🖩 {casioDrawerOpen ? "Đóng máy Casio" : `Bấm máy Casio (${ex.casioSkill.code})`}
+            </button>
+          ) : null}
+
+          {!explanationTex && !opts?.isTwin ? (
+            <button
+              type="button"
+              className="secondary"
+              disabled={isBusy}
+              onClick={() => void submitExercise(ex, "peek_solution", opts)}
+              title="Xem lời giải trước khi tự làm đúng sẽ cần làm thêm 1 câu đổi số 1–1 để tính 100% điểm vững"
+            >
+              📖 Mở lời giải mẫu
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => triggerQuickAskForExercise(ex, feedback)}
+          >
+            💬 Chụp nháp hỏi Gia sư AI câu này
+          </button>
+        </div>
+
+        {/* FEEDBACK & DIAGNOSIS & FULL SOLUTION */}
+        {(feedback || status !== "unattempted") && (
+          <div style={{ display: "grid", gap: 10 }}>
+            {feedback?.actionKind === "submit" ? (
+              <div
+                className={`lsp-callout ${
+                  feedback.correct ? "lsp-callout-ok" : "lsp-callout-err"
+                }`}
+              >
+                <strong>
+                  {feedback.correct
+                    ? "✓ Chính xác! Em đã nắm chắc bước giải của bài này."
+                    : `✗ Chưa chính xác — Đáp án chuẩn: ${correctAnswerDisplay}`}
+                </strong>
+                {diagnosis ? <div style={{ marginTop: 6 }}>{MathOut(diagnosis)}</div> : null}
+              </div>
+            ) : correctAnswerDisplay ? (
+              <div className="lsp-callout lsp-callout-warn">
+                <strong>Đáp án chuẩn: </strong>
+                {MathOut(correctAnswerDisplay)}
+              </div>
+            ) : null}
+
+            {(feedback?.promptTwinToLockMastery || status === "peeked") && !opts?.isTwin ? (
+              <div className="lsp-callout lsp-callout-warn">
+                <strong>🔄 Khóa chắc 100% điểm vững: </strong>
+                Em đã mở xem lời giải mẫu trước khi tự giải đúng. Hãy bấm{" "}
+                <b>Làm câu tương tự đổi số 1–1</b> bên dưới và tự làm đúng để hệ thống nâng mức vững
+                câu này lên 100% nhé!
+              </div>
+            ) : null}
+
+            {explanationTex ? (
+              <div className="lsp-solution-box">
+                <div style={{ fontWeight: 800, marginBottom: 6 }}>
+                  📘 Lời giải chi tiết & Bảng biến thiên / Hình vẽ chuẩn:
+                </div>
+                {MathOut(explanationTex)}
+              </div>
+            ) : null}
+
+            {!opts?.isTwin ? (
+              <div className="lsp-toolbar">
+                {ex.hasTwin ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={twinLoadingForId === qId}
+                    onClick={() => void handleLoadTwin(ex)}
+                  >
+                    {twinLoadingForId === qId
+                      ? "Đang sinh câu đổi số…"
+                      : twinMap[qId]
+                      ? "🔄 Đổi sang câu tương tự 1–1 khác"
+                      : "🔄 Làm câu tương tự đổi số 1–1"}
+                  </button>
+                ) : null}
+
+                {ex.solutionVideo ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      setOpenSolutionVideoForId((cur) => (cur === qId ? null : qId))
+                    }
+                  >
+                    🎬{" "}
+                    {openSolutionVideoForId === qId
+                      ? "Ẩn video thầy chữa câu này"
+                      : "Xem video thầy chữa câu này"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {!opts?.isTwin && openSolutionVideoForId === qId && ex.solutionVideo ? (
+              <div className="lsp-video-frame" style={{ marginTop: 4 }}>
+                <video
+                  controls
+                  preload="metadata"
+                  src={ex.solutionVideo.videoUrl}
+                />
+              </div>
+            ) : null}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <div className="lsp-root" aria-label="Phòng học 4 bước chuẩn SGK Kết nối tri thức">
+      {/* TOP BAR: 2-TIER SWITCHER + MASTERY PILL */}
+      <div className="lsp-topbar">
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          <button
+            type="button"
+            className="secondary"
+            style={{ padding: "7px 12px", fontSize: "0.82rem" }}
+            onClick={() => setSidebarOpen((o) => !o)}
+          >
+            {sidebarOpen ? "Ẩn mục lục chương" : "☰ Mở mục lục chương"}
+          </button>
+
+          <div className="lsp-tier-tabs" role="tablist" aria-label="Chọn ngăn học tập">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tier === "sgk"}
+              className={`lsp-tier-btn${tier === "sgk" ? " is-active" : ""}`}
+              onClick={() => setTier("sgk")}
+            >
+              📘 Ngăn 1: Cơ bản SGK
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tier === "sbt"}
+              className={`lsp-tier-btn${tier === "sbt" ? " is-active" : ""}`}
+              onClick={() => setTier("sbt")}
+            >
+              🚀 Ngăn 2: Nâng cao SBT{" "}
+              {room.enrolledTier === "basic" ? "(Mở thử)" : ""}
+            </button>
+          </div>
+        </div>
+
+        <div className={`lsp-mastery-pill${s4?.lessonCompleted ? " is-passed" : ""}`}>
+          <span>
+            {s4?.lessonCompleted
+              ? `✓ Đã qua bài (${s4.masteryPct}%)`
+              : `Độ vững bài học: ${s4?.masteryPct ?? 0}% (Chuẩn >= 70%)`}
+          </span>
+          <span className="lsp-mastery-bar" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, s4?.masteryPct ?? 0)}%` }} />
+          </span>
+        </div>
+      </div>
+
+      <div className={`lsp-workspace${!sidebarOpen ? " is-sidebar-collapsed" : ""}`}>
+        {/* LEFT SYLLABUS SIDEBAR */}
+        {sidebarOpen && (
+          <aside className="lsp-syllabus" aria-label="Mục lục chương và bài học">
+            <div className="lsp-syllabus-head">
+              <h3>Lộ trình {meta?.gradeLabel}</h3>
+              <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
+                {
+                  (room.syllabus ?? []).filter((x: any) => x.lessonCompleted)
+                    .length
+                }
+                /{(room.syllabus ?? []).length} bài đạt
+              </small>
+            </div>
+
+            {groupedSyllabus.map((grp, gIdx) => (
+              <div key={gIdx} className="lsp-chapter-group">
+                <div className="lsp-chapter-label">{grp.chapterTitle}</div>
+                {grp.lessons.map((les: any) => {
+                  const isActive = Number(les.lessonId) === Number(meta?.lessonId);
+                  return (
+                    <button
+                      key={les.lessonId}
+                      type="button"
+                      className={`lsp-lesson-item${isActive ? " is-active" : ""}${
+                        les.lessonCompleted ? " is-done" : ""
+                      }`}
+                      onClick={() => setActiveLessonId(Number(les.lessonId))}
+                    >
+                      <span className="lsp-lesson-num">
+                        {les.lessonCompleted
+                          ? "✓"
+                          : String(les.orderIndex).padStart(2, "0")}
+                      </span>
+                      <span className="lsp-lesson-meta">
+                        <strong>{les.title}</strong>
+                        <span className="lsp-lesson-micro">
+                          <span>{les.videoCompleted ? "🎬 Đã xem" : "🎬 Video"}</span>
+                          <span>·</span>
+                          <span>{les.quickCheckPassed ? "⚡ Đã chốt" : "⚡ Lý thuyết"}</span>
+                          {les.exercisesTotalCount > 0 ? (
+                            <>
+                              <span>·</span>
+                              <span>
+                                ✍️ {les.exercisesSolvedCount}/{les.exercisesTotalCount}
+                              </span>
+                            </>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </aside>
+        )}
+
+        {/* RIGHT 4-STEP STAGE */}
+        <div className="lsp-stage">
+          <div className="lsp-lesson-banner">
+            <div className="lsp-breadcrumb">
+              <span>{meta?.gradeLabel}</span>
+              {meta?.chapterTitle ? <span>· {meta.chapterTitle}</span> : null}
+              {meta?.sgkPages ? <span>· SGK KNTT trang {meta.sgkPages}</span> : null}
+              {meta?.isElectiveChuyenDe ? (
+                <span className="lsp-badge">Chuyên đề học tập</span>
+              ) : null}
+            </div>
+            <h2>{meta?.displayTitle || meta?.title}</h2>
+            {meta?.summary ? <p>{meta.summary}</p> : null}
+          </div>
+
+          {/* 4-STEP NAVIGATION BAR */}
+          <nav className="lsp-stepper" aria-label="4 bước học và làm bài tập SGK">
+            <button
+              type="button"
+              className={`lsp-step-tab${activeStep === 1 ? " is-active" : ""}${
+                s1?.videoCompleted ? " is-done" : ""
+              }`}
+              onClick={() => setActiveStep(1)}
+            >
+              <span className="lsp-step-index">{s1?.videoCompleted ? "✓" : "1"}</span>
+              <span className="lsp-step-text">
+                <b>Video & Phiếu 1 trang</b>
+                <small>
+                  {sceneTimeline.length > 0
+                    ? `${sceneTimeline.length} phân cảnh · PDF A4`
+                    : "Bài giảng 16:9"}
+                </small>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`lsp-step-tab${activeStep === 2 ? " is-active" : ""}${
+                s2?.passed ? " is-done" : ""
+              }`}
+              onClick={() => setActiveStep(2)}
+            >
+              <span className="lsp-step-index">{s2?.passed ? "✓" : "2"}</span>
+              <span className="lsp-step-text">
+                <b>Chốt nhanh lý thuyết</b>
+                <small>
+                  {s2?.total > 0 ? `${s2.score}/${s2.total} câu khái niệm` : " Sẵn sàng"}
+                </small>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`lsp-step-tab${activeStep === 3 ? " is-active" : ""}${
+                s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7)
+                  ? " is-done"
+                  : ""
+              }`}
+              onClick={() => setActiveStep(3)}
+            >
+              <span className="lsp-step-index">
+                {s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7)
+                  ? "✓"
+                  : "3"}
+              </span>
+              <span className="lsp-step-text">
+                <b>Bài tập {tier === "sbt" ? "SBT" : "SGK"} & Đổi số 1–1</b>
+                <small>
+                  {s3?.solvedCount ?? 0}/{s3?.totalCount ?? 0} bài đã vững
+                </small>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`lsp-step-tab${activeStep === 4 ? " is-active" : ""}${
+                s4?.lessonCompleted ? " is-done" : ""
+              }`}
+              onClick={() => setActiveStep(4)}
+            >
+              <span className="lsp-step-index">{s4?.lessonCompleted ? "✓" : "4"}</span>
+              <span className="lsp-step-text">
+                <b>Tổng kết & Qua bài</b>
+                <small>Đạt chuẩn &gt;= 70%</small>
+              </span>
+            </button>
+          </nav>
+
+          {errorMsg ? <p className="error">{errorMsg}</p> : null}
+
+          {/* ==================== BƯỚC 1: VIDEO PHÂN CẢNH & PHIẾU PDF 1 TRANG ==================== */}
+          {activeStep === 1 && (
+            <section className="lsp-card" aria-label="Bước 1: Video bài giảng phân cảnh và Phiếu PDF 1 trang">
+              <div className="lsp-video-frame" ref={videoContainerRef}>
+                {embedVideo ? (
+                  embedVideo.kind === "iframe" ? (
+                    <iframe
+                      src={embedVideo.url}
+                      title={meta?.title}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <video
+                      ref={videoElRef}
+                      controls
+                      preload="metadata"
+                      src={embedVideo.url}
+                      onLoadedMetadata={() => {
+                        const v = videoElRef.current;
+                        if (v && s1?.resumeSec > 5 && s1.resumeSec < (v.duration || 99999) - 10) {
+                          v.currentTime = s1.resumeSec;
+                        }
+                      }}
+                      onTimeUpdate={handleVideoTimeUpdate}
+                    >
+                      Trình duyệt không hỗ trợ phát video trực tiếp.
+                    </video>
+                  )
+                ) : (
+                  <div
+                    style={{
+                      height: "100%",
+                      color: "#e2e8f0",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      padding: 24,
+                    }}
+                  >
+                    <strong>Video bài giảng đang được đồng bộ</strong>
+                    <span style={{ fontSize: "0.86rem", opacity: 0.8 }}>
+                      Em có thể xem Phiếu công thức 1 trang bên dưới và chuyển thẳng sang Bước 2.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {embedVideo?.kind === "video" && (
+                <div className="lsp-video-controls-bar">
+                  <div className="lsp-speed-group">
+                    <span>Tốc độ giảng:</span>
+                    {[0.75, 1, 1.25, 1.5, 1.75].map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        className={`lsp-speed-btn${playbackRate === spd ? " is-active" : ""}`}
+                        onClick={() => handleChangeSpeed(spd)}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                  <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
+                    {s1?.videoCompleted
+                      ? "✓ Đã ghi nhận hoàn thành video bài giảng"
+                      : `Đã xem tối đa ${s1?.maxWatchedPct ?? 0}% (đạt 80% tự tích xanh)`}
+                  </small>
+                </div>
+              )}
+
+              {/* Slot Hỏi Gia sư AI ngay tại khung hình video */}
+              {s1?.videoUrl && meta?.lessonId && renderVideoStepTutor
+                ? renderVideoStepTutor({
+                    videoContainerRef,
+                    lessonId: Number(meta.lessonId),
+                  })
+                : null}
+
+              {/* Thanh mốc phân cảnh (sceneTimeline) */}
+              {sceneTimeline.length > 0 && (
+                <div className="lsp-scenes-box">
+                  <div className="lsp-scenes-head">
+                    <span>🎬 Mốc phân cảnh bài giảng (bấm để tua thẳng tới phần cần xem)</span>
+                    <small>{sceneTimeline.length} phần</small>
+                  </div>
+                  <div className="lsp-scenes-grid">
+                    {sceneTimeline.map((sc) => {
+                      const isCur = currentSceneNumber === sc.scene;
+                      return (
+                        <button
+                          key={sc.scene}
+                          type="button"
+                          className={`lsp-scene-chip${isCur ? " is-current" : ""}`}
+                          onClick={() => handleSeekScene(sc.startSec)}
+                        >
+                          <span className="lsp-scene-time">{formatClock(sc.startSec)}</span>
+                          <span>{sc.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Phiếu PDF tóm tắt 1 trang A4 + Công thức cốt lõi */}
+              <div className="lsp-pdf-box">
+                <div className="lsp-pdf-row">
+                  <div>
+                    <strong style={{ display: "block", fontSize: "0.96rem" }}>
+                      📄 Phiếu Tóm Tắt Công Thức & Sơ Đồ Giải Nhanh (1 Trang A4)
+                    </strong>
+                    <span style={{ fontSize: "0.83rem", color: "var(--lsp-muted)" }}>
+                      In ra giấy kẹp vào SGK hoặc mở đối chiếu nhanh trong lúc làm bài tập ở Bước 3.
+                    </span>
+                  </div>
+                  <div className="lsp-toolbar">
+                    {s1?.onePageSheet?.available ? (
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => handleOpenOnePagePdf(s1.onePageSheet.pdfUrl)}
+                      >
+                        📄 Mở / Tải Phiếu PDF 1 Trang
+                      </button>
+                    ) : null}
+                    {(s1?.onePageSheet?.keyFormulasTex?.length ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setShowInlineFormulas((v) => !v)}
+                      >
+                        {showInlineFormulas
+                          ? "Thu gọn công thức"
+                          : `Xem nhanh ${s1.onePageSheet.keyFormulasTex.length} công thức cốt lõi`}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {showInlineFormulas && (s1?.onePageSheet?.keyFormulasTex?.length ?? 0) > 0 && (
+                  <div className="lsp-formula-list">
+                    {s1.onePageSheet.keyFormulasTex.map((fTex: string, idx: number) => (
+                      <div key={idx} className="lsp-formula-item">
+                        {MathOut(fTex.includes("$") ? fTex : `$$${fTex}$$`)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="lsp-toolbar" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setActiveStep(s2?.total > 0 ? 2 : 3)}
+                >
+                  Tiếp tục sang Bước {s2?.total > 0 ? "2: Chốt nhanh lý thuyết →" : "3: Làm bài tập SGK →"}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== BƯỚC 2: CHỐT NHANH LÝ THUYẾT (2-3 CÂU) ==================== */}
+          {activeStep === 2 && (
+            <section className="lsp-card" aria-label="Bước 2: Chốt nhanh lý thuyết">
+              <div>
+                <h3 style={{ margin: "0 0 4px" }}>⚡ Chốt Nhanh Lý Thuyết Cốt Lõi (2 phút)</h3>
+                <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--lsp-muted)" }}>
+                  Kiểm tra xem em đã nắm chắc định nghĩa và điều kiện áp dụng công thức vừa học trong
+                  video chưa trước khi bắt tay giải bài tập SGK.
+                </p>
+              </div>
+
+              {(s2?.cards?.length ?? 0) === 0 ? (
+                <div className="lsp-callout lsp-callout-ok">
+                  Bài học này chuyển thẳng vào thực hành trên khay bài tập SGK.
+                </div>
+              ) : (
+                (s2.cards as any[]).map((card, cIdx) => {
+                  const resItem = qcResult?.results?.find((r: any) => r.id === card.id);
+                  const revealedCorrectIdx =
+                    typeof resItem?.correctIndex === "number"
+                      ? resItem.correctIndex
+                      : typeof card.correctIndex === "number"
+                      ? card.correctIndex
+                      : null;
+                  const tip = resItem?.tipTex ?? card.tipTex;
+                  const formula = resItem?.formulaTex ?? card.formulaTex;
+
+                  return (
+                    <div
+                      key={card.id}
+                      className={`lsp-q-card${
+                        resItem ? (resItem.correct ? " is-correct" : " is-wrong") : ""
+                      }`}
+                    >
+                      <div style={{ fontWeight: 800 }}>
+                        Câu chốt {cIdx + 1}/{s2.cards.length}:{" "}
+                        <span style={{ fontWeight: 500 }}>{MathOut(card.promptTex)}</span>
+                      </div>
+                      <div className="lsp-option-list">
+                        {(card.options ?? []).map((opt: string, oIdx: number) => {
+                          const selected = qcSelections[card.id] === oIdx;
+                          const isRight =
+                            revealedCorrectIdx !== null && revealedCorrectIdx === oIdx;
+                          const isWrong =
+                            revealedCorrectIdx !== null && selected && !isRight;
+                          return (
+                            <button
+                              key={oIdx}
+                              type="button"
+                              className={`lsp-option-btn${selected ? " is-selected" : ""}${
+                                isRight ? " is-right" : ""
+                              }${isWrong ? " is-wrong-choice" : ""}`}
+                              onClick={() =>
+                                setQcSelections((prev) => ({ ...prev, [card.id]: oIdx }))
+                              }
+                            >
+                              <span className="lsp-option-letter">
+                                {String.fromCharCode(65 + oIdx)}
+                              </span>
+                              <span style={{ flex: 1 }}>{MathOut(opt)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {revealedCorrectIdx !== null && (tip || formula) ? (
+                        <div className="lsp-callout lsp-callout-hint">
+                          {formula ? (
+                            <div style={{ marginBottom: 4 }}>
+                              <strong>Công thức gốc: </strong>
+                              {MathOut(formula.includes("$") ? formula : `$${formula}$`)}
+                            </div>
+                          ) : null}
+                          {tip ? (
+                            <div>
+                              <strong>💡 Mẹo nhớ tránh bẫy: </strong>
+                              {MathOut(tip)}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+                <button type="button" className="secondary" onClick={() => setActiveStep(1)}>
+                  ← Quay lại Video & Phiếu PDF
+                </button>
+                <div className="lsp-toolbar">
+                  {(s2?.cards?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={
+                        qcSubmitting ||
+                        Object.keys(qcSelections).length < (s2?.cards?.length ?? 0)
+                      }
+                      onClick={() => void handleSubmitQuickCheck()}
+                    >
+                      {qcSubmitting ? "Đang chấm…" : "Chấm chốt lý thuyết"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={s2?.passed || qcResult?.passed ? "primary" : "secondary"}
+                    onClick={() => setActiveStep(3)}
+                  >
+                    Sang Bước 3: Làm bài tập SGK →
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== BƯỚC 3: KHAY BÀI TẬP SGK & ĐỔI SỐ 1-1 ==================== */}
+          {activeStep === 3 && (
+            <section className="lsp-card" aria-label="Bước 3: Khay bài tập SGK chấm tự động và đổi số 1-1">
+              <div className="lsp-ex-filter-row">
+                <div>
+                  <h3 style={{ margin: "0 0 3px" }}>
+                    ✍️ Khay Bài Tập {tier === "sbt" ? "Sách Bài Tập & Vận Dụng" : "Sách Giáo Khoa KNTT"}
+                  </h3>
+                  <small style={{ color: "var(--lsp-muted)" }}>
+                    Tự làm đúng hoặc khóa lại bằng <b>Câu tương tự đổi số 1–1</b> để tích lũy đủ 70%
+                    độ vững qua bài.
+                  </small>
+                </div>
+
+                <div className="lsp-chip-group" role="tablist" aria-label="Lọc bài tập">
+                  {(
+                    [
+                      { key: "all", label: `Tất cả (${s3?.items?.length ?? 0})` },
+                      { key: "core", label: "Cốt lõi SGK" },
+                      { key: "application", label: "Vận dụng" },
+                      { key: "retry", label: "Cần làm lại / Khóa 1–1" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      className={`lsp-filter-chip${exFilter === f.key ? " is-active" : ""}`}
+                      onClick={() => setExFilter(f.key)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Exercise Selector Strip */}
+              {filteredExercises.length > 0 ? (
+                <div className="lsp-ex-number-strip">
+                  {filteredExercises.map((item: any, idx: number) => {
+                    const st =
+                      exFeedbackMap[item.questionId]?.status ??
+                      item.attemptState?.status ??
+                      "unattempted";
+                    const isCur =
+                      Number(activeExercise?.questionId) === Number(item.questionId);
+                    const icon =
+                      st === "correct" || st === "twin_verified"
+                        ? "✓"
+                        : st === "peeked"
+                        ? "🔄"
+                        : st === "wrong"
+                        ? "!"
+                        : `${idx + 1}`;
+                    return (
+                      <button
+                        key={item.questionId}
+                        type="button"
+                        className={`lsp-ex-pill st-${st}${isCur ? " is-current" : ""}`}
+                        onClick={() => setActiveQuestionId(Number(item.questionId))}
+                      >
+                        <span>{icon}</span>
+                        <span>{item.sgkBadge.split("·")[0].trim()}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="lsp-callout" style={{ background: "var(--lsp-surface-alt)" }}>
+                  Không có bài tập nào trong bộ lọc này.
+                </div>
+              )}
+
+              {/* Active Exercise Workspace */}
+              {activeExercise && (
+                <div className="lsp-q-card">
+                  <div className="lsp-badges-row">
+                    <span className="lsp-badge lsp-badge-sgk">📘 {activeExercise.sgkBadge}</span>
+                    <span className="lsp-badge">
+                      {activeExercise.questionType === "multiple_choice"
+                        ? "Trắc nghiệm 4 phương án"
+                        : activeExercise.questionType === "true_false"
+                        ? "Đúng / Sai 4 mệnh đề"
+                        : activeExercise.questionType === "short_answer"
+                        ? "Trả lời ngắn điền đáp số"
+                        : "Tự luận chốt bước"}
+                    </span>
+                    <span className="lsp-badge">
+                      {activeExercise.roleTag === "core" ? "Mức cốt lõi" : "Mức vận dụng"}
+                    </span>
+                    {activeExercise.isFreeSbtSample ? (
+                      <span className="lsp-badge" style={{ color: "var(--lsp-ok)" }}>
+                        Mở thử miễn phí Ngăn SBT
+                      </span>
+                    ) : null}
+                    {activeExercise.casioSkill ? (
+                      <span className="lsp-badge lsp-badge-casio">
+                        🖩 Casio {activeExercise.casioSkill.code}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {renderInteractiveQuestionBody(
+                    activeExercise,
+                    exFeedbackMap[activeExercise.questionId]
+                  )}
+
+                  {/* INLINE 1-1 TWIN EXERCISE CARD */}
+                  {twinMap[activeExercise.questionId]?.twinExercise && (
+                    <div className="lsp-twin-box">
+                      <div className="lsp-badges-row" style={{ justifyContent: "space-between" }}>
+                        <span className="lsp-badge lsp-badge-sgk">
+                          🔄 {twinMap[activeExercise.questionId].matchBadge}
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{ padding: "4px 10px", fontSize: "0.78rem" }}
+                          onClick={() =>
+                            setTwinMap((prev) => {
+                              const next = { ...prev };
+                              delete next[activeExercise.questionId];
+                              return next;
+                            })
+                          }
+                        >
+                          Thu gọn câu đổi số
+                        </button>
+                      </div>
+                      {renderInteractiveQuestionBody(
+                        twinMap[activeExercise.questionId].twinExercise,
+                        twinFeedbackMap[activeExercise.questionId],
+                        {
+                          isTwin: true,
+                          baseQuestionId: Number(activeExercise.questionId),
+                        }
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* EMBEDDED CASIO 580/880 EMULATOR DRAWER */}
+              {casioDrawerOpen && (
+                <div className="lsp-casio-drawer" aria-label="Máy tính Casio thực hành trực tiếp">
+                  <div className="lsp-ex-filter-row">
+                    <strong>
+                      🖩 Máy tính Casio trực tiếp — Thực hành kiểm chứng đáp số bài tập
+                    </strong>
+                    <div className="lsp-chip-group">
+                      <button
+                        type="button"
+                        className={`lsp-filter-chip${casioModel === "580" ? " is-active" : ""}`}
+                        onClick={() => setCasioModel("580")}
+                      >
+                        Casio fx-580VN X
+                      </button>
+                      <button
+                        type="button"
+                        className={`lsp-filter-chip${casioModel === "880" ? " is-active" : ""}`}
+                        onClick={() => setCasioModel("880")}
+                      >
+                        Casio fx-880BTG
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ padding: "5px 10px", fontSize: "0.8rem" }}
+                        onClick={() => setCasioDrawerOpen(false)}
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </div>
+                  <iframe
+                    src={`/casio-proxy/${casioModel}/`}
+                    title={`Máy tính Casio fx-${casioModel === "580" ? "580VN X" : "880BTG"}`}
+                    className="lsp-casio-iframe"
+                  />
+                </div>
+              )}
+
+              {/* LOCKED SBT TIER NOTICE (COMPLIANT WITH STORE REVIEW MODE) */}
+              {tier === "sbt" && Number(s3?.lockedAdvancedCount ?? 0) > 0 && (
+                <div className="lsp-callout lsp-callout-warn">
+                  <strong>
+                    Ngăn 2 (Sách bài tập & Vận dụng) còn {s3.lockedAdvancedCount} bài tập nâng cao của
+                    bài học này.
+                  </strong>
+                  <div style={{ marginTop: 4 }}>
+                    Tài khoản hiện đang ở Gói Cơ bản SGK (giữ nguyên 100% tiến độ đã học).
+                    {!hideExternalUpgradeCta && onRequestTierUpgrade ? (
+                      <div style={{ marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={onRequestTierUpgrade}
+                        >
+                          Mở khóa trọn bộ Ngăn 2 (+Sách bài tập cả năm)
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+                <button type="button" className="secondary" onClick={() => setActiveStep(2)}>
+                  ← Quay lại Bước 2
+                </button>
+                <button type="button" className="primary" onClick={() => setActiveStep(4)}>
+                  Xem Tổng kết Độ vững & Qua bài →
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== BƯỚC 4: TỔNG KẾT ĐỘ VỮNG & QUA BÀI ==================== */}
+          {activeStep === 4 && (
+            <section className="lsp-card" aria-label="Bước 4: Tổng kết độ vững bài học">
+              <div
+                className={`lsp-callout ${
+                  s4?.lessonCompleted ? "lsp-callout-ok" : "lsp-callout-warn"
+                }`}
+              >
+                <h3 style={{ margin: "0 0 6px" }}>
+                  {s4?.lessonCompleted
+                    ? `🎉 Chúc mừng! Em đã đạt chuẩn qua bài (${s4.masteryPct}% >= 70%)`
+                    : `Độ vững hiện tại: ${s4?.masteryPct ?? 0}% — Cần đạt từ 70% để tích xanh qua bài`}
+                </h3>
+                <p style={{ margin: 0 }}>
+                  {s4?.lessonCompleted
+                    ? "Bài học đã được đánh dấu hoàn thành trên lộ trình chương. Em có thể chuyển ngay sang bài kế tiếp hoặc thử sức thêm ở Ngăn 2 (Sách bài tập)."
+                    : "Em hãy hoàn thành nốt các câu bài tập SGK ở Bước 3 (hoặc bấm Làm câu tương tự đổi số 1–1 với những câu vừa xem giải mẫu) để vượt mốc 70% nhé."}
+                </p>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                <div className="lsp-q-card">
+                  <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
+                    TRỤ CỘT 1 · VIDEO & PHIẾU 1 TRANG
+                  </small>
+                  <strong style={{ fontSize: "1.1rem" }}>
+                    {s1?.videoCompleted ? "✓ Đã xem trọn trọng tâm" : `Đã xem ${s1?.maxWatchedPct ?? 0}%`}
+                  </strong>
+                  <small>
+                    {s1?.onePageSheet?.pdfOpened
+                      ? "Đã mở Phiếu tóm tắt PDF 1 trang"
+                      : "Nên tải Phiếu PDF 1 trang ở Bước 1 để ôn trước khi thi"}
+                  </small>
+                </div>
+
+                <div className="lsp-q-card">
+                  <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
+                    TRỤ CỘT 2 · CHỐT NHANH LÝ THUYẾT
+                  </small>
+                  <strong style={{ fontSize: "1.1rem" }}>
+                    {s2?.passed
+                      ? `✓ Đạt ${s2.score}/${s2.total} câu`
+                      : `Đang đạt ${s2?.score ?? 0}/${s2?.total ?? 0} câu`}
+                  </strong>
+                  <small>Kiểm tra điều kiện áp dụng công thức cốt lõi</small>
+                </div>
+
+                <div className="lsp-q-card">
+                  <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
+                    TRỤ CỘT 3 · BÀI TẬP SGK & ĐỔI SỐ 1–1
+                  </small>
+                  <strong style={{ fontSize: "1.1rem" }}>
+                    {s3?.solvedCount ?? 0}/{s3?.totalCount ?? 0} bài tự giải vững
+                  </strong>
+                  <small>
+                    {s3?.twinSolvedCount > 0
+                      ? `Đã khóa chắc ${s3.twinSolvedCount} câu bằng Đổi số 1–1`
+                      : s3?.peekedPendingTwinCount > 0
+                      ? `Còn ${s3.peekedPendingTwinCount} câu xem giải mẫu chờ khóa Đổi số 1–1`
+                      : "Chấm tự động cả 4 dạng câu hỏi"}
+                  </small>
+                </div>
+              </div>
+
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+                <button type="button" className="secondary" onClick={() => setActiveStep(3)}>
+                  ← Quay lại Khay bài tập SGK
+                </button>
+                <div className="lsp-toolbar">
+                  {tier === "sgk" && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setTier("sbt");
+                        setActiveStep(3);
+                      }}
+                    >
+                      🚀 Thử sức Ngăn 2: Sách bài tập
+                    </button>
+                  )}
+                  {s4?.nextLesson ? (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        setActiveLessonId(Number(s4.nextLesson.lessonId));
+                        setActiveStep(1);
+                      }}
+                    >
+                      Qua bài tiếp theo: {s4.nextLesson.title} →
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default LessonStudyPlayer;

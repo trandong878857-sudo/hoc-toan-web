@@ -1,3 +1,4 @@
+import { LessonStudyPlayer } from "./LessonStudyPlayer"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1972,7 +1973,23 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
   </div> : null}
   <CourseCommercialWorkspacePanel courseId={courseId} activeLessonId={activeLesson?.id ?? null} accessCode={accessCode} sessionToken={sessionToken} />
   {treeGrade ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-  <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
+  {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */}
+      {!locked && !/10\+10|2\+2|gói khởi động|tổ hợp.*đề/i.test(course.title) ? (
+        <>
+          <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
+          <LessonStudyPlayer
+            courseId={courseId}
+            initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
+            accessCode={accessCode}
+            sessionToken={sessionToken}
+            api={api}
+            hideExternalUpgradeCta={native}
+            onActiveLessonChange={(id) => setLessonId(id)}
+            renderMath={(tex) => <MathText>{tex}</MathText>}
+          />
+        </>
+      ) : null}
+      <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
     {!locked && course.priceVnd > 0 && (accessCode || sessionToken) ? (
       <div
         aria-hidden="true"

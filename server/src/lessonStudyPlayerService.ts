@@ -1,0 +1,2294 @@
+/**
+ * lessonStudyPlayerService.ts
+ * Phòng học 4 bước (Lesson Study Player) — Backend Service cho hoc-toan-web
+ *   Bước 1: Video bài giảng 16:9 phân cảnh (sceneTimeline) + Phiếu tóm tắt công thức 1 trang PDF A4
+ *   Bước 2: Chốt nhanh lý thuyết (Quick Check 2–3 câu cốt lõi từ formula_cards / câu nhận biết)
+ *   Bước 3: Khay bài tập SGK chấm tự động 4 dạng (MC, Đúng/Sai 4 ý, Trả lời ngắn, Tự luận chốt bước)
+ *           kèm Gợi ý 1 dòng, Bắt bệnh phương án nhiễu, Máy tính Casio 580/880, Video chữa câu & Đổi số 1–1
+ *   Bước 4: Tổng kết Độ vững (Mastery >= 70% tích xanh Qua bài) & Điều hướng bài kế tiếp / Ngăn 2 tầng SGK-SBT
+ *
+ * Quy chuẩn bắt buộc:
+ *   - Không dùng ký hiệu tổng Sigma (\sum, ∑, Σ) trong bất kỳ chuỗi công thức tự sinh nào.
+ *   - Không xuất hiện nhãn "xoay ngang".
+ *   - Mọi thao tác SQLite tự động kiểm tra PRAGMA table_info(...) idempotent, không phá schema hiện hữu.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+export interface SqliteStatementLike {
+  get: (...params: any[]) => any;
+  all: (...params: any[]) => any[];
+  run: (...params: any[]) => any;
+}
+
+export interface SqliteDbLike {
+  exec: (sql: string) => any;
+  prepare: (sql: string) => SqliteStatementLike;
+}
+
+export type LessonTier = "sgk" | "sbt";
+
+export interface SceneTimelineItem {
+  scene: number;
+  label: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface QuickCheckCardDto {
+  id: string;
+  source: "formula_card" | "lesson_quiz" | "bank_level1";
+  promptTex: string;
+  options: string[];
+  formulaTex?: string;
+  tipTex?: string;
+}
+
+export interface ExerciseAttemptRecord {
+  questionId: number;
+  status: "unattempted" | "correct" | "wrong" | "peeked" | "twin_verified";
+  credit: number; // 0..1
+  attemptsCount: number;
+  usedHint: boolean;
+  peekedSolutionBeforeCorrect: boolean;
+  twinCompleted: boolean;
+  twinQuestionId?: number;
+  lastAnswer?: any;
+  lastDiagnosis?: string;
+  updatedAt: number;
+}
+
+const BANNED_SIGMA_RE = /\\sum\b|∑|Σ/g;
+
+export function scrubBannedMathTokens(tex: string | null | undefined): string {
+  if (!tex) return "";
+  return String(tex)
+    .replace(BANNED_SIGMA_RE, "")
+    .replace(/xoay\s+ngang/gi, "")
+    .trim();
+}
+
+/**
+ * Chuẩn hóa đáp án Trả lời ngắn (short_answer) bảo toàn dấu phẩy/chấm thập phân tiếng Việt:
+ *   "0,125" -> num 0.125
+ *   "-0,375" -> num -0.375
+ *   "-,25" -> num -0.25
+ *   ",5" -> num 0.5
+ *   "-3/8" -> num -0.375
+ */
+export function normalizeShortMathAnswer(raw: string | number | null | undefined): {
+  normalizedText: string;
+  numericValue: number | null;
+} {
+  if (raw === null || raw === undefined) {
+    return { normalizedText: "", numericValue: null };
+  }
+  let s = String(raw).trim();
+  // Strip wrapping $...$ and common trailing punctuation/units
+  s = s.replace(/^\$+|\$+$/g, "").trim();
+  s = s.replace(/\\text\{[^}]*\}/g, "").trim();
+  s = s.replace(/[−–—]/g, "-"); // Unicode minus to ASCII '-'
+  s = s.replace(/\s+/g, "");
+  s = s.replace(/\{,\}/g, "."); // LaTeX {,} decimal separator -> '.'
+
+  // Convert Vietnamese comma decimal when there is a single comma (or leading -,25 / ,25)
+  if (/^[+-]?\d*,\d+$/.test(s)) {
+    s = s.replace(",", ".");
+  }
+  // Fix leading "-.25" / "+.25" / ".25"
+  s = s.replace(/^([+-]?)\.(\d+)$/, "$10.$2");
+  // Strip trailing dot like "1403."
+  s = s.replace(/^([+-]?\d+)\.$/, "$1");
+
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(s)) {
+    const num = Number(s);
+    if (Number.isFinite(num)) {
+      return { normalizedText: String(num), numericValue: num };
+    }
+  }
+
+  // Simple fraction a/b
+  const fracMatch = /^([+-]?\d+)\/([+-]?\d+)$/.exec(s);
+  if (fracMatch) {
+    const numA = Number(fracMatch[1]);
+    const numB = Number(fracMatch[2]);
+    if (Number.isFinite(numA) && Number.isFinite(numB) && numB !== 0) {
+      const val = numA / numB;
+      return { normalizedText: `${numA}/${numB}`, numericValue: val };
+    }
+  }
+
+  return { normalizedText: s.toLowerCase(), numericValue: null };
+}
+
+export function isShortAnswerMatch(
+  studentInput: string | number | null | undefined,
+  expectedAnswerTex: string | null | undefined,
+  tolerance = 1e-3
+): boolean {
+  const stu = normalizeShortMathAnswer(studentInput);
+  const exp = normalizeShortMathAnswer(expectedAnswerTex);
+  if (!stu.normalizedText || !exp.normalizedText) return false;
+  if (stu.numericValue !== null && exp.numericValue !== null) {
+    return Math.abs(stu.numericValue - exp.numericValue) <= tolerance;
+  }
+  return stu.normalizedText === exp.normalizedText;
+}
+
+/**
+ * Đọc đáp án chuẩn Đúng/Sai 4 mệnh đề (a, b, c, d):
+ * Hỗ trợ: "ĐSĐS", "DSDS", "TFTF", '["Đ","S","Đ","S"]', '[true,false,true,false]', "a) Đ; b) S; c) Đ; d) S"
+ */
+export function parseTrueFalseKey(answerTex: string | null | undefined, count = 4): boolean[] {
+  const raw = String(answerTex ?? "").trim();
+  if (!raw) return Array.from({ length: count }, () => false);
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.slice(0, count).map((v) => {
+        if (typeof v === "boolean") return v;
+        const sv = String(v).trim().toUpperCase();
+        return sv === "Đ" || sv === "D" || sv === "T" || sv === "TRUE" || sv === "1" || sv === "ĐÚNG";
+      });
+    }
+  } catch {
+    // plain string format
+  }
+
+  // Compact 4-char pattern like ĐSĐS / DSDS / TFTF
+  const compact = raw.replace(/\s+/g, "").toUpperCase();
+  if (/^[ĐDSTF]{2,6}$/.test(compact)) {
+    return Array.from(compact)
+      .slice(0, count)
+      .map((ch) => ch === "Đ" || ch === "D" || ch === "T");
+  }
+
+  // Tokenized pattern like "a) Đúng, b) Sai, c) Đ, d) S"
+  const tokens: boolean[] = [];
+  const re = /(?:^|[\s,;:\)\.\-])(ĐÚNG|SAI|TRUE|FALSE|Đ|D|S|T|F)(?=$|[\s,;:\.\-])/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null && tokens.length < count) {
+    const tok = (m[1] ?? "").toUpperCase();
+    tokens.push(tok === "ĐÚNG" || tok === "TRUE" || tok === "Đ" || tok === "D" || tok === "T");
+  }
+  if (tokens.length === count) return tokens;
+
+  // Fallback character scan
+  const chars = Array.from(compact).filter((c) => "ĐDSTF".includes(c));
+  if (chars.length >= count) {
+    return chars.slice(0, count).map((c) => c === "Đ" || c === "D" || c === "T");
+  }
+  return Array.from({ length: count }, (_, idx) => tokens[idx] ?? false);
+}
+
+export function parseMultipleChoiceIndex(answerTex: string | number | null | undefined): number {
+  if (typeof answerTex === "number" && answerTex >= 0 && answerTex <= 5) return answerTex;
+  const raw = String(answerTex ?? "").trim().toUpperCase();
+  if (/^[0-5]$/.test(raw)) return Number(raw);
+  const m = /([A-F])/.exec(raw);
+  if (m && m[1]) return m[1].charCodeAt(0) - 65;
+  return 0;
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function stripLeadingChoicePrefix(text: string, isTrueFalse = false): string {
+  let s = String(text ?? "").trim();
+  const re = isTrueFalse
+    ? /^(?:\*\*)?\s*[a-fA-F]\s*[\.\):]\s*(?:\*\*)?\s*/
+    : /^(?:\*\*)?\s*[A-F]\s*[\.\):]\s*(?:\*\*)?\s*/;
+  for (let i = 0; i < 2; i++) {
+    if (re.test(s)) s = s.replace(re, "").trim();
+  }
+  return scrubBannedMathTokens(s);
+}
+
+/**
+ * Trích xuất Gợi ý mở hướng 1 dòng (không lộ đáp án cuối) từ adaptive meta hoặc dòng phương pháp đầu tiên.
+ */
+export function extractProgressiveHint(
+  explicitHintTex: string | null | undefined,
+  adaptiveFormulaTex: string | null | undefined,
+  distractorReasonsJson: string | null | undefined,
+  explanationTex: string | null | undefined
+): string {
+  if (explicitHintTex && explicitHintTex.trim()) {
+    return scrubBannedMathTokens(explicitHintTex);
+  }
+  if (adaptiveFormulaTex && adaptiveFormulaTex.trim()) {
+    return `Áp dụng công thức trọng tâm: ${scrubBannedMathTokens(adaptiveFormulaTex)}`;
+  }
+  const reasons = safeJsonParse<Array<Record<string, any>>>(distractorReasonsJson, []);
+  for (const r of reasons) {
+    if (r && typeof r.hint === "string" && r.hint.trim().length > 8) {
+      // Mask direct "Chọn A/B/C/D" if present
+      const cleaned = r.hint.replace(/(?:vậy\s+)?chọn\s+(?:đáp\s+án\s+)?[A-D]\.?/gi, "").trim();
+      if (cleaned.length > 8) return scrubBannedMathTokens(cleaned);
+    }
+  }
+  if (explanationTex && explanationTex.trim()) {
+    const lines = explanationTex
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 10 && !/chọn\s+[A-D]|đáp\s*(?:án|số)\s*[:=]/i.test(l) && !l.startsWith("\\begin{"));
+    if (lines.length > 0 && lines[0]) {
+      const first = lines[0]
+        .replace(/\\textbf\{Chọn[^}]*\}/gi, "")
+        .replace(/(?:Vậy|Suy ra)\s+chọn\s+[A-D].*$/i, "")
+        .trim();
+      if (first.length > 10) {
+        return scrubBannedMathTokens(first.length > 220 ? `${first.slice(0, 217)}…` : first);
+      }
+    }
+  }
+  return "Xác định giả thiết cốt lõi, đối chiếu công thức trong Phiếu tóm tắt 1 trang ở Bước 1 và kiểm tra điều kiện xác định trước khi biến đổi.";
+}
+
+function normalizeViTitle(s: string | null | undefined): string {
+  return String(s ?? "")
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/^(?:bài\s*\d+\s*[\.:\-–]\s*)/i, "")
+    .replace(/[—–\-:.,!?()\[\]"'“”]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractLessonNumber(title: string | null | undefined): number | null {
+  const m = /bài\s+(\d+)/i.exec(String(title ?? ""));
+  return m ? Number(m[1]) : null;
+}
+
+function tableExists(db: SqliteDbLike, tableName: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
+    .get(tableName);
+  return Boolean(row);
+}
+
+function getTableColumns(db: SqliteDbLike, tableName: string): Set<string> {
+  if (!tableExists(db, tableName)) return new Set();
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  return new Set(rows.map((r: any) => String(r.name)));
+}
+
+let schemaInitializedForDb = new WeakSet<object>();
+
+export function ensureLessonStudyPlayerSchema(db: SqliteDbLike, manifestPathHint?: string): void {
+  if (schemaInitializedForDb.has(db as unknown as object)) return;
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS lesson_study_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      bank_lesson_id INTEGER,
+      lesson_code TEXT UNIQUE NOT NULL,
+      knowledge_node_code TEXT NOT NULL DEFAULT '',
+      slug TEXT NOT NULL DEFAULT '',
+      grade_label TEXT NOT NULL DEFAULT '',
+      grade_number INTEGER NOT NULL DEFAULT 12,
+      chapter_number INTEGER,
+      chapter_title TEXT NOT NULL DEFAULT '',
+      lesson_title TEXT NOT NULL DEFAULT '',
+      display_title TEXT NOT NULL DEFAULT '',
+      sgk_pages TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'core',
+      is_elective_chuyen_de INTEGER NOT NULL DEFAULT 0,
+      summary TEXT NOT NULL DEFAULT '',
+      video_url TEXT NOT NULL DEFAULT '',
+      video_drive_url TEXT NOT NULL DEFAULT '',
+      duration_sec REAL NOT NULL DEFAULT 0,
+      scene_timeline_json TEXT NOT NULL DEFAULT '[]',
+      pdf_file_name TEXT NOT NULL DEFAULT '',
+      pdf_local_url TEXT NOT NULL DEFAULT '',
+      pdf_drive_url TEXT NOT NULL DEFAULT '',
+      key_formulas_json TEXT NOT NULL DEFAULT '[]',
+      casio_skill_codes_json TEXT NOT NULL DEFAULT '[]',
+      prerequisite_codes_json TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_lesson_study_assets_bank_lesson
+      ON lesson_study_assets(bank_lesson_id);
+    CREATE INDEX IF NOT EXISTS idx_lesson_study_assets_grade_title
+      ON lesson_study_assets(grade_label, lesson_title);
+
+    CREATE TABLE IF NOT EXISTS student_lesson_step_progress (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_key TEXT NOT NULL,
+      course_id INTEGER NOT NULL DEFAULT 0,
+      lesson_id INTEGER NOT NULL DEFAULT 0,
+      bank_lesson_id INTEGER NOT NULL DEFAULT 0,
+      tier TEXT NOT NULL DEFAULT 'sgk',
+      last_video_sec REAL NOT NULL DEFAULT 0,
+      max_video_pct INTEGER NOT NULL DEFAULT 0,
+      video_completed INTEGER NOT NULL DEFAULT 0,
+      pdf_opened INTEGER NOT NULL DEFAULT 0,
+      quick_check_score INTEGER NOT NULL DEFAULT 0,
+      quick_check_total INTEGER NOT NULL DEFAULT 0,
+      quick_check_passed INTEGER NOT NULL DEFAULT 0,
+      quick_check_answers_json TEXT NOT NULL DEFAULT '{}',
+      exercise_attempts_json TEXT NOT NULL DEFAULT '{}',
+      exercises_solved_count INTEGER NOT NULL DEFAULT 0,
+      exercises_total_count INTEGER NOT NULL DEFAULT 0,
+      twin_solved_count INTEGER NOT NULL DEFAULT 0,
+      mastery_pct INTEGER NOT NULL DEFAULT 0,
+      lesson_completed INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(student_key, course_id, lesson_id, tier)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_student_lesson_step_lookup
+      ON student_lesson_step_progress(student_key, course_id, tier);
+  `);
+
+  // Auto-bootstrap 130 KNTT lessons from bundled manifest if table is empty
+  const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM lesson_study_assets").get();
+  const existingCount = Number(countRow?.cnt ?? 0);
+  if (existingCount === 0) {
+    const candidates = [
+      manifestPathHint,
+      path.resolve(process.cwd(), "data/kntt_130_lesson_study_manifest.json"),
+      path.resolve(process.cwd(), "../data/kntt_130_lesson_study_manifest.json"),
+      "/srv/hoc-toan/data/kntt_130_lesson_study_manifest.json",
+    ].filter((p): p is string => Boolean(p));
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        try {
+          seedManifestIntoLessonStudyAssets(db, candidate);
+        } catch {
+          // Non-fatal on boot; sync script can also populate explicitly
+        }
+        break;
+      }
+    }
+  }
+
+  schemaInitializedForDb.add(db as unknown as object);
+}
+
+export function seedManifestIntoLessonStudyAssets(db: SqliteDbLike, manifestFilePath: string): number {
+  const raw = fs.readFileSync(manifestFilePath, "utf-8");
+  const parsed = JSON.parse(raw);
+  const lessons: any[] = Array.isArray(parsed?.lessons) ? parsed.lessons : [];
+  if (lessons.length === 0) return 0;
+
+  const hasBankLessons = tableExists(db, "bank_lessons");
+  const bankRows = hasBankLessons
+    ? db.prepare("SELECT id, grade, chapter, title FROM bank_lessons").all()
+    : [];
+
+  const now = Date.now();
+  const upsert = db.prepare(`
+    INSERT INTO lesson_study_assets (
+      bank_lesson_id, lesson_code, knowledge_node_code, slug,
+      grade_label, grade_number, chapter_number, chapter_title,
+      lesson_title, display_title, sgk_pages, category,
+      is_elective_chuyen_de, summary, video_url, video_drive_url,
+      duration_sec, scene_timeline_json, pdf_file_name, pdf_local_url,
+      pdf_drive_url, key_formulas_json, casio_skill_codes_json,
+      prerequisite_codes_json, updated_at
+    ) VALUES (
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?,
+      ?, ?
+    )
+    ON CONFLICT(lesson_code) DO UPDATE SET
+      bank_lesson_id = COALESCE(excluded.bank_lesson_id, lesson_study_assets.bank_lesson_id),
+      knowledge_node_code = excluded.knowledge_node_code,
+      slug = excluded.slug,
+      grade_label = excluded.grade_label,
+      grade_number = excluded.grade_number,
+      chapter_number = excluded.chapter_number,
+      chapter_title = excluded.chapter_title,
+      lesson_title = excluded.lesson_title,
+      display_title = excluded.display_title,
+      sgk_pages = excluded.sgk_pages,
+      category = excluded.category,
+      is_elective_chuyen_de = excluded.is_elective_chuyen_de,
+      summary = excluded.summary,
+      video_url = excluded.video_url,
+      video_drive_url = excluded.video_drive_url,
+      duration_sec = excluded.duration_sec,
+      scene_timeline_json = excluded.scene_timeline_json,
+      pdf_file_name = excluded.pdf_file_name,
+      pdf_local_url = excluded.pdf_local_url,
+      pdf_drive_url = excluded.pdf_drive_url,
+      key_formulas_json = excluded.key_formulas_json,
+      casio_skill_codes_json = excluded.casio_skill_codes_json,
+      prerequisite_codes_json = excluded.prerequisite_codes_json,
+      updated_at = excluded.updated_at
+  `);
+
+  let count = 0;
+  for (const item of lessons) {
+    let matchedBankId: number | null = item.existingBankLessonId ?? null;
+    if (hasBankLessons) {
+      const exact = bankRows.find(
+        (b: any) =>
+          String(b.grade) === String(item.gradeLabel) &&
+          String(b.title).trim().toLowerCase() === String(item.bankLessonTitle).trim().toLowerCase()
+      );
+      if (exact) {
+        matchedBankId = Number(exact.id);
+      } else if (matchedBankId) {
+        const byId = bankRows.find((b: any) => Number(b.id) === Number(matchedBankId));
+        if (!byId) matchedBankId = null;
+      }
+    }
+
+    upsert.run(
+      matchedBankId,
+      String(item.lessonCode),
+      String(item.canonicalKnowledgeNodeCode ?? ""),
+      String(item.slug ?? ""),
+      String(item.gradeLabel ?? `Lớp ${item.gradeNumber ?? 12}`),
+      Number(item.gradeNumber ?? 12),
+      item.chapterNumber ?? null,
+      scrubBannedMathTokens(item.chapterTitle ?? ""),
+      scrubBannedMathTokens(item.bankLessonTitle ?? ""),
+      scrubBannedMathTokens(item.displayTitle ?? ""),
+      String(item.sgkPages ?? ""),
+      String(item.category ?? "core"),
+      item.isElectiveChuyenDe ? 1 : 0,
+      scrubBannedMathTokens(item.summary ?? ""),
+      String(item.videoUrl ?? ""),
+      String(item.videoDriveViewUrl ?? ""),
+      Number(item.durationSec ?? 0),
+      JSON.stringify(item.sceneTimeline ?? []),
+      String(item.pdfFileName ?? ""),
+      String(item.pdfLocalUrl ?? ""),
+      String(item.pdfDriveUrl ?? ""),
+      JSON.stringify((item.keyFormulasTex ?? []).map((f: string) => scrubBannedMathTokens(f))),
+      JSON.stringify(item.relatedCasioSkillCodes ?? []),
+      JSON.stringify(item.prerequisiteNodeCodes ?? []),
+      now
+    );
+    count += 1;
+  }
+  return count;
+}
+
+interface LearnerAuthInfo {
+  studentKey: string;
+  studentId: number | null;
+  authenticated: boolean;
+  isTeacherPreview: boolean;
+}
+
+function resolveLearnerAuth(
+  db: SqliteDbLike,
+  input: { accessCode?: string; sessionToken?: string; ownerPreview?: boolean }
+): LearnerAuthInfo {
+  const sessionToken = String(input.sessionToken ?? "").trim();
+  const accessCode = String(input.accessCode ?? "").trim();
+
+  if (sessionToken) {
+    for (const sessTbl of ["student_sessions", "sessions"]) {
+      const cols = getTableColumns(db, sessTbl);
+      const tokenCol = cols.has("token")
+        ? "token"
+        : cols.has("session_token")
+        ? "session_token"
+        : null;
+      const studentCol = cols.has("student_id")
+        ? "student_id"
+        : cols.has("user_id")
+        ? "user_id"
+        : null;
+      if (tokenCol && studentCol) {
+        const row = db
+          .prepare(`SELECT ${studentCol} AS sid FROM ${sessTbl} WHERE ${tokenCol} = ? LIMIT 1`)
+          .get(sessionToken);
+        if (row && row.sid) {
+          return {
+            studentKey: `student:${row.sid}`,
+            studentId: Number(row.sid),
+            authenticated: true,
+            isTeacherPreview: Boolean(input.ownerPreview),
+          };
+        }
+      }
+    }
+  }
+
+  if (accessCode) {
+    const stuCols = getTableColumns(db, "students");
+    const codeCol = stuCols.has("access_code")
+      ? "access_code"
+      : stuCols.has("code")
+      ? "code"
+      : null;
+    if (codeCol) {
+      const row = db
+        .prepare(`SELECT id FROM students WHERE ${codeCol} = ? LIMIT 1`)
+        .get(accessCode);
+      if (row && row.id) {
+        return {
+          studentKey: `student:${row.id}`,
+          studentId: Number(row.id),
+          authenticated: true,
+          isTeacherPreview: Boolean(input.ownerPreview),
+        };
+      }
+    }
+    return {
+      studentKey: `code:${accessCode.slice(0, 32)}`,
+      studentId: null,
+      authenticated: true,
+      isTeacherPreview: Boolean(input.ownerPreview),
+    };
+  }
+
+  if (sessionToken) {
+    return {
+      studentKey: `token:${sessionToken.slice(0, 24)}`,
+      studentId: null,
+      authenticated: true,
+      isTeacherPreview: Boolean(input.ownerPreview),
+    };
+  }
+
+  return {
+    studentKey: "guest:preview",
+    studentId: null,
+    authenticated: false,
+    isTeacherPreview: Boolean(input.ownerPreview),
+  };
+}
+
+function resolveCourseEnrollmentTier(
+  db: SqliteDbLike,
+  courseId: number,
+  auth: LearnerAuthInfo
+): {
+  courseRow: any | null;
+  enrolled: boolean;
+  enrolledTier: "basic" | "advanced";
+  locked: boolean;
+  productKind: string;
+} {
+  if (!courseId || !tableExists(db, "courses")) {
+    return {
+      courseRow: null,
+      enrolled: true,
+      enrolledTier: "advanced",
+      locked: false,
+      productKind: "course_2tier",
+    };
+  }
+
+  const courseCols = getTableColumns(db, "courses");
+  const courseRow = db.prepare("SELECT * FROM courses WHERE id = ? LIMIT 1").get(courseId);
+  if (!courseRow) {
+    return {
+      courseRow: null,
+      enrolled: false,
+      enrolledTier: "basic",
+      locked: true,
+      productKind: "course_2tier",
+    };
+  }
+
+  const priceVnd = Number(courseRow.price_vnd ?? courseRow.priceVnd ?? 0);
+  const productKind = String(
+    courseRow.product_kind ?? courseRow.productKind ?? "course_2tier"
+  );
+
+  if (auth.isTeacherPreview || priceVnd <= 0) {
+    return {
+      courseRow,
+      enrolled: true,
+      enrolledTier: "advanced",
+      locked: false,
+      productKind,
+    };
+  }
+
+  // Check enrollment tables dynamically
+  let enrolled = false;
+  let enrolledTier: "basic" | "advanced" = "basic";
+
+  for (const tbl of ["course_enrollments", "enrollments", "activation_codes"]) {
+    if (!tableExists(db, tbl)) continue;
+    const cols = getTableColumns(db, tbl);
+    if (!cols.has("course_id")) continue;
+
+    if (auth.studentId && cols.has("student_id")) {
+      const tierExpr = cols.has("enrolled_tier")
+        ? "enrolled_tier"
+        : cols.has("tier")
+        ? "tier"
+        : "'basic'";
+      const r = db
+        .prepare(
+          `SELECT ${tierExpr} AS tier FROM ${tbl} WHERE course_id = ? AND student_id = ? LIMIT 1`
+        )
+        .get(courseId, auth.studentId);
+      if (r) {
+        enrolled = true;
+        if (String(r.tier ?? "").toLowerCase() === "advanced") enrolledTier = "advanced";
+        break;
+      }
+    }
+  }
+
+  // If course does not require activation or has public lessons
+  const reqActCol = courseCols.has("requires_activation")
+    ? Number(courseRow.requires_activation ?? 0) === 1
+    : priceVnd > 0;
+
+  const locked = reqActCol && !enrolled;
+  return {
+    courseRow,
+    enrolled: enrolled || !reqActCol,
+    enrolledTier,
+    locked,
+    productKind,
+  };
+}
+
+function resolvePdfUrls(asset: any): {
+  available: boolean;
+  fileName: string;
+  pdfUrl: string;
+  pdfDriveUrl: string;
+} {
+  if (!asset) {
+    return { available: false, fileName: "", pdfUrl: "", pdfDriveUrl: "" };
+  }
+  const fileName = String(asset.pdf_file_name ?? "");
+  const localUrl = String(asset.pdf_local_url ?? "");
+  const driveUrl = String(asset.pdf_drive_url ?? "");
+  const gradeNum = Number(asset.grade_number ?? 12);
+
+  // Check if local blob exists on server disk (/srv/hoc-toan/blobs/lesson-pdfs/{grade}/{fileName})
+  const diskCandidates = fileName
+    ? [
+        path.join("/srv/hoc-toan/blobs/lesson-pdfs", String(gradeNum), fileName),
+        path.resolve(process.cwd(), "blobs/lesson-pdfs", String(gradeNum), fileName),
+        path.resolve(process.cwd(), "public/lesson-pdfs", String(gradeNum), fileName),
+      ]
+    : [];
+  const hasLocalFile = diskCandidates.some((p) => fs.existsSync(p));
+  const bestUrl = hasLocalFile && localUrl ? localUrl : driveUrl || localUrl;
+
+  return {
+    available: Boolean(bestUrl),
+    fileName,
+    pdfUrl: bestUrl,
+    pdfDriveUrl: driveUrl,
+  };
+}
+
+function computeStepMastery(params: {
+  hasVideo: boolean;
+  maxVideoPct: number;
+  videoCompleted: boolean;
+  quickCheckTotal: number;
+  quickCheckScore: number;
+  quickCheckPassed: boolean;
+  exercisesTotal: number;
+  attemptsMap: Record<string, ExerciseAttemptRecord>;
+}): {
+  masteryPct: number;
+  lessonCompleted: boolean;
+  exercisesSolvedCount: number;
+  twinSolvedCount: number;
+  peekedPendingTwinCount: number;
+} {
+  const wVideo = params.hasVideo ? 20 : 0;
+  const wQc = params.quickCheckTotal > 0 ? 20 : 0;
+  const wEx = params.exercisesTotal > 0 ? 60 : 0;
+  const wSum = wVideo + wQc + wEx;
+
+  const videoRatio = params.videoCompleted
+    ? 1
+    : Math.min(1, Math.max(0, params.maxVideoPct) / 80);
+  const qcRatio = params.quickCheckPassed
+    ? 1
+    : params.quickCheckTotal > 0
+    ? Math.min(1, params.quickCheckScore / params.quickCheckTotal)
+    : 0;
+
+  let exCreditSum = 0;
+  let solvedCount = 0;
+  let twinSolvedCount = 0;
+  let peekedPendingTwinCount = 0;
+
+  for (const rec of Object.values(params.attemptsMap)) {
+    const cr = Math.max(0, Math.min(1, Number(rec.credit ?? 0)));
+    exCreditSum += cr;
+    if (rec.status === "correct" || rec.status === "twin_verified") {
+      solvedCount += 1;
+    }
+    if (rec.twinCompleted || rec.status === "twin_verified") {
+      twinSolvedCount += 1;
+    }
+    if (rec.status === "peeked" && !rec.twinCompleted) {
+      peekedPendingTwinCount += 1;
+    }
+  }
+
+  const exRatio =
+    params.exercisesTotal > 0
+      ? Math.min(1, exCreditSum / params.exercisesTotal)
+      : 0;
+
+  const masteryPct =
+    wSum > 0
+      ? Math.round((100 * (wVideo * videoRatio + wQc * qcRatio + wEx * exRatio)) / wSum)
+      : 100;
+
+  return {
+    masteryPct,
+    lessonCompleted: masteryPct >= 70,
+    exercisesSolvedCount: solvedCount,
+    twinSolvedCount,
+    peekedPendingTwinCount,
+  };
+}
+
+function matchLessonContext(
+  db: SqliteDbLike,
+  params: {
+    courseId: number;
+    lessonId?: number;
+    bankLessonId?: number;
+    courseGradeHint?: string;
+  }
+): {
+  courseLessons: any[];
+  activeCourseLesson: any | null;
+  bankLesson: any | null;
+  studyAsset: any | null;
+  lectureVideoRow: any | null;
+} {
+  let courseLessons: any[] = [];
+  if (params.courseId && tableExists(db, "lessons")) {
+    const lCols = getTableColumns(db, "lessons");
+    const orderCol = lCols.has("position")
+      ? "position ASC, id ASC"
+      : lCols.has("sort_order")
+      ? "sort_order ASC, id ASC"
+      : "id ASC";
+    courseLessons = db
+      .prepare(`SELECT * FROM lessons WHERE course_id = ? ORDER BY ${orderCol}`)
+      .all(params.courseId);
+  }
+
+  const activeCourseLesson =
+    (params.lessonId
+      ? courseLessons.find((l) => Number(l.id) === Number(params.lessonId))
+      : null) ??
+    courseLessons[0] ??
+    null;
+
+  let bankLesson: any | null = null;
+  const hasBankLessons = tableExists(db, "bank_lessons");
+  const explicitBankId =
+    params.bankLessonId ??
+    activeCourseLesson?.bank_lesson_id ??
+    activeCourseLesson?.bankLessonId ??
+    null;
+
+  if (hasBankLessons && explicitBankId) {
+    bankLesson =
+      db.prepare("SELECT * FROM bank_lessons WHERE id = ? LIMIT 1").get(explicitBankId) ??
+      null;
+  }
+
+  const gradeRaw = String(
+    bankLesson?.grade ?? params.courseGradeHint ?? activeCourseLesson?.grade ?? "Lớp 12"
+  );
+  const gradeNumMatch = /(10|11|12)/.exec(gradeRaw);
+  const gradeNumber = gradeNumMatch ? Number(gradeNumMatch[1]) : 12;
+  const gradeLabel = `Lớp ${gradeNumber}`;
+
+  const targetTitle = String(
+    bankLesson?.title ?? activeCourseLesson?.title ?? ""
+  ).trim();
+  const normTarget = normalizeViTitle(targetTitle);
+  const targetNum = extractLessonNumber(targetTitle);
+
+  if (!bankLesson && hasBankLessons && targetTitle) {
+    const candidates = db
+      .prepare("SELECT * FROM bank_lessons WHERE grade = ?")
+      .all(gradeLabel);
+    bankLesson =
+      candidates.find((c: any) => normalizeViTitle(c.title) === normTarget) ??
+      (targetNum !== null
+        ? candidates.find(
+            (c: any) =>
+              extractLessonNumber(c.title) === targetNum &&
+              normalizeViTitle(c.title).includes(normTarget.slice(0, 12))
+          )
+        : null) ??
+      null;
+  }
+
+  // Match lesson_study_assets
+  let studyAsset: any | null = null;
+  if (bankLesson?.id) {
+    studyAsset =
+      db
+        .prepare("SELECT * FROM lesson_study_assets WHERE bank_lesson_id = ? LIMIT 1")
+        .get(bankLesson.id) ?? null;
+  }
+  if (!studyAsset && targetTitle) {
+    const assetCandidates = db
+      .prepare("SELECT * FROM lesson_study_assets WHERE grade_number = ?")
+      .all(gradeNumber);
+    studyAsset =
+      assetCandidates.find(
+        (a: any) =>
+          normalizeViTitle(a.lesson_title) === normTarget ||
+          normalizeViTitle(a.display_title) === normTarget
+      ) ??
+      (targetNum !== null
+        ? assetCandidates.find(
+            (a: any) =>
+              !a.is_elective_chuyen_de &&
+              extractLessonNumber(a.lesson_title) === targetNum
+          )
+        : null) ??
+      null;
+  }
+  if (!studyAsset && params.bankLessonId) {
+    studyAsset =
+      db
+        .prepare("SELECT * FROM lesson_study_assets WHERE id = ? LIMIT 1")
+        .get(params.bankLessonId) ?? null;
+  }
+
+  // Match solution_videos lecture row if present
+  let lectureVideoRow: any | null = null;
+  if (tableExists(db, "solution_videos")) {
+    const svCols = getTableColumns(db, "solution_videos");
+    if (bankLesson?.id && svCols.has("bank_lesson_id")) {
+      const kindClause = svCols.has("kind") ? "AND (kind = 'lesson_lecture' OR bank_question_id IS NULL)" : "";
+      lectureVideoRow =
+        db
+          .prepare(
+            `SELECT * FROM solution_videos WHERE bank_lesson_id = ? ${kindClause} ORDER BY id DESC LIMIT 1`
+          )
+          .get(bankLesson.id) ?? null;
+    }
+  }
+
+  return {
+    courseLessons,
+    activeCourseLesson,
+    bankLesson,
+    studyAsset,
+    lectureVideoRow,
+  };
+}
+
+function buildQuickCheckDeck(
+  db: SqliteDbLike,
+  ctx: {
+    studyAsset: any | null;
+    bankLesson: any | null;
+    activeCourseLesson: any | null;
+  }
+): Array<QuickCheckCardDto & { correctIndex: number }> {
+  const deck: Array<QuickCheckCardDto & { correctIndex: number }> = [];
+  const kCode = String(ctx.studyAsset?.knowledge_node_code ?? "").trim();
+
+  // 1. Pull from formula_cards matching knowledge_code
+  if (kCode && tableExists(db, "formula_cards")) {
+    const fcCols = getTableColumns(db, "formula_cards");
+    if (fcCols.has("knowledge_code") && fcCols.has("quiz_prompt_tex")) {
+      const cards = db
+        .prepare("SELECT * FROM formula_cards WHERE knowledge_code = ? ORDER BY id ASC LIMIT 3")
+        .all(kCode);
+      for (const c of cards) {
+        const opts = safeJsonParse<string[]>(c.quiz_options_json, []).map((o) =>
+          stripLeadingChoicePrefix(o)
+        );
+        if (c.quiz_prompt_tex && opts.length >= 2) {
+          deck.push({
+            id: `fc_${c.id}`,
+            source: "formula_card",
+            promptTex: scrubBannedMathTokens(c.quiz_prompt_tex),
+            options: opts,
+            correctIndex: Math.max(0, Math.min(opts.length - 1, Number(c.correct_index ?? 0))),
+            formulaTex: scrubBannedMathTokens(c.formula_tex ?? ""),
+            tipTex: scrubBannedMathTokens(c.tip_tex ?? ""),
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Supplement up to 2 cards from level-1 bank_questions ONLY when formula_cards has < 2 cards
+  if (deck.length < 2 && ctx.bankLesson && tableExists(db, "bank_questions")) {
+    const bqRows = db
+      .prepare(
+        `SELECT id, prompt_tex, options_json, answer_tex, explanation_tex
+         FROM bank_questions
+         WHERE grade = ? AND lesson = ? AND question_type = 'multiple_choice' AND COALESCE(level, 1) <= 2
+         ORDER BY COALESCE(level, 1) ASC, id ASC
+         LIMIT ?`
+      )
+      .all(ctx.bankLesson.grade, ctx.bankLesson.title, 2 - deck.length);
+
+    for (const q of bqRows) {
+      const opts = safeJsonParse<string[]>(q.options_json, []).map((o) =>
+        stripLeadingChoicePrefix(o)
+      );
+      if (q.prompt_tex && opts.length >= 2) {
+        deck.push({
+          id: `bq_${q.id}`,
+          source: "bank_level1",
+          promptTex: scrubBannedMathTokens(q.prompt_tex),
+          options: opts,
+          correctIndex: parseMultipleChoiceIndex(q.answer_tex),
+          tipTex: extractProgressiveHint(null, null, null, q.explanation_tex),
+        });
+      }
+    }
+  }
+
+  // 3. Fallback to course lesson quiz questions if deck still < 2
+  if (deck.length < 2 && ctx.activeCourseLesson?.id && tableExists(db, "questions")) {
+    const qCols = getTableColumns(db, "questions");
+    if (qCols.has("lesson_id")) {
+      const lqs = db
+        .prepare("SELECT * FROM questions WHERE lesson_id = ? ORDER BY id ASC LIMIT ?")
+        .all(ctx.activeCourseLesson.id, 3 - deck.length);
+      for (const q of lqs) {
+        const opts = safeJsonParse<string[]>(q.options_json ?? q.options, []).map((o) =>
+          stripLeadingChoicePrefix(o)
+        );
+        if ((q.prompt_tex ?? q.prompt) && opts.length >= 2) {
+          deck.push({
+            id: `lq_${q.id}`,
+            source: "lesson_quiz",
+            promptTex: scrubBannedMathTokens(q.prompt_tex ?? q.prompt),
+            options: opts,
+            correctIndex: Number(q.correct_index ?? q.correctIndex ?? 0),
+            tipTex: scrubBannedMathTokens(q.explanation_tex ?? q.explanation ?? ""),
+          });
+        }
+      }
+    }
+  }
+
+  return deck.slice(0, 3);
+}
+
+function deriveSgkBadge(
+  qRow: any,
+  idx: number,
+  chapterNum: number | null,
+  sgkPages: string,
+  tier: LessonTier
+): string {
+  const ext = String(qRow.external_code ?? qRow.sgk_label ?? "").trim();
+  const extMatch = /(\d+\.\d+)/.exec(ext) || /Bài\s+(\d+\.\d+)/i.exec(String(qRow.prompt_tex ?? ""));
+  const prefix = tier === "sbt" ? "SBT" : "SGK";
+  const numLabel = extMatch
+    ? `Bài ${extMatch[1]}`
+    : chapterNum
+    ? `Bài ${chapterNum}.${idx + 1}`
+    : `Bài ${idx + 1}`;
+  if (tier === "sgk" && sgkPages) {
+    return `${numLabel} · ${prefix} tr.${sgkPages}`;
+  }
+  return `${numLabel} · ${prefix}`;
+}
+
+function loadLessonExercisesForTier(
+  db: SqliteDbLike,
+  params: {
+    bankLesson: any | null;
+    activeCourseLesson: any | null;
+    studyAsset: any | null;
+    tier: LessonTier;
+    enrolledTier: "basic" | "advanced";
+    quickCheckIds: Set<number>;
+  }
+): {
+  items: any[];
+  lockedAdvancedCount: number;
+} {
+  const rawQuestions: any[] = [];
+  const hasBankQ = tableExists(db, "bank_questions");
+  const bqCols = getTableColumns(db, "bank_questions");
+  const hasParentCol = bqCols.has("parent_question_id");
+  const hasSourceBookCol = bqCols.has("source_book");
+  const hasStatusCol = bqCols.has("status");
+
+  if (hasBankQ && params.bankLesson) {
+    const statusFilter = hasStatusCol
+      ? "AND (status IS NULL OR status NOT IN ('quarantined', 'deleted', 'rejected'))"
+      : "";
+    const nonTwinFilter = hasParentCol ? "AND parent_question_id IS NULL" : "";
+    const rows = db
+      .prepare(
+        `SELECT * FROM bank_questions
+         WHERE grade = ? AND lesson = ? ${statusFilter} ${nonTwinFilter}
+         ORDER BY COALESCE(level, 2) ASC, id ASC
+         LIMIT 60`
+      )
+      .all(params.bankLesson.grade, params.bankLesson.title);
+
+    for (const r of rows) {
+      const isCanonicalSgk = /^SGK/i.test(String(r.external_code ?? ""));
+      if (!isCanonicalSgk && rows.length > 6 && params.quickCheckIds.has(Number(r.id))) continue;
+      const tagsStr = String(r.tags ?? "").toUpperCase();
+      const srcBook = hasSourceBookCol ? String(r.source_book ?? "").toUpperCase() : "";
+      const lvl = Number(r.level ?? 2);
+      const isSbt = srcBook.includes("SBT") || tagsStr.includes("SBT") || lvl >= 4;
+
+      if (params.tier === "sgk" && !isSbt) {
+        rawQuestions.push({ ...r, _sourceKind: "bank" });
+      } else if (params.tier === "sbt" && isSbt) {
+        rawQuestions.push({ ...r, _sourceKind: "bank" });
+      }
+    }
+
+    // Fallback: if SGK tray has 0 items because all rows in lesson had level 4, include up to 8 rows
+    if (params.tier === "sgk" && rawQuestions.length === 0 && rows.length > 0) {
+      for (const r of rows.slice(0, 10)) {
+        if (!params.quickCheckIds.has(Number(r.id))) {
+          rawQuestions.push({ ...r, _sourceKind: "bank" });
+        }
+      }
+    }
+  }
+
+  // Also include course-specific questions attached directly to lessons table if bank_questions empty
+  if (
+    params.tier === "sgk" &&
+    rawQuestions.length === 0 &&
+    params.activeCourseLesson?.id &&
+    tableExists(db, "questions")
+  ) {
+    const qCols = getTableColumns(db, "questions");
+    if (qCols.has("lesson_id")) {
+      const cqs = db
+        .prepare("SELECT * FROM questions WHERE lesson_id = ? ORDER BY id ASC LIMIT 20")
+        .all(params.activeCourseLesson.id);
+      for (const cq of cqs) {
+        rawQuestions.push({
+          id: cq.id,
+          question_type: cq.question_type ?? "multiple_choice",
+          level: cq.level ?? 2,
+          prompt_tex: cq.prompt_tex ?? cq.prompt ?? "",
+          options_json:
+            typeof cq.options_json === "string"
+              ? cq.options_json
+              : JSON.stringify(cq.options ?? []),
+          answer_tex:
+            cq.answer_tex ??
+            String.fromCharCode(65 + Number(cq.correct_index ?? cq.correctIndex ?? 0)),
+          explanation_tex: cq.explanation_tex ?? cq.explanation ?? "",
+          _sourceKind: "course",
+        });
+      }
+    }
+  }
+
+  // Select a balanced pedagogic tray (up to 12 items covering core + application & all 4 types)
+  const selected = rawQuestions.slice(0, 12);
+  let lockedAdvancedCount = 0;
+
+  if (params.tier === "sbt" && params.enrolledTier === "basic") {
+    const freePreviewLimit = Math.min(2, selected.length);
+    lockedAdvancedCount = Math.max(0, selected.length - freePreviewLimit);
+    return {
+      items: selected.slice(0, freePreviewLimit).map((item) => ({
+        ...item,
+        _isFreeSbtSample: true,
+      })),
+      lockedAdvancedCount,
+    };
+  }
+
+  return { items: selected, lockedAdvancedCount: 0 };
+}
+
+function enrichQuestionForClient(
+  db: SqliteDbLike,
+  qRow: any,
+  idx: number,
+  studyAsset: any | null,
+  tier: LessonTier,
+  attempt: ExerciseAttemptRecord | undefined
+): any {
+  const qId = Number(qRow.id);
+  const sourceKind = qRow._sourceKind ?? "bank";
+  const qType = String(qRow.question_type ?? "multiple_choice") as
+    | "multiple_choice"
+    | "true_false"
+    | "short_answer"
+    | "essay";
+
+  // Adaptive meta lookup
+  let adaptiveRow: any | null = null;
+  if (sourceKind === "bank" && tableExists(db, "question_adaptive_meta")) {
+    adaptiveRow =
+      db
+        .prepare(
+          "SELECT * FROM question_adaptive_meta WHERE question_source = 'bank' AND question_id = ? LIMIT 1"
+        )
+        .get(qId) ?? null;
+  }
+
+  // Solution video lookup (direct OR inherited via parent_question_id!)
+  let solutionVideo: { id: number; title: string; videoUrl: string } | null = null;
+  if (sourceKind === "bank" && tableExists(db, "solution_videos")) {
+    const svCols = getTableColumns(db, "solution_videos");
+    if (svCols.has("bank_question_id")) {
+      const parentId = qRow.parent_question_id ? Number(qRow.parent_question_id) : null;
+      const sv = parentId
+        ? db
+            .prepare(
+              "SELECT id, title, video_url FROM solution_videos WHERE bank_question_id IN (?, ?) ORDER BY CASE WHEN bank_question_id = ? THEN 0 ELSE 1 END LIMIT 1"
+            )
+            .get(qId, parentId, qId)
+        : db
+            .prepare(
+              "SELECT id, title, video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1"
+            )
+            .get(qId);
+      if (sv && sv.video_url) {
+        solutionVideo = {
+          id: Number(sv.id),
+          title: scrubBannedMathTokens(sv.title ?? "Video thầy chữa chi tiết"),
+          videoUrl: String(sv.video_url),
+        };
+      }
+    }
+  }
+
+  // Casio skill lookup (direct OR lesson-level fallback)
+  let casioCode = String(qRow.casio_skill_code ?? "").trim();
+  if (!casioCode && qRow.casio_skill_codes) {
+    const arr = safeJsonParse<string[]>(qRow.casio_skill_codes, []);
+    if (arr.length > 0) casioCode = String(arr[0]);
+  }
+  const lessonCasioArr = safeJsonParse<string[]>(studyAsset?.casio_skill_codes_json, []);
+  if (!casioCode && Number(qRow.has_casio_guide ?? 0) === 1 && lessonCasioArr.length > 0) {
+    casioCode = lessonCasioArr[0] ?? "";
+  }
+
+  // Twin availability check
+  let hasExactTwin = false;
+  if (sourceKind === "bank" && tableExists(db, "bank_questions")) {
+    const bqCols = getTableColumns(db, "bank_questions");
+    if (bqCols.has("parent_question_id")) {
+      const twinRow = db
+        .prepare("SELECT id FROM bank_questions WHERE parent_question_id = ? LIMIT 1")
+        .get(qId);
+      hasExactTwin = Boolean(twinRow);
+    }
+  }
+
+  const rawOptions = safeJsonParse<string[]>(qRow.options_json, []);
+  const options = rawOptions.map((o) =>
+    stripLeadingChoicePrefix(o, qType === "true_false")
+  );
+
+  const hintTex = extractProgressiveHint(
+    qRow.hint_tex,
+    adaptiveRow?.formula_summary_tex,
+    adaptiveRow?.distractor_reasons_json,
+    qRow.explanation_tex
+  );
+
+  const status = attempt?.status ?? "unattempted";
+  const revealSolution =
+    status === "correct" ||
+    status === "wrong" ||
+    status === "peeked" ||
+    status === "twin_verified";
+
+  let correctAnswerDisplay = "";
+  if (revealSolution) {
+    if (qType === "multiple_choice") {
+      const ci = parseMultipleChoiceIndex(qRow.answer_tex);
+      correctAnswerDisplay = String.fromCharCode(65 + ci);
+    } else if (qType === "true_false") {
+      const tf = parseTrueFalseKey(qRow.answer_tex, Math.max(4, options.length || 4));
+      correctAnswerDisplay = tf
+        .map((b, i) => `${String.fromCharCode(97 + i)}) ${b ? "Đúng" : "Sai"}`)
+        .join(" · ");
+    } else {
+      correctAnswerDisplay = scrubBannedMathTokens(qRow.answer_tex ?? "");
+    }
+  }
+
+  const level = Number(qRow.level ?? 2);
+  const chapterNum = studyAsset?.chapter_number ? Number(studyAsset.chapter_number) : null;
+  const sgkPages = String(studyAsset?.sgk_pages ?? "");
+
+  return {
+    questionId: qId,
+    sourceKind,
+    parentQuestionId: qRow.parent_question_id ? Number(qRow.parent_question_id) : null,
+    sgkBadge: deriveSgkBadge(qRow, idx, chapterNum, sgkPages, tier),
+    isFreeSbtSample: Boolean(qRow._isFreeSbtSample),
+    questionType: qType,
+    level,
+    roleTag: level <= 2 ? "core" : "application",
+    sharedStemTex: scrubBannedMathTokens(qRow.shared_stem_tex ?? ""),
+    promptTex: scrubBannedMathTokens(qRow.prompt_tex ?? ""),
+    options,
+    hintTex,
+    casioSkill: casioCode
+      ? {
+          code: casioCode,
+          defaultModel: "580" as const,
+        }
+      : null,
+    solutionVideo,
+    hasTwin: sourceKind === "bank",
+    hasExactTwin,
+    attemptState: {
+      status,
+      credit: attempt?.credit ?? 0,
+      attemptsCount: attempt?.attemptsCount ?? 0,
+      usedHint: Boolean(attempt?.usedHint),
+      peekedSolutionBeforeCorrect: Boolean(attempt?.peekedSolutionBeforeCorrect),
+      twinCompleted: Boolean(attempt?.twinCompleted),
+      lastAnswer: attempt?.lastAnswer ?? null,
+      lastDiagnosis: attempt?.lastDiagnosis ?? null,
+    },
+    explanationTex: revealSolution ? scrubBannedMathTokens(qRow.explanation_tex ?? "") : null,
+    correctAnswerDisplay: revealSolution ? correctAnswerDisplay : null,
+  };
+}
+
+function loadOrInitStepProgressRow(
+  db: SqliteDbLike,
+  key: {
+    studentKey: string;
+    courseId: number;
+    lessonId: number;
+    bankLessonId: number;
+    tier: LessonTier;
+  }
+): any {
+  const existing = db
+    .prepare(
+      `SELECT * FROM student_lesson_step_progress
+       WHERE student_key = ? AND course_id = ? AND lesson_id = ? AND tier = ?
+       LIMIT 1`
+    )
+    .get(key.studentKey, key.courseId, key.lessonId, key.tier);
+  if (existing) return existing;
+
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO student_lesson_step_progress (
+      student_key, course_id, lesson_id, bank_lesson_id, tier, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    key.studentKey,
+    key.courseId,
+    key.lessonId,
+    key.bankLessonId,
+    key.tier,
+    now
+  );
+  return db
+    .prepare(
+      `SELECT * FROM student_lesson_step_progress
+       WHERE student_key = ? AND course_id = ? AND lesson_id = ? AND tier = ?
+       LIMIT 1`
+    )
+    .get(key.studentKey, key.courseId, key.lessonId, key.tier);
+}
+
+/**
+ * Tạo tập 5 RPC Actions đóng gói trọn Phòng học 4 bước.
+ */
+export function createLessonStudyPlayerActions(
+  db: SqliteDbLike,
+  options?: { manifestPath?: string }
+) {
+  const boot = () => ensureLessonStudyPlayerSchema(db, options?.manifestPath);
+
+  return {
+    /**
+     * 1. Tải toàn bộ dữ liệu Phòng học 4 bước cho 1 bài học (Ngăn SGK hoặc Ngăn SBT)
+     */
+    getLessonStudyRoom(input: {
+      courseId?: number;
+      lessonId?: number;
+      bankLessonId?: number;
+      tier?: LessonTier;
+      accessCode?: string;
+      sessionToken?: string;
+      ownerPreview?: boolean;
+    }) {
+      boot();
+      const courseId = Number(input.courseId ?? 0);
+      const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
+      const auth = resolveLearnerAuth(db, input);
+      const enrollInfo = resolveCourseEnrollmentTier(db, courseId, auth);
+
+      if (enrollInfo.locked) {
+        return {
+          locked: true,
+          enrolled: false,
+          enrolledTier: enrollInfo.enrolledTier,
+          tier,
+          message: "Khóa học này cần kích hoạt trước khi vào Phòng học 4 bước.",
+        };
+      }
+
+      const ctx = matchLessonContext(db, {
+        courseId,
+        lessonId: input.lessonId,
+        bankLessonId: input.bankLessonId,
+        courseGradeHint: enrollInfo.courseRow?.grade,
+      });
+
+      const resolvedLessonId = Number(
+        ctx.activeCourseLesson?.id ?? ctx.bankLesson?.id ?? input.lessonId ?? input.bankLessonId ?? 1
+      );
+      const resolvedBankLessonId = Number(
+        ctx.bankLesson?.id ?? ctx.studyAsset?.bank_lesson_id ?? input.bankLessonId ?? 0
+      );
+
+      const progRow = loadOrInitStepProgressRow(db, {
+        studentKey: auth.studentKey,
+        courseId,
+        lessonId: resolvedLessonId,
+        bankLessonId: resolvedBankLessonId,
+        tier,
+      });
+
+      // Step 1: Video + SceneTimeline + One-Page PDF
+      const videoUrl = String(
+        ctx.activeCourseLesson?.video_url ??
+          ctx.activeCourseLesson?.videoUrl ??
+          ctx.lectureVideoRow?.video_url ??
+          ctx.studyAsset?.video_url ??
+          ""
+      );
+      const rawTimeline = safeJsonParse<SceneTimelineItem[]>(
+        ctx.studyAsset?.scene_timeline_json,
+        []
+      );
+      const durationSec = Number(
+        ctx.studyAsset?.duration_sec ??
+          (ctx.activeCourseLesson?.duration_minutes
+            ? Number(ctx.activeCourseLesson.duration_minutes) * 60
+            : 0)
+      );
+      const sceneTimeline: SceneTimelineItem[] =
+        rawTimeline.length > 0
+          ? rawTimeline
+          : videoUrl && durationSec > 60
+          ? [
+              {
+                scene: 1,
+                label: "Khởi động & Lý thuyết cốt lõi",
+                startSec: 0,
+                endSec: Math.round(durationSec * 0.35),
+                durationSec: Math.round(durationSec * 0.35),
+              },
+              {
+                scene: 2,
+                label: "Ví dụ mẫu & Kỹ thuật giải",
+                startSec: Math.round(durationSec * 0.35),
+                endSec: Math.round(durationSec * 0.78),
+                durationSec: Math.round(durationSec * 0.43),
+              },
+              {
+                scene: 3,
+                label: "Chốt công thức & Lưu ý tránh bẫy",
+                startSec: Math.round(durationSec * 0.78),
+                endSec: durationSec,
+                durationSec: Math.round(durationSec * 0.22),
+              },
+            ]
+          : [];
+
+      const pdfInfo = resolvePdfUrls(ctx.studyAsset);
+      const keyFormulasTex = safeJsonParse<string[]>(
+        ctx.studyAsset?.key_formulas_json,
+        []
+      ).map((f) => scrubBannedMathTokens(f));
+
+      // Step 2: Quick Check (2-3 concept cards)
+      const quickDeckFull = buildQuickCheckDeck(db, ctx);
+      const quickCheckUsedBankIds = new Set<number>();
+      for (const qc of quickDeckFull) {
+        if (qc.id.startsWith("bq_")) {
+          quickCheckUsedBankIds.add(Number(qc.id.slice(3)));
+        }
+      }
+      const savedQcAnswers = safeJsonParse<Record<string, number>>(
+        progRow.quick_check_answers_json,
+        {}
+      );
+      const qcAlreadyAttempted = Object.keys(savedQcAnswers).length > 0;
+      const quickCheckCards = quickDeckFull.map((c) => ({
+        id: c.id,
+        source: c.source,
+        promptTex: c.promptTex,
+        options: c.options,
+        selectedIndex:
+          typeof savedQcAnswers[c.id] === "number" ? savedQcAnswers[c.id] : null,
+        correctIndex: qcAlreadyAttempted ? c.correctIndex : null,
+        formulaTex: qcAlreadyAttempted ? c.formulaTex ?? "" : undefined,
+        tipTex: qcAlreadyAttempted ? c.tipTex ?? "" : undefined,
+      }));
+
+      // Step 3: Exercises Tray
+      const attemptsMap = safeJsonParse<Record<string, ExerciseAttemptRecord>>(
+        progRow.exercise_attempts_json,
+        {}
+      );
+      const exBundle = loadLessonExercisesForTier(db, {
+        bankLesson: ctx.bankLesson,
+        activeCourseLesson: ctx.activeCourseLesson,
+        studyAsset: ctx.studyAsset,
+        tier,
+        enrolledTier: enrollInfo.enrolledTier,
+        quickCheckIds: quickCheckUsedBankIds,
+      });
+
+      const exercises = exBundle.items.map((q, idx) =>
+        enrichQuestionForClient(
+          db,
+          q,
+          idx,
+          ctx.studyAsset,
+          tier,
+          attemptsMap[String(q.id)]
+        )
+      );
+
+      // Recompute accurate mastery snapshot
+      const mastery = computeStepMastery({
+        hasVideo: Boolean(videoUrl),
+        maxVideoPct: Number(progRow.max_video_pct ?? 0),
+        videoCompleted: Number(progRow.video_completed ?? 0) === 1,
+        quickCheckTotal: quickCheckCards.length,
+        quickCheckScore: Number(progRow.quick_check_score ?? 0),
+        quickCheckPassed: Number(progRow.quick_check_passed ?? 0) === 1,
+        exercisesTotal: exercises.length,
+        attemptsMap,
+      });
+
+      db.prepare(
+        `UPDATE student_lesson_step_progress
+         SET quick_check_total = ?, exercises_total_count = ?, exercises_solved_count = ?,
+             twin_solved_count = ?, mastery_pct = ?, lesson_completed = ?
+         WHERE id = ?`
+      ).run(
+        quickCheckCards.length,
+        exercises.length,
+        mastery.exercisesSolvedCount,
+        mastery.twinSolvedCount,
+        mastery.masteryPct,
+        mastery.lessonCompleted ? 1 : 0,
+        progRow.id
+      );
+
+      // Build Syllabus Tree across course lessons (or grade bank_lessons when standalone)
+      const allProgressRows = db
+        .prepare(
+          `SELECT lesson_id, video_completed, quick_check_passed, exercises_solved_count,
+                  exercises_total_count, mastery_pct, lesson_completed
+           FROM student_lesson_step_progress
+           WHERE student_key = ? AND course_id = ? AND tier = ?`
+        )
+        .all(auth.studentKey, courseId, tier);
+      const progByLesson = new Map<number, any>(
+        allProgressRows.map((r: any) => [Number(r.lesson_id), r])
+      );
+
+      const syllabusSource =
+        ctx.courseLessons.length > 0
+          ? ctx.courseLessons
+          : ctx.bankLesson && tableExists(db, "bank_lessons")
+          ? db
+              .prepare("SELECT * FROM bank_lessons WHERE grade = ? ORDER BY id ASC")
+              .all(ctx.bankLesson.grade)
+          : [];
+
+      const syllabusItems = syllabusSource.map((item: any, idx: number) => {
+        const lid = Number(item.id);
+        const p =
+          lid === resolvedLessonId
+            ? {
+                video_completed: Number(progRow.video_completed ?? 0),
+                quick_check_passed: Number(progRow.quick_check_passed ?? 0),
+                exercises_solved_count: mastery.exercisesSolvedCount,
+                exercises_total_count: exercises.length,
+                mastery_pct: mastery.masteryPct,
+                lesson_completed: mastery.lessonCompleted ? 1 : 0,
+              }
+            : progByLesson.get(lid);
+        return {
+          lessonId: lid,
+          orderIndex: idx + 1,
+          chapterTitle: scrubBannedMathTokens(
+            item.chapter ?? ctx.studyAsset?.chapter_title ?? "Lộ trình bài học"
+          ),
+          title: scrubBannedMathTokens(item.title ?? `Bài ${idx + 1}`),
+          videoCompleted: Number(p?.video_completed ?? 0) === 1,
+          quickCheckPassed: Number(p?.quick_check_passed ?? 0) === 1,
+          exercisesSolvedCount: Number(p?.exercises_solved_count ?? 0),
+          exercisesTotalCount: Number(p?.exercises_total_count ?? 0),
+          masteryPct: Number(p?.mastery_pct ?? 0),
+          lessonCompleted: Number(p?.lesson_completed ?? 0) === 1,
+        };
+      });
+
+      const currentIdx = syllabusItems.findIndex((s) => s.lessonId === resolvedLessonId);
+      const nextLesson =
+        currentIdx >= 0 && currentIdx + 1 < syllabusItems.length
+          ? syllabusItems[currentIdx + 1]
+          : null;
+
+      const casioCodes = safeJsonParse<string[]>(
+        ctx.studyAsset?.casio_skill_codes_json,
+        []
+      );
+
+      return {
+        locked: false,
+        enrolled: enrollInfo.enrolled,
+        enrolledTier: enrollInfo.enrolledTier,
+        productKind: enrollInfo.productKind,
+        tier,
+        lessonMeta: {
+          courseId,
+          lessonId: resolvedLessonId,
+          bankLessonId: resolvedBankLessonId,
+          lessonCode: String(ctx.studyAsset?.lesson_code ?? ""),
+          knowledgeNodeCode: String(ctx.studyAsset?.knowledge_node_code ?? ""),
+          gradeLabel: String(
+            ctx.studyAsset?.grade_label ??
+              ctx.bankLesson?.grade ??
+              enrollInfo.courseRow?.grade ??
+              "Lớp 12"
+          ),
+          chapterNumber: ctx.studyAsset?.chapter_number ?? null,
+          chapterTitle: scrubBannedMathTokens(
+            ctx.studyAsset?.chapter_title ?? ctx.bankLesson?.chapter ?? ""
+          ),
+          title: scrubBannedMathTokens(
+            ctx.activeCourseLesson?.title ??
+              ctx.studyAsset?.lesson_title ??
+              ctx.bankLesson?.title ??
+              "Bài học"
+          ),
+          displayTitle: scrubBannedMathTokens(
+            ctx.studyAsset?.display_title ??
+              ctx.activeCourseLesson?.title ??
+              ctx.bankLesson?.title ??
+              "Bài học"
+          ),
+          sgkPages: String(ctx.studyAsset?.sgk_pages ?? ""),
+          isElectiveChuyenDe: Number(ctx.studyAsset?.is_elective_chuyen_de ?? 0) === 1,
+          summary: scrubBannedMathTokens(
+            ctx.activeCourseLesson?.summary ?? ctx.studyAsset?.summary ?? ""
+          ),
+          relatedCasioSkillCodes: casioCodes,
+        },
+        step1Lecture: {
+          videoUrl,
+          lectureVideoId: ctx.lectureVideoRow?.id ? Number(ctx.lectureVideoRow.id) : null,
+          durationSec,
+          resumeSec: Number(progRow.last_video_sec ?? 0),
+          maxWatchedPct: Number(progRow.max_video_pct ?? 0),
+          videoCompleted: Number(progRow.video_completed ?? 0) === 1,
+          sceneTimeline,
+          onePageSheet: {
+            ...pdfInfo,
+            pdfOpened: Number(progRow.pdf_opened ?? 0) === 1,
+            keyFormulasTex,
+          },
+        },
+        step2QuickCheck: {
+          total: quickCheckCards.length,
+          score: Number(progRow.quick_check_score ?? 0),
+          passed: Number(progRow.quick_check_passed ?? 0) === 1,
+          attempted: qcAlreadyAttempted,
+          cards: quickCheckCards,
+        },
+        step3Exercises: {
+          tier,
+          totalCount: exercises.length,
+          solvedCount: mastery.exercisesSolvedCount,
+          twinSolvedCount: mastery.twinSolvedCount,
+          peekedPendingTwinCount: mastery.peekedPendingTwinCount,
+          lockedAdvancedCount: exBundle.lockedAdvancedCount,
+          items: exercises,
+        },
+        step4Summary: {
+          masteryPct: mastery.masteryPct,
+          passThresholdPct: 70,
+          lessonCompleted: mastery.lessonCompleted,
+          nextLesson,
+        },
+        syllabus: syllabusItems,
+      };
+    },
+
+    /**
+     * 2. Ghi nhận tiến độ xem Video phân cảnh (tự tích xanh ở mốc >= 80%) & mở Phiếu PDF 1 trang
+     */
+    recordLessonStudyMedia(input: {
+      courseId?: number;
+      lessonId: number;
+      bankLessonId?: number;
+      tier?: LessonTier;
+      eventKind: "video_progress" | "pdf_open";
+      currentTimeSec?: number;
+      watchedPct?: number;
+      accessCode?: string;
+      sessionToken?: string;
+    }) {
+      boot();
+      const courseId = Number(input.courseId ?? 0);
+      const lessonId = Number(input.lessonId);
+      const bankLessonId = Number(input.bankLessonId ?? 0);
+      const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
+      const auth = resolveLearnerAuth(db, input);
+
+      const progRow = loadOrInitStepProgressRow(db, {
+        studentKey: auth.studentKey,
+        courseId,
+        lessonId,
+        bankLessonId,
+        tier,
+      });
+
+      let maxPct = Number(progRow.max_video_pct ?? 0);
+      let vidDone = Number(progRow.video_completed ?? 0) === 1;
+      let lastSec = Number(progRow.last_video_sec ?? 0);
+      let pdfOpened = Number(progRow.pdf_opened ?? 0) === 1;
+
+      if (input.eventKind === "video_progress") {
+        if (typeof input.currentTimeSec === "number" && Number.isFinite(input.currentTimeSec)) {
+          lastSec = Math.max(0, Math.round(input.currentTimeSec * 10) / 10);
+        }
+        if (typeof input.watchedPct === "number" && Number.isFinite(input.watchedPct)) {
+          maxPct = Math.max(maxPct, Math.min(100, Math.round(input.watchedPct)));
+        }
+        if (maxPct >= 80) vidDone = true;
+      } else if (input.eventKind === "pdf_open") {
+        pdfOpened = true;
+      }
+
+      const attemptsMap = safeJsonParse<Record<string, ExerciseAttemptRecord>>(
+        progRow.exercise_attempts_json,
+        {}
+      );
+      const mastery = computeStepMastery({
+        hasVideo: true,
+        maxVideoPct: maxPct,
+        videoCompleted: vidDone,
+        quickCheckTotal: Number(progRow.quick_check_total ?? 0),
+        quickCheckScore: Number(progRow.quick_check_score ?? 0),
+        quickCheckPassed: Number(progRow.quick_check_passed ?? 0) === 1,
+        exercisesTotal: Number(progRow.exercises_total_count ?? 0),
+        attemptsMap,
+      });
+
+      db.prepare(
+        `UPDATE student_lesson_step_progress
+         SET last_video_sec = ?, max_video_pct = ?, video_completed = ?, pdf_opened = ?,
+             mastery_pct = ?, lesson_completed = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        lastSec,
+        maxPct,
+        vidDone ? 1 : 0,
+        pdfOpened ? 1 : 0,
+        mastery.masteryPct,
+        mastery.lessonCompleted ? 1 : 0,
+        Date.now(),
+        progRow.id
+      );
+
+      return {
+        ok: true,
+        lastVideoSec: lastSec,
+        maxWatchedPct: maxPct,
+        videoCompleted: vidDone,
+        pdfOpened,
+        masteryPct: mastery.masteryPct,
+        lessonCompleted: mastery.lessonCompleted,
+      };
+    },
+
+    /**
+     * 3. Chấm Chốt Nhanh Lý Thuyết (Bước 2: 2–3 câu khái niệm cốt lõi ngay sau video)
+     */
+    submitLessonQuickCheck(input: {
+      courseId?: number;
+      lessonId: number;
+      bankLessonId?: number;
+      tier?: LessonTier;
+      answers: Record<string, number>;
+      accessCode?: string;
+      sessionToken?: string;
+    }) {
+      boot();
+      const courseId = Number(input.courseId ?? 0);
+      const lessonId = Number(input.lessonId);
+      const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
+      const auth = resolveLearnerAuth(db, input);
+
+      const ctx = matchLessonContext(db, {
+        courseId,
+        lessonId,
+        bankLessonId: input.bankLessonId,
+      });
+      const deck = buildQuickCheckDeck(db, ctx);
+      const answers = input.answers ?? {};
+
+      let score = 0;
+      const results = deck.map((card) => {
+        const selectedIndex =
+          typeof answers[card.id] === "number" ? Number(answers[card.id]) : -1;
+        const correct = selectedIndex === card.correctIndex;
+        if (correct) score += 1;
+        return {
+          id: card.id,
+          correct,
+          selectedIndex,
+          correctIndex: card.correctIndex,
+          formulaTex: card.formulaTex ?? "",
+          tipTex: card.tipTex ?? "",
+        };
+      });
+
+      const total = deck.length;
+      const passed = total === 0 ? true : score / total >= 0.66;
+
+      const progRow = loadOrInitStepProgressRow(db, {
+        studentKey: auth.studentKey,
+        courseId,
+        lessonId,
+        bankLessonId: Number(ctx.bankLesson?.id ?? input.bankLessonId ?? 0),
+        tier,
+      });
+
+      const bestScore = Math.max(Number(progRow.quick_check_score ?? 0), score);
+      const bestPassed = Number(progRow.quick_check_passed ?? 0) === 1 || passed;
+      const attemptsMap = safeJsonParse<Record<string, ExerciseAttemptRecord>>(
+        progRow.exercise_attempts_json,
+        {}
+      );
+      const hasVideo = Boolean(
+        ctx.activeCourseLesson?.video_url ??
+          ctx.lectureVideoRow?.video_url ??
+          ctx.studyAsset?.video_url
+      );
+
+      const mastery = computeStepMastery({
+        hasVideo,
+        maxVideoPct: Number(progRow.max_video_pct ?? 0),
+        videoCompleted: Number(progRow.video_completed ?? 0) === 1,
+        quickCheckTotal: total,
+        quickCheckScore: bestScore,
+        quickCheckPassed: bestPassed,
+        exercisesTotal: Number(progRow.exercises_total_count ?? 0),
+        attemptsMap,
+      });
+
+      db.prepare(
+        `UPDATE student_lesson_step_progress
+         SET quick_check_score = ?, quick_check_total = ?, quick_check_passed = ?,
+             quick_check_answers_json = ?, mastery_pct = ?, lesson_completed = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        bestScore,
+        total,
+        bestPassed ? 1 : 0,
+        JSON.stringify(answers),
+        mastery.masteryPct,
+        mastery.lessonCompleted ? 1 : 0,
+        Date.now(),
+        progRow.id
+      );
+
+      return {
+        score,
+        total,
+        passed,
+        bestPassed,
+        results,
+        masteryPct: mastery.masteryPct,
+        lessonCompleted: mastery.lessonCompleted,
+      };
+    },
+
+    /**
+     * 4. Chấm tự động 4 dạng Bài tập SGK / Đổi số 1–1 (MC, Đúng/Sai 4 ý, Trả lời ngắn, Tự luận chốt bước)
+     */
+    submitLessonExerciseAttempt(input: {
+      courseId?: number;
+      lessonId: number;
+      bankLessonId?: number;
+      tier?: LessonTier;
+      questionId: number;
+      sourceKind?: "bank" | "course";
+      isTwin?: boolean;
+      baseQuestionId?: number;
+      actionKind: "submit" | "peek_solution";
+      answer?: {
+        choiceIndex?: number;
+        tfChoices?: Array<boolean | null>;
+        shortText?: string;
+        essaySelfCheck?: "matched" | "partial" | "need_help";
+        essayFinalValue?: string;
+      };
+      accessCode?: string;
+      sessionToken?: string;
+    }) {
+      boot();
+      const courseId = Number(input.courseId ?? 0);
+      const lessonId = Number(input.lessonId);
+      const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
+      const auth = resolveLearnerAuth(db, input);
+      const qId = Number(input.questionId);
+      const sourceKind = input.sourceKind === "course" ? "course" : "bank";
+
+      let qRow: any | null = null;
+      if (sourceKind === "bank" && tableExists(db, "bank_questions")) {
+        qRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(qId);
+      } else if (tableExists(db, "questions")) {
+        const cq = db.prepare("SELECT * FROM questions WHERE id = ? LIMIT 1").get(qId);
+        if (cq) {
+          qRow = {
+            id: cq.id,
+            question_type: cq.question_type ?? "multiple_choice",
+            prompt_tex: cq.prompt_tex ?? cq.prompt ?? "",
+            options_json:
+              typeof cq.options_json === "string"
+                ? cq.options_json
+                : JSON.stringify(cq.options ?? []),
+            answer_tex:
+              cq.answer_tex ??
+              String.fromCharCode(65 + Number(cq.correct_index ?? cq.correctIndex ?? 0)),
+            explanation_tex: cq.explanation_tex ?? cq.explanation ?? "",
+          };
+        }
+      }
+
+      if (!qRow) {
+        throw new Error(`Không tìm thấy bài tập #${qId}.`);
+      }
+
+      const qType = String(qRow.question_type ?? "multiple_choice");
+      const rawOptions = safeJsonParse<string[]>(qRow.options_json, []);
+      let adaptiveRow: any | null = null;
+      if (sourceKind === "bank" && tableExists(db, "question_adaptive_meta")) {
+        adaptiveRow =
+          db
+            .prepare(
+              "SELECT * FROM question_adaptive_meta WHERE question_source = 'bank' AND question_id = ? LIMIT 1"
+            )
+            .get(qId) ?? null;
+      }
+      const distractorReasons = safeJsonParse<Array<Record<string, any>>>(
+        adaptiveRow?.distractor_reasons_json,
+        []
+      );
+
+      const progRow = loadOrInitStepProgressRow(db, {
+        studentKey: auth.studentKey,
+        courseId,
+        lessonId,
+        bankLessonId: Number(input.bankLessonId ?? progRowBankIdFallback(qRow)),
+        tier,
+      });
+
+      const attemptsMap = safeJsonParse<Record<string, ExerciseAttemptRecord>>(
+        progRow.exercise_attempts_json,
+        {}
+      );
+      const trackKey = String(
+        input.isTwin && input.baseQuestionId ? input.baseQuestionId : qId
+      );
+      const prev: ExerciseAttemptRecord = attemptsMap[trackKey] ?? {
+        questionId: Number(trackKey),
+        status: "unattempted",
+        credit: 0,
+        attemptsCount: 0,
+        usedHint: false,
+        peekedSolutionBeforeCorrect: false,
+        twinCompleted: false,
+        updatedAt: Date.now(),
+      };
+
+      let correct = false;
+      let partialRatio = 0;
+      let diagnosis = "";
+      let statementResults: Array<{
+        index: number;
+        label: string;
+        correct: boolean;
+        expectedBool: boolean;
+        studentBool: boolean | null;
+        diagnosis?: string;
+      }> | null = null;
+      let correctAnswerDisplay = "";
+
+      if (qType === "multiple_choice") {
+        const expectedIdx = parseMultipleChoiceIndex(qRow.answer_tex);
+        correctAnswerDisplay = String.fromCharCode(65 + expectedIdx);
+        if (input.actionKind === "submit") {
+          const chosen = Number(input.answer?.choiceIndex ?? -1);
+          correct = chosen === expectedIdx;
+          partialRatio = correct ? 1 : 0;
+          if (!correct && chosen >= 0) {
+            const chosenLetter = String.fromCharCode(65 + chosen);
+            const found = distractorReasons.find(
+              (r) => String(r.option ?? "").toUpperCase() === chosenLetter
+            );
+            if (found) {
+              diagnosis = scrubBannedMathTokens(
+                [found.reason, found.misconception, found.hint]
+                  .filter(Boolean)
+                  .join(" — ")
+              );
+            } else {
+              diagnosis = `Phương án ${chosenLetter} chưa đúng. Em đối chiếu lại điều kiện và bước biến đổi trong lời giải bên dưới nhé.`;
+            }
+          }
+        }
+      } else if (qType === "true_false") {
+        const stmtCount = Math.max(4, rawOptions.length || 4);
+        const expectedArr = parseTrueFalseKey(qRow.answer_tex, stmtCount);
+        correctAnswerDisplay = expectedArr
+          .map((b, i) => `${String.fromCharCode(97 + i)}) ${b ? "Đúng" : "Sai"}`)
+          .join(" · ");
+
+        if (input.actionKind === "submit") {
+          const stuArr = input.answer?.tfChoices ?? [];
+          let rightCount = 0;
+          statementResults = expectedArr.map((expBool, i) => {
+            const label = String.fromCharCode(97 + i);
+            const stuBool = typeof stuArr[i] === "boolean" ? stuArr[i] : null;
+            const ok = stuBool === expBool;
+            if (ok) rightCount += 1;
+            const trap = !ok
+              ? distractorReasons.find(
+                  (r) =>
+                    String(r.option ?? "").toLowerCase() === label ||
+                    Number(r.statementIndex ?? -1) === i
+                )
+              : null;
+            return {
+              index: i,
+              label,
+              correct: ok,
+              expectedBool: expBool,
+              studentBool: stuBool,
+              diagnosis: trap
+                ? scrubBannedMathTokens(
+                    [trap.reason, trap.misconception, trap.hint].filter(Boolean).join(" — ")
+                  )
+                : undefined,
+            };
+          });
+          correct = rightCount === stmtCount;
+          // Chuẩn thang điểm bậc thang THPT 2025: 1 ý 10%, 2 ý 25%, 3 ý 50%, 4 ý 100%
+          const thptScale = [0, 0.1, 0.25, 0.5, 1.0];
+          partialRatio =
+            stmtCount === 4
+              ? (thptScale[Math.min(4, rightCount)] ?? 0)
+              : rightCount / stmtCount;
+          if (!correct) {
+            const wrongLabels = statementResults
+              .filter((s) => !s.correct)
+              .map((s) => `ý ${s.label})`)
+              .join(", ");
+            const specificTrap = statementResults.find((s) => !s.correct && s.diagnosis)?.diagnosis;
+            diagnosis = specificTrap
+              ? `Vướng ở ${wrongLabels}: ${specificTrap}`
+              : `Em đúng ${rightCount}/${stmtCount} mệnh đề (cần rà lại ${wrongLabels}).`;
+          }
+        }
+      } else if (qType === "short_answer") {
+        correctAnswerDisplay = scrubBannedMathTokens(qRow.answer_tex ?? "");
+        if (input.actionKind === "submit") {
+          correct = isShortAnswerMatch(input.answer?.shortText, qRow.answer_tex);
+          partialRatio = correct ? 1 : 0;
+          if (!correct) {
+            const firstTrap = distractorReasons[0];
+            diagnosis = firstTrap
+              ? scrubBannedMathTokens(
+                  [firstTrap.reason, firstTrap.misconception, firstTrap.hint]
+                    .filter(Boolean)
+                    .join(" — ")
+                )
+              : `Đáp số chuẩn là ${correctAnswerDisplay}. Em kiểm tra lại bước làm tròn hoặc dấu âm/dương nhé (hệ thống nhận cả dấu phẩy lẫn dấu chấm thập phân như -0,375).`;
+          }
+        }
+      } else {
+        // essay: Tự luận SGK có chốt đáp số hoặc tự đối chiếu rubric 3 mức + dò nháp Gia sư AI
+        correctAnswerDisplay = scrubBannedMathTokens(qRow.answer_tex ?? "Xem bài giải mẫu chi tiết");
+        if (input.actionKind === "submit") {
+          if (
+            input.answer?.essayFinalValue &&
+            qRow.answer_tex &&
+            /\d/.test(String(qRow.answer_tex))
+          ) {
+            correct = isShortAnswerMatch(input.answer.essayFinalValue, qRow.answer_tex);
+            partialRatio = correct ? 1 : 0.5;
+          } else {
+            const rubric = input.answer?.essaySelfCheck ?? "partial";
+            correct = rubric === "matched";
+            partialRatio = rubric === "matched" ? 1 : rubric === "partial" ? 0.6 : 0.25;
+            if (rubric !== "matched") {
+              diagnosis =
+                "Với bài tự luận chứng minh/vẽ bảng biến thiên, em có thể bấm 'Chụp nháp hỏi Gia sư AI câu này' để AI dò từng dòng biến đổi trên giấy nháp.";
+            }
+          }
+        }
+      }
+
+      const now = Date.now();
+      let nextRecord: ExerciseAttemptRecord = { ...prev, updatedAt: now };
+      let promptTwinToLockMastery = false;
+
+      if (input.actionKind === "peek_solution") {
+        if (prev.status !== "correct" && prev.status !== "twin_verified") {
+          nextRecord.peekedSolutionBeforeCorrect = true;
+          nextRecord.status = "peeked";
+          nextRecord.credit = Math.max(prev.credit, 0.5);
+          promptTwinToLockMastery = true;
+        }
+      } else if (input.isTwin) {
+        nextRecord.attemptsCount += 1;
+        if (correct) {
+          nextRecord.twinCompleted = true;
+          nextRecord.twinQuestionId = qId;
+          nextRecord.status = "twin_verified";
+          nextRecord.credit = 1.0;
+        }
+      } else {
+        nextRecord.attemptsCount += 1;
+        nextRecord.lastAnswer = input.answer ?? null;
+        nextRecord.lastDiagnosis = diagnosis || undefined;
+        if (correct) {
+          if (prev.peekedSolutionBeforeCorrect && !prev.twinCompleted) {
+            nextRecord.status = "peeked";
+            nextRecord.credit = Math.max(prev.credit, 0.5);
+            promptTwinToLockMastery = true;
+          } else {
+            nextRecord.status = "correct";
+            nextRecord.credit = 1.0;
+          }
+        } else {
+          if (prev.status !== "correct" && prev.status !== "twin_verified") {
+            nextRecord.status = prev.peekedSolutionBeforeCorrect ? "peeked" : "wrong";
+            nextRecord.credit = Math.max(prev.credit, partialRatio * 0.8);
+          }
+        }
+      }
+
+      attemptsMap[trackKey] = nextRecord;
+
+      const mastery = computeStepMastery({
+        hasVideo: Number(progRow.max_video_pct ?? 0) > 0 || Number(progRow.video_completed ?? 0) === 1,
+        maxVideoPct: Number(progRow.max_video_pct ?? 0),
+        videoCompleted: Number(progRow.video_completed ?? 0) === 1,
+        quickCheckTotal: Number(progRow.quick_check_total ?? 0),
+        quickCheckScore: Number(progRow.quick_check_score ?? 0),
+        quickCheckPassed: Number(progRow.quick_check_passed ?? 0) === 1,
+        exercisesTotal: Math.max(
+          Number(progRow.exercises_total_count ?? 0),
+          Object.keys(attemptsMap).length
+        ),
+        attemptsMap,
+      });
+
+      db.prepare(
+        `UPDATE student_lesson_step_progress
+         SET exercise_attempts_json = ?, exercises_solved_count = ?, twin_solved_count = ?,
+             mastery_pct = ?, lesson_completed = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        JSON.stringify(attemptsMap),
+        mastery.exercisesSolvedCount,
+        mastery.twinSolvedCount,
+        mastery.masteryPct,
+        mastery.lessonCompleted ? 1 : 0,
+        now,
+        progRow.id
+      );
+
+      return {
+        questionId: qId,
+        trackQuestionId: Number(trackKey),
+        isTwin: Boolean(input.isTwin),
+        actionKind: input.actionKind,
+        correct,
+        partialRatio,
+        status: nextRecord.status,
+        credit: nextRecord.credit,
+        promptTwinToLockMastery,
+        diagnosis: diagnosis || null,
+        statementResults,
+        correctAnswerDisplay,
+        explanationTex: scrubBannedMathTokens(qRow.explanation_tex ?? ""),
+        quickAskPrefill: {
+          contextKind: "bank_question",
+          contextId: qId,
+          contextLabel: `Bài tập #${qId}`,
+          promptText: `Em đang giải câu #${qId} (${scrubBannedMathTokens(
+            String(qRow.prompt_tex ?? "").slice(0, 140)
+          )}...). Nhờ Gia sư AI dò giúp em bước biến đổi hoặc chỉ chỗ dễ nhầm ạ!`,
+        },
+        progress: {
+          exercisesSolvedCount: mastery.exercisesSolvedCount,
+          twinSolvedCount: mastery.twinSolvedCount,
+          peekedPendingTwinCount: mastery.peekedPendingTwinCount,
+          masteryPct: mastery.masteryPct,
+          lessonCompleted: mastery.lessonCompleted,
+        },
+      };
+    },
+
+    /**
+     * 5. Rút bài tập tương tự Đổi Số 1–1 (kế thừa video phương pháp & thẻ Casio qua parent_question_id)
+     */
+    getLessonTwinExercise(input: {
+      courseId?: number;
+      lessonId?: number;
+      questionId: number;
+      excludeIds?: number[];
+      accessCode?: string;
+      sessionToken?: string;
+    }) {
+      boot();
+      const baseId = Number(input.questionId);
+      if (!tableExists(db, "bank_questions")) {
+        throw new Error("Ngân hàng câu hỏi chưa sẵn sàng.");
+      }
+
+      const baseRow = db
+        .prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1")
+        .get(baseId);
+      if (!baseRow) {
+        throw new Error(`Không tìm thấy câu gốc #${baseId}.`);
+      }
+
+      const bqCols = getTableColumns(db, "bank_questions");
+      const hasParentCol = bqCols.has("parent_question_id");
+      const excludeSet = new Set<number>([
+        baseId,
+        ...(input.excludeIds ?? []).map((n) => Number(n)),
+      ]);
+
+      let twinRow: any | null = null;
+      let matchKind: "exact_1to1" | "same_lesson_sibling" = "exact_1to1";
+
+      // 1. Exact 1-1 twin linked via parent_question_id
+      if (hasParentCol) {
+        const rootId = baseRow.parent_question_id
+          ? Number(baseRow.parent_question_id)
+          : baseId;
+        const candidates = db
+          .prepare(
+            `SELECT * FROM bank_questions
+             WHERE parent_question_id = ? OR id = ?
+             ORDER BY id ASC
+             LIMIT 10`
+          )
+          .all(rootId, rootId);
+        twinRow =
+          candidates.find((c: any) => !excludeSet.has(Number(c.id))) ?? null;
+      }
+
+      // 2. Fallback to same (grade, lesson, question_type) sibling with closest level
+      if (!twinRow) {
+        matchKind = "same_lesson_sibling";
+        const siblings = db
+          .prepare(
+            `SELECT * FROM bank_questions
+             WHERE grade = ? AND lesson = ? AND question_type = ?
+             ORDER BY ABS(COALESCE(level, 2) - ?) ASC, id DESC
+             LIMIT 25`
+          )
+          .all(
+            baseRow.grade,
+            baseRow.lesson,
+            baseRow.question_type,
+            Number(baseRow.level ?? 2)
+          );
+        twinRow =
+          siblings.find((s: any) => !excludeSet.has(Number(s.id))) ?? siblings[0] ?? null;
+      }
+
+      if (!twinRow) {
+        throw new Error("Chưa có câu tương tự cho dạng bài này.");
+      }
+
+      // Inherit parent's Casio guide & Solution Video if twin doesn't override them
+      const mergedTwin = {
+        ...twinRow,
+        parent_question_id: twinRow.parent_question_id ?? baseId,
+        casio_skill_code:
+          twinRow.casio_skill_code || baseRow.casio_skill_code || "",
+        casio_skill_codes:
+          twinRow.casio_skill_codes || baseRow.casio_skill_codes || "",
+        has_casio_guide:
+          Number(twinRow.has_casio_guide ?? 0) ||
+          Number(baseRow.has_casio_guide ?? 0),
+        _sourceKind: "bank",
+      };
+
+      const enriched = enrichQuestionForClient(
+        db,
+        mergedTwin,
+        0,
+        null,
+        "sgk",
+        undefined
+      );
+
+      return {
+        baseQuestionId: baseId,
+        matchKind,
+        matchBadge:
+          matchKind === "exact_1to1"
+            ? "Câu tương tự Đổi Số 1–1 (Kế thừa video phương pháp)"
+            : "Câu tương tự cùng dạng bài học",
+        twinExercise: {
+          ...enriched,
+          sgkBadge:
+            matchKind === "exact_1to1"
+              ? `Đổi số 1–1 của #${baseId}`
+              : `Luyện tương tự #${twinRow.id}`,
+        },
+      };
+    },
+  };
+}
+
+function progRowBankIdFallback(qRow: any): number {
+  return Number(qRow?.bank_lesson_id ?? 0);
+}

@@ -237,6 +237,7 @@ import {
   seedFormulaCards,
   shouldEnrichFormulaSummary,
 } from "./adaptive/formulaService";
+import { createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import {
   allowedFormulaTiersForScore,
   buildBlueprintAiPrompt,
@@ -31062,6 +31063,75 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       await db.delete(schema.videoComments).where(eq(schema.videoComments.id, args.commentId));
       ctx.invalidateQueries();
       return { ok: true as const };
+    },
+  }),
+
+  // ===== [HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1] PHÒNG HỌC 4 BƯỚC (VIDEO PHÂN CẢNH + PDF 1 TRANG + CHỐT LÝ THUYẾT + BÀI TẬP SGK & ĐỔI SỐ 1–1) =====
+  getLessonStudyRoom: defineAction({
+    description: "Tải toàn bộ dữ liệu Phòng học 4 bước (Video phân cảnh, Phiếu PDF 1 trang A4, Chốt lý thuyết 2-3 câu, Khay bài tập SGK/SBT và tiến độ độ vững).",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      const svc = createLessonStudyPlayerActions(rawDb);
+      return svc.getLessonStudyRoom({
+        ...(args as any),
+        ownerPreview: Boolean(ctx.viewer?.isOwner) || Boolean((args as any)?.ownerPreview),
+      });
+    },
+  }),
+
+  recordLessonStudyMedia: defineAction({
+    description: "Ghi nhận giây đang xem Video (tự tích xanh khi >= 80%) và trạng thái mở/tải Phiếu PDF 1 trang A4.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      const svc = createLessonStudyPlayerActions(rawDb);
+      return svc.recordLessonStudyMedia(args as any);
+    },
+  }),
+
+  submitLessonQuickCheck: defineAction({
+    description: "Chấm nhanh 2–3 câu Chốt lý thuyết cốt lõi (Bước 2) và cập nhật Độ vững bài học.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      const svc = createLessonStudyPlayerActions(rawDb);
+      return svc.submitLessonQuickCheck(args as any);
+    },
+  }),
+
+  submitLessonExerciseAttempt: defineAction({
+    description: "Chấm tự động 4 dạng bài tập SGK/SBT và câu Đổi số 1–1 (MC, Đúng/Sai 4 ý, Trả lời ngắn, Tự luận) kèm chống học vẹt 50% -> 100%.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      const svc = createLessonStudyPlayerActions(rawDb);
+      return svc.submitLessonExerciseAttempt(args as any);
+    },
+  }),
+
+  getLessonTwinExercise: defineAction({
+    description: "Lấy câu tương tự đổi số 1–1 (kế thừa Video chữa & hướng dẫn Casio từ câu gốc) cho bài tập SGK/SBT.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      const svc = createLessonStudyPlayerActions(rawDb);
+      return svc.getLessonTwinExercise(args as any);
     },
   }),
 

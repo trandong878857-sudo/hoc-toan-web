@@ -1,4 +1,5 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { eq } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
@@ -1472,6 +1473,34 @@ const server = Bun.serve({
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/casio-videos/")) {
       return handleCasioVideo(req, pathname);
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/lesson-pdfs/")) {
+      /* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */
+      const relPdf = decodeURIComponent(pathname.slice("/lesson-pdfs/".length)).replace(/\\/g, "/");
+      if (!relPdf || relPdf.includes("..") || relPdf.startsWith("/")) {
+        return new Response("Invalid path", { status: 400 });
+      }
+      const pdfCandidates = [
+        `/srv/hoc-toan/blobs/lesson-pdfs/${relPdf}`,
+        join(STANDALONE_DIR, "blobs", "lesson-pdfs", relPdf),
+        join(process.cwd(), "blobs", "lesson-pdfs", relPdf),
+        join(process.cwd(), "public", "lesson-pdfs", relPdf),
+      ];
+      for (const candidatePath of pdfCandidates) {
+        if (existsSync(candidatePath)) {
+          const buf = readFileSync(candidatePath);
+          return new Response(req.method === "HEAD" ? null : buf, {
+            status: 200,
+            headers: {
+              "content-type": "application/pdf",
+              "content-length": String(buf.byteLength),
+              "cache-control": "public, max-age=86400",
+              "accept-ranges": "bytes",
+            },
+          });
+        }
+      }
+      return new Response("PDF not found", { status: 404 });
     }
     if (req.method === "GET" && pathname === "/.well-known/apple-app-site-association") {
       return new Response(JSON.stringify(buildAppleAppSiteAssociation(), null, 2), {
