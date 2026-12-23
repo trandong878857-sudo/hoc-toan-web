@@ -1,3 +1,4 @@
+import { injectCasioFitAndScrollbarHtml } from "./casioViewportResponseEnhancer";
 // Cổng trung chuyển (Reverse-Proxy) & bộ đệm ổ đĩa bền vững cho Máy tính Casio ảo đôi (fx-580VN X & fx-880BTG).
 // Tuyệt đối không đăng ký Service Worker ngoại lai, loại bỏ header chặn iframe, chèn <base> và mở khóa bridge.js.
 
@@ -758,7 +759,7 @@ export function rewriteCasioIndexHtml(
     html = `${html}\n${scrollEnhancement}`;
   }
 
-  return html;
+  return injectCasioFitAndScrollbarHtml(html);
 }
 
 type CacheMeta = {

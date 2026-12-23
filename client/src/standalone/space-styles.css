@@ -33,7 +33,7 @@ html canvas {
   overflow-x: hidden;
   overflow-y: auto;
   position: fixed;
-  scrollbar-width: none;
+  scrollbar-width: auto;
   /* Cuộn cảm ứng mượt ngay trên iOS/Android: quán tính gốc của trình
      duyệt, chỉ nhận cử chỉ dọc, không kéo lan sang trang nền. */
   -webkit-overflow-scrolling: touch;
@@ -64,6 +64,4 @@ html canvas {
   color: var(--text, #e5eef9);
 }
 
-[data-generated-space-root]::-webkit-scrollbar {
-  display: none;
-}
+/* native scrollbar restored on [data-generated-space-root] */

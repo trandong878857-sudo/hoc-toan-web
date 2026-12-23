@@ -9,6 +9,8 @@ import { updateLogoFavicon } from "./ColorTheme";
 import { ToastProvider } from "./Toast";
 import { initPushNotificationListeners, registerStudentPushToken } from "./pushNotifications";
 import "./theme.css";
+import "./casioHeaderOffsetSync";
+import "./casioAndScrollbarFix.css";
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {

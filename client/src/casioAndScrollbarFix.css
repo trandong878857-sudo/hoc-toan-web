@@ -1,0 +1,156 @@
+/* ==========================================================================
+   CASIO KEYPAD FULL-VIEWPORT FIT & ALWAYS-VISIBLE BROWSER SCROLLBAR FIX
+   1. Thanh cuộn dọc chuẩn trình duyệt luôn nổi rõ 100% thời gian (không tự ẩn
+      sau 1.5 giây khi đưa chuột vào kéo như .page-scrollbar.faded cũ).
+   2. Khung máy tính Casio ở Phòng bấm máy ghim chuẩn ngay dưới thanh Header
+      (không bị Header che mất thanh chọn máy 580/880 & nút Trọn máy/Phóng to),
+      tự động co khít chiều cao màn hình thật để hiện đủ 100% phím số 0-9, +, -, =
+      mà không cần cuộn xuống cuối trang.
+   ========================================================================== */
+
+/* 1. KHÔI PHỤC THANH CUỘN CHUẨN LUÔN HIỂN THỊ RÕ RÀNG NHƯ CÁC WEBSITE THÔNG THƯỜNG */
+[data-generated-space-root] {
+  scrollbar-width: auto !important;
+  scrollbar-color: rgba(100, 116, 139, 0.72) rgba(148, 163, 184, 0.18);
+}
+
+[data-generated-space-root]::-webkit-scrollbar {
+  display: block !important;
+  width: 14px !important;
+  height: 14px !important;
+}
+
+[data-generated-space-root]::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.18) !important;
+  border-left: 1px solid rgba(148, 163, 184, 0.3) !important;
+}
+
+[data-generated-space-root]::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.68) !important;
+  border-radius: 999px !important;
+  border: 3px solid transparent !important;
+  background-clip: content-box !important;
+  min-height: 48px !important;
+}
+
+[data-generated-space-root]::-webkit-scrollbar-thumb:hover,
+[data-generated-space-root]::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent, #0b6b4f) !important;
+  border: 2px solid transparent !important;
+  background-clip: content-box !important;
+}
+
+[data-theme="dark"] [data-generated-space-root] {
+  scrollbar-color: rgba(148, 163, 184, 0.72) rgba(30, 41, 59, 0.65);
+}
+
+[data-theme="dark"] [data-generated-space-root]::-webkit-scrollbar-track {
+  background: rgba(30, 41, 59, 0.65) !important;
+  border-left: 1px solid rgba(148, 163, 184, 0.2) !important;
+}
+
+[data-theme="dark"] [data-generated-space-root]::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.65) !important;
+}
+
+/* Tắt hoàn toàn thanh cuộn giả tự ẩn sau 1.5s (.page-scrollbar.faded) để không bị mất khi rê chuột */
+.page-scrollbar,
+.page-scrollbar.faded {
+  display: none !important;
+}
+
+/* Dịch nút Về đầu trang (↑) sang trái 26px để không đè lên rãnh thanh cuộn dọc */
+.page-scroll-top {
+  right: 26px !important;
+}
+
+/* Khi mở ngăn kéo Casio bên phải (Exam / Thư viện), thu vùng cuộn để thanh cuộn nằm ngay sát mép trái ngăn kéo Casio, không bị đè khuất */
+@media (min-width: 1024px) {
+  body.ht-casio-docked {
+    padding-right: 0 !important;
+  }
+  body.ht-casio-docked [data-generated-space-root] {
+    right: var(--casio-drawer-width, 390px) !important;
+  }
+  body.ht-casio-docked .page-scroll-top {
+    right: calc(var(--casio-drawer-width, 390px) + 26px) !important;
+  }
+}
+
+/* 2. GIỮ THANH HEADER GỌN 1 HÀNG TRÊN LAPTOP ĐỂ TIẾT KIỆM CHIỀU CAO MÀN HÌNH */
+@media (min-width: 1100px) {
+  .public-header {
+    padding-inline-start: max(16px, calc(50% - 620px)) !important;
+    padding-inline-end: max(16px, calc(50% - 620px)) !important;
+    flex-wrap: nowrap !important;
+  }
+  .public-nav {
+    flex-wrap: nowrap !important;
+  }
+}
+
+/* 3. PHÒNG BẤM MÁY CASIO: GHIM CHUẨN DƯỚI HEADER & CO VỪA KHÍT 100% CHIỀU CAO MÀN HÌNH */
+@media (min-width: 1024px) {
+  .casio-lab-stage {
+    position: sticky !important;
+    top: var(--casio-sticky-top, 70px) !important;
+    height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important;
+    max-height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important;
+    min-height: 380px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+
+  .casio-lab-stage-bar {
+    flex-shrink: 0 !important;
+    padding: 6px 10px !important;
+    gap: 6px !important;
+  }
+
+  /* Gọn phần tiêu đề & chuỗi phím dẫn để không chiếm mất 150px chiều cao thân máy */
+  .casio-lab-stage-now {
+    flex-shrink: 0 !important;
+    max-height: 70px !important;
+    overflow-y: auto !important;
+    scrollbar-width: thin !important;
+    padding: 5px 10px !important;
+    font-size: 0.78rem !important;
+    line-height: 1.35 !important;
+  }
+
+  .casio-lab-stage-now::-webkit-scrollbar {
+    display: block !important;
+    width: 7px !important;
+  }
+
+  .casio-lab-stage-now::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.48) !important;
+    border-radius: 999px !important;
+  }
+
+  .casio-lab-stage-note {
+    flex-shrink: 0 !important;
+    padding: 4px 10px !important;
+  }
+
+  /* Bỏ chiều cao cứng 620px làm tràn bàn phím số xuống dưới màn hình laptop */
+  .casio-lab-iframe-wrap {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+
+  .casio-lab-iframe {
+    width: 100% !important;
+    height: 100% !important;
+  }
+}
+
+/* Trên màn hình nhỏ / máy tính bảng dưới 1024px: giới hạn chiều cao vừa màn hình */
+@media (max-width: 1023px) {
+  .casio-lab-iframe-wrap {
+    height: min(560px, 76dvh) !important;
+  }
+}

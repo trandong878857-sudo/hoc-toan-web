@@ -2713,7 +2713,7 @@ button.answer-row:hover { border-color: var(--success); }
    kéo xuống xa: thay cho cử chỉ bấm mép trên của iPhone (cử chỉ hệ thống
    đó chỉ cuộn được trang web thường, không cuộn được khung riêng này). */
 .page-scrollbar { position: fixed; top: calc(56px + env(safe-area-inset-top, 0px)); bottom: 12px; right: 2px; width: 16px; z-index: 50; transition: opacity .45s ease; }
-.page-scrollbar.faded { opacity: 0; pointer-events: none; }
+.page-scrollbar.faded { display: none; }
 .page-scroll-top { position: fixed; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 50; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.25rem; font-weight: 800; line-height: 1; box-shadow: 0 8px 22px color-mix(in srgb, var(--text) 20%, transparent); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .page-scrollbar-thumb { position: absolute; left: 2px; width: 12px; border-radius: 8px; background: color-mix(in srgb, var(--dim) 75%, transparent); cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .page-scrollbar-thumb:hover { background: var(--accent); }

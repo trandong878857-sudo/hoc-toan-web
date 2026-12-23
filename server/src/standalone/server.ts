@@ -61,6 +61,7 @@ import {
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
 import { handleCasioProxyRequest } from "../casioProxy";
+import { enhanceCasioProxyHtmlResponse } from "../casioViewportResponseEnhancer";
 import { ensureCasioSkillsSchema } from "../casioSkillsService";
 import { ensureFeedbackAndSchoolExamsSchema } from "../feedbackAndSchoolExamsService";
 import { ensureVideoFeedSchema } from "../videoFeedService";
@@ -1414,7 +1415,7 @@ const server = Bun.serve({
           },
         });
       }
-      return handleCasioProxyRequest(req, url, STANDALONE_DIR);
+      return enhanceCasioProxyHtmlResponse(await handleCasioProxyRequest(req, url, STANDALONE_DIR));
     }
     if (pathname.startsWith("/api/docx-shuffle/")) {
       return handleDocxShuffle(req, url, pathname);

@@ -36,6 +36,8 @@ import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./Storefront
 import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
 import { TeacherScoresDashboard } from "./TeacherScoresDashboard";
 import "./uxRound2Overrides.css";
+import "./casioHeaderOffsetSync";
+import "./casioAndScrollbarFix.css";
 import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
 import { StudentVideoFeed } from "./StudentVideoFeed";
 import { getNearestSchoolExamTerm } from "./examDates";
