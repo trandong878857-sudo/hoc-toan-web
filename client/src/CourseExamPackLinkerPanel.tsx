@@ -292,7 +292,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
   }, [studio, pickSourceKind, examSearch]);
 
   if (studioQuery.isPending) {
-    return <div className="loading">Đang mở trạm đấu nối Bộ đề 10+10 &amp; Video câu hỏi…</div>;
+    return <div className="loading">Đang mở trạm đấu nối bộ đề &amp; Video câu hỏi…</div>;
   }
   if (studioQuery.error || !studio) {
     return <p className="error">Không tải được cấu hình gói đề: {String(studioQuery.error)}</p>;
@@ -319,7 +319,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
           <div>
             <strong style={{ fontSize: "1.02rem" }}>
-              🎯 Trạm Đấu Nối Bộ Đề Thực Chiến ({studio.recommendedSlotCount}+{studio.recommendedSlotCount} Đề) &amp; Video Theo Từng Câu Hỏi
+              🎯 Trạm Đấu Nối Bộ Đề Thực Chiến ({studio.slots.length} slot, tối đa 500) &amp; Video Theo Từng Câu Hỏi
             </strong>
             <p className="form-note" style={{ margin: "4px 0 0" }}>
               Kiến trúc chuẩn không nhập trùng dữ liệu: mỗi câu hỏi lưu TeX, đáp án, mã bấm Casio và{" "}
@@ -371,7 +371,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
                 });
               }}
             >
-              <option value="exam_pack">Gói luyện đề 10+10 (Chỉ luyện đề + Video câu khó)</option>
+              <option value="exam_pack">Gói luyện đề (Chỉ luyện đề + Video câu khó)</option>
               <option value="tripwire_pack">Gói mồi khởi động 2+2 đề (39k khấu trừ 100%)</option>
               <option value="course_2tier">Khóa bài giảng 2 tầng (Cơ bản SGK &amp; Nâng cao SBT)</option>
             </select>
@@ -389,7 +389,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
                 })
               }
             >
-              <option value="exam_10_10">Kệ Bậc 2 — Tổ hợp 10+10 Đề Thực Chiến</option>
+              <option value="exam_10_10">Kệ luyện đề thực chiến</option>
               <option value="tripwire">Kệ Bậc 1 — Vé Khởi Động 39.000đ</option>
               <option value="sgk_sbt">Kệ Bậc 3 — Khóa Học 2 Tầng SGK / SBT</option>
               <option value="none">Ẩn khỏi Showroom (Chỉ dùng nội bộ lớp)</option>
@@ -411,7 +411,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
               <option value="tn_7plus">Tốt nghiệp THPT Chắc điểm 7+</option>
               <option value="tn_85plus">Tốt nghiệp THPT Bứt phá 8.5+</option>
               <option value="vact_20">ĐGNL V-ACT ĐHQG TP.HCM (Trọn bộ 20 đề thật)</option>
-              <option value="hsca_10_10">ĐGNL Chuyên biệt H-SCA ĐHSP TP.HCM (10+10 đề)</option>
+              <option value="hsca_10_10">ĐGNL Chuyên biệt H-SCA ĐHSP TP.HCM (20 đề)</option>
               <option value="dgnl_vact_hsca">ĐGNL (Cũ / Gộp)</option>
               <option value="sat_math">Digital SAT Math</option>
               <option value="sgk_12">SGK &amp; SBT Toán 12</option>

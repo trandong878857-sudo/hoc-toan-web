@@ -1123,7 +1123,7 @@ export function getCourseExamPackStudioAdmin(db: unknown, courseId: number): {
     : [];
 
   const maxExistingSlot = rawItems.reduce((acc, item) => Math.max(acc, Number(item.slot_number || 0)), 0);
-  const totalSlots = Math.max(recommendedSlotCount, maxExistingSlot);
+  const totalSlots = Math.min(500, Math.max(recommendedSlotCount, maxExistingSlot + (cRow.target_segment === "tn_7plus" || maxExistingSlot >= 10 ? 5 : 0)));
 
   const resolveTitle = (sourceKind: "generated" | "library", examId: number, override: string): string => {
     if (override?.trim()) return override.trim();

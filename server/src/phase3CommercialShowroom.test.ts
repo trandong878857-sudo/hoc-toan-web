@@ -218,17 +218,17 @@ function createTestDb() {
   return { sqlite, db };
 }
 
-describe("Phase 1–2–3 Commercial Showroom, 10+10 Twin Exams & 2-Tier SGK/SBT Engine", () => {
-  test("1. Khởi tạo seed 5 bậc sản phẩm ở trạng thái draft và đồng bộ 2 chiều ngân hàng Owner", () => {
+describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () => {
+  test("1. Khởi tạo 4 thẻ đề = 4 kỳ thi và đồng bộ ngân hàng Owner", () => {
     const { db } = createTestDb();
     // Khách thường chưa thấy gói draft
     const publicCat = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(publicCat.examPacks.length).toBe(5);
+    expect(publicCat.examPacks.length).toBe(4);
 
-    // Owner thấy đủ kệ hàng mẫu đúng thang giá 5 bậc
+    // Owner thấy đúng 4 thẻ đề theo thứ tự TN, V-ACT, H-SCA, SAT
     const adminCat = getPublicShowroomCatalog(db, { ownerPreview: true });
     expect(adminCat.tripwireCard?.priceVnd).toBe(39000);
-    expect(adminCat.examPacks.map((p) => p.priceVnd)).toEqual([199000, 249000, 299000, 249000, 399000]);
+    expect(adminCat.examPacks.map((p) => p.priceVnd)).toEqual([199000, 299000, 249000, 399000]);
     expect(adminCat.twoTierCourses[0]?.priceVnd).toBe(249000);
     expect(adminCat.twoTierCourses[0]?.advancedPriceVnd).toBe(399000);
     expect(adminCat.bundles.map((b) => b.priceVnd)).toEqual([399000, 449000, 499000, 649000]);

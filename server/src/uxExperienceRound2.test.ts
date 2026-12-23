@@ -152,11 +152,11 @@ function createRound2TestDb() {
 }
 
 describe("UX Experience Round 2 — 13-Item Verification Suite", () => {
-  test("Row 12: Seeded Showroom 5-tier catalog is published live out-of-the-box & respects draft toggle", () => {
+  test("Row 12: Seeded Showroom 4-exam catalog is published live & respects draft toggle", () => {
     const { sqlite, db } = createRound2TestDb();
     const publicCat = getPublicShowroomCatalog(db, { ownerPreview: false });
     expect(publicCat.tripwireCard?.priceVnd).toBe(39000);
-    expect(publicCat.examPacks.length).toBe(5);
+    expect(publicCat.examPacks.length).toBe(4);
     expect(publicCat.twoTierCourses.length).toBe(3);
     expect(publicCat.bundles.length).toBe(4);
 
@@ -164,9 +164,9 @@ describe("UX Experience Round 2 — 13-Item Verification Suite", () => {
     const firstPackId = publicCat.examPacks[0]!.id;
     sqlite.exec(`UPDATE courses SET status = 'draft', admin_unpublished = 1 WHERE id = ${firstPackId}`);
     const afterHidePublic = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(afterHidePublic.examPacks.length).toBe(4);
+    expect(afterHidePublic.examPacks.length).toBe(3);
     const afterHideOwner = getPublicShowroomCatalog(db, { ownerPreview: true });
-    expect(afterHideOwner.examPacks.length).toBe(5);
+    expect(afterHideOwner.examPacks.length).toBe(4);
   });
 
   test("Row 13: Strict Exam Library filter blocks generic school='' leakage & supports 9 sort modes", () => {

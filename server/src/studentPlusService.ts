@@ -88,7 +88,7 @@ export interface StudentDailyQuotaUsage {
   quickAskLockedUntil: number | null;
 }
 
-export type StudentPlusSource = "free_global" | "enrolled_class" | "subscription" | "none";
+export type StudentPlusSource = "free_global" | "enrolled_class" | "enrolled_course" | "subscription" | "none";
 
 export interface StudentPlusStatusResult {
   billingEnabled: boolean;
@@ -843,6 +843,57 @@ export function studentHasEnrolledFreePlus(db: unknown, studentId: number): bool
   return false;
 }
 
+function tableColumns(db: unknown, tableName: string): Set<string> {
+  try {
+    return new Set(
+      dbAll<{ name: string }>(db, sql.raw(`PRAGMA table_info(${tableName})`)).map((r) => r.name),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Quyền Gia sư AI đi kèm gói đã mở: exam_pack/course_2tier không hết hạn theo enrollment,
+ * tripwire_pack chỉ trong 7 ngày từ lúc ghi danh. Bao gồm mua QR, mã lẻ và cấp quyền email lớp.
+ */
+export function studentHasEnrolledCourseAiAccess(
+  db: unknown,
+  studentId: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!tableExists(db, "course_enrollments") || !tableExists(db, "courses")) return false;
+  const courseCols = tableColumns(db, "courses");
+  const enrollmentCols = tableColumns(db, "course_enrollments");
+  if (!courseCols.has("product_kind")) return false;
+  const createdExpr = enrollmentCols.has("created_at") ? "ce.created_at" : "NULL";
+  const basicExpr = enrollmentCols.has("basic_enrolled_at") ? "ce.basic_enrolled_at" : "NULL";
+  try {
+    const rows = dbAll<{
+      product_kind: string | null;
+      created_at: number | null;
+      basic_enrolled_at: number | null;
+    }>(
+      db,
+      sql.raw(`
+        SELECT c.product_kind, ${createdExpr} AS created_at, ${basicExpr} AS basic_enrolled_at
+        FROM course_enrollments ce
+        INNER JOIN courses c ON c.id = ce.course_id
+        WHERE ce.student_id = ${Math.trunc(studentId)}
+      `),
+    );
+    return rows.some((row) => {
+      const kind = String(row.product_kind ?? "").trim();
+      if (kind === "exam_pack" || kind === "course_2tier") return true;
+      if (kind !== "tripwire_pack") return false;
+      const enrolledAt = Number(row.basic_enrolled_at ?? row.created_at ?? 0);
+      return enrolledAt > 0 && nowMs >= enrolledAt && nowMs - enrolledAt <= 7 * DAY_MS;
+    });
+  } catch {
+    return false;
+  }
+}
+
 export interface StudentPlusSubscriptionRow {
   studentId: number;
   expiresAt: number;
@@ -1055,6 +1106,7 @@ export function resolveStudentEntitlements(
 
   // (c) Kiểm tra course_enrollments gắn với courses (package_tier + features_json)
   let featureOverrides: Record<string, unknown> = {};
+  const hasEnrolledCourseAiAccess = studentHasEnrolledCourseAiAccess(db, student.id, nowMs);
   if (tableExists(db, "course_enrollments") && tableExists(db, "courses")) {
     try {
       const enrolledCourses = dbAll<{
@@ -1075,7 +1127,9 @@ export function resolveStudentEntitlements(
         if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") {
           promoteTier(pt);
         } else if (c.product_kind === "exam_pack") {
-          promoteTier("exam_only");
+          promoteTier("exam_pro");
+        } else if (c.product_kind === "course_2tier") {
+          promoteTier("self_paced_plus");
         } else if (c.product_kind === "self_paced_course") {
           promoteTier("self_paced_plus");
         } else {
@@ -1123,6 +1177,7 @@ export function resolveStudentEntitlements(
     showClassTab: Boolean(featureOverrides.showClassTab) || resolvedTier === "class_full" || enrolledClassCount > 0,
     allowSimilarBankDrill: true,
     allowAiSimilarGen:
+      hasEnrolledCourseAiAccess ||
       Boolean(featureOverrides.allowAiSimilarGen) ||
       resolvedTier === "exam_pro" ||
       resolvedTier === "self_paced_plus" ||
@@ -1253,7 +1308,16 @@ export function getStudentPlusStatus(
   let source: StudentPlusSource = "none";
   let expiresAt: number | null = subActive ? sub!.expiresAt : null;
 
-  if (!settings.billingEnabled || hiddenByCompliance || reviewFreeByCompliance) {
+  const hasEnrolledCourseAiAccess =
+    studentId !== null && studentHasEnrolledCourseAiAccess(db, studentId, nowMs);
+  if (subActive && sub && !(!settings.billingEnabled || hiddenByCompliance || reviewFreeByCompliance)) {
+    isPlus = true;
+    source = "subscription";
+    expiresAt = sub.expiresAt;
+  } else if (hasEnrolledCourseAiAccess) {
+    isPlus = true;
+    source = "enrolled_course";
+  } else if (!settings.billingEnabled || hiddenByCompliance || reviewFreeByCompliance) {
     isPlus = true;
     source = "free_global";
   } else if (studentId !== null && settings.autoFreeForEnrolled && studentHasEnrolledFreePlus(db, studentId)) {
@@ -1279,15 +1343,15 @@ export function getStudentPlusStatus(
       lockAdvancedFormulas: settings.lockAdvancedFormulas,
       lockAdvancedCasio: settings.lockAdvancedCasio,
       freeCasioPlusUnlocksPerDay: settings.freeCasioPlusUnlocksPerDay,
-      plusAiTurnsPerDay: settings.plusAiTurnsPerDay,
+      plusAiTurnsPerDay: hasEnrolledCourseAiAccess ? Math.max(settings.plusAiTurnsPerDay, 35) : settings.plusAiTurnsPerDay,
       plusEssayAiGradesPerDay: settings.plusEssayAiGradesPerDay,
       stepTutorEnabled: settings.stepTutorEnabled,
       stepTutorMinLevel: settings.stepTutorMinLevel,
       freeDeepQuestionsPerDay: settings.freeDeepQuestionsPerDay,
-      plusDeepQuestionsPerDay: settings.plusDeepQuestionsPerDay,
-      maxTurnsPerDeepQuestion: settings.maxTurnsPerDeepQuestion,
+      plusDeepQuestionsPerDay: hasEnrolledCourseAiAccess ? Math.max(settings.plusDeepQuestionsPerDay, 35) : settings.plusDeepQuestionsPerDay,
+      maxTurnsPerDeepQuestion: hasEnrolledCourseAiAccess ? Math.max(settings.maxTurnsPerDeepQuestion, 8) : settings.maxTurnsPerDeepQuestion,
       freeQuickAskDailyLimit: settings.freeQuickAskDailyLimit,
-      plusQuickAskDailyLimit: settings.plusQuickAskDailyLimit,
+      plusQuickAskDailyLimit: hasEnrolledCourseAiAccess ? Math.max(settings.plusQuickAskDailyLimit, 20) : settings.plusQuickAskDailyLimit,
     },
     packages: settings.packages,
   };

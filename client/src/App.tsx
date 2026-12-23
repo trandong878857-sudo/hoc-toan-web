@@ -346,7 +346,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
   const showNav = (key: SiteBlockKey) => editable || siteBlockInfo(blocks, key).visible;
   const goShuffle = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return <header className="public-header">
     <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi — Học Toán Online, về trang chính">
-      <span className="public-logo" aria-hidden="true">∑</span>
+      <span className="public-logo" aria-hidden="true">f(x)</span>
       <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" multiline={false} /></span>
     </button>
     <nav className="public-nav" aria-label="Menu mặt tiền">
@@ -1399,8 +1399,8 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
     ? [{ key: "lessons", label: "Bài học" }, { key: "students", label: "Học sinh & duyệt" }, { key: "codes", label: "Mã kích hoạt" }]
     : [
         ...(looksLikeExamPack
-          ? [{ key: "exam_pack" as const, label: "🎯 Bộ đề 10+10 & Video câu khó" }, { key: "lessons" as const, label: "Bài học bổ trợ" }]
-          : [{ key: "lessons" as const, label: "Bài học" }, { key: "exam_pack" as const, label: "🎯 Bộ đề 10+10 & Video câu khó" }]),
+          ? [{ key: "exam_pack" as const, label: "🎯 Phòng luyện đề & Video câu khó" }, { key: "lessons" as const, label: "Bài học bổ trợ" }]
+          : [{ key: "lessons" as const, label: "Bài học" }, { key: "exam_pack" as const, label: "🎯 Phòng luyện đề & Video câu khó" }]),
         { key: "students", label: "Học sinh & duyệt" },
         { key: "codes", label: "Mã kích hoạt" },
         { key: "price", label: "Giá & xuất bản" },

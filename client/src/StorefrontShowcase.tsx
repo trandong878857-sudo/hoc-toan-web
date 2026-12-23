@@ -89,9 +89,9 @@ const COMPASS_GRADES: Array<{ id: CompassGrade; label: string; sub: string }> = 
 const COMPASS_GOALS: Array<{ id: TargetFilter; label: string; pillLabel: string }> = [
   { id: "all", label: "Xem toàn bộ các kệ", pillLabel: "Tất cả kệ hàng" },
   { id: "sgk", label: "🏫 Điểm cao Giữa kỳ & Học kỳ trên lớp", pillLabel: "🏫 Học kỳ & SGK 10–11–12" },
-  { id: "tn_7plus", label: "🎓 Thi Tốt nghiệp THPT 7+ & 8.5+", pillLabel: "🎓 Tốt nghiệp THPT 2027" },
-  { id: "vact_20", label: "🧭 ĐGNL V-ACT ĐHQG TP.HCM (20 Đề)", pillLabel: "🧭 V-ACT ĐHQG (20 Đề)" },
-  { id: "hsca_10_10", label: "🏛️ ĐGNL Chuyên biệt H-SCA ĐHSP", pillLabel: "🏛️ H-SCA ĐHSP (10+10)" },
+  { id: "tn_7plus", label: "🎓 Kho Đề Trường & Sở 2026–2027", pillLabel: "🎓 Tốt nghiệp THPT 2027" },
+  { id: "vact_20", label: "🧭 V-ACT ĐHQG TP.HCM (20 Đề)", pillLabel: "🧭 V-ACT ĐHQG (20 Đề)" },
+  { id: "hsca_10_10", label: "🏛️ Toán Chuyên Biệt H-SCA ĐHSP", pillLabel: "🏛️ H-SCA ĐHSP (20 đề)" },
   { id: "sat_math", label: "🌎 Digital SAT Math Quốc tế 750+", pillLabel: "🌎 Digital SAT Math" },
 ];
 
@@ -111,8 +111,8 @@ const TRIPWIRE_TARGETS: Record<
     key: "tn",
     shortTab: "🎓 Tốt nghiệp THPT",
     badge: "KỲ THI TỐT NGHIỆP THPT 2027",
-    title: "Vé Thi Thử 7 Ngày — Tốt Nghiệp THPT 2027 (2 Đề Chuẩn + Video Gỡ Bẫy + 2 Đề Đổi Số 1–1)",
-    desc: "Làm thử 2 đề chuẩn cấu trúc 3 phần mới của Bộ GD&ĐT bấm giờ 90 phút, xem video thầy gỡ bẫy Đúng/Sai & 4 ô Trả lời ngắn rồi khóa chắc phản xạ bằng 2 đề tương tự đổi số 1–1.",
+    title: "Vé Thi Thử 7 Ngày — Kho Đề Trường & Sở 2026–2027",
+    desc: "Làm thử đề Trường & Sở năm học 2026–2027 bấm giờ 90 phút, xem lời giải và video câu hay bẫy, rồi luyện đề tương tự đổi số để chắc tay.",
     unitText: "9.750đ / đề · Hoàn 100% vào Ví",
     gradeHint: "12",
   },
@@ -121,7 +121,7 @@ const TRIPWIRE_TARGETS: Record<
     shortTab: "🧭 V-ACT ĐHQG-HCM",
     badge: "KỲ THI ĐGNL ĐHQG TP.HCM (V-ACT)",
     title: "Vé Thi Thử 7 Ngày — ĐGNL V-ACT ĐHQG TP.HCM (2 Đề 120 Câu Thật + 14 Video Toán · Logic · Số Liệu)",
-    desc: "Thử sức đề V-ACT 120 câu / 150 phút thật trước khi mở trọn bộ 20 đề: kèm 14 video 16:9 (hình TikZ & Bảng biến thiên động) giải cặn kẽ Toán tham số, Tư duy Logic và Phân tích Số liệu.",
+    desc: "Thử sức đề V-ACT 120 câu / 150 phút thật trước khi mở trọn bộ 20 đề: kèm 14 video giảng chi tiết từng bước với hình vẽ và bảng biến thiên trực quan, giải cặn kẽ Toán tham số, Tư duy Logic và Phân tích Số liệu.",
     unitText: "19.500đ / đề 120 câu + 14 video",
     gradeHint: "12",
   },
@@ -129,26 +129,26 @@ const TRIPWIRE_TARGETS: Record<
     key: "hsca",
     shortTab: "🏛️ H-SCA ĐHSP",
     badge: "MÔN TOÁN CHUYÊN BIỆT ĐHSP TP.HCM (H-SCA)",
-    title: "Vé Thi Thử 7 Ngày — Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (2 Đề 40 Câu 4 Phần + Video + 2 Đề Đổi Số)",
-    desc: "Dành riêng cho thí sinh xét ĐH Sư phạm TP.HCM, Y Phạm Ngọc Thạch, ĐH Luật: đúng cấu trúc 40 câu 4 phần môn Toán độc lập (tổ hợp mệnh đề đúng & 10 câu trả lời ngắn gắn Casio V3) kèm 2 đề đổi số 1–1.",
-    unitText: "9.750đ / đề H-SCA chuẩn 4 phần",
+    title: "Vé Thi Thử 7 Ngày — Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Đề 40 Câu + Video)",
+    desc: "Dành riêng cho thí sinh xét ĐH Sư phạm TP.HCM: đúng đề Toán 40 câu 4 phần, kèm video, mẹo bấm máy tính và đề tương tự đổi số.",
+    unitText: "Trọn 7 ngày · Hoàn 100% vào Ví",
     gradeHint: "12",
   },
   sat: {
     key: "sat",
     shortTab: "🌎 Digital SAT Math",
     badge: "CHỨNG CHỈ QUỐC TẾ DIGITAL SAT MATH",
-    title: "Vé Thi Thử 7 Ngày — Digital SAT Math (2 Đề Bluebook Module 1 & 2 + Video Bẫy 750+ + 2 Đề Đổi Số)",
-    desc: "Dành cho Lớp 11–12 săn chứng chỉ SAT: làm thử 2 đề tiếng Anh Toán học chuẩn 2 Module thích ứng tích hợp Desmos, xem video chiến thuật tốc độ 680–800 điểm và luyện tiếp 2 đề đổi số 1–1.",
-    unitText: "9.750đ / đề SAT Module 1 & 2",
+    title: "Vé Thi Thử 7 Ngày — Digital SAT Math (Thi Máy Tính + Video)",
+    desc: "Dành cho Lớp 11–12 săn điểm SAT Math: làm thử đề tiếng Anh trên máy tính, có Desmos, xem video mẹo giải nhanh và luyện đề tương tự đổi số.",
+    unitText: "Trọn 7 ngày · Hoàn 100% vào Ví",
     gradeHint: "11",
   },
   sgk: {
     key: "sgk",
     shortTab: "🏫 Học kỳ 10–11–12",
     badge: "ÔN GIỮA KỲ & HỌC KỲ TRÊN LỚP (TOÁN 10 · 11 · 12)",
-    title: "Vé Học Thử 7 Ngày — Phòng Học 4 Bước SGK KNTT & 2 Đề Kiểm Tra Thật Các Trường THPT",
-    desc: "Dành cho học sinh Lớp 10, 11, 12 muốn bứt tốc điểm 8–9+ trên lớp: mở Phòng học 4 bước (Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang + Chốt nhanh + Bài tập đổi số) và 2 đề trường THPT.",
+    title: "Vé Học Thử 7 Ngày — Khóa Toán 10–11–12 Kết Nối Tri Thức",
+    desc: "Dành cho học sinh Lớp 10, 11, 12 học chắc Sách giáo khoa & Chuyên đề: video từng bài, Tờ tóm tắt công thức 1 trang A4, chốt nhanh và bài tập tự chấm.",
     unitText: "Trọn 7 ngày · Hoàn 100% khi mở khóa năm",
     gradeHint: "10",
   },
@@ -156,29 +156,29 @@ const TRIPWIRE_TARGETS: Record<
 
 const AUDIENCE_BY_SEGMENT: Record<string, string> = {
   tn_7plus:
-    "Học sinh Lớp 12 cần khóa chắc vùng 7,0–7,8 điểm an toàn, chống mất điểm oan ở mệnh đề Đúng/Sai & 4 ô Trả lời ngắn.",
+    "Em học Lớp 12 và muốn luyện đúng đề Trường & Sở mới nhất suốt năm học 2026–2027, không phải mua lại mỗi đợt đề.",
   tn_85plus:
-    "Học sinh Lớp 12 đã vững nền cơ bản, muốn chinh phục câu phân loại 8,5–9,5+ để xét tuyển các trường Đại học Top.",
+    "Em học Lớp 12 và muốn luyện đề mới của Trường & Sở suốt mùa thi.",
   vact_20:
-    "Thí sinh 2K9 xét tuyển Bách Khoa, KHTN, Kinh tế - Luật, CNTT (ĐHQG TP.HCM) & 100+ trường ĐH dùng điểm V-ACT cả 2 đợt.",
+    "Em dự thi Đánh Giá Năng Lực ĐHQG TP.HCM và cần luyện trọn 20 đề cho cả Đợt 1 lẫn Đợt 2.",
   dgnl_vact_hsca:
     "Thí sinh 2K9 xét tuyển các trường thành viên ĐHQG TP.HCM & hơn 100 trường Đại học phía Nam.",
   hsca_10_10:
-    "Thí sinh 2K9 xét tuyển ĐH Sư phạm TP.HCM, ĐH Y khoa Phạm Ngọc Thạch, ĐH Luật TP.HCM & khối trường Sư phạm.",
+    "Em dự thi môn Toán riêng của ĐH Sư phạm TP.HCM và cần luyện đúng đề 40 câu.",
   sat_math:
-    "Học sinh Lớp 11–12 săn điểm SAT Math 750–800 để xét tuyển kết hợp quốc tế hoặc du học ngay từ đợt Xuân.",
+    "Em học Lớp 11 hoặc 12 và muốn săn điểm Digital SAT Math 750–800.",
   sgk_12:
-    "Học sinh Lớp 12 cần nắm chắc bản chất 6 chương SGK & 3 chuyên đề để đạt 8–9+ trên lớp và xây nền thi Đại học.",
+    "Em học Lớp 12 và muốn học chắc Sách giáo khoa & Chuyên đề cả năm trên lớp.",
   sgk_11:
-    "Học sinh Lớp 11 muốn giữ vững điểm Giữa kỳ / Học kỳ và không bị ngợp ở Lượng giác, Hình không gian & Đạo hàm.",
+    "Em học Lớp 11 và muốn học chắc từng bài Sách giáo khoa & Chuyên đề cả năm.",
   sgk_10:
-    "Học sinh Lớp 10 mới chuyển cấp cần xây gốc vững từ Mệnh đề, Vectơ tới Conic và làm quen câu Đúng/Sai mới.",
+    "Em học Lớp 10 và muốn xây gốc chắc từ Sách giáo khoa & Chuyên đề cả năm.",
 };
 
 const SGK_STATS_BY_SEGMENT: Record<string, string> = {
-  sgk_12: "32 Video 16:9 phân cảnh · 32 Phiếu PDF 1 trang A4 · Khay bài tập 4 dạng & Đổi số 1–1",
-  sgk_11: "54 Video 16:9 phân cảnh · 54 Phiếu PDF 1 trang A4 · Trọn bộ 612 câu bài tập SGK & Đổi số 1–1",
-  sgk_10: "44 Video 16:9 phân cảnh · 44 Phiếu PDF 1 trang A4 · Trọn bộ 498 câu bài tập SGK & Đổi số 1–1",
+  sgk_12: "32 bài học · Tờ tóm tắt công thức 1 trang A4 · Bài tập tự chấm & câu tương tự đổi số",
+  sgk_11: "54 bài học · Tờ tóm tắt công thức 1 trang A4 · Bài tập tự chấm & câu tương tự đổi số",
+  sgk_10: "44 bài học · Tờ tóm tắt công thức 1 trang A4 · Bài tập tự chấm & câu tương tự đổi số",
 };
 
 function readCachedBuyerEmail(): string {
@@ -344,8 +344,8 @@ export function StorefrontShowcase({
         previewSeg: isGrad ? "tn_7plus" : `sgk_${g}`,
         previewTarget: (isGrad ? "tn" : "sgk") as TripwireTargetKey,
         bridgeLabel: isGrad
-          ? "Mở Bộ 10+10 Đề TN Chắc Điểm 7+"
-          : `Học Phòng học 4 bước Toán ${g} KNTT`,
+          ? "Mở Kho Đề Trường & Sở 2026–2027"
+          : `Mở Khóa Toán ${g} Kết Nối Tri Thức`,
         bridgeFilter: (isGrad ? "tn_7plus" : "sgk") as TargetFilter,
         bridgeGrade: g as CompassGrade,
       };
@@ -358,7 +358,7 @@ export function StorefrontShowcase({
         badge: "🧭 Đề mẫu V-ACT",
         badgeCls: "sr-badge-emerald",
         title: "Đề Mở Màn ĐGNL V-ACT ĐHQG TP.HCM (Toán · Logic · Số Liệu)",
-        meta: "120 câu / 150 phút · Trải nghiệm video 16:9 hình TikZ & BBT động",
+        meta: "120 câu / 150 phút · Video giảng chi tiết từng bước",
         previewSeg: "vact_20",
         previewTarget: "vact" as TripwireTargetKey,
         bridgeLabel: "Mở Trọn Bộ 20 Đề V-ACT + 134 Video",
@@ -371,10 +371,10 @@ export function StorefrontShowcase({
         badge: "🏛️ Đề mẫu H-SCA",
         badgeCls: "sr-badge-amber",
         title: "Đề Minh Họa Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Mã HSCA-01)",
-        meta: "40 câu 4 phần chuẩn ĐHSP · 16 câu tích hợp hướng dẫn Casio V3",
+        meta: "40 câu 4 phần chuẩn ĐHSP · Video và mẹo bấm máy tính",
         previewSeg: "hsca_10_10",
         previewTarget: "hsca" as TripwireTargetKey,
-        bridgeLabel: "Mở Bộ 10+10 Đề H-SCA ĐHSP",
+        bridgeLabel: "Mở Bộ 20 Đề H-SCA ĐHSP",
         bridgeFilter: "hsca_10_10" as TargetFilter,
         bridgeGrade: "12" as CompassGrade,
       },
@@ -393,7 +393,7 @@ export function StorefrontShowcase({
               meta: "Năm học 2026–2027 · 20 câu chuẩn cấu trúc mới · 90 phút",
               previewSeg: "sgk_10",
               previewTarget: "sgk" as TripwireTargetKey,
-              bridgeLabel: "Học Phòng học 4 bước Toán 10 (44 video)",
+              bridgeLabel: "Mở Khóa Toán 10 Kết Nối Tri Thức",
               bridgeFilter: "sgk" as TargetFilter,
               bridgeGrade: "10" as CompassGrade,
             },
@@ -406,7 +406,7 @@ export function StorefrontShowcase({
               meta: "Lượng giác & Dãy số · 20 câu · 90 phút",
               previewSeg: "sgk_11",
               previewTarget: "sgk" as TripwireTargetKey,
-              bridgeLabel: "Mở Khóa Toán 11 KNTT + SBT (54 video)",
+              bridgeLabel: "Mở Khóa Toán 11 Kết Nối Tri Thức",
               bridgeFilter: "sgk" as TargetFilter,
               bridgeGrade: "11" as CompassGrade,
             },
@@ -416,10 +416,10 @@ export function StorefrontShowcase({
               badge: "🎓 Thi thử TN THPT",
               badgeCls: "sr-badge-indigo",
               title: "Đề Thi Thử Tốt Nghiệp THPT Môn Toán — Sở GD&ĐT Tây Ninh",
-              meta: "Chuẩn 3 phần QĐ 2308 Bộ GD&ĐT · 22 câu · 90 phút",
+              meta: "Đề Trường & Sở 2026–2027 · 90 phút",
               previewSeg: "tn_7plus",
               previewTarget: "tn" as TripwireTargetKey,
-              bridgeLabel: "Mở Bộ 10+10 Đề TN Chắc Điểm 7+",
+              bridgeLabel: "Mở Kho Đề Trường & Sở 2026–2027",
               bridgeFilter: "tn_7plus" as TargetFilter,
               bridgeGrade: "12" as CompassGrade,
             },
@@ -520,7 +520,7 @@ export function StorefrontShowcase({
         tag: "LỘ TRÌNH CHUẨN CHO HỌC SINH LỚP 10 (2K11)",
         pain: "Mới lên cấp 3 dễ ngợp với Mệnh đề, Vectơ và dạng trắc nghiệm Đúng/Sai 4 ý mới trên lớp?",
         title: c10?.title ?? "Toán 10 Kết Nối Tri Thức — Phòng Học 4 Bước Cả Năm",
-        meta: "44 Video 16:9 + Phiếu PDF 1 trang + 498 câu bài tập SGK & đổi số · Chỉ 249.000đ cả năm",
+        meta: "44 bài học Sách giáo khoa & Chuyên đề + Tờ tóm tắt công thức 1 trang A4 · 249.000đ cả năm",
         courseId: c10?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sgk" as TripwireTargetKey,
         scrollToId: "sr-shelf-sgk-sbt",
@@ -531,8 +531,8 @@ export function StorefrontShowcase({
       return {
         tag: "LỘ TRÌNH SĂN CHỨNG CHỈ SỚM CHO LỚP 11 (2K10)",
         pain: "Muốn lấy điểm SAT Math 750+ ngay từ Lớp 11 để năm Lớp 12 thảnh thơi xét tuyển Đại học?",
-        title: sat?.title ?? "Bộ 10+10 Đề Digital SAT Math Thực Chiến (Module 1 & 2)",
-        meta: "Phòng thi chuẩn Bluebook tích hợp Desmos · 399.000đ (Đôi bạn cùng bàn chỉ 349.000đ/bạn)",
+        title: sat?.title ?? "Bộ 20 Đề Toán Tiếng Anh Digital SAT Math",
+        meta: "Thi trên máy tính, có Desmos · 399.000đ (mua chung 349.000đ/bạn)",
         courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sat" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -544,7 +544,7 @@ export function StorefrontShowcase({
         tag: "LỘ TRÌNH CHUẨN CHO HỌC SINH LỚP 11 (2K10)",
         pain: "Lượng giác, Giới hạn, Hình không gian vuông góc & Đạo hàm Lớp 11 rất nặng — hổng là mất gốc Lớp 12?",
         title: c11?.title ?? "Toán 11 Kết Nối Tri Thức — Phòng Học 4 Bước Cả Năm",
-        meta: "54 Video 16:9 phân cảnh + Phiếu PDF 1 trang · 249.000đ Cơ bản SGK (Bù +150k lên SBT trong 14 ngày)",
+        meta: "54 bài học Sách giáo khoa & Chuyên đề + Tờ tóm tắt công thức 1 trang A4 · 249.000đ cả năm",
         courseId: c11?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sgk" as TripwireTargetKey,
         scrollToId: "sr-shelf-sgk-sbt",
@@ -556,7 +556,7 @@ export function StorefrontShowcase({
         tag: "GIẢI PHÁP KHỚP 100% KỲ THI ĐGNL ĐHQG TP.HCM (V-ACT)",
         pain: "Đề V-ACT dài 120 câu / 150 phút dễ làm em đuối giờ ở cụm Tư duy Logic và Bảng phân tích số liệu?",
         title: vact?.title ?? "Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM Thực Chiến",
-        meta: "20 Đề V-ACT thật độc lập (2.175 câu) + 134 Video 16:9 TikZ & BBT · 299.000đ (~14.950đ/đề thật)",
+        meta: "20 đề sát cấu trúc thật (2.175 câu) + 134 video giảng chi tiết · 299.000đ",
         courseId: vact?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "vact" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -567,8 +567,8 @@ export function StorefrontShowcase({
       return {
         tag: "GIẢI PHÁP KHỚP 100% MÔN TOÁN CHUYÊN BIỆT H-SCA ĐHSP TP.HCM",
         pain: "Đang ôn thi ĐH Sư phạm TP.HCM, Y Phạm Ngọc Thạch, Luật nhưng sợ mua nhầm đề tổng hợp 120 câu V-ACT?",
-        title: hsca?.title ?? "Bộ 10+10 Đề Toán Chuyên Biệt H-SCA ĐHSP TP.HCM",
-        meta: "Đúng 40 câu 4 phần môn Toán độc lập + Video câu vận dụng & Casio V3 + 10 đề đổi số · 249.000đ",
+        title: hsca?.title ?? "Bộ 20 Đề Toán Chuyên Biệt ĐH Sư Phạm TP.HCM (H-SCA 2027)",
+        meta: "10 đề chính thức 40 câu + 10 đề tương tự đổi số, video và mẹo bấm máy tính · 249.000đ",
         courseId: hsca?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "hsca" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -579,8 +579,8 @@ export function StorefrontShowcase({
       return {
         tag: "GIẢI PHÁP KHỚP 100% KỲ THI TỐT NGHIỆP THPT 2027",
         pain: "Hay mất điểm oan ở mệnh đề Đúng/Sai (sai 1 ý mất nửa điểm) và làm tròn sai 4 ô Trả lời ngắn?",
-        title: "Bộ 10+10 Đề Chắc Điểm 7+ (199k) hoặc Bứt Phá 8.5+ (249k) Tốt Nghiệp THPT 2027",
-        meta: "Video chữa chọn lọc đúng câu gài bẫy vừa sức + 10 đề đổi số 1–1 khóa chắc phản xạ",
+        title: "Kho Đề Thi Thử Tốt Nghiệp THPT 2026–2027 Các Trường & Sở (199k)",
+        meta: "Đề mới cập nhật liên tục, giá không đổi + lời giải, video câu hay bẫy và đề tương tự đổi số",
         courseId: tn?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "tn" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -591,8 +591,8 @@ export function StorefrontShowcase({
       return {
         tag: "GIẢI PHÁP KHỚP 100% KỲ THI DIGITAL SAT MATH",
         pain: "Đọc đề tiếng Anh Toán học chậm hoặc hay sập bẫy hằng số ở Module 2 mức 700–800 điểm?",
-        title: sat?.title ?? "Bộ 10+10 Đề Digital SAT Math Thực Chiến (Module 1 & 2)",
-        meta: "Phòng thi chuẩn Bluebook tích hợp Desmos · 399.000đ trọn 20 lượt đề (Đôi bạn 349.000đ/bạn)",
+        title: sat?.title ?? "Bộ 20 Đề Toán Tiếng Anh Digital SAT Math",
+        meta: "Thi trên máy tính, có Desmos · 399.000đ trọn 20 đề (mua chung 349.000đ/bạn)",
         courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sat" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -602,10 +602,10 @@ export function StorefrontShowcase({
       const seg = compassGrade === "10" ? "sgk_10" : compassGrade === "11" ? "sgk_11" : "sgk_12";
       const c = findCourseBySegment(seg) ?? data.twoTierCourses[0];
       return {
-        tag: "ÔN GIỮA KỲ & HỌC KỲ TRÊN LỚP — PHÒNG HỌC 4 BƯỚC SGK & SBT",
+        tag: "HỌC CHẮC CẢ NĂM TRÊN LỚP — SÁCH GIÁO KHOA & CHUYÊN ĐỀ",
         pain: "Trên lớp thầy cô giảng nhanh chưa kịp ngấm, về nhà làm Sách bài tập không biết hỏi ai?",
         title: c?.title ?? "Phòng Học 4 Bước Toán 10 · 11 · 12 Kết Nối Tri Thức",
-        meta: "130 Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang · 249.000đ cả năm (~27.000đ/tháng)",
+        meta: "130 bài học Sách giáo khoa & Chuyên đề + Tờ tóm tắt công thức 1 trang A4 · 249.000đ cả năm",
         courseId: c?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sgk" as TripwireTargetKey,
         scrollToId: "sr-shelf-sgk-sbt",
@@ -619,8 +619,8 @@ export function StorefrontShowcase({
           ? "GỢI Ý TỐI ƯU CHO HỌC SINH LỚP 12 (2K9)"
           : "BẤM CHỌN KHỐI LỚP & KỲ THI Ở TRÊN ĐỂ LỌC ĐÚNG LỘ TRÌNH CỦA EM",
       pain: "Bắt đầu ngay bằng 60 giây làm thử miễn phí hoặc mở Vé 7 ngày (39.000đ, chọn rõ kỳ thi, hoàn cọc 100%):",
-      title: "2K9 phía Nam chọn nhiều nhất: Trọn Bộ 20 Đề V-ACT + 134 Video (299k) & Bộ 10+10 Đề TN 7+ (199k)",
-      meta: "Học sinh Lớp 10 & Lớp 11 bấm chọn khối lớp bên trên để đưa Kệ Phòng học 4 bước SGK & SBT lên đầu ngay!",
+      title: "Luyện đúng kỳ thi em chọn: Kho Đề Trường & Sở 2026–2027 (199k) hoặc 20 Đề V-ACT (299k)",
+      meta: "Học sinh Lớp 10 & Lớp 11 bấm chọn khối lớp bên trên để đưa khóa học cả năm lên đầu ngay!",
       courseId: vactDefault?.id ?? data.tripwireCard?.id ?? 0,
       previewTarget: "vact" as TripwireTargetKey,
       scrollToId: "sr-tripwire-ticket",
@@ -670,7 +670,7 @@ export function StorefrontShowcase({
   };
 
   return (
-    <section className="sr-root" aria-label="Showroom chọn lộ trình Toán 10-11-12, 20 Đề V-ACT và 10+10 Đề H-SCA">
+    <section className="sr-root" aria-label="Mặt tiền chọn lộ trình Toán 10-11-12 và 4 kỳ thi 2027">
       <style>{`
         .sr-root { margin: 16px auto 40px; display: flex; flex-direction: column; gap: 36px; }
         .sr-wallet-banner { background: linear-gradient(90deg, rgba(245,158,11,0.16), rgba(16,185,129,0.15), rgba(37,99,235,0.14)); border: 1.5px solid rgba(245,158,11,0.45); border-radius: 20px; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
@@ -725,6 +725,8 @@ export function StorefrontShowcase({
         .sr-shelf-desc { margin: 2px 0 0; font-size: 14px; opacity: 0.8; max-width: 880px; line-height: 1.5; }
 
         .sr-grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(286px, 1fr)); gap: 18px; }
+        .sr-grid-4 { display: grid; grid-template-columns: 1fr; gap: 18px; }
+        @media (min-width: 900px) { .sr-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .sr-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(292px, 1fr)); gap: 20px; }
         .sr-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
         .sr-grid-free { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
@@ -737,6 +739,8 @@ export function StorefrontShowcase({
         .sr-ribbon { position: absolute; top: -12px; right: 18px; padding: 3px 12px; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #4f46e5); color: #ffffff; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; box-shadow: 0 4px 12px rgba(37,99,235,0.3); }
         .sr-ribbon.is-emerald { background: linear-gradient(90deg, #059669, #0d9488); box-shadow: 0 4px 12px rgba(5,150,105,0.3); }
         .sr-ribbon.is-left { right: auto; left: 20px; }
+        .sr-ribbon.is-live { background: linear-gradient(90deg, #dc2626, #f97316); box-shadow: 0 4px 12px rgba(249,115,22,0.32); }
+        .sr-ai-privilege { padding: 10px 12px; border-radius: 14px; background: linear-gradient(135deg, rgba(37,99,235,0.1), rgba(16,185,129,0.1)); border: 1px solid rgba(37,99,235,0.24); color: #1e40af; font-size: 12.5px; font-weight: 800; line-height: 1.45; }
 
         .sr-audience-box { padding: 9px 12px; border-radius: 14px; background: rgba(37,99,235,0.07); border: 1px solid rgba(37,99,235,0.18); font-size: 12px; line-height: 1.45; }
         .sr-audience-box.is-emerald { background: rgba(16,185,129,0.08); border-color: rgba(16,185,129,0.22); }
@@ -800,7 +804,7 @@ export function StorefrontShowcase({
               </strong>{" "}
               <span style={{ opacity: 0.88 }}>
                 Còn <b>{data.activeTripwireCredit.remainingHours} giờ</b> hiệu lực — Toàn bộ Kệ Luyện
-                Đề, Khóa SGK/SBT 10–11–12 và Combo bên dưới đều tự động trừ thẳng{" "}
+                Đề, Khóa Toán 10–11–12 và Combo bên dưới đều tự động trừ thẳng{" "}
                 {fmtVndPlain(data.activeTripwireCredit.creditAmountVnd)}.
               </span>
             </div>
@@ -827,7 +831,7 @@ export function StorefrontShowcase({
                 fontWeight: 850,
               }}
             >
-              ● KHÔNG HOANG MANG CHỌN NHẦM · ĐÚNG KHỐI LỚP · ĐÚNG KỲ THI
+              TOÁN LỚP 10 · 11 · 12 &amp; LUYỆN ĐỀ TỐT NGHIỆP · ĐẠI HỌC 2027
             </span>
             <h2
               style={{
@@ -838,35 +842,47 @@ export function StorefrontShowcase({
                 letterSpacing: "-0.02em",
               }}
             >
-              Học đúng <span style={{ color: "#2563eb" }}>bài đang yếu trên lớp</span>. Luyện đúng{" "}
-              <span style={{ color: "#059669" }}>cấu trúc kỳ thi em chọn</span>.
+              Học chắc từng bài trên lớp. Luyện sát đề mới nhất kỳ thi em chọn.
             </h2>
             <p style={{ margin: 0, fontSize: 14.5, opacity: 0.84, lineHeight: 1.58 }}>
-              Từ <b>Phòng học 4 bước SGK &amp; SBT Toán 10–11–12</b> giữ điểm cao trên trường, tới các bộ
-              đề tách bạch rõ từng kỳ thi <b>Tốt nghiệp THPT 2027</b>,{" "}
-              <b>Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM</b>, <b>10+10 Đề H-SCA ĐHSP</b> và{" "}
-              <b>Digital SAT Math</b>. Câu dễ đọc lời giải chữ trong 5 giây; câu gài bẫy có video thầy gỡ
-              từng bước.
+              Học bài bản Toán 10, 11, 12 để đạt điểm cao trên trường, hoặc luyện trực tiếp Đề thi thử
+              Tốt nghiệp các Trường &amp; Sở năm học 2026–2027 (cập nhật liên tục suốt mùa thi), 20 Đề
+              Đánh giá năng lực ĐHQG TP.HCM (V-ACT), Đề Toán ĐH Sư phạm TP.HCM (H-SCA) và Digital SAT
+              Math. Câu dễ có lời giải ngắn đọc hiểu ngay; câu hay gài bẫy có video thầy giảng từng bước.
             </p>
 
             {/* 4 Con số thật đã kiểm chứng trên hệ thống */}
             <div className="sr-stat-strip">
               <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#059669" }}>130 Video</div>
-                <div className="sr-stat-lbl">Bài giảng SGK &amp; CĐHT 10–12</div>
+                <div className="sr-stat-num" style={{ color: "#059669" }}>130 Bài học</div>
+                <div className="sr-stat-lbl">Đủ bài học Toán 10, 11, 12</div>
               </div>
               <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#2563eb" }}>134 Video</div>
-                <div className="sr-stat-lbl">Giải sâu 20 Đề V-ACT thật</div>
+                <div className="sr-stat-num" style={{ color: "#2563eb" }}>Đề 2026–27</div>
+                <div className="sr-stat-lbl">Trường &amp; Sở thêm liên tục</div>
               </div>
               <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#4f46e5" }}>20.335+</div>
-                <div className="sr-stat-lbl">Câu hỏi chuẩn TeX &amp; Đổi số</div>
+                <div className="sr-stat-num" style={{ color: "#4f46e5" }}>134 Video</div>
+                <div className="sr-stat-lbl">Giải kỹ 20 đề ĐHQG TP.HCM</div>
               </div>
               <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#7c3aed" }}>46 Video</div>
-                <div className="sr-stat-lbl">Bấm máy Casio 580 &amp; 880</div>
+                <div className="sr-stat-num" style={{ color: "#7c3aed" }}>46 Mẹo Casio</div>
+                <div className="sr-stat-lbl">Mẹo bấm máy Casio 580 &amp; 880</div>
               </div>
+            </div>
+            <div
+              style={{
+                alignSelf: "flex-start",
+                padding: "9px 13px",
+                borderRadius: 999,
+                background: "linear-gradient(90deg, rgba(37,99,235,0.12), rgba(16,185,129,0.14))",
+                border: "1px solid rgba(37,99,235,0.28)",
+                color: "#1d4ed8",
+                fontSize: 12.5,
+                fontWeight: 850,
+              }}
+            >
+              🤖 Hỏi Gia sư AI từng bước câu sai + Tự nhắc công thức &amp; 5 câu tương tự
             </div>
           </div>
 
@@ -1149,31 +1165,31 @@ export function StorefrontShowcase({
         </article>
       ) : null}
 
-      {/* KỆ LUYỆN ĐỀ THỰC CHIẾN 2027 (5 THẺ TÁCH BẠCH RÕ ĐỐI TƯỢNG: TN 7+, TN 8.5+, 20 ĐỀ V-ACT, 10+10 ĐỀ H-SCA, SAT) */}
+      {/* KỆ 4 BỘ ĐỀ LUYỆN THI 2027 = 4 KỲ THI */}
       {filteredExamPacks.length > 0 ? (
         <div id="sr-shelf-exam-10-10" style={{ order: prioritizeSgkShelf ? 4 : 3 }}>
           <div className="sr-shelf-head">
             <span className="sr-kicker is-blue">
-              Kệ Luyện Đề Thực Chiến 2027 · Rõ Đối Tượng · Rõ Cấu Trúc Từng Kỳ Thi
+              Kệ 4 Bộ Đề Luyện Thi 2027
             </span>
             <h2 className="sr-shelf-title">
-              Chọn Đúng Bộ Đề Kỳ Thi Em Tham Gia — Bấm Giờ Như Thi Thật &amp; Xem Video Câu Gài Bẫy
+              Chọn đúng kỳ thi của em — luyện sát đề thật, xem video câu hay bẫy
             </h2>
             <p className="sr-shelf-desc">
-              Đã tách riêng <b>Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM (134 video giải Toán, Logic &amp; Số liệu)</b>{" "}
-              khỏi <b>Bộ 10+10 Đề Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (40 câu 4 phần)</b> để em không bao giờ
-              mua nhầm. Hỗ trợ cả mua cá nhân hoặc{" "}
-              <b>Đôi bạn cùng bàn (cấp 2 tài khoản email độc lập, tiết kiệm tới 100.000đ)</b>.
+              Mỗi bài học có video giảng, <b>Tờ tóm tắt công thức 1 trang A4</b>, chốt nhanh lý thuyết
+              và bài tập tự chấm kèm câu tương tự đổi số. Học Sách giáo khoa &amp; Chuyên đề cả năm,
+              nâng cấp gói Sách bài tập khi em sẵn sàng.
             </p>
           </div>
 
-          <div className="sr-grid-5">
+          <div className="sr-grid-4">
             {filteredExamPacks.map((pack) => {
               const isVact20 =
                 pack.targetSegment === "vact_20" ||
                 (pack.twinExamCount === 0 && pack.originalExamCount >= 15);
               const isHsca = pack.targetSegment === "hsca_10_10";
-              const isHot = isVact20;
+              const isLivingTn = pack.targetSegment === "tn_7plus";
+              const isHot = isVact20 || isLivingTn;
               const credit = calcCredit(pack.priceVnd, false, false);
               const shownPrice = pack.priceVnd - credit;
               const totalExams = isVact20
@@ -1190,10 +1206,12 @@ export function StorefrontShowcase({
                   key={pack.id}
                   className={`sr-card${isHot ? " is-hot" : ""}`}
                 >
-                  {isVact20 ? (
-                    <span className="sr-ribbon is-emerald">Chủ lực phía Nam · 134 Video</span>
+                  {isLivingTn ? (
+                    <span className="sr-ribbon is-live">🔥 Đề Trường &amp; Sở 2026–2027 · Cập nhật liên tục</span>
+                  ) : isVact20 ? (
+                    <span className="sr-ribbon is-emerald">20 đề · 134 Video</span>
                   ) : isHsca ? (
-                    <span className="sr-ribbon">Tách riêng chuẩn ĐHSP</span>
+                    <span className="sr-ribbon">Đúng đề Toán 40 câu</span>
                   ) : null}
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -1211,7 +1229,7 @@ export function StorefrontShowcase({
                     </h3>
 
                     <div className={`sr-audience-box${isVact20 ? " is-emerald" : ""}`}>
-                      <strong style={{ color: isVact20 ? "#047857" : "#1d4ed8" }}>🎯 Dành cho ai: </strong>
+                      <strong style={{ color: isVact20 ? "#047857" : "#1d4ed8" }}>🎯 Phù hợp với em nếu: </strong>
                       <span>{audienceText}</span>
                     </div>
 
@@ -1219,15 +1237,35 @@ export function StorefrontShowcase({
                       {pack.description}
                     </p>
 
-                    {isVact20 ? (
+                    <div className="sr-ai-privilege">
+                      🤖 Đặc quyền vượt xa đề PDF: Hỏi Gia sư AI từng bước câu sai + Tự nhắc công thức
+                      &amp; 5 câu tương tự ngay dưới đáp án!
+                    </div>
+
+                    {isLivingTn ? (
                       <div className="sr-pipeline">
                         <div className="sr-pipeline-col">
-                          <strong>{totalExams} Đề thật 100%</strong>
+                          <strong>Đề Trường &amp; Sở</strong>
+                          <span style={{ opacity: 0.72 }}>Đang thi năm 2026–2027</span>
+                        </div>
+                        <div className="sr-pipeline-col is-mid">
+                          <strong style={{ color: "#dc2626" }}>Thêm đề liên tục</strong>
+                          <span style={{ opacity: 0.72 }}>Không giới hạn số đề</span>
+                        </div>
+                        <div className="sr-pipeline-col">
+                          <strong style={{ color: "#059669" }}>Giá không đổi</strong>
+                          <span style={{ opacity: 0.72 }}>Video + Đề luyện lại</span>
+                        </div>
+                      </div>
+                    ) : isVact20 ? (
+                      <div className="sr-pipeline">
+                        <div className="sr-pipeline-col">
+                          <strong>{totalExams} đề sát cấu trúc thật</strong>
                           <span style={{ opacity: 0.72 }}>2.175 câu độc lập</span>
                         </div>
                         <div className="sr-pipeline-col is-mid">
-                          <strong style={{ color: "#2563eb" }}>134 Video 16:9</strong>
-                          <span style={{ opacity: 0.72 }}>TikZ + BBT động</span>
+                          <strong style={{ color: "#2563eb" }}>134 Video</strong>
+                          <span style={{ opacity: 0.72 }}>Giảng chi tiết từng bước</span>
                         </div>
                         <div className="sr-pipeline-col">
                           <strong style={{ color: "#059669" }}>Đợt 1 &amp; Đợt 2</strong>
@@ -1237,7 +1275,7 @@ export function StorefrontShowcase({
                     ) : (
                       <div className="sr-pipeline">
                         <div className="sr-pipeline-col">
-                          <strong>{pack.originalExamCount} Đề gốc</strong>
+                          <strong>{pack.originalExamCount} đề chính thức</strong>
                           <span style={{ opacity: 0.72 }}>
                             {isHsca ? "40 câu · 4 phần" : "Chuẩn cấu trúc thi"}
                           </span>
@@ -1247,8 +1285,8 @@ export function StorefrontShowcase({
                           <span style={{ opacity: 0.72 }}>Câu gài bẫy</span>
                         </div>
                         <div className="sr-pipeline-col">
-                          <strong style={{ color: "#059669" }}>+{pack.twinExamCount} Đổi số</strong>
-                          <span style={{ opacity: 0.72 }}>Song sinh 1–1</span>
+                          <strong style={{ color: "#059669" }}>+{pack.twinExamCount} đề tương tự</strong>
+                          <span style={{ opacity: 0.72 }}>Đổi số để luyện lại</span>
                         </div>
                       </div>
                     )}
@@ -1261,7 +1299,9 @@ export function StorefrontShowcase({
                         <span className="sr-price-old">{fmtVndPlain(pack.listPriceVnd)}</span>
                       ) : null}
                       <span className="sr-unit-tag">
-                        Chỉ {fmtVndPlain(perExamVnd)}/đề{isVact20 ? " thật" : ""}
+                        {isLivingTn
+                          ? "Mua 1 lần · Cập nhật thêm đề mới miễn phí"
+                          : `Chỉ ${fmtVndPlain(perExamVnd)}/đề`}
                       </span>
                     </div>
                     {credit > 0 ? (
@@ -1271,7 +1311,7 @@ export function StorefrontShowcase({
                     ) : null}
                     {duoPerFriend > 0 ? (
                       <div className="sr-duo-line">
-                        <b style={{ color: "#4f46e5" }}>Đôi bạn cùng bàn:</b>{" "}
+                        <b style={{ color: "#4f46e5" }}>Mua chung:</b>{" "}
                         <strong>{fmtVndPlain(duoPerFriend)}/bạn</strong> (2 tài khoản riêng)
                       </div>
                     ) : null}
@@ -1301,7 +1341,7 @@ export function StorefrontShowcase({
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(pack.id)}
                         >
-                          {isVact20 ? "Vào 20 Đề V-ACT" : "Vào Phòng Đề 10+10"}
+                          {isLivingTn ? "Vào Kho Đề Trường & Sở" : isVact20 ? "Vào 20 Đề V-ACT" : "Vào phòng luyện đề"}
                         </button>
                       ) : (
                         <button
@@ -1343,14 +1383,14 @@ export function StorefrontShowcase({
           <div className="sr-shelf-head">
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
               <span className="sr-kicker is-emerald">
-                Kệ Phòng Học 4 Bước Cả Năm · Toán 10, Toán 11 &amp; Toán 12 Kết Nối Tri Thức
+                Khóa Toán 10, 11, 12 Kết Nối Tri Thức — Học Chắc Cả Năm Trên Lớp
               </span>
               {prioritizeSgkShelf ? (
                 <span className="sr-unit-tag">★ Ưu tiên số 1 cho khối lớp em đang chọn</span>
               ) : null}
             </div>
             <h2 className="sr-shelf-title">
-              130 Video Bài Giảng SGK &amp; Chuyên Đề Học Tập — Gạt Lên Nâng Cao (+SBT) Bất Cứ Lúc Nào
+              130 bài học Sách giáo khoa &amp; Chuyên đề — học chắc cả năm trên lớp
             </h2>
             <p className="sr-shelf-desc">
               Mỗi bài học đều có đủ <b>4 bước khép kín</b>: Video 16:9 chia mốc phân cảnh &rarr; Phiếu công
@@ -1411,7 +1451,7 @@ export function StorefrontShowcase({
                     </h3>
 
                     <div className="sr-audience-box is-emerald">
-                      <strong style={{ color: "#047857" }}>🎯 Dành cho ai: </strong>
+                      <strong style={{ color: "#047857" }}>🎯 Phù hợp với em nếu: </strong>
                       <span>{sgkAudience}</span>
                     </div>
 
@@ -1463,7 +1503,7 @@ export function StorefrontShowcase({
                         ✓ Đã mở khóa trọn gói Nâng cao (Cả SGK &amp; Sách bài tập)
                       </div>
                     ) : (
-                      <div className="sr-switch-track" role="group" aria-label="Chọn tầng học SGK hoặc SBT">
+                      <div className="sr-switch-track" role="group" aria-label="Chọn gói Cơ bản hoặc Nâng cao">
                         <button
                           type="button"
                           className={`sr-switch-btn${selectedTier === "basic" ? " is-active-basic" : ""}`}
@@ -1480,7 +1520,7 @@ export function StorefrontShowcase({
                             setTierChoiceByCourse((prev) => ({ ...prev, [course.id]: "advanced" }))
                           }
                         >
-                          Nâng cao +SBT · {Math.round(advPrice / 1000)}k
+                          Nâng cao + Sách bài tập · {Math.round(advPrice / 1000)}k
                         </button>
                       </div>
                     )}
@@ -1488,22 +1528,22 @@ export function StorefrontShowcase({
                     <ul className="sr-checklist">
                       <li>
                         <span style={{ color: "#059669", fontWeight: 900 }}>✓</span>
-                        <span>Phòng học 4 bước: Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang A4</span>
+                        <span>Video từng bài + Tờ tóm tắt công thức 1 trang A4</span>
                       </li>
                       <li>
                         <span style={{ color: "#059669", fontWeight: 900 }}>✓</span>
-                        <span>Chốt nhanh lý thuyết &amp; Bài tập SGK chấm tự động kèm Đổi số 1–1</span>
+                        <span>Chốt nhanh lý thuyết &amp; bài tập tự chấm kèm câu tương tự đổi số</span>
                       </li>
                       {selectedTier === "advanced" || isBasicEnrolled || isAdvEnrolled ? (
                         <li className="is-highlight">
                           <span style={{ color: "#2563eb", fontWeight: 900 }}>★</span>
-                          <span>Mở khóa trọn bộ Bài tập Sách bài tập (SBT) nâng cao lấy điểm 9–10 trên lớp</span>
+                          <span>Mở trọn bộ bài tập Sách bài tập nâng cao</span>
                         </li>
                       ) : (
                         <li style={{ opacity: 0.76 }}>
                           <span style={{ fontWeight: 800 }}>↗</span>
                           <span>
-                            Mở thử sẵn 2 câu SBT/chương · Bù +{fmtVndPlain(course.earlyUpgradeDiffVnd)}{" "}
+                            Mở thử sẵn 2 câu Sách bài tập/chương · Bù +{fmtVndPlain(course.earlyUpgradeDiffVnd)}{" "}
                             trong {course.earlyUpgradeDays} ngày đầu khi muốn lên Nâng cao
                           </span>
                         </li>
@@ -1526,7 +1566,7 @@ export function StorefrontShowcase({
                           ? "Bù chênh lệch chuyển gói"
                           : selectedTier === "basic"
                             ? "~27.000đ / tháng"
-                            : "Trọn cả SGK + SBT"}
+                            : "Trọn Sách giáo khoa & Sách bài tập"}
                       </span>
                     </div>
                     {credit > 0 ? (
@@ -1546,7 +1586,7 @@ export function StorefrontShowcase({
                           })
                         }
                       >
-                        Học thử Bước 1–4
+                        Học thử miễn phí
                       </button>
                       {isAdvEnrolled ? (
                         <button
@@ -1554,7 +1594,7 @@ export function StorefrontShowcase({
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(course.id)}
                         >
-                          Vào Phòng học 4 bước
+                          Vào khóa học cả năm
                         </button>
                       ) : isBasicEnrolled ? (
                         <button
@@ -1578,7 +1618,7 @@ export function StorefrontShowcase({
                             })
                           }
                         >
-                          Chuyển gói +SBT
+                          Chuyển gói Nâng cao
                         </button>
                       ) : (
                         <button
@@ -1626,7 +1666,7 @@ export function StorefrontShowcase({
             </h2>
             <p className="sr-shelf-desc">
               Thi cả Tốt nghiệp lẫn V-ACT, hoặc săn đồng thời cả{" "}
-              <b>20 Đề V-ACT ĐHQG TP.HCM + 10+10 Đề H-SCA ĐHSP TP.HCM</b>? Chọn Combo giúp tiết kiệm ngay từ{" "}
+              <b>Kho Đề Trường &amp; Sở 2026–2027, 20 Đề V-ACT và 20 Đề H-SCA</b>? Chọn Combo giúp tiết kiệm ngay từ{" "}
               <b>99.000đ đến 248.000đ</b>.
             </p>
           </div>
@@ -1830,7 +1870,7 @@ export function StorefrontShowcase({
           <span className="sr-trust-icon" style={{ background: "rgba(79,70,229,0.13)", color: "#4f46e5" }}>3</span>
           <div style={{ fontSize: 13 }}>
             <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>SePay mở khóa tức thì sau 3 giây</strong>
-            <span style={{ opacity: 0.78 }}>Tự động kích hoạt thẳng vào Phòng học 4 bước hoặc Phòng luyện đề — không cần chờ duyệt hay nhập mã kích hoạt thủ công.</span>
+            <span style={{ opacity: 0.78 }}>Tự động kích hoạt thẳng vào khóa học hoặc phòng luyện đề — không cần chờ duyệt hay nhập mã kích hoạt thủ công.</span>
           </div>
         </div>
       </div>
@@ -2482,7 +2522,7 @@ export function ShowroomQuickCheckoutModal({
                   style={isDuo ? { background: "#059669" } : undefined}
                   onClick={() => setIsDuo(true)}
                 >
-                  Đôi bạn cùng bàn · {fmtVndPlain(Math.round(target.duoPriceVnd / 2))}/bạn
+                  Mua chung · {fmtVndPlain(Math.round(target.duoPriceVnd / 2))}/bạn
                 </button>
               </div>
             ) : null}
@@ -2577,7 +2617,7 @@ export function ShowroomQuickCheckoutModal({
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>Giá gói{isDuo ? " (Đôi bạn 2 tài khoản)" : ""}:</span>
+                  <span>Giá gói{isDuo ? " (mua chung 2 tài khoản)" : ""}:</span>
                   <b>{fmtVndPlain(quote.basePriceVnd)}</b>
                 </div>
                 {quote.priorPaidDeductionVnd > 0 ? (
@@ -2675,7 +2715,7 @@ export function ShowroomQuickCheckoutModal({
   );
 }
 
-// ===== Không Gian Học Bên Trong Gói 20 Đề V-ACT Độc Lập, Gói 10+10 Đổi Số & Khóa 2 Tầng SGK/SBT =====
+// ===== Không gian học bên trong các gói đề và khóa học cả năm =====
 export function CourseCommercialWorkspacePanel({
   courseId,
   activeLessonId,
@@ -2760,12 +2800,12 @@ export function CourseCommercialWorkspacePanel({
             }}
           >
             <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
-              Phòng Luyện 20 Đề ĐGNL V-ACT Thực Chiến Độc Lập (2.175 Câu + 134 Video Giải Sâu)
+              Phòng luyện 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM (2.175 câu + 134 video)
             </h3>
             <p style={{ margin: 0, fontSize: 13.5, opacity: 0.86 }}>
               Lộ trình khuyến nghị: Luyện <b>Đề #01 – #10</b> cho Chặng Đợt 1 (28/03/2027) và{" "}
               <b>Đề #11 – #20</b> tăng tốc cho Chặng Đợt 2 (23/05/2027). Mọi câu khó Toán tham số, Tư duy
-              Logic và Phân tích Số liệu đều gắn sẵn video 16:9 hình TikZ &amp; Bảng biến thiên động!
+              Logic và Phân tích Số liệu đều gắn sẵn video giảng chi tiết với hình vẽ và bảng biến thiên trực quan!
             </p>
           </div>
 
@@ -2798,7 +2838,7 @@ export function CourseCommercialWorkspacePanel({
                       </div>
                       {slot.original ? (
                         <small style={{ opacity: 0.72 }}>
-                          {slot.original.durationMinutes} phút · Kèm video TikZ &amp; BBT
+                          {slot.original.durationMinutes} phút · Kèm video giảng chi tiết
                         </small>
                       ) : null}
                     </div>
@@ -2816,6 +2856,78 @@ export function CourseCommercialWorkspacePanel({
       );
     }
 
+    if (data.targetSegment === "tn_7plus") {
+      return (
+        <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div
+            style={{
+              background: "linear-gradient(135deg, rgba(249,115,22,0.13), rgba(220,38,38,0.08))",
+              borderRadius: 18,
+              padding: "16px 20px",
+              border: "1px solid rgba(249,115,22,0.34)",
+            }}
+          >
+            <h3 style={{ margin: "0 0 6px", fontWeight: 900 }}>
+              🔥 Kho đề sống năm học 2026–2027 — Không giới hạn số lượng đề
+            </h3>
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, opacity: 0.9 }}>
+              Từ nay tới kỳ thi Tốt nghiệp tháng 6/2027, cứ có Trường THPT hoặc Sở GD&amp;ĐT nào vừa
+              tổ chức thi đề mới hay là thầy cập nhật thêm ngay vào danh sách bên dưới. Tài khoản của
+              em được mở tự động hoàn toàn miễn phí!
+            </p>
+          </div>
+
+          {data.examSlots.length === 0 ? (
+            <p className="gate-note">Đề Trường &amp; Sở 2026–2027 đang được thầy cập nhật vào kho.</p>
+          ) : (
+            <div style={{ display: "grid", gap: 10 }}>
+              {data.examSlots.map((slot) => (
+                <div
+                  key={slot.slotNumber}
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: 14,
+                    border: "1px solid rgba(249,115,22,0.28)",
+                    borderRadius: 16,
+                  }}
+                >
+                  <div style={{ flex: "1 1 320px" }}>
+                    <small style={{ fontWeight: 800, color: "#c2410c" }}>
+                      ĐỀ TRƯỜNG &amp; SỞ #{String(slot.slotNumber).padStart(2, "0")}
+                    </small>
+                    <div style={{ fontWeight: 800 }}>
+                      {slot.original?.title ?? "Đề Trường & Sở 2026–2027"}
+                    </div>
+                    {slot.original ? (
+                      <small style={{ opacity: 0.72 }}>
+                        {slot.original.durationMinutes} phút · Lời giải chi tiết · Video câu hay bẫy
+                      </small>
+                    ) : null}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    {slot.original?.shareToken ? (
+                      <a className="primary" href={`/?exam=${encodeURIComponent(slot.original.shareToken)}`}>
+                        Làm đề
+                      </a>
+                    ) : null}
+                    {slot.twin?.shareToken ? (
+                      <a className="secondary" href={`/?exam=${encodeURIComponent(slot.twin.shareToken)}`}>
+                        Làm đề tương tự đổi số
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      );
+    }
+
     return (
       <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
         <div
@@ -2827,11 +2939,11 @@ export function CourseCommercialWorkspacePanel({
           }}
         >
           <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
-            Phòng Đề Thực Chiến Cặp Song Sinh (Đề Gốc &amp; Đề Đổi Số 1–1)
+            Phòng luyện đề và đề tương tự đổi số
           </h3>
           <p style={{ margin: 0, fontSize: 13.5, opacity: 0.85 }}>
             Quy trình đạt hiệu quả cao nhất: Làm <b>Đề chuẩn</b> bấm giờ trực tuyến -&gt; Xem video thầy
-            chữa các câu chốt điểm bị vướng -&gt; Mở ngay <b>Đề tương tự đổi số 1–1</b> bên cạnh để khóa
+            chữa các câu chốt điểm bị vướng -&gt; Mở ngay <b>Đề tương tự đổi số</b> bên cạnh để khóa
             chắc phản xạ!
           </p>
         </div>
@@ -2855,7 +2967,7 @@ export function CourseCommercialWorkspacePanel({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                   <div>
                     <small style={{ fontWeight: 800, color: "#2563eb" }}>
-                      CHẶNG 1 · ĐỀ GỐC #{String(slot.slotNumber).padStart(2, "0")}
+                      ĐỀ CHÍNH THỨC #{String(slot.slotNumber).padStart(2, "0")}
                     </small>
                     <div style={{ fontWeight: 800 }}>{slot.original?.title ?? "Chưa gắn đề gốc"}</div>
                     {slot.original ? (
@@ -2874,20 +2986,20 @@ export function CourseCommercialWorkspacePanel({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                   <div>
                     <small style={{ fontWeight: 800, color: "#059669" }}>
-                      CHẶNG 2 · ĐỀ ĐỔI SỐ #{String(slot.slotNumber).padStart(2, "0")}B
+                      ĐỀ TƯƠNG TỰ ĐỔI SỐ #{String(slot.slotNumber).padStart(2, "0")}B
                     </small>
                     <div style={{ fontWeight: 800 }}>
-                      {slot.twin?.title ?? "Đề tương tự đổi số 1–1"}
+                      {slot.twin?.title ?? "Đề tương tự đổi số"}
                     </div>
                     {slot.twin ? (
                       <small style={{ opacity: 0.72 }}>
-                        {slot.twin.durationMinutes} phút · Tự kế thừa video phương pháp
+                        {slot.twin.durationMinutes} phút · Video phương pháp đi kèm
                       </small>
                     ) : null}
                   </div>
                   {slot.twin?.shareToken ? (
                     <a className="secondary" href={`/?exam=${encodeURIComponent(slot.twin.shareToken)}`}>
-                      Làm đổi số
+                      Làm đề tương tự
                     </a>
                   ) : null}
                 </div>
@@ -2947,7 +3059,7 @@ export function CourseCommercialWorkspacePanel({
             style={{ background: "#059669" }}
             onClick={() => setUpgradeModalOpen(true)}
           >
-            Mở khóa toàn bộ SBT (+{fmtVndPlain(data.upgradeOffer.upgradePriceVnd)}
+            Mở khóa toàn bộ Sách bài tập (+{fmtVndPlain(data.upgradeOffer.upgradePriceVnd)}
             {data.upgradeOffer.isWithinEarlyWindow
               ? ` · Còn ${data.upgradeOffer.earlyDaysRemaining} ngày ưu đãi`
               : ""}
@@ -2968,9 +3080,9 @@ export function CourseCommercialWorkspacePanel({
                 fontSize: 13,
               }}
             >
-              <b>Chế độ làm thử Sách bài tập:</b> Em đang được mở sẵn <b>2 câu SBT đầu tiên</b> của bài
+              <b>Làm thử Sách bài tập:</b> Em đang được mở sẵn <b>2 câu Sách bài tập đầu tiên</b> của bài
               này để trải nghiệm độ phân hóa. Khi nâng cấp lên gói Nâng cao, toàn bộ{" "}
-              <b>{lessonBundle?.lockedAdvancedCount ?? "các"} câu SBT còn lại</b> mở ngay lập tức và{" "}
+              <b>{lessonBundle?.lockedAdvancedCount ?? "các"} câu Sách bài tập còn lại</b> mở ngay lập tức và{" "}
               <b>giữ nguyên 100% lịch sử học SGK</b>!
             </div>
           ) : null}
@@ -2981,7 +3093,7 @@ export function CourseCommercialWorkspacePanel({
               style={{ padding: 14, borderRadius: 14, border: "1px solid rgba(148,163,184,0.28)" }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                <strong>Bài tập SBT #{idx + 1}</strong>
+                <strong>Bài tập Sách bài tập #{idx + 1}</strong>
                 {q.isFreeSample ? (
                   <span className="sr-badge sr-badge-emerald">Câu SBT mở thử miễn phí</span>
                 ) : null}
@@ -2995,7 +3107,7 @@ export function CourseCommercialWorkspacePanel({
                     setRevealedIds((prev) => ({ ...prev, [q.questionId]: !prev[q.questionId] }))
                   }
                 >
-                  {revealedIds[q.questionId] ? "Ẩn hướng dẫn giải" : "Xem đáp án & lời giải SBT"}
+                  {revealedIds[q.questionId] ? "Ẩn hướng dẫn giải" : "Xem đáp án & lời giải"}
                 </button>
               </div>
               {revealedIds[q.questionId] ? (
@@ -3021,7 +3133,7 @@ export function CourseCommercialWorkspacePanel({
           target={{
             targetKind: "course",
             targetId: courseId,
-            title: `Chuyển gói lên Nâng cao (+SBT) — ${data.title}`,
+            title: `Chuyển gói lên Nâng cao — ${data.title}`,
             tier: "advanced",
             orderPurpose: "tier_upgrade",
             duoAvailable: false,
@@ -3214,7 +3326,7 @@ export function ShowroomAdminTab() {
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <OfflineClassAccessPanel mode="admin_hub" availableCourses={allShelfCourses} />
       <div>
-        <h3>1. Kệ hàng Showroom V2 (Vé 39k · 5 Gói Đề Tách Riêng V-ACT &amp; H-SCA · 3 Khóa SGK/SBT)</h3>
+        <h3>1. Mặt tiền (Vé 39k · 4 gói đề = 4 kỳ thi · 3 khóa học cả năm)</h3>
         <div style={{ display: "grid", gap: 10 }}>
           {allShelfCourses.map((c) => (
             <div
@@ -3236,7 +3348,7 @@ export function ShowroomAdminTab() {
                 </strong>
                 <div style={{ fontSize: 13, opacity: 0.8 }}>
                   Giá bán: <b>{fmtVndPlain(c.priceVnd)}</b>
-                  {c.advancedPriceVnd > 0 ? ` · Nâng cao +SBT: ${fmtVndPlain(c.advancedPriceVnd)}` : ""}
+                  {c.advancedPriceVnd > 0 ? ` · Nâng cao + Sách bài tập: ${fmtVndPlain(c.advancedPriceVnd)}` : ""}
                   {c.duoPriceVnd > 0 ? ` · Mua đôi: ${fmtVndPlain(c.duoPriceVnd)}` : ""} · Trạng
                   thái: <b>{c.status === "published" ? "Đang mở bán" : "Nháp"}</b>
                 </div>
@@ -3302,7 +3414,7 @@ export function ShowroomAdminTab() {
           <input
             value={cloneCourseId}
             onChange={(e) => setCloneCourseId(e.target.value)}
-            placeholder="ID Gói đề 10+10 (tùy chọn)"
+            placeholder="ID gói đề (tùy chọn)"
           />
           <input
             value={cloneSlot}

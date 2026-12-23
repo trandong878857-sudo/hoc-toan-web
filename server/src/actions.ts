@@ -141,6 +141,7 @@ import {
   getShowroomInstantPreview,
   groupQuestionsBySharedStem,
   linkExamToCoursePackSlot,
+  syncLivingGraduation2627Exams,
   persistClonedNumberSwapExam,
   previewShowroomCheckout,
   resolveBankQuestionSolutionVideos,
@@ -9475,6 +9476,7 @@ async function bulkUpdateLibraryExamsImpl(
     };
     await logTeacherWork(ctx, labelMap[args.action], `${changeIds.length} đề`, acting.teacherId);
   }
+  try { syncLivingGraduation2627Exams(db); } catch { /* kho đề sống tự thử lại ở lần khởi động/lưu đề sau */ }
   ctx.invalidateQueries();
   return { ok: true, changed: changeIds.length, skipped: total - changeIds.length, total };
 }
@@ -18056,6 +18058,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         });
       }
       if (acting.isOwner) await logTeacherWork(ctx, "Nhập đề thi vào thư viện", `${args.title} · ${args.school} · ${args.questions.length} câu`);
+      try { syncLivingGraduation2627Exams(db); } catch { /* kho đề sống tự thử lại sau */ }
       ctx.invalidateQueries();
       return { id: exam.id };
     },
@@ -18084,6 +18087,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const [exam] = await db.select({ ownerId: schema.libraryExams.ownerId }).from(schema.libraryExams).where(eq(schema.libraryExams.id, args.id)).limit(1);
       assertRowOwnerOrAdmin(exam, acting);
       await db.update(schema.libraryExams).set({ title: args.title, examType: args.examType, school: args.school, province: args.province, schoolYear: args.schoolYear, ...(args.lessonSummaryOverride !== undefined ? { lessonSummaryOverride: args.lessonSummaryOverride || null } : {}), updatedAt: new Date() }).where(eq(schema.libraryExams.id, args.id));
+      try { syncLivingGraduation2627Exams(db); } catch { /* kho đề sống tự thử lại sau */ }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -18207,6 +18211,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // xong vẫn riêng tư cho tới khi giáo viên chọn công khai.
       await db.update(schema.libraryExams).set({ status: args.published ? "published" : "draft", updatedAt: new Date() }).where(eq(schema.libraryExams.id, args.id));
       if (acting.isOwner) await logTeacherWork(ctx, args.published ? "Duyệt đề thư viện" : "Gỡ duyệt đề thư viện", exam.title);
+      try { syncLivingGraduation2627Exams(db); } catch { /* kho đề sống tự thử lại sau */ }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -24172,13 +24177,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
 
   // ===== Phân hệ Thu phí Học sinh Plus =====
   getStudentPlusStatus: defineAction({
-    description: "Lấy trạng thái Học sinh Plus, nguồn quyền lợi (free_global/enrolled_class/subscription/none), hạn mức sử dụng trong ngày (giờ VN) và danh sách gói nâng cấp.",
+    description: "Lấy trạng thái Học sinh Plus, nguồn quyền lợi (free_global/enrolled_class/enrolled_course/subscription/none), hạn mức sử dụng trong ngày (giờ VN) và danh sách gói nâng cấp.",
     request: z.object({ ...studentCredsInput }),
     response: z.object({
       billingEnabled: z.boolean(),
       commerceMode: z.enum(["live", "review", "hidden"]).optional(),
       isPlus: z.boolean(),
-      source: z.enum(["free_global", "enrolled_class", "subscription", "none"]),
+      source: z.enum(["free_global", "enrolled_class", "enrolled_course", "subscription", "none"]),
       expiresAt: z.number().nullable(),
       quotasToday: z.object({
         dateVn: z.string(),
@@ -31561,10 +31566,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   linkExamToShowroomSlot: defineAction({
-    description: "Chỉ Chủ sở hữu: gắn một Đề gốc hoặc Đề đổi số vào Slot 1..10 của Gói đề và tự cấp link thi bảo mật.",
+    description: "Chỉ Chủ sở hữu: gắn một Đề gốc hoặc Đề đổi số vào Slot 1..500 của Gói đề và tự cấp link thi bảo mật.",
     request: z.object({
       courseId: z.number().int().positive(),
-      slotNumber: z.number().int().min(1).max(30),
+      slotNumber: z.number().int().min(1).max(500),
       variantRole: z.enum(["original", "twin"]),
       sourceKind: z.enum(["generated", "library"]),
       examId: z.number().int().positive(),
@@ -31591,7 +31596,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       targetTitle: z.string().trim().max(200).optional(),
       examFlavor: z.enum(["tn_thpt", "dgnl", "sat_math"]).default("tn_thpt"),
       autoLinkCourseId: z.number().int().positive().optional(),
-      slotNumber: z.number().int().min(1).max(30).optional(),
+      slotNumber: z.number().int().min(1).max(500).optional(),
       approveImmediately: z.boolean().default(false),
     }),
     response: z.any(),
@@ -31858,10 +31863,10 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   unlinkExamFromShowroomSlot: defineAction({
-    description: "Chỉ Chủ sở hữu: gỡ liên kết một đề khỏi Slot trong gói 10+10.",
+    description: "Chỉ Chủ sở hữu: gỡ liên kết một đề khỏi Slot trong gói đề.",
     request: z.object({
       courseId: z.number().int().positive(),
-      slotNumber: z.number().int().min(1).max(30),
+      slotNumber: z.number().int().min(1).max(500),
       variantRole: z.enum(["original", "twin"]),
     }),
     response: z.object({ ok: z.literal(true) }),

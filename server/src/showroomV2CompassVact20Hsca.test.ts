@@ -84,26 +84,26 @@ function buildLegacyDb() {
   return { sqlite, db };
 }
 
-describe("Showroom V2 — La bàn 10-11-12, Vé 39k chọn rõ 5 kỳ thi, tách 20 Đề V-ACT & 10+10 Đề H-SCA", () => {
-  test("1. Tự động tách kệ đề thành đúng 5 thẻ: TN 7+, TN 8.5+, 20 Đề V-ACT (299k, 20 gốc + 0 đổi số), 10+10 Đề H-SCA (249k) và SAT Math", () => {
+describe("Showroom V3 — 4 thẻ đề = 4 kỳ thi, kho sống Trường & Sở 2026–2027", () => {
+  test("1. Kệ đề đúng 4 thẻ: Kho Trường & Sở, V-ACT, H-SCA và SAT", () => {
     const { db } = buildLegacyDb();
     ensureCommercialShowroomSchema(db);
 
     const cat = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(cat.examPacks.length).toBe(5);
+    expect(cat.examPacks.length).toBe(4);
 
     const segments = cat.examPacks.map((p) => p.targetSegment);
-    expect(segments).toEqual(["tn_7plus", "tn_85plus", "vact_20", "hsca_10_10", "sat_math"]);
+    expect(segments).toEqual(["tn_7plus", "vact_20", "hsca_10_10", "sat_math"]);
 
     const vact = cat.examPacks.find((p) => p.targetSegment === "vact_20")!;
-    expect(vact.title).toContain("20 Đề ĐGNL V-ACT");
+    expect(vact.title).toContain("20 Đề Thi Đánh Giá Năng Lực ĐHQG TP.HCM");
     expect(vact.priceVnd).toBe(299_000);
     expect(vact.duoPriceVnd).toBe(518_000);
     expect(vact.originalExamCount).toBe(20);
     expect(vact.twinExamCount).toBe(0);
 
     const hsca = cat.examPacks.find((p) => p.targetSegment === "hsca_10_10")!;
-    expect(hsca.title).toContain("10+10 Đề Toán Chuyên Biệt H-SCA");
+    expect(hsca.title).toContain("20 Đề Toán Chuyên Biệt ĐH Sư Phạm TP.HCM");
     expect(hsca.priceVnd).toBe(249_000);
     expect(hsca.duoPriceVnd).toBe(418_000);
     expect(hsca.originalExamCount).toBe(10);
@@ -126,7 +126,7 @@ describe("Showroom V2 — La bàn 10-11-12, Vé 39k chọn rõ 5 kỳ thi, tách
     expect(c10.lessonCount).toBeGreaterThanOrEqual(44);
   });
 
-  test("3. Đủ 4 gói Combo lộ trình, có Combo Kép ĐGNL Phía Nam (20 Đề V-ACT + 10+10 Đề H-SCA = 449.000đ)", () => {
+  test("3. Đủ 4 combo và cả 4 đều gồm Kho Đề Trường & Sở 2026–2027", () => {
     const { db } = buildLegacyDb();
     ensureCommercialShowroomSchema(db);
 
@@ -136,7 +136,7 @@ describe("Showroom V2 — La bàn 10-11-12, Vé 39k chọn rõ 5 kỳ thi, tách
     expect(dgnlCombo).toBeDefined();
     expect(dgnlCombo!.priceVnd).toBe(449_000);
     expect(dgnlCombo!.listPriceVnd).toBe(548_000);
-    expect(dgnlCombo!.items.length).toBe(2);
+    expect(dgnlCombo!.items.length).toBe(3); // V-ACT + H-SCA + Kho Đề Trường & Sở 2026–2027
   });
 
   test("4. Học thử tức thì (InstantPreview) trả đúng câu hỏi chuyên biệt cho từng mục tiêu (V-ACT Logic/Số liệu, H-SCA 4 phần, SAT, SGK) & lưu tripwireTarget khi đặt Vé 39k", () => {

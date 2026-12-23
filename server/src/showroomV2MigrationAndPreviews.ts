@@ -580,3 +580,288 @@ export function runShowroomV2CatalogMigration(db: unknown): void {
     // Fail-safe so server boot is never blocked
   }
 }
+
+/**
+ * V3 (23/12/2026): mặt tiền dễ hiểu, đúng 4 thẻ = 4 kỳ thi.
+ * - Gộp Tốt nghiệp thành kho đề sống tn_7plus, ẩn tn_85plus khỏi mặt tiền.
+ * - Câu chữ bỏ thuật ngữ kỹ thuật; SGK/combo ghi rõ Kho Đề Trường & Sở cập nhật liên tục.
+ * - Bật ôn công thức 90 giây (recommended) cho link thuộc gói đề.
+ * Idempotent bằng flag riêng; không xóa dữ liệu cũ.
+ */
+export function runShowroomV3LivingCatalogMigration(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return;
+  try {
+    dbRunSafe(
+      db,
+      sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+    );
+    const done = dbAllSafe<{ flag_key: string }>(
+      db,
+      sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key = 'showroom_v3_living_tn2627_clear_copy_ai_2026_12_23' LIMIT 1`,
+    );
+    if (done.length > 0) return;
+    const now = Date.now();
+
+    const courseUpdates: Array<{
+      segment: string;
+      title: string;
+      grade: string;
+      badge: string;
+      description: string;
+      price: number;
+      list: number;
+      duo: number;
+      order: number;
+      status: string;
+      shelf: string;
+    }> = [
+      {
+        segment: "tn_7plus",
+        title: "Kho Đề Thi Thử Tốt Nghiệp THPT 2026–2027 Các Trường & Sở (Cập Nhật Liên Tục)",
+        grade: "Lớp 12 (2K9) · Cập nhật đề mới suốt năm học 2026–2027, giá không đổi",
+        badge: "TỐT NGHIỆP THPT 2026–2027 · ĐỀ MỚI CÁC TRƯỜNG & SỞ",
+        description:
+          "Không giới hạn ở 10 hay 20 đề cố định! Từ nay tới ngày thi Tốt nghiệp, cứ có Trường THPT hoặc Sở GD&ĐT nào vừa thi đề mới hay trong năm học 2026–2027 là thầy cập nhật thêm ngay vào gói — có đủ lời giải chi tiết, video thầy chữa những câu hay bẫy và đề tương tự đổi số để em làm lại cho chắc. Mua 1 lần dùng cả mùa thi, không thu thêm phí.",
+        price: 199000,
+        list: 350000,
+        duo: 338000,
+        order: 1,
+        status: "published",
+        shelf: "exam_10_10",
+      },
+      {
+        segment: "vact_20",
+        title: "Trọn Bộ 20 Đề Thi Đánh Giá Năng Lực ĐHQG TP.HCM (V-ACT 2027)",
+        grade: "Lớp 12 (2K9) · Ôn trọn cả Đợt 1 (28/03) & Đợt 2 (23/05)",
+        badge: "ĐÁNH GIÁ NĂNG LỰC ĐHQG TP.HCM (V-ACT)",
+        description:
+          "Gồm đủ 20 đề thi sát cấu trúc thật (2.175 câu hỏi) kèm 134 video thầy giảng chi tiết từng bước với hình vẽ và bảng biến thiên trực quan cho cả 3 phần khó nhất: Toán học, Tư duy Logic và Phân tích bảng số liệu.",
+        price: 299000,
+        list: 499000,
+        duo: 518000,
+        order: 2,
+        status: "published",
+        shelf: "exam_10_10",
+      },
+      {
+        segment: "hsca_10_10",
+        title: "Bộ 20 Đề Toán Chuyên Biệt ĐH Sư Phạm TP.HCM (H-SCA 2027)",
+        grade: "Lớp 12 (2K9) · Đề thi riêng môn Toán 40 câu",
+        badge: "ĐÁNH GIÁ NĂNG LỰC ĐH SƯ PHẠM TP.HCM (H-SCA)",
+        description:
+          "Gồm 10 đề chính thức bám sát đề thi môn Toán 40 câu 4 phần của ĐH Sư phạm TP.HCM (trắc nghiệm, ghép các mệnh đề đúng, bài toán thực tế và câu trả lời ngắn) cộng thêm 10 đề tương tự đổi số để tự luyện lại thật chắc tay, kèm video và mẹo bấm máy tính.",
+        price: 249000,
+        list: 420000,
+        duo: 418000,
+        order: 3,
+        status: "published",
+        shelf: "exam_10_10",
+      },
+      {
+        segment: "sat_math",
+        title: "Bộ 20 Đề Toán Tiếng Anh Digital SAT Math (Chuẩn Thi Máy Tính)",
+        grade: "Lớp 11 & Lớp 12 · Săn điểm SAT Math 750–800",
+        badge: "CHỨNG CHỈ QUỐC TẾ · DIGITAL SAT MATH",
+        description:
+          "Gồm 10 đề chính thức chia 2 phần (Module 1 & 2) giống hệt phòng thi trên máy tính của College Board (có tích hợp sẵn máy tính vẽ đồ thị Desmos), kèm lời giải tiếng Việt dễ hiểu, video mẹo giải nhanh các câu điểm cao và 10 đề tương tự đổi số để luyện phản xạ.",
+        price: 399000,
+        list: 799000,
+        duo: 698000,
+        order: 4,
+        status: "published",
+        shelf: "exam_10_10",
+      },
+      {
+        segment: "sgk_12",
+        title: "Khóa Toán 12 Kết Nối Tri Thức — Học Chắc Cả Năm Trên Lớp",
+        grade: "Lớp 12 (2K9) · Sách giáo khoa & Chuyên đề",
+        badge: "32 BÀI HỌC · SÁCH GIÁO KHOA & CHUYÊN ĐỀ",
+        description:
+          "Học chắc Sách giáo khoa & Chuyên đề Toán 12 cả năm: video từng bài, Tờ tóm tắt công thức 1 trang A4, chốt nhanh lý thuyết và bài tập tự chấm kèm câu tương tự đổi số.",
+        price: 249000,
+        list: 399000,
+        duo: 0,
+        order: 1,
+        status: "published",
+        shelf: "sgk_sbt",
+      },
+      {
+        segment: "sgk_11",
+        title: "Khóa Toán 11 Kết Nối Tri Thức — Học Chắc Cả Năm Trên Lớp",
+        grade: "Lớp 11 (2K10) · Sách giáo khoa & Chuyên đề",
+        badge: "54 BÀI HỌC · SÁCH GIÁO KHOA & CHUYÊN ĐỀ",
+        description:
+          "Học chắc Sách giáo khoa & Chuyên đề Toán 11 cả năm: video từng bài, Tờ tóm tắt công thức 1 trang A4, chốt nhanh lý thuyết và bài tập tự chấm kèm câu tương tự đổi số.",
+        price: 249000,
+        list: 399000,
+        duo: 0,
+        order: 2,
+        status: "published",
+        shelf: "sgk_sbt",
+      },
+      {
+        segment: "sgk_10",
+        title: "Khóa Toán 10 Kết Nối Tri Thức — Học Chắc Cả Năm Trên Lớp",
+        grade: "Lớp 10 (2K11) · Sách giáo khoa & Chuyên đề",
+        badge: "44 BÀI HỌC · SÁCH GIÁO KHOA & CHUYÊN ĐỀ",
+        description:
+          "Học chắc Sách giáo khoa & Chuyên đề Toán 10 cả năm: video từng bài, Tờ tóm tắt công thức 1 trang A4, chốt nhanh lý thuyết và bài tập tự chấm kèm câu tương tự đổi số.",
+        price: 249000,
+        list: 399000,
+        duo: 0,
+        order: 3,
+        status: "published",
+        shelf: "sgk_sbt",
+      },
+    ];
+
+    for (const c of courseUpdates) {
+      // SGK giữ nguyên giá/duo hiện có nếu đã cấu hình khác; chỉ khóa giá 4 gói đề theo phiếu.
+      if (c.shelf === "sgk_sbt") {
+        dbRunSafe(
+          db,
+          sql`
+            UPDATE courses
+            SET title = ${c.title}, grade = ${c.grade}, badge_text = ${c.badge},
+                description = ${c.description}, status = ${c.status},
+                storefront_shelf = ${c.shelf}, storefront_order = ${c.order},
+                updated_at = ${now}
+            WHERE owner_id = 0 AND target_segment = ${c.segment} AND storefront_shelf = ${c.shelf}
+          `,
+        );
+      } else {
+        dbRunSafe(
+          db,
+          sql`
+            UPDATE courses
+            SET title = ${c.title}, grade = ${c.grade}, badge_text = ${c.badge},
+                description = ${c.description}, price_vnd = ${c.price},
+                list_price_vnd = ${c.list}, duo_price_vnd = ${c.duo},
+                status = ${c.status}, storefront_shelf = ${c.shelf},
+                storefront_order = ${c.order}, updated_at = ${now}
+            WHERE owner_id = 0 AND target_segment = ${c.segment} AND storefront_shelf = ${c.shelf}
+          `,
+        );
+      }
+    }
+
+    dbRunSafe(
+      db,
+      sql`
+        UPDATE courses
+        SET status = 'draft', storefront_shelf = 'none', updated_at = ${now}
+        WHERE owner_id = 0 AND target_segment = 'tn_85plus'
+      `,
+    );
+
+    const bundles: Array<{ slug: string; title: string; subtitle: string; badge: string; price: number; order: number }> = [
+      {
+        slug: "combo-kep-tn-dgnl",
+        title: "Combo Tốt Nghiệp + V-ACT: Kho Đề Trường & Sở 2026–2027 + 20 Đề ĐHQG TP.HCM",
+        subtitle:
+          "Gồm Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục suốt mùa thi và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM (V-ACT) kèm 134 video.",
+        badge: "COMBO TỐT NGHIỆP + V-ACT",
+        price: 399000,
+        order: 1,
+      },
+      {
+        slug: "combo-kep-dgnl-vact-hsca",
+        title: "Combo Kép ĐGNL Phía Nam: 20 Đề V-ACT ĐHQG + 20 Đề H-SCA ĐH Sư Phạm",
+        subtitle:
+          "Gồm Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục, 20 đề Đánh Giá Năng Lực ĐHQG TP.HCM và 20 đề Toán Chuyên Biệt ĐH Sư Phạm TP.HCM.",
+        badge: "COMBO KÉP ĐGNL PHÍA NAM",
+        price: 449000,
+        order: 2,
+      },
+      {
+        slug: "combo-ve-dich-75-tn",
+        title: "Combo Về Đích: Khóa Toán 12 Cả Năm + Kho Đề Trường & Sở 2026–2027",
+        subtitle:
+          "Học chắc Sách giáo khoa & Chuyên đề Toán 12 cả năm, rồi luyện Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục tới ngày thi.",
+        badge: "COMBO VỀ ĐÍCH 2K9",
+        price: 499000,
+        order: 3,
+      },
+      {
+        slug: "combo-toan-dien-2k9",
+        title: "Combo Toàn Diện 2K9: Toán 12 Cả Năm + Kho Đề Trường & Sở + 20 Đề V-ACT",
+        subtitle:
+          "Gồm Khóa Toán 12 Kết Nối Tri Thức cả năm, Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM kèm 134 video.",
+        badge: "COMBO TOÀN DIỆN 2K9",
+        price: 649000,
+        order: 4,
+      },
+    ];
+    for (const b of bundles) {
+      dbRunSafe(
+        db,
+        sql`
+          UPDATE product_bundles
+          SET title = ${b.title}, subtitle = ${b.subtitle}, badge_text = ${b.badge},
+              price_vnd = ${b.price}, storefront_order = ${b.order}, updated_at = ${now}
+          WHERE slug = ${b.slug}
+        `,
+      );
+    }
+
+    // Combo nào còn trỏ gói TN 8.5+ đã ẩn thì chuyển sang kho sống tn_7plus, tránh cấp quyền vào thẻ không còn mặt tiền.
+    if (tableExistsSafe(db, "product_bundle_items")) {
+      const tnLive = dbAllSafe<{ id: number }>(
+        db,
+        sql`SELECT id FROM courses WHERE owner_id = 0 AND target_segment = 'tn_7plus' AND storefront_shelf = 'exam_10_10' ORDER BY id ASC LIMIT 1`,
+      )[0]?.id;
+      const tnHidden = dbAllSafe<{ id: number }>(
+        db,
+        sql`SELECT id FROM courses WHERE owner_id = 0 AND target_segment = 'tn_85plus' ORDER BY id ASC LIMIT 1`,
+      )[0]?.id;
+      if (tnLive && tnHidden) {
+        dbRunSafe(
+          db,
+          sql`
+            DELETE FROM product_bundle_items
+            WHERE course_id = ${tnHidden}
+              AND bundle_id IN (SELECT bundle_id FROM product_bundle_items WHERE course_id = ${tnLive})
+          `,
+        );
+        dbRunSafe(
+          db,
+          sql`UPDATE product_bundle_items SET course_id = ${tnLive} WHERE course_id = ${tnHidden}`,
+        );
+      }
+      if (tnLive) {
+        // Cả 4 combo theo phiếu đều bao gồm kho đề sống Trường & Sở 2026–2027.
+        dbRunSafe(
+          db,
+          sql`
+            INSERT OR IGNORE INTO product_bundle_items (bundle_id, course_id, granted_tier)
+            SELECT id, ${tnLive}, 'advanced' FROM product_bundles
+            WHERE slug IN ('combo-kep-tn-dgnl', 'combo-kep-dgnl-vact-hsca', 'combo-ve-dich-75-tn', 'combo-toan-dien-2k9')
+          `,
+        );
+      }
+    }
+
+    if (tableExistsSafe(db, "exam_share_links")) {
+      try {
+        dbRunSafe(
+          db,
+          sql`
+            UPDATE exam_share_links
+            SET formula_gate_mode = 'recommended'
+            WHERE required_course_id IS NOT NULL
+          `,
+        );
+      } catch {
+        // DB test tối giản chưa có cột formula_gate_mode
+      }
+    }
+
+    dbRunSafe(
+      db,
+      sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v3_living_tn2627_clear_copy_ai_2026_12_23', ${now})`,
+    );
+  } catch {
+    // Fail-safe: không chặn server boot; flag chưa ghi nên lần khởi động sau sẽ thử lại.
+  }
+}
