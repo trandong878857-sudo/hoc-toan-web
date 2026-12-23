@@ -324,6 +324,110 @@ export function StorefrontShowcase({
         .catch(() => ({ exams: [] })),
   });
 
+  // Chuẩn bị danh sách Đề miễn phí có gắn nhãn rõ ràng & cầu nối sang gói giải pháp
+  const curatedFreeShowcase = useMemo(() => {
+    const liveExams = (publicLibQuery.data?.exams ?? []).slice(0, 6).map((ex) => {
+      const g = String(ex.grade || "12").includes("10")
+        ? "10"
+        : String(ex.grade || "12").includes("11")
+          ? "11"
+          : "12";
+      const lower = `${ex.examType} ${ex.title}`.toLowerCase();
+      const isGrad = lower.includes("tốt nghiệp") || lower.includes("thpt");
+      return {
+        key: `lib-${ex.id}`,
+        tabGroup: g as "10" | "11" | "12" | "dgnl",
+        badge: isGrad ? "🎓 Thi thử TN THPT" : `🏫 Học kỳ · Toán ${g}`,
+        badgeCls: isGrad ? "sr-badge-indigo" : "sr-badge-emerald",
+        title: cleanFreeExamTitleClient(ex.title),
+        meta: `${ex.school ? `${ex.school} · ` : ""}${ex.questionCount} câu chuẩn cấu trúc mới`,
+        previewSeg: isGrad ? "tn_7plus" : `sgk_${g}`,
+        previewTarget: (isGrad ? "tn" : "sgk") as TripwireTargetKey,
+        bridgeLabel: isGrad
+          ? "Mở Bộ 10+10 Đề TN Chắc Điểm 7+"
+          : `Học Phòng học 4 bước Toán ${g} KNTT`,
+        bridgeFilter: (isGrad ? "tn_7plus" : "sgk") as TargetFilter,
+        bridgeGrade: g as CompassGrade,
+      };
+    });
+
+    const dgnlSamples = [
+      {
+        key: "sample-vact-01",
+        tabGroup: "dgnl" as const,
+        badge: "🧭 Đề mẫu V-ACT",
+        badgeCls: "sr-badge-emerald",
+        title: "Đề Mở Màn ĐGNL V-ACT ĐHQG TP.HCM (Toán · Logic · Số Liệu)",
+        meta: "120 câu / 150 phút · Trải nghiệm video 16:9 hình TikZ & BBT động",
+        previewSeg: "vact_20",
+        previewTarget: "vact" as TripwireTargetKey,
+        bridgeLabel: "Mở Trọn Bộ 20 Đề V-ACT + 134 Video",
+        bridgeFilter: "vact_20" as TargetFilter,
+        bridgeGrade: "12" as CompassGrade,
+      },
+      {
+        key: "sample-hsca-01",
+        tabGroup: "dgnl" as const,
+        badge: "🏛️ Đề mẫu H-SCA",
+        badgeCls: "sr-badge-amber",
+        title: "Đề Minh Họa Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Mã HSCA-01)",
+        meta: "40 câu 4 phần chuẩn ĐHSP · 16 câu tích hợp hướng dẫn Casio V3",
+        previewSeg: "hsca_10_10",
+        previewTarget: "hsca" as TripwireTargetKey,
+        bridgeLabel: "Mở Bộ 10+10 Đề H-SCA ĐHSP",
+        bridgeFilter: "hsca_10_10" as TargetFilter,
+        bridgeGrade: "12" as CompassGrade,
+      },
+    ];
+
+    const fallbackSchoolSamples =
+      liveExams.length > 0
+        ? liveExams
+        : [
+            {
+              key: "fb-780",
+              tabGroup: "10" as const,
+              badge: "🏫 Học kỳ · Toán 10",
+              badgeCls: "sr-badge-emerald",
+              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 10 — THPT Tây Ninh",
+              meta: "Năm học 2026–2027 · 20 câu chuẩn cấu trúc mới · 90 phút",
+              previewSeg: "sgk_10",
+              previewTarget: "sgk" as TripwireTargetKey,
+              bridgeLabel: "Học Phòng học 4 bước Toán 10 (44 video)",
+              bridgeFilter: "sgk" as TargetFilter,
+              bridgeGrade: "10" as CompassGrade,
+            },
+            {
+              key: "fb-784",
+              tabGroup: "11" as const,
+              badge: "🏫 Học kỳ · Toán 11",
+              badgeCls: "sr-badge-emerald",
+              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 11 — THPT Chuyên Hoàng Lê Kha",
+              meta: "Lượng giác & Dãy số · 20 câu · 90 phút",
+              previewSeg: "sgk_11",
+              previewTarget: "sgk" as TripwireTargetKey,
+              bridgeLabel: "Mở Khóa Toán 11 KNTT + SBT (54 video)",
+              bridgeFilter: "sgk" as TargetFilter,
+              bridgeGrade: "11" as CompassGrade,
+            },
+            {
+              key: "fb-814",
+              tabGroup: "12" as const,
+              badge: "🎓 Thi thử TN THPT",
+              badgeCls: "sr-badge-indigo",
+              title: "Đề Thi Thử Tốt Nghiệp THPT Môn Toán — Sở GD&ĐT Tây Ninh",
+              meta: "Chuẩn 3 phần QĐ 2308 Bộ GD&ĐT · 22 câu · 90 phút",
+              previewSeg: "tn_7plus",
+              previewTarget: "tn" as TripwireTargetKey,
+              bridgeLabel: "Mở Bộ 10+10 Đề TN Chắc Điểm 7+",
+              bridgeFilter: "tn_7plus" as TargetFilter,
+              bridgeGrade: "12" as CompassGrade,
+            },
+          ];
+
+    return [...dgnlSamples, ...fallbackSchoolSamples];
+  }, [publicLibQuery.data]);
+
   if (native || commerceMode === "hidden" || compliance.data?.enableCourseSales === false) {
     return null;
   }
@@ -525,109 +629,6 @@ export function StorefrontShowcase({
 
   const curTwMeta = TRIPWIRE_TARGETS[tripwireTarget];
 
-  // Chuẩn bị danh sách Đề miễn phí có gắn nhãn rõ ràng & cầu nối sang gói giải pháp
-  const curatedFreeShowcase = useMemo(() => {
-    const liveExams = (publicLibQuery.data?.exams ?? []).slice(0, 6).map((ex) => {
-      const g = String(ex.grade || "12").includes("10")
-        ? "10"
-        : String(ex.grade || "12").includes("11")
-          ? "11"
-          : "12";
-      const lower = `${ex.examType} ${ex.title}`.toLowerCase();
-      const isGrad = lower.includes("tốt nghiệp") || lower.includes("thpt");
-      return {
-        key: `lib-${ex.id}`,
-        tabGroup: g as "10" | "11" | "12" | "dgnl",
-        badge: isGrad ? "🎓 Thi thử TN THPT" : `🏫 Học kỳ · Toán ${g}`,
-        badgeCls: isGrad ? "sr-badge-indigo" : "sr-badge-emerald",
-        title: cleanFreeExamTitleClient(ex.title),
-        meta: `${ex.school ? `${ex.school} · ` : ""}${ex.questionCount} câu chuẩn cấu trúc mới`,
-        previewSeg: isGrad ? "tn_7plus" : `sgk_${g}`,
-        previewTarget: (isGrad ? "tn" : "sgk") as TripwireTargetKey,
-        bridgeLabel: isGrad
-          ? "Mở Bộ 10+10 Đề TN Chắc Điểm 7+"
-          : `Học Phòng học 4 bước Toán ${g} KNTT`,
-        bridgeFilter: (isGrad ? "tn_7plus" : "sgk") as TargetFilter,
-        bridgeGrade: g as CompassGrade,
-      };
-    });
-
-    const dgnlSamples = [
-      {
-        key: "sample-vact-01",
-        tabGroup: "dgnl" as const,
-        badge: "🧭 Đề mẫu V-ACT",
-        badgeCls: "sr-badge-emerald",
-        title: "Đề Mở Màn ĐGNL V-ACT ĐHQG TP.HCM (Toán · Logic · Số Liệu)",
-        meta: "120 câu / 150 phút · Trải nghiệm video 16:9 hình TikZ & BBT động",
-        previewSeg: "vact_20",
-        previewTarget: "vact" as TripwireTargetKey,
-        bridgeLabel: "Mở Trọn Bộ 20 Đề V-ACT + 134 Video",
-        bridgeFilter: "vact_20" as TargetFilter,
-        bridgeGrade: "12" as CompassGrade,
-      },
-      {
-        key: "sample-hsca-01",
-        tabGroup: "dgnl" as const,
-        badge: "🏛️ Đề mẫu H-SCA",
-        badgeCls: "sr-badge-amber",
-        title: "Đề Minh Họa Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Mã HSCA-01)",
-        meta: "40 câu 4 phần chuẩn ĐHSP · 16 câu tích hợp hướng dẫn Casio V3",
-        previewSeg: "hsca_10_10",
-        previewTarget: "hsca" as TripwireTargetKey,
-        bridgeLabel: "Mở Bộ 10+10 Đề H-SCA ĐHSP",
-        bridgeFilter: "hsca_10_10" as TargetFilter,
-        bridgeGrade: "12" as CompassGrade,
-      },
-    ];
-
-    const fallbackSchoolSamples =
-      liveExams.length > 0
-        ? liveExams
-        : [
-            {
-              key: "fb-780",
-              tabGroup: "10" as const,
-              badge: "🏫 Học kỳ · Toán 10",
-              badgeCls: "sr-badge-emerald",
-              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 10 — THPT Tây Ninh",
-              meta: "Năm học 2026–2027 · 20 câu chuẩn cấu trúc mới · 90 phút",
-              previewSeg: "sgk_10",
-              previewTarget: "sgk" as TripwireTargetKey,
-              bridgeLabel: "Học Phòng học 4 bước Toán 10 (44 video)",
-              bridgeFilter: "sgk" as TargetFilter,
-              bridgeGrade: "10" as CompassGrade,
-            },
-            {
-              key: "fb-784",
-              tabGroup: "11" as const,
-              badge: "🏫 Học kỳ · Toán 11",
-              badgeCls: "sr-badge-emerald",
-              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 11 — THPT Chuyên Hoàng Lê Kha",
-              meta: "Lượng giác & Dãy số · 20 câu · 90 phút",
-              previewSeg: "sgk_11",
-              previewTarget: "sgk" as TripwireTargetKey,
-              bridgeLabel: "Mở Khóa Toán 11 KNTT + SBT (54 video)",
-              bridgeFilter: "sgk" as TargetFilter,
-              bridgeGrade: "11" as CompassGrade,
-            },
-            {
-              key: "fb-814",
-              tabGroup: "12" as const,
-              badge: "🎓 Thi thử TN THPT",
-              badgeCls: "sr-badge-indigo",
-              title: "Đề Thi Thử Tốt Nghiệp THPT Môn Toán — Sở GD&ĐT Tây Ninh",
-              meta: "Chuẩn 3 phần QĐ 2308 Bộ GD&ĐT · 22 câu · 90 phút",
-              previewSeg: "tn_7plus",
-              previewTarget: "tn" as TripwireTargetKey,
-              bridgeLabel: "Mở Bộ 10+10 Đề TN Chắc Điểm 7+",
-              bridgeFilter: "tn_7plus" as TargetFilter,
-              bridgeGrade: "12" as CompassGrade,
-            },
-          ];
-
-    return [...dgnlSamples, ...fallbackSchoolSamples];
-  }, [publicLibQuery.data]);
 
   const visibleFreeShowcase = curatedFreeShowcase.filter((item) => {
     if (freeLibTab === "all") return true;
