@@ -154,3 +154,17 @@
     height: min(560px, 76dvh) !important;
   }
 }
+
+
+/* Mobile storefront gọn 23/12 */
+@media (max-width: 640px) {
+  .public-header { padding: 6px 10px !important; row-gap: 4px !important; }
+  .public-brand-name { font-size: .86rem !important; }
+  .public-nav { flex-wrap: nowrap !important; overflow-x: auto !important; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .public-nav::-webkit-scrollbar { display: none; }
+  .public-nav-link, .public-login-button { flex: none !important; }
+  .public-nav .theme-toggle { margin-left: 2px !important; }
+  .page-scroll-top { width: 38px !important; height: 38px !important; right: 10px !important; bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important; font-size: 1.05rem !important; opacity: .94; }
+  .sr-tripwire-hero { padding: 16px 14px !important; }
+  .sr-tripwire-tag, .sr-tripwire-subtag { max-width: calc(100% - 44px); }
+}

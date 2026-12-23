@@ -163,7 +163,7 @@ export function LegalFooter({
           {/* Cột 1: 6 thông tin pháp nhân công khai */}
           <div className="legal-footer-entity">
             <div className="legal-footer-brand-row">
-              <span className="legal-footer-mark" aria-hidden="true">f(x)</span>
+              <span className="legal-footer-mark" aria-hidden="true">∑</span>
               <div>
                 <strong className="legal-footer-legal-name">{legalNameUpper}</strong>
                 <span className="legal-footer-entity-sub">

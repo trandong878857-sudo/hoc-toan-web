@@ -834,28 +834,28 @@ export function StudentQuickActivationCodeBox({
   return (
     <div
       style={{
-        padding: compact ? 12 : 16,
+        padding: compact ? 10 : 12,
         borderRadius: 14,
         background: "linear-gradient(135deg, rgba(37,99,235,0.08), rgba(16,185,129,0.08))",
         border: "1.5px solid rgba(37,99,235,0.28)",
         display: "flex",
         flexDirection: "column",
-        gap: 10,
+        gap: 8,
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <strong style={{ fontSize: compact ? 13 : 14.5, color: "#1e3a8a" }}>
-          🔑 Nhập mã kích hoạt riêng thầy Đông cấp (mở thẳng trọn gói, không cần quét QR)
+          🔑 Nhập mã kích hoạt
         </strong>
         <span style={{ fontSize: 12, opacity: 0.8 }}>
           {loggedIn
-            ? "Dán mã dạng HT-XXXXXX-XXXXXX thầy gửi để mở thẳng vào phòng đề của tài khoản đang đăng nhập."
-            : "Nếu thầy đã thêm Email của em theo danh sách lớp học thêm, em chỉ cần bấm Đăng nhập ở góc trên là gói tự mở, không cần mã! Nếu thầy cấp mã lẻ riêng, dán mã kèm Email bên dưới:"}
+            ? "Dán mã HT-XXXXXX-XXXXXX để mở gói vào tài khoản đang đăng nhập."
+            : "Đã được cấp quyền theo Email lớp học thêm thì chỉ cần Đăng nhập. Có mã riêng thì dán mã kèm Email:"}
         </span>
       </div>
 
       {!loggedIn ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}

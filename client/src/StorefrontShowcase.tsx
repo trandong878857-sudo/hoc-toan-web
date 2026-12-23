@@ -701,7 +701,7 @@ export function StorefrontShowcase({
         .sr-pill:hover { border-color: #3b82f6; }
         .sr-pill.is-active { background: #2563eb; color: #ffffff; border-color: #2563eb; box-shadow: 0 6px 18px rgba(37,99,235,0.25); }
 
-        .sr-tripwire-hero { position: relative; overflow: hidden; border-radius: 26px; background: linear-gradient(125deg, #1e40af 0%, #3730a3 52%, #0f172a 100%); color: #ffffff; padding: 24px 26px; box-shadow: 0 18px 42px rgba(29,78,216,0.22); display: flex; flex-direction: column; gap: 16px; }
+        .sr-tripwire-hero { position: relative; overflow: hidden; scroll-margin-top: 120px; border-radius: 26px; background: linear-gradient(125deg, #1e40af 0%, #3730a3 52%, #0f172a 100%); color: #ffffff; padding: 24px 26px; box-shadow: 0 18px 42px rgba(29,78,216,0.22); display: flex; flex-direction: column; gap: 16px; }
         .sr-tw-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; }
         .sr-tw-tab { border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #eff6ff; padding: 9px 12px; border-radius: 14px; font-size: 12px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; transition: all 0.15s ease; text-align: left; }
         .sr-tw-tab:hover { background: rgba(255,255,255,0.18); }
@@ -2489,7 +2489,7 @@ export function ShowroomQuickCheckoutModal({
                 >
                   {showModalCodeInput
                     ? "▲ Ẩn ô nhập mã kích hoạt (quay lại thanh toán VietQR)"
-                    : "🔑 Đã có mã kích hoạt riêng thầy cấp? Bấm nhập mã mở ngay (0đ)"}
+                    : "🔑 Đã có mã kích hoạt? Bấm nhập mã mở ngay"}
                 </button>
                 {showModalCodeInput ? (
                   <div style={{ marginTop: 8 }}>
