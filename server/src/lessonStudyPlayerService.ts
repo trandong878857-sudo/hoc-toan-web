@@ -15,6 +15,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { signSolutionVideoStreamUrl } from "./commercialShowroomService";
 
 export interface SqliteStatementLike {
   get: (...params: any[]) => any;
@@ -1382,7 +1383,9 @@ export function createLessonStudyPlayerActions(
       const videoUrl = String(
         ctx.activeCourseLesson?.video_url ??
           ctx.activeCourseLesson?.videoUrl ??
-          ctx.lectureVideoRow?.video_url ??
+          (ctx.lectureVideoRow?.id
+            ? signSolutionVideoStreamUrl({ videoId: Number(ctx.lectureVideoRow.id), viewerTag: "lesson-study" })
+            : ctx.lectureVideoRow?.video_url) ??
           ctx.studyAsset?.video_url ??
           ""
       );
