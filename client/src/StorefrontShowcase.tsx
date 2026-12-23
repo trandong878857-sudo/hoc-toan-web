@@ -1681,7 +1681,7 @@ export function StorefrontShowcase({
                 <article key={b.id} className={`sr-card${b.isFeatured ? " is-grade-match" : ""}`}>
                   {b.isFeatured ? (
                     <span className="sr-ribbon is-left">
-                      Điểm neo vàng 499K · Phụ huynh chọn nhiều nhất
+                      ★ Được phụ huynh & học sinh Lớp 12 chọn nhiều nhất
                     </span>
                   ) : null}
                   <div style={{ display: "flex", flexDirection: "column", gap: 11, paddingTop: b.isFeatured ? 6 : 0 }}>

@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   ensureCommercialShowroomSchema,
   getPublicShowroomCatalog,
+  getShowroomInstantPreview,
   syncLivingGraduation2627Exams,
 } from "./commercialShowroomService";
 import {
@@ -71,7 +72,7 @@ function makeDb() {
 }
 
 describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
-  test("catalog đúng 4 thẻ, Vé 39k không bị kéo lên kệ đề, combo gồm kho sống", () => {
+  test("catalog đúng 4 thẻ, Vé 39k không bị kéo lên kệ đề, combo ĐGNL chỉ V-ACT+H-SCA", () => {
     const { sqlite, db } = makeDb();
     const cat = getPublicShowroomCatalog(db, { ownerPreview: false });
     expect(cat.examPacks.map((p) => p.targetSegment)).toEqual([
@@ -85,7 +86,14 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
     const tn = cat.examPacks[0]!;
     expect(tn.title).toContain("Kho Đề Thi Thử Tốt Nghiệp THPT 2026–2027");
     for (const bundle of cat.bundles) {
-      expect(bundle.items.some((item) => item.courseId === tn.id)).toBe(true);
+      const hasTn = bundle.items.some((item) => item.courseId === tn.id);
+      if (bundle.slug === "combo-kep-dgnl-vact-hsca") {
+        expect(hasTn).toBe(false);
+        expect(bundle.items).toHaveLength(2);
+        expect(bundle.subtitle).toContain("phía Nam");
+      } else {
+        expect(hasTn).toBe(true);
+      }
     }
     const hidden = sqlite
       .query("SELECT status, storefront_shelf FROM courses WHERE target_segment='tn_85plus'")
@@ -93,7 +101,7 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
     expect(hidden).toEqual({ status: "draft", storefront_shelf: "none" });
   });
 
-  test("sync DĐGVT + Thi thử 2026–2027, bỏ draft/năm cũ, twin cùng slot, idempotent, formula recommended", () => {
+  test("sync chỉ DĐGVT, gỡ HSG, slot liền mạch, title sạch NFC, twin cùng slot, idempotent", () => {
     const { sqlite, db } = makeDb();
     sqlite.exec(`
       INSERT INTO library_exams (id,title,exam_type,school,province,school_year,status) VALUES
@@ -104,8 +112,8 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
         (105,'Thi thử tốt nghiệp THPT năm cũ','Thi thử tốt nghiệp THPT','','','2025-2026','published');
     `);
     const first = syncLivingGraduation2627Exams(db);
-    expect(first.matched).toBe(3);
-    expect(first.linkedOriginal).toBe(2);
+    expect(first.matched).toBe(2);
+    expect(first.linkedOriginal).toBe(1);
     expect(first.linkedTwin).toBe(1);
     const tnId = first.courseId!;
     expect(tnId).toBeGreaterThan(0);
@@ -114,7 +122,12 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
         "SELECT slot_number, variant_role, library_exam_id, title_override FROM course_exam_items WHERE course_id=? ORDER BY slot_number, variant_role",
       )
       .all(tnId) as Array<Record<string, unknown>>;
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(2);
+    expect(String(items[0]!.title_override)).toBe(
+      "Đề KSCL Lần 1 THPT Lạng Giang 1 Bắc Ninh — Năm học 2026–2027",
+    );
+    expect(String(items[0]!.title_override)).not.toContain("DĐGVT");
+    expect(String(items[0]!.title_override)).not.toContain("(2026–2027)");
     expect(items.filter((i) => i.slot_number === 1).map((i) => i.variant_role).sort()).toEqual([
       "original",
       "twin",
@@ -127,7 +140,7 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
 
     const second = syncLivingGraduation2627Exams(db);
     expect(second.linkedOriginal + second.linkedTwin).toBe(0);
-    expect(second.skippedExisting).toBe(3);
+    expect(second.skippedExisting).toBe(2);
   });
 
   test("gói đề lẻ/khóa năm/Vé còn hạn mở Gia sư AI; Vé hết hạn thì không", () => {
@@ -172,5 +185,53 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
       expect(quota.allowed).toBe(true);
       expect(quota.reason).not.toBe("NEED_PLUS_UPGRADE");
     }
+  });
+
+  test("preview V-ACT bốc Toán/Logic/Số liệu có video, không lấy Tiếng Việt", () => {
+    const { sqlite, db } = makeDb();
+    const cat = getPublicShowroomCatalog(db, { ownerPreview: false });
+    const vact = cat.examPacks.find((p) => p.targetSegment === "vact_20")!;
+    sqlite.exec(`
+      CREATE TABLE bank_questions (id INTEGER PRIMARY KEY, parent_question_id INTEGER);
+      CREATE TABLE solution_videos (
+        id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', bank_question_id INTEGER,
+        video_blob_key TEXT, video_url TEXT
+      );
+      CREATE TABLE library_exam_questions (
+        id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, position INTEGER NOT NULL,
+        section TEXT NOT NULL DEFAULT '', bank_question_id INTEGER,
+        question_type TEXT NOT NULL DEFAULT 'multiple_choice', level INTEGER NOT NULL DEFAULT 2,
+        prompt_tex TEXT NOT NULL DEFAULT '', shared_stem_tex TEXT NOT NULL DEFAULT '',
+        options_json TEXT NOT NULL DEFAULT '[]', answer_tex TEXT NOT NULL DEFAULT '',
+        explanation_tex TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO library_exams (id,title,exam_type,school_year,status)
+        VALUES (201,'V-ACT mẫu','V-ACT','2026-2027','published');
+      INSERT INTO course_exam_items
+        (course_id,slot_number,variant_role,title_override,library_exam_id,duration_minutes,exam_flavor,is_free_preview,created_at,updated_at)
+        VALUES (${vact.id},1,'original','',201,90,'vact',1,0,0);
+    `);
+    const insQ = sqlite.prepare(
+      "INSERT INTO library_exam_questions (id,exam_id,position,section,bank_question_id,prompt_tex,explanation_tex) VALUES (?,?,?,?,?,?,?)",
+    );
+    insQ.run(1, 201, 1, "PHẦN 1. TIẾNG VIỆT", null, "Thơ văn", "Giải");
+    for (let i = 0; i < 3; i++) {
+      sqlite.exec(`INSERT INTO bank_questions (id) VALUES (${1001 + i})`);
+      sqlite.exec(
+        `INSERT INTO solution_videos (id,title,bank_question_id,video_url) VALUES (${2001 + i},'Video Toán',${1001 + i},'https://example.com/v.mp4')`,
+      );
+      insQ.run(10 + i, 201, 61 + i, "PHẦN 2. TOÁN HỌC", 1001 + i, `Toán ${i}`, "Giải");
+    }
+    for (let i = 0; i < 2; i++) {
+      sqlite.exec(`INSERT INTO bank_questions (id) VALUES (${1011 + i})`);
+      sqlite.exec(
+        `INSERT INTO solution_videos (id,title,bank_question_id,video_url) VALUES (${2011 + i},'Video Logic',${1011 + i},'https://example.com/v.mp4')`,
+      );
+      insQ.run(20 + i, 201, 91 + i, "PHẦN 3. LOGIC, PHÂN TÍCH SỐ LIỆU", 1011 + i, `Logic ${i}`, "Giải");
+    }
+    const prev = getShowroomInstantPreview(db, vact.id, "vact");
+    expect(prev.previewQuestions).toHaveLength(5);
+    expect(prev.previewQuestions.every((q) => q.solutionVideo !== null)).toBe(true);
+    expect(prev.previewQuestions.some((q) => q.promptTex.includes("Thơ"))).toBe(false);
   });
 });

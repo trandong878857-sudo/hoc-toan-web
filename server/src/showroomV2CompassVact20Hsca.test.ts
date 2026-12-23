@@ -126,7 +126,7 @@ describe("Showroom V3 — 4 thẻ đề = 4 kỳ thi, kho sống Trường & S�
     expect(c10.lessonCount).toBeGreaterThanOrEqual(44);
   });
 
-  test("3. Đủ 4 combo và cả 4 đều gồm Kho Đề Trường & Sở 2026–2027", () => {
+  test("3. Đủ 4 combo, Combo Kép ĐGNL chỉ V-ACT+H-SCA", () => {
     const { db } = buildLegacyDb();
     ensureCommercialShowroomSchema(db);
 
@@ -136,7 +136,7 @@ describe("Showroom V3 — 4 thẻ đề = 4 kỳ thi, kho sống Trường & S�
     expect(dgnlCombo).toBeDefined();
     expect(dgnlCombo!.priceVnd).toBe(449_000);
     expect(dgnlCombo!.listPriceVnd).toBe(548_000);
-    expect(dgnlCombo!.items.length).toBe(3); // V-ACT + H-SCA + Kho Đề Trường & Sở 2026–2027
+    expect(dgnlCombo!.items.length).toBe(2); // V3.1: chỉ V-ACT + H-SCA, không kèm Kho Trường & Sở
   });
 
   test("4. Học thử tức thì (InstantPreview) trả đúng câu hỏi chuyên biệt cho từng mục tiêu (V-ACT Logic/Số liệu, H-SCA 4 phần, SAT, SGK) & lưu tripwireTarget khi đặt Vé 39k", () => {

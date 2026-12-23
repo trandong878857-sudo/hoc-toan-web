@@ -10,9 +10,11 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { sql } from "drizzle-orm";
 import {
   resolveFallbackPreviewQuestionsForTarget,
-  cleanPublicExamTitle,
+  cleanLivingDdgvtTitle,
+  ddgvtExamNumber,
   runShowroomV2CatalogMigration,
   runShowroomV3LivingCatalogMigration,
+  runShowroomV31CatalogMigration,
   VERIFIED_SGK_VIDEO_COUNTS,
 } from "./showroomV2MigrationAndPreviews";
 import {
@@ -378,6 +380,7 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
   } catch {}
   runShowroomV2CatalogMigration(db);
   runShowroomV3LivingCatalogMigration(db);
+  runShowroomV31CatalogMigration(db);
   try { syncLivingGraduation2627Exams(db); } catch { /* không chặn boot nếu DB test thiếu bảng */ }
 }
 
@@ -2242,7 +2245,7 @@ export function getShowroomInstantPreview(
           INNER JOIN bank_questions bq ON bq.id = geq.bank_question_id
           WHERE geq.exam_id = ${slot.generated_exam_id}
           ORDER BY geq.position ASC
-          LIMIT 15
+          LIMIT 120
         `,
       );
 
@@ -2281,8 +2284,14 @@ export function getShowroomInstantPreview(
           sql`SELECT COUNT(*) AS cnt FROM library_exam_questions WHERE exam_id = ${slot.library_exam_id}`,
         )[0]?.cnt ?? 0;
 
-      const rawLibQs = dbAll<{
+      const isVactPreview =
+        course.target_segment === "vact_20" ||
+        String(previewTarget ?? "").trim().toLowerCase() === "vact";
+      type RawLibQ = {
         id: number;
+        exam_id: number;
+        position: number;
+        section: string;
         bank_question_id: number | null;
         question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
         level: number;
@@ -2291,20 +2300,107 @@ export function getShowroomInstantPreview(
         options_json: string;
         answer_tex: string;
         explanation_tex: string;
-      }>(
-        db,
-        sql`
-          SELECT id, bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
-                 options_json, answer_tex, explanation_tex
-          FROM library_exam_questions
-          WHERE exam_id = ${slot.library_exam_id}
-          ORDER BY position ASC
-          LIMIT 5
-        `,
-      );
-      const bankIds = rawLibQs.map((q) => q.bank_question_id).filter((id): id is number => id !== null);
+      };
+      let rawLibQs: RawLibQ[] = [];
+      try {
+        rawLibQs = isVactPreview
+          ? dbAll<RawLibQ>(
+              db,
+              sql`
+                SELECT leq.id, leq.exam_id, leq.position, COALESCE(leq.section, '') AS section,
+                       leq.bank_question_id, leq.question_type, leq.level, leq.prompt_tex,
+                       leq.shared_stem_tex, leq.options_json, leq.answer_tex, leq.explanation_tex
+                FROM course_exam_items cei
+                INNER JOIN library_exam_questions leq ON leq.exam_id = cei.library_exam_id
+                WHERE cei.course_id = ${courseId}
+                  AND cei.library_exam_id IS NOT NULL
+                  AND leq.position >= 41
+                ORDER BY cei.is_free_preview DESC, cei.slot_number ASC,
+                         CASE WHEN cei.variant_role = 'original' THEN 0 ELSE 1 END,
+                         leq.position ASC
+                LIMIT 360
+              `,
+            )
+          : dbAll<RawLibQ>(
+              db,
+              sql`
+                SELECT id, exam_id, position, COALESCE(section, '') AS section,
+                       bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
+                       options_json, answer_tex, explanation_tex
+                FROM library_exam_questions
+                WHERE exam_id = ${slot.library_exam_id}
+                ORDER BY position ASC
+                LIMIT 120
+              `,
+            );
+      } catch {
+        // DB test cũ chưa có cột section: V-ACT cắt theo vị trí phần Toán của đề 120 câu.
+        rawLibQs = dbAll<RawLibQ>(
+          db,
+          sql`
+            SELECT id, exam_id, position, '' AS section,
+                   bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
+                   options_json, answer_tex, explanation_tex
+            FROM library_exam_questions
+            WHERE exam_id = ${slot.library_exam_id}
+              AND (${isVactPreview ? 1 : 0} = 0 OR position >= 61)
+            ORDER BY position ASC
+            LIMIT 120
+          `,
+        );
+      }
+
+      const sectionKey = (q: RawLibQ) =>
+        String(q.section ?? "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/gi, "d")
+          .toLowerCase();
+      const candidates = isVactPreview
+        ? rawLibQs.filter((q) => {
+            const sec = sectionKey(q);
+            if (!sec) return q.position >= 61;
+            if (sec.includes("tieng viet") || sec.includes("tieng anh") || sec.includes("ngon ngu")) return false;
+            if (sec.includes("suy luan khoa hoc")) return false;
+            return (
+              sec.includes("toan hoc") ||
+              sec.includes("logic") ||
+              sec.includes("so lieu") ||
+              sec.includes("phan tich")
+            );
+          })
+        : rawLibQs;
+
+      const bankIds = candidates.map((q) => q.bank_question_id).filter((id): id is number => id !== null);
       const videoMap = resolveBankQuestionSolutionVideos(db, bankIds, "preview");
-      for (const q of rawLibQs.slice(0, 5)) {
+      const hasVideo = (q: RawLibQ) => Boolean(q.bank_question_id && videoMap.has(q.bank_question_id));
+      const picked: RawLibQ[] = [];
+      const take = (rows: RawLibQ[], max: number) => {
+        for (const q of rows) {
+          if (picked.length >= max) break;
+          if (!picked.some((p) => p.id === q.id)) picked.push(q);
+        }
+      };
+      if (isVactPreview) {
+        // Nghiệm thu V3.1: cả 5 câu đều Toán/Logic/Số liệu và đều có video thầy giảng.
+        take(candidates.filter((q) => hasVideo(q) && sectionKey(q).includes("toan hoc")), 3);
+        take(
+          candidates.filter(
+            (q) => hasVideo(q) && (sectionKey(q).includes("logic") || sectionKey(q).includes("so lieu")),
+          ),
+          5,
+        );
+        take(candidates.filter(hasVideo), 5);
+        take(candidates.filter((q) => q.explanation_tex?.trim()), 5);
+      } else {
+        take(candidates.filter(hasVideo), 3);
+        take(
+          candidates.filter((q) => !hasVideo(q) && q.level <= 2 && q.explanation_tex?.trim()),
+          5,
+        );
+        take(candidates, 5);
+      }
+      for (const q of picked.slice(0, 5)) {
         previewQuestions.push({
           questionId: q.id,
           questionType: q.question_type,
@@ -2730,23 +2826,20 @@ function livingExamTitleOverride(row: {
   province?: string | null;
   school_year?: string | null;
 }): string {
-  let title = cleanPublicExamTitle(row.title);
-  const lower = title.toLowerCase();
-  const school = String(row.school ?? "").trim();
-  const province = String(row.province ?? "").trim();
-  if (school && !lower.includes(school.toLowerCase())) title = `${title} — ${school}`;
-  if (province && !title.toLowerCase().includes(province.toLowerCase())) title = `${title} (${province})`;
-  const year = String(row.school_year ?? "").trim();
-  const is2627 = /2026\s*[-–—/ ]\s*2027/.test(`${year} ${title}`);
-  if (is2627 && !/2026\s*[–—-]\s*2027/.test(title)) title = `${title} (2026–2027)`;
-  else if (!is2627 && year && !title.includes(year)) title = `${title} (${year.replace("-", "–")})`;
-  return title.slice(0, 240);
+  return cleanLivingDdgvtTitle(row.title, row.school, row.province);
+}
+
+function isDdgvtTitle(title: string): boolean {
+  const key = normalizeLivingExamKey(title);
+  return key.includes("ddgvt") || String(title ?? "").normalize("NFC").toUpperCase().includes("DĐGVT");
 }
 
 /**
- * Kho đề sống Tốt nghiệp 2026–2027: tự gắn mọi đề DĐGVT đã xuất bản và
- * đề Thi thử Tốt nghiệp năm học 2026–2027 vào course tn_7plus.
- * Idempotent theo library_exam_id; đề Twin khớp tên gốc vào cùng slot.
+ * Kho đề sống Trường & Sở V3.1: CHỈ đề DĐGVT/DDGVT đã xuất bản.
+ * - Gỡ mọi đề khác (HSG/Thi thử không có mã DĐGVT) khỏi course tn_7plus.
+ * - Xếp theo số DĐGVT tăng dần, slot liền mạch 1..N; Twin cùng slot với gốc.
+ * - title_override sạch NFC, không mã thô, đúng một đuôi năm học.
+ * Idempotent theo library_exam_id; đề DĐGVT mới tự nối tiếp.
  */
 export function syncLivingGraduation2627Exams(db: unknown): {
   courseId: number | null;
@@ -2754,9 +2847,17 @@ export function syncLivingGraduation2627Exams(db: unknown): {
   linkedOriginal: number;
   linkedTwin: number;
   skippedExisting: number;
+  removedNonDdgvt: number;
 } {
   ensureCommercialShowroomSchema(db);
-  const empty = { courseId: null, matched: 0, linkedOriginal: 0, linkedTwin: 0, skippedExisting: 0 };
+  const empty = {
+    courseId: null,
+    matched: 0,
+    linkedOriginal: 0,
+    linkedTwin: 0,
+    skippedExisting: 0,
+    removedNonDdgvt: 0,
+  };
   if (!tableExists(db, "courses") || !tableExists(db, "library_exams") || !tableExists(db, "course_exam_items")) {
     return empty;
   }
@@ -2767,7 +2868,7 @@ export function syncLivingGraduation2627Exams(db: unknown): {
   if (!course) return empty;
   const courseId = Number(course.id);
 
-  const rows = dbAll<{
+  type LivingRow = {
     id: number;
     title: string;
     exam_type: string;
@@ -2775,7 +2876,8 @@ export function syncLivingGraduation2627Exams(db: unknown): {
     province: string | null;
     school_year: string | null;
     status: string;
-  }>(
+  };
+  const rows = dbAll<LivingRow>(
     db,
     sql`
       SELECT id, title, COALESCE(exam_type, '') AS exam_type,
@@ -2783,125 +2885,156 @@ export function syncLivingGraduation2627Exams(db: unknown): {
       FROM library_exams
       ORDER BY id ASC
     `,
-  ).filter((row) => {
-    if (String(row.status).toLowerCase() !== "published") return false;
-    const title = String(row.title ?? "");
-    const titleKey = normalizeLivingExamKey(title);
-    const typeKey = normalizeLivingExamKey(row.exam_type ?? "");
-    const yearText = `${row.school_year ?? ""} ${title}`;
-    const isDdgvt = titleKey.includes("ddgvt") || title.toUpperCase().includes("DĐGVT");
-    const isGradMock =
-      titleKey.includes("thi thu tot nghiep") ||
-      titleKey.includes("thi thu thpt") ||
-      typeKey.includes("thi thu tot nghiep") ||
-      typeKey.includes("tot nghiep thpt");
-    const is2627 = /2026\s*[-–—/ ]\s*2027/.test(yearText);
-    return isDdgvt || (isGradMock && is2627);
-  });
+  )
+    .filter((row) => String(row.status).toLowerCase() === "published" && isDdgvtTitle(row.title))
+    .sort(
+      (a, b) =>
+        ddgvtExamNumber(a.title) - ddgvtExamNumber(b.title) ||
+        Number(isLivingTwinTitle(a.title)) - Number(isLivingTwinTitle(b.title)) ||
+        Number(a.id) - Number(b.id),
+    );
+  const rowById = new Map(rows.map((r) => [Number(r.id), r]));
 
   const existing = dbAll<{
+    id: number;
     slot_number: number;
     variant_role: string;
     library_exam_id: number | null;
+    share_link_id: number | null;
   }>(
     db,
     sql`
-      SELECT slot_number, variant_role, library_exam_id
+      SELECT id, slot_number, variant_role, library_exam_id, share_link_id
       FROM course_exam_items
       WHERE course_id = ${courseId}
       ORDER BY slot_number ASC, id ASC
     `,
   );
-  const byExamId = new Map<number, { slot: number; variant: string }>();
-  const occupied = new Set<string>();
-  let maxSlot = 0;
+
+  let removedNonDdgvt = 0;
+  const keptByExamId = new Map<number, (typeof existing)[number]>();
   for (const item of existing) {
-    const slot = Number(item.slot_number || 0);
-    maxSlot = Math.max(maxSlot, slot);
-    occupied.add(`${slot}:${item.variant_role}`);
-    if (item.library_exam_id) byExamId.set(Number(item.library_exam_id), { slot, variant: item.variant_role });
+    const examId = item.library_exam_id ? Number(item.library_exam_id) : 0;
+    if (!examId || !rowById.has(examId) || keptByExamId.has(examId)) {
+      if (item.share_link_id && tableExists(db, "exam_share_links")) {
+        try {
+          dbRun(db, sql`UPDATE exam_share_links SET enabled = 0 WHERE id = ${item.share_link_id}`);
+        } catch {}
+      }
+      dbRun(db, sql`DELETE FROM course_exam_items WHERE id = ${item.id}`);
+      removedNonDdgvt += 1;
+    } else {
+      keptByExamId.set(examId, item);
+    }
   }
 
-  const originalSlotByKey = new Map<string, number>();
-  for (const row of rows) {
-    if (isLivingTwinTitle(row.title)) continue;
-    const found = byExamId.get(Number(row.id));
-    if (found) originalSlotByKey.set(normalizeLivingExamKey(row.title), found.slot);
+  // Đưa item giữ lại về slot tạm để đánh số lại không đụng UNIQUE(course,slot,variant).
+  let temp = 10000;
+  for (const item of keptByExamId.values()) {
+    temp += 1;
+    dbRun(
+      db,
+      sql`UPDATE course_exam_items SET slot_number = ${temp}, updated_at = ${Date.now()} WHERE id = ${item.id}`,
+    );
+    item.slot_number = temp;
   }
 
   let linkedOriginal = 0;
   let linkedTwin = 0;
-  let skippedExisting = 0;
-  const nextSlot = () => {
-    maxSlot += 1;
-    if (maxSlot > 500) throw new Error("Kho đề Trường & Sở đã chạm trần 500 slot.");
-    return maxSlot;
-  };
+  const itemIdByExamId = new Map<number, number>();
+  for (const [examId, item] of keptByExamId) itemIdByExamId.set(examId, Number(item.id));
 
-  // Gắn đề gốc trước để Twin tìm đúng slot tương ứng.
-  for (const row of rows.filter((r) => !isLivingTwinTitle(r.title))) {
+  for (const row of rows) {
     const examId = Number(row.id);
-    if (byExamId.has(examId)) {
-      skippedExisting += 1;
-      continue;
-    }
-    const slot = nextSlot();
-    linkExamToCoursePackSlot(db, {
+    if (itemIdByExamId.has(examId)) continue;
+    temp += 1;
+    const linked = linkExamToCoursePackSlot(db, {
       courseId,
-      slotNumber: slot,
-      variantRole: "original",
+      slotNumber: temp,
+      variantRole: isLivingTwinTitle(row.title) ? "twin" : "original",
       sourceKind: "library",
       examId,
       titleOverride: livingExamTitleOverride(row),
       durationMinutes: 90,
       examFlavor: "tn_thpt",
     });
-    byExamId.set(examId, { slot, variant: "original" });
-    occupied.add(`${slot}:original`);
-    originalSlotByKey.set(normalizeLivingExamKey(row.title), slot);
-    linkedOriginal += 1;
+    itemIdByExamId.set(examId, linked.slotItemId);
+    if (isLivingTwinTitle(row.title)) linkedTwin += 1;
+    else linkedOriginal += 1;
   }
 
+  // Ghép Twin vào cùng slot gốc; Twin mồ côi thành một slot original riêng.
+  const originalByKey = new Map<string, LivingRow>();
+  for (const row of rows) {
+    if (!isLivingTwinTitle(row.title)) originalByKey.set(normalizeLivingExamKey(row.title), row);
+  }
+  type Unit = { original: LivingRow; twin?: LivingRow };
+  const units: Unit[] = [];
+  const unitByOriginalId = new Map<number, Unit>();
+  for (const row of rows.filter((r) => !isLivingTwinTitle(r.title))) {
+    const unit = { original: row };
+    units.push(unit);
+    unitByOriginalId.set(Number(row.id), unit);
+  }
   for (const row of rows.filter((r) => isLivingTwinTitle(r.title))) {
-    const examId = Number(row.id);
-    if (byExamId.has(examId)) {
-      skippedExisting += 1;
-      continue;
-    }
-    const baseSlot = originalSlotByKey.get(normalizeLivingExamKey(row.title));
-    if (baseSlot && !occupied.has(`${baseSlot}:twin`)) {
-      linkExamToCoursePackSlot(db, {
-        courseId,
-        slotNumber: baseSlot,
-        variantRole: "twin",
-        sourceKind: "library",
-        examId,
-        titleOverride: livingExamTitleOverride(row),
-        durationMinutes: 90,
-        examFlavor: "tn_thpt",
-      });
-      occupied.add(`${baseSlot}:twin`);
-      linkedTwin += 1;
-    } else {
-      // Không tìm thấy gốc tương ứng: vẫn mở cho học sinh ở slot riêng, không giấu đề.
-      const slot = nextSlot();
-      linkExamToCoursePackSlot(db, {
-        courseId,
-        slotNumber: slot,
-        variantRole: "original",
-        sourceKind: "library",
-        examId,
-        titleOverride: livingExamTitleOverride(row),
-        durationMinutes: 90,
-        examFlavor: "tn_thpt",
-      });
-      occupied.add(`${slot}:original`);
-      linkedOriginal += 1;
-    }
-    byExamId.set(examId, { slot: baseSlot ?? maxSlot, variant: baseSlot ? "twin" : "original" });
+    const base = originalByKey.get(normalizeLivingExamKey(row.title));
+    const unit = base ? unitByOriginalId.get(Number(base.id)) : undefined;
+    if (unit && !unit.twin) unit.twin = row;
+    else units.push({ original: row });
   }
+  units.sort(
+    (a, b) =>
+      ddgvtExamNumber(a.original.title) - ddgvtExamNumber(b.original.title) ||
+      Number(a.original.id) - Number(b.original.id),
+  );
+  if (units.length > 500) throw new Error("Kho đề Trường & Sở đã chạm trần 500 slot.");
 
-  return { courseId, matched: rows.length, linkedOriginal, linkedTwin, skippedExisting };
+  const now = Date.now();
+  units.forEach((unit, idx) => {
+    const slot = idx + 1;
+    const assign = (row: LivingRow, variant: "original" | "twin") => {
+      const itemId = itemIdByExamId.get(Number(row.id));
+      if (!itemId) return;
+      dbRun(
+        db,
+        sql`
+          UPDATE course_exam_items
+          SET slot_number = ${slot}, variant_role = ${variant},
+              title_override = ${livingExamTitleOverride(row)},
+              duration_minutes = 90, exam_flavor = 'tn_thpt', updated_at = ${now}
+          WHERE id = ${itemId}
+        `,
+      );
+      const shareLinkId = dbAll<{ share_link_id: number | null }>(
+        db,
+        sql`SELECT share_link_id FROM course_exam_items WHERE id = ${itemId} LIMIT 1`,
+      )[0]?.share_link_id;
+      if (shareLinkId && tableExists(db, "exam_share_links")) {
+        try {
+          dbRun(
+            db,
+            sql`
+              UPDATE exam_share_links
+              SET enabled = 1, required_course_id = ${courseId},
+                  formula_gate_mode = 'recommended', duration_minutes = 90
+              WHERE id = ${shareLinkId}
+            `,
+          );
+        } catch {}
+      }
+    };
+    assign(unit.original, "original");
+    if (unit.twin) assign(unit.twin, "twin");
+  });
+
+  return {
+    courseId,
+    matched: rows.length,
+    linkedOriginal,
+    linkedTwin,
+    skippedExisting: keptByExamId.size,
+    removedNonDdgvt,
+  };
 }
 
 /**

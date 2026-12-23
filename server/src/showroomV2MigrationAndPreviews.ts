@@ -286,6 +286,69 @@ export function cleanPublicExamTitle(rawTitle: string): string {
     .trim();
 }
 
+function livingTitleKey(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/\bso\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function ddgvtExamNumber(rawTitle: string): number {
+  const m = String(rawTitle ?? "").normalize("NFC").match(/(?:DĐGVT|DDGVT)\s*(\d{1,3})/i);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+/** V3.1: tên hiển thị sạch cho kho Trường & Sở — NFC, bỏ mã DĐGVT thô, một đuôi năm học. */
+export function cleanLivingDdgvtTitle(
+  rawTitle: string,
+  school?: string | null,
+  province?: string | null,
+): string {
+  let title = cleanPublicExamTitle(String(rawTitle ?? "").normalize("NFC"));
+  title = title
+    .replace(/^\s*(?:DĐGVT|DDGVT)\s*\d{1,3}\s*(?:Mã\s*\d+)?\s*[.\-–—:]?\s*/i, "")
+    .replace(/\bKSCLTHCS\b/gi, "KSCL THCS")
+    .replace(/\bTHCSTHPT\b/gi, "THCS - THPT")
+    .replace(/\bTHCS\s*,\s*THPT\b/gi, "THCS - THPT")
+    .replace(/\bTHCS\s*-\s*THPT\b/gi, "THCS - THPT")
+    .replace(/\bTHCS\s+THPT\b/gi, "THCS - THPT")
+    .replace(/\bTTHPT\b/gi, "THPT")
+    .replace(/\bTPHCM\b/gi, "TP.HCM")
+    .replace(/\bTP\s+HCM\b/gi, "TP.HCM")
+    .replace(/\b(?:GHK1|GHKI|GK1)\b/gi, "Giữa HK1")
+    .replace(/\bNgày\s+(\d{1,2})\s+(\d{1,2})\b/gi, "Ngày $1/$2")
+    .replace(/\s*[.\-–—:]\s*/g, (m, offset) => {
+      // Chỉ chuẩn hoá dấu chấm dính sau viết tắt ở đầu cụm; giữ dấu câu còn lại gọn.
+      return offset < 30 && m.includes(".") ? " " : m;
+    });
+  // Bỏ mọi đuôi năm học lặp, kể cả "(2026–2027)" do bản cũ tự gắn.
+  for (let i = 0; i < 4; i++) {
+    const next = title
+      .replace(/\s*(?:[—\-–]\s*)?\(?\s*(?:Năm(?:\s+học)?\s*)?2026\s*[-–—/ ]\s*2027\s*\)?\s*$/i, "")
+      .replace(/\s*(?:Năm(?:\s+học)?\s*)?2027\s*$/i, "")
+      .trim();
+    if (next === title) break;
+    title = next;
+  }
+  title = title.replace(/\s{2,}/g, " ").replace(/[\s.\-–—:]+$/g, "").trim();
+  if (/^KSCL\b/i.test(title)) title = `Đề ${title}`;
+  const titleKey = livingTitleKey(title);
+  const schoolText = String(school ?? "").normalize("NFC").trim();
+  if (schoolText && !titleKey.includes(livingTitleKey(schoolText))) {
+    title = `${title} — ${schoolText}`;
+  }
+  const provinceText = String(province ?? "").normalize("NFC").trim();
+  if (provinceText && !livingTitleKey(title).includes(livingTitleKey(provinceText))) {
+    title = `${title} (${provinceText})`;
+  }
+  return `${title} — Năm học 2026–2027`.normalize("NFC").slice(0, 240);
+}
+
 /**
  * Migration tự động, idempotent 100% trên SQLite (app.db):
  * - Nâng cấp Vé 39k sang mô hình chọn rõ 1 trong 5 kỳ thi (thêm cột orders.tripwire_target).
@@ -769,7 +832,7 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         slug: "combo-kep-dgnl-vact-hsca",
         title: "Combo Kép ĐGNL Phía Nam: 20 Đề V-ACT ĐHQG + 20 Đề H-SCA ĐH Sư Phạm",
         subtitle:
-          "Gồm Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục, 20 đề Đánh Giá Năng Lực ĐHQG TP.HCM và 20 đề Toán Chuyên Biệt ĐH Sư Phạm TP.HCM.",
+          "Dành cho học sinh Lớp 12 phía Nam dự thi đồng thời cả 2 kỳ Đánh giá năng lực lớn nhất: Trọn bộ 20 đề ĐHQG TP.HCM (V-ACT) và 20 đề Toán chuyên biệt ĐH Sư phạm TP.HCM (H-SCA).",
         badge: "COMBO KÉP ĐGNL PHÍA NAM",
         price: 449000,
         order: 2,
@@ -830,13 +893,13 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         );
       }
       if (tnLive) {
-        // Cả 4 combo theo phiếu đều bao gồm kho đề sống Trường & Sở 2026–2027.
+        // Combo TN/Về đích/Toàn diện gồm kho sống; Combo Kép ĐGNL chỉ V-ACT + H-SCA (V3.1).
         dbRunSafe(
           db,
           sql`
             INSERT OR IGNORE INTO product_bundle_items (bundle_id, course_id, granted_tier)
             SELECT id, ${tnLive}, 'advanced' FROM product_bundles
-            WHERE slug IN ('combo-kep-tn-dgnl', 'combo-kep-dgnl-vact-hsca', 'combo-ve-dich-75-tn', 'combo-toan-dien-2k9')
+            WHERE slug IN ('combo-kep-tn-dgnl', 'combo-ve-dich-75-tn', 'combo-toan-dien-2k9')
           `,
         );
       }
@@ -863,5 +926,71 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
     );
   } catch {
     // Fail-safe: không chặn server boot; flag chưa ghi nên lần khởi động sau sẽ thử lại.
+  }
+}
+
+/**
+ * V3.1 (23/12/2026): Combo Kép ĐGNL 449k chỉ gồm V-ACT (#24) + H-SCA (#30),
+ * gỡ kho Trường & Sở (#22) bị V3 gắn thừa và chuẩn hoá subtitle.
+ */
+export function runShowroomV31CatalogMigration(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return;
+  try {
+    dbRunSafe(
+      db,
+      sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+    );
+    const done = dbAllSafe<{ flag_key: string }>(
+      db,
+      sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key = 'showroom_v31_ddgvt_only_preview_combo_2026_12_23' LIMIT 1`,
+    );
+    if (done.length > 0) return;
+    const now = Date.now();
+    dbRunSafe(
+      db,
+      sql`
+        UPDATE product_bundles
+        SET subtitle = 'Dành cho học sinh Lớp 12 phía Nam dự thi đồng thời cả 2 kỳ Đánh giá năng lực lớn nhất: Trọn bộ 20 đề ĐHQG TP.HCM (V-ACT) và 20 đề Toán chuyên biệt ĐH Sư phạm TP.HCM (H-SCA).',
+            price_vnd = 449000, list_price_vnd = 548000, updated_at = ${now}
+        WHERE slug = 'combo-kep-dgnl-vact-hsca'
+      `,
+    );
+    if (tableExistsSafe(db, "product_bundle_items")) {
+      const bundle = dbAllSafe<{ id: number }>(
+        db,
+        sql`SELECT id FROM product_bundles WHERE slug = 'combo-kep-dgnl-vact-hsca' LIMIT 1`,
+      )[0];
+      if (bundle) {
+        // Gỡ mọi course không phải V-ACT/H-SCA (đặc biệt tn_7plus kho Trường & Sở).
+        dbRunSafe(
+          db,
+          sql`
+            DELETE FROM product_bundle_items
+            WHERE bundle_id = ${bundle.id}
+              AND course_id NOT IN (
+                SELECT id FROM courses
+                WHERE owner_id = 0 AND storefront_shelf = 'exam_10_10'
+                  AND target_segment IN ('vact_20', 'hsca_10_10')
+              )
+          `,
+        );
+        dbRunSafe(
+          db,
+          sql`
+            INSERT OR IGNORE INTO product_bundle_items (bundle_id, course_id, granted_tier)
+            SELECT ${bundle.id}, id, 'advanced' FROM courses
+            WHERE owner_id = 0 AND storefront_shelf = 'exam_10_10'
+              AND target_segment IN ('vact_20', 'hsca_10_10')
+          `,
+        );
+      }
+    }
+    dbRunSafe(
+      db,
+      sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v31_ddgvt_only_preview_combo_2026_12_23', ${now})`,
+    );
+  } catch {
+    // Fail-safe: không chặn boot; flag chưa ghi nên lần sau thử lại.
   }
 }
