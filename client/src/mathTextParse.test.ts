@@ -149,6 +149,20 @@ describe("MathText & AdaptiveWrongHelp LaTeX leak protection", () => {
     assertAllMathRendersWithKatex(casesStr);
   });
 
+  test("TikZ \\node inside @@TIKZ@@ survives newline normalization intact", () => {
+    const tikz = String.raw`@@TIKZ@@\begin{tikzpicture}\draw (0,0) rectangle (10.5,1.4);\node at (0.65,1.05) {$x$};\node at (0.65,0.35) {$y'$};\end{tikzpicture}@@/TIKZ@@`;
+    expect(normalizeEscapedNewlines(tikz)).toBe(tikz);
+    const segs = parseMathTextSegments(tikz, false);
+    const tikzSegs = segs.filter((seg) => seg.kind === "tikz");
+    expect(tikzSegs).toHaveLength(1);
+    expect(tikzSegs[0]!.value).toContain(String.raw`\node at (0.65,1.05)`);
+    expect(tikzSegs[0]!.value).not.toContain("\node");
+    // Các lệnh \n... còn lại trong danh sách bảo vệ cũng giữ nguyên
+    for (const cmd of ["newcommand", "newcount", "newdimen", "newlength", "newpage", "null", "num"]) {
+      expect(normalizeEscapedNewlines(`\\${cmd} x`)).toBe(`\\${cmd} x`);
+    }
+  });
+
   test("stripChoiceLabelPrefix removes duplicated option labels like A. A. 2 and C. C. 3", () => {
     expect(stripChoiceLabelPrefix("A. 2", "multiple_choice")).toBe("2");
     expect(stripChoiceLabelPrefix("A. A. 2", "multiple_choice")).toBe("2");

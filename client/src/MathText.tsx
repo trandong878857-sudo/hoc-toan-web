@@ -45,7 +45,7 @@ function findClosing(value: string, from: number, closing: string) {
 }
 
 const LATEX_N_COMMAND_RE =
-  /^(?:nabla|natural|ncong|nearrow|neg|neq|ne|nexists|ngeq|ngeqq|ngeqslant|ngtr|ni|nleftarrow|nLeftarrow|nleftrightarrow|nLeftrightarrow|nleq|nleqq|nleqslant|nless|nmid|noindent|nolimits|nonumber|normalsize|notag|notin|not|nparallel|nprec|npreceq|nrightarrow|nRightarrow|nshortmid|nshortparallel|nsim|nsubseteq|nsubseteqq|nsucc|nsucceq|nsupseteq|nsupseteqq|ntriangleleft|ntrianglelefteq|ntriangleright|ntrianglerighteq|nu|nvdash|nvDash|nVdash|nVDash|nwarrow|newline)(?![A-Za-z])/;
+  /^(?:nabla|natural|ncong|nearrow|neg|neq|ne|nexists|ngeq|ngeqq|ngeqslant|ngtr|ni|nleftarrow|nLeftarrow|nleftrightarrow|nLeftrightarrow|nleq|nleqq|nleqslant|nless|nmid|noindent|nolimits|nonumber|normalsize|notag|notin|not|nparallel|nprec|npreceq|nrightarrow|nRightarrow|nshortmid|nshortparallel|nsim|nsubseteq|nsubseteqq|nsucc|nsucceq|nsupseteq|nsupseteqq|ntriangleleft|ntrianglelefteq|ntriangleright|ntrianglerighteq|nu|nvdash|nvDash|nVdash|nVDash|nwarrow|node|newcommand|newcount|newdimen|newlength|newpage|null|num|newline)(?![A-Za-z])/;
 
 /**
  * Chuyển triệt để mọi chuỗi xuống dòng thoát literal (`\n`, `\r\n`) thành xuống dòng thật `\n`
