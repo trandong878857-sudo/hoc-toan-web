@@ -50,14 +50,11 @@ function inferTargetFromCard(
   if (lower.includes("sat")) {
     return { filter: "sat_math", cta: "Ôn bộ 10+10 Đề SAT" };
   }
-  if (
-    lower.includes("v-act") ||
-    lower.includes("vact") ||
-    lower.includes("h-sca") ||
-    lower.includes("hsca") ||
-    lower.includes("năng lực")
-  ) {
-    return { filter: "dgnl_vact_hsca", cta: "Ôn bộ 10+10 Đề ĐGNL" };
+  if (lower.includes("h-sca") || lower.includes("hsca") || lower.includes("chuyên biệt") || lower.includes("sư phạm")) {
+    return { filter: "hsca_10_10", cta: "Xem Bộ 10+10 Đề H-SCA" };
+  }
+  if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) {
+    return { filter: "vact_20", cta: "Xem Trọn Bộ 20 Đề V-ACT" };
   }
   if (lower.includes("tốt nghiệp") || lower.includes("thpt")) {
     return { filter: "tn_7plus", cta: "Ôn bộ 10+10 Đề TN 7+/8.5+" };

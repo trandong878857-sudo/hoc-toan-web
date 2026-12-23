@@ -9,6 +9,8 @@ type StorefrontShelf = "none" | "tripwire" | "exam_10_10" | "sgk_sbt";
 type TargetSegment =
   | "tn_7plus"
   | "tn_85plus"
+  | "vact_20"
+  | "hsca_10_10"
   | "dgnl_vact_hsca"
   | "sat_math"
   | "sgk_10"
@@ -408,7 +410,9 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
             >
               <option value="tn_7plus">Tốt nghiệp THPT Chắc điểm 7+</option>
               <option value="tn_85plus">Tốt nghiệp THPT Bứt phá 8.5+</option>
-              <option value="dgnl_vact_hsca">ĐGNL V-ACT &amp; H-SCA Chuyên biệt</option>
+              <option value="vact_20">ĐGNL V-ACT ĐHQG TP.HCM (Trọn bộ 20 đề thật)</option>
+              <option value="hsca_10_10">ĐGNL Chuyên biệt H-SCA ĐHSP TP.HCM (10+10 đề)</option>
+              <option value="dgnl_vact_hsca">ĐGNL (Cũ / Gộp)</option>
               <option value="sat_math">Digital SAT Math</option>
               <option value="sgk_12">SGK &amp; SBT Toán 12</option>
               <option value="sgk_11">SGK &amp; SBT Toán 11</option>

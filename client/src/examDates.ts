@@ -11,7 +11,7 @@
 // - Digital SAT 2027: lịch SAT Weekend quốc tế của College Board
 //   (Đợt Xuân 06/03/2027, hạn đăng ký chuẩn 19/02/2027; tiếp theo 01/05 & 05/06/2027).
 
-export type ShowroomExamTargetFilter = "tn_7plus" | "dgnl_vact_hsca" | "sat_math";
+export type ShowroomExamTargetFilter = "tn_7plus" | "vact_20" | "hsca_10_10" | "dgnl_vact_hsca" | "sat_math" | "sgk";
 
 export type ExamCountdownEntry = {
   id: string;
@@ -50,8 +50,8 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     extraNote: "120 câu / 150 phút · Công bố điểm: 10/04/2027",
     infoUrl: "https://thinangluc.vnuhcm.edu.vn",
     infoLabel: "Cổng đăng ký V-ACT (ĐHQG-HCM)",
-    targetFilter: "dgnl_vact_hsca",
-    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
+    targetFilter: "vact_20",
+    packCtaLabel: "Xem Trọn Bộ 20 Đề V-ACT",
   },
   {
     id: "vact-2",
@@ -62,8 +62,8 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     extraNote: "Cơ hội cải thiện điểm · Công bố điểm: 05/06/2027",
     infoUrl: "https://thinangluc.vnuhcm.edu.vn",
     infoLabel: "Cổng đăng ký V-ACT (ĐHQG-HCM)",
-    targetFilter: "dgnl_vact_hsca",
-    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
+    targetFilter: "vact_20",
+    packCtaLabel: "Xem Trọn Bộ 20 Đề V-ACT",
   },
   {
     id: "hsca",
@@ -75,8 +75,8 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     extraNote: "Môn Toán chuyên biệt · Theo dõi thông báo mở cổng",
     infoUrl: "https://dgnl.hcmue.edu.vn",
     infoLabel: "Cổng H-SCA (ĐH Sư phạm TP.HCM)",
-    targetFilter: "dgnl_vact_hsca",
-    packCtaLabel: "Ôn bộ 10+10 Đề ĐGNL",
+    targetFilter: "hsca_10_10",
+    packCtaLabel: "Xem Bộ 10+10 Đề H-SCA",
   },
   {
     id: "tot-nghiep",

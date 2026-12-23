@@ -223,15 +223,15 @@ describe("Phase 1–2–3 Commercial Showroom, 10+10 Twin Exams & 2-Tier SGK/SBT
     const { db } = createTestDb();
     // Khách thường chưa thấy gói draft
     const publicCat = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(publicCat.examPacks.length).toBe(4);
+    expect(publicCat.examPacks.length).toBe(5);
 
     // Owner thấy đủ kệ hàng mẫu đúng thang giá 5 bậc
     const adminCat = getPublicShowroomCatalog(db, { ownerPreview: true });
     expect(adminCat.tripwireCard?.priceVnd).toBe(39000);
-    expect(adminCat.examPacks.map((p) => p.priceVnd)).toEqual([199000, 249000, 299000, 399000]);
+    expect(adminCat.examPacks.map((p) => p.priceVnd)).toEqual([199000, 249000, 299000, 249000, 399000]);
     expect(adminCat.twoTierCourses[0]?.priceVnd).toBe(249000);
     expect(adminCat.twoTierCourses[0]?.advancedPriceVnd).toBe(399000);
-    expect(adminCat.bundles.map((b) => b.priceVnd)).toEqual([399000, 499000, 649000]);
+    expect(adminCat.bundles.map((b) => b.priceVnd)).toEqual([399000, 449000, 499000, 649000]);
 
     // Lưu ngân hàng ở Compliance tự đồng bộ sang teacher_payment_instructions(teacher_id=0)
     saveSiteComplianceConfig(db, {

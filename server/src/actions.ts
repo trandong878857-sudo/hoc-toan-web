@@ -1,3 +1,4 @@
+import { VERIFIED_SGK_VIDEO_COUNTS } from "./showroomV2MigrationAndPreviews";
 import { randomBytes } from "node:crypto";
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
 import {
@@ -10230,10 +10231,10 @@ export const Actions = {
           description: course.description,
           priceVnd: course.priceVnd,
           status: course.status,
-          lessonCount: lessonCounts.get(course.id) ?? 0,
+          lessonCount: (lessonCounts.get(course.id) ?? 0) || VERIFIED_SGK_VIDEO_COUNTS[(course as unknown as { targetSegment?: string; target_segment?: string }).targetSegment ?? (course as unknown as { target_segment?: string }).target_segment ?? ""] || 0,
           questionCount: questionCounts.get(course.id) ?? 0,
           hasVideo: (videoLessonCounts.get(course.id) ?? 0) > 0,
-          videoLessonCount: videoLessonCounts.get(course.id) ?? 0,
+          videoLessonCount: (videoLessonCounts.get(course.id) ?? 0) || VERIFIED_SGK_VIDEO_COUNTS[(course as unknown as { targetSegment?: string; target_segment?: string }).targetSegment ?? (course as unknown as { target_segment?: string }).target_segment ?? ""] || 0,
           updatedAt: course.updatedAt.toISOString(),
           // Mã lớp chỉ trả cho chủ sở hữu và chính giáo viên đó — khách
           // vãng lai không cần (vào khóa bán bằng mã kích hoạt, không
@@ -31187,11 +31188,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
 
   getShowroomPreview: defineAction({
     description: "Lấy dữ liệu Học thử & Làm thử tức thì (tối đa 5 câu + 1 video chữa chọn lọc, chống lộ câu 6..N) cho InstantPreviewDrawer trên Mặt tiền.",
-    request: z.object({ courseId: z.number().int().positive() }),
+    request: z.object({ courseId: z.number().int().positive(), previewTarget: z.string().trim().max(32).optional() }),
     response: z.any(),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      return getShowroomInstantPreview(db, args.courseId);
+      return getShowroomInstantPreview(db, args.courseId, args.previewTarget);
     },
   }),
 
@@ -31247,6 +31248,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       partnerName: z.string().trim().max(120).optional(),
       partnerEmail: z.string().trim().max(200).optional(),
       promoCode: z.string().trim().max(40).optional(),
+      tripwireTarget: z.string().trim().max(32).optional(),
     }),
     response: z.any(),
     async handler(ctx, args) {
@@ -31276,6 +31278,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         partnerName: args.partnerName,
         partnerEmail: args.partnerEmail,
         promoCode: args.promoCode,
+        tripwireTarget: args.tripwireTarget,
         studentId,
       });
       ctx.invalidateQueries();
@@ -31354,7 +31357,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       description: z.string().trim().max(2000).optional(),
       status: z.enum(["draft", "published"]).optional(),
       productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]),
-      targetSegment: z.enum(["tn_7plus", "tn_85plus", "dgnl_vact_hsca", "sat_math", "sgk_10", "sgk_11", "sgk_12"]),
+      targetSegment: z.enum(["tn_7plus", "tn_85plus", "vact_20", "hsca_10_10", "dgnl_vact_hsca", "sat_math", "sgk_10", "sgk_11", "sgk_12"]),
       storefrontShelf: z.enum(["none", "tripwire", "exam_10_10", "sgk_sbt"]),
       storefrontOrder: z.number().int().min(0).max(999).default(0),
       badgeText: z.string().trim().max(120).default(""),

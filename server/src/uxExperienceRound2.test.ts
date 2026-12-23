@@ -156,17 +156,17 @@ describe("UX Experience Round 2 — 13-Item Verification Suite", () => {
     const { sqlite, db } = createRound2TestDb();
     const publicCat = getPublicShowroomCatalog(db, { ownerPreview: false });
     expect(publicCat.tripwireCard?.priceVnd).toBe(39000);
-    expect(publicCat.examPacks.length).toBe(4);
+    expect(publicCat.examPacks.length).toBe(5);
     expect(publicCat.twoTierCourses.length).toBe(3);
-    expect(publicCat.bundles.length).toBe(3);
+    expect(publicCat.bundles.length).toBe(4);
 
     // Khi Admin chủ động ẩn 1 gói về draft + admin_unpublished = 1 thì khách không thấy, Admin vẫn thấy
     const firstPackId = publicCat.examPacks[0]!.id;
     sqlite.exec(`UPDATE courses SET status = 'draft', admin_unpublished = 1 WHERE id = ${firstPackId}`);
     const afterHidePublic = getPublicShowroomCatalog(db, { ownerPreview: false });
-    expect(afterHidePublic.examPacks.length).toBe(3);
+    expect(afterHidePublic.examPacks.length).toBe(4);
     const afterHideOwner = getPublicShowroomCatalog(db, { ownerPreview: true });
-    expect(afterHideOwner.examPacks.length).toBe(4);
+    expect(afterHideOwner.examPacks.length).toBe(5);
   });
 
   test("Row 13: Strict Exam Library filter blocks generic school='' leakage & supports 9 sort modes", () => {

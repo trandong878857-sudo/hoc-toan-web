@@ -9,6 +9,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
+  resolveFallbackPreviewQuestionsForTarget,
+  runShowroomV2CatalogMigration,
+  VERIFIED_SGK_VIDEO_COUNTS,
+} from "./showroomV2MigrationAndPreviews";
+import {
   assertCompliancePaymentAllowed,
   getSiteComplianceConfig,
   REVIEW_PAYMENT_BLOCK_MESSAGE,
@@ -29,6 +34,8 @@ export type ProductKind = "tripwire_pack" | "exam_pack" | "course_2tier";
 export type TargetSegment =
   | "tn_7plus"
   | "tn_85plus"
+  | "vact_20"
+  | "hsca_10_10"
   | "dgnl_vact_hsca"
   | "sat_math"
   | "sgk_10"
@@ -367,6 +374,7 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
       dbRun(db, sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('phase3_showroom_default_published_v1', ${Date.now()})`);
     }
   } catch {}
+  runShowroomV2CatalogMigration(db);
 }
 
 /**
@@ -1261,6 +1269,7 @@ export function createShowroomOrder(
     partnerName?: string;
     partnerEmail?: string;
     promoCode?: string;
+    tripwireTarget?: string | null;
     studentId?: number | null;
     nowMs?: number;
   },
@@ -1345,6 +1354,9 @@ export function createShowroomOrder(
   );
 
   const orderId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+  if (orderId > 0 && opts.tripwireTarget) {
+    try { dbRun(db, sql`UPDATE orders SET tripwire_target = ${String(opts.tripwireTarget).trim().slice(0, 32)} WHERE id = ${orderId}`); } catch {}
+  }
   const bank = resolveUnifiedOwnerBank(db);
   const qrPayload = bank.configured
     ? buildVietQrPayload({
@@ -2076,9 +2088,9 @@ export function getPublicShowroomCatalog(
       earlyUpgradeDays: c.early_upgrade_days || 14,
       duoPriceVnd: c.duo_price_vnd || 0,
       status: c.status,
-      originalExamCount: origCnt || (c.product_kind === "tripwire_pack" ? 2 : 10),
-      twinExamCount: twinCnt || (c.product_kind === "tripwire_pack" ? 2 : 10),
-      lessonCount: lessonCnt,
+      originalExamCount: origCnt || (c.product_kind === "tripwire_pack" ? 2 : c.target_segment === "vact_20" ? 20 : 10),
+      twinExamCount: c.target_segment === "vact_20" ? 0 : (twinCnt || (c.product_kind === "tripwire_pack" ? 2 : 10)),
+      lessonCount: lessonCnt > 0 ? lessonCnt : (VERIFIED_SGK_VIDEO_COUNTS[c.target_segment] ?? 0),
       enrolledTier: enrollmentMap.get(c.id) ?? null,
     };
   });
@@ -2166,6 +2178,7 @@ export interface ShowroomPreviewQuestion {
 export function getShowroomInstantPreview(
   db: unknown,
   courseId: number,
+  previewTarget?: string,
 ): {
   courseId: number;
   title: string;
@@ -2175,9 +2188,9 @@ export function getShowroomInstantPreview(
   previewQuestions: ShowroomPreviewQuestion[];
 } {
   ensureCommercialShowroomSchema(db);
-  const course = dbAll<{ id: number; title: string; product_kind: ProductKind }>(
+  const course = dbAll<{ id: number; title: string; product_kind: ProductKind; target_segment?: string }>(
     db,
-    sql`SELECT id, title, product_kind FROM courses WHERE id = ${courseId} LIMIT 1`,
+    sql`SELECT id, title, product_kind, target_segment FROM courses WHERE id = ${courseId} LIMIT 1`,
   )[0];
   if (!course) throw new Error("Không tìm thấy gói học cần xem thử.");
 
@@ -2357,13 +2370,17 @@ export function getShowroomInstantPreview(
     }
   }
 
+  const finalPreviewQuestions =
+    previewQuestions.length > 0
+      ? previewQuestions.slice(0, 5)
+      : resolveFallbackPreviewQuestionsForTarget(previewTarget || course.target_segment);
   return {
     courseId: course.id,
     title: course.title,
     productKind: course.product_kind,
     sampleLessonVideoUrl,
-    totalQuestionsInFullPack: Math.max(totalInPack, previewQuestions.length),
-    previewQuestions: previewQuestions.slice(0, 5),
+    totalQuestionsInFullPack: Math.max(totalInPack, finalPreviewQuestions.length),
+    previewQuestions: finalPreviewQuestions,
   };
 }
 
@@ -2384,6 +2401,7 @@ export function getCourseCommercialWorkspace(
     title: string;
     grade: string;
     product_kind: ProductKind;
+    target_segment?: string;
     price_vnd: number;
     advanced_price_vnd: number;
     early_upgrade_diff_vnd: number;
@@ -2593,6 +2611,7 @@ export function getCourseCommercialWorkspace(
     courseId: course.id,
     title: course.title,
     productKind: course.product_kind,
+    targetSegment: course.target_segment ?? "",
     enrolled,
     enrolledTier,
     upgradeOffer:

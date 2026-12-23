@@ -11,18 +11,21 @@ import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
 import { formatActionError, toast } from "./Toast";
 
-const moneyFmt = new Intl.NumberFormat("vi-VN", {
-  style: "currency",
-  currency: "VND",
-  maximumFractionDigits: 0,
-});
-
 const fmtVndPlain = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
 
 const BUYER_EMAIL_CACHE_KEY = "ht-showroom-buyer-email";
 
 type CourseTier = "basic" | "advanced";
-type TargetFilter = "all" | "tn_7plus" | "dgnl_vact_hsca" | "sat_math" | "sgk";
+type CompassGrade = "all" | "10" | "11" | "12";
+type TargetFilter =
+  | "all"
+  | "sgk"
+  | "tn_7plus"
+  | "vact_20"
+  | "hsca_10_10"
+  | "dgnl_vact_hsca"
+  | "sat_math";
+type TripwireTargetKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
 
 export interface ShowroomCourseCard {
   id: number;
@@ -72,6 +75,109 @@ type CheckoutTarget = {
   basePriceVnd: number;
   duoPriceVnd: number;
   gradeHint: string;
+  tripwireTarget?: TripwireTargetKey;
+};
+
+const COMPASS_GRADES: Array<{ id: CompassGrade; label: string; sub: string }> = [
+  { id: "all", label: "Tất cả khối", sub: "Lớp 10 · 11 · 12" },
+  { id: "10", label: "Lớp 10", sub: "2K11 · Xây gốc SGK" },
+  { id: "11", label: "Lớp 11", sub: "2K10 · Bứt phá & SAT" },
+  { id: "12", label: "Lớp 12 / 2K9", sub: "TN · V-ACT · H-SCA" },
+];
+
+const COMPASS_GOALS: Array<{ id: TargetFilter; label: string; pillLabel: string }> = [
+  { id: "all", label: "Xem toàn bộ các kệ", pillLabel: "Tất cả kệ hàng" },
+  { id: "sgk", label: "🏫 Điểm cao Giữa kỳ & Học kỳ trên lớp", pillLabel: "🏫 Học kỳ & SGK 10–11–12" },
+  { id: "tn_7plus", label: "🎓 Thi Tốt nghiệp THPT 7+ & 8.5+", pillLabel: "🎓 Tốt nghiệp THPT 2027" },
+  { id: "vact_20", label: "🧭 ĐGNL V-ACT ĐHQG TP.HCM (20 Đề)", pillLabel: "🧭 V-ACT ĐHQG (20 Đề)" },
+  { id: "hsca_10_10", label: "🏛️ ĐGNL Chuyên biệt H-SCA ĐHSP", pillLabel: "🏛️ H-SCA ĐHSP (10+10)" },
+  { id: "sat_math", label: "🌎 Digital SAT Math Quốc tế 750+", pillLabel: "🌎 Digital SAT Math" },
+];
+
+const TRIPWIRE_TARGETS: Record<
+  TripwireTargetKey,
+  {
+    key: TripwireTargetKey;
+    shortTab: string;
+    badge: string;
+    title: string;
+    desc: string;
+    unitText: string;
+    gradeHint: string;
+  }
+> = {
+  tn: {
+    key: "tn",
+    shortTab: "🎓 Tốt nghiệp THPT",
+    badge: "KỲ THI TỐT NGHIỆP THPT 2027",
+    title: "Vé Thi Thử 7 Ngày — Tốt Nghiệp THPT 2027 (2 Đề Chuẩn + Video Gỡ Bẫy + 2 Đề Đổi Số 1–1)",
+    desc: "Làm thử 2 đề chuẩn cấu trúc 3 phần mới của Bộ GD&ĐT bấm giờ 90 phút, xem video thầy gỡ bẫy Đúng/Sai & 4 ô Trả lời ngắn rồi khóa chắc phản xạ bằng 2 đề tương tự đổi số 1–1.",
+    unitText: "9.750đ / đề · Hoàn 100% vào Ví",
+    gradeHint: "12",
+  },
+  vact: {
+    key: "vact",
+    shortTab: "🧭 V-ACT ĐHQG-HCM",
+    badge: "KỲ THI ĐGNL ĐHQG TP.HCM (V-ACT)",
+    title: "Vé Thi Thử 7 Ngày — ĐGNL V-ACT ĐHQG TP.HCM (2 Đề 120 Câu Thật + 14 Video Toán · Logic · Số Liệu)",
+    desc: "Thử sức đề V-ACT 120 câu / 150 phút thật trước khi mở trọn bộ 20 đề: kèm 14 video 16:9 (hình TikZ & Bảng biến thiên động) giải cặn kẽ Toán tham số, Tư duy Logic và Phân tích Số liệu.",
+    unitText: "19.500đ / đề 120 câu + 14 video",
+    gradeHint: "12",
+  },
+  hsca: {
+    key: "hsca",
+    shortTab: "🏛️ H-SCA ĐHSP",
+    badge: "MÔN TOÁN CHUYÊN BIỆT ĐHSP TP.HCM (H-SCA)",
+    title: "Vé Thi Thử 7 Ngày — Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (2 Đề 40 Câu 4 Phần + Video + 2 Đề Đổi Số)",
+    desc: "Dành riêng cho thí sinh xét ĐH Sư phạm TP.HCM, Y Phạm Ngọc Thạch, ĐH Luật: đúng cấu trúc 40 câu 4 phần môn Toán độc lập (tổ hợp mệnh đề đúng & 10 câu trả lời ngắn gắn Casio V3) kèm 2 đề đổi số 1–1.",
+    unitText: "9.750đ / đề H-SCA chuẩn 4 phần",
+    gradeHint: "12",
+  },
+  sat: {
+    key: "sat",
+    shortTab: "🌎 Digital SAT Math",
+    badge: "CHỨNG CHỈ QUỐC TẾ DIGITAL SAT MATH",
+    title: "Vé Thi Thử 7 Ngày — Digital SAT Math (2 Đề Bluebook Module 1 & 2 + Video Bẫy 750+ + 2 Đề Đổi Số)",
+    desc: "Dành cho Lớp 11–12 săn chứng chỉ SAT: làm thử 2 đề tiếng Anh Toán học chuẩn 2 Module thích ứng tích hợp Desmos, xem video chiến thuật tốc độ 680–800 điểm và luyện tiếp 2 đề đổi số 1–1.",
+    unitText: "9.750đ / đề SAT Module 1 & 2",
+    gradeHint: "11",
+  },
+  sgk: {
+    key: "sgk",
+    shortTab: "🏫 Học kỳ 10–11–12",
+    badge: "ÔN GIỮA KỲ & HỌC KỲ TRÊN LỚP (TOÁN 10 · 11 · 12)",
+    title: "Vé Học Thử 7 Ngày — Phòng Học 4 Bước SGK KNTT & 2 Đề Kiểm Tra Thật Các Trường THPT",
+    desc: "Dành cho học sinh Lớp 10, 11, 12 muốn bứt tốc điểm 8–9+ trên lớp: mở Phòng học 4 bước (Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang + Chốt nhanh + Bài tập đổi số) và 2 đề trường THPT.",
+    unitText: "Trọn 7 ngày · Hoàn 100% khi mở khóa năm",
+    gradeHint: "10",
+  },
+};
+
+const AUDIENCE_BY_SEGMENT: Record<string, string> = {
+  tn_7plus:
+    "Học sinh Lớp 12 cần khóa chắc vùng 7,0–7,8 điểm an toàn, chống mất điểm oan ở mệnh đề Đúng/Sai & 4 ô Trả lời ngắn.",
+  tn_85plus:
+    "Học sinh Lớp 12 đã vững nền cơ bản, muốn chinh phục câu phân loại 8,5–9,5+ để xét tuyển các trường Đại học Top.",
+  vact_20:
+    "Thí sinh 2K9 xét tuyển Bách Khoa, KHTN, Kinh tế - Luật, CNTT (ĐHQG TP.HCM) & 100+ trường ĐH dùng điểm V-ACT cả 2 đợt.",
+  dgnl_vact_hsca:
+    "Thí sinh 2K9 xét tuyển các trường thành viên ĐHQG TP.HCM & hơn 100 trường Đại học phía Nam.",
+  hsca_10_10:
+    "Thí sinh 2K9 xét tuyển ĐH Sư phạm TP.HCM, ĐH Y khoa Phạm Ngọc Thạch, ĐH Luật TP.HCM & khối trường Sư phạm.",
+  sat_math:
+    "Học sinh Lớp 11–12 săn điểm SAT Math 750–800 để xét tuyển kết hợp quốc tế hoặc du học ngay từ đợt Xuân.",
+  sgk_12:
+    "Học sinh Lớp 12 cần nắm chắc bản chất 6 chương SGK & 3 chuyên đề để đạt 8–9+ trên lớp và xây nền thi Đại học.",
+  sgk_11:
+    "Học sinh Lớp 11 muốn giữ vững điểm Giữa kỳ / Học kỳ và không bị ngợp ở Lượng giác, Hình không gian & Đạo hàm.",
+  sgk_10:
+    "Học sinh Lớp 10 mới chuyển cấp cần xây gốc vững từ Mệnh đề, Vectơ tới Conic và làm quen câu Đúng/Sai mới.",
+};
+
+const SGK_STATS_BY_SEGMENT: Record<string, string> = {
+  sgk_12: "32 Video 16:9 phân cảnh · 32 Phiếu PDF 1 trang A4 · Khay bài tập 4 dạng & Đổi số 1–1",
+  sgk_11: "54 Video 16:9 phân cảnh · 54 Phiếu PDF 1 trang A4 · Trọn bộ 612 câu bài tập SGK & Đổi số 1–1",
+  sgk_10: "44 Video 16:9 phân cảnh · 44 Phiếu PDF 1 trang A4 · Trọn bộ 498 câu bài tập SGK & Đổi số 1–1",
 };
 
 function readCachedBuyerEmail(): string {
@@ -90,10 +196,20 @@ function saveCachedBuyerEmail(email: string): void {
 
 function segmentBadgeTone(seg: string): string {
   if (seg === "tn_85plus") return "sr-badge-indigo";
-  if (seg === "dgnl_vact_hsca") return "sr-badge-emerald";
+  if (seg === "vact_20" || seg === "dgnl_vact_hsca") return "sr-badge-emerald";
+  if (seg === "hsca_10_10") return "sr-badge-amber";
   if (seg === "sat_math") return "sr-badge-purple";
   if (seg.startsWith("sgk")) return "sr-badge-emerald";
   return "sr-badge-blue";
+}
+
+function cleanFreeExamTitleClient(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\s*[—\-·|]\s*chưa rõ mã(?:\s*đề)?/gi, "")
+    .replace(/\s*[—\-·|]\s*chưa rõ năm(?:\s*học)?/gi, "")
+    .replace(/\(\s*chưa rõ[^)]*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 export function StorefrontShowcase({
@@ -112,28 +228,50 @@ export function StorefrontShowcase({
   const compliance = usePublicComplianceConfig();
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const native = isNativeApp();
+  const [compassGrade, setCompassGrade] = useState<CompassGrade>("all");
   const [filter, setFilter] = useState<TargetFilter>("all");
+  const [tripwireTarget, setTripwireTarget] = useState<TripwireTargetKey>("vact");
+  const [freeLibTab, setFreeLibTab] = useState<"all" | "10" | "11" | "12" | "dgnl">("all");
   const [tierChoiceByCourse, setTierChoiceByCourse] = useState<Record<number, CourseTier>>({});
-  const [previewCourseId, setPreviewCourseId] = useState<number | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    courseId: number;
+    previewTarget?: TripwireTargetKey;
+    titleOverride?: string;
+  } | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<CheckoutTarget | null>(null);
   const [cachedEmail, setCachedEmail] = useState<string>(() => readCachedBuyerEmail());
 
   useEffect(() => {
     const onSelectFilter = (ev: Event) => {
-      const custom = ev as CustomEvent<{ filter?: TargetFilter; scrollToShelf?: boolean }>;
-      const next = custom.detail?.filter;
-      if (next === "all" || next === "tn_7plus" || next === "dgnl_vact_hsca" || next === "sat_math" || next === "sgk") {
+      const custom = ev as CustomEvent<{ filter?: string; scrollToShelf?: boolean }>;
+      const raw = custom.detail?.filter;
+      let next: TargetFilter | null = null;
+      if (raw === "all" || raw === "sgk" || raw === "tn_7plus" || raw === "vact_20" || raw === "hsca_10_10" || raw === "sat_math") {
+        next = raw;
+      } else if (raw === "dgnl_vact_hsca") {
+        next = "vact_20";
+      }
+      if (next) {
         setFilter(next);
-        window.requestAnimationFrame(() => {
-          window.setTimeout(() => {
-            const shelf = document.getElementById("sr-shelf-exam-10-10");
-            if (shelf) {
-              shelf.scrollIntoView({ behavior: "smooth", block: "start" });
-              shelf.classList.add("sr-shelf-highlighted");
-              window.setTimeout(() => shelf.classList.remove("sr-shelf-highlighted"), 1600);
-            }
-          }, 70);
-        });
+        if (next === "vact_20") setTripwireTarget("vact");
+        else if (next === "hsca_10_10") setTripwireTarget("hsca");
+        else if (next === "tn_7plus") setTripwireTarget("tn");
+        else if (next === "sat_math") setTripwireTarget("sat");
+        else if (next === "sgk") setTripwireTarget("sgk");
+
+        if (custom.detail?.scrollToShelf !== false) {
+          window.requestAnimationFrame(() => {
+            window.setTimeout(() => {
+              const targetElId = next === "sgk" ? "sr-shelf-sgk-sbt" : "sr-shelf-exam-10-10";
+              const shelf = document.getElementById(targetElId);
+              if (shelf) {
+                shelf.scrollIntoView({ behavior: "smooth", block: "start" });
+                shelf.classList.add("sr-shelf-highlighted");
+                window.setTimeout(() => shelf.classList.remove("sr-shelf-highlighted"), 1600);
+              }
+            }, 70);
+          });
+        }
       }
     };
     const onBuyerEmailUpdated = (ev: Event) => {
@@ -159,6 +297,29 @@ export function StorefrontShowcase({
         buyerEmail: cachedEmail || undefined,
         ownerPreview,
       }),
+  });
+
+  // Đọc danh sách đề thi thật miễn phí trên hệ thống để hiển thị cầu nối sang khóa học
+  const publicLibQuery = useQuery({
+    queryKey: ["showroom-public-free-exams"],
+    queryFn: () =>
+      (
+        api as unknown as {
+          listExamLibrary: (args: Record<string, unknown>) => Promise<{
+            exams?: Array<{
+              id: number;
+              title: string;
+              examType: string;
+              school: string;
+              schoolYear: string;
+              questionCount: number;
+              grade: string;
+            }>;
+          }>;
+        }
+      )
+        .listExamLibrary({})
+        .catch(() => ({ exams: [] })),
   });
 
   if (native || commerceMode === "hidden" || compliance.data?.enableCourseSales === false) {
@@ -190,64 +351,398 @@ export function StorefrontShowcase({
       ? Math.min(activeCreditVnd, Math.max(0, price - 30_000))
       : 0;
 
+  const prioritizeSgkShelf =
+    (compassGrade === "10" || compassGrade === "11") && (filter === "all" || filter === "sgk");
+
   const filteredExamPacks = data.examPacks.filter((c) => {
-    if (filter === "all") return true;
     if (filter === "sgk") return false;
-    if (filter === "tn_7plus") return c.targetSegment === "tn_7plus" || c.targetSegment === "tn_85plus";
+    if (filter === "all") return true;
+    if (filter === "tn_7plus") {
+      return c.targetSegment === "tn_7plus" || c.targetSegment === "tn_85plus";
+    }
+    if (filter === "vact_20") {
+      return c.targetSegment === "vact_20" || c.targetSegment === "dgnl_vact_hsca";
+    }
+    if (filter === "hsca_10_10") {
+      return c.targetSegment === "hsca_10_10";
+    }
+    if (filter === "dgnl_vact_hsca") {
+      return (
+        c.targetSegment === "vact_20" ||
+        c.targetSegment === "hsca_10_10" ||
+        c.targetSegment === "dgnl_vact_hsca"
+      );
+    }
     return c.targetSegment === filter;
   });
 
-  const filteredCourses = data.twoTierCourses.filter(() => filter === "all" || filter === "sgk");
-  const showBundles = filter === "all" || filter === "tn_7plus" || filter === "dgnl_vact_hsca";
+  const filteredCourses = data.twoTierCourses
+    .filter(() => filter === "all" || filter === "sgk" || compassGrade === "10" || compassGrade === "11")
+    .slice()
+    .sort((a, b) => {
+      const aMatch = compassGrade !== "all" && a.targetSegment === `sgk_${compassGrade}` ? -1 : 0;
+      const bMatch = compassGrade !== "all" && b.targetSegment === `sgk_${compassGrade}` ? -1 : 0;
+      return aMatch - bMatch;
+    });
+
+  const filteredBundles = data.bundles.filter((b) => {
+    if (filter === "sat_math") return false;
+    if (filter === "all") return true;
+    if (filter === "vact_20") {
+      return b.slug.includes("dgnl") || b.slug.includes("2k9");
+    }
+    if (filter === "hsca_10_10") {
+      return b.slug.includes("hsca") || b.slug.includes("dgnl");
+    }
+    if (filter === "tn_7plus") {
+      return b.slug.includes("tn") || b.slug.includes("2k9");
+    }
+    if (filter === "sgk") {
+      return b.slug.includes("ve-dich") || b.slug.includes("2k9");
+    }
+    return true;
+  });
+
+  // Tìm nhanh thẻ khóa học / gói đề để La bàn gợi ý bấm làm thử 60 giây tức thì
+  const findCourseBySegment = (seg: string): ShowroomCourseCard | undefined =>
+    [...data.examPacks, ...data.twoTierCourses].find((c) => c.targetSegment === seg);
+
+  const compassRec = (() => {
+    if (compassGrade === "10" && (filter === "all" || filter === "sgk")) {
+      const c10 = findCourseBySegment("sgk_10") ?? data.twoTierCourses[0];
+      return {
+        tag: "LỘ TRÌNH CHUẨN CHO HỌC SINH LỚP 10 (2K11)",
+        pain: "Mới lên cấp 3 dễ ngợp với Mệnh đề, Vectơ và dạng trắc nghiệm Đúng/Sai 4 ý mới trên lớp?",
+        title: c10?.title ?? "Toán 10 Kết Nối Tri Thức — Phòng Học 4 Bước Cả Năm",
+        meta: "44 Video 16:9 + Phiếu PDF 1 trang + 498 câu bài tập SGK & đổi số · Chỉ 249.000đ cả năm",
+        courseId: c10?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "sgk" as TripwireTargetKey,
+        scrollToId: "sr-shelf-sgk-sbt",
+      };
+    }
+    if (compassGrade === "11" && filter === "sat_math") {
+      const sat = findCourseBySegment("sat_math");
+      return {
+        tag: "LỘ TRÌNH SĂN CHỨNG CHỈ SỚM CHO LỚP 11 (2K10)",
+        pain: "Muốn lấy điểm SAT Math 750+ ngay từ Lớp 11 để năm Lớp 12 thảnh thơi xét tuyển Đại học?",
+        title: sat?.title ?? "Bộ 10+10 Đề Digital SAT Math Thực Chiến (Module 1 & 2)",
+        meta: "Phòng thi chuẩn Bluebook tích hợp Desmos · 399.000đ (Đôi bạn cùng bàn chỉ 349.000đ/bạn)",
+        courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "sat" as TripwireTargetKey,
+        scrollToId: "sr-shelf-exam-10-10",
+      };
+    }
+    if (compassGrade === "11" && (filter === "all" || filter === "sgk")) {
+      const c11 = findCourseBySegment("sgk_11") ?? data.twoTierCourses[0];
+      return {
+        tag: "LỘ TRÌNH CHUẨN CHO HỌC SINH LỚP 11 (2K10)",
+        pain: "Lượng giác, Giới hạn, Hình không gian vuông góc & Đạo hàm Lớp 11 rất nặng — hổng là mất gốc Lớp 12?",
+        title: c11?.title ?? "Toán 11 Kết Nối Tri Thức — Phòng Học 4 Bước Cả Năm",
+        meta: "54 Video 16:9 phân cảnh + Phiếu PDF 1 trang · 249.000đ Cơ bản SGK (Bù +150k lên SBT trong 14 ngày)",
+        courseId: c11?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "sgk" as TripwireTargetKey,
+        scrollToId: "sr-shelf-sgk-sbt",
+      };
+    }
+    if (filter === "vact_20") {
+      const vact = findCourseBySegment("vact_20") ?? findCourseBySegment("dgnl_vact_hsca");
+      return {
+        tag: "GIẢI PHÁP KHỚP 100% KỲ THI ĐGNL ĐHQG TP.HCM (V-ACT)",
+        pain: "Đề V-ACT dài 120 câu / 150 phút dễ làm em đuối giờ ở cụm Tư duy Logic và Bảng phân tích số liệu?",
+        title: vact?.title ?? "Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM Thực Chiến",
+        meta: "20 Đề V-ACT thật độc lập (2.175 câu) + 134 Video 16:9 TikZ & BBT · 299.000đ (~14.950đ/đề thật)",
+        courseId: vact?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "vact" as TripwireTargetKey,
+        scrollToId: "sr-shelf-exam-10-10",
+      };
+    }
+    if (filter === "hsca_10_10") {
+      const hsca = findCourseBySegment("hsca_10_10");
+      return {
+        tag: "GIẢI PHÁP KHỚP 100% MÔN TOÁN CHUYÊN BIỆT H-SCA ĐHSP TP.HCM",
+        pain: "Đang ôn thi ĐH Sư phạm TP.HCM, Y Phạm Ngọc Thạch, Luật nhưng sợ mua nhầm đề tổng hợp 120 câu V-ACT?",
+        title: hsca?.title ?? "Bộ 10+10 Đề Toán Chuyên Biệt H-SCA ĐHSP TP.HCM",
+        meta: "Đúng 40 câu 4 phần môn Toán độc lập + Video câu vận dụng & Casio V3 + 10 đề đổi số · 249.000đ",
+        courseId: hsca?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "hsca" as TripwireTargetKey,
+        scrollToId: "sr-shelf-exam-10-10",
+      };
+    }
+    if (filter === "tn_7plus") {
+      const tn = findCourseBySegment("tn_7plus");
+      return {
+        tag: "GIẢI PHÁP KHỚP 100% KỲ THI TỐT NGHIỆP THPT 2027",
+        pain: "Hay mất điểm oan ở mệnh đề Đúng/Sai (sai 1 ý mất nửa điểm) và làm tròn sai 4 ô Trả lời ngắn?",
+        title: "Bộ 10+10 Đề Chắc Điểm 7+ (199k) hoặc Bứt Phá 8.5+ (249k) Tốt Nghiệp THPT 2027",
+        meta: "Video chữa chọn lọc đúng câu gài bẫy vừa sức + 10 đề đổi số 1–1 khóa chắc phản xạ",
+        courseId: tn?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "tn" as TripwireTargetKey,
+        scrollToId: "sr-shelf-exam-10-10",
+      };
+    }
+    if (filter === "sat_math") {
+      const sat = findCourseBySegment("sat_math");
+      return {
+        tag: "GIẢI PHÁP KHỚP 100% KỲ THI DIGITAL SAT MATH",
+        pain: "Đọc đề tiếng Anh Toán học chậm hoặc hay sập bẫy hằng số ở Module 2 mức 700–800 điểm?",
+        title: sat?.title ?? "Bộ 10+10 Đề Digital SAT Math Thực Chiến (Module 1 & 2)",
+        meta: "Phòng thi chuẩn Bluebook tích hợp Desmos · 399.000đ trọn 20 lượt đề (Đôi bạn 349.000đ/bạn)",
+        courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "sat" as TripwireTargetKey,
+        scrollToId: "sr-shelf-exam-10-10",
+      };
+    }
+    if (filter === "sgk") {
+      const seg = compassGrade === "10" ? "sgk_10" : compassGrade === "11" ? "sgk_11" : "sgk_12";
+      const c = findCourseBySegment(seg) ?? data.twoTierCourses[0];
+      return {
+        tag: "ÔN GIỮA KỲ & HỌC KỲ TRÊN LỚP — PHÒNG HỌC 4 BƯỚC SGK & SBT",
+        pain: "Trên lớp thầy cô giảng nhanh chưa kịp ngấm, về nhà làm Sách bài tập không biết hỏi ai?",
+        title: c?.title ?? "Phòng Học 4 Bước Toán 10 · 11 · 12 Kết Nối Tri Thức",
+        meta: "130 Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang · 249.000đ cả năm (~27.000đ/tháng)",
+        courseId: c?.id ?? data.tripwireCard?.id ?? 0,
+        previewTarget: "sgk" as TripwireTargetKey,
+        scrollToId: "sr-shelf-sgk-sbt",
+      };
+    }
+
+    const vactDefault = findCourseBySegment("vact_20") ?? findCourseBySegment("tn_7plus") ?? data.examPacks[0];
+    return {
+      tag:
+        compassGrade === "12"
+          ? "GỢI Ý TỐI ƯU CHO HỌC SINH LỚP 12 (2K9)"
+          : "BẤM CHỌN KHỐI LỚP & KỲ THI Ở TRÊN ĐỂ LỌC ĐÚNG LỘ TRÌNH CỦA EM",
+      pain: "Bắt đầu ngay bằng 60 giây làm thử miễn phí hoặc mở Vé 7 ngày (39.000đ, chọn rõ kỳ thi, hoàn cọc 100%):",
+      title: "2K9 phía Nam chọn nhiều nhất: Trọn Bộ 20 Đề V-ACT + 134 Video (299k) & Bộ 10+10 Đề TN 7+ (199k)",
+      meta: "Học sinh Lớp 10 & Lớp 11 bấm chọn khối lớp bên trên để đưa Kệ Phòng học 4 bước SGK & SBT lên đầu ngay!",
+      courseId: vactDefault?.id ?? data.tripwireCard?.id ?? 0,
+      previewTarget: "vact" as TripwireTargetKey,
+      scrollToId: "sr-tripwire-ticket",
+    };
+  })();
+
+  const curTwMeta = TRIPWIRE_TARGETS[tripwireTarget];
+
+  // Chuẩn bị danh sách Đề miễn phí có gắn nhãn rõ ràng & cầu nối sang gói giải pháp
+  const curatedFreeShowcase = useMemo(() => {
+    const liveExams = (publicLibQuery.data?.exams ?? []).slice(0, 6).map((ex) => {
+      const g = String(ex.grade || "12").includes("10")
+        ? "10"
+        : String(ex.grade || "12").includes("11")
+          ? "11"
+          : "12";
+      const lower = `${ex.examType} ${ex.title}`.toLowerCase();
+      const isGrad = lower.includes("tốt nghiệp") || lower.includes("thpt");
+      return {
+        key: `lib-${ex.id}`,
+        tabGroup: g as "10" | "11" | "12" | "dgnl",
+        badge: isGrad ? "🎓 Thi thử TN THPT" : `🏫 Học kỳ · Toán ${g}`,
+        badgeCls: isGrad ? "sr-badge-indigo" : "sr-badge-emerald",
+        title: cleanFreeExamTitleClient(ex.title),
+        meta: `${ex.school ? `${ex.school} · ` : ""}${ex.questionCount} câu chuẩn cấu trúc mới`,
+        previewSeg: isGrad ? "tn_7plus" : `sgk_${g}`,
+        previewTarget: (isGrad ? "tn" : "sgk") as TripwireTargetKey,
+        bridgeLabel: isGrad
+          ? "Mở Bộ 10+10 Đề TN Chắc Điểm 7+"
+          : `Học Phòng học 4 bước Toán ${g} KNTT`,
+        bridgeFilter: (isGrad ? "tn_7plus" : "sgk") as TargetFilter,
+        bridgeGrade: g as CompassGrade,
+      };
+    });
+
+    const dgnlSamples = [
+      {
+        key: "sample-vact-01",
+        tabGroup: "dgnl" as const,
+        badge: "🧭 Đề mẫu V-ACT",
+        badgeCls: "sr-badge-emerald",
+        title: "Đề Mở Màn ĐGNL V-ACT ĐHQG TP.HCM (Toán · Logic · Số Liệu)",
+        meta: "120 câu / 150 phút · Trải nghiệm video 16:9 hình TikZ & BBT động",
+        previewSeg: "vact_20",
+        previewTarget: "vact" as TripwireTargetKey,
+        bridgeLabel: "Mở Trọn Bộ 20 Đề V-ACT + 134 Video",
+        bridgeFilter: "vact_20" as TargetFilter,
+        bridgeGrade: "12" as CompassGrade,
+      },
+      {
+        key: "sample-hsca-01",
+        tabGroup: "dgnl" as const,
+        badge: "🏛️ Đề mẫu H-SCA",
+        badgeCls: "sr-badge-amber",
+        title: "Đề Minh Họa Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Mã HSCA-01)",
+        meta: "40 câu 4 phần chuẩn ĐHSP · 16 câu tích hợp hướng dẫn Casio V3",
+        previewSeg: "hsca_10_10",
+        previewTarget: "hsca" as TripwireTargetKey,
+        bridgeLabel: "Mở Bộ 10+10 Đề H-SCA ĐHSP",
+        bridgeFilter: "hsca_10_10" as TargetFilter,
+        bridgeGrade: "12" as CompassGrade,
+      },
+    ];
+
+    const fallbackSchoolSamples =
+      liveExams.length > 0
+        ? liveExams
+        : [
+            {
+              key: "fb-780",
+              tabGroup: "10" as const,
+              badge: "🏫 Học kỳ · Toán 10",
+              badgeCls: "sr-badge-emerald",
+              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 10 — THPT Tây Ninh",
+              meta: "Năm học 2026–2027 · 20 câu chuẩn cấu trúc mới · 90 phút",
+              previewSeg: "sgk_10",
+              previewTarget: "sgk" as TripwireTargetKey,
+              bridgeLabel: "Học Phòng học 4 bước Toán 10 (44 video)",
+              bridgeFilter: "sgk" as TargetFilter,
+              bridgeGrade: "10" as CompassGrade,
+            },
+            {
+              key: "fb-784",
+              tabGroup: "11" as const,
+              badge: "🏫 Học kỳ · Toán 11",
+              badgeCls: "sr-badge-emerald",
+              title: "Đề Kiểm Tra Giữa Kỳ 1 Toán 11 — THPT Chuyên Hoàng Lê Kha",
+              meta: "Lượng giác & Dãy số · 20 câu · 90 phút",
+              previewSeg: "sgk_11",
+              previewTarget: "sgk" as TripwireTargetKey,
+              bridgeLabel: "Mở Khóa Toán 11 KNTT + SBT (54 video)",
+              bridgeFilter: "sgk" as TargetFilter,
+              bridgeGrade: "11" as CompassGrade,
+            },
+            {
+              key: "fb-814",
+              tabGroup: "12" as const,
+              badge: "🎓 Thi thử TN THPT",
+              badgeCls: "sr-badge-indigo",
+              title: "Đề Thi Thử Tốt Nghiệp THPT Môn Toán — Sở GD&ĐT Tây Ninh",
+              meta: "Chuẩn 3 phần QĐ 2308 Bộ GD&ĐT · 22 câu · 90 phút",
+              previewSeg: "tn_7plus",
+              previewTarget: "tn" as TripwireTargetKey,
+              bridgeLabel: "Mở Bộ 10+10 Đề TN Chắc Điểm 7+",
+              bridgeFilter: "tn_7plus" as TargetFilter,
+              bridgeGrade: "12" as CompassGrade,
+            },
+          ];
+
+    return [...dgnlSamples, ...fallbackSchoolSamples];
+  }, [publicLibQuery.data]);
+
+  const visibleFreeShowcase = curatedFreeShowcase.filter((item) => {
+    if (freeLibTab === "all") return true;
+    return item.tabGroup === freeLibTab;
+  });
+
+  const handleCompassGradeSelect = (g: CompassGrade) => {
+    setCompassGrade(g);
+    if (g === "10" || g === "11") {
+      if (g === "10" || (filter !== "sat_math" && filter !== "sgk")) {
+        setFilter("sgk");
+      }
+      setTripwireTarget(g === "11" && filter === "sat_math" ? "sat" : "sgk");
+      setFreeLibTab(g);
+    } else if (g === "12") {
+      if (filter === "sgk") setFilter("all");
+      setFreeLibTab("all");
+    } else {
+      setFreeLibTab("all");
+    }
+  };
+
+  const handleCompassGoalSelect = (gl: TargetFilter) => {
+    setFilter(gl);
+    if (gl === "vact_20") {
+      setTripwireTarget("vact");
+      setFreeLibTab("dgnl");
+    } else if (gl === "hsca_10_10") {
+      setTripwireTarget("hsca");
+      setFreeLibTab("dgnl");
+    } else if (gl === "tn_7plus") {
+      setTripwireTarget("tn");
+      setFreeLibTab("12");
+    } else if (gl === "sat_math") {
+      setTripwireTarget("sat");
+    } else if (gl === "sgk") {
+      setTripwireTarget("sgk");
+    }
+  };
 
   return (
-    <section className="sr-root" aria-label="Showroom lộ trình luyện đề 10+10 và khóa học SGK - SBT">
+    <section className="sr-root" aria-label="Showroom chọn lộ trình Toán 10-11-12, 20 Đề V-ACT và 10+10 Đề H-SCA">
       <style>{`
-        .sr-root { margin: 24px auto 40px; display: flex; flex-direction: column; gap: 36px; }
+        .sr-root { margin: 16px auto 40px; display: flex; flex-direction: column; gap: 36px; }
         .sr-wallet-banner { background: linear-gradient(90deg, rgba(245,158,11,0.16), rgba(16,185,129,0.15), rgba(37,99,235,0.14)); border: 1.5px solid rgba(245,158,11,0.45); border-radius: 20px; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
         .sr-wallet-coin { width: 34px; height: 34px; border-radius: 999px; background: #f59e0b; color: #ffffff; font-weight: 900; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .sr-mech-card { background: var(--surface, var(--panel, #ffffff)); border: 1px solid var(--border, rgba(148,163,184,0.28)); border-radius: 24px; padding: 20px 22px; box-shadow: 0 12px 32px rgba(15,23,42,0.05); display: flex; flex-direction: column; gap: 14px; }
-        .sr-mech-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-        .sr-mech-step { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 16px; background: rgba(148,163,184,0.08); }
-        .sr-mech-step.is-blue { background: rgba(37,99,235,0.08); border: 1px solid rgba(37,99,235,0.2); }
-        .sr-mech-step.is-emerald { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.22); }
-        .sr-mech-num { width: 28px; height: 28px; border-radius: 9px; color: #ffffff; font-weight: 800; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
-        .sr-filter-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 4px; }
-        .sr-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; }
-        .sr-pill { border: 1px solid var(--border, rgba(148,163,184,0.32)); background: var(--surface, var(--panel, #ffffff)); color: inherit; padding: 9px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 700; cursor: pointer; transition: all 0.18s ease; }
-        .sr-pill:hover { border-color: #3b82f6; }
-        .sr-pill.is-active { background: #2563eb; color: #ffffff; border-color: #2563eb; box-shadow: 0 6px 18px rgba(37,99,235,0.26); }
 
-        .sr-tripwire-hero { position: relative; overflow: hidden; border-radius: 26px; background: linear-gradient(125deg, #1d4ed8 0%, #4338ca 52%, #0f172a 100%); color: #ffffff; padding: 26px 28px; box-shadow: 0 18px 42px rgba(29,78,216,0.22); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 22px; }
+        .sr-hero-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 22px; align-items: start; }
+        .sr-stat-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+        @media (min-width: 640px) { .sr-stat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+        .sr-stat-box { background: var(--surface, var(--panel, #ffffff)); border: 1px solid var(--border, rgba(148,163,184,0.28)); border-radius: 16px; padding: 12px; }
+        .sr-stat-num { font-size: 19px; font-weight: 900; line-height: 1.15; }
+        .sr-stat-lbl { font-size: 11.5px; opacity: 0.72; margin-top: 2px; }
+
+        .sr-compass-card { background: var(--surface, var(--panel, #ffffff)); border: 2px solid rgba(37,99,235,0.72); border-radius: 26px; padding: 20px 22px; box-shadow: 0 16px 40px rgba(37,99,235,0.09); display: flex; flex-direction: column; gap: 14px; }
+        .sr-grade-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+        @media (min-width: 620px) { .sr-grade-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+        .sr-grade-btn { text-align: left; padding: 9px 12px; border-radius: 15px; border: 1px solid var(--border, rgba(148,163,184,0.32)); background: rgba(148,163,184,0.06); color: inherit; cursor: pointer; transition: all 0.16s ease; }
+        .sr-grade-btn:hover { border-color: #3b82f6; }
+        .sr-grade-btn.is-active { background: #2563eb; color: #ffffff; border-color: #2563eb; box-shadow: 0 6px 16px rgba(37,99,235,0.24); }
+        .sr-goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 7px; }
+        .sr-goal-btn { text-align: left; padding: 9px 12px; border-radius: 13px; border: 1px solid var(--border, rgba(148,163,184,0.3)); background: rgba(148,163,184,0.05); color: inherit; font-size: 12.5px; font-weight: 750; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; transition: all 0.15s ease; }
+        .sr-goal-btn:hover { border-color: #3b82f6; }
+        .sr-goal-btn.is-active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+        .sr-rec-box { border-radius: 18px; background: linear-gradient(135deg, rgba(37,99,235,0.08), rgba(16,185,129,0.08)); border: 1px solid rgba(37,99,235,0.24); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+
+        .sr-filter-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 2px; }
+        .sr-filter-bar { display: flex; flex-wrap: wrap; gap: 7px; }
+        .sr-pill { border: 1px solid var(--border, rgba(148,163,184,0.32)); background: var(--surface, var(--panel, #ffffff)); color: inherit; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 750; cursor: pointer; transition: all 0.18s ease; }
+        .sr-pill:hover { border-color: #3b82f6; }
+        .sr-pill.is-active { background: #2563eb; color: #ffffff; border-color: #2563eb; box-shadow: 0 6px 18px rgba(37,99,235,0.25); }
+
+        .sr-tripwire-hero { position: relative; overflow: hidden; border-radius: 26px; background: linear-gradient(125deg, #1e40af 0%, #3730a3 52%, #0f172a 100%); color: #ffffff; padding: 24px 26px; box-shadow: 0 18px 42px rgba(29,78,216,0.22); display: flex; flex-direction: column; gap: 16px; }
+        .sr-tw-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; }
+        .sr-tw-tab { border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #eff6ff; padding: 9px 12px; border-radius: 14px; font-size: 12px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; transition: all 0.15s ease; text-align: left; }
+        .sr-tw-tab:hover { background: rgba(255,255,255,0.18); }
+        .sr-tw-tab.is-active { background: #fbbf24; color: #0f172a; border-color: #fcd34d; box-shadow: 0 6px 16px rgba(251,191,36,0.28); }
         .sr-tripwire-tag { display: inline-block; padding: 4px 12px; border-radius: 999px; background: #fbbf24; color: #0f172a; font-size: 11.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; }
-        .sr-tripwire-subtag { display: inline-block; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.16); color: #ffffff; font-size: 11.5px; font-weight: 600; }
+        .sr-tripwire-subtag { display: inline-block; padding: 4px 12px; border-radius: 999px; background: rgba(16,185,129,0.24); border: 1px solid rgba(110,231,183,0.35); color: #d1fae5; font-size: 11.5px; font-weight: 700; }
         .sr-amber-btn { border: 0; background: #fbbf24; color: #0f172a; font-weight: 900; font-size: 13.5px; padding: 11px 20px; border-radius: 14px; cursor: pointer; box-shadow: 0 8px 20px rgba(251,191,36,0.28); transition: transform 0.15s ease, background 0.15s ease; }
         .sr-amber-btn:hover { background: #fcd34d; transform: translateY(-1px); }
         .sr-ghost-white-btn { border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.14); color: #ffffff; font-weight: 700; font-size: 13px; padding: 11px 16px; border-radius: 14px; cursor: pointer; transition: background 0.15s ease; }
         .sr-ghost-white-btn:hover { background: rgba(255,255,255,0.24); }
 
         .sr-shelf-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+        .sr-shelf-highlighted { animation: srPulseShelf 1.5s ease; }
+        @keyframes srPulseShelf { 0% { box-shadow: 0 0 0 0 rgba(37,99,235,0.35); border-radius: 24px; } 100% { box-shadow: 0 0 0 14px rgba(37,99,235,0); border-radius: 24px; } }
         .sr-kicker { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; }
         .sr-kicker.is-blue { color: #2563eb; }
         .sr-kicker.is-emerald { color: #059669; }
         .sr-kicker.is-purple { color: #7c3aed; }
-        .sr-shelf-title { font-size: clamp(21px, 2.6vw, 28px); font-weight: 900; margin: 0; line-height: 1.22; letter-spacing: -0.01em; }
-        .sr-shelf-desc { margin: 2px 0 0; font-size: 14px; opacity: 0.78; max-width: 820px; }
+        .sr-kicker.is-teal { color: #0d9488; }
+        .sr-shelf-title { font-size: clamp(21px, 2.5vw, 27px); font-weight: 900; margin: 0; line-height: 1.23; letter-spacing: -0.01em; }
+        .sr-shelf-desc { margin: 2px 0 0; font-size: 14px; opacity: 0.8; max-width: 880px; line-height: 1.5; }
 
-        .sr-grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(262px, 1fr)); gap: 18px; }
+        .sr-grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(286px, 1fr)); gap: 18px; }
         .sr-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(292px, 1fr)); gap: 20px; }
+        .sr-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+        .sr-grid-free { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
 
-        .sr-card { position: relative; background: var(--surface, var(--panel, #ffffff)); border: 1px solid var(--border, rgba(148,163,184,0.28)); border-radius: 24px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; box-shadow: 0 10px 28px rgba(15,23,42,0.04); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease; }
+        .sr-card { position: relative; background: var(--surface, var(--panel, #ffffff)); border: 1px solid var(--border, rgba(148,163,184,0.28)); border-radius: 24px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 15px; box-shadow: 0 10px 28px rgba(15,23,42,0.04); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease; }
         .sr-card:hover { transform: translateY(-4px); box-shadow: 0 16px 38px rgba(15,23,42,0.09); }
-        .sr-card.is-hot { border: 2px solid #2563eb; box-shadow: 0 16px 38px rgba(37,99,235,0.13); }
+        .sr-card.is-hot { border: 2px solid #059669; box-shadow: 0 16px 38px rgba(5,150,105,0.13); }
+        .sr-card.is-grade-match { border: 2px solid #2563eb; box-shadow: 0 16px 38px rgba(37,99,235,0.14); }
         .sr-card.is-upgrade { border: 2px solid #10b981; box-shadow: 0 16px 38px rgba(16,185,129,0.12); }
         .sr-ribbon { position: absolute; top: -12px; right: 18px; padding: 3px 12px; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #4f46e5); color: #ffffff; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; box-shadow: 0 4px 12px rgba(37,99,235,0.3); }
+        .sr-ribbon.is-emerald { background: linear-gradient(90deg, #059669, #0d9488); box-shadow: 0 4px 12px rgba(5,150,105,0.3); }
         .sr-ribbon.is-left { right: auto; left: 20px; }
+
+        .sr-audience-box { padding: 9px 12px; border-radius: 14px; background: rgba(37,99,235,0.07); border: 1px solid rgba(37,99,235,0.18); font-size: 12px; line-height: 1.45; }
+        .sr-audience-box.is-emerald { background: rgba(16,185,129,0.08); border-color: rgba(16,185,129,0.22); }
 
         .sr-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.02em; }
         .sr-badge-blue { background: rgba(37,99,235,0.12); color: #1d4ed8; }
         .sr-badge-indigo { background: rgba(79,70,229,0.12); color: #4338ca; }
         .sr-badge-emerald { background: rgba(16,185,129,0.14); color: #047857; }
+        .sr-badge-amber { background: rgba(245,158,11,0.16); color: #b45309; }
         .sr-badge-purple { background: rgba(124,58,237,0.13); color: #6d28d9; }
         .sr-draft-pill { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: rgba(245,158,11,0.18); color: #b45309; }
 
@@ -287,12 +782,12 @@ export function StorefrontShowcase({
         .sr-trust-icon { width: 42px; height: 42px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; flex-shrink: 0; }
 
         .showroom-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.62); backdrop-filter: blur(5px); z-index: 1200; display: flex; align-items: center; justify-content: center; padding: 14px; overflow-y: auto; }
-        .showroom-modal { background: var(--surface, var(--panel, #ffffff)); color: inherit; width: min(720px, 100%); max-height: 92vh; overflow-y: auto; border-radius: 26px; padding: 24px; box-shadow: 0 25px 65px rgba(15,23,42,0.34); border: 1px solid var(--border, rgba(148,163,184,0.25)); display: flex; flex-direction: column; gap: 16px; }
+        .showroom-modal { background: var(--surface, var(--panel, #ffffff)); color: inherit; width: min(740px, 100%); max-height: 92vh; overflow-y: auto; border-radius: 26px; padding: 24px; box-shadow: 0 25px 65px rgba(15,23,42,0.34); border: 1px solid var(--border, rgba(148,163,184,0.25)); display: flex; flex-direction: column; gap: 16px; }
       `}</style>
 
       {/* Banner Ví nâng cấp 39.000đ tự động bật khi học sinh có gói mồi còn hạn 7 ngày */}
       {data.activeTripwireCredit ? (
-        <div className="sr-wallet-banner" role="status">
+        <div className="sr-wallet-banner" role="status" style={{ order: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span className="sr-wallet-coin">39K</span>
             <div style={{ fontSize: 13.5 }}>
@@ -301,8 +796,8 @@ export function StorefrontShowcase({
                 {fmtVndPlain(data.activeTripwireCredit.creditAmountVnd)} tiền cọc!
               </strong>{" "}
               <span style={{ opacity: 0.88 }}>
-                Còn <b>{data.activeTripwireCredit.remainingHours} giờ</b> hiệu lực — Toàn bộ giá Gói
-                10+10 Đề, Khóa SGK/SBT và Combo bên dưới đều được tự động trừ thẳng{" "}
+                Còn <b>{data.activeTripwireCredit.remainingHours} giờ</b> hiệu lực — Toàn bộ Kệ Luyện
+                Đề, Khóa SGK/SBT 10–11–12 và Combo bên dưới đều tự động trừ thẳng{" "}
                 {fmtVndPlain(data.activeTripwireCredit.creditAmountVnd)}.
               </span>
             </div>
@@ -311,171 +806,368 @@ export function StorefrontShowcase({
         </div>
       ) : null}
 
-      {/* Khối Cơ chế học không rơi điểm (01 -> 02 -> 03) */}
-      <div className="sr-mech-card">
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span className="sr-kicker is-blue">Cơ chế học không rơi điểm tại Học Gì Học Đi</span>
-          <span className="sr-unit-tag">100% Làm Online · Mở khóa VietQR sau 3 giây</span>
-        </div>
-        <div className="sr-mech-grid">
-          <div className="sr-mech-step">
-            <span className="sr-mech-num" style={{ background: "#2563eb" }}>01</span>
-            <div style={{ fontSize: 13 }}>
-              <strong style={{ display: "block", marginBottom: 2 }}>Làm 10 Đề Chuẩn Bấm Giờ Trực Tuyến</strong>
-              <span style={{ opacity: 0.78 }}>Đủ 4 dạng: Trắc nghiệm, Đúng/Sai, Trả lời ngắn 4 ô chuẩn Bộ, ĐGNL &amp; Digital SAT.</span>
+      {/* HERO + LA BÀN CHỌN KHỐI LỚP 10-11-12 & KỲ THI TRONG 3 GIÂY */}
+      <div style={{ order: 1, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="sr-hero-grid">
+          <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 4 }}>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                alignSelf: "flex-start",
+                padding: "5px 13px",
+                borderRadius: 999,
+                background: "rgba(37,99,235,0.11)",
+                color: "#2563eb",
+                fontSize: 11.5,
+                fontWeight: 850,
+              }}
+            >
+              ● KHÔNG HOANG MANG CHỌN NHẦM · ĐÚNG KHỐI LỚP · ĐÚNG KỲ THI
+            </span>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: "clamp(24px, 3.2vw, 36px)",
+                fontWeight: 900,
+                lineHeight: 1.18,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              Học đúng <span style={{ color: "#2563eb" }}>bài đang yếu trên lớp</span>. Luyện đúng{" "}
+              <span style={{ color: "#059669" }}>cấu trúc kỳ thi em chọn</span>.
+            </h2>
+            <p style={{ margin: 0, fontSize: 14.5, opacity: 0.84, lineHeight: 1.58 }}>
+              Từ <b>Phòng học 4 bước SGK &amp; SBT Toán 10–11–12</b> giữ điểm cao trên trường, tới các bộ
+              đề tách bạch rõ từng kỳ thi <b>Tốt nghiệp THPT 2027</b>,{" "}
+              <b>Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM</b>, <b>10+10 Đề H-SCA ĐHSP</b> và{" "}
+              <b>Digital SAT Math</b>. Câu dễ đọc lời giải chữ trong 5 giây; câu gài bẫy có video thầy gỡ
+              từng bước.
+            </p>
+
+            {/* 4 Con số thật đã kiểm chứng trên hệ thống */}
+            <div className="sr-stat-strip">
+              <div className="sr-stat-box">
+                <div className="sr-stat-num" style={{ color: "#059669" }}>130 Video</div>
+                <div className="sr-stat-lbl">Bài giảng SGK &amp; CĐHT 10–12</div>
+              </div>
+              <div className="sr-stat-box">
+                <div className="sr-stat-num" style={{ color: "#2563eb" }}>134 Video</div>
+                <div className="sr-stat-lbl">Giải sâu 20 Đề V-ACT thật</div>
+              </div>
+              <div className="sr-stat-box">
+                <div className="sr-stat-num" style={{ color: "#4f46e5" }}>20.335+</div>
+                <div className="sr-stat-lbl">Câu hỏi chuẩn TeX &amp; Đổi số</div>
+              </div>
+              <div className="sr-stat-box">
+                <div className="sr-stat-num" style={{ color: "#7c3aed" }}>46 Video</div>
+                <div className="sr-stat-lbl">Bấm máy Casio 580 &amp; 880</div>
+              </div>
             </div>
           </div>
-          <div className="sr-mech-step is-blue">
-            <span className="sr-mech-num" style={{ background: "#4f46e5" }}>02</span>
-            <div style={{ fontSize: 13 }}>
-              <strong style={{ display: "block", marginBottom: 2 }}>Xem Video Chọn Lọc Đúng Câu Chốt Điểm</strong>
-              <span style={{ opacity: 0.82 }}>Câu dễ đọc lời giải chữ trong 5 giây; câu vừa chạm ngưỡng mục tiêu có video thầy gỡ từng bước.</span>
+
+          {/* Thẻ La bàn chọn Khối lớp & Kỳ thi trong 3 giây */}
+          <div className="sr-compass-card">
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span className="sr-kicker is-blue">🧭 La bàn chọn đúng lộ trình của em trong 3 giây</span>
+              <span className="sr-unit-tag">Tự lọc đúng kệ &amp; đề mẫu bên dưới</span>
             </div>
-          </div>
-          <div className="sr-mech-step is-emerald">
-            <span className="sr-mech-num" style={{ background: "#059669" }}>03</span>
-            <div style={{ fontSize: 13 }}>
-              <strong style={{ display: "block", marginBottom: 2 }}>Làm Tiếp 10 Đề Tương Tự Chỉ Đổi Số 1–1</strong>
-              <span style={{ opacity: 0.82 }}>Quên cách làm ở đề đổi số? Nút kế thừa video câu gốc bật ngay tại chỗ để xem lại phương pháp!</span>
+
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 800, marginBottom: 6 }}>
+                1. Em đang học khối lớp nào?
+              </div>
+              <div className="sr-grade-grid">
+                {COMPASS_GRADES.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`sr-grade-btn${compassGrade === g.id ? " is-active" : ""}`}
+                    onClick={() => handleCompassGradeSelect(g.id)}
+                  >
+                    <div style={{ fontWeight: 900, fontSize: 13 }}>{g.label}</div>
+                    <div style={{ fontSize: 10.5, opacity: compassGrade === g.id ? 0.9 : 0.68 }}>
+                      {g.sub}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 800, marginBottom: 6 }}>
+                2. Nhu cầu hoặc kỳ thi em muốn giải quyết ngay:
+              </div>
+              <div className="sr-goal-grid">
+                {COMPASS_GOALS.map((gl) => {
+                  const active = filter === gl.id;
+                  return (
+                    <button
+                      key={gl.id}
+                      type="button"
+                      className={`sr-goal-btn${active ? " is-active" : ""}`}
+                      onClick={() => handleCompassGoalSelect(gl.id)}
+                    >
+                      <span>{gl.label}</span>
+                      {active ? <span>✓</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hộp chẩn đoán & nút học thử miễn phí 60 giây */}
+            <div className="sr-rec-box">
+              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                <span style={{ fontSize: 10.5, fontWeight: 900, color: "#1d4ed8", letterSpacing: "0.04em" }}>
+                  {compassRec.tag}
+                </span>
+                <span style={{ fontSize: 12, opacity: 0.85 }}>{compassRec.pain}</span>
+                <strong style={{ fontSize: 14.5, lineHeight: 1.35, marginTop: 2 }}>
+                  {compassRec.title}
+                </strong>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "#047857" }}>
+                  {compassRec.meta}
+                </span>
+              </div>
+              <div className="sr-cta-pair">
+                {compassRec.courseId > 0 ? (
+                  <button
+                    type="button"
+                    className="sr-btn-primary"
+                    onClick={() =>
+                      setPreviewState({
+                        courseId: compassRec.courseId,
+                        previewTarget: compassRec.previewTarget,
+                      })
+                    }
+                  >
+                    ▶ Học &amp; làm thử miễn phí 60 giây
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="sr-btn-outline"
+                  style={{ background: "var(--surface, #ffffff)" }}
+                  onClick={() => {
+                    const el = document.getElementById(compassRec.scrollToId);
+                    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                >
+                  Nhảy thẳng tới kệ gói này ↓
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Thanh Pill lọc mục tiêu */}
+        {/* Thanh Pill lọc nhanh đồng bộ 2 chiều với La bàn */}
         <div className="sr-filter-wrap">
-          <span style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", opacity: 0.65 }}>
-            Chọn nhanh mục tiêu của em:
+          <span style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em", opacity: 0.68 }}>
+            Đang lọc theo:{" "}
+            {COMPASS_GRADES.find((g) => g.id === compassGrade)?.label} ·{" "}
+            {COMPASS_GOALS.find((g) => g.id === filter)?.pillLabel ?? "Tất cả kệ hàng"}
           </span>
-          <div className="sr-filter-bar" role="tablist" aria-label="Chọn mục tiêu điểm số">
-            {(
-              [
-                ["all", "Tất cả kệ hàng"],
-                ["tn_7plus", "Chắc điểm 7+ & 8.5+ Tốt nghiệp"],
-                ["dgnl_vact_hsca", "ĐGNL V-ACT & Chuyên biệt"],
-                ["sat_math", "Digital SAT Math"],
-                ["sgk", "Khóa ghi sẵn SGK & SBT 10–11–12"],
-              ] as Array<[TargetFilter, string]>
-            ).map(([key, label]) => (
+          <div className="sr-filter-bar" role="tablist" aria-label="Chọn nhanh kỳ thi mục tiêu">
+            {COMPASS_GOALS.map((gl) => (
               <button
-                key={key}
+                key={gl.id}
                 type="button"
-                className={`sr-pill${filter === key ? " is-active" : ""}`}
-                onClick={() => setFilter(key)}
+                className={`sr-pill${filter === gl.id ? " is-active" : ""}`}
+                onClick={() => handleCompassGoalSelect(gl.id)}
               >
-                {label}
+                {gl.pillLabel}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* BẬC 1: VÉ KHỞI ĐỘNG PHÁ BĂNG NIỀM TIN 39.000Đ */}
-      {data.tripwireCard && filter === "all" ? (
-        <article className="sr-tripwire-hero">
-          <div style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: 10 }}>
+      {/* VÉ HỌC & THI THỬ 7 NGÀY 39.000Đ — CHO CHỌN RÕ 1 TRONG 5 KỲ THI */}
+      {data.tripwireCard ? (
+        <article id="sr-tripwire-ticket" className="sr-tripwire-hero" style={{ order: 2 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <span className="sr-tripwire-tag">Bậc 1 · Vé Khởi Động Phá Băng Niềm Tin</span>
-              <span className="sr-tripwire-subtag">Hoàn 100% ({fmtVndPlain(data.tripwireCard.priceVnd)}) vào Ví nâng cấp trong 7 ngày</span>
+              <span className="sr-tripwire-tag">Vé Trải Nghiệm Thật 7 Ngày · Chọn Đúng Kỳ Thi Của Em</span>
+              <span className="sr-tripwire-subtag">
+                Hoàn lại đủ 100% ({fmtVndPlain(data.tripwireCard.priceVnd)}) vào Ví nâng cấp trong 7 ngày
+              </span>
               {data.tripwireCard.status === "draft" ? (
                 <span className="sr-draft-pill" style={{ background: "rgba(251,191,36,0.25)", color: "#fde68a" }}>
                   Bản nháp Admin
                 </span>
               ) : null}
             </div>
-            <h2 style={{ margin: 0, fontSize: "clamp(19px, 2.3vw, 24px)", fontWeight: 900, lineHeight: 1.28 }}>
-              {data.tripwireCard.title}
-            </h2>
-            <p style={{ margin: 0, fontSize: 13.5, opacity: 0.9, lineHeight: 1.55, maxWidth: 680 }}>
-              {data.tripwireCard.description}
-            </p>
+            <span style={{ fontSize: 12, color: "#bfdbfe", fontWeight: 700 }}>
+              Bấm chọn 1 trong 5 mục tiêu dưới đây trước khi mở vé:
+            </span>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
-            <div style={{ textAlign: "right" }}>
-              {data.tripwireCard.listPriceVnd > data.tripwireCard.priceVnd ? (
-                <div style={{ fontSize: 12, textDecoration: "line-through", opacity: 0.72 }}>
-                  Giá lẻ: {fmtVndPlain(data.tripwireCard.listPriceVnd)}
-                </div>
-              ) : null}
-              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                <span style={{ fontSize: 30, fontWeight: 900, color: "#fde047" }}>
-                  {fmtVndPlain(data.tripwireCard.priceVnd)}
-                </span>
-                <span style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "rgba(16,185,129,0.28)", color: "#a7f3d0" }}>
-                  9.750đ / đề
-                </span>
-              </div>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button
-                type="button"
-                className="sr-ghost-white-btn"
-                onClick={() => setPreviewCourseId(data.tripwireCard!.id)}
-              >
-                Làm thử đề mẫu
-              </button>
-              {data.tripwireCard.enrolledTier ? (
+          <div className="sr-tw-tabs" role="tablist" aria-label="Chọn kỳ thi cho Vé thử 7 ngày 39k">
+            {(Object.values(TRIPWIRE_TARGETS) as Array<(typeof TRIPWIRE_TARGETS)[TripwireTargetKey]>).map((item) => {
+              const on = item.key === tripwireTarget;
+              return (
                 <button
+                  key={item.key}
                   type="button"
-                  className="sr-amber-btn"
-                  style={{ background: "#34d399" }}
-                  onClick={() => onOpenCourse?.(data.tripwireCard!.id)}
+                  className={`sr-tw-tab${on ? " is-active" : ""}`}
+                  onClick={() => setTripwireTarget(item.key)}
                 >
-                  Vào 2+2 Đề đã mở
+                  <span>{item.shortTab}</span>
+                  {on ? <span>✓</span> : null}
                 </button>
-              ) : (
+              );
+            })}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 20,
+              paddingTop: 12,
+              borderTop: "1px solid rgba(255,255,255,0.16)",
+            }}
+          >
+            <div style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: 6 }}>
+              <span style={{ fontSize: 11, fontWeight: 900, color: "#fde047", letterSpacing: "0.05em" }}>
+                ĐANG CHỌN: {curTwMeta.badge}
+              </span>
+              <h2 style={{ margin: 0, fontSize: "clamp(18px, 2.2vw, 23px)", fontWeight: 900, lineHeight: 1.3 }}>
+                {curTwMeta.title}
+              </h2>
+              <p style={{ margin: 0, fontSize: 13.5, opacity: 0.92, lineHeight: 1.55, maxWidth: 740 }}>
+                {curTwMeta.desc}
+              </p>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
+              <div style={{ textAlign: "right" }}>
+                {data.tripwireCard.listPriceVnd > data.tripwireCard.priceVnd ? (
+                  <div style={{ fontSize: 12, textDecoration: "line-through", opacity: 0.72 }}>
+                    Giá mở lẻ: {fmtVndPlain(data.tripwireCard.listPriceVnd)}
+                  </div>
+                ) : null}
+                <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                  <span style={{ fontSize: 30, fontWeight: 900, color: "#fde047" }}>
+                    {fmtVndPlain(data.tripwireCard.priceVnd)}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 800,
+                      padding: "2px 9px",
+                      borderRadius: 999,
+                      background: "rgba(16,185,129,0.28)",
+                      color: "#a7f3d0",
+                    }}
+                  >
+                    {curTwMeta.unitText}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 <button
                   type="button"
-                  className="sr-amber-btn"
+                  className="sr-ghost-white-btn"
                   onClick={() =>
-                    setCheckoutTarget({
-                      targetKind: "course",
-                      targetId: data.tripwireCard!.id,
-                      title: data.tripwireCard!.title,
-                      tier: "advanced",
-                      orderPurpose: "new_purchase",
-                      duoAvailable: false,
-                      basePriceVnd: data.tripwireCard!.priceVnd,
-                      duoPriceVnd: 0,
-                      gradeHint: "12",
+                    setPreviewState({
+                      courseId: data.tripwireCard!.id,
+                      previewTarget: curTwMeta.key,
+                      titleOverride: curTwMeta.title,
                     })
                   }
                 >
-                  Quét QR {fmtVndPlain(data.tripwireCard.priceVnd)}
+                  Làm thử câu mẫu
                 </button>
-              )}
+                {data.tripwireCard.enrolledTier ? (
+                  <button
+                    type="button"
+                    className="sr-amber-btn"
+                    style={{ background: "#34d399" }}
+                    onClick={() => onOpenCourse?.(data.tripwireCard!.id)}
+                  >
+                    Vào Vé 7 ngày đã mở
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="sr-amber-btn"
+                    onClick={() =>
+                      setCheckoutTarget({
+                        targetKind: "course",
+                        targetId: data.tripwireCard!.id,
+                        title: curTwMeta.title,
+                        tier: "advanced",
+                        orderPurpose: "new_purchase",
+                        duoAvailable: false,
+                        basePriceVnd: data.tripwireCard!.priceVnd,
+                        duoPriceVnd: 0,
+                        gradeHint: curTwMeta.gradeHint,
+                        tripwireTarget: curTwMeta.key,
+                      })
+                    }
+                  >
+                    Mở vé {fmtVndPlain(data.tripwireCard.priceVnd)} · QR
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </article>
       ) : null}
 
-      {/* KỆ 01: TỔ HỢP LUYỆN ĐỀ THỰC CHIẾN 10 + 10 */}
+      {/* KỆ LUYỆN ĐỀ THỰC CHIẾN 2027 (5 THẺ TÁCH BẠCH RÕ ĐỐI TƯỢNG: TN 7+, TN 8.5+, 20 ĐỀ V-ACT, 10+10 ĐỀ H-SCA, SAT) */}
       {filteredExamPacks.length > 0 ? (
-        <div id="sr-shelf-exam-10-10">
+        <div id="sr-shelf-exam-10-10" style={{ order: prioritizeSgkShelf ? 4 : 3 }}>
           <div className="sr-shelf-head">
-            <span className="sr-kicker is-blue">Kệ 01 · Sản phẩm chủ lực · Chỉ làm trực tuyến bảo vệ bản quyền</span>
+            <span className="sr-kicker is-blue">
+              Kệ Luyện Đề Thực Chiến 2027 · Rõ Đối Tượng · Rõ Cấu Trúc Từng Kỳ Thi
+            </span>
             <h2 className="sr-shelf-title">
-              Tổ Hợp 10 Đề Chuẩn + Video Câu Chốt Điểm + 10 Đề Đổi Số 1–1
+              Chọn Đúng Bộ Đề Kỳ Thi Em Tham Gia — Bấm Giờ Như Thi Thật &amp; Xem Video Câu Gài Bẫy
             </h2>
             <p className="sr-shelf-desc">
-              Mỗi gói gồm đúng <b>20 lượt đề thực chiến</b>. Hỗ trợ mua lẻ 1 mình hoặc{" "}
-              <b>Đôi bạn cùng bàn (cấp 2 tài khoản email độc lập, mỗi bạn một bảng điểm riêng)</b>.
+              Đã tách riêng <b>Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM (134 video giải Toán, Logic &amp; Số liệu)</b>{" "}
+              khỏi <b>Bộ 10+10 Đề Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (40 câu 4 phần)</b> để em không bao giờ
+              mua nhầm. Hỗ trợ cả mua cá nhân hoặc{" "}
+              <b>Đôi bạn cùng bàn (cấp 2 tài khoản email độc lập, tiết kiệm tới 100.000đ)</b>.
             </p>
           </div>
 
-          <div className="sr-grid-4">
-            {filteredExamPacks.map((pack, idx) => {
-              const isHot = pack.targetSegment === "tn_7plus" || idx === 0;
+          <div className="sr-grid-5">
+            {filteredExamPacks.map((pack) => {
+              const isVact20 =
+                pack.targetSegment === "vact_20" ||
+                (pack.twinExamCount === 0 && pack.originalExamCount >= 15);
+              const isHsca = pack.targetSegment === "hsca_10_10";
+              const isHot = isVact20;
               const credit = calcCredit(pack.priceVnd, false, false);
               const shownPrice = pack.priceVnd - credit;
-              const totalExams = Math.max(1, pack.originalExamCount + pack.twinExamCount);
+              const totalExams = isVact20
+                ? Math.max(20, pack.originalExamCount)
+                : Math.max(1, pack.originalExamCount + pack.twinExamCount);
               const perExamVnd = Math.round(shownPrice / totalExams);
               const duoPerFriend = pack.duoPriceVnd > 0 ? Math.round(pack.duoPriceVnd / 2) : 0;
+              const audienceText =
+                AUDIENCE_BY_SEGMENT[pack.targetSegment] ??
+                "Dành cho học sinh THPT muốn luyện đề bấm giờ sát cấu trúc thi thật kèm video chữa câu chốt điểm.";
 
               return (
-                <article key={pack.id} className={`sr-card${isHot ? " is-hot" : ""}`}>
-                  {isHot ? <span className="sr-ribbon">Bán chạy số 1</span> : null}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
+                <article
+                  key={pack.id}
+                  className={`sr-card${isHot ? " is-hot" : ""}`}
+                >
+                  {isVact20 ? (
+                    <span className="sr-ribbon is-emerald">Chủ lực phía Nam · 134 Video</span>
+                  ) : isHsca ? (
+                    <span className="sr-ribbon">Tách riêng chuẩn ĐHSP</span>
+                  ) : null}
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                       <span className={`sr-badge ${segmentBadgeTone(pack.targetSegment)}`}>
                         {pack.badgeText || pack.grade}
@@ -484,28 +1176,53 @@ export function StorefrontShowcase({
                         <span className="sr-draft-pill">Nháp Admin</span>
                       ) : null}
                     </div>
-                    <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.65 }}>{pack.grade}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.68 }}>{pack.grade}</div>
                     <h3 style={{ margin: 0, fontSize: 17.5, fontWeight: 900, lineHeight: 1.32 }}>
                       {pack.title}
                     </h3>
-                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8, lineHeight: 1.5 }}>
+
+                    <div className={`sr-audience-box${isVact20 ? " is-emerald" : ""}`}>
+                      <strong style={{ color: isVact20 ? "#047857" : "#1d4ed8" }}>🎯 Dành cho ai: </strong>
+                      <span>{audienceText}</span>
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: 13, opacity: 0.82, lineHeight: 1.5 }}>
                       {pack.description}
                     </p>
 
-                    <div className="sr-pipeline">
-                      <div className="sr-pipeline-col">
-                        <strong>{pack.originalExamCount} Đề gốc</strong>
-                        <span style={{ opacity: 0.7 }}>Online 100%</span>
+                    {isVact20 ? (
+                      <div className="sr-pipeline">
+                        <div className="sr-pipeline-col">
+                          <strong>{totalExams} Đề thật 100%</strong>
+                          <span style={{ opacity: 0.72 }}>2.175 câu độc lập</span>
+                        </div>
+                        <div className="sr-pipeline-col is-mid">
+                          <strong style={{ color: "#2563eb" }}>134 Video 16:9</strong>
+                          <span style={{ opacity: 0.72 }}>TikZ + BBT động</span>
+                        </div>
+                        <div className="sr-pipeline-col">
+                          <strong style={{ color: "#059669" }}>Đợt 1 &amp; Đợt 2</strong>
+                          <span style={{ opacity: 0.72 }}>Toán · Logic · Số liệu</span>
+                        </div>
                       </div>
-                      <div className="sr-pipeline-col is-mid">
-                        <strong style={{ color: "#2563eb" }}>Video chữa</strong>
-                        <span style={{ opacity: 0.7 }}>Câu vừa sức</span>
+                    ) : (
+                      <div className="sr-pipeline">
+                        <div className="sr-pipeline-col">
+                          <strong>{pack.originalExamCount} Đề gốc</strong>
+                          <span style={{ opacity: 0.72 }}>
+                            {isHsca ? "40 câu · 4 phần" : "Chuẩn cấu trúc thi"}
+                          </span>
+                        </div>
+                        <div className="sr-pipeline-col is-mid">
+                          <strong style={{ color: "#2563eb" }}>Video chữa</strong>
+                          <span style={{ opacity: 0.72 }}>Câu gài bẫy</span>
+                        </div>
+                        <div className="sr-pipeline-col">
+                          <strong style={{ color: "#059669" }}>+{pack.twinExamCount} Đổi số</strong>
+                          <span style={{ opacity: 0.72 }}>Song sinh 1–1</span>
+                        </div>
                       </div>
-                      <div className="sr-pipeline-col">
-                        <strong style={{ color: "#059669" }}>+{pack.twinExamCount} Đổi số</strong>
-                        <span style={{ opacity: 0.7 }}>Song sinh 1–1</span>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   <div style={{ paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.18)" }}>
@@ -514,11 +1231,13 @@ export function StorefrontShowcase({
                       {pack.listPriceVnd > shownPrice ? (
                         <span className="sr-price-old">{fmtVndPlain(pack.listPriceVnd)}</span>
                       ) : null}
-                      <span className="sr-unit-tag">Chỉ {fmtVndPlain(perExamVnd)}/đề</span>
+                      <span className="sr-unit-tag">
+                        Chỉ {fmtVndPlain(perExamVnd)}/đề{isVact20 ? " thật" : ""}
+                      </span>
                     </div>
                     {credit > 0 ? (
                       <div className="sr-credit-note">
-                        Đã tự trừ -{fmtVndPlain(credit)} từ Ví gói khởi động!
+                        Đã tự trừ -{fmtVndPlain(credit)} từ Ví vé thử 7 ngày!
                       </div>
                     ) : null}
                     {duoPerFriend > 0 ? (
@@ -532,7 +1251,18 @@ export function StorefrontShowcase({
                       <button
                         type="button"
                         className="sr-btn-outline"
-                        onClick={() => setPreviewCourseId(pack.id)}
+                        onClick={() =>
+                          setPreviewState({
+                            courseId: pack.id,
+                            previewTarget: isVact20
+                              ? "vact"
+                              : isHsca
+                                ? "hsca"
+                                : pack.targetSegment === "sat_math"
+                                  ? "sat"
+                                  : "tn",
+                          })
+                        }
                       >
                         Làm thử + Video
                       </button>
@@ -542,12 +1272,12 @@ export function StorefrontShowcase({
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(pack.id)}
                         >
-                          Vào Phòng Đề
+                          {isVact20 ? "Vào 20 Đề V-ACT" : "Vào Phòng Đề 10+10"}
                         </button>
                       ) : (
                         <button
                           type="button"
-                          className="sr-btn-primary"
+                          className={isVact20 ? "sr-btn-emerald" : "sr-btn-primary"}
                           onClick={() =>
                             setCheckoutTarget({
                               targetKind: "course",
@@ -578,18 +1308,26 @@ export function StorefrontShowcase({
         </div>
       ) : null}
 
-      {/* KỆ 02: KHÓA HỌC THÊM GHI SẴN CẢ NĂM (GẠT CƠ BẢN SGK <-> NÂNG CAO +SBT) */}
+      {/* KỆ PHÒNG HỌC 4 BƯỚC SGK & SBT 10-11-12 (TỰ ĐỘNG ĐẨY LÊN TRÊN KỆ ĐỀ KHI HỌC SINH CHỌN LỚP 10 / LỚP 11) */}
       {filteredCourses.length > 0 ? (
-        <div>
+        <div id="sr-shelf-sgk-sbt" style={{ order: prioritizeSgkShelf ? 3 : 4 }}>
           <div className="sr-shelf-head">
-            <span className="sr-kicker is-emerald">Kệ 02 · Khóa học thêm ghi sẵn cả năm · Chuẩn SGK Kết Nối Tri Thức</span>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <span className="sr-kicker is-emerald">
+                Kệ Phòng Học 4 Bước Cả Năm · Toán 10, Toán 11 &amp; Toán 12 Kết Nối Tri Thức
+              </span>
+              {prioritizeSgkShelf ? (
+                <span className="sr-unit-tag">★ Ưu tiên số 1 cho khối lớp em đang chọn</span>
+              ) : null}
+            </div>
             <h2 className="sr-shelf-title">
-              Học Chắc Gốc Sách Giáo Khoa — Gạt Lên Nâng Cao (+Sách Bài Tập) Bất Cứ Lúc Nào
+              130 Video Bài Giảng SGK &amp; Chuyên Đề Học Tập — Gạt Lên Nâng Cao (+SBT) Bất Cứ Lúc Nào
             </h2>
             <p className="sr-shelf-desc">
-              Gạt thử công tắc ngay trên thẻ: học sinh mua gói <b>Cơ bản SGK (249.000đ)</b> được mở
-              thử 2 câu SBT mỗi chương, nâng cấp trong <b>14 ngày đầu chỉ bù đúng +150.000đ</b> và{" "}
-              <b>giữ nguyên 100% tiến độ học</b>!
+              Mỗi bài học đều có đủ <b>4 bước khép kín</b>: Video 16:9 chia mốc phân cảnh &rarr; Phiếu công
+              thức PDF 1 trang A4 &rarr; Chốt nhanh lý thuyết &rarr; Khay bài tập SGK chấm tự động kèm câu
+              Đổi số 1–1. Mua gói <b>Cơ bản SGK (249.000đ)</b> nâng cấp trong <b>14 ngày đầu chỉ bù đúng +150.000đ</b>{" "}
+              và <b>giữ nguyên 100% tiến độ học</b>!
             </p>
           </div>
 
@@ -611,25 +1349,57 @@ export function StorefrontShowcase({
                   : course.priceVnd;
               const credit = calcCredit(rawPrice, false, isBasicEnrolled);
               const finalPrice = rawPrice - credit;
+              const gradeMatched =
+                compassGrade !== "all" && course.targetSegment === `sgk_${compassGrade}`;
+              const sgkAudience =
+                AUDIENCE_BY_SEGMENT[course.targetSegment] ??
+                "Học sinh THPT muốn nắm chắc gốc SGK và nâng cao điểm kiểm tra Giữa kỳ, Học kỳ trên lớp.";
+              const sgkStatsLine =
+                SGK_STATS_BY_SEGMENT[course.targetSegment] ??
+                `${Math.max(32, course.lessonCount)} Video 16:9 phân cảnh · Phiếu PDF 1 trang A4 · Bài tập tự chấm`;
 
               return (
                 <article
                   key={course.id}
-                  className={`sr-card${isBasicEnrolled ? " is-upgrade" : ""}`}
+                  className={`sr-card${
+                    isBasicEnrolled ? " is-upgrade" : gradeMatched ? " is-grade-match" : ""
+                  }`}
                 >
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {gradeMatched ? (
+                    <span className="sr-ribbon">★ Đúng khối Lớp {compassGrade} của em</span>
+                  ) : null}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <span className="sr-badge sr-badge-emerald">{course.badgeText || course.grade}</span>
                       {course.status === "draft" ? (
                         <span className="sr-draft-pill">Nháp Admin</span>
                       ) : (
-                        <small style={{ fontWeight: 600, opacity: 0.65 }}>{course.grade} · Cả năm</small>
+                        <small style={{ fontWeight: 700, opacity: 0.68 }}>{course.grade} · Cả năm</small>
                       )}
                     </div>
                     <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>
                       {course.title}
                     </h3>
-                    <p style={{ margin: 0, fontSize: 13, opacity: 0.78 }}>{course.description}</p>
+
+                    <div className="sr-audience-box is-emerald">
+                      <strong style={{ color: "#047857" }}>🎯 Dành cho ai: </strong>
+                      <span>{sgkAudience}</span>
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8 }}>{course.description}</p>
+
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 750,
+                        color: "#1d4ed8",
+                        background: "rgba(148,163,184,0.12)",
+                        padding: "8px 11px",
+                        borderRadius: 12,
+                      }}
+                    >
+                      ✓ {sgkStatsLine}
+                    </div>
 
                     {isBasicEnrolled ? (
                       <div
@@ -689,16 +1459,16 @@ export function StorefrontShowcase({
                     <ul className="sr-checklist">
                       <li>
                         <span style={{ color: "#059669", fontWeight: 900 }}>✓</span>
-                        <span>Video bài giảng SGK 16:9 Full HD + Tóm tắt 1 trang từng bài</span>
+                        <span>Phòng học 4 bước: Video 16:9 phân cảnh + Phiếu công thức PDF 1 trang A4</span>
                       </li>
                       <li>
                         <span style={{ color: "#059669", fontWeight: 900 }}>✓</span>
-                        <span>Hệ thống Ví dụ minh họa &amp; Bài tập chuẩn Sách giáo khoa</span>
+                        <span>Chốt nhanh lý thuyết &amp; Bài tập SGK chấm tự động kèm Đổi số 1–1</span>
                       </li>
                       {selectedTier === "advanced" || isBasicEnrolled || isAdvEnrolled ? (
                         <li className="is-highlight">
                           <span style={{ color: "#2563eb", fontWeight: 900 }}>★</span>
-                          <span>Mở khóa trọn bộ Bài tập Sách bài tập (SBT) độ khó cao &amp; câu vận dụng</span>
+                          <span>Mở khóa trọn bộ Bài tập Sách bài tập (SBT) nâng cao lấy điểm 9–10 trên lớp</span>
                         </li>
                       ) : (
                         <li style={{ opacity: 0.76 }}>
@@ -727,12 +1497,12 @@ export function StorefrontShowcase({
                           ? "Bù chênh lệch chuyển gói"
                           : selectedTier === "basic"
                             ? "~27.000đ / tháng"
-                            : "Tiết kiệm 29k so với nâng muộn"}
+                            : "Trọn cả SGK + SBT"}
                       </span>
                     </div>
                     {credit > 0 ? (
                       <div className="sr-credit-note">
-                        Đã tự trừ -{fmtVndPlain(credit)} từ Ví gói khởi động!
+                        Đã tự trừ -{fmtVndPlain(credit)} từ Ví vé thử 7 ngày!
                       </div>
                     ) : null}
 
@@ -740,9 +1510,14 @@ export function StorefrontShowcase({
                       <button
                         type="button"
                         className="sr-btn-outline"
-                        onClick={() => setPreviewCourseId(course.id)}
+                        onClick={() =>
+                          setPreviewState({
+                            courseId: course.id,
+                            previewTarget: "sgk",
+                          })
+                        }
                       >
-                        Học thử Bài 1
+                        Học thử Bước 1–4
                       </button>
                       {isAdvEnrolled ? (
                         <button
@@ -750,7 +1525,7 @@ export function StorefrontShowcase({
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(course.id)}
                         >
-                          Vào học tiếp
+                          Vào Phòng học 4 bước
                         </button>
                       ) : isBasicEnrolled ? (
                         <button
@@ -766,7 +1541,11 @@ export function StorefrontShowcase({
                               duoAvailable: false,
                               basePriceVnd: course.earlyUpgradeDiffVnd,
                               duoPriceVnd: 0,
-                              gradeHint: "12",
+                              gradeHint: course.grade.includes("10")
+                                ? "10"
+                                : course.grade.includes("11")
+                                  ? "11"
+                                  : "12",
                             })
                           }
                         >
@@ -806,24 +1585,31 @@ export function StorefrontShowcase({
         </div>
       ) : null}
 
-      {/* KỆ 03: BỘ 3 GÓI COMBO TIẾT KIỆM TỐI ĐA */}
-      {showBundles && data.bundles.length > 0 ? (
-        <div>
+      {/* KỆ COMBO TIẾT KIỆM TỐI ĐA (4 COMBO GỒM CẢ COMBO KÉP ĐGNL V-ACT + H-SCA) */}
+      {filteredBundles.length > 0 ? (
+        <div id="sr-shelf-combos" style={{ order: 5 }}>
           <div className="sr-shelf-head">
-            <span className="sr-kicker is-purple">Kệ 03 · Mua gộp trọn lộ trình · Khấu trừ khóa lẻ đã mua trong 30 ngày</span>
+            <span className="sr-kicker is-purple">
+              Kệ Combo Lộ Trình Gộp · Tự Động Khấu Trừ Khóa Lẻ Đã Mở Trong 30 Ngày
+            </span>
             <h2 className="sr-shelf-title">
-              Bộ 3 Gói Combo Tối Ưu Túi Tiền Học Sinh &amp; Phụ Huynh THPT
+              Gói Combo Tiết Kiệm Cho Học Sinh Ôn Song Song Nhiều Mục Tiêu
             </h2>
+            <p className="sr-shelf-desc">
+              Thi cả Tốt nghiệp lẫn V-ACT, hoặc săn đồng thời cả{" "}
+              <b>20 Đề V-ACT ĐHQG TP.HCM + 10+10 Đề H-SCA ĐHSP TP.HCM</b>? Chọn Combo giúp tiết kiệm ngay từ{" "}
+              <b>99.000đ đến 248.000đ</b>.
+            </p>
           </div>
 
-          <div className="sr-grid-3">
-            {data.bundles.map((b) => {
+          <div className="sr-grid-2">
+            {filteredBundles.map((b) => {
               const saved = Math.max(0, b.listPriceVnd - b.priceVnd);
               const credit = calcCredit(b.priceVnd, false, false);
               const shownPrice = b.priceVnd - credit;
 
               return (
-                <article key={b.id} className={`sr-card${b.isFeatured ? " is-hot" : ""}`}>
+                <article key={b.id} className={`sr-card${b.isFeatured ? " is-grade-match" : ""}`}>
                   {b.isFeatured ? (
                     <span className="sr-ribbon is-left">
                       Điểm neo vàng 499K · Phụ huynh chọn nhiều nhất
@@ -849,7 +1635,7 @@ export function StorefrontShowcase({
                           <span>
                             {it.courseTitle}{" "}
                             <small style={{ opacity: 0.7 }}>
-                              ({it.grantedTier === "advanced" ? "Tầng Nâng cao" : "Tầng Cơ bản"})
+                              ({it.grantedTier === "advanced" ? "Trọn gói Nâng cao" : "Gói Cơ bản"})
                             </small>
                           </span>
                         </li>
@@ -873,7 +1659,7 @@ export function StorefrontShowcase({
                       </div>
                       {credit > 0 ? (
                         <div className="sr-credit-note">
-                          Đã tự trừ -{fmtVndPlain(credit)} từ Ví gói khởi động!
+                          Đã tự trừ -{fmtVndPlain(credit)} từ Ví vé thử 7 ngày!
                         </div>
                       ) : null}
                     </div>
@@ -905,47 +1691,142 @@ export function StorefrontShowcase({
         </div>
       ) : null}
 
-      {/* DẢI CAM KẾT 3 BƯỚC TỰ ĐỘNG */}
-      <div className="sr-trust-bar">
+      {/* KHO ĐỀ THI THẬT & ĐỀ MẪU MIỄN PHÍ ĐÃ PHÂN LOẠI RÕ NHÃN + CẦU NỐI KHÓA HỌC */}
+      <div id="sr-free-exam-bridge" style={{ order: 6 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
+          <div className="sr-shelf-head" style={{ marginBottom: 0 }}>
+            <span className="sr-kicker is-teal">
+              Thư Viện Đề Thi Thật &amp; Đề Mẫu Miễn Phí · Đã Phân Loại Rõ Khối Lớp &amp; Kỳ Thi
+            </span>
+            <h2 className="sr-shelf-title">
+              Làm Thử Đề Thi Thật Các Trường THPT &amp; Đề Mẫu — Biết Ngay Mình Cần Gói Nào
+            </h2>
+          </div>
+          <div className="sr-filter-bar">
+            {(
+              [
+                ["all", "Tất cả đề miễn phí"],
+                ["dgnl", "Đề mẫu V-ACT & H-SCA"],
+                ["12", "Toán 12 & TN"],
+                ["11", "Toán 11"],
+                ["10", "Toán 10"],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`sr-pill${freeLibTab === k ? " is-active" : ""}`}
+                onClick={() => setFreeLibTab(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sr-grid-free">
+          {visibleFreeShowcase.map((item) => {
+            const targetCourse =
+              findCourseBySegment(item.previewSeg) ??
+              data.tripwireCard ??
+              data.examPacks[0];
+            return (
+              <article key={item.key} className="sr-card" style={{ padding: 17, gap: 12 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                    <span className={`sr-badge ${item.badgeCls}`}>{item.badge}</span>
+                    <small style={{ fontWeight: 800, color: "#059669" }}>Miễn phí</small>
+                  </div>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 900, lineHeight: 1.35 }}>
+                    {item.title}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.45 }}>
+                    {item.meta}
+                  </p>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 8, borderTop: "1px solid rgba(148,163,184,0.16)" }}>
+                  {targetCourse ? (
+                    <button
+                      type="button"
+                      className="sr-btn-outline"
+                      onClick={() =>
+                        setPreviewState({
+                          courseId: targetCourse.id,
+                          previewTarget: item.previewTarget,
+                          titleOverride: item.title,
+                        })
+                      }
+                    >
+                      Làm thử câu mẫu ngay
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="sr-btn-primary"
+                    style={{ background: "rgba(37,99,235,0.11)", color: "#1d4ed8", boxShadow: "none" }}
+                    onClick={() => {
+                      setCompassGrade(item.bridgeGrade);
+                      handleCompassGoalSelect(item.bridgeFilter);
+                      const targetId =
+                        item.bridgeFilter === "sgk" ? "sr-shelf-sgk-sbt" : "sr-shelf-exam-10-10";
+                      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
+                  >
+                    {item.bridgeLabel} &rarr;
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* DẢI CAM KẾT 3 BƯỚC MỞ KHÓA TỰ ĐỘNG TRONG 10 GIÂY QUA VIETQR */}
+      <div className="sr-trust-bar" style={{ order: 7 }}>
         <div className="sr-trust-item">
           <span className="sr-trust-icon" style={{ background: "rgba(37,99,235,0.12)", color: "#2563eb" }}>1</span>
           <div style={{ fontSize: 13 }}>
-            <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>Làm thử &amp; Xem video trước</strong>
-            <span style={{ opacity: 0.78 }}>Trải nghiệm trực tiếp 5 câu mẫu và xem video thầy chữa ngay trên mặt tiền mà không bắt đăng ký trước.</span>
+            <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>Chọn mục tiêu &amp; Làm thử trước</strong>
+            <span style={{ opacity: 0.78 }}>Bấm La bàn 3 giây để chọn đúng khối lớp &amp; kỳ thi, làm thử câu mẫu và xem video thầy chữa không cần đăng ký trước.</span>
           </div>
         </div>
         <div className="sr-trust-item">
           <span className="sr-trust-icon" style={{ background: "rgba(16,185,129,0.14)", color: "#059669" }}>2</span>
           <div style={{ fontSize: 13 }}>
             <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>Quét VietQR 1 bước duy nhất</strong>
-            <span style={{ opacity: 0.78 }}>Tự động điền sẵn số tiền (đã trừ ví mồi 39k hoặc mã ưu đãi) và nội dung mã đơn chuẩn NAPAS.</span>
+            <span style={{ opacity: 0.78 }}>Tự động điền sẵn số tiền (đã trừ Ví vé thử 39k hoặc mã ưu đãi) và nội dung mã đơn chuẩn NAPAS.</span>
           </div>
         </div>
         <div className="sr-trust-item">
           <span className="sr-trust-icon" style={{ background: "rgba(79,70,229,0.13)", color: "#4f46e5" }}>3</span>
           <div style={{ fontSize: 13 }}>
-            <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>Mở khóa tức thì sau 3 giây</strong>
-            <span style={{ opacity: 0.78 }}>SePay tự động kích hoạt thẳng vào phòng đề (không chặn modal khảo sát, không cần gõ mã kích hoạt thủ công).</span>
+            <strong style={{ display: "block", fontSize: 14.5, marginBottom: 3 }}>SePay mở khóa tức thì sau 3 giây</strong>
+            <span style={{ opacity: 0.78 }}>Tự động kích hoạt thẳng vào Phòng học 4 bước hoặc Phòng luyện đề — không cần chờ duyệt hay nhập mã kích hoạt thủ công.</span>
           </div>
         </div>
       </div>
 
-      {previewCourseId !== null ? (
+      {previewState !== null ? (
         <InstantPreviewDrawer
-          courseId={previewCourseId}
-          onClose={() => setPreviewCourseId(null)}
+          courseId={previewState.courseId}
+          previewTarget={previewState.previewTarget}
+          titleOverride={previewState.titleOverride}
+          onClose={() => setPreviewState(null)}
           onUnlockNow={(cId, title, priceVnd) => {
-            setPreviewCourseId(null);
+            const pTarget = previewState.previewTarget;
+            setPreviewState(null);
+            const isTw = data.tripwireCard?.id === cId;
             setCheckoutTarget({
               targetKind: "course",
               targetId: cId,
-              title,
+              title: isTw && pTarget ? TRIPWIRE_TARGETS[pTarget].title : title,
               tier: "advanced",
               orderPurpose: "new_purchase",
-              duoAvailable: false,
-              basePriceVnd: priceVnd,
+              duoAvailable: !isTw,
+              basePriceVnd: isTw ? (data.tripwireCard?.priceVnd ?? 39_000) : priceVnd,
               duoPriceVnd: 0,
-              gradeHint: "12",
+              gradeHint: pTarget === "sgk" ? "10" : pTarget === "sat" ? "11" : "12",
+              tripwireTarget: isTw ? pTarget : undefined,
             });
           }}
         />
@@ -975,50 +1856,151 @@ export function StorefrontShowcase({
   );
 }
 
-// Mẫu câu hỏi dự phòng khi Admin xem thử gói Nháp chưa gắn đề thật vào DB
-const FALLBACK_DEMO_QUESTIONS = [
-  {
-    questionId: -101,
-    questionType: "multiple_choice",
-    level: 1,
-    contentTier: "basic",
-    promptTex: "Tập nghiệm của bất phương trình $\\log_2(x - 1) < 3$ là:",
-    sharedStemTex: "",
-    options: ["$(1; 9)$", "$(-\\infty; 9)$", "$(1; 7)$", "$(0; 9)$"],
-    answerTex: "A",
-    explanationTex:
-      "Điều kiện xác định: $x > 1$. Khi đó $\\log_2(x - 1) < 3 \\Leftrightarrow x - 1 < 8 \\Leftrightarrow x < 9$. Vậy $x \\in (1; 9)$.",
-    solutionVideo: null,
-  },
-  {
-    questionId: -102,
-    questionType: "multiple_choice",
-    level: 3,
-    contentTier: "basic",
-    promptTex:
-      "Một xưởng sản xuất $x$ lô hàng mỗi tuần ($1 \\le x \\le 11$) với lợi nhuận (triệu đồng) $P(x) = -x^3 + 12x^2 - 36x + 64$. Giá trị lợi nhuận cực đại với $x > 3$ bằng bao nhiêu triệu đồng?",
-    sharedStemTex: "",
-    options: ["$64$", "$32$", "$48$", "$72$"],
-    answerTex: "A",
-    explanationTex:
-      "Giải $P'(x) = -3x^2 + 24x - 36 = 0 \\Leftrightarrow x = 2$ hoặc $x = 6$. Với $x > 3$, hàm số đạt cực đại tại $x = 6$ và $P(6) = 64$ triệu đồng.",
-    solutionVideo: null,
-  },
-];
+// Mẫu câu hỏi dự phòng theo từng mục tiêu trên Client (phòng trường hợp mất mạng tạm thời)
+const CLIENT_FALLBACK_BY_TARGET: Record<
+  TripwireTargetKey,
+  Array<{
+    questionId: number;
+    questionType: string;
+    level: number;
+    contentTier: string;
+    promptTex: string;
+    sharedStemTex: string;
+    options: string[];
+    answerTex: string;
+    explanationTex: string;
+    solutionVideo: null;
+  }>
+> = {
+  tn: [
+    {
+      questionId: -101,
+      questionType: "multiple_choice",
+      level: 1,
+      contentTier: "basic",
+      promptTex: "Tập nghiệm của bất phương trình $\\log_2(x - 1) < 3$ là:",
+      sharedStemTex: "",
+      options: ["$(1; 9)$", "$(-\\infty; 9)$", "$(1; 7)$", "$(0; 9)$"],
+      answerTex: "A",
+      explanationTex:
+        "Điều kiện xác định: $x > 1$. Khi đó $\\log_2(x - 1) < 3 \\Leftrightarrow x - 1 < 8 \\Leftrightarrow x < 9$. Vậy $x \\in (1; 9)$.",
+      solutionVideo: null,
+    },
+    {
+      questionId: -102,
+      questionType: "multiple_choice",
+      level: 3,
+      contentTier: "basic",
+      promptTex:
+        "Một xưởng sản xuất $x$ lô hàng mỗi tuần ($1 \\le x \\le 11$) với lợi nhuận (triệu đồng) $P(x) = -x^3 + 12x^2 - 36x + 64$. Giá trị lợi nhuận cực đại với $x > 3$ bằng bao nhiêu triệu đồng?",
+      sharedStemTex: "",
+      options: ["$64$", "$32$", "$48$", "$72$"],
+      answerTex: "A",
+      explanationTex:
+        "Giải $P'(x) = -3x^2 + 24x - 36 = 0 \\Leftrightarrow x = 2$ hoặc $x = 6$. Với $x > 3$, hàm số đạt cực đại tại $x = 6$ và $P(6) = 64$ triệu đồng.",
+      solutionVideo: null,
+    },
+  ],
+  vact: [
+    {
+      questionId: -201,
+      questionType: "multiple_choice",
+      level: 3,
+      contentTier: "advanced",
+      promptTex:
+        "[Phân tích Số liệu V-ACT] Sản lượng mặt hàng X năm 2025 đạt $260$ nghìn tấn và năm 2026 đạt $312$ nghìn tấn (chiếm $40\\%$ tổng sản lượng toàn nhóm năm 2026). Tốc độ tăng năm 2026 so với 2025 và tổng sản lượng toàn nhóm năm 2026 lần lượt là:",
+      sharedStemTex: "",
+      options: [
+        "Tăng $20\\%$ và $780$ nghìn tấn",
+        "Tăng $16,7\\%$ và $780$ nghìn tấn",
+        "Tăng $20\\%$ và $650$ nghìn tấn",
+        "Tăng $52\\%$ và $780$ nghìn tấn",
+      ],
+      answerTex: "A",
+      explanationTex:
+        "Tốc độ tăng $\\dfrac{312 - 260}{260} \\cdot 100\\% = 20\\%$; tổng sản lượng nhóm $\\dfrac{312}{0,4} = 780$ nghìn tấn.",
+      solutionVideo: null,
+    },
+  ],
+  hsca: [
+    {
+      questionId: -301,
+      questionType: "multiple_choice",
+      level: 3,
+      contentTier: "advanced",
+      promptTex:
+        "[Phần II H-SCA ĐHSP] Cho hàm số $y = \\dfrac{x^2 + 1}{x - 1}$ có đồ thị $(C)$. Xét: (1) TCĐ $x = 1$; (2) Nghịch biến trên $(0; 2)$; (3) TCX $y = x + 1$; (4) Tâm đối xứng $I(1; 2)$. Tổ hợp các mệnh đề đúng là:",
+      sharedStemTex: "",
+      options: ["(1), (3), (4)", "(1), (2), (3)", "Chỉ (1) và (3)", "Cả (1), (2), (3), (4)"],
+      answerTex: "A",
+      explanationTex:
+        "Viết $y = x + 1 + \\dfrac{2}{x - 1}$ ($x \\ne 1$) suy ra (1), (3), (4) đúng; (2) sai do gián đoạn tại $x = 1$.",
+      solutionVideo: null,
+    },
+  ],
+  sat: [
+    {
+      questionId: -401,
+      questionType: "multiple_choice",
+      level: 3,
+      contentTier: "advanced",
+      promptTex:
+        "[Digital SAT Math] In $2x^2 - kx + 18 = 0$, $k$ is a positive constant. If the equation has exactly one real solution, what is the value of $k$?",
+      sharedStemTex: "",
+      options: ["$12$", "$6$", "$18$", "$36$"],
+      answerTex: "A",
+      explanationTex:
+        "$\\Delta = (-k)^2 - 4(2)(18) = 0 \\Leftrightarrow k^2 = 144$, với $k > 0 \\Rightarrow k = 12$.",
+      solutionVideo: null,
+    },
+  ],
+  sgk: [
+    {
+      questionId: -501,
+      questionType: "multiple_choice",
+      level: 1,
+      contentTier: "basic",
+      promptTex:
+        "[Phòng học 4 bước SGK] Mệnh đề phủ định của $P: \\text{\"}\\forall x \\in \\mathbb{R},\\; x^2 + 1 > 0\\text{\"}$ là:",
+      sharedStemTex: "",
+      options: [
+        "$\\exists x \\in \\mathbb{R},\\; x^2 + 1 \\le 0$",
+        "$\\forall x \\in \\mathbb{R},\\; x^2 + 1 \\le 0$",
+        "$\\exists x \\in \\mathbb{R},\\; x^2 + 1 < 0$",
+        "$\\exists x \\in \\mathbb{R},\\; x^2 + 1 \\ne 0$",
+      ],
+      answerTex: "A",
+      explanationTex: "Đổi $\\forall$ thành $\\exists$ và đổi $>$ thành $\\le$.",
+      solutionVideo: null,
+    },
+  ],
+};
 
-// ===== Drawer Học Thử & Làm Thử Tức Thì 5 Câu + Xem Video Chữa (Không Cần Đăng Nhập) =====
+// ===== Drawer Học Thử & Làm Thử Tức Thì Cá Nhân Hóa Theo Đúng Kỳ Thi / Khối Lớp =====
 export function InstantPreviewDrawer({
   courseId,
+  previewTarget,
+  titleOverride,
   onClose,
   onUnlockNow,
 }: {
   courseId: number;
+  previewTarget?: TripwireTargetKey;
+  titleOverride?: string;
   onClose: () => void;
   onUnlockNow: (courseId: number, title: string, priceVnd: number) => void;
 }) {
   const preview = useQuery({
-    queryKey: ["showroom-preview", courseId],
-    queryFn: () => api.getShowroomPreview({ courseId }),
+    queryKey: ["showroom-preview", courseId, previewTarget ?? ""],
+    queryFn: () =>
+      (
+        api as unknown as {
+          getShowroomPreview: (args: {
+            courseId: number;
+            previewTarget?: string;
+          }) => Promise<unknown>;
+        }
+      ).getShowroomPreview({ courseId, previewTarget }),
   });
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [graded, setGraded] = useState(false);
@@ -1050,12 +2032,15 @@ export function InstantPreviewDrawer({
       }
     | undefined;
 
+  const fallbackBank = CLIENT_FALLBACK_BY_TARGET[previewTarget ?? "tn"] ?? CLIENT_FALLBACK_BY_TARGET.tn;
   const shownQuestions =
     data && data.previewQuestions.length > 0
       ? data.previewQuestions
       : data && !data.sampleLessonVideoUrl
-        ? FALLBACK_DEMO_QUESTIONS
+        ? fallbackBank
         : [];
+
+  const displayTitle = titleOverride || data?.title || "Đang tải nội dung thử…";
 
   return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
@@ -1063,10 +2048,10 @@ export function InstantPreviewDrawer({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
-              HỌC THỬ TRỰC TIẾP KHÔNG CẦN ĐĂNG NHẬP
+              HỌC &amp; LÀM THỬ TRỰC TIẾP KHÔNG CẦN ĐĂNG NHẬP
             </small>
-            <h2 style={{ margin: "2px 0 0", fontSize: 19, fontWeight: 900 }}>
-              {data?.title ?? "Đang tải nội dung thử…"}
+            <h2 style={{ margin: "2px 0 0", fontSize: 18.5, fontWeight: 900, lineHeight: 1.3 }}>
+              {displayTitle}
             </h2>
           </div>
           <button type="button" className="secondary" onClick={onClose}>
@@ -1074,7 +2059,7 @@ export function InstantPreviewDrawer({
           </button>
         </div>
 
-        {preview.isPending ? <p>Đang tải câu hỏi và video mẫu…</p> : null}
+        {preview.isPending ? <p>Đang tải câu hỏi và video mẫu đúng mục tiêu em chọn…</p> : null}
         {preview.error ? <p className="error">{formatActionError(preview.error)}</p> : null}
 
         {data?.sampleLessonVideoUrl ? (
@@ -1101,9 +2086,9 @@ export function InstantPreviewDrawer({
                 fontSize: 13,
               }}
             >
-              <b>Điểm khác biệt của Học Gì Học Đi:</b> Chọn nhanh đáp án rồi bấm{" "}
-              <b>Chấm thử &amp; Mở lời giải / Video</b> — câu cơ bản chỉ hiện lời giải chữ gọn sạch;
-              nhóm câu chốt điểm vừa sức bật ngay video thầy chữa chi tiết!
+              <b>Trải nghiệm đúng mục tiêu của em:</b> Chọn nhanh đáp án rồi bấm{" "}
+              <b>Chấm thử &amp; Mở lời giải / Video</b> ở góc dưới — câu cơ bản chỉ hiện lời giải chữ gọn sạch;
+              nhóm câu chốt điểm bật ngay lời giải phân tích sâu &amp; video thầy chữa!
             </div>
 
             {shownQuestions.map((q, idx) => {
@@ -1122,73 +2107,87 @@ export function InstantPreviewDrawer({
                   }}
                 >
                   <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
-                    <strong>Câu mẫu 0{idx + 1}</strong>
+                    <strong>Câu trải nghiệm 0{idx + 1}</strong>
                     <span className={`sr-badge ${q.solutionVideo ? "sr-badge-blue" : "sr-badge-emerald"}`}>
                       {q.solutionVideo
                         ? "Câu chốt điểm · Có video thầy chữa"
                         : q.contentTier === "advanced"
-                          ? "Mẫu Sách bài tập (Nâng cao)"
-                          : "Câu cơ bản · Đọc nhanh lời giải"}
+                          ? "Câu phân loại / Vận dụng"
+                          : "Câu cơ bản · Đọc lời giải 5 giây"}
                     </span>
                   </div>
+
                   {q.sharedStemTex ? (
-                    <div style={{ fontSize: 13.5, padding: 10, background: "rgba(148,163,184,0.1)", borderRadius: 10 }}>
-                      <MathText>{q.sharedStemTex}</MathText>
+                    <div style={{ fontSize: 13, opacity: 0.85, background: "rgba(148,163,184,0.1)", padding: 10, borderRadius: 10 }}>
+                      <MathText text={q.sharedStemTex} />
                     </div>
                   ) : null}
+
                   <div>
-                    <MathText>{q.promptTex}</MathText>
+                    <MathText text={q.promptTex} />
                   </div>
-                  {q.questionType === "multiple_choice" && q.options.length > 0 ? (
+
+                  {q.options.length > 0 ? (
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
-                      {q.options.map((opt, oIdx) => {
+                      {q.options.slice(0, 4).map((opt, oIdx) => {
                         const letter = letters[oIdx] ?? String(oIdx + 1);
-                        const active = chosen === letter;
+                        const isChosen = chosen === letter;
+                        const isRight = graded && q.answerTex.trim().toUpperCase().startsWith(letter);
+                        const isWrongPick = graded && isChosen && !isRight;
                         return (
                           <button
                             key={letter}
                             type="button"
-                            className={active ? "primary" : "secondary"}
-                            style={{ textAlign: "left", justifyContent: "flex-start" }}
-                            onClick={() => setPicked((p) => ({ ...p, [q.questionId]: letter }))}
+                            onClick={() => !graded && setPicked((p) => ({ ...p, [q.questionId]: letter }))}
+                            style={{
+                              textAlign: "left",
+                              padding: "10px 12px",
+                              borderRadius: 12,
+                              cursor: graded ? "default" : "pointer",
+                              border: isRight
+                                ? "2px solid #16a34a"
+                                : isWrongPick
+                                  ? "2px solid #dc2626"
+                                  : isChosen
+                                    ? "2px solid #2563eb"
+                                    : "1px solid rgba(148,163,184,0.35)",
+                              background: isRight
+                                ? "rgba(22,163,74,0.1)"
+                                : isWrongPick
+                                  ? "rgba(220,38,38,0.08)"
+                                  : isChosen
+                                    ? "rgba(37,99,235,0.12)"
+                                    : "transparent",
+                            }}
                           >
-                            <strong style={{ marginRight: 8 }}>{letter}.</strong>
-                            <MathText>{opt}</MathText>
+                            <b>{letter}.</b> <MathText text={opt} />
                           </button>
                         );
                       })}
                     </div>
-                  ) : (
-                    <input
-                      value={chosen}
-                      onChange={(e) => setPicked((p) => ({ ...p, [q.questionId]: e.target.value }))}
-                      placeholder="Nhập đáp án của em…"
-                    />
-                  )}
+                  ) : null}
 
                   {graded ? (
-                    <div style={{ marginTop: 6, paddingTop: 10, borderTop: "1px dashed rgba(148,163,184,0.35)" }}>
+                    <div style={{ marginTop: 6, paddingTop: 10, borderTop: "1px dashed rgba(148,163,184,0.35)", fontSize: 13.5 }}>
                       <div>
-                        <strong style={{ color: "#059669" }}>Đáp án đúng:</strong>{" "}
-                        <MathText>{q.answerTex}</MathText>
+                        <strong style={{ color: "#15803d" }}>Đáp án đúng: {q.answerTex}</strong>
                       </div>
                       {q.explanationTex ? (
                         <div style={{ marginTop: 4 }}>
-                          <MathText>{q.explanationTex}</MathText>
+                          <MathText text={q.explanationTex} />
                         </div>
                       ) : null}
                       {q.solutionVideo ? (
                         <div style={{ marginTop: 10, background: "#0f172a", color: "#f8fafc", padding: 12, borderRadius: 14 }}>
-                          <strong style={{ display: "block", marginBottom: 6, color: "#fde047", fontSize: 13 }}>
-                            ▶ Video thầy chữa câu chốt điểm này:
-                          </strong>
+                          <div style={{ fontSize: 12.5, fontWeight: 800, marginBottom: 6, color: "#fde047" }}>
+                            ▶ Video thầy chữa chi tiết: {q.solutionVideo.title}
+                          </div>
                           <video
                             src={q.solutionVideo.streamUrl}
                             controls
                             controlsList="nodownload"
-                            disablePictureInPicture
                             playsInline
-                            style={{ width: "100%", borderRadius: 10, maxHeight: 280, background: "#000" }}
+                            style={{ width: "100%", borderRadius: 10, maxHeight: 280 }}
                           />
                         </div>
                       ) : null}
@@ -1197,33 +2196,45 @@ export function InstantPreviewDrawer({
                 </div>
               );
             })}
-
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", alignItems: "center" }}>
-              {!graded ? (
-                <button type="button" className="sr-btn-emerald" onClick={() => setGraded(true)}>
-                  Chấm thử &amp; Mở lời giải / Video
-                </button>
-              ) : (
-                <span style={{ fontSize: 13, color: "#059669", fontWeight: 700 }}>
-                  Trong gói đầy đủ, làm xong đề gốc em có ngay Đề đổi số 1–1 tương tự để tự luyện lại!
-                </span>
-              )}
-              <button
-                type="button"
-                className="sr-btn-primary"
-                onClick={() => onUnlockNow(data.courseId, data.title, 199000)}
-              >
-                Mở trọn bộ · Quét QR
-              </button>
-            </div>
           </div>
         ) : null}
+
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            paddingTop: 12,
+            borderTop: "1px solid rgba(148,163,184,0.22)",
+          }}
+        >
+          {!graded && shownQuestions.length > 0 ? (
+            <button type="button" className="sr-btn-emerald" onClick={() => setGraded(true)}>
+              Chấm thử &amp; Mở lời giải / Video
+            </button>
+          ) : (
+            <span style={{ fontSize: 12.5, opacity: 0.78 }}>
+              Đã mở lời giải mẫu · Mở trọn gói để luyện toàn bộ đề &amp; video trên hệ thống.
+            </span>
+          )}
+          {data ? (
+            <button
+              type="button"
+              className="sr-btn-primary"
+              onClick={() => onUnlockNow(data.courseId, displayTitle, 199_000)}
+            >
+              Mở trọn gói này · Quét VietQR
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
 }
 
-// ===== Modal Thanh Toán VietQR 1 Bước (Solo vs Đôi Bạn Cùng Bàn, Ví Mồi 39k, Voucher & Tự Mở Sau 3 Giây) =====
+// ===== Modal Thanh Toán VietQR 1 Bước =====
 export function ShowroomQuickCheckoutModal({
   target,
   accessCode,
@@ -1290,7 +2301,18 @@ export function ShowroomQuickCheckoutModal({
 
   const createMut = useMutation({
     mutationFn: () =>
-      api.placeShowroomOrder({
+      (
+        api as unknown as {
+          placeShowroomOrder: (args: Record<string, unknown>) => Promise<{
+            orderId: number;
+            orderCode: string;
+            amountVnd: number;
+            claimToken: string;
+            qrPayload: string | null;
+            bank: { bankName: string; accountNumber: string; accountHolder: string; configured: boolean };
+          }>;
+        }
+      ).placeShowroomOrder({
         targetKind: target.targetKind,
         targetId: target.targetId,
         tier: target.tier,
@@ -1302,6 +2324,7 @@ export function ShowroomQuickCheckoutModal({
         partnerName: isDuo ? partnerName.trim() : undefined,
         partnerEmail: isDuo ? partnerEmail.trim() : undefined,
         promoCode: appliedPromo || undefined,
+        tripwireTarget: target.tripwireTarget,
         accessCode,
         sessionToken,
       }),
@@ -1352,30 +2375,32 @@ export function ShowroomQuickCheckoutModal({
 
   const quote = quoteQuery.data as
     | {
-        commerceMode: "live" | "review" | "hidden";
-        reviewNotice: string | null;
+        title: string;
+        commerceMode: string;
         basePriceVnd: number;
-        priorEnrollmentDeductionVnd: number;
-        tripwireDiscountVnd: number;
-        promoCode: string;
-        promoLabel: string;
+        tripwireCreditDiscountVnd: number;
+        priorPaidDeductionVnd: number;
         promoDiscountVnd: number;
-        promoError: string | null;
+        promoMessage: string | null;
         finalAmountVnd: number;
       }
     | undefined;
 
+  const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live";
+
   return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="showroom-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div>
-            <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.04em" }}>
+            <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
               {target.orderPurpose === "tier_upgrade"
-                ? "CHUYỂN GÓI NÂNG CAO (+SÁCH BÀI TẬP) · GIỮ NGUYÊN 100% TIẾN ĐỘ SGK"
-                : "THANH TOÁN VIETQR 1 BƯỚC · KHÔNG ÉP CHUYỂN TRANG ĐĂNG NHẬP"}
+                ? "CHUYỂN GÓI NÂNG CAO (+SÁCH BÀI TẬP) · GIỮ 100% TIẾN ĐỘ"
+                : "THANH TOÁN VIETQR 1 BƯỚC · MỞ KHÓA TỰ ĐỘNG SAU 3 GIÂY"}
             </small>
-            <h2 style={{ margin: "2px 0 0", fontSize: 19, fontWeight: 900 }}>{target.title}</h2>
+            <h2 style={{ margin: "2px 0 0", fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>
+              {target.title}
+            </h2>
           </div>
           <button type="button" className="secondary" onClick={onClose}>
             Đóng
@@ -1383,21 +2408,9 @@ export function ShowroomQuickCheckoutModal({
         </div>
 
         {!createdOrder ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!consent) return;
-              const mode = quote?.commerceMode ?? compliance.data?.commerceMode ?? "review";
-              if (mode === "review") {
-                setReviewNoticed(true);
-                return;
-              }
-              createMut.mutate();
-            }}
-            style={{ display: "flex", flexDirection: "column", gap: 12 }}
-          >
-            {target.duoAvailable ? (
-              <div className="sr-switch-track" role="group" aria-label="Chọn mua đơn hoặc mua đôi">
+          <>
+            {target.duoAvailable && target.duoPriceVnd > 0 ? (
+              <div className="sr-switch-track">
                 <button
                   type="button"
                   className={`sr-switch-btn${!isDuo ? " is-active-basic" : ""}`}
@@ -1417,70 +2430,53 @@ export function ShowroomQuickCheckoutModal({
             ) : null}
 
             {!loggedIn ? (
-              <div style={{ display: "grid", gap: 10 }}>
-                <label className="field">
-                  <span>Họ và tên học sinh *</span>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+                  <b>Họ và tên học sinh *</b>
                   <input
-                    required
-                    minLength={2}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Ví dụ: Nguyễn Minh Khôi"
+                    placeholder="Nguyễn Minh Khôi"
                   />
                 </label>
-                <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
-                  <label className="field">
-                    <span>Email mở khóa tự động &amp; nhận biên lai *</span>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="email@gmail.com"
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Khối lớp</span>
-                    <select value={grade} onChange={(e) => setGrade(e.target.value)}>
-                      <option value="12">Lớp 12</option>
-                      <option value="11">Lớp 11</option>
-                      <option value="10">Lớp 10</option>
-                    </select>
-                  </label>
-                </div>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+                  <b>Email mở khóa tự động *</b>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      saveCachedBuyerEmail(e.target.value);
+                    }}
+                    placeholder="hocsinh@gmail.com"
+                  />
+                </label>
               </div>
-            ) : (
-              <p className="gate-note" style={{ margin: 0 }}>
-                Em đang đăng nhập — gói sẽ được kích hoạt thẳng vào tài khoản hiện tại ngay khi quét
-                xong mã QR.
-              </p>
-            )}
+            ) : null}
 
             {isDuo ? (
               <div
                 style={{
                   background: "rgba(16,185,129,0.09)",
-                  border: "1px solid rgba(16,185,129,0.3)",
-                  borderRadius: 14,
+                  border: "1px solid rgba(16,185,129,0.28)",
                   padding: 12,
-                  display: "grid",
+                  borderRadius: 16,
+                  display: "flex",
+                  flexDirection: "column",
                   gap: 8,
                 }}
               >
-                <strong style={{ fontSize: 13, color: "#047857" }}>
+                <strong style={{ fontSize: 12.5, color: "#047857" }}>
                   Tài khoản độc lập thứ 2 cho bạn cùng lớp (mỗi bạn một bảng điểm &amp; cây tiến độ riêng):
                 </strong>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
                   <input
-                    required
-                    minLength={2}
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
                     placeholder="Họ tên bạn cùng lớp *"
                   />
                   <input
                     type="email"
-                    required
                     value={partnerEmail}
                     onChange={(e) => setPartnerEmail(e.target.value)}
                     placeholder="Email bạn cùng lớp *"
@@ -1493,7 +2489,7 @@ export function ShowroomQuickCheckoutModal({
               <input
                 value={promoDraft}
                 onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
-                placeholder="Mã ưu đãi / Mã thầy cô giới thiệu (nếu có)"
+                placeholder="Mã ưu đãi / Mã GV đại sứ (nếu có)"
                 style={{ flex: 1 }}
               />
               <button
@@ -1504,39 +2500,43 @@ export function ShowroomQuickCheckoutModal({
                 Áp dụng
               </button>
             </div>
-            {quote?.promoError ? <small className="error">{quote.promoError}</small> : null}
+            {quote?.promoMessage ? (
+              <small style={{ color: quote.promoDiscountVnd > 0 ? "#15803d" : "#b45309", fontWeight: 700 }}>
+                {quote.promoMessage}
+              </small>
+            ) : null}
 
             {quote ? (
               <div
                 style={{
                   background: "rgba(148,163,184,0.1)",
-                  borderRadius: 16,
                   padding: 14,
+                  borderRadius: 16,
+                  fontSize: 13.5,
                   display: "flex",
                   flexDirection: "column",
                   gap: 5,
-                  fontSize: 13.5,
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>Giá gói{isDuo ? " (2 tài khoản riêng)" : ""}:</span>
-                  <strong>{fmtVndPlain(quote.basePriceVnd)}</strong>
+                  <span>Giá gói{isDuo ? " (Đôi bạn 2 tài khoản)" : ""}:</span>
+                  <b>{fmtVndPlain(quote.basePriceVnd)}</b>
                 </div>
-                {quote.priorEnrollmentDeductionVnd > 0 ? (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#059669", fontWeight: 700 }}>
-                    <span>Trừ khóa lẻ đã mở trong 30 ngày:</span>
-                    <span>-{fmtVndPlain(quote.priorEnrollmentDeductionVnd)}</span>
+                {quote.priorPaidDeductionVnd > 0 ? (
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "#047857", fontWeight: 700 }}>
+                    <span>Trừ khóa lẻ đã mua trong 30 ngày:</span>
+                    <span>-{fmtVndPlain(quote.priorPaidDeductionVnd)}</span>
                   </div>
                 ) : null}
-                {quote.tripwireDiscountVnd > 0 ? (
+                {quote.tripwireCreditDiscountVnd > 0 ? (
                   <div style={{ display: "flex", justifyContent: "space-between", color: "#d97706", fontWeight: 700 }}>
-                    <span>Khấu trừ 100% Ví gói khởi động (7 ngày):</span>
-                    <span>-{fmtVndPlain(quote.tripwireDiscountVnd)}</span>
+                    <span>Khấu trừ 100% Ví vé thử 7 ngày:</span>
+                    <span>-{fmtVndPlain(quote.tripwireCreditDiscountVnd)}</span>
                   </div>
                 ) : null}
                 {quote.promoDiscountVnd > 0 ? (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#059669", fontWeight: 700 }}>
-                    <span>Mã ưu đãi ({quote.promoCode}):</span>
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "#047857", fontWeight: 700 }}>
+                    <span>Mã giảm giá ({appliedPromo}):</span>
                     <span>-{fmtVndPlain(quote.promoDiscountVnd)}</span>
                   </div>
                 ) : null}
@@ -1544,9 +2544,10 @@ export function ShowroomQuickCheckoutModal({
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
-                    fontSize: 17,
+                    fontSize: 16.5,
                     fontWeight: 900,
                     paddingTop: 8,
+                    marginTop: 3,
                     borderTop: "1px solid rgba(148,163,184,0.28)",
                   }}
                 >
@@ -1556,64 +2557,59 @@ export function ShowroomQuickCheckoutModal({
               </div>
             ) : null}
 
-            <PersonalDataConsentCheckbox
-              id={`showroom-consent-${target.targetKind}-${target.targetId}`}
-              checked={consent}
-              onChange={(next) => {
-                setConsent(next);
-                if (!next) setReviewNoticed(false);
-              }}
-            />
+            <PersonalDataConsentCheckbox checked={consent} onChange={setConsent} />
 
             {reviewNoticed ? (
-              <div className="pricing-review-notice-box" role="alert">
-                <strong>Thông báo trạng thái thẩm định Bộ Công Thương</strong>
-                <p>{quote?.reviewNotice || REVIEW_BLOCK_FALLBACK_MESSAGE}</p>
+              <div className="compliance-review-alert" role="status">
+                {compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
               </div>
             ) : null}
 
             <button
-              type="submit"
+              type="button"
               className="sr-btn-primary"
-              style={{ width: "100%", padding: "13px 16px", fontSize: 14, opacity: !consent ? 0.5 : 1 }}
-              disabled={!consent || createMut.isPending}
+              style={{ width: "100%", padding: "13px 16px", fontSize: 14 }}
+              disabled={
+                !consent ||
+                createMut.isPending ||
+                (!loggedIn && (!name.trim() || !email.trim())) ||
+                (isDuo && (!partnerName.trim() || !partnerEmail.trim()))
+              }
+              onClick={() => {
+                if (isReviewMode) {
+                  setReviewNoticed(true);
+                  return;
+                }
+                if (!grade) setGrade("12");
+                createMut.mutate();
+              }}
             >
               {createMut.isPending
                 ? "Đang tạo mã VietQR…"
-                : `Hiện mã VietQR thanh toán (${fmtVndPlain(quote?.finalAmountVnd ?? target.basePriceVnd)})`}
+                : `Hiện mã VietQR thanh toán${quote ? ` (${fmtVndPlain(quote.finalAmountVnd)})` : ""}`}
             </button>
-          </form>
+          </>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, textAlign: "center" }}>
             {createdOrder.qrPayload ? (
               <QrCodeImage
                 payload={createdOrder.qrPayload}
-                alt={`Mã VietQR ${createdOrder.orderCode}`}
+                alt={`Mã VietQR đơn ${createdOrder.orderCode}`}
               />
             ) : (
-              <p className="error">
-                Chủ nền tảng chưa hoàn tất khai báo mã BIN ngân hàng — vui lòng liên hệ hỗ trợ ở chân trang.
+              <p className="gate-note">
+                Đang chờ cấu hình tài khoản ngân hàng nhận tiền trong Trung tâm thương mại Admin.
               </p>
             )}
-            <div style={{ width: "100%", background: "rgba(148,163,184,0.1)", borderRadius: 14, padding: 14, textAlign: "left", fontSize: 14 }}>
-              <div>
-                Số tiền chính xác: <strong style={{ color: "#2563eb" }}>{fmtVndPlain(createdOrder.amountVnd)}</strong>
-              </div>
-              <div>
-                Nội dung chuyển khoản (tự điền khi quét QR):{" "}
-                <code style={{ fontWeight: 900, fontSize: 15 }}>{createdOrder.orderCode}</code>
-              </div>
-              {createdOrder.bank.configured ? (
-                <div>
-                  Ngân hàng: <strong>{createdOrder.bank.bankName}</strong> · STK{" "}
-                  <code>{createdOrder.bank.accountNumber}</code> ({createdOrder.bank.accountHolder})
-                </div>
-              ) : null}
+            <div style={{ width: "100%", background: "rgba(148,163,184,0.1)", padding: 14, borderRadius: 16, fontSize: 13.5, textAlign: "left" }}>
+              <div>Ngân hàng: <b>{createdOrder.bank.bankName}</b></div>
+              <div>Số tài khoản: <b>{createdOrder.bank.accountNumber}</b> ({createdOrder.bank.accountHolder})</div>
+              <div>Số tiền chính xác: <b style={{ color: "#2563eb" }}>{fmtVndPlain(createdOrder.amountVnd)}</b></div>
+              <div>Nội dung chuyển khoản bắt buộc: <code style={{ fontWeight: 900, fontSize: 15 }}>{createdOrder.orderCode}</code></div>
             </div>
-            <p style={{ margin: 0, fontSize: 13.5, color: "#2563eb", fontWeight: 700 }}>
-              Đang chờ xác nhận tự động từ SePay (3–5 giây sau khi chuyển khoản màn hình sẽ tự mở khóa,
-              không cần nhập mã thủ công)…
-            </p>
+            <small style={{ opacity: 0.78 }}>
+              Màn hình này tự kiểm tra mỗi 3 giây — ngay khi quét xong, hệ thống tự động mở thẳng vào phòng đề mà không cần tải lại trang!
+            </small>
           </div>
         )}
       </div>
@@ -1621,7 +2617,7 @@ export function ShowroomQuickCheckoutModal({
   );
 }
 
-// ===== Không Gian Học Bên Trong Gói Đề 10+10 Đổi Số 1-1 & Khóa 2 Tầng SGK/SBT =====
+// ===== Không Gian Học Bên Trong Gói 20 Đề V-ACT Độc Lập, Gói 10+10 Đổi Số & Khóa 2 Tầng SGK/SBT =====
 export function CourseCommercialWorkspacePanel({
   courseId,
   activeLessonId,
@@ -1649,6 +2645,7 @@ export function CourseCommercialWorkspacePanel({
         courseId: number;
         title: string;
         productKind: "tripwire_pack" | "exam_pack" | "course_2tier";
+        targetSegment?: string;
         enrolled: boolean;
         enrolledTier: CourseTier | null;
         upgradeOffer: {
@@ -1688,6 +2685,79 @@ export function CourseCommercialWorkspacePanel({
   if (!data || !data.enrolled) return null;
 
   if (data.productKind === "exam_pack" || data.productKind === "tripwire_pack") {
+    const isVact20 =
+      data.targetSegment === "vact_20" ||
+      /20\s*đề.*v-?act/i.test(data.title) ||
+      (data.examSlots.length > 10 && data.examSlots.every((s) => !s.twin));
+
+    if (isVact20) {
+      return (
+        <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div
+            style={{
+              background: "rgba(16,185,129,0.09)",
+              borderRadius: 18,
+              padding: "16px 20px",
+              border: "1px solid rgba(16,185,129,0.26)",
+            }}
+          >
+            <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
+              Phòng Luyện 20 Đề ĐGNL V-ACT Thực Chiến Độc Lập (2.175 Câu + 134 Video Giải Sâu)
+            </h3>
+            <p style={{ margin: 0, fontSize: 13.5, opacity: 0.86 }}>
+              Lộ trình khuyến nghị: Luyện <b>Đề #01 – #10</b> cho Chặng Đợt 1 (28/03/2027) và{" "}
+              <b>Đề #11 – #20</b> tăng tốc cho Chặng Đợt 2 (23/05/2027). Mọi câu khó Toán tham số, Tư duy
+              Logic và Phân tích Số liệu đều gắn sẵn video 16:9 hình TikZ &amp; Bảng biến thiên động!
+            </p>
+          </div>
+
+          {data.examSlots.length === 0 ? (
+            <p className="gate-note">20 đề V-ACT thực chiến đang được thầy kích hoạt lên phòng thi.</p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 10 }}>
+              {data.examSlots.map((slot) => {
+                const phaseLabel =
+                  slot.slotNumber <= 10 ? "CHẶNG ĐỢT 1 (28/03)" : "CHẶNG ĐỢT 2 (23/05)";
+                return (
+                  <div
+                    key={slot.slotNumber}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: 14,
+                      border: "1px solid rgba(16,185,129,0.3)",
+                      borderRadius: 16,
+                    }}
+                  >
+                    <div>
+                      <small style={{ fontWeight: 800, color: "#059669" }}>
+                        {phaseLabel} · ĐỀ V-ACT #{String(slot.slotNumber).padStart(2, "0")}
+                      </small>
+                      <div style={{ fontWeight: 800 }}>
+                        {slot.original?.title ?? `Đề V-ACT thực chiến số ${String(slot.slotNumber).padStart(2, "0")}`}
+                      </div>
+                      {slot.original ? (
+                        <small style={{ opacity: 0.72 }}>
+                          {slot.original.durationMinutes} phút · Kèm video TikZ &amp; BBT
+                        </small>
+                      ) : null}
+                    </div>
+                    {slot.original?.shareToken ? (
+                      <a className="primary" href={`/?exam=${encodeURIComponent(slot.original.shareToken)}`}>
+                        Thi ngay
+                      </a>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      );
+    }
+
     return (
       <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
         <div
@@ -1699,7 +2769,7 @@ export function CourseCommercialWorkspacePanel({
           }}
         >
           <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
-            Phòng Đề Thực Chiến Cặp Song Sinh (Gốc &amp; Đổi Số 1–1)
+            Phòng Đề Thực Chiến Cặp Song Sinh (Đề Gốc &amp; Đề Đổi Số 1–1)
           </h3>
           <p style={{ margin: 0, fontSize: 13.5, opacity: 0.85 }}>
             Quy trình đạt hiệu quả cao nhất: Làm <b>Đề chuẩn</b> bấm giờ trực tuyến -&gt; Xem video thầy
@@ -1782,105 +2852,118 @@ export function CourseCommercialWorkspacePanel({
   if (!showSbtSection) return null;
 
   return (
-    <section style={{ margin: "16px 0", display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <button
-          type="button"
-          className={sbtTab === "sgk" ? "primary" : "secondary"}
-          onClick={() => setSbtTab("sgk")}
-        >
-          Ngăn 1: Nền tảng SGK (Cơ bản)
-        </button>
-        <button
-          type="button"
-          className={sbtTab === "sbt" ? "primary" : "secondary"}
-          onClick={() => setSbtTab("sbt")}
-        >
-          Ngăn 2: Sách bài tập &amp; Vận dụng{" "}
-          {data.enrolledTier === "basic" ? "(Đang mở thử)" : "(Đã mở trọn bộ)"}
-        </button>
+    <section
+      style={{
+        margin: "18px 0",
+        padding: 18,
+        borderRadius: 20,
+        border: "1px solid rgba(148,163,184,0.28)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 14,
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            className={sbtTab === "sgk" ? "primary" : "secondary"}
+            onClick={() => setSbtTab("sgk")}
+          >
+            Ngăn Cơ bản (SGK)
+          </button>
+          <button
+            type="button"
+            className={sbtTab === "sbt" ? "primary" : "secondary"}
+            onClick={() => setSbtTab("sbt")}
+          >
+            Ngăn Nâng cao (+Sách bài tập)
+            {data.enrolledTier === "basic" ? " 🔒" : ""}
+          </button>
+        </div>
+
+        {!native && data.enrolledTier === "basic" && data.upgradeOffer ? (
+          <button
+            type="button"
+            className="primary"
+            style={{ background: "#059669" }}
+            onClick={() => setUpgradeModalOpen(true)}
+          >
+            Mở khóa toàn bộ SBT (+{fmtVndPlain(data.upgradeOffer.upgradePriceVnd)}
+            {data.upgradeOffer.isWithinEarlyWindow
+              ? ` · Còn ${data.upgradeOffer.earlyDaysRemaining} ngày ưu đãi`
+              : ""}
+            )
+          </button>
+        ) : null}
       </div>
 
       {sbtTab === "sbt" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {lessonBundle?.advancedPreviewAndUnlocked.map((q, idx) => (
+          {data.enrolledTier === "basic" ? (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 14,
+                background: "rgba(245,158,11,0.12)",
+                border: "1px solid rgba(245,158,11,0.32)",
+                fontSize: 13,
+              }}
+            >
+              <b>Chế độ làm thử Sách bài tập:</b> Em đang được mở sẵn <b>2 câu SBT đầu tiên</b> của bài
+              này để trải nghiệm độ phân hóa. Khi nâng cấp lên gói Nâng cao, toàn bộ{" "}
+              <b>{lessonBundle?.lockedAdvancedCount ?? "các"} câu SBT còn lại</b> mở ngay lập tức và{" "}
+              <b>giữ nguyên 100% lịch sử học SGK</b>!
+            </div>
+          ) : null}
+
+          {(lessonBundle?.advancedPreviewAndUnlocked ?? []).map((q, idx) => (
             <div
               key={q.questionId}
-              style={{
-                border: "1px solid rgba(148,163,184,0.3)",
-                borderRadius: 16,
-                padding: 14,
-              }}
+              style={{ padding: 14, borderRadius: 14, border: "1px solid rgba(148,163,184,0.28)" }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                 <strong>Bài tập SBT #{idx + 1}</strong>
                 {q.isFreeSample ? (
-                  <span className="sr-badge sr-badge-emerald">Mở thử miễn phí cho Gói Cơ bản</span>
+                  <span className="sr-badge sr-badge-emerald">Câu SBT mở thử miễn phí</span>
                 ) : null}
               </div>
-              <MathText>{q.promptTex}</MathText>
+              <MathText text={q.promptTex} />
               <div style={{ marginTop: 8 }}>
                 <button
                   type="button"
                   className="secondary"
                   onClick={() =>
-                    setRevealedIds((p) => ({ ...p, [q.questionId]: !p[q.questionId] }))
+                    setRevealedIds((prev) => ({ ...prev, [q.questionId]: !prev[q.questionId] }))
                   }
                 >
-                  {revealedIds[q.questionId] ? "Ẩn đáp án & lời giải" : "Xem đáp án & lời giải"}
+                  {revealedIds[q.questionId] ? "Ẩn hướng dẫn giải" : "Xem đáp án & lời giải SBT"}
                 </button>
               </div>
               {revealedIds[q.questionId] ? (
-                <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed rgba(148,163,184,0.3)" }}>
+                <div style={{ marginTop: 8, fontSize: 13.5 }}>
                   <div>
-                    <strong>Đáp án:</strong> <MathText>{q.answerTex}</MathText>
+                    <b>Đáp án: {q.answerTex}</b>
                   </div>
-                  {q.explanationTex ? <MathText>{q.explanationTex}</MathText> : null}
+                  {q.explanationTex ? <MathText text={q.explanationTex} /> : null}
                 </div>
               ) : null}
             </div>
           ))}
-
-          {!native && data.enrolledTier === "basic" && data.upgradeOffer ? (
-            <div
-              style={{
-                background: "linear-gradient(135deg, rgba(37,99,235,0.11), rgba(16,185,129,0.11))",
-                border: "1.5px solid rgba(16,185,129,0.4)",
-                borderRadius: 18,
-                padding: 18,
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 14,
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <div style={{ flex: "1 1 320px" }}>
-                <strong style={{ fontSize: 16, display: "block", marginBottom: 4 }}>
-                  {data.upgradeOffer.isWithinEarlyWindow
-                    ? `Chuyển gói lên Nâng cao (+Sách bài tập cả năm) — Chỉ bù đúng chênh lệch ${moneyFmt.format(data.upgradeOffer.upgradePriceVnd)}`
-                    : `Chuyển gói lên Nâng cao (+Sách bài tập cả năm) — Quét QR bù ${moneyFmt.format(data.upgradeOffer.upgradePriceVnd)}`}
-                </strong>
-                <span style={{ fontSize: 13.5, opacity: 0.86 }}>
-                  {data.upgradeOffer.isWithinEarlyWindow
-                    ? `Em còn ${data.upgradeOffer.earlyDaysRemaining} ngày hưởng mức bù không phí mở lẻ. Giữ nguyên 100% điểm số và tiến độ SGK đang học!`
-                    : "Mở khóa ngay toàn bộ bài tập độ khó cao từ Sách bài tập của tất cả các chương và giữ nguyên 100% tiến độ SGK!"}
-                </span>
-              </div>
-              <button type="button" className="sr-btn-emerald" onClick={() => setUpgradeModalOpen(true)}>
-                Quét QR chuyển gói ({fmtVndPlain(data.upgradeOffer.upgradePriceVnd)})
-              </button>
-            </div>
-          ) : null}
         </div>
-      ) : null}
+      ) : (
+        <p style={{ margin: 0, fontSize: 13.5, opacity: 0.8 }}>
+          Em đang ở Ngăn Cơ bản chuẩn Sách giáo khoa. Bấm sang tab <b>Ngăn Nâng cao (+Sách bài tập)</b> bên
+          cạnh để thử sức các câu vận dụng lấy điểm 8.5–9+ trên lớp nhé!
+        </p>
+      )}
 
       {upgradeModalOpen && data.upgradeOffer ? (
         <ShowroomQuickCheckoutModal
           target={{
             targetKind: "course",
-            targetId: data.courseId,
-            title: data.title,
+            targetId: courseId,
+            title: `Chuyển gói lên Nâng cao (+SBT) — ${data.title}`,
             tier: "advanced",
             orderPurpose: "tier_upgrade",
             duoAvailable: false,
@@ -1893,7 +2976,8 @@ export function CourseCommercialWorkspacePanel({
           onClose={() => setUpgradeModalOpen(false)}
           onUnlocked={() => {
             setUpgradeModalOpen(false);
-            void queryClient.invalidateQueries({ queryKey: ["course-commercial-detail", courseId] });
+            void queryClient.invalidateQueries({ queryKey: ["course-commercial-detail"] });
+            void queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] });
           }}
         />
       ) : null}
@@ -1901,7 +2985,7 @@ export function CourseCommercialWorkspacePanel({
   );
 }
 
-// ===== Tab Quản Trị Kệ Hàng Showroom, Nhân Bản Đề Song Sinh 1-1 & Mã Giảm Giá Đại Sứ GV =====
+// ===== Tab Quản Trị Showroom Cho Chủ Sở Hữu =====
 export function ShowroomAdminTab() {
   const queryClient = useQueryClient();
   const catalog = useQuery({
@@ -1966,18 +3050,15 @@ export function ShowroomAdminTab() {
 
   const toggleCourseStatus = useMutation({
     mutationFn: (c: ShowroomCourseCard) =>
-      api.saveShowroomCourseMeta({
+      (
+        api as unknown as {
+          saveShowroomCourseMeta: (args: Record<string, unknown>) => Promise<unknown>;
+        }
+      ).saveShowroomCourseMeta({
         courseId: c.id,
         status: c.status === "published" ? "draft" : "published",
         productKind: c.productKind,
-        targetSegment: c.targetSegment as
-          | "tn_7plus"
-          | "tn_85plus"
-          | "dgnl_vact_hsca"
-          | "sat_math"
-          | "sgk_10"
-          | "sgk_11"
-          | "sgk_12",
+        targetSegment: c.targetSegment,
         storefrontShelf: c.storefrontShelf,
         listPriceVnd: c.listPriceVnd,
         priceVnd: c.priceVnd,
@@ -2074,7 +3155,7 @@ export function ShowroomAdminTab() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <div>
-        <h3>1. Kệ hàng Showroom 5 Bậc (Bật Mở bán khi đã gắn đủ đề &amp; video)</h3>
+        <h3>1. Kệ hàng Showroom V2 (Vé 39k · 5 Gói Đề Tách Riêng V-ACT &amp; H-SCA · 3 Khóa SGK/SBT)</h3>
         <div style={{ display: "grid", gap: 10 }}>
           {allShelfCourses.map((c) => (
             <div
@@ -2115,7 +3196,7 @@ export function ShowroomAdminTab() {
 
       {data && data.bundles.length > 0 ? (
         <div>
-          <h3>2. Bộ 3 Gói Combo Tiết Kiệm Nhất (Kệ 03)</h3>
+          <h3>2. Bộ 4 Gói Combo Lộ Trình Tiết Kiệm</h3>
           <div style={{ display: "grid", gap: 10 }}>
             {data.bundles.map((b) => (
               <div
@@ -2167,7 +3248,7 @@ export function ShowroomAdminTab() {
           <input
             value={cloneSlot}
             onChange={(e) => setCloneSlot(e.target.value)}
-            placeholder="Vị trí Slot (1..10)"
+            placeholder="Vị trí Slot (1..20)"
           />
           <button
             type="button"
@@ -2217,11 +3298,15 @@ export function ShowroomAdminTab() {
             Lưu mã
           </button>
         </div>
-        {Array.isArray(promos.data?.promos) && promos.data.promos.length > 0 ? (
+        {Array.isArray((promos.data as unknown as { codes?: unknown[] } | undefined)?.codes) ? (
           <div style={{ marginTop: 10, fontSize: 13 }}>
-            {promos.data.promos.map((p) => (
+            {(
+              (promos.data as unknown as {
+                codes: Array<{ code: string; discount_value: number; used_count: number; reward_teacher_credits: number }>;
+              }).codes
+            ).map((p) => (
               <span key={p.code} className="sr-badge sr-badge-blue" style={{ marginRight: 6, marginBottom: 6 }}>
-                {p.code} (-{p.discountKind === "percent" ? `${p.discountValue}%` : `${p.discountValue.toLocaleString("vi-VN")}đ`} · đã dùng {p.usedCount} · thưởng {p.rewardTeacherCredits} lượt)
+                {p.code} (-{p.discount_value}% · đã dùng {p.used_count} · thưởng {p.reward_teacher_credits} lượt)
               </span>
             ))}
           </div>
@@ -2230,7 +3315,7 @@ export function ShowroomAdminTab() {
 
       <div style={{ padding: 16, border: "1px solid rgba(148,163,184,0.3)", borderRadius: 14 }}>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-          <h3 style={{ margin: 0 }}>5. Phễu Học Sinh 2K9 Nhận Nhắc Lịch Mở Cổng Thi (Lead Funnel)</h3>
+          <h3 style={{ margin: 0 }}>5. Phễu Học Sinh Nhận Nhắc Lịch Mở Cổng Thi 2027 (Lead Funnel)</h3>
           {alertFunnel.data?.csvContent ? (
             <button
               type="button"
@@ -2253,9 +3338,9 @@ export function ShowroomAdminTab() {
         {alertFunnel.data ? (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, fontSize: 13 }}>
             <span className="sr-badge sr-badge-emerald">Đang nhận nhắc: {alertFunnel.data.totalActive}</span>
-            <span className="sr-badge sr-badge-blue">Đã mua gói (Lead → Paid): {alertFunnel.data.totalConvertedPaid}</span>
+            <span className="sr-badge sr-badge-blue">Đã mua gói (Lead &rarr; Paid): {alertFunnel.data.totalConvertedPaid}</span>
             <span className="sr-badge sr-badge-indigo">V-ACT: {alertFunnel.data.byExam.vact}</span>
-            <span className="sr-badge sr-badge-indigo">H-SCA: {alertFunnel.data.byExam.hsca}</span>
+            <span className="sr-badge sr-badge-amber">H-SCA: {alertFunnel.data.byExam.hsca}</span>
             <span className="sr-badge sr-badge-purple">Digital SAT: {alertFunnel.data.byExam.sat}</span>
             <span className="sr-badge sr-badge-blue">TN THPT: {alertFunnel.data.byExam.tot_nghiep}</span>
           </div>

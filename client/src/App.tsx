@@ -361,7 +361,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
       {showNav("navLibrary") ? <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
       {casioVisible && showNav("navCasio") ? <button type="button" className="public-nav-link" onClick={goCasioLab}><EditableSiteBlock blockKey="navCasio" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
       {!hideSalesUi && showNav("navCourses") ? <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
-      {showNav("navShuffle") ? <button type="button" className="public-nav-link" onClick={goShuffle}><EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
+      {editable && showNav("navShuffle") ? <button type="button" className="public-nav-link" onClick={goShuffle}><EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
       {!hideSalesUi && showNav("navPricing") ? <a className="public-nav-link" href="/bang-gia"><EditableSiteBlock blockKey="navPricing" blocks={blocks} editable={editable} as="span" multiline={false} /></a> : null}
       <ThemeToggle />
     </nav>
@@ -1242,7 +1242,8 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
           <PersonalDataConsentCheckbox id="teacher-reg-consent" checked={consent} onChange={setConsent} />
           {register.error ? <p className="error">{formatActionError(register.error)}</p> : null}
           <button type="submit" className="primary" disabled={register.isPending || !consent || name.trim().length < 2 || !email.trim() || password.length < 6}>{register.isPending ? "Đang đăng ký…" : "Đăng ký & gửi mã xác thực"}</button>
-          <div className="row-actions">{onSwitchLogin ? <button type="button" className="text-button" onClick={onSwitchLogin}>Đã có tài khoản? Đăng nhập</button> : <><a className="text-button" href="/">← Về trang chính</a><a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập</a></>}</div>
+          <div className="row-actions">{onSwitchLogin ? <button type="button" className="text-button" onClick={onSwitchLogin}>Đã có tài khoản? Đăng nhập</button> : <><a className="text-button" href="/">← Về trang chính</a><a className="text-button" href="/tron-de">Công cụ Trộn đề Word MathType (GV) →</a>
+        <a className="text-button" href="/?teacher-login=1">Đã có tài khoản? Đăng nhập</a></>}</div>
         </form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}>
           <div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>
           {delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy thử gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}
@@ -4745,10 +4746,10 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
 function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }: { courses: CourseSummary[]; onOpen: (id: number) => void; ownerPreview: boolean; compact?: boolean; enrolledIds?: Set<number> }) {
   const compliance = usePublicComplianceConfig();
   const hideSalesUi = (compliance.data?.commerceMode ?? "review") === "hidden" || compliance.data?.enableCourseSales === false;
-  const visible = ownerPreview ? courses : courses.filter((course) => course.status === "published" && (!hideSalesUi || course.priceVnd === 0 || enrolledIds?.has(course.id)));
+  const visible = ownerPreview ? courses : courses.filter((course) => course.status === "published" && (course.lessonCount > 0 || enrolledIds?.has(course.id)) && (!hideSalesUi || course.priceVnd === 0 || enrolledIds?.has(course.id)));
   // App native (Capacitor) hoặc chế độ HIDDEN: ẩn giá và đường dẫn mua khóa học trả phí.
   const native = isNativeApp() || hideSalesUi;
-  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{!hideSalesUi && course.priceVnd > 0 && !opened ? " · Mở bằng mã kích hoạt" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi">Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
+  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{!hideSalesUi && course.priceVnd > 0 && !opened ? " · Mở khóa tự động qua VietQR" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi">Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
 }
 
 // ===== Mặt tiền công khai =====
@@ -4777,16 +4778,25 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
     { value: stats.graduationExamCount, labelKey: "statGraduationLabel" as SiteBlockKey },
     { value: stats.vactExamCount, labelKey: "statVactLabel" as SiteBlockKey },
     { value: stats.hscaExamCount ?? 0, labelKey: "statHscaLabel" as SiteBlockKey },
-  ] : [];
+  ].filter((item) => editable || item.value > 0) : [];
   const featureKeys = [["feature1Title", "feature1Text"], ["feature2Title", "feature2Text"], ["feature3Title", "feature3Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
   const stepKeys = [["step1Title", "step1Text"], ["step2Title", "step2Text"], ["step3Title", "step3Text"], ["step4Title", "step4Text"]] as Array<[SiteBlockKey, SiteBlockKey]>;
   const dynamicExamCards = parseExamCardsFromBlocks(blocks);
   return <>
-    <SiteSection sectionKey="heroSection" label="Giới thiệu đầu trang" blocks={blocks} editable={editable} className="storefront-hero">
-      <EditableSiteBlock blockKey="heroTag" blocks={blocks} editable={editable} as="span" className="storefront-tag" />
-      <EditableSiteBlock blockKey="heroTitle" blocks={blocks} editable={editable} as="h1" />
-      <EditableSiteBlock blockKey="heroIntro" blocks={blocks} editable={editable} as="p" />
-    </SiteSection>
+    {editable ? (
+      <SiteSection sectionKey="heroSection" label="Giới thiệu đầu trang" blocks={blocks} editable={editable} className="storefront-hero">
+        <EditableSiteBlock blockKey="heroTag" blocks={blocks} editable={editable} as="span" className="storefront-tag" />
+        <EditableSiteBlock blockKey="heroTitle" blocks={blocks} editable={editable} as="h1" />
+        <EditableSiteBlock blockKey="heroIntro" blocks={blocks} editable={editable} as="p" />
+      </SiteSection>
+    ) : null}
+    <StorefrontShowcase
+      accessCode={accessCode}
+      sessionToken={sessionToken}
+      ownerPreview={editable}
+      onOpenCourse={onOpen}
+      onClaimedSession={onClaimedSession}
+    />
     <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={editable} className="storefront-exam-wrap">
       <ExamCountdown titleNode={<EditableSiteBlock blockKey="examTitle" blocks={blocks} editable={editable} as="span" multiline={false} />} cards={dynamicExamCards} editable={editable} />
     </SiteSection>
@@ -4805,13 +4815,7 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
         </div> : <EditableSiteBlock blockKey="newsEmpty" blocks={blocks} editable={editable} as="p" className="storefront-news-empty" />}
       </SiteSection>
     ) : null}
-    <StorefrontShowcase
-      accessCode={accessCode}
-      sessionToken={sessionToken}
-      ownerPreview={editable}
-      onOpenCourse={onOpen}
-      onClaimedSession={onClaimedSession}
-    />
+{/* showroom-v2-top-placed */}
     <SiteSection sectionKey="featuresSection" label="Thẻ tính năng" blocks={blocks} editable={editable} className="storefront-features">
       <div className="storefront-points">
         {featureKeys.map(([titleKey, textKey]) => <article key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-point-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="p" /></article>)}
@@ -4829,7 +4833,7 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
         </div> : <LibraryStats />}
       {onLogin ? <div><button type="button" className="secondary" onClick={() => (onLibrary ? onLibrary() : onLogin("login"))}><EditableSiteBlock blockKey="libraryButton" blocks={blocks} editable={editable} as="span" /></button></div> : null}
     </SiteSection>
-    {native ? null : <SiteSection sectionKey="howSection" label="Mua khóa học 4 bước" blocks={blocks} editable={editable} className="storefront-how" ariaLabel="Hướng dẫn mua khóa học bằng mã kích hoạt">
+    {(native || !editable) ? null : <SiteSection sectionKey="howSection" label="Mua khóa học 4 bước" blocks={blocks} editable={editable} className="storefront-how" ariaLabel="Hướng dẫn mua khóa học bằng mã kích hoạt">
       <EditableSiteBlock blockKey="howTitle" blocks={blocks} editable={editable} as="h2" />
       <ol className="storefront-steps">
         {stepKeys.map(([titleKey, textKey]) => <li key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-step-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="span" className="storefront-step-text" /></li>)}
