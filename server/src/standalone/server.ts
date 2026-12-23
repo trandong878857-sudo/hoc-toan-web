@@ -60,6 +60,7 @@ import {
 } from "./owner";
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
+import { staticCacheHeaders } from "./staticCacheHeaders";
 import { handleCasioProxyRequest } from "../casioProxy";
 import { enhanceCasioProxyHtmlResponse } from "../casioViewportResponseEnhancer";
 import { ensureCasioSkillsSchema } from "../casioSkillsService";
@@ -440,11 +441,7 @@ async function handleStatic(pathname: string): Promise<Response> {
     const dot = rel.lastIndexOf(".");
     const ext = dot >= 0 ? rel.slice(dot) : "";
     if (contentTypes[ext]) headers["content-type"] = contentTypes[ext];
-    if (rel.startsWith("assets/")) {
-      headers["cache-control"] = "public, max-age=31536000, immutable";
-    } else {
-      headers["cache-control"] = "no-cache";
-    }
+    Object.assign(headers, staticCacheHeaders(rel));
     return new Response(file, { headers });
   }
   const index = Bun.file(join(CLIENT_DIST, "index.html"));
