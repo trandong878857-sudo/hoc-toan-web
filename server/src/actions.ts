@@ -237,7 +237,8 @@ import {
   seedFormulaCards,
   shouldEnrichFormulaSummary,
 } from "./adaptive/formulaService";
-import { createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
+import { createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService";
+import { DigitalSatExamService } from "./digitalSatExamService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import {
   allowedFormulaTiersForScore,
   buildBlueprintAiPrompt,
@@ -6230,6 +6231,14 @@ const studentCredsInput = {
   accessCode: z.string().trim().min(4).max(20).optional(),
   sessionToken: z.string().trim().min(20).max(200).optional(),
 };
+
+
+function digitalSatService(ctx: Ctx) {
+  const db = ctx.db<typeof schema>() as unknown as { $client?: any; session?: { client?: any } };
+  const rawDb = db.$client ?? db.session?.client;
+  if (!rawDb) throw new Error("Không truy cập được SQLite cho phòng thi Digital SAT.");
+  return new DigitalSatExamService(rawDb);
+}
 
 async function studentByCreds(ctx: Ctx, creds: { accessCode?: string; sessionToken?: string }) {
   if (creds.sessionToken) {
@@ -31134,6 +31143,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return svc.getLessonTwinExercise(args as any);
     },
   }),
+
+
+  startOrResumeSatAttempt: defineAction({ description: "Bắt đầu/khôi phục phòng thi Digital SAT Bluebook 2 module.", request: z.object({ examId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).startOrResumeSatAttempt(stu.id,args.examId); } }),
+  saveSatModuleDraft: defineAction({ description: "Lưu nháp module Digital SAT.", request: z.object({ attemptId: z.number().int().positive(), moduleIndex: z.union([z.literal(1),z.literal(2)]), draftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).saveModuleDraft(stu.id,args.attemptId,args.moduleIndex,args.draftMap); } }),
+  submitSatModule1AndRoute: defineAction({ description: "Nộp module 1 Digital SAT và rẽ nhánh module 2.", request: z.object({ attemptId: z.number().int().positive(), finalDraftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).submitModule1AndRoute(stu.id,args.attemptId,args.finalDraftMap); } }),
+  submitSatModule2AndFinish: defineAction({ description: "Nộp module 2 Digital SAT và chấm điểm 200-800.", request: z.object({ attemptId: z.number().int().positive(), finalDraftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).submitModule2AndFinish(stu.id,args.attemptId,args.finalDraftMap); } }),
+  getSatAttemptReview: defineAction({ description: "Xem kết quả/lời giải Digital SAT.", request: z.object({ attemptId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).getAttemptReview(stu.id,args.attemptId); } }),
 
   // ===== GIAI ĐOẠN 3: SHOWROOM 3 KỆ HÀNG, GÓI ĐỀ 10+10 ĐỔI SỐ 1-1, KHÓA 2 TẦNG SGK/SBT, COMBO & MUA ĐÔI =====
   getShowroomCatalog: defineAction({

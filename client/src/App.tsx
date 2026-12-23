@@ -51,6 +51,7 @@ import {
 import { PaperScanPanel } from "./PaperScanPanel";
 import { RegisterStepper, StudentIntakeStep2 } from "./StudentIntake";
 import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
+import { DigitalSatBluebookPlayer } from "./DigitalSatBluebookPlayer";
 import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./ExamLibrary";
 import { FloatingBackButton } from "./FloatingBack";
 import ExamCountdown from "./ExamCountdown";
@@ -6585,6 +6586,13 @@ export function App() {
   // Link thi trực tuyến: học sinh mở /thi/<token> thì thấy đúng trang thi
   // — không mặt tiền, không cổng học sinh, không workspace — và không phụ
   // thuộc trạng thái tải workspace (đặt trước mọi nhánh khác như register).
+
+  const dsatMatch = window.location.pathname.match(/^\/digital-sat\/(\d+)\/?$/);
+  if (dsatMatch) {
+    const examId = Number(dsatMatch[1]);
+    if (!studentSession && !studentCode) return <div className="app-shell"><p className="error full">Hãy đăng nhập học sinh trước khi vào phòng thi Digital SAT. <a href="/?auth=login">Đăng nhập</a></p></div>;
+    return <DigitalSatBluebookPlayer examId={examId} examTitle="Digital SAT Math — Bluebook" renderMathHtml={(tex)=>tex.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")} apiCall={async(action,payload)=> (api as any)[action]({...payload, sessionToken: studentSession || undefined, accessCode: studentCode || undefined})} onExit={()=>window.location.assign("/")} />;
+  }
   const examToken = parseExamLinkToken();
   if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><CasioDrawer /><SiteFooter /></div>;
   if (workspace.isPending) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="loading full">Đang mở không gian học…</div></div>;
