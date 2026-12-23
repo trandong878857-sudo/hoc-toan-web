@@ -1,3 +1,15 @@
+import {
+  annotateActivationCodeMeta,
+  ensureOfflineClassGrantSchema,
+  getActivationCodeMetaMap,
+  getSingleActivationCodeTier,
+  grantCourseToOfflineEmailsAdmin,
+  listOfflineCourseGrantsAdmin,
+  reconcilePendingOfflineEmailGrantsForStudent,
+  redeemUniversalActivationCodeSql,
+  revokeOfflineCourseGrantAdmin,
+  upsertEnrollmentForGrantOrCode,
+} from "./offlineClassGrantService";
 import { VERIFIED_SGK_VIDEO_COUNTS } from "./showroomV2MigrationAndPreviews";
 import { randomBytes } from "node:crypto";
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
@@ -6242,11 +6254,21 @@ function digitalSatService(ctx: Ctx) {
 }
 
 async function studentByCreds(ctx: Ctx, creds: { accessCode?: string; sessionToken?: string }) {
-  if (creds.sessionToken) {
-    return studentBySession(ctx, creds.sessionToken);
+  const stu = creds.sessionToken
+    ? await studentBySession(ctx, creds.sessionToken)
+    : creds.accessCode
+      ? await studentByCode(ctx, creds.accessCode)
+      : null;
+  if (!stu) throw new Error("Hãy đăng nhập trước.");
+  if (stu.email) {
+    try {
+      reconcilePendingOfflineEmailGrantsForStudent(ctx.db<typeof schema>(), {
+        studentId: stu.id,
+        email: stu.email,
+      });
+    } catch {}
   }
-  if (creds.accessCode) return studentByCode(ctx, creds.accessCode);
-  throw new Error("Hãy đăng nhập trước.");
+  return stu;
 }
 
 // ===== Khóa học bằng mã kích hoạt (MVP) =====
@@ -12705,7 +12727,7 @@ export const Actions = {
   // listActivationCodes.
   createActivationCodes: defineAction({
     description: "Tạo các mã kích hoạt mở khóa một khóa học để giáo viên cấp cho học sinh đã thanh toán. Giáo viên ngoài chỉ tạo được mã cho khóa của chính mình.",
-    request: z.object({ courseId: z.number().int().positive(), count: z.number().int().min(1).max(50).default(1), teacherToken: z.string().optional() }),
+    request: z.object({ courseId: z.number().int().positive(), count: z.number().int().min(1).max(50).default(1), recipientNote: z.string().trim().max(160).optional(), grantedTier: z.enum(["basic", "advanced"]).optional(), teacherToken: z.string().optional() }),
     response: z.object({ codes: z.array(z.string()) }),
     async handler(ctx, args) {
       requireOwner(ctx);
@@ -12714,6 +12736,7 @@ export const Actions = {
       const codes: string[] = [];
       for (let i = 0; i < args.count; i += 1) {
         const created = await createOneActivationCode(ctx, args.courseId);
+        try { annotateActivationCodeMeta(ctx.db<typeof schema>(), created.id, { recipientNote: args.recipientNote, grantedTier: args.grantedTier ?? "advanced" }); } catch {}
         codes.push(created.plain);
       }
       if (acting.isOwner) await logTeacherWork(ctx, "Tạo mã kích hoạt", `${args.count} mã cho khóa #${args.courseId}`);
@@ -12730,6 +12753,7 @@ export const Actions = {
         id: z.number(), code: z.string(),
         status: z.enum(["unused", "used", "disabled"]),
         usedByName: z.string().nullable(), usedAt: z.string().nullable(), createdAt: z.string(),
+        recipientNote: z.string().optional(), grantedTier: z.enum(["basic", "advanced"]).optional(),
       })),
       enrolledCount: z.number(),
     }),
@@ -12748,6 +12772,7 @@ export const Actions = {
         .where(eq(schema.activationCodes.courseId, args.courseId))
         .orderBy(desc(schema.activationCodes.id));
       const enrollments = await db.select({ id: schema.courseEnrollments.id }).from(schema.courseEnrollments).where(eq(schema.courseEnrollments.courseId, args.courseId));
+      const metaMap = getActivationCodeMetaMap(db, args.courseId);
       return {
         codes: rows.map((row) => ({
           id: row.id,
@@ -12756,6 +12781,8 @@ export const Actions = {
           usedByName: row.usedByStudentId ? (row.usedByName ?? "Học sinh đã bị xóa") : null,
           usedAt: row.usedAt ? row.usedAt.toISOString() : null,
           createdAt: row.createdAt.toISOString(),
+          recipientNote: metaMap.get(row.id)?.recipientNote ?? "",
+          grantedTier: metaMap.get(row.id)?.grantedTier ?? "advanced",
         })),
         enrolledCount: enrollments.length,
       };
@@ -12793,7 +12820,7 @@ export const Actions = {
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
       if (!course || course.status !== "published") throw new Error("Khóa học hiện chưa mở đăng ký.");
       const student = await studentByCreds(ctx, args);
-      if (await isEnrolled(ctx, student.id, course.id)) throw new Error("Bạn đã mở khóa học này rồi — không cần nhập mã nữa.");
+      ensureOfflineClassGrantSchema(db);
       if (course.ownerId !== 0) throw new Error("Khóa học này không bán bằng mã kích hoạt trên trang web ở giai đoạn hiện tại.");
       const hash = await sha256Hex(normalizeActivationCode(args.code));
       const [row] = await db.select().from(schema.activationCodes).where(eq(schema.activationCodes.codeHash, hash)).limit(1);
@@ -12802,8 +12829,15 @@ export const Actions = {
       if (row.disabled) throw new Error("Mã này đã bị giáo viên vô hiệu hóa. Hãy liên hệ giáo viên để được hỗ trợ.");
       if (row.usedByStudentId) throw new Error("Mã này đã được sử dụng rồi — mỗi mã chỉ mở khóa được một lần. Hãy liên hệ giáo viên nếu bạn chưa từng dùng mã này.");
       const now = new Date();
+      const codeTier = getSingleActivationCodeTier(db, row.id);
+      if (await isEnrolled(ctx, student.id, course.id)) {
+        const curTierRows = (db as unknown as { all: <T>(q: unknown) => T[] }).all<{ enrolled_tier?: string }>(sql`SELECT enrolled_tier FROM course_enrollments WHERE student_id = ${student.id} AND course_id = ${course.id} LIMIT 1`);
+        if (curTierRows[0]?.enrolled_tier === "advanced" || codeTier === "basic") {
+          throw new Error("Bạn đã mở trọn gói khóa học này rồi — mã kích hoạt vẫn được giữ nguyên chưa dùng.");
+        }
+      }
       await db.update(schema.activationCodes).set({ usedByStudentId: student.id, usedAt: now }).where(eq(schema.activationCodes.id, row.id));
-      await db.insert(schema.courseEnrollments).values({ studentId: student.id, courseId: course.id, activationCodeId: row.id });
+      upsertEnrollmentForGrantOrCode(db, { studentId: student.id, courseId: course.id, grantedTier: codeTier, grantSource: "individual_code", activationCodeId: row.id });
       ctx.invalidateQueries();
       return { ok: true, courseTitle: course.title };
     },
@@ -13083,6 +13117,7 @@ export const Actions = {
         ownerId: 0,
       }).returning({ id: schema.students.id });
       if (!inserted) throw new Error("Không tạo được tài khoản — hãy thử lại.");
+      try { reconcilePendingOfflineEmailGrantsForStudent(db, { studentId: inserted.id, email }); } catch {}
       const sessionToken = await issueStudentSession(ctx, inserted.id);
       ctx.invalidateQueries();
       return {
@@ -13799,6 +13834,7 @@ export const Actions = {
         throw new Error(remaining > 0 ? `Email hoặc mật khẩu chưa đúng. Còn ${remaining} lần thử trước khi bị khóa 15 phút.` : "Email hoặc mật khẩu chưa đúng. Tài khoản bị khóa đăng nhập bằng mật khẩu 15 phút — hãy đăng nhập bằng mã gửi qua email.");
       }
       await clearPasswordFailures(ctx, email, "student");
+      try { reconcilePendingOfflineEmailGrantsForStudent(db, { studentId: student.id, email: student.email }); } catch {}
       const sessionToken = await issueStudentSession(ctx, student.id);
       return { sessionToken, student: { id: student.id, name: student.name, className: student.className, email: student.email, hasPassword: true } };
     },
@@ -14638,6 +14674,17 @@ export const Actions = {
         await db.insert(schema.classMemberships).values({ courseId: course.id, studentId: student.id, status: "approved" });
       } else if (existing.status !== "approved") {
         await db.update(schema.classMemberships).set({ status: "approved", updatedAt: new Date() }).where(eq(schema.classMemberships.id, existing.id));
+      }
+      if (course.ownerId === 0 && course.priceVnd > 0) {
+        try {
+          upsertEnrollmentForGrantOrCode(db, {
+            studentId: student.id,
+            courseId: course.id,
+            grantedTier: "advanced",
+            grantSource: "offline_class",
+            classGroupLabel: "Mời lẻ vào lớp",
+          });
+        } catch {}
       }
       const teacherName = acting.isOwner ? await ownerDisplayName(ctx, 0) : (acting.teacher?.name ?? "Giáo viên");
       let delivery: "queued" | "unavailable" = "unavailable";
@@ -31153,7 +31200,117 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   getSatAttemptReview: defineAction({ description: "Xem kết quả/lời giải Digital SAT.", request: z.object({ attemptId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).getAttemptReview(stu.id,args.attemptId); } }),
 
   // ===== GIAI ĐOẠN 3: SHOWROOM 3 KỆ HÀNG, GÓI ĐỀ 10+10 ĐỔI SỐ 1-1, KHÓA 2 TẦNG SGK/SBT, COMBO & MUA ĐÔI =====
-  getShowroomCatalog: defineAction({
+  // ===== CẤP QUYỀN LỚP HỌC THÊM THỰC TẾ (Ô DÁN EMAIL CẢ LỚP 0Đ) & MÃ KÍCH HOẠT RIÊNG LẺ VẠN NĂNG =====
+  grantOfflineClassEmailsAdmin: defineAction({
+    description: "Giáo viên / Chủ sở hữu dán danh sách Email cả lớp học thêm thực tế để mở khóa miễn phí hàng loạt (0đ, không tạo đơn ảo SePay, tự động mở cho cả tài khoản cũ lẫn tài khoản đăng ký mới).",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      rawEmailsText: z.string().trim().min(3).max(50000),
+      classGroupLabel: z.string().trim().max(120).optional(),
+      grantedTier: z.enum(["basic", "advanced"]).optional(),
+      bonusPlusDays: z.number().int().min(0).max(365).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const acting = await resolveActingTeacher(ctx, args);
+      await assertCourseScope(ctx, args.courseId, acting.teacherId);
+      const db = ctx.db<typeof schema>();
+      const res = grantCourseToOfflineEmailsAdmin(db, {
+        courseId: args.courseId,
+        rawEmailsText: args.rawEmailsText,
+        classGroupLabel: args.classGroupLabel,
+        grantedTier: args.grantedTier ?? "advanced",
+        bonusPlusDays: args.bonusPlusDays ?? 0,
+      });
+      if (acting.isOwner) {
+        await logTeacherWork(
+          ctx,
+          "Mở khóa lớp học thêm theo Email",
+          `${res.totalValid} email (${res.classGroupLabel}) cho khóa #${args.courseId}`,
+        );
+      }
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+  listOfflineClassGrantsAdmin: defineAction({
+    description: "Liệt kê danh sách học sinh lớp học thêm thực tế đã được mở khóa theo Email của một khóa học/gói đề.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const acting = await resolveActingTeacher(ctx, args);
+      await assertCourseScope(ctx, args.courseId, acting.teacherId);
+      const db = ctx.db<typeof schema>();
+      return listOfflineCourseGrantsAdmin(db, args.courseId);
+    },
+  }),
+
+  revokeOfflineClassGrantAdmin: defineAction({
+    description: "Thu hồi 1 chạm quyền truy cập lớp học thêm thực tế theo Email (không đụng tới học sinh mua gói trả phí thật).",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      grantId: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const acting = await resolveActingTeacher(ctx, args);
+      await assertCourseScope(ctx, args.courseId, acting.teacherId);
+      const db = ctx.db<typeof schema>();
+      const res = revokeOfflineCourseGrantAdmin(db, {
+        courseId: args.courseId,
+        grantId: args.grantId,
+      });
+      if (acting.isOwner) {
+        await logTeacherWork(ctx, "Thu hồi quyền lớp offline", `${res.revokedEmail} khỏi khóa #${args.courseId}`);
+      }
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+  redeemAnyActivationCode: defineAction({
+    description: "Học sinh nhập mã kích hoạt riêng lẻ ngay ngoài Mặt tiền Showroom, trong Modal VietQR hoặc trên App Mobile để mở thẳng đúng gói đề/khóa học.",
+    request: z.object({
+      code: z.string().trim().min(6).max(40),
+      expectedCourseId: z.number().int().positive().optional(),
+      learnerName: z.string().trim().max(120).optional(),
+      learnerEmail: z.string().trim().max(200).optional(),
+      buyerGrade: z.string().trim().max(10).optional(),
+      deviceHint: z.string().trim().max(120).optional(),
+      ...studentCredsInput,
+    }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      let authenticatedStudentId: number | null = null;
+      if (args.sessionToken || args.accessCode) {
+        const stu = await studentByCreds(ctx, args);
+        authenticatedStudentId = stu.id;
+      }
+      const res = redeemUniversalActivationCodeSql(db, {
+        code: args.code,
+        expectedCourseId: args.expectedCourseId ?? null,
+        authenticatedStudentId,
+        learnerName: args.learnerName,
+        learnerEmail: args.learnerEmail,
+        buyerGrade: args.buyerGrade,
+        deviceHint: args.deviceHint,
+      });
+      ctx.invalidateQueries();
+      return res;
+    },
+  }),
+
+    getShowroomCatalog: defineAction({
     description: "Lấy danh mục Mặt tiền Showroom 3 kệ hàng (Vé mồi 39k, Gói đề 10+10, Khóa 2 tầng SGK/SBT và Bộ 3 Combo) kèm ví khấu trừ 39k đang hoạt động.",
     request: z.object({
       ...studentCredsInput,

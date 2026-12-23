@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { OfflineClassAccessPanel, StudentQuickActivationCodeBox } from "./OfflineClassAccessPanel";
 import {
   PersonalDataConsentCheckbox,
   REVIEW_BLOCK_FALLBACK_MESSAGE,
@@ -239,6 +240,7 @@ export function StorefrontShowcase({
     titleOverride?: string;
   } | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<CheckoutTarget | null>(null);
+  const [showRedeemCodeBox, setShowRedeemCodeBox] = useState(false);
   const [cachedEmail, setCachedEmail] = useState<string>(() => readCachedBuyerEmail());
 
   useEffect(() => {
@@ -980,8 +982,34 @@ export function StorefrontShowcase({
                 {gl.pillLabel}
               </button>
             ))}
+            <button
+              type="button"
+              className={`sr-pill${showRedeemCodeBox ? " is-active" : ""}`}
+              style={
+                showRedeemCodeBox
+                  ? undefined
+                  : { borderColor: "rgba(37,99,235,0.45)", color: "#1d4ed8", fontWeight: 800 }
+              }
+              onClick={() => setShowRedeemCodeBox((v) => !v)}
+            >
+              🔑 Nhập mã kích hoạt
+            </button>
           </div>
         </div>
+        {showRedeemCodeBox ? (
+          <div style={{ marginTop: 12 }}>
+            <StudentQuickActivationCodeBox
+              accessCode={accessCode}
+              sessionToken={sessionToken}
+              defaultEmail={cachedEmail}
+              onUnlocked={(claimedToken, unlockedCourseId) => {
+                setShowRedeemCodeBox(false);
+                if (claimedToken) onClaimedSession?.(claimedToken, unlockedCourseId);
+                onOpenCourse?.(unlockedCourseId);
+              }}
+            />
+          </div>
+        ) : null}
       </div>
 
       {/* VÉ HỌC & THI THỬ 7 NGÀY 39.000Đ — CHO CHỌN RÕ 1 TRONG 5 KỲ THI */}
@@ -2263,6 +2291,7 @@ export function ShowroomQuickCheckoutModal({
   const [appliedPromo, setAppliedPromo] = useState("");
   const [consent, setConsent] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
+  const [showModalCodeInput, setShowModalCodeInput] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<{
     orderId: number;
     orderCode: string;
@@ -2409,6 +2438,34 @@ export function ShowroomQuickCheckoutModal({
 
         {!createdOrder ? (
           <>
+            {target.targetKind === "course" ? (
+              <div>
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ width: "100%", fontSize: 12.5, fontWeight: 800, color: "#1d4ed8" }}
+                  onClick={() => setShowModalCodeInput((v) => !v)}
+                >
+                  {showModalCodeInput
+                    ? "▲ Ẩn ô nhập mã kích hoạt (quay lại thanh toán VietQR)"
+                    : "🔑 Đã có mã kích hoạt riêng thầy cấp? Bấm nhập mã mở ngay (0đ)"}
+                </button>
+                {showModalCodeInput ? (
+                  <div style={{ marginTop: 8 }}>
+                    <StudentQuickActivationCodeBox
+                      compact
+                      accessCode={accessCode}
+                      sessionToken={sessionToken}
+                      defaultEmail={email}
+                      expectedCourseId={target.targetId}
+                      onUnlocked={(claimedToken, unlockedCourseId) => {
+                        onUnlocked(claimedToken, unlockedCourseId);
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {target.duoAvailable && target.duoPriceVnd > 0 ? (
               <div className="sr-switch-track">
                 <button
@@ -3154,6 +3211,7 @@ export function ShowroomAdminTab() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <OfflineClassAccessPanel mode="admin_hub" availableCourses={allShelfCourses} />
       <div>
         <h3>1. Kệ hàng Showroom V2 (Vé 39k · 5 Gói Đề Tách Riêng V-ACT &amp; H-SCA · 3 Khóa SGK/SBT)</h3>
         <div style={{ display: "grid", gap: 10 }}>

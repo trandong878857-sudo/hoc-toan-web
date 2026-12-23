@@ -33,6 +33,7 @@ import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
 import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
+import { OfflineClassAccessPanel } from "./OfflineClassAccessPanel";
 import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
 import { TeacherScoresDashboard } from "./TeacherScoresDashboard";
 import "./uxRound2Overrides.css";
@@ -964,7 +965,7 @@ function AddQuestionForm({ lessonId, onAdded }: { lessonId: number; onAdded: () 
 
 const activationStatusLabels: Record<string, string> = { unused: "Chưa dùng", used: "Đã dùng", disabled: "Đã vô hiệu hóa" };
 
-function ActivationCodesPanel({ course }: { course: CourseSummary }) {
+export function ActivationCodesPanel({ course }: { course: CourseSummary }) {
   const queryClient = useQueryClient();
   const codes = useQuery({ queryKey: ["activation-codes", course.id], queryFn: () => api.listActivationCodes({ courseId: course.id }) });
   const [count, setCount] = useState("5");
@@ -1416,8 +1417,8 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
         {courseTabs.map((tab) => <button key={tab.key} type="button" className={courseTab === tab.key ? "active" : ""} aria-pressed={courseTab === tab.key} onClick={() => setCourseTab(tab.key)}>{tab.label}</button>)}
       </nav>
       {courseTab === "exam_pack" && !isTeacher ? <CourseExamPackLinkerPanel courseId={course.id} /> : null}
-      {courseTab === "students" ? <ClassMembersPanel course={course} /> : null}
-      {courseTab === "codes" ? <><ActivationCodesPanel course={course} /><RegistrationLinkPanel course={course} /></> : null}
+      {courseTab === "students" ? <><OfflineClassAccessPanel courseId={course.id} courseTitle={course.title} mode="bulk_first" /><ClassMembersPanel course={course} /></> : null}
+      {courseTab === "codes" ? <><OfflineClassAccessPanel courseId={course.id} courseTitle={course.title} mode="codes_first" /><RegistrationLinkPanel course={course} /></> : null}
       {courseTab === "price" && !isTeacher ? <CourseForm initial={course} isTeacher={isTeacher} onDone={() => setCourseTab("lessons")} /> : null}
       {courseTab === "lessons" ? <>
       <div className="timeline-heading"><div><span className="step-no">02</span><h2>Nội dung khóa học</h2></div><button className="primary" onClick={() => setShowLesson((v) => !v)}>{showLesson ? "Đóng" : "+ Thêm bài học"}</button></div>
