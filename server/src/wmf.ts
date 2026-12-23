@@ -12,6 +12,7 @@
 //     MathType vẫn khôi phục được nguyên vẹn công thức gốc.
 
 import { VN_GLYPH_PATHS } from "./vnGlyphPaths";
+export { renderMtefToPlaceableWmf, type NativeMathtypeWmfResult } from "./mtefWmf";
 
 // [a, b, c, d, e, f]: x' = a*x + c*y + e; y' = b*x + d*y + f
 type Matrix2D = [number, number, number, number, number, number];
@@ -606,7 +607,7 @@ function makeMathtypeBaselineComment(baselineDescentWmf: number): Uint8Array {
   const sig = "MathType";
   for (let i = 0; i < sig.length; i += 1) payload[i] = sig.charCodeAt(i);
   const dv = new DataView(payload.buffer);
-  dv.setUint16(10, Math.max(0, Math.min(32767, Math.round(baselineDescentWmf))), true);
+  dv.setUint16(10, Math.max(0, Math.min(32767, Math.round(baselineDescentWmf * 0.5))), true);
   return makeMfCommentRecord(payload);
 }
 
@@ -1045,7 +1046,7 @@ export function extractMtefFromWmf(wmf: Uint8Array): { mtef: Uint8Array; baselin
           payload[9] === 0
         ) {
           const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-          baselinePt = pdv.getUint16(10, true) / WMF_UNITS_PER_PT;
+          baselinePt = pdv.getUint16(10, true) / 16;
         } else if (
           byteCnt > 18 &&
           payload[0] === 0x41 &&

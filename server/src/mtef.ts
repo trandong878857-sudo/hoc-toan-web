@@ -112,11 +112,12 @@ const TF_EXPAND = 22; // BẮT BUỘC cho các ký tự ngoặc/mũi tên/mũ co
 // hiển thị đúng 100% dấu toán tử và chữ Hy Lạp ngay lập tức.
 const SYMBOL_ENC8: Record<number, number> = {
   // Toán tử ASCII & dấu câu trong font Symbol
-  0x0021: 0x21, 0x002a: 0x2a, 0x002b: 0x2b, 0x002c: 0x2c,
+  0x0021: 0x21, 0x002a: 0x2a, 0x2217: 0x2a, 0x002b: 0x2b, 0x002c: 0x2c,
   0x002d: 0x2d, 0x2212: 0x2d, // dấu trừ toán − -> '-' (0x2d) trong Symbol
   0x002f: 0x2f, 0x2044: 0xa4,
   0x003a: 0x3a, 0x003b: 0x3b, 0x003c: 0x3c, 0x003d: 0x3d, 0x003e: 0x3e,
-  0x005b: 0x5b, 0x005d: 0x5d, 0x007b: 0x7b, 0x007c: 0x7c, 0x007d: 0x7d,
+  0x005b: 0x5b, 0x005d: 0x5d, 0x007b: 0x7b, 0x007c: 0x7c, 0x2223: 0x7c, 0x007d: 0x7d,
+  0x2308: 0xe9, 0x2309: 0xf9, 0x230a: 0xeb, 0x230b: 0xfb, 0x2a01: 0xc5, 0x2a02: 0xc4,
   0x007e: 0x7e, 0x223c: 0x7e,
   // Chữ Hy Lạp hoa
   0x0391: 0x41, 0x0392: 0x42, 0x0393: 0x47, 0x0394: 0x44, 0x2206: 0x44,
@@ -200,6 +201,13 @@ const SYMBOL_ENC8: Record<number, number> = {
 // Ghi một bản ghi CHAR chuẩn MTEF v5. Với style Symbol/Greek mà ký tự có trong
 // bảng Adobe Symbol 8-bit, ghi kèm byte vị trí font (CHAR_OPT_ENC_CHAR_8 = 0x04)
 // giống hệt MathType 6.9d/7.0 trên Windows.
+const MTEXTRA_ENC8: Record<number, number> = {
+  0x211d: 0xa1, 0x2124: 0xa2, 0x2102: 0xa3, 0x211a: 0xa4, 0x2115: 0xa5,
+  0x2210: 0x43, 0x2026: 0x4b, 0x22ef: 0x4c, 0x22ee: 0x4d, 0x22f0: 0x4e, 0x22f1: 0x4f,
+  0x2225: 0x50, 0x2235: 0x51, 0x2221: 0x52, 0x2222: 0x53, 0x25b3: 0x56, 0x25a1: 0x57,
+  0x21a6: 0x61, 0x2218: 0x6f, 0x210f: 0x68, 0x2113: 0x6c, 0x2213: 0x6d, 0x2322: 0x29, 0x2323: 0x28,
+};
+
 function charRecord(typeface: number, mtcode: number, options = 0, explicitEnc8?: number): Uint8Array {
   const tfBytes = encodeMtefSint(typeface);
   const codeLo = mtcode & 0xff;
@@ -207,6 +215,8 @@ function charRecord(typeface: number, mtcode: number, options = 0, explicitEnc8?
   let enc8 = explicitEnc8;
   if (enc8 === undefined && (typeface === TF_SYMBOL || typeface === TF_LCGREEK || typeface === TF_UCGREEK)) {
     enc8 = SYMBOL_ENC8[mtcode];
+  } else if (enc8 === undefined && typeface === TF_MTEXTRA) {
+    enc8 = MTEXTRA_ENC8[mtcode];
   }
   if (enc8 !== undefined) {
     return concat([bytes(0x02, options | CHAR_OPT_ENC_CHAR_8), tfBytes, bytes(codeLo, codeHi, enc8 & 0xff)]);
@@ -225,8 +235,8 @@ const EXTRA_FONT_NAMES: Record<ExtraFontKey, string> = {
 
 interface EncodeContext {
   inline: boolean;
-  // Ánh xạ "fontKey:charStyle" -> chỉ số FONT_STYLE_DEF (1-based; typeface âm = -index)
-  extraFontIds: Map<ExtraFontKey, number>; // 5, 6, 7...
+  scriptDepth: number;
+  extraFontIds: Map<ExtraFontKey, number>;
   fontStyleDefs: { fontDefIndex: number; charStyle: number }[];
   styleKeyToExplicitTf: Map<string, number>;
 }
@@ -234,10 +244,20 @@ interface EncodeContext {
 function createEncodeContext(inline: boolean): EncodeContext {
   return {
     inline,
+    scriptDepth: 0,
     extraFontIds: new Map(),
     fontStyleDefs: [],
     styleKeyToExplicitTf: new Map(),
   };
+}
+
+function encodeInScript<T>(ctx: EncodeContext, fn: () => T): T {
+  ctx.scriptDepth += 1;
+  try {
+    return fn();
+  } finally {
+    ctx.scriptDepth -= 1;
+  }
 }
 
 function getExplicitTypeface(ctx: EncodeContext, fontKey: ExtraFontKey, charStyle = 0): number {
@@ -257,9 +277,13 @@ function getExplicitTypeface(ctx: EncodeContext, fontKey: ExtraFontKey, charStyl
 }
 
 // ── Bảng ánh xạ chữ cái Toán đặc biệt (Unicode Plane 1 & Letterlike) ────
-const DOUBLE_STRUCK_MTEXTRA: Record<string, number> = {
-  C: 0x2102, H: 0x210d, N: 0x2115, P: 0x2119, Q: 0x211a, R: 0x211d, Z: 0x2124,
-  "ℂ": 0x2102, "ℍ": 0x210d, "ℕ": 0x2115, "ℙ": 0x2119, "ℚ": 0x211a, "ℝ": 0x211d, "ℤ": 0x2124,
+const DOUBLE_STRUCK_ASCII_TO_MTEXTRA: Record<string, number> = {
+  C: 0x2102, N: 0x2115, Q: 0x211a, R: 0x211d, Z: 0x2124,
+};
+const DOUBLE_STRUCK_UNICODE_MTEXTRA = new Set<number>([0x2102, 0x2115, 0x211a, 0x211d, 0x2124]);
+const DOUBLE_STRUCK_LETTERLIKE: Record<number, number> = {
+  0x210d: 0x48, // ℍ -> H (Euclid Math Two)
+  0x2119: 0x50, // ℙ -> P (Euclid Math Two)
 };
 
 const SCRIPT_LETTERLIKE: Record<number, number> = {
@@ -323,6 +347,7 @@ function decodeMathAlphanumeric(cp: number): Plane1Decoded | null {
   if (cp >= 0x1d670 && cp <= 0x1d689) return { asciiCode: 0x41 + (cp - 0x1d670), variant: "mono" };
   if (cp >= 0x1d68a && cp <= 0x1d6a3) return { asciiCode: 0x61 + (cp - 0x1d68a), variant: "mono" };
   if (cp >= 0x1d7ce && cp <= 0x1d7d7) return { asciiCode: 0x30 + (cp - 0x1d7ce), variant: "bold" };
+  if (DOUBLE_STRUCK_LETTERLIKE[cp] !== undefined) return { asciiCode: DOUBLE_STRUCK_LETTERLIKE[cp]!, variant: "double-struck" };
   if (SCRIPT_LETTERLIKE[cp] !== undefined) return { asciiCode: SCRIPT_LETTERLIKE[cp]!, variant: "script" };
   if (FRAKTUR_LETTERLIKE[cp] !== undefined) return { asciiCode: FRAKTUR_LETTERLIKE[cp]!, variant: "fraktur" };
   return null;
@@ -381,6 +406,8 @@ const MTCODE_NORMALIZE: Record<number, number> = {
   0x2146: 0x0064, // ⅆ -> d
   0x2147: 0x0065, // ⅇ -> e
   0x2148: 0x0069, // ⅈ -> i
+  0x2217: 0x002a, // ∗ -> *
+  0x2223: 0x007c, // ∣ -> |
 };
 
 function isSymbolBlock(code: number): boolean {
@@ -704,8 +731,8 @@ function buildBigOpTemplate(
   bigop: ExtractedBigOp,
   mainBytes: Uint8Array,
 ): Uint8Array {
-  const lowerBytes = bigop.lowerNode ? encodeNode(ctx, bigop.lowerNode) : null;
-  const upperBytes = bigop.upperNode ? encodeNode(ctx, bigop.upperNode) : null;
+  const lowerBytes = bigop.lowerNode ? encodeInScript(ctx, () => encodeNode(ctx, bigop.lowerNode!)) : null;
+  const upperBytes = bigop.upperNode ? encodeInScript(ctx, () => encodeNode(ctx, bigop.upperNode!)) : null;
   let variation = bigop.info.baseVariation;
   if (lowerBytes) variation |= 0x10;
   if (upperBytes) variation |= 0x20;
@@ -899,13 +926,14 @@ function encodeStyledCodePoint(ctx: EncodeContext, cpInput: number, variantAttr:
   if (GREEK_LOWER.has(cp)) return charRecord(TF_LCGREEK, cp);
 
   const ch = String.fromCodePoint(cp);
-  if (variant === "double-struck" || DOUBLE_STRUCK_MTEXTRA[ch] !== undefined) {
-    const mtExtraCode = DOUBLE_STRUCK_MTEXTRA[ch];
+  if (DOUBLE_STRUCK_UNICODE_MTEXTRA.has(cp)) {
+    return charRecord(TF_MTEXTRA, cp);
+  }
+  if (variant === "double-struck") {
+    const mtExtraCode = DOUBLE_STRUCK_ASCII_TO_MTEXTRA[ch];
     if (mtExtraCode !== undefined) {
       return charRecord(TF_MTEXTRA, mtExtraCode);
     }
-    // Các chữ cái double-struck khác (A, B, D, E, F, I, K, L, M, O, S, T, U, V, W, X, Y, a..z, 0..9)
-    // dùng font Euclid Math Two của MathType 6.9d!
     const tf = getExplicitTypeface(ctx, "euclid_math_two", 0);
     return charRecord(tf, cp <= 0xffff ? cp : 0x3f);
   }
@@ -1011,6 +1039,7 @@ function encodeMo(_ctx: EncodeContext, node: MmlNode): Uint8Array {
       if (cp === 0) return new Uint8Array(0);
       // Dấu trừ ASCII '-' ở thẻ <mo> là dấu trừ toán học U+2212
       if (cp === 0x002d) return charRecord(TF_SYMBOL, 0x2212);
+      if (cp === 0x2216) return charRecord(TF_FUNCTION, 0x005c);
       if (MTEXTRA_CODEPOINTS.has(cp)) return charRecord(TF_MTEXTRA, cp);
       if (GREEK_UPPER.has(cp)) return charRecord(TF_UCGREEK, cp);
       if (GREEK_LOWER.has(cp)) return charRecord(TF_LCGREEK, cp);
@@ -1046,7 +1075,7 @@ function encodeMspace(node: MmlNode): Uint8Array {
   if (!w) return new Uint8Array(0);
   if (w.startsWith("-")) return new Uint8Array(0); // khoảng âm \! bỏ qua an toàn
   const val = Number.parseFloat(w);
-  if (Number.isFinite(val) && val >= 0.4) {
+  if (Number.isFinite(val) && val >= 0.12) {
     // \quad, \qquad, \; -> khoảng trắng không ngắt dòng (0x00A0 ở style Function, khớp oleObject13.bin!)
     return charRecord(TF_FUNCTION, 0x00a0);
   }
@@ -1221,6 +1250,19 @@ function encodeSequence(ctx: EncodeContext, children: MmlNode[]): Uint8Array {
     }
 
     out.push(encodeNode(ctx, child));
+    if (ctx.scriptDepth === 0 && child.tag === "mo" && index + 1 < children.length) {
+      const punct = leafText(child).trim();
+      if (punct === "," || punct === ";") {
+        const prevSib = index > 0 ? children[index - 1] : undefined;
+        const nextSib = children[index + 1]!;
+        const nextFence = fenceTextOf(nextSib);
+        const nextIsClose = Boolean(nextFence && (nextFence.texclass === "CLOSE" || ")]}⟩〉⌋⌉⟧".includes(nextFence.text)));
+        const isDecimalComma = punct === "," && prevSib?.tag === "mn" && nextSib.tag === "mn";
+        if (nextSib.tag !== "mspace" && !nextIsClose && !isDecimalComma) {
+          out.push(charRecord(TF_FUNCTION, 0x00a0));
+        }
+      }
+    }
     index += 1;
   }
   return concat(out);
@@ -1277,7 +1319,7 @@ export function encodeNode(ctx: EncodeContext, node: MmlNode): Uint8Array {
       return sqrtRadical(encodeChildren(ctx, node));
     case "mroot": {
       const rad = encodeNode(ctx, childAt(node, 0));
-      const deg = encodeNode(ctx, childAt(node, 1));
+      const deg = encodeInScript(ctx, () => encodeNode(ctx, childAt(node, 1)));
       return nrootRadical(deg, rad);
     }
     case "msub": {
@@ -1286,7 +1328,7 @@ export function encodeNode(ctx: EncodeContext, node: MmlNode): Uint8Array {
       const baseNode = childAt(node, 0);
       const subNode = childAt(node, 1);
       const base = encodeNode(ctx, baseNode);
-      const sub = encodeNode(ctx, subNode);
+      const sub = encodeInScript(ctx, () => encodeNode(ctx, subNode));
       return concat([base, subscript(sub)]);
     }
     case "msup": {
@@ -1301,15 +1343,15 @@ export function encodeNode(ctx: EncodeContext, node: MmlNode): Uint8Array {
         if (baseChar) return withEmbell(baseChar, primes);
       }
       const base = encodeNode(ctx, baseNode);
-      const sup = encodeNode(ctx, supNode);
+      const sup = encodeInScript(ctx, () => encodeNode(ctx, supNode));
       return concat([base, superscript(sup)]);
     }
     case "msubsup": {
       const bigop = extractBigOp(node, ctx.inline);
       if (bigop) return buildBigOpTemplate(ctx, bigop, new Uint8Array(0));
       const base = encodeNode(ctx, childAt(node, 0));
-      const sub = encodeNode(ctx, childAt(node, 1));
-      const sup = encodeNode(ctx, childAt(node, 2));
+      const sub = encodeInScript(ctx, () => encodeNode(ctx, childAt(node, 1)));
+      const sup = encodeInScript(ctx, () => encodeNode(ctx, childAt(node, 2)));
       return concat([base, subsuperscript(sub, sup)]);
     }
     case "munder": {

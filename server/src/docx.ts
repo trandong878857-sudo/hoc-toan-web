@@ -29,7 +29,7 @@ import { SerializedMmlVisitor } from "mathjax-full/js/core/MmlTree/SerializedMml
 import { HTMLMathItem } from "mathjax-full/js/handlers/html/HTMLMathItem.js";
 import { leafText, parseMathMl, type MmlNode } from "./mathml";
 import { mathmlToMathtype, UnsupportedMml } from "./mtef";
-import { svgToPlaceableWmf } from "./wmf";
+import { renderMtefToPlaceableWmf, svgToPlaceableWmf } from "./wmf";
 import { chooseOptionColumns, escapeHtml, parseTexSegments, PrintRenderer } from "./texprint";
 import { tikzToSvg } from "./tikz";
 
@@ -152,15 +152,25 @@ export function texFormulaToMathtypeParts(tex: string, display: boolean): Mathty
   if (!root) return null;
   try {
     const { mtef, ole } = mathmlToMathtype(root, { inline: !display });
-    const pathPreview = texToFormulaPathSvg(tex, display);
-    if (!pathPreview) return null;
-    const wmf = svgToPlaceableWmf({
-      svg: pathPreview.svg,
-      widthPt: pathPreview.widthPt,
-      heightPt: pathPreview.heightPt,
-      depthPt: pathPreview.depthPt,
-      mtef,
-    });
+    const nativePreview = renderMtefToPlaceableWmf(mtef);
+    let wmf: Uint8Array | null = nativePreview?.wmf ?? null;
+    let widthPt = nativePreview?.widthPt ?? 0;
+    let heightPt = nativePreview?.heightPt ?? 0;
+    let depthPt = nativePreview?.depthPt ?? 0;
+    if (!wmf) {
+      const pathPreview = texToFormulaPathSvg(tex, display);
+      if (!pathPreview) return null;
+      wmf = svgToPlaceableWmf({
+        svg: pathPreview.svg,
+        widthPt: pathPreview.widthPt,
+        heightPt: pathPreview.heightPt,
+        depthPt: pathPreview.depthPt,
+        mtef,
+      });
+      widthPt = pathPreview.widthPt;
+      heightPt = pathPreview.heightPt;
+      depthPt = pathPreview.depthPt;
+    }
     if (!wmf) return null;
     let omml = "";
     try {
@@ -173,9 +183,9 @@ export function texFormulaToMathtypeParts(tex: string, display: boolean): Mathty
       ole,
       wmf,
       omml,
-      widthPt: pathPreview.widthPt,
-      heightPt: pathPreview.heightPt,
-      depthPt: pathPreview.depthPt,
+      widthPt,
+      heightPt,
+      depthPt,
     };
   } catch {
     return null;
@@ -508,6 +518,14 @@ export function wordImageMissingNote(alt: string): string {
   return `<w:p><w:pPr><w:spacing w:before="120" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="666666"/></w:rPr><w:t>[Hình ảnh ${label} chưa tải được khi xuất Word — hãy kiểm tra lại hình trong ngân hàng rồi xuất lại.]</w:t></w:r></w:p>`;
 }
 
+export function sanitizeOptionPunctuation(raw: string): string {
+  let out = raw.trimEnd();
+  out = out.replace(/(?<!\.)\.{2}$/, ".");
+  out = out.replace(/(?<!\.)\.{2}(\s*(?:\$|\\\))\s*\.?)$/, ".$1");
+  out = out.replace(/(?<![.\\])\.\s*(\$|\\\))\s*\.$/, "$1.");
+  return out;
+}
+
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
 const CONTENT_WIDTH_TWIPS = 11906 - 850 - 850; // A4 trừ lề trái/phải 1.5cm
 
@@ -824,7 +842,7 @@ export function buildMathtypeObjectRunXml(opts: {
   const scale = opts.widthPt > limitPt ? limitPt / opts.widthPt : 1;
   const wPt = opts.widthPt * scale;
   const hPt = opts.heightPt * scale;
-  const dPt = (opts.depthPt + 0.25) * scale;
+  const dPt = opts.depthPt * scale;
   const dxaOrig = Math.max(20, Math.round(wPt * 20));
   const dyaOrig = Math.max(20, Math.round(hPt * 20));
   const lowerHalfPt = Math.round(dPt * 2);
@@ -1063,7 +1081,7 @@ export class ExamWordBuilder {
     const blocks: string[] = [];
     const label = textRun(`Câu ${index + 1}. `, { bold: true });
     blocks.push(...this.contentParagraphs(row.promptTex, label));
-    const shown = row.shownOptions;
+    const shown = row.shownOptions.map((opt) => sanitizeOptionPunctuation(opt));
     if (row.questionType === "multiple_choice" && shown.length) {
       const maxWidth = Math.max(...shown.map((option) => this.measurer.measureWidthPx(option)));
       const columns = chooseOptionColumns(maxWidth);

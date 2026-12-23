@@ -10,9 +10,10 @@
 
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { convertDocToDocxIfNeeded } from "../docConvert";
 import {
   convertDocxToMathtype,
@@ -107,7 +108,44 @@ async function runCmdCapture(cmd: string[], timeoutMs = 8000, keepHome = false):
   });
 }
 
+let bundledFontsBootstrapped = false;
+
+async function ensureBundledRepoFontsRegistered(): Promise<void> {
+  if (bundledFontsBootstrapped || process.platform === "win32") return;
+  bundledFontsBootstrapped = true;
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const repoFontsDir = resolve(here, "../../../scripts/mathtype-fonts");
+    if (!existsSync(repoFontsDir)) return;
+    const ttfNames = readdirSync(repoFontsDir).filter((n) => n.toLowerCase().endsWith(".ttf"));
+    if (ttfNames.length < 8) return;
+    if (existsSync("/usr/local/share/fonts/mathtype/mtextra.ttf")) return;
+
+    const homeBase = process.env.HOME && process.env.HOME !== "/" ? process.env.HOME : "/tmp";
+    const userFontDir = join(homeBase, ".local/share/fonts/mathtype");
+    const fontConfDir = join(homeBase, ".config/fontconfig/conf.d");
+    mkdirSync(userFontDir, { recursive: true });
+    mkdirSync(fontConfDir, { recursive: true });
+    for (const name of ttfNames) {
+      const dst = join(userFontDir, name);
+      if (!existsSync(dst)) copyFileSync(join(repoFontsDir, name), dst);
+    }
+    const confPath = join(fontConfDir, "65-mathtype.conf");
+    if (!existsSync(confPath)) {
+      writeFileSync(
+        confPath,
+        `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig><dir>${userFontDir}</dir><alias binding="same"><family>Symbol</family><prefer><family>Symbol Tiger</family><family>Euclid Symbol</family></prefer></alias><alias binding="same"><family>MT Extra</family><prefer><family>MT Extra</family><family>Mt Extra Tiger</family></prefer></alias><alias binding="same"><family>Times New Roman</family><prefer><family>Liberation Serif</family></prefer></alias></fontconfig>`,
+        "utf-8",
+      );
+    }
+    await runCmdCapture(["fc-cache", "-f", userFontDir], 8000, true);
+  } catch {
+    // non-fatal best effort inside container/host
+  }
+}
+
 export async function probeMathtypeHostStatus(forceRefresh = false): Promise<HostEnvStatus> {
+  await ensureBundledRepoFontsRegistered();
   if (!forceRefresh && cachedHostStatus && Date.now() - cachedHostStatus.checkedAt < 60_000) {
     return cachedHostStatus;
   }
@@ -145,6 +183,7 @@ export async function probeMathtypeHostStatus(forceRefresh = false): Promise<Hos
  * với profile cô lập tạm thời trong /tmp để tránh khoá profile khi chạy song song.
  */
 export async function renderDocxToPdfViaLibreOffice(docxBytes: Uint8Array): Promise<Uint8Array | null> {
+  await ensureBundledRepoFontsRegistered();
   const workDir = mkdtempSync(join(tmpdir(), "hoc-toan-mt-lo-"));
   const profileDir = join(workDir, "profile");
   const inPath = join(workDir, "document.docx");

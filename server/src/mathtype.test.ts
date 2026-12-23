@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import {
   ExamWordBuilder,
+  sanitizeOptionPunctuation,
   texFormulaToMathtypeParts,
   type WordSection,
 } from "./docx";
@@ -470,5 +471,40 @@ describe("MathType Equation.DSMT4 + MTEF v5 + Vector WMF + Converter Suite", () 
     expect(parsedOmml).toContain("\\int");
     expect(parsedOmml).toContain("\\frac");
     expect(parsedOmml).toContain("\\sqrt");
+  });
+
+  test("6. Bộ dàn trang Vector WMF chuẩn cộng đồng Times+Symbol 12pt, khoảng trắng dấu phẩy MTEF & khử dấu chấm kép phương án", () => {
+    expect(sanitizeOptionPunctuation("$d = -9.$.")).toBe("$d = -9$.");
+    expect(sanitizeOptionPunctuation("$d = -9$..")).toBe("$d = -9$.");
+    expect(sanitizeOptionPunctuation("$d = -9..$.")).toBe("$d = -9$.");
+    expect(sanitizeOptionPunctuation("720..")).toBe("720.");
+    expect(sanitizeOptionPunctuation("$1, 2, ...$.")).toBe("$1, 2, ...$.");
+    expect(sanitizeOptionPunctuation("$u_n = n^2$.")).toBe("$u_n = n^2$.");
+
+    const listComma = texFormulaToMathtypeParts("u_1 = -2, u_2 = 7", false)!;
+    expect(listComma).not.toBeNull();
+    expect(Buffer.from(listComma.mtef).includes(Buffer.from([0x02, 0x00, 0x82, 0xa0, 0x00]))).toBe(true);
+
+    const decComma = texFormulaToMathtypeParts("0,15 + 7,5t", false)!;
+    expect(decComma).not.toBeNull();
+    expect(Buffer.from(decComma.mtef).includes(Buffer.from([0x02, 0x00, 0x82, 0xa0, 0x00]))).toBe(false);
+
+    const subComma = texFormulaToMathtypeParts("x_{1,2} = \\alpha_{i,j}", false)!;
+    expect(subComma).not.toBeNull();
+    expect(Buffer.from(subComma.mtef).includes(Buffer.from([0x02, 0x00, 0x82, 0xa0, 0x00]))).toBe(false);
+
+    const plain = texFormulaToMathtypeParts("Ox", false)!;
+    const frac = texFormulaToMathtypeParts("u_n = \\frac{2n+1}{n-1}", false)!;
+    const parenPlain = texFormulaToMathtypeParts("(u)", false)!;
+    const parenSub = texFormulaToMathtypeParts("(u_n)", false)!;
+
+    expect(frac.heightPt).toBeGreaterThan(26);
+    expect(frac.depthPt).toBeGreaterThan(9.5);
+    expect(parenSub.heightPt).toBeGreaterThan(parenPlain.heightPt + 1.5);
+
+    const wmfPlain = extractMtefFromWmf(plain.wmf)!;
+    expect(Math.abs(wmfPlain.baselinePt - plain.depthPt)).toBeLessThan(0.1);
+    const wmfFrac = extractMtefFromWmf(frac.wmf)!;
+    expect(Math.abs(wmfFrac.baselinePt - frac.depthPt)).toBeLessThan(0.1);
   });
 });
