@@ -322,10 +322,9 @@ export function cleanLivingDdgvtTitle(
     .replace(/\bTP\s+HCM\b/gi, "TP.HCM")
     .replace(/\b(?:GHK1|GHKI|GK1)\b/gi, "Giữa HK1")
     .replace(/\bNgày\s+(\d{1,2})\s+(\d{1,2})\b/gi, "Ngày $1/$2")
-    .replace(/\s*[.\-–—:]\s*/g, (m, offset) => {
-      // Chỉ chuẩn hoá dấu chấm dính sau viết tắt ở đầu cụm; giữ dấu câu còn lại gọn.
-      return offset < 30 && m.includes(".") ? " " : m;
-    });
+    .replace(/(\d{2}\/\d{2})\.(?=\S)/g, "$1 ")
+    .replace(/Lê Thánh Tổng/g, "Lê Thánh Tông")
+    .replace(/LÊ THÁNH TỔNG/g, "LÊ THÁNH TÔNG");
   // Bỏ mọi đuôi năm học lặp, kể cả "(2026–2027)" do bản cũ tự gắn.
   for (let i = 0; i < 4; i++) {
     const next = title
