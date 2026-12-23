@@ -92,9 +92,9 @@ export const FORMULA_ROWS_BY_SLUG: Record<string, FormulaRow[]> = {
     { label: "Tổ hợp chập $k$ của $n$ (không thứ tự):", tex: "$C_n^k = \\dfrac{n!}{k!(n-k)!}$" },
   ],
   "10-25-nhi-thuc-newton-so-hang-tong-quat": [
-    { label: "Khai triển Nhị thức Newton:", tex: "$(a+b)^n = \\sum_{k=0}^n C_n^k a^{n-k} b^k$" },
+    { label: "Khai triển Nhị thức Newton:", tex: "$(a+b)^n = C_n^0 a^n + C_n^1 a^{n-1} b + \\cdots + C_n^n b^n$" },
     { label: "Số hạng tổng quát thứ $k+1$:", tex: "$T_{k+1} = C_n^k a^{n-k} b^k$" },
-    { label: "Tổng các hệ số tổ hợp:", tex: "$\\sum_{k=0}^n C_n^k = 2^n$" },
+    { label: "Tổng các hệ số tổ hợp:", tex: "$C_n^0 + C_n^1 + \\cdots + C_n^n = 2^n$" },
   ],
   "10-26-xac-suat-co-dien-va-bien-co-doi": [
     { label: "Xác suất cổ điển của biến cố $A$:", tex: "$P(A) = \\dfrac{n(A)}{n(\\Omega)}$" },
@@ -279,8 +279,8 @@ export const FORMULA_ROWS_BY_SLUG: Record<string, FormulaRow[]> = {
     { label: "Khoảng tứ phân vị:", tex: "$\\Delta_Q = Q_3 - Q_1$" },
   ],
   "12-10-phuong-sai-do-lech-chuan-mau-ghep-nhom": [
-    { label: "Giá trị đại diện & Số trung bình:", tex: "$c_i = \\dfrac{u_i+u_{i+1}}{2},\\quad \\overline{x} = \\dfrac{1}{n}\\sum n_i c_i$" },
-    { label: "Phương sai $S^2$:", tex: "$S^2 = \\dfrac{1}{n}\\sum n_i(c_i - \\overline{x})^2 = \\dfrac{1}{n}\\sum n_i c_i^2 - \\overline{x}^2$" },
+    { label: "Giá trị đại diện & Số trung bình:", tex: "$c_i = \\dfrac{u_i+u_{i+1}}{2},\\quad \\overline{x} = \\dfrac{1}{n}(n_1 c_1 + \\cdots + n_k c_k)$" },
+    { label: "Phương sai $S^2$:", tex: "$S^2 = \\dfrac{1}{n}\\left[n_1(c_1-\\overline{x})^2+\\cdots+n_k(c_k-\\overline{x})^2\\right] = \\dfrac{1}{n}(n_1 c_1^2+\\cdots+n_k c_k^2) - \\overline{x}^2$" },
     { label: "Độ lệch chuẩn $S$:", tex: "$S = \\sqrt{S^2}$" },
   ],
   "12-11-nguyen-ham-so-cap-va-ham-hop-ax-b": [
@@ -330,7 +330,7 @@ export const FORMULA_ROWS_BY_SLUG: Record<string, FormulaRow[]> = {
   "12-17-mat-cau-ngoai-tiep-chop-va-cuc-tri-tam-ti-cu-oxyz": [
     { label: "Chóp có cạnh bên $SA = h \\perp \\text{đáy}$:", tex: "$R = \\sqrt{R_{\\text{đáy}}^2 + \\dfrac{h^2}{4}}$" },
     { label: "Chóp có mặt bên $(SAB) \\perp \\text{đáy}$ theo giao tuyến $AB$:", tex: "$R = \\sqrt{R_1^2 + R_2^2 - \\dfrac{AB^2}{4}}$" },
-    { label: "Tâm tỉ cự $I$ ($\\sum k_i \\overrightarrow{IA} = \\vec{0}$):", tex: "$\\sum k_i\\overrightarrow{MA} = \\left(\\sum k_i\\right)\\overrightarrow{MI}$" },
+    { label: "Tâm tỉ cự $I$ ($k_1\\overrightarrow{IA_1}+\\cdots+k_m\\overrightarrow{IA_m}=\\vec{0}$):", tex: "$k_1\\overrightarrow{MA_1}+\\cdots+k_m\\overrightarrow{MA_m} = (k_1+\\cdots+k_m)\\overrightarrow{MI}$" },
   ],
   "12-18-xac-suat-co-dieu-kien-va-cong-thuc-nhan": [
     { label: "Xác suất có điều kiện ($P(B) > 0$):", tex: "$P(A \\mid B) = \\dfrac{P(AB)}{P(B)}$" },

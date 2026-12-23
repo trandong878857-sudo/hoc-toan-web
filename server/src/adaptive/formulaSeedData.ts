@@ -327,7 +327,7 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [
     "tier": "core",
     "sourceBook": "TTY",
     "title": "Số hạng tổng quát khai triển Nhị thức Newton",
-    "formulaTex": "$(a+b)^n = \\sum_{k=0}^n C_n^k a^{n-k} b^k$; $\\quad T_{k+1} = C_n^k a^{n-k} b^k$; $\\quad \\sum_{k=0}^n C_n^k = 2^n$",
+    "formulaTex": "$(a+b)^n = C_n^0 a^n + C_n^1 a^{n-1} b + \\cdots + C_n^n b^n$; $\\quad T_{k+1} = C_n^k a^{n-k} b^k$; $\\quad C_n^0 + C_n^1 + \\cdots + C_n^n = 2^n$",
     "tipTex": "Số hạng thứ $k+1$ ứng với chỉ số tổ hợp $k$ (bắt đầu từ $k=0$). Khi có dấu trừ $(a-b)^n$, nhớ gộp cả $(-b)^k = (-1)^k b^k$.",
     "quizPromptTex": "Số hạng tổng quát thứ $k+1$ trong khai triển $(a + b)^n$ theo số mũ giảm dần của $a$ là:",
     "quizOptions": [
@@ -921,14 +921,14 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [
     "tier": "core",
     "sourceBook": "BOTH",
     "title": "Phương sai S², Độ lệch chuẩn S & Hệ số biến thiên mẫu ghép nhóm",
-    "formulaTex": "$c_i = \\dfrac{u_i+u_{i+1}}{2}$; $\\quad \\overline{x}=\\dfrac{1}{n}\\sum n_i c_i$; $\\quad S^2 = \\dfrac{1}{n}\\sum n_i(c_i-\\overline{x})^2 = \\dfrac{1}{n}\\sum n_i c_i^2 - \\overline{x}^2$; $\\quad S = \\sqrt{S^2}$",
+    "formulaTex": "$c_i = \\dfrac{u_i+u_{i+1}}{2}$; $\\quad \\overline{x}=\\dfrac{1}{n}(n_1 c_1 + \\cdots + n_k c_k)$; $\\quad S^2 = \\dfrac{1}{n}\\left[n_1(c_1-\\overline{x})^2+\\cdots+n_k(c_k-\\overline{x})^2\\right] = \\dfrac{1}{n}(n_1 c_1^2 + \\cdots + n_k c_k^2) - \\overline{x}^2$; $\\quad S = \\sqrt{S^2}$",
     "tipTex": "Phương sai mẫu số liệu ghép nhóm SGK mới chia cho $n$ (tổng cỡ mẫu, KHÔNG chia $n-1$)! Mẫu nào có $S$ (hoặc $S^2$) nhỏ hơn thì số liệu đồng đều, ổn định hơn.",
     "quizPromptTex": "Với mẫu số liệu ghép nhóm cỡ $n$, tần số $n_i$, giá trị đại diện $c_i$ và số trung bình $\\overline{x}$, công thức tính nhanh phương sai $S^2$ là:",
     "quizOptions": [
-      "$S^2 = \\dfrac{1}{n}\\sum n_i c_i^2 - \\overline{x}^2$",
-      "$S^2 = \\dfrac{1}{n - 1}\\sum n_i c_i^2 - \\overline{x}^2$",
-      "$S^2 = \\dfrac{1}{n}\\sum n_i c_i^2 + \\overline{x}^2$",
-      "$S^2 = \\sqrt{\\dfrac{1}{n}\\sum n_i(c_i - \\overline{x})^2}$"
+      "$S^2 = \\dfrac{1}{n}(n_1 c_1^2 + \\cdots + n_k c_k^2) - \\overline{x}^2$",
+      "$S^2 = \\dfrac{1}{n - 1}(n_1 c_1^2 + \\cdots + n_k c_k^2) - \\overline{x}^2$",
+      "$S^2 = \\dfrac{1}{n}(n_1 c_1^2 + \\cdots + n_k c_k^2) + \\overline{x}^2$",
+      "$S^2 = \\sqrt{\\dfrac{1}{n}\\left[n_1(c_1 - \\overline{x})^2+\\cdots+n_k(c_k - \\overline{x})^2\\right]}$"
     ],
     "correctIndex": 0
   },
@@ -1119,7 +1119,7 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [
     "tier": "param_m",
     "sourceBook": "TTY",
     "title": "Giải nhanh Bán kính mặt cầu ngoại tiếp chóp & Tâm tỉ cự cực trị Oxyz",
-    "formulaTex": "Chóp có cạnh bên $SA=h \\perp \\text{đáy}$: $R = \\sqrt{R_{\\text{đáy}}^2 + \\dfrac{h^2}{4}}$; $\\quad$ Mặt bên $(SAB)\\perp\\text{đáy}$ theo giao tuyến $AB$: $R = \\sqrt{R_1^2 + R_2^2 - \\dfrac{AB^2}{4}}$; $\\quad \\sum k_i\\overrightarrow{MA} = \\left(\\sum k_i\\right)\\overrightarrow{MI}$ với $\\sum k_i\\overrightarrow{IA}=\\vec{0}$",
+    "formulaTex": "Chóp có cạnh bên $SA=h \\perp \\text{đáy}$: $R = \\sqrt{R_{\\text{đáy}}^2 + \\dfrac{h^2}{4}}$; $\\quad$ Mặt bên $(SAB)\\perp\\text{đáy}$ theo giao tuyến $AB$: $R = \\sqrt{R_1^2 + R_2^2 - \\dfrac{AB^2}{4}}$; $\\quad k_1\\overrightarrow{MA_1}+\\cdots+k_m\\overrightarrow{MA_m} = (k_1+\\cdots+k_m)\\overrightarrow{MI}$ với $k_1\\overrightarrow{IA_1}+\\cdots+k_m\\overrightarrow{IA_m}=\\vec{0}$",
     "tipTex": "Cực trị vectơ Oxyz: tìm tâm tỉ cự $I = \\frac{\\alpha A + \\beta B + \\gamma C}{\\alpha + \\beta + \\gamma}$, biểu thức $\\alpha MA^2 + \\beta MB^2 + \\gamma MC^2 = (\\alpha+\\beta+\\gamma)MI^2 + \\text{const}$, quy ngay về hình chiếu của $I$ lên mặt phẳng/mặt cầu!",
     "quizPromptTex": "Hình chóp $S.ABC$ có $SA = h$ vuông góc với mặt phẳng đáy $(ABC)$, và $\\triangle ABC$ có bán kính đường tròn ngoại tiếp là $R_{\\text{đáy}}$. Bán kính mặt cầu ngoại tiếp hình chóp là:",
     "quizOptions": [
