@@ -76,7 +76,7 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     infoUrl: "https://dgnl.hcmue.edu.vn",
     infoLabel: "Cổng H-SCA (ĐH Sư phạm TP.HCM)",
     targetFilter: "hsca_10_10",
-    packCtaLabel: "Xem Bộ 10+10 Đề H-SCA",
+    packCtaLabel: "Xem Bộ 20 Đề H-SCA",
   },
   {
     id: "tot-nghiep",
@@ -92,7 +92,7 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     secondaryUrl: "https://thisinh.thitotnghiepthpt.edu.vn",
     secondaryLabel: "Cổng ĐK dự thi Bộ GD&ĐT",
     targetFilter: "tn_7plus",
-    packCtaLabel: "Ôn bộ 10+10 Đề TN 7+/8.5+",
+    packCtaLabel: "Mở Kho Đề Trường & Sở 2026–2027",
   },
   {
     id: "sat-2027",
@@ -104,7 +104,7 @@ export const EXAM_COUNTDOWN_ENTRIES: ExamCountdownEntry[] = [
     infoUrl: "https://satsuite.collegeboard.org/sat/dates-deadlines",
     infoLabel: "Cổng đăng ký SAT (College Board)",
     targetFilter: "sat_math",
-    packCtaLabel: "Ôn bộ 10+10 Đề SAT",
+    packCtaLabel: "Ôn Bộ 20 Đề SAT",
   },
 ];
 

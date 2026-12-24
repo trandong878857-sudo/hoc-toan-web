@@ -374,8 +374,10 @@ export function runShowroomV2CatalogMigration(db: unknown): void {
     );
     const done = dbAllSafe<{ flag_key: string }>(
       db,
-      sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key = 'showroom_v2_vact20_hsca_split_2026_12_23' LIMIT 1`,
+      sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key IN ('showroom_v2_vact20_hsca_split_2026_12_23', 'showroom_v3_living_tn2627_clear_copy_ai_2026_12_23') LIMIT 1`,
     );
+    // V3.2: flag V2 từng không ghi được (lỗi site_content ở cuối) nên V2 chạy lại mỗi boot
+    // và ghi đè tên V3 bằng "10+10". Đã có V3 thì tuyệt đối không chạy V2 nữa.
     if (done.length > 0) return;
 
     const now = Date.now();
@@ -988,6 +990,57 @@ export function runShowroomV31CatalogMigration(db: unknown): void {
     dbRunSafe(
       db,
       sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v31_ddgvt_only_preview_combo_2026_12_23', ${now})`,
+    );
+  } catch {
+    // Fail-safe: không chặn boot; flag chưa ghi nên lần sau thử lại.
+  }
+}
+
+/**
+ * V3.2 (24/12/2026): vá dứt điểm seed ghi đè + tên thư viện công khai.
+ * - Áp lại copy V3/V3.1 (V2 từng chạy lại mỗi boot vì flag không ghi được).
+ * - Làm sạch title gốc library_exams của đề DĐGVT (Thư viện công khai hết mã thô);
+ *   syncLiving giữ các đề đã gắn theo course_exam_items nên không mất kho.
+ */
+export function runShowroomV32CatalogMigration(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return;
+  try {
+    dbRunSafe(
+      db,
+      sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+    );
+    const done = dbAllSafe<{ flag_key: string }>(
+      db,
+      sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key = 'showroom_v32_modal_preview_review_logo_2026_12_24' LIMIT 1`,
+    );
+    if (done.length > 0) return;
+    // Buộc V3 + V3.1 chạy lại đúng một lần để khôi phục tên/mô tả đã bị V2 ghi đè.
+    dbRunSafe(
+      db,
+      sql`DELETE FROM ux_round2_migrations WHERE flag_key IN ('showroom_v3_living_tn2627_clear_copy_ai_2026_12_23', 'showroom_v31_ddgvt_only_preview_combo_2026_12_23')`,
+    );
+    runShowroomV3LivingCatalogMigration(db);
+    runShowroomV31CatalogMigration(db);
+    if (tableExistsSafe(db, "library_exams")) {
+      const rows = dbAllSafe<{ id: number; title: string; school: string | null; province: string | null }>(
+        db,
+        // Chỉ làm sạch đề đã gắn vào kho (đề DĐGVT mới chưa gắn sẽ được syncLiving gắn + làm sạch,
+        // tránh mất dấu nhận diện DĐGVT trước khi sync kịp nối slot).
+        sql`SELECT le.id, le.title, le.school, le.province FROM library_exams le
+            WHERE (UPPER(le.title) LIKE '%DĐGVT%' OR UPPER(le.title) LIKE '%DDGVT%')
+              AND EXISTS (SELECT 1 FROM course_exam_items cei WHERE cei.library_exam_id = le.id)`,
+      );
+      for (const row of rows) {
+        const clean = cleanLivingDdgvtTitle(row.title, row.school, row.province);
+        if (clean && clean !== row.title) {
+          dbRunSafe(db, sql`UPDATE library_exams SET title = ${clean} WHERE id = ${row.id}`);
+        }
+      }
+    }
+    dbRunSafe(
+      db,
+      sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v32_modal_preview_review_logo_2026_12_24', ${Date.now()})`,
     );
   } catch {
     // Fail-safe: không chặn boot; flag chưa ghi nên lần sau thử lại.

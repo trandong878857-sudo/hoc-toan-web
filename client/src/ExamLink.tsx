@@ -16,7 +16,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ExamAttemptQuestion, type ExamAttemptResult, type ExamAttemptResultItem, type ExamAttemptSubmitResult } from "./api";
-import { MathText } from "./MathText";
+import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { SharedStemBlock, stemGroupsByIndex, stemGroupStarts } from "./SharedStem";
 import { ShortAnswerBoxes } from "./QuestionBank";
 import { formatActionError, toast } from "./Toast";
@@ -1028,7 +1028,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
 
   // ===== Các màn hình theo trạng thái =====
   const shell = (children: ReactNode) => <div className="exam-link"><div className="exam-link-inner">{children}</div></div>;
-  const brand = <header className="exam-link-brand"><span className="public-logo" aria-hidden="true">∑</span><span>Học Gì Học Đi</span><b>Thi trực tuyến</b></header>;
+  const brand = <header className="exam-link-brand"><span className="public-logo" aria-hidden="true">f(x)</span><span>Học Gì Học Đi</span><b>Thi trực tuyến</b></header>;
 
   if (info.isPending || teacherIdentity.isPending || studentInfoPending) return shell(<>{brand}<div className="loading">Đang mở đề thi…</div></>);
   if (info.error || !info.data?.found) return shell(<>{brand}<section className="exam-link-card"><h1>Link thi không đúng</h1><p>Link thi này không tồn tại hoặc đã bị gỡ. Hãy kiểm tra lại link giáo viên đã gửi, hoặc liên hệ giáo viên để nhận link mới.</p></section></>);
@@ -1407,7 +1407,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           <legend><span>Câu {index + 1}</span><small>{TYPE_LABELS[question.questionType]} · Mức {question.level}</small></legend>
           <MathText>{question.promptTex}</MathText>
           {question.questionType === "true_false" && question.options.length === 4 ? <div className="tf-picks">{question.options.map((statement, statementIndex) => { const letter = STATEMENT_LETTERS[statementIndex] ?? ""; const pick = tfPicks[statementIndex] ?? ""; return <div className="tf-pick-row" key={statementIndex}><span className="tf-pick-statement"><b>{letter})</b> <MathText>{statement}</MathText></span><div className="tf-toggle"><button type="button" className={pick === "Đ" ? "active-true" : ""} aria-pressed={pick === "Đ"} aria-label={`Câu ${index + 1} ý ${letter}: Đúng`} onClick={() => setTfPick(question.questionId, statementIndex, "Đ")}>Đúng</button><button type="button" className={pick === "S" ? "active-false" : ""} aria-pressed={pick === "S"} aria-label={`Câu ${index + 1} ý ${letter}: Sai`} onClick={() => setTfPick(question.questionId, statementIndex, "S")}>Sai</button></div></div>; })}</div>
-          : question.options.length ? <div className="generated-options">{question.options.map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={`exam-link-${question.questionId}`} checked={value === String(optionIndex)} onChange={() => saveAnswer(question.questionId, String(optionIndex))} /><span><b>{String.fromCharCode(65 + optionIndex)}.</b> <MathText>{option}</MathText></span></label>)}</div>
+          : question.options.length ? <div className="generated-options">{question.options.map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={`exam-link-${question.questionId}`} checked={value === String(optionIndex)} onChange={() => saveAnswer(question.questionId, String(optionIndex))} /><span><b>{String.fromCharCode(65 + optionIndex)}.</b> <MathText>{stripDuplicateOptionLabel(option, String.fromCharCode(65 + optionIndex))}</MathText></span></label>)}</div>
           : question.questionType === "essay" ? (
               <EssayStudentAnswerInput
                 attemptId={attempt.attemptId}

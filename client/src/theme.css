@@ -3234,7 +3234,7 @@ lần trước câu đầu nhóm, viền trái xanh để phân biệt với đ�
 body:has(.public-header) .global-theme-bar { display: none; }
 .public-header { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .public-brand { display: inline-flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 4px; text-align: left; min-width: 0; }
-/* Logo sigma: ô sáng + dấu ∑ màu accent — đổi họ màu/sáng-tối là logo đổi theo (Alpha 14/12). */
+/* Logo f(x): ô sáng + chữ f(x) màu accent (Alpha chốt 24/12, thay dấu tổng). */
 .public-logo { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; flex: none; border-radius: 10px; background: var(--surface-2); color: var(--accent); border: 1px solid var(--border); font-size: 0.92rem; font-weight: 850; letter-spacing: -0.03em; }
 .public-brand-copy { display: grid; line-height: 1.15; min-width: 0; }
 .public-brand-copy b { font-size: 1rem; white-space: nowrap; }
@@ -7756,7 +7756,8 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 12px 20px;
+  /* Chừa 64px bên phải cho nút mặt trăng nổi cố định, tránh đè nút Quay về (V3.2). */
+  padding: 12px 64px 12px 20px;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);

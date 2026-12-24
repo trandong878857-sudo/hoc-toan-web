@@ -43,21 +43,21 @@ function inferTargetFromCard(
   if (preset?.targetFilter) {
     return {
       filter: preset.targetFilter,
-      cta: preset.packCtaLabel || "Ôn bộ 10+10 Đề",
+      cta: preset.packCtaLabel || "Luyện đúng kỳ thi em chọn",
     };
   }
   const lower = `${card.id} ${card.name}`.toLowerCase();
   if (lower.includes("sat")) {
-    return { filter: "sat_math", cta: "Ôn bộ 10+10 Đề SAT" };
+    return { filter: "sat_math", cta: "Ôn Bộ 20 Đề SAT" };
   }
   if (lower.includes("h-sca") || lower.includes("hsca") || lower.includes("chuyên biệt") || lower.includes("sư phạm")) {
-    return { filter: "hsca_10_10", cta: "Xem Bộ 10+10 Đề H-SCA" };
+    return { filter: "hsca_10_10", cta: "Xem Bộ 20 Đề H-SCA" };
   }
   if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) {
     return { filter: "vact_20", cta: "Xem Trọn Bộ 20 Đề V-ACT" };
   }
   if (lower.includes("tốt nghiệp") || lower.includes("thpt")) {
-    return { filter: "tn_7plus", cta: "Ôn bộ 10+10 Đề TN 7+/8.5+" };
+    return { filter: "tn_7plus", cta: "Mở Kho Đề Trường & Sở 2026–2027" };
   }
   return null;
 }
@@ -264,7 +264,7 @@ export default function ExamCountdown({
             {titleNode ?? "Đếm Ngược Ngày Thi · Lịch Mở Cổng & Link Đăng Ký Chính Thức"}
           </h2>
           <p className="ec-sub">
-            Tra cứu nhanh lịch mở cổng đăng ký chính thống của Bộ GD&amp;ĐT, ĐHQG TP.HCM, ĐHSP TP.HCM và College Board để không lỡ hạn nộp hồ sơ — bấm một chạm vào thẳng bộ <b>10+10 Đề</b> sát kỳ thi em chọn.
+            Tra cứu nhanh lịch mở cổng đăng ký chính thống của Bộ GD&amp;ĐT, ĐHQG TP.HCM, ĐHSP TP.HCM và College Board để không lỡ hạn nộp hồ sơ — bấm một chạm vào thẳng bộ đề sát kỳ thi em chọn.
           </p>
         </div>
 

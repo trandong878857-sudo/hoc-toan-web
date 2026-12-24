@@ -15,6 +15,7 @@ import {
   runShowroomV2CatalogMigration,
   runShowroomV3LivingCatalogMigration,
   runShowroomV31CatalogMigration,
+  runShowroomV32CatalogMigration,
   VERIFIED_SGK_VIDEO_COUNTS,
 } from "./showroomV2MigrationAndPreviews";
 import {
@@ -381,6 +382,7 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
   runShowroomV2CatalogMigration(db);
   runShowroomV3LivingCatalogMigration(db);
   runShowroomV31CatalogMigration(db);
+  runShowroomV32CatalogMigration(db);
   try { syncLivingGraduation2627Exams(db); } catch { /* không chặn boot nếu DB test thiếu bảng */ }
 }
 
@@ -2271,7 +2273,7 @@ export function getShowroomInstantPreview(
           contentTier: "basic",
           promptTex: q.prompt_tex,
           sharedStemTex: q.shared_stem_tex || "",
-          options: safeParseStringArray(q.options_json),
+          options: stripDuplicateOptionLabels(safeParseStringArray(q.options_json)),
           answerTex: q.answer_tex,
           explanationTex: q.explanation_tex,
           solutionVideo: videoMap.get(q.id) ?? null,
@@ -2284,9 +2286,12 @@ export function getShowroomInstantPreview(
           sql`SELECT COUNT(*) AS cnt FROM library_exam_questions WHERE exam_id = ${slot.library_exam_id}`,
         )[0]?.cnt ?? 0;
 
+      // V3.2: previewTarget chỉ quyết định cho Vé 39k; gói đề thật luôn theo segment của gói,
+      // tránh thẻ Tốt nghiệp (31 đề) bị truyền nhầm "vact" rồi rơi về câu mẫu V-ACT.
       const isVactPreview =
         course.target_segment === "vact_20" ||
-        String(previewTarget ?? "").trim().toLowerCase() === "vact";
+        (course.product_kind === "tripwire_pack" &&
+          String(previewTarget ?? "").trim().toLowerCase() === "vact");
       type RawLibQ = {
         id: number;
         exam_id: number;
@@ -2408,7 +2413,7 @@ export function getShowroomInstantPreview(
           contentTier: "basic",
           promptTex: q.prompt_tex,
           sharedStemTex: q.shared_stem_tex || "",
-          options: safeParseStringArray(q.options_json),
+          options: stripDuplicateOptionLabels(safeParseStringArray(q.options_json)),
           answerTex: q.answer_tex,
           explanationTex: q.explanation_tex,
           solutionVideo: q.bank_question_id ? (videoMap.get(q.bank_question_id) ?? null) : null,
@@ -2459,7 +2464,7 @@ export function getShowroomInstantPreview(
               contentTier: q.content_tier === "advanced" ? "advanced" : "basic",
               promptTex: q.prompt_tex,
               sharedStemTex: q.shared_stem_tex || "",
-              options: safeParseStringArray(q.options_json),
+              options: stripDuplicateOptionLabels(safeParseStringArray(q.options_json)),
               answerTex: q.answer_tex,
               explanationTex: q.explanation_tex,
               solutionVideo: videoMap.get(q.id) ?? null,
@@ -2473,7 +2478,11 @@ export function getShowroomInstantPreview(
   const finalPreviewQuestions =
     previewQuestions.length > 0
       ? previewQuestions.slice(0, 5)
-      : resolveFallbackPreviewQuestionsForTarget(previewTarget || course.target_segment);
+      : resolveFallbackPreviewQuestionsForTarget(
+          course.product_kind === "tripwire_pack"
+            ? previewTarget || course.target_segment
+            : course.target_segment,
+        );
   return {
     courseId: course.id,
     title: course.title,
@@ -2877,24 +2886,6 @@ export function syncLivingGraduation2627Exams(db: unknown): {
     school_year: string | null;
     status: string;
   };
-  const rows = dbAll<LivingRow>(
-    db,
-    sql`
-      SELECT id, title, COALESCE(exam_type, '') AS exam_type,
-             school, province, school_year, COALESCE(status, '') AS status
-      FROM library_exams
-      ORDER BY id ASC
-    `,
-  )
-    .filter((row) => String(row.status).toLowerCase() === "published" && isDdgvtTitle(row.title))
-    .sort(
-      (a, b) =>
-        ddgvtExamNumber(a.title) - ddgvtExamNumber(b.title) ||
-        Number(isLivingTwinTitle(a.title)) - Number(isLivingTwinTitle(b.title)) ||
-        Number(a.id) - Number(b.id),
-    );
-  const rowById = new Map(rows.map((r) => [Number(r.id), r]));
-
   const existing = dbAll<{
     id: number;
     slot_number: number;
@@ -2910,6 +2901,54 @@ export function syncLivingGraduation2627Exams(db: unknown): {
       ORDER BY slot_number ASC, id ASC
     `,
   );
+  // V3.2: title thư viện đã làm sạch hết mã DĐGVT; đề đã gắn trong kho vẫn thuộc kho
+  // (nhận diện theo course_exam_items + slot cũ), đề mới vẫn nhận diện bằng chữ DĐGVT.
+  const existingSlotByExamId = new Map<number, number>();
+  for (const item of existing) {
+    if (item.library_exam_id) existingSlotByExamId.set(Number(item.library_exam_id), Number(item.slot_number));
+  }
+  const livingOrder = (row: LivingRow) => {
+    const num = ddgvtExamNumber(row.title);
+    return num !== Number.MAX_SAFE_INTEGER ? num : (existingSlotByExamId.get(Number(row.id)) ?? Number.MAX_SAFE_INTEGER);
+  };
+  const rows = dbAll<LivingRow>(
+    db,
+    sql`
+      SELECT id, title, COALESCE(exam_type, '') AS exam_type,
+             school, province, school_year, COALESCE(status, '') AS status
+      FROM library_exams
+      ORDER BY id ASC
+    `,
+  )
+    .filter(
+      (row) =>
+        String(row.status).toLowerCase() === "published" &&
+        (isDdgvtTitle(row.title) ||
+          (existingSlotByExamId.has(Number(row.id)) && !/\bHSG\b/i.test(row.title))),
+    )
+    .sort(
+      (a, b) =>
+        livingOrder(a) - livingOrder(b) ||
+        Number(isLivingTwinTitle(a.title)) - Number(isLivingTwinTitle(b.title)) ||
+        Number(a.id) - Number(b.id),
+    );
+  // Đề DĐGVT mới về sau: làm sạch luôn title thư viện công khai khi gắn vào kho.
+  for (const row of rows) {
+    if (!isDdgvtTitle(row.title)) continue;
+    const twin = isLivingTwinTitle(row.title);
+    const baseTitle = twin
+      ? row.title.replace(/\s*[—\-–]\s*(?:Twin\s*)?(?:đổi số|doi so|song sinh).*$/i, "")
+      : row.title;
+    const clean =
+      cleanLivingDdgvtTitle(baseTitle, row.school, row.province) + (twin ? " — Twin đổi số" : "");
+    if (clean && clean !== row.title) {
+      try {
+        dbRun(db, sql`UPDATE library_exams SET title = ${clean} WHERE id = ${row.id}`);
+      } catch {}
+      row.title = clean;
+    }
+  }
+  const rowById = new Map(rows.map((r) => [Number(r.id), r]));
 
   let removedNonDdgvt = 0;
   const keptByExamId = new Map<number, (typeof existing)[number]>();
@@ -2983,9 +3022,7 @@ export function syncLivingGraduation2627Exams(db: unknown): {
     else units.push({ original: row });
   }
   units.sort(
-    (a, b) =>
-      ddgvtExamNumber(a.original.title) - ddgvtExamNumber(b.original.title) ||
-      Number(a.original.id) - Number(b.original.id),
+    (a, b) => livingOrder(a.original) - livingOrder(b.original) || Number(a.original.id) - Number(b.original.id),
   );
   if (units.length > 500) throw new Error("Kho đề Trường & Sở đã chạm trần 500 slot.");
 
@@ -3307,6 +3344,14 @@ function safeParseStringArray(raw: string): string[] {
     if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? ""));
   } catch {}
   return [];
+}
+
+/** Bỏ nhãn A./B) có sẵn trong options để preview không hiện lặp "A. A." (V3.2). */
+export function stripDuplicateOptionLabels(options: string[]): string[] {
+  return options.map((opt, idx) => {
+    const letter = String.fromCharCode(65 + idx);
+    return String(opt ?? "").replace(new RegExp(`^\\s*${letter}\\s*[.)]\\s*`, "i"), "");
+  });
 }
 
 

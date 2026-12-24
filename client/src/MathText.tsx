@@ -53,6 +53,13 @@ const LATEX_N_COMMAND_RE =
  * mọi lệnh LaTeX bắt đầu bằng `\n` (`\neq`, `\ne`, `\notin`, `\nu`, `\nabla`, `\neg`...) và
  * cặp ngắt dòng `\\` đứng trước biến `n` trong `cases`/`aligned`.
  */
+/** Bỏ nhãn A./B) có sẵn trong nội dung phương án để UI không in lặp "A. A." (V3.2). */
+export function stripDuplicateOptionLabel(option: string, letter: string): string {
+  const text = String(option ?? "");
+  const escaped = letter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`^\\s*${escaped}\\s*[.)]\\s*`, "i"), "");
+}
+
 export function normalizeEscapedNewlines(value: string): string {
   if (!value || !value.includes("\\")) return value;
   return value.replace(/(\\+)(r\\n|n)/g, (match, slashes: string, tail: string, offset: number, full: string) => {

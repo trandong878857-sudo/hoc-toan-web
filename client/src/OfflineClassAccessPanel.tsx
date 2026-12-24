@@ -366,7 +366,7 @@ export function OfflineClassAccessPanel({
                 value={grantedTier}
                 onChange={(e) => setGrantedTier(e.target.value as "advanced" | "basic")}
               >
-                <option value="advanced">Mở trọn gói 100% (Full 20 Đề / 10+10 Đề / SGK + SBT)</option>
+                <option value="advanced">Mở trọn gói 100% (Full 20 Đề / Kho Đề Trường & Sở / SGK + SBT)</option>
                 <option value="basic">Chỉ mở tầng Cơ bản SGK</option>
               </select>
             </label>

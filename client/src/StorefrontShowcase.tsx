@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { OfflineClassAccessPanel, StudentQuickActivationCodeBox } from "./OfflineClassAccessPanel";
@@ -7,7 +7,7 @@ import {
   REVIEW_BLOCK_FALLBACK_MESSAGE,
   usePublicComplianceConfig,
 } from "./LegalFooter";
-import { MathText } from "./MathText";
+import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
 import { formatActionError, toast } from "./Toast";
@@ -240,6 +240,15 @@ export function StorefrontShowcase({
     titleOverride?: string;
   } | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<CheckoutTarget | null>(null);
+  const [reviewNoticeOpen, setReviewNoticeOpen] = useState(false);
+  // V3.2: commerceMode review khóa MỌI nút mua/QR trên trang chủ qua một cổng chung.
+  const openCheckout = (target: CheckoutTarget) => {
+    if (commerceMode === "review") {
+      setReviewNoticeOpen(true);
+      return;
+    }
+    setCheckoutTarget(target);
+  };
   const [showRedeemCodeBox, setShowRedeemCodeBox] = useState(false);
   const [cachedEmail, setCachedEmail] = useState<string>(() => readCachedBuyerEmail());
 
@@ -788,8 +797,12 @@ export function StorefrontShowcase({
         .sr-trust-item { display: flex; align-items: flex-start; gap: 14px; }
         .sr-trust-icon { width: 42px; height: 42px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; flex-shrink: 0; }
 
-        .showroom-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.62); backdrop-filter: blur(5px); z-index: 1200; display: flex; align-items: center; justify-content: center; padding: 14px; overflow-y: auto; }
-        .showroom-modal { background: var(--surface, var(--panel, #ffffff)); color: inherit; width: min(740px, 100%); max-height: 92vh; overflow-y: auto; border-radius: 26px; padding: 24px; box-shadow: 0 25px 65px rgba(15,23,42,0.34); border: 1px solid var(--border, rgba(148,163,184,0.25)); display: flex; flex-direction: column; gap: 16px; }
+        .showroom-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.62); backdrop-filter: blur(5px); z-index: 1200; display: flex; align-items: flex-start; justify-content: center; padding: 16px 12px; overflow-y: auto; }
+        .showroom-modal { background: var(--surface, var(--panel, #ffffff)); color: inherit; width: min(740px, 100%); margin: auto; max-height: calc(100dvh - 32px); overflow: hidden; border-radius: 26px; padding: 24px; box-shadow: 0 25px 65px rgba(15,23,42,0.34); border: 1px solid var(--border, rgba(148,163,184,0.25)); display: flex; flex-direction: column; gap: 16px; }
+        .showroom-modal-head { flex: none; }
+        .showroom-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 2px; }
+        .showroom-modal-foot { flex: none; }
+        .sr-review-banner { border: 1.5px solid rgba(245,158,11,0.55); background: rgba(245,158,11,0.14); border-radius: 18px; padding: 13px 16px; font-size: 13.5px; line-height: 1.55; }
       `}</style>
 
       {/* Banner Ví nâng cấp 39.000đ tự động bật khi học sinh có gói mồi còn hạn 7 ngày */}
@@ -1029,6 +1042,13 @@ export function StorefrontShowcase({
         ) : null}
       </div>
 
+      {commerceMode === "review" ? (
+        <div className="sr-review-banner" role="status" style={{ order: 2 }}>
+          <strong>🟡 Trạng thái chờ xác nhận Thông báo TMĐT (Bộ Công Thương):</strong>{" "}
+          {compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
+        </div>
+      ) : null}
+
       {/* VÉ HỌC & THI THỬ 7 NGÀY 39.000Đ — CHO CHỌN RÕ 1 TRONG 5 KỲ THI */}
       {data.tripwireCard ? (
         <article id="sr-tripwire-ticket" className="sr-tripwire-hero" style={{ order: 2 }}>
@@ -1142,7 +1162,7 @@ export function StorefrontShowcase({
                     type="button"
                     className="sr-amber-btn"
                     onClick={() =>
-                      setCheckoutTarget({
+                      openCheckout({
                         targetKind: "course",
                         targetId: data.tripwireCard!.id,
                         title: curTwMeta.title,
@@ -1184,9 +1204,9 @@ export function StorefrontShowcase({
 
           <div className="sr-grid-4">
             {filteredExamPacks.map((pack) => {
-              const isVact20 =
-                pack.targetSegment === "vact_20" ||
-                (pack.twinExamCount === 0 && pack.originalExamCount >= 15);
+              // Chỉ nhận diện V-ACT theo segment: kho TN sống có 31 đề, heuristic theo số đề
+              // từng khiến thẻ Tốt nghiệp bốc nhầm câu V-ACT (V3.2).
+              const isVact20 = pack.targetSegment === "vact_20";
               const isHsca = pack.targetSegment === "hsca_10_10";
               const isLivingTn = pack.targetSegment === "tn_7plus";
               const isHot = isVact20 || isLivingTn;
@@ -1348,7 +1368,7 @@ export function StorefrontShowcase({
                           type="button"
                           className={isVact20 ? "sr-btn-emerald" : "sr-btn-primary"}
                           onClick={() =>
-                            setCheckoutTarget({
+                            openCheckout({
                               targetKind: "course",
                               targetId: pack.id,
                               title: pack.title,
@@ -1601,7 +1621,7 @@ export function StorefrontShowcase({
                           type="button"
                           className="sr-btn-emerald"
                           onClick={() =>
-                            setCheckoutTarget({
+                            openCheckout({
                               targetKind: "course",
                               targetId: course.id,
                               title: course.title,
@@ -1625,7 +1645,7 @@ export function StorefrontShowcase({
                           type="button"
                           className="sr-btn-primary"
                           onClick={() =>
-                            setCheckoutTarget({
+                            openCheckout({
                               targetKind: "course",
                               targetId: course.id,
                               title: course.title,
@@ -1737,7 +1757,7 @@ export function StorefrontShowcase({
                       className="sr-btn-primary"
                       style={{ width: "100%", padding: "12px 16px", fontSize: 13.5 }}
                       onClick={() =>
-                        setCheckoutTarget({
+                        openCheckout({
                           targetKind: "bundle",
                           targetId: b.id,
                           title: b.title,
@@ -1885,7 +1905,7 @@ export function StorefrontShowcase({
             const pTarget = previewState.previewTarget;
             setPreviewState(null);
             const isTw = data.tripwireCard?.id === cId;
-            setCheckoutTarget({
+            openCheckout({
               targetKind: "course",
               targetId: cId,
               title: isTw && pTarget ? TRIPWIRE_TARGETS[pTarget].title : title,
@@ -1899,6 +1919,31 @@ export function StorefrontShowcase({
             });
           }}
         />
+      ) : null}
+
+      {reviewNoticeOpen ? (
+        <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={() => setReviewNoticeOpen(false)}>
+          <div className="showroom-modal" style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>Tạm khóa thu phí trực tuyến</h2>
+              <button type="button" className="secondary" onClick={() => setReviewNoticeOpen(false)}>Đóng</button>
+            </div>
+            <div className="showroom-modal-body">
+              <div className="sr-review-banner" role="status">
+                <strong>🟡 Trạng thái chờ xác nhận Thông báo TMĐT (Bộ Công Thương):</strong>{" "}
+                {compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                Em vẫn làm thử miễn phí, nhập mã kích hoạt hoặc đăng nhập bằng email lớp học thêm để vào học ngay trong lúc chờ xác nhận.
+              </p>
+            </div>
+            <div className="showroom-modal-foot">
+              <button type="button" className="sr-btn-primary" style={{ width: "100%", padding: "12px 16px" }} onClick={() => setReviewNoticeOpen(false)}>
+                Đã hiểu
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {checkoutTarget ? (
@@ -2073,6 +2118,7 @@ export function InstantPreviewDrawer({
   });
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [graded, setGraded] = useState(false);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
   const data = preview.data as
     | {
@@ -2114,7 +2160,7 @@ export function InstantPreviewDrawer({
   return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="showroom-modal" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
               HỌC &amp; LÀM THỬ TRỰC TIẾP KHÔNG CẦN ĐĂNG NHẬP
@@ -2128,6 +2174,7 @@ export function InstantPreviewDrawer({
           </button>
         </div>
 
+        <div className="showroom-modal-body" ref={modalBodyRef}>
         {preview.isPending ? <p>Đang tải câu hỏi và video mẫu đúng mục tiêu em chọn…</p> : null}
         {preview.error ? <p className="error">{formatActionError(preview.error)}</p> : null}
 
@@ -2229,7 +2276,7 @@ export function InstantPreviewDrawer({
                                     : "transparent",
                             }}
                           >
-                            <b>{letter}.</b> <MathText text={opt} />
+                            <b>{letter}.</b> <MathText text={stripDuplicateOptionLabel(opt, letter)} />
                           </button>
                         );
                       })}
@@ -2268,7 +2315,9 @@ export function InstantPreviewDrawer({
           </div>
         ) : null}
 
+        </div>
         <div
+          className="showroom-modal-foot"
           style={{
             display: "flex",
             flexWrap: "wrap",
@@ -2280,7 +2329,16 @@ export function InstantPreviewDrawer({
           }}
         >
           {!graded && shownQuestions.length > 0 ? (
-            <button type="button" className="sr-btn-emerald" onClick={() => setGraded(true)}>
+            <button
+              type="button"
+              className="sr-btn-emerald"
+              onClick={() => {
+                setGraded(true);
+                window.requestAnimationFrame(() => {
+                  if (modalBodyRef.current) modalBodyRef.current.scrollTop = 0;
+                });
+              }}
+            >
               Chấm thử &amp; Mở lời giải / Video
             </button>
           ) : (
@@ -2458,10 +2516,46 @@ export function ShowroomQuickCheckoutModal({
 
   const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live";
 
+  // V3.2: cổng cuối trong chính modal — mọi lối vào (kể cả nút nâng cấp trong khóa)
+  // đều không hiện form VietQR khi commerce đang review/hidden.
+  if (isReviewMode) {
+    return (
+      <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
+        <div className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+          <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>Tạm khóa thu phí trực tuyến</h2>
+            <button type="button" className="secondary" onClick={onClose}>Đóng</button>
+          </div>
+          <div className="showroom-modal-body">
+            <div className="sr-review-banner" role="status">
+              <strong>🟡 Trạng thái chờ xác nhận Thông báo TMĐT (Bộ Công Thương):</strong>{" "}
+              {compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
+            </div>
+            {target.targetKind === "course" ? (
+              <StudentQuickActivationCodeBox
+                compact
+                accessCode={accessCode}
+                sessionToken={sessionToken}
+                defaultEmail={email}
+                expectedCourseId={target.targetId}
+                onUnlocked={(claimedToken, unlockedCourseId) => onUnlocked(claimedToken, unlockedCourseId)}
+              />
+            ) : null}
+          </div>
+          <div className="showroom-modal-foot">
+            <button type="button" className="sr-btn-primary" style={{ width: "100%", padding: "12px 16px" }} onClick={onClose}>
+              Đã hiểu
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
               {target.orderPurpose === "tier_upgrade"
@@ -2477,6 +2571,7 @@ export function ShowroomQuickCheckoutModal({
           </button>
         </div>
 
+        <div className="showroom-modal-body">
         {!createdOrder ? (
           <>
             {target.targetKind === "course" ? (
@@ -2710,6 +2805,7 @@ export function ShowroomQuickCheckoutModal({
             </small>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
@@ -2783,10 +2879,7 @@ export function CourseCommercialWorkspacePanel({
   if (!data || !data.enrolled) return null;
 
   if (data.productKind === "exam_pack" || data.productKind === "tripwire_pack") {
-    const isVact20 =
-      data.targetSegment === "vact_20" ||
-      /20\s*đề.*v-?act/i.test(data.title) ||
-      (data.examSlots.length > 10 && data.examSlots.every((s) => !s.twin));
+    const isVact20 = data.targetSegment === "vact_20";
 
     if (isVact20) {
       return (

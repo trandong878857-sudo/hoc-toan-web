@@ -520,7 +520,7 @@ export function LegalPolicyPage({
             onNavigate("/");
           }}
         >
-          <span className="public-logo" aria-hidden="true">∑</span>
+          <span className="public-logo" aria-hidden="true">f(x)</span>
           <span>Học Gì Học Đi — Pháp lý &amp; Chính sách</span>
         </a>
         <div className="legal-top-actions">
