@@ -988,6 +988,7 @@ export function ShowroomQuickCheckoutModalV34({
                   >
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
                       {activeQrImgUrl ? (
+                        <div style={{ position: "relative", width: 232, height: 232, display: "inline-block" }}>
                         <img
                           src={activeQrImgUrl}
                           alt={`Mã VietQR đơn ${createdOrder.orderCode}`}
@@ -1006,6 +1007,10 @@ export function ShowroomQuickCheckoutModalV34({
                             setQrSourceStep((prev) => (prev === 0 ? 1 : 2))
                           }
                         />
+                        <div aria-hidden="true" style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: 40, height: 40, borderRadius: 10, background: "#ffffff", boxShadow: "0 2px 8px rgba(15,23,42,0.18)", display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
+                          <svg width="26" height="24" viewBox="0 0 32 28" fill="none"><path d="M4.5 4.5L13.2 23.5C14.3 25.8 17.7 25.8 18.8 23.5L27.5 4.5" stroke="#E11D48" strokeWidth="6.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                        </div>
+                        </div>
                       ) : createdOrder.qrPayload ? (
                         <RedVVietQrOverlay
                           value={createdOrder.qrPayload}

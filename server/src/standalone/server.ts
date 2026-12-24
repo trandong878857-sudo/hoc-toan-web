@@ -1687,25 +1687,23 @@ const server = Bun.serve({
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/robots.txt") {
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       return new Response(req.method === "HEAD" ? null : buildRobotsTxt(reqOrigin), {
         status: 200,
         headers: {
+          ...BASE_SECURITY_HEADERS,
           "content-type": "text/plain; charset=utf-8",
           "cache-control": "public, max-age=3600",
         },
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap.xml") {
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const xml = buildSitemapXml(rt.db, reqOrigin);
       return new Response(req.method === "HEAD" ? null : xml, {
         status: 200,
         headers: {
+          ...BASE_SECURITY_HEADERS,
           "content-type": "application/xml; charset=utf-8",
           "cache-control": "public, max-age=1800",
         },
@@ -1715,6 +1713,7 @@ const server = Bun.serve({
       return new Response(req.method === "HEAD" ? null : buildOgBannerSvg(), {
         status: 200,
         headers: {
+          ...BASE_SECURITY_HEADERS,
           "content-type": "image/svg+xml; charset=utf-8",
           "cache-control": "public, max-age=86400",
         },
@@ -1731,7 +1730,7 @@ const server = Bun.serve({
       if (parts.length !== 2 || !isShareFrameType(rawType)) {
         return new Response(req.method === "HEAD" ? null : baseHtml, {
           status: 404,
-          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
         });
       }
       let decodedSlug = rawSlug;
@@ -1740,16 +1739,12 @@ const server = Bun.serve({
       } catch {
         return new Response(req.method === "HEAD" ? null : baseHtml, {
           status: 404,
-          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
         });
       }
       const calcParam = url.searchParams.get("calc");
       const calc = calcParam === "580" || calcParam === "880" ? calcParam : undefined;
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost
-        ? `${fwdProto || url.protocol.replace(/:$/, "") || "https"}://${fwdHost}`
-        : url.origin;
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const ogMeta = await getSharedFrameOgMeta(
         rt.db,
         { type: rawType, slug: decodedSlug, calc, origin: reqOrigin },
@@ -1758,7 +1753,7 @@ const server = Bun.serve({
       if (!ogMeta) {
         return new Response(req.method === "HEAD" ? null : baseHtml, {
           status: 404,
-          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
         });
       }
       const injectedHtml = buildSharedFrameOgHtml(baseHtml, ogMeta);
@@ -1768,9 +1763,7 @@ const server = Bun.serve({
       });
     }
     if (req.method === "GET" || req.method === "HEAD") {
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const seoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOrigin);
       if (seoMeta) {
         const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
@@ -1779,7 +1772,7 @@ const server = Bun.serve({
           const injected = injectRouteSeoHtml(baseHtml, seoMeta);
           return new Response(req.method === "HEAD" ? null : injected, {
             status: 200,
-            headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+            headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
           });
         }
       }
