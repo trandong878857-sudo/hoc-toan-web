@@ -14,6 +14,7 @@ import {
   computePersonalizedQuickAskStarters,
   computeSchoolWeekPlusOne,
   getCourseExamPackStudioAdmin,
+  canonicalExamTypeGroup,
   inferCanonicalExamTerm,
   listExamQuestionsWithVideoBinding,
   matchesStrictLibraryFilter,
@@ -263,6 +264,63 @@ describe("UX Experience Round 2 — 13-Item Verification Suite", () => {
     expect(sortLibraryExamsForTeacher(sampleList, "school_year_desc").map((e) => e.id)).toEqual([2, 3, 1]);
     expect(sortLibraryExamsForTeacher(sampleList, "questions_desc").map((e) => e.id)).toEqual([2, 3, 1]);
     expect(sortLibraryExamsForTeacher(sampleList, "attempts_desc").map((e) => e.id)).toEqual([2, 3, 1]);
+  });
+
+  test("taxonomy Loại kỳ thi gộp alias, tách H-SCA/SAT/Rèn luyện, không mất đề", () => {
+    const rows: Array<[string, string, string]> = [
+      // [title, examType, inferredTerm]
+      ["Đề GK1 Toán 10", "GK1", "GK1"],
+      ["Đề GHK1 Toán 11", "GHK1", ""],
+      ["Đề Giữa học kỳ I Toán 12", "Giữa học kỳ I", ""],
+      ["CK1 Toán 12 Sở Mẫu", "HK1", "HK1"],
+      ["Đề CK1 Toán 11", "CK1", ""],
+      ["Đề Cuối học kỳ I Toán 10", "Cuối học kỳ I", ""],
+      ["Đề GK2 Toán 10", "GK2", "GK2"],
+      ["Đề GHK2 Toán 11", "GHK2", ""],
+      ["Đề HK2 Toán 12", "HK2", "HK2"],
+      ["Đề CK2 Toán 11", "CK2", ""],
+      ["Đề KSCL trường mẫu", "Thi thử tốt nghiệp THPT", "THPT"],
+      ["Đề thi thử TN mẫu", "Thi thử Tốt nghiệp THPT", ""],
+      ["Đề V-ACT mẫu", "V-ACT", "VACT"],
+      ["Đề ĐGNL mẫu", "Đánh giá năng lực", ""],
+      ["Đề H-SCA mẫu", "ĐGNL chuyên biệt (H-SCA)", "VACT"],
+      ["Digital SAT Math mẫu", "Digital SAT", ""],
+      ["Rèn luyện Bài 1", "Rèn luyện theo bài", "HK2"],
+      ["Đề lạ mẫu", "Loại lạ XYZ", ""],
+    ];
+    const groups = rows.map(([title, examType, inferred]) =>
+      canonicalExamTypeGroup(title, examType, inferred),
+    );
+    expect(groups).toEqual([
+      "GK1", "GK1", "GK1",
+      "HK1", "HK1", "HK1",
+      "GK2", "GK2",
+      "HK2", "HK2",
+      "THPT", "THPT",
+      "VACT", "VACT",
+      "HSCA", "SAT", "DRILL", "",
+    ]);
+    const base = {
+      rowProvince: "", rowSchool: "", rowSchoolYear: "2026-2027", rowGrade: "12",
+    };
+    const countFor = (filterExamType: string) =>
+      rows.filter(([rowTitle, rowExamType, inferredTerm]) =>
+        matchesStrictLibraryFilter({ ...base, rowTitle, rowExamType, inferredTerm, filterExamType }),
+      ).length;
+    expect(countFor("")).toBe(rows.length); // Tất cả
+    expect(countFor("TERM:GK1")).toBe(3);
+    expect(countFor("TERM:HK1")).toBe(3);
+    expect(countFor("TERM:GK2")).toBe(2);
+    expect(countFor("TERM:HK2")).toBe(2);
+    expect(countFor("TERM:THPT")).toBe(2);
+    expect(countFor("TERM:VACT")).toBe(2); // không lẫn H-SCA
+    expect(countFor("TERM:HSCA")).toBe(1);
+    expect(countFor("TERM:SAT")).toBe(1);
+    expect(countFor("TERM:DRILL")).toBe(1);
+    expect(countFor("Loại lạ XYZ")).toBe(1); // giá trị lạ vẫn lọc exact
+    const groupedTotal = ["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "SAT", "DRILL"]
+      .reduce((sum, g) => sum + countFor(`TERM:${g}`), 0);
+    expect(groupedTotal + 1).toBe(rows.length); // +1 đề lạ ngoài taxonomy
   });
 
   test("Row 07: One-time promotion of Owner approved school exams & broad Vietnamese term inference", () => {

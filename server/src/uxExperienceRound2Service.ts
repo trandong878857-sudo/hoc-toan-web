@@ -219,6 +219,47 @@ export function inferCanonicalExamTerm(
   return "";
 }
 
+export type CanonicalExamTypeGroup =
+  | CanonicalSchoolTerm
+  | "HSCA"
+  | "SAT"
+  | "DRILL";
+
+/**
+ * Taxonomy chuẩn cho bộ lọc Loại kỳ thi (24/12/2026): gộp alias ở tầng lọc,
+ * không sửa exam_type gốc. exam_type tường minh thắng inferredTerm/tiêu đề
+ * (vd Rèn luyện theo bài có inferred HK2 vẫn thuộc DRILL; H-SCA tách khỏi V-ACT).
+ */
+export function canonicalExamTypeGroup(
+  title: string,
+  examType: string,
+  inferredTerm?: string | null,
+): CanonicalExamTypeGroup {
+  const fold = (raw: string) =>
+    stripVietnameseDiacritics(String(raw ?? ""))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .replace(/\s+/g, " ");
+  const type = fold(examType);
+  if (type) {
+    if (/\b(h sca|hsca)\b/.test(type)) return "HSCA";
+    if (/\b(digital sat|sat)\b/.test(type)) return "SAT";
+    if (type.includes("ren luyen")) return "DRILL";
+    if (/\b(gk1|ghk1)\b/.test(type) || type.includes("giua hoc ky i") || type.includes("giua ky 1")) return "GK1";
+    if (/\b(hk1|ck1)\b/.test(type) || type.includes("cuoi hoc ky i") || type.includes("cuoi ky 1")) return "HK1";
+    if (/\b(gk2|ghk2)\b/.test(type) || type.includes("giua hoc ky ii") || type.includes("giua ky 2")) return "GK2";
+    if (/\b(hk2|ck2)\b/.test(type) || type.includes("cuoi hoc ky ii") || type.includes("cuoi ky 2")) return "HK2";
+    if (/\b(v act|vact|dgnl)\b/.test(type) || type.includes("danh gia nang luc")) return "VACT";
+    if (type.includes("tot nghiep") || /\bthpt\b/.test(type)) return "THPT";
+  }
+  const combined = fold(`${examType ?? ""} ${title ?? ""}`);
+  if (/\b(h sca|hsca)\b/.test(combined)) return "HSCA";
+  if (/\bdigital sat\b/.test(combined)) return "SAT";
+  if (combined.includes("ren luyen theo bai")) return "DRILL";
+  return inferCanonicalExamTerm(title, examType, inferredTerm);
+}
+
 export function termOrderRank(term: CanonicalSchoolTerm): number {
   switch (term) {
     case "GK1":
@@ -288,15 +329,15 @@ export function matchesStrictLibraryFilter(params: {
   const fType = (params.filterExamType ?? "").trim();
   if (fType) {
     if (fType.startsWith("TERM:")) {
-      const wantedTerm = fType.slice(5).trim().toUpperCase();
-      const rowTerm = inferCanonicalExamTerm(params.rowTitle, params.rowExamType, params.inferredTerm);
-      if (rowTerm !== wantedTerm) return false;
+      const wantedGroup = fType.slice(5).trim().toUpperCase();
+      const rowGroup = canonicalExamTypeGroup(params.rowTitle, params.rowExamType, params.inferredTerm);
+      if (rowGroup !== wantedGroup) return false;
     } else {
       const exactMatch = (params.rowExamType ?? "").trim() === fType;
       if (!exactMatch) {
-        const wantedTerm = inferCanonicalExamTerm("", fType);
-        const rowTerm = inferCanonicalExamTerm(params.rowTitle, params.rowExamType, params.inferredTerm);
-        if (!wantedTerm || wantedTerm !== rowTerm) return false;
+        const wantedGroup = canonicalExamTypeGroup("", fType);
+        const rowGroup = canonicalExamTypeGroup(params.rowTitle, params.rowExamType, params.inferredTerm);
+        if (!wantedGroup || wantedGroup !== rowGroup) return false;
       }
     }
   }

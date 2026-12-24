@@ -4,6 +4,7 @@ import { api } from "./api";
 import { CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
 import { EditableSiteBlock, siteBlockInfo, useSiteContent } from "./SiteBlocks";
 import { toast } from "./Toast";
+import { EXAM_TYPE_GROUP_OPTIONS, matchesExamTypeFilter, uncoveredExamTypes } from "./examTypeTaxonomy";
 
 export function PublicLibraryShowcase({
   onBackHome,
@@ -62,7 +63,8 @@ export function PublicLibraryShowcase({
     for (const ex of allExams) {
       if (ex.examType?.trim()) set.add(ex.examType.trim());
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+    // Chỉ giữ giá trị lạ ngoài taxonomy chuẩn; alias đã gộp không hiện lại.
+    return uncoveredExamTypes(Array.from(set)).sort((a, b) => a.localeCompare(b, "vi"));
   }, [allExams]);
 
   const provinceOptions = useMemo(() => {
@@ -86,7 +88,7 @@ export function PublicLibraryShowcase({
     const q = search.trim().toLocaleLowerCase("vi");
     return allExams.filter((ex) => {
       if (gradeFilter && ex.grade !== gradeFilter) return false;
-      if (examType && ex.examType !== examType) return false;
+      if (examType && !matchesExamTypeFilter(examType, ex.title, ex.examType)) return false;
       if (province && ex.province !== province) return false;
       if (school && ex.school !== school) return false;
       if (q) {
@@ -157,6 +159,9 @@ export function PublicLibraryShowcase({
             <span>Loại kỳ thi</span>
             <select value={examType} onChange={(e) => setExamType(e.target.value)} aria-label="Lọc theo loại kỳ thi">
               <option value="">Tất cả kỳ thi</option>
+              {EXAM_TYPE_GROUP_OPTIONS.map((item) => (
+                <option key={item.value} value={item.value}>{item.label}</option>
+              ))}
               {examTypeOptions.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}

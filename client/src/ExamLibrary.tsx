@@ -13,6 +13,7 @@ import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
 import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import { GENERIC_MILESTONES } from "./schoolYear";
+import { EXAM_TYPE_GROUP_OPTIONS, uncoveredExamTypes } from "./examTypeTaxonomy";
 
 // Kỳ hiện tại suy từ mốc năm học (schoolYear.ts là nguồn mốc duy
 // nhất); gửi lên máy chủ để lọc ẩn kỳ đã qua cho học sinh.
@@ -1775,8 +1776,9 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       </label>
       <label className="library-field"><span>Loại kỳ thi</span>
         <select aria-label="Lọc theo loại kỳ thi" value={examType} onChange={(e) => { setExamType(e.target.value); clearSelection(); }}>
-          <option value="">Tất cả kỳ thi</option><optgroup label="Gộp chuẩn theo Học kỳ"><option value="TERM:GK1">Giữa học kỳ I (GK1 / GHK1)</option><option value="TERM:HK1">Cuối học kỳ I (HK1 / CK1)</option><option value="TERM:GK2">Giữa học kỳ II (GK2 / GHK2)</option><option value="TERM:HK2">Cuối học kỳ II (HK2 / CK2)</option><option value="TERM:THPT">Thi thử Tốt nghiệp THPT</option><option value="TERM:VACT">Đánh giá năng lực (V-ACT / ĐGNL)</option></optgroup>
-          {(facets?.examTypes ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
+          <option value="">Tất cả kỳ thi</option>
+          {EXAM_TYPE_GROUP_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          {uncoveredExamTypes(facets?.examTypes ?? []).map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       {mode === "teacher" ? <label className="library-field"><span>Trạng thái</span>
