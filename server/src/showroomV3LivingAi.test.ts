@@ -143,6 +143,73 @@ describe("Showroom V3 — kho đề sống và Gia sư AI theo gói", () => {
     expect(second.skippedExisting).toBe(2);
   });
 
+  test("đề CK1/HK1 trường sở gắn nhầm tiền tố DĐGVT bị gỡ khỏi kho thi thử TN, không tự gắn lại", () => {
+    const { sqlite, db } = makeDb();
+    const tnId = (sqlite
+      .query("SELECT id FROM courses WHERE target_segment='tn_7plus' AND storefront_shelf='exam_10_10' ORDER BY id LIMIT 1")
+      .get() as { id: number }).id;
+    sqlite.exec(`
+      INSERT INTO library_exams (id,title,exam_type,school,province,school_year,status,visibility) VALUES
+        (201,'DĐGVT 32 KSCL Lần 1 THPT Mẫu Năm 2026 2027','Thi thử tốt nghiệp THPT','THPT Mẫu','','2026-2027','published','private'),
+        (202,'Giữa HK1 THPT Mẫu — Năm học 2026–2027','GK1','THPT Mẫu','','2026-2027','published','private'),
+        (866,'DĐGVT — CK1 Toán 12 — Sở GD&ĐT TP. Hồ Chí Minh — 2026-2027 — Mã 2601 — Năm học 2026–2027','HK1','Sở GD&ĐT TP. Hồ Chí Minh','TP. Hồ Chí Minh','2026-2027','published','public'),
+        (869,'DĐGVT — CK1 Toán 12 — Sở GD&ĐT Tây Ninh — 2026-2027 — Mã 204 — Năm học 2026–2027','HK1','Sở GD&ĐT Tây Ninh','Tây Ninh','2026-2027','published','public'),
+        (870,'CK1 Toán 11 — THPT Tây Ninh — 2026-2027 — Mã 1103','HK1','THPT Tây Ninh','Tây Ninh','2026-2027','published','public');
+      INSERT INTO exam_share_links (id,library_exam_id,token,enabled,access_mode,formula_gate_mode,owner_id,created_at)
+        VALUES (901,202,'legacy-gk1',1,'registered','recommended',0,0),
+               (902,866,'hk1-866',1,'registered','recommended',0,0),
+               (903,869,'hk1-869',1,'registered','recommended',0,0);
+      INSERT INTO course_exam_items
+        (course_id,slot_number,variant_role,title_override,library_exam_id,share_link_id,duration_minutes,exam_flavor,is_free_preview,created_at,updated_at)
+        VALUES (${tnId},1,'original','Giữa HK1 THPT Mẫu — Năm học 2026–2027',202,901,90,'tn_thpt',0,0,0),
+               (${tnId},32,'original','DĐGVT — CK1 Toán 12 — Sở GD&ĐT TP. Hồ Chí Minh',866,902,90,'tn_thpt',0,0,0),
+               (${tnId},33,'original','DĐGVT — CK1 Toán 12 — Sở GD&ĐT Tây Ninh',869,903,90,'tn_thpt',0,0,0);
+    `);
+    sqlite.exec(`
+      CREATE TABLE bank_questions (id INTEGER PRIMARY KEY, tags TEXT NOT NULL DEFAULT '');
+      CREATE TABLE library_exam_questions (id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, bank_question_id INTEGER);
+      INSERT INTO bank_questions (id,tags) VALUES
+        (1,'Thư viện đề thi: DĐGVT — CK1 Toán 12 — Sở GD&ĐT TP. Hồ Chí Minh — 2026-2027 — Mã 2601'),
+        (2,'Thư viện đề thi: DĐGVT — CK1 Toán 12 — Sở GD&ĐT Tây Ninh — 2026-2027 — Mã 204');
+      INSERT INTO library_exam_questions (id,exam_id,bank_question_id) VALUES (1,866,1),(2,869,2);
+    `);
+    // exam_share_links trong fixture chưa có required_course_id; schema thật sẽ tự bổ sung.
+    try { sqlite.exec(`UPDATE exam_share_links SET required_course_id=${tnId} WHERE id IN (901,902,903)`); } catch {}
+
+    const first = syncLivingGraduation2627Exams(db);
+    expect(first.matched).toBe(2); // DĐGVT thi thử TN + Giữa HK1 GK1 thuộc bộ gốc
+    expect(first.removedNonDdgvt).toBe(2);
+    const items = sqlite
+      .query("SELECT slot_number, library_exam_id FROM course_exam_items WHERE course_id=? ORDER BY slot_number")
+      .all(tnId) as Array<{ slot_number: number; library_exam_id: number }>;
+    expect(items.map((i) => i.library_exam_id).sort()).toEqual([201, 202]);
+    expect(items.map((i) => i.slot_number)).toEqual([1, 2]);
+    const titles = sqlite
+      .query("SELECT id,title,status,visibility FROM library_exams WHERE id IN (866,869,870) ORDER BY id")
+      .all() as Array<{ id: number; title: string; status: string; visibility: string }>;
+    expect(titles[0]!.title).toBe("CK1 Toán 12 — Sở GD&ĐT TP. Hồ Chí Minh — 2026-2027 — Mã 2601");
+    expect(titles[1]!.title).toBe("CK1 Toán 12 — Sở GD&ĐT Tây Ninh — 2026-2027 — Mã 204");
+    expect(titles.every((t) => t.status === "published" && t.visibility === "public")).toBe(true);
+    const links = sqlite
+      .query("SELECT id,enabled FROM exam_share_links WHERE id IN (902,903) ORDER BY id")
+      .all() as Array<{ id: number; enabled: number }>;
+    expect(links).toEqual([
+      { id: 902, enabled: 0 },
+      { id: 903, enabled: 0 },
+    ]);
+
+    const tags = sqlite.query("SELECT tags FROM bank_questions ORDER BY id").all() as Array<{ tags: string }>;
+    expect(tags.map((r) => r.tags)).toEqual([
+      "Thư viện đề thi: CK1 Toán 12 — Sở GD&ĐT TP. Hồ Chí Minh — 2026-2027 — Mã 2601",
+      "Thư viện đề thi: CK1 Toán 12 — Sở GD&ĐT Tây Ninh — 2026-2027 — Mã 204",
+    ]);
+
+    const second = syncLivingGraduation2627Exams(db);
+    expect(second.matched).toBe(2);
+    expect(second.linkedOriginal + second.linkedTwin).toBe(0);
+    expect(second.removedNonDdgvt).toBe(0);
+  });
+
   test("gói đề lẻ/khóa năm/Vé còn hạn mở Gia sư AI; Vé hết hạn thì không", () => {
     const { sqlite, db } = makeDb();
     updateStudentPlusSettings(db, { billingEnabled: true, autoFreeForEnrolled: false });

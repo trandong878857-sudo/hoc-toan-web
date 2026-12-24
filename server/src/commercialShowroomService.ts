@@ -2866,8 +2866,40 @@ function isDdgvtTitle(title: string): boolean {
 }
 
 /**
- * Kho đề sống Trường & Sở V3.1: CHỈ đề DĐGVT/DDGVT đã xuất bản.
- * - Gỡ mọi đề khác (HSG/Thi thử không có mã DĐGVT) khỏi course tn_7plus.
+ * Đề cuối học kỳ trường/sở (CK1/HK1/HK2/CK2) KHÔNG thuộc kho thi thử tốt nghiệp,
+ * kể cả khi tiêu đề bị gắn nhầm tiền tố DĐGVT (sự cố HK1 24/12/2026: id 866/869).
+ * Lưu ý: "Giữa HK1" lớp 12 trong bộ DĐGVT gốc (exam_type GK1, đã ở slot 1–31)
+ * không bị loại bởi luật này; chỉ loại kỳ cuối học kỳ.
+ */
+function isSemesterFinalExam(row: { title: string; exam_type?: string | null }): boolean {
+  const typeKey = normalizeLivingExamKey(String(row.exam_type ?? ""));
+  if (["hk1", "hk2", "ck1", "ck2"].includes(typeKey)) return true;
+  const key = normalizeLivingExamKey(row.title);
+  if (/\b(ck1|ck2|hk2)\b/.test(key)) return true;
+  if (/\bhk1\b/.test(key) && !/\bgiua hk1\b/.test(key)) return true;
+  return /\b(cuoi hoc ky|cuoi ki|hoc ky 1|hoc ky 2|cuoi ky 1|cuoi ky 2)\b/.test(key);
+}
+
+function isHsgExam(row: { title: string; exam_type?: string | null }): boolean {
+  return /\bhsg\b/i.test(row.title) || /\bhsg\b/i.test(String(row.exam_type ?? ""));
+}
+
+/** Bỏ tiền tố DĐGVT gắn nhầm + đuôi năm học lặp khỏi tên đề học kỳ. */
+function stripWrongDdgvtPrefix(title: string): string {
+  let clean = String(title ?? "")
+    .normalize("NFC")
+    .replace(/^\s*(?:DĐGVT|DDGVT)\s*(?:\d{1,3}\s*)?[—\-–:]\s*/i, "")
+    .trim();
+  if (/2026\s*[-–]\s*2027/.test(clean)) {
+    clean = clean.replace(/\s*[—\-–]\s*Năm học\s*2026\s*[-–]\s*2027\s*$/i, "").trim();
+  }
+  return clean;
+}
+
+/**
+ * Kho đề sống Trường & Sở V3.1: CHỈ đề thi thử tốt nghiệp DĐGVT/DDGVT đã xuất bản.
+ * - Gỡ mọi đề khác (HSG, đề cuối học kỳ CK1/HK1/HK2/CK2 kể cả gắn nhầm tiền tố
+ *   DĐGVT, Thi thử không có mã DĐGVT) khỏi course tn_7plus.
  * - Xếp theo số DĐGVT tăng dần, slot liền mạch 1..N; Twin cùng slot với gốc.
  * - title_override sạch NFC, không mã thô, đúng một đuôi năm học.
  * Idempotent theo library_exam_id; đề DĐGVT mới tự nối tiếp.
@@ -2933,7 +2965,7 @@ export function syncLivingGraduation2627Exams(db: unknown): {
     const num = ddgvtExamNumber(row.title);
     return num !== Number.MAX_SAFE_INTEGER ? num : (existingSlotByExamId.get(Number(row.id)) ?? Number.MAX_SAFE_INTEGER);
   };
-  const rows = dbAll<LivingRow>(
+  const allRows = dbAll<LivingRow>(
     db,
     sql`
       SELECT id, title, COALESCE(exam_type, '') AS exam_type,
@@ -2941,12 +2973,40 @@ export function syncLivingGraduation2627Exams(db: unknown): {
       FROM library_exams
       ORDER BY id ASC
     `,
-  )
+  );
+  // Đề học kỳ bị gắn nhầm tiền tố DĐGVT: trả tên đúng CK1/HK1 trường/sở,
+  // không để mã thi thử tốt nghiệp xuất hiện trên đề học kỳ ở thư viện.
+  for (const row of allRows) {
+    if (!isSemesterFinalExam(row) || !isDdgvtTitle(row.title)) continue;
+    const clean = stripWrongDdgvtPrefix(row.title);
+    if (clean && clean !== row.title) {
+      try {
+        dbRun(db, sql`UPDATE library_exams SET title = ${clean} WHERE id = ${row.id}`);
+      } catch {}
+      row.title = clean;
+    }
+    // Thẻ câu ngân hàng của đề học kỳ cũng không mang mã DĐGVT gắn nhầm.
+    if (tableExists(db, "bank_questions") && tableExists(db, "library_exam_questions")) {
+      try {
+        dbRun(
+          db,
+          sql`UPDATE bank_questions
+              SET tags = REPLACE(REPLACE(tags, 'DĐGVT — ', ''), 'DDGVT — ', '')
+              WHERE id IN (
+                SELECT bank_question_id FROM library_exam_questions
+                WHERE exam_id = ${row.id} AND bank_question_id IS NOT NULL
+              ) AND (tags LIKE '%DĐGVT — %' OR tags LIKE '%DDGVT — %')`,
+        );
+      } catch {}
+    }
+  }
+  const rows = allRows
     .filter(
       (row) =>
         String(row.status).toLowerCase() === "published" &&
-        (isDdgvtTitle(row.title) ||
-          (existingSlotByExamId.has(Number(row.id)) && !/\bHSG\b/i.test(row.title))),
+        !isSemesterFinalExam(row) &&
+        !isHsgExam(row) &&
+        (isDdgvtTitle(row.title) || existingSlotByExamId.has(Number(row.id))),
     )
     .sort(
       (a, b) =>
