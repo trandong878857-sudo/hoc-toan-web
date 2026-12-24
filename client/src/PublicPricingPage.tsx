@@ -419,7 +419,7 @@ export function PublicPricingPage({
             onNavigate("/");
           }}
         >
-          <span className="public-logo" aria-hidden="true">f(x)</span>
+          <span className="public-logo" aria-hidden="true">∑</span>
           <span>Học Gì Học Đi — Bảng giá dịch vụ</span>
         </a>
         <div className="legal-top-actions">
