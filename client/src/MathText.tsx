@@ -689,7 +689,7 @@ export function MathText({
   className?: string;
   allowTables?: boolean;
 }) {
-  const source = text ?? children ?? "";
+  const source = normalizeLatexListEnvironmentsV34(text ?? children ?? "");
   const segments = useMemo(() => splitTikzBlocks(source, allowTables), [source, allowTables]);
   return (
     <span className={`tex-content${inline ? " is-inline" : ""} ${className}`.trim()}>
@@ -710,4 +710,59 @@ export function MathText({
       )}
     </span>
   );
+}
+
+
+// V3.4: Chuyển đổi \begin{itemize} / \begin{enumerate} / \item sang dòng danh sách sạch trước khi tách KaTeX
+function normalizeLatexListEnvironmentsV34(rawInput: string): string {
+  if (!rawInput || (!rawInput.includes("\\item") && !rawInput.includes("itemize") && !rawInput.includes("enumerate"))) {
+    return rawInput;
+  }
+  const tikzVault: string[] = [];
+  let text = rawInput.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, (m) => {
+    tikzVault.push(m);
+    return `@@V34_TIKZ_${tikzVault.length - 1}@@`;
+  });
+
+  const convertInnerList = (env: "itemize" | "enumerate", body: string): string => {
+    const parts = body.split(/\\item(?:\s*\[([^\]]*)\])?\s*/);
+    const outLines: string[] = [];
+    const lead = (parts[0] ?? "").trim();
+    if (lead) outLines.push(lead);
+    let idx = 1;
+    for (let i = 1; i < parts.length; i += 2) {
+      const customLabel = parts[i];
+      const content = (parts[i + 1] ?? "").trim();
+      if (!content) continue;
+      const prefix = customLabel ? `${customLabel.trim()} ` : env === "enumerate" ? `${idx}. ` : "• ";
+      outLines.push(`${prefix}${content}`);
+      idx += 1;
+    }
+    return "\n" + outLines.join("\n") + "\n";
+  };
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    const prev = text;
+    text = text.replace(
+      /\\begin\{(itemize|enumerate)\}((?:(?!\\begin\{(?:itemize|enumerate)\})[\s\S])*?)\\end\{\1\}/g,
+      (_, env: "itemize" | "enumerate", body: string) => convertInnerList(env, body),
+    );
+    if (text === prev) break;
+  }
+
+  text = text
+    .replace(/\\(?:begin|end)\{(?:itemize|enumerate)\}/g, "\n")
+    .replace(/(?:^|\n)\s*\\item(?:\s*\[([^\]]*)\])?\s+/g, (_, lbl) => `\n${lbl ? lbl + " " : "• "}`);
+
+  return text.replace(/@@V34_TIKZ_(\d+)@@/g, (_, i) => tikzVault[Number(i)] ?? "");
+}
+
+if (typeof document !== "undefined" && !document.getElementById("ht-v34-katex-mobile-fix")) {
+  const st = document.createElement("style");
+  st.id = "ht-v34-katex-mobile-fix";
+  st.textContent = `
+    .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; -webkit-overflow-scrolling: touch; }
+    .katex { max-width: 100%; }
+  `;
+  document.head.appendChild(st);
 }

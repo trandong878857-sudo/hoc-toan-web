@@ -383,7 +383,7 @@ export function BillingAdminCenter({
   const [grantTeacherEmail, setGrantTeacherEmail] = useState("");
   const [grantTeacherDelta, setGrantTeacherDelta] = useState("10");
 
-  const [pgEnv, setPgEnv] = useState<"sandbox" | "production">("sandbox");
+  const [pgEnv, setPgEnv] = useState<"production">("production");
   const [pgMerchantId, setPgMerchantId] = useState("");
   const [pgSecretKey, setPgSecretKey] = useState("");
 
@@ -396,7 +396,7 @@ export function BillingAdminCenter({
     setShPaidMaxVer(Number(d.settings.paidMaxVersions ?? 50));
     setShPackages((d.settings.packages ?? []).map((p) => ({ ...p })));
     if (d.sepayPg) {
-      setPgEnv(d.sepayPg.env);
+      setPgEnv("production");
       setPgMerchantId(d.sepayPg.merchantId);
     }
     setShLoaded(true);
@@ -1909,9 +1909,8 @@ export function BillingAdminCenter({
                 <span>Môi trường</span>
                 <select
                   value={pgEnv}
-                  onChange={(e) => setPgEnv(e.target.value === "production" ? "production" : "sandbox")}
+                  onChange={() => setPgEnv("production")}
                 >
-                  <option value="sandbox">Sandbox (Thử nghiệm)</option>
                   <option value="production">Production (Chạy thật)</option>
                 </select>
               </label>

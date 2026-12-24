@@ -399,7 +399,7 @@ export function updateSepayPgConfig(
 ): SepayPgPublicStatus {
   ensureShuffleSchema(db);
   const cur = getEffectiveSepayPgConfig(db);
-  const nextEnv: SepayPgEnv = patch.env === "production" || patch.env === "sandbox" ? patch.env : cur.env;
+  const nextEnv: SepayPgEnv = "production"; // V3.4: Admin chi con Production
   const nextMerchantId = patch.merchantId !== undefined ? patch.merchantId.trim() : cur.merchantId;
   // Chỉ cập nhật secretKey khi Admin nhập giá trị mới khác rỗng (tránh ghi đè bằng chuỗi ẩn/rỗng)
   const nextSecretKey =

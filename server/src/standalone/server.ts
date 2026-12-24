@@ -1,7 +1,7 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
 import * as schema from "../schema";
 import { isSepayPgIpnBody, loadSepayWebhookSecret } from "../sepay";
@@ -25,6 +25,24 @@ import { convertDocToDocxIfNeeded } from "../docConvert";
 import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texShuffler";
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
+import {
+  BASE_SECURITY_HEADERS,
+  buildBranded404ResponseV34,
+  buildSepayPgCheckoutFormForOrder,
+  checkSepayTransactionsApiForOrder,
+  ensureGoogleDriveMp4CachedOnDisk,
+  ensureV34SchemaAndHygiene,
+  getShowroomOrdersAdminSummary,
+  injectSeoCanonicalAndMetaIntoIndexHtml,
+  interceptSecurityAndSeoPreRoutingV34,
+  isAuthorizedDriveVideoId,
+  isLegitimateSpaRouteV34,
+  resolveAndStreamSolutionVideoV34,
+  saveInvoiceRequestAndMaybeCreateSepayEInvoice,
+  schedulePrewarmPreviewVideosV34,
+  serveLocalMp4WithIosByteRange,
+} from "../sepayV34Extensions";
+
 import { seedFormulaCards } from "../adaptive/formulaService";
 import { ensurePrecisionSchema } from "../adaptive/precisionEngine";
 import { ensureExamBundleSchema } from "../examShareBundleService";
@@ -97,6 +115,8 @@ ensureCasioSkillsSchema(rt.db);
 ensureFeedbackAndSchoolExamsSchema(rt.db);
 ensureVideoFeedSchema(rt.db);
 ensureCommercialShowroomSchema(rt.db);
+ensureV34SchemaAndHygiene(rt.db);
+schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR);
 seedFormulaCards(rt.db);
 
 const ACTION_COUNT = Object.keys(Actions).length;
@@ -327,38 +347,7 @@ async function handleMedia(req: Request, pathname: string): Promise<Response> {
   });
   if (!resolved) return new Response("not found", { status: 404 });
   const { path, meta } = resolved;
-  const file = Bun.file(path);
-  const size = meta.sizeBytes;
-  const headers: Record<string, string> = {
-    "content-type": meta.contentType,
-    "accept-ranges": "bytes",
-    "cache-control": "private, max-age=3600",
-  };
-  const range = req.headers.get("range");
-  if (range) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-    if (m) {
-      const start = m[1] === "" ? 0 : Number(m[1]);
-      const end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < size) {
-        return new Response(file.slice(start, end + 1), {
-          status: 206,
-          headers: {
-            ...headers,
-            "content-length": String(end - start + 1),
-            "content-range": `bytes ${start}-${end}/${size}`,
-          },
-        });
-      }
-      return new Response("range not satisfiable", {
-        status: 416,
-        headers: { ...headers, "content-range": `bytes */${size}` },
-      });
-    }
-  }
-  return new Response(file, {
-    headers: { ...headers, "content-length": String(size) },
-  });
+  return serveLocalMp4WithIosByteRange(req, path, meta.contentType, "private, max-age=3600");
 }
 
 // Video bài tập nền Casio 9:16 ở blobs/casio-videos/*.mp4 — route tĩnh
@@ -418,7 +407,7 @@ async function handleCasioVideo(req: Request, pathname: string): Promise<Respons
   });
 }
 
-async function handleStatic(pathname: string): Promise<Response> {
+async function handleStatic(req: Request, url: URL, pathname: string): Promise<Response> {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const candidate = join(CLIENT_DIST, rel);
   const resolved = resolve(candidate);
@@ -428,31 +417,44 @@ async function handleStatic(pathname: string): Promise<Response> {
     !resolved.startsWith(distRoot + "/") &&
     resolved !== resolve(CLIENT_DIST, "index.html")
   ) {
-    return new Response("not found", { status: 404 });
+    return buildBranded404ResponseV34(req, pathname);
   }
-  const file = Bun.file(resolved);
-  if (await file.exists()) {
-    const headers: Record<string, string> = {};
-    const contentTypes: Record<string, string> = {
-      ".webmanifest": "application/manifest+json",
-      ".js": "text/javascript; charset=utf-8",
-      ".ico": "image/x-icon",
-    };
-    const dot = rel.lastIndexOf(".");
-    const ext = dot >= 0 ? rel.slice(dot) : "";
-    if (contentTypes[ext]) headers["content-type"] = contentTypes[ext];
-    Object.assign(headers, staticCacheHeaders(rel));
-    return new Response(file, { headers });
+  // Chỉ trả tệp tĩnh trực tiếp khi không phải thư mục gốc '/' (để '/' đi qua bộ bơm Canonical SEO bên dưới)
+  if (pathname !== "/") {
+    const file = Bun.file(resolved);
+    if (await file.exists()) {
+      const headers: Record<string, string> = { ...BASE_SECURITY_HEADERS, ...staticCacheHeaders(rel) };
+      const contentTypes: Record<string, string> = {
+        ".webmanifest": "application/manifest+json",
+        ".js": "text/javascript; charset=utf-8",
+        ".ico": "image/x-icon",
+      };
+      const dot = rel.lastIndexOf(".");
+      const ext = dot >= 0 ? rel.slice(dot) : "";
+      if (contentTypes[ext]) headers["content-type"] = contentTypes[ext];
+      return new Response(req.method === "HEAD" ? null : file, { headers });
+    }
+  }
+  // CHỐNG SOFT-404 & CHỐNG XÂM NHẬP: Nếu đường dẫn không nằm trong Whitelist giao diện hợp lệ -> trả HTTP 404 thật!
+  if (!isLegitimateSpaRouteV34(pathname)) {
+    return buildBranded404ResponseV34(req, pathname);
   }
   const index = Bun.file(join(CLIENT_DIST, "index.html"));
   if (await index.exists()) {
-    return new Response(index, {
-      headers: { "cache-control": "no-cache" },
+    const rawHtml = await index.text();
+    const seoHtml = injectSeoCanonicalAndMetaIntoIndexHtml(rawHtml, req, url);
+    return new Response(req.method === "HEAD" ? null : seoHtml, {
+      status: 200,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-cache",
+      },
     });
   }
   return new Response("client not built — run `bun run build:client`", {
     status: 503,
-    headers: { "content-type": "text/plain; charset=utf-8" },
+    headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8" },
   });
 }
 
@@ -1286,7 +1288,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       let sepayPg = getEffectiveSepayPgPublicStatus(db);
       if (body?.sepayPg && typeof body.sepayPg === "object") {
         const envVal =
-          body.sepayPg.env === "production" || body.sepayPg.env === "sandbox" ? body.sepayPg.env : undefined;
+          "production";
         const merchantIdVal = typeof body.sepayPg.merchantId === "string" ? body.sepayPg.merchantId : undefined;
         const secretKeyVal = typeof body.sepayPg.secretKey === "string" ? body.sepayPg.secretKey : undefined;
         sepayPg = updateSepayPgConfig(db, {
@@ -1323,6 +1325,33 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       return json({ teacherId: target.id, email: target.email, credits: updatedWallet.credits }, 200);
     }
 
+    if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/showroom-orders") {
+      return json(getShowroomOrdersAdminSummary(db), 200);
+    }
+
+    if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/approve-course-order") {
+      let body: any = {};
+      try {
+        body = await req.json();
+      } catch {
+        return json({ error: "JSON không hợp lệ." }, 400);
+      }
+      const orderCode = typeof body?.orderCode === "string" ? body.orderCode.trim().toUpperCase() : "";
+      if (!orderCode) return json({ error: "Thiếu mã đơn hàng." }, 400);
+      const ownerCtx = makeCtx(rt, { kind: "local", isOwner: true });
+      const [ord] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+      if (!ord) return json({ error: `Không tìm thấy đơn ${orderCode}.` }, 404);
+      if (ord.status !== "paid") {
+        await db
+          .update(schema.orders)
+          .set({ status: "paid", paidVia: "manual", updatedAt: new Date() })
+          .where(eq(schema.orders.id, ord.id));
+      }
+      const { fulfillShowroomOrderSideEffects } = await import("../commercialShowroomService");
+      await fulfillShowroomOrderSideEffects(ownerCtx.db<typeof schema>(), ord.id);
+      return json({ ok: true, orderCode }, 200);
+    }
+
     if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/mark-paid") {
       let body: any = {};
       try {
@@ -1350,6 +1379,8 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     const pathname = url.pathname;
+    const earlyGuard = interceptSecurityAndSeoPreRoutingV34(req, url, clientIp(req));
+    if (earlyGuard) return earlyGuard;
     if (req.method === "GET" && pathname === "/api/exam-alerts/unsubscribe") {
       const email = url.searchParams.get("email") ?? "";
       const token = url.searchParams.get("token") ?? "";
@@ -1368,6 +1399,149 @@ const server = Bun.serve({
         headers: { "content-type": "text/html; charset=utf-8" },
       });
     }
+    // V3.4: 3 API Thanh toán SePay + Luồng Stream MP4 Google Drive Có Đệm Ổ Đĩa Chuẩn HTTP 206 Cho Web & iPhone
+    if (req.method === "POST" && pathname === "/api/showroom/invoice-request") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const orderCode = String(body?.orderCode ?? "").trim().toUpperCase();
+      const buyerName = String(body?.buyerName ?? "").trim();
+      const receiverEmail = String(body?.receiverEmail ?? "").trim();
+      if (!orderCode || !buyerName || !receiverEmail) return json({ error: "Thiếu thông tin hóa đơn." }, 400);
+      const claimToken = String(body?.claimToken ?? "").trim();
+      const [ord] = await rt.db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+      if (!ord) return json({ error: "Không tìm thấy đơn hàng." }, 404);
+      const { sha256HexSync: invoiceSha } = await import("../commercialShowroomService");
+      const invoiceHash = (ord as unknown as { claimTokenHash?: string }).claimTokenHash ?? "";
+      if (!claimToken || !invoiceHash || invoiceHash !== invoiceSha(claimToken)) {
+        return json({ error: "Phiên đơn hàng không khớp." }, 403);
+      }
+      const [crs] = await rt.db.select({ title: schema.courses.title }).from(schema.courses).where(eq(schema.courses.id, ord.courseId)).limit(1);
+      const out = await saveInvoiceRequestAndMaybeCreateSepayEInvoice(rt.db, {
+        orderCode,
+        buyerName,
+        taxCode: String(body?.taxCode ?? ""),
+        address: String(body?.address ?? ""),
+        receiverEmail,
+        itemName: crs?.title ?? `Gói học trực tuyến #${ord.courseId}`,
+        amountVnd: ord.amountVnd,
+        isOrderPaid: ord.status === "paid",
+      });
+      return json(out, 200);
+    }
+
+    if (req.method === "POST" && pathname === "/api/showroom/update-order-email") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const orderCode = String(body?.orderCode ?? "").trim().toUpperCase();
+      const claimToken = String(body?.claimToken ?? "").trim();
+      const newEmail = String(body?.newEmail ?? "").trim().toLowerCase();
+      if (!orderCode || !claimToken || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+        return json({ error: "Thông tin cập nhật email không hợp lệ." }, 400);
+      }
+      const { sha256HexSync } = await import("../commercialShowroomService");
+      const [ord] = await rt.db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+      if (!ord || ord.status === "paid") return json({ error: "Không thể đổi email đơn này." }, 400);
+      const rawHash = (ord as unknown as { claimTokenHash?: string; claim_token_hash?: string }).claimTokenHash
+        ?? (ord as unknown as { claim_token_hash?: string }).claim_token_hash ?? "";
+      if (!rawHash || rawHash !== sha256HexSync(claimToken)) {
+        return json({ error: "Phiên đơn hàng không khớp." }, 403);
+      }
+      await rt.db.update(schema.orders).set({ learnerEmail: newEmail, updatedAt: new Date() }).where(eq(schema.orders.id, ord.id));
+      return json({ ok: true, learnerEmail: newEmail }, 200);
+    }
+
+    if (req.method === "POST" && pathname === "/api/showroom/check-transfer") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const orderCode = String(body?.orderCode ?? "").trim().toUpperCase();
+      const claimToken = String(body?.claimToken ?? "").trim();
+      if (!orderCode || !claimToken) return json({ error: "Thiếu mã đơn hoặc phiên đơn hàng." }, 400);
+      const [ord] = await rt.db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
+      if (!ord) return json({ error: "Không tìm thấy đơn." }, 404);
+      const { sha256HexSync: checkSha } = await import("../commercialShowroomService");
+      const checkHash = (ord as unknown as { claimTokenHash?: string }).claimTokenHash ?? "";
+      if (!checkHash || checkHash !== checkSha(claimToken)) {
+        return json({ error: "Phiên đơn hàng không khớp." }, 403);
+      }
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const sepayPgForm = buildSepayPgCheckoutFormForOrder(rt.db, {
+        orderCode: ord.orderCode ?? orderCode,
+        amountVnd: ord.amountVnd,
+        description: `Thanh toan don ${orderCode}`,
+        originUrl: reqOrigin,
+      });
+      if (body?.onlyLoadPgConfig) {
+        return json({ status: ord.status, courseId: ord.courseId, sepayPgForm }, 200);
+      }
+      if (ord.status !== "paid") {
+        const apiRes = await checkSepayTransactionsApiForOrder(rt.db, {
+          orderCode,
+          expectedAmountVnd: ord.amountVnd,
+          force: Boolean(body?.force),
+        });
+        if (apiRes.matched) {
+          await rt.db
+            .update(schema.orders)
+            .set({ status: "paid", paidVia: "sepay", updatedAt: new Date() })
+            .where(eq(schema.orders.id, ord.id));
+          const { fulfillShowroomOrderSideEffects } = await import("../commercialShowroomService");
+          await fulfillShowroomOrderSideEffects(rt.db, ord.id);
+          ord.status = "paid";
+        }
+      }
+      if (ord.status !== "paid") {
+        return json({ status: "pending", courseId: ord.courseId, claim: null, sepayPgForm }, 200);
+      }
+      let claim = null;
+      if (claimToken) {
+        try {
+          const { claimPaidShowroomOrderSession } = await import("../commercialShowroomService");
+          claim = claimPaidShowroomOrderSession(rt.db, {
+            orderCode,
+            claimToken,
+            deviceHint: String(body?.deviceHint ?? ""),
+          });
+        } catch {}
+      }
+      return json({ status: "paid", courseId: ord.courseId, claim, sepayPgForm }, 200);
+    }
+
+    const driveMp4Match = /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,60})$/.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && driveMp4Match) {
+      const driveId = driveMp4Match[1]!;
+      if (!isAuthorizedDriveVideoId(rt.db, driveId)) {
+        return new Response("forbidden", { status: 403 });
+      }
+      const cachedMp4 = await ensureGoogleDriveMp4CachedOnDisk(STANDALONE_DIR, driveId);
+      if (!cachedMp4) return new Response("video upstream unavailable", { status: 502 });
+      return serveLocalMp4WithIosByteRange(req, cachedMp4, "video/mp4", "public, max-age=86400");
+    }
+
+    const lessonPreviewMatch = /^\/api\/media\/lesson-preview\/(\d+)$/.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && lessonPreviewMatch) {
+      const cid = Number(lessonPreviewMatch[1]);
+      const previewCourse = (rt.db as unknown as { all: <T>(q: ReturnType<typeof sql>) => T[] }).all<{ id: number }>(
+        sql`SELECT id FROM courses WHERE id = ${cid} AND status = 'published' AND COALESCE(storefront_shelf, 'none') != 'none' LIMIT 1`,
+      )[0];
+      if (!previewCourse) return new Response("not found", { status: 404 });
+      const [firstLesson] = await rt.db
+        .select({ blobKey: schema.lessons.videoBlobKey, videoUrl: schema.lessons.videoUrl })
+        .from(schema.lessons)
+        .where(eq(schema.lessons.courseId, cid))
+        .orderBy(asc(schema.lessons.position), asc(schema.lessons.id))
+        .limit(1);
+      if (!firstLesson) return new Response("not found", { status: 404 });
+      return resolveAndStreamSolutionVideoV34({
+        req,
+        standaloneDir: STANDALONE_DIR,
+        rtBlobs: rt.blobs,
+        blobKey: firstLesson.blobKey,
+        videoUrl: firstLesson.videoUrl,
+      });
+    }
+
     const solStreamMatch = /^\/api\/media\/solution-stream\/(\d+)$/.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && solStreamMatch) {
       const videoId = Number(solStreamMatch[1]);
@@ -1383,19 +1557,13 @@ const server = Bun.serve({
         .where(eq(schema.solutionVideos.id, videoId))
         .limit(1);
       if (!vRow) return new Response("not found", { status: 404 });
-      if (vRow.blobKey) {
-        const signedInternal = await rt.blobs.getUrl(vRow.blobKey, { expiresInSeconds: 1800 }).catch(() => null);
-        if (!signedInternal) return new Response("not found", { status: 404 });
-        const internalUrl = new URL(signedInternal, url.origin);
-        return handleMedia(new Request(internalUrl.toString(), { headers: req.headers, method: req.method }), internalUrl.pathname);
-      }
-      if (vRow.videoUrl) {
-        if (vRow.videoUrl.startsWith("/casio-videos/")) {
-          return handleCasioVideo(req, vRow.videoUrl);
-        }
-        return Response.redirect(vRow.videoUrl, 302);
-      }
-      return new Response("not found", { status: 404 });
+      return resolveAndStreamSolutionVideoV34({
+        req,
+        standaloneDir: STANDALONE_DIR,
+        rtBlobs: rt.blobs,
+        blobKey: vRow.blobKey,
+        videoUrl: vRow.videoUrl,
+      });
     }
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });
@@ -1466,7 +1634,7 @@ const server = Bun.serve({
     if (req.method === "POST" && pathname === "/owner/logout") {
       return handleOwnerLogout(req);
     }
-    if (req.method === "GET" && pathname.startsWith("/media/")) {
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/media/")) {
       return handleMedia(req, pathname);
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/casio-videos/")) {
@@ -1596,7 +1764,7 @@ const server = Bun.serve({
       const injectedHtml = buildSharedFrameOgHtml(baseHtml, ogMeta);
       return new Response(req.method === "HEAD" ? null : injectedHtml, {
         status: 200,
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+        headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
       });
     }
     if (req.method === "GET" || req.method === "HEAD") {
@@ -1615,9 +1783,9 @@ const server = Bun.serve({
           });
         }
       }
-      if (req.method === "GET") return handleStatic(pathname);
+      return handleStatic(req, url, pathname);
     }
-    return new Response("not found", { status: 404 });
+    return buildBranded404ResponseV34(req, pathname);
   },
 });
 

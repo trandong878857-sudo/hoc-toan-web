@@ -527,7 +527,7 @@ export default function ExamCountdown({
                 />
                 <span>
                   Em đồng ý nhận email nhắc lịch mở cổng kỳ thi đã chọn &amp; lộ trình ôn tập theo{" "}
-                  <a href="/chinh-sach/bao-ve-du-lieu-ca-nhan" target="_blank" rel="noreferrer" style={{ color: "#2563eb", fontWeight: 700 }}>
+                  <a href="/chinh-sach/bao-mat-du-lieu" target="_blank" rel="noreferrer" style={{ color: "#2563eb", fontWeight: 700 }}>
                     Chính sách bảo vệ dữ liệu cá nhân
                   </a>{" "}
                   (miễn phí, có link hủy 1 chạm trong mọi email).

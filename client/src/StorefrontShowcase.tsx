@@ -10,6 +10,7 @@ import {
 import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
+import { AdminRevenueAndOrdersCard, ShowroomQuickCheckoutModalV34 } from "./CheckoutSepayV34";
 import { formatActionError, toast } from "./Toast";
 
 const fmtVndPlain = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
@@ -206,6 +207,8 @@ function segmentBadgeTone(seg: string): string {
 
 function cleanFreeExamTitleClient(raw: string): string {
   return String(raw ?? "")
+    .replace(/^\s*\[?\s*(?:DĐGVT|DDGVT)\s*\d*\s*\]?\s*[-–—·:|]?\s*/i, "")
+    .replace(/\s*[-–—·|]?\s*\bMã(?:\s*đề)?\s*\d{3,6}\b/gi, "")
     .replace(/\s*[—\-·|]\s*chưa rõ mã(?:\s*đề)?/gi, "")
     .replace(/\s*[—\-·|]\s*chưa rõ năm(?:\s*học)?/gi, "")
     .replace(/\(\s*chưa rõ[^)]*\)/gi, "")
@@ -1947,7 +1950,7 @@ export function StorefrontShowcase({
       ) : null}
 
       {checkoutTarget ? (
-        <ShowroomQuickCheckoutModal
+        <ShowroomQuickCheckoutModalV34
           target={checkoutTarget}
           accessCode={accessCode}
           sessionToken={sessionToken}
@@ -2182,7 +2185,7 @@ export function InstantPreviewDrawer({
           <div style={{ background: "rgba(15,23,42,0.04)", padding: 12, borderRadius: 16 }}>
             <strong style={{ display: "block", marginBottom: 8 }}>Video bài giảng SGK 16:9 mẫu:</strong>
             <video
-              src={data.sampleLessonVideoUrl}
+              src={data.sampleLessonVideoUrl.replace(/^https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,60}).*$/, "/api/media/drive-mp4/$1")}
               controls
               controlsList="nodownload"
               playsInline
@@ -2299,7 +2302,7 @@ export function InstantPreviewDrawer({
                             ▶ Video thầy chữa chi tiết: {q.solutionVideo.title}
                           </div>
                           <video
-                            src={q.solutionVideo.streamUrl}
+                            src={q.solutionVideo.streamUrl.replace(/^https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,60}).*$/, "/api/media/drive-mp4/$1")}
                             controls
                             controlsList="nodownload"
                             playsInline
@@ -3222,7 +3225,7 @@ export function CourseCommercialWorkspacePanel({
       )}
 
       {upgradeModalOpen && data.upgradeOffer ? (
-        <ShowroomQuickCheckoutModal
+        <ShowroomQuickCheckoutModalV34
           target={{
             targetKind: "course",
             targetId: courseId,
@@ -3417,6 +3420,7 @@ export function ShowroomAdminTab() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <AdminRevenueAndOrdersCard />
       <OfflineClassAccessPanel mode="admin_hub" availableCourses={allShelfCourses} />
       <div>
         <h3>1. Mặt tiền (Vé 39k · 4 gói đề = 4 kỳ thi · 3 khóa học cả năm)</h3>

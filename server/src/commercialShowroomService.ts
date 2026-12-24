@@ -1286,9 +1286,9 @@ export function createShowroomOrder(
   ensureCommercialShowroomSchema(db);
   assertCompliancePaymentAllowed(db, "course");
 
-  const learnerName = (opts.learnerName ?? "").trim();
   const learnerEmail = normalizeEmailAddr(opts.learnerEmail ?? "");
-  if (learnerName.length < 2) throw new Error("Hãy nhập họ và tên của em (tối thiểu 2 ký tự).");
+  const rawNameTrim = (opts.learnerName ?? "").trim();
+  const learnerName = rawNameTrim.length >= 2 ? rawNameTrim : ((learnerEmail.split("@")[0] || "").replace(/[._-]+/g, " ").trim().slice(0, 60) || "Học viên");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(learnerEmail)) {
     throw new Error("Hãy nhập địa chỉ email hợp lệ để mở khóa tự động và nhận biên lai.");
   }
@@ -1296,9 +1296,9 @@ export function createShowroomOrder(
   let partnerName = "";
   let partnerEmail = "";
   if (opts.isDuo) {
-    partnerName = (opts.partnerName ?? "").trim();
     partnerEmail = normalizeEmailAddr(opts.partnerEmail ?? "");
-    if (partnerName.length < 2) throw new Error("Hãy nhập họ tên bạn cùng học trong gói Đôi bạn cùng bàn.");
+    const rawPName = (opts.partnerName ?? "").trim();
+    partnerName = rawPName.length >= 2 ? rawPName : ((partnerEmail.split("@")[0] || "").replace(/[._-]+/g, " ").trim().slice(0, 60) || "Bạn cùng học");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(partnerEmail)) {
       throw new Error("Hãy nhập email hợp lệ của bạn cùng học.");
     }
@@ -2208,19 +2208,40 @@ export function getShowroomInstantPreview(
   let totalInPack = 0;
 
   if (course.product_kind === "exam_pack" || course.product_kind === "tripwire_pack") {
-    const slot = dbAll<{
+    type PreviewSlot = {
       generated_exam_id: number | null;
       library_exam_id: number | null;
-    }>(
-      db,
-      sql`
-        SELECT generated_exam_id, library_exam_id
-        FROM course_exam_items
-        WHERE course_id = ${courseId}
-        ORDER BY is_free_preview DESC, slot_number ASC
-        LIMIT 1
-      `,
-    )[0];
+    };
+    let slot: PreviewSlot | undefined;
+    try {
+      // V3.4: ưu tiên slot Làm thử đã đánh dấu; nếu chưa có, chọn slot có
+      // video lời giải thật (TN #22 slot 32) thay vì slot 1 không video.
+      slot = dbAll<PreviewSlot>(
+        db,
+        sql`
+          SELECT cei.generated_exam_id, cei.library_exam_id
+          FROM course_exam_items cei
+          LEFT JOIN library_exam_questions leq ON leq.exam_id = cei.library_exam_id
+          LEFT JOIN solution_videos sv
+            ON sv.bank_question_id = leq.bank_question_id AND sv.visibility = 'public'
+          WHERE cei.course_id = ${courseId}
+          GROUP BY cei.id
+          ORDER BY cei.is_free_preview DESC, COUNT(DISTINCT sv.id) DESC, cei.slot_number ASC
+          LIMIT 1
+        `,
+      )[0];
+    } catch {
+      slot = dbAll<PreviewSlot>(
+        db,
+        sql`
+          SELECT generated_exam_id, library_exam_id
+          FROM course_exam_items
+          WHERE course_id = ${courseId}
+          ORDER BY is_free_preview DESC, slot_number ASC
+          LIMIT 1
+        `,
+      )[0];
+    }
 
     if (slot?.generated_exam_id && tableExists(db, "generated_exam_questions")) {
       totalInPack =
@@ -2428,9 +2449,10 @@ export function getShowroomInstantPreview(
         sql`SELECT id, video_url, video_blob_key FROM lessons WHERE course_id = ${courseId} ORDER BY position ASC, id ASC LIMIT 1`,
       )[0];
       if (firstLesson) {
-        sampleLessonVideoUrl = firstLesson.video_blob_key
-          ? `/media/${firstLesson.video_blob_key}`
-          : firstLesson.video_url || null;
+        sampleLessonVideoUrl =
+          firstLesson.video_blob_key || firstLesson.video_url
+            ? `/api/media/lesson-preview/${courseId}`
+            : null;
 
         if (tableExists(db, "lesson_bank_items") && tableExists(db, "bank_questions")) {
           const items = dbAll<{
@@ -3289,6 +3311,7 @@ export function buildDynamicRobotsTxt(origin: string): string {
     "Disallow: /actions",
     "Disallow: /api/",
     "Disallow: /sepay-webhook",
+    "Disallow: /sepay-pg-ipn",
     "Disallow: /casio-proxy/",
     `Sitemap: ${base}/sitemap.xml`,
     "",
@@ -3302,7 +3325,7 @@ export function buildDynamicSitemapXml(db: unknown, origin: string): string {
     `${base}/`,
     `${base}/bang-gia`,
     `${base}/luyen-bam-may`,
-    `${base}/chinh-sach/bao-ve-du-lieu-ca-nhan`,
+    `${base}/chinh-sach/bao-mat-du-lieu`,
     `${base}/chinh-sach/dieu-khoan-giao-dich`,
     `${base}/chinh-sach/thanh-toan`,
     `${base}/chinh-sach/hoan-tien-huy-goi`,

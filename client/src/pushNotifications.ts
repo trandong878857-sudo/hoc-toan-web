@@ -28,7 +28,6 @@ export const NOTIFICATION_PATHS: readonly string[] = [
   "/de",
   "/video",
   "/thu-vien",
-  "/khoa-hoc",
   "/ngan-hang",
   "/lop-hoc",
   "/lop-hoc/hoc-sinh",
@@ -50,6 +49,7 @@ export function resolveNotificationPath(path: string | null | undefined): string
   if (path.includes("?") || path.includes("#")) return null;
   const clean = path.replace(/\/+$/, "") || "/";
   if (!clean.startsWith("/")) return null;
+  if (clean === "/khoa-hoc") return "/lop-hoc";
   return NOTIFICATION_PATHS.includes(clean) ? clean : null;
 }
 

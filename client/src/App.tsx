@@ -139,7 +139,7 @@ const isBankSection = (section: TeacherSection) => bankTabForSection(section) !=
 // → tab Khóa học (mọi giáo viên đều bán được khóa của mình).
 const TEACHER_SECTION_PATHS: Partial<Record<TeacherSection, string>> = {
   matrices: "/ma-tran",
-  studio: "/khoa-hoc",
+  studio: "/lop-hoc",
   students: "/lop-hoc/hoc-sinh",
   "bank-questions": "/ngan-hang",
   "bank-lessons": "/ngan-hang",

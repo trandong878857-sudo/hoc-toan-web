@@ -10,14 +10,14 @@ describe("resolveNotificationPath", () => {
     expect(resolveNotificationPath("/hoc/thu-vien")).toBe("/hoc/thu-vien");
     expect(resolveNotificationPath("/hoc/vao-lop")).toBe("/hoc/vao-lop");
     expect(resolveNotificationPath("/hoc/nhiem-vu")).toBe("/hoc/nhiem-vu");
-    expect(resolveNotificationPath("/khoa-hoc")).toBe("/khoa-hoc");
+    expect(resolveNotificationPath("/khoa-hoc")).toBe("/lop-hoc");
     expect(resolveNotificationPath("/thu-vien")).toBe("/thu-vien");
     expect(resolveNotificationPath("/ban-khoa-hoc")).toBe("/ban-khoa-hoc");
   });
 
   test("đuôi / thừa thì gọt, vẫn nhận", () => {
     expect(resolveNotificationPath("/hoc/thu-vien/")).toBe("/hoc/thu-vien");
-    expect(resolveNotificationPath("/khoa-hoc/")).toBe("/khoa-hoc");
+    expect(resolveNotificationPath("/khoa-hoc/")).toBe("/lop-hoc");
   });
 
   test("đường lạ / ngoài app / có query / rỗng thì từ chối", () => {

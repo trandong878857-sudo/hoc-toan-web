@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import qrcode from "qrcode-generator";
 
-export function QrCodeImage({ payload, alt }: { payload: string; alt: string }) {
+export function QrCodeImage({ payload, alt, size = 240 }: { payload: string; alt: string; size?: number }) {
   const dataUrl = useMemo(() => {
     try {
       const qr = qrcode(0, "M");
@@ -18,5 +18,5 @@ export function QrCodeImage({ payload, alt }: { payload: string; alt: string }) 
     }
   }, [payload]);
   if (!dataUrl) return <p className="error">Không tạo được mã QR — hãy chuyển khoản thủ công theo thông tin bên dưới.</p>;
-  return <img className="qr-image" src={dataUrl} alt={alt} width={240} height={240} />;
+  return <img className="qr-image" src={dataUrl} alt={alt} width={size} height={size} />;
 }

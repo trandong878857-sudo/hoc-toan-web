@@ -527,7 +527,7 @@ export function DocxShufflePanel() {
   const [adminLoading, setAdminLoading] = useState<boolean>(false);
   const [adminError, setAdminError] = useState<string | null>(null);
   const [adminSaving, setAdminSaving] = useState<boolean>(false);
-  const [sepayPgEnvDraft, setSepayPgEnvDraft] = useState<"sandbox" | "production">("sandbox");
+  const [sepayPgEnvDraft, setSepayPgEnvDraft] = useState<"production">("production");
   const [sepayPgMerchantDraft, setSepayPgMerchantDraft] = useState<string>("");
   const [sepayPgSecretDraft, setSepayPgSecretDraft] = useState<string>("");
   const [grantEmail, setGrantEmail] = useState<string>("");
@@ -625,7 +625,7 @@ export function DocxShufflePanel() {
       const d = parsed as AdminOverview;
       setAdminData(d);
       if (d.sepayPg) {
-        setSepayPgEnvDraft(d.sepayPg.env);
+        setSepayPgEnvDraft("production");
         setSepayPgMerchantDraft(d.sepayPg.merchantId ?? "");
         setSepayPgSecretDraft("");
       }
@@ -1503,7 +1503,7 @@ export function DocxShufflePanel() {
                 · SePay PG:{" "}
                 <b>
                   {adminData.sepayPg?.configured
-                    ? `Đã bật (${adminData.sepayPg.env === "production" ? "Production" : "Sandbox"})`
+                    ? `Đã bật (${"Production"})`
                     : "Chưa cấu hình"}
                 </b>
               </div>
@@ -1666,10 +1666,9 @@ export function DocxShufflePanel() {
                 </label>
                 <select
                   value={sepayPgEnvDraft}
-                  onChange={(e) => setSepayPgEnvDraft(e.target.value === "production" ? "production" : "sandbox")}
+                  onChange={() => setSepayPgEnvDraft("production")}
                   style={{ ...INPUT_STYLE, fontWeight: 700 }}
                 >
-                  <option value="sandbox">Sandbox (Thử nghiệm)</option>
                   <option value="production">Production (Chạy thật)</option>
                 </select>
               </div>
@@ -3246,7 +3245,7 @@ export function DocxShufflePanel() {
                       💳 Thanh toán ngay qua cổng SePay ({formatVnd(activeOrder.amountVnd)})
                     </button>
                     <div style={{ fontSize: 11.5, color: "var(--dim)", marginTop: 5 }}>
-                      Cổng thanh toán chính thức SePay ({activeOrder.sepayPgCheckout.env === "production" ? "Production" : "Sandbox"}) — tự động cộng lượt ngay khi hoàn tất.
+                      Cổng thanh toán chính thức SePay ({"Production"}) — tự động cộng lượt ngay khi hoàn tất.
                     </div>
                   </form>
                 ) : null}

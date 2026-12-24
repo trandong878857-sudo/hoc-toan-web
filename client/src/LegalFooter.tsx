@@ -275,3 +275,13 @@ export function LegalFooter({
     </footer>
   );
 }
+
+
+if (typeof document !== "undefined" && !document.getElementById("ht-v34-legal-topbar-pad")) {
+  const st = document.createElement("style");
+  st.id = "ht-v34-legal-topbar-pad";
+  st.textContent = `
+    .legal-page-header, .pricing-topbar, .compliance-topbar { padding-right: 64px !important; }
+  `;
+  document.head.appendChild(st);
+}
