@@ -49,6 +49,8 @@ export function buildGmailTransport(user: string, pass: string, host?: string, p
 }
 
 export function isSmtpConfigured(): boolean {
+  const sqlHook = (globalThis as unknown as { __htIsMailConfiguredV36?: () => boolean }).__htIsMailConfiguredV36;
+  if (typeof sqlHook === "function" && sqlHook()) return true;
   return Boolean(process.env.SMTP_USER && process.env.SMTP_PASS);
 }
 

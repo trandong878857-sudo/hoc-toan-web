@@ -955,7 +955,7 @@ function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: nu
             <div key={item.directShareId} className="direct-inbox-card">
               <div className="direct-inbox-info">
                 <div className="direct-inbox-title-row">
-                  <b>{item.title}</b>
+                  <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
                   <span className="bundle-kind-pill">{item.code}</span>
                 </div>
                 <small>
@@ -963,7 +963,7 @@ function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: nu
                 </small>
                 <ul className="direct-inbox-exams">
                   {item.exams.slice(0, 4).map((ex) => (
-                    <li key={`${ex.kind}:${ex.examId}`}>{ex.title} ({ex.questionCount} câu)</li>
+                    <li key={`${ex.kind}:${ex.examId}`}>{typeof ex.title === "string" && (ex.title.includes("$") || ex.title.includes("\\")) ? <MathText>{ex.title}</MathText> : ex.title} ({ex.questionCount} câu)</li>
                   ))}
                   {item.exams.length > 4 ? <li>… và {item.exams.length - 4} đề khác</li> : null}
                 </ul>
@@ -1014,7 +1014,7 @@ function ReceiveSharedExamPanel({ onReceived }: { onReceived: (libraryExamId: nu
       <ul className="bundle-preview-list">
         {preview.exams.map((ex) => (
           <li key={`${ex.kind}:${ex.examId}`}>
-            <span>{ex.title}</span>
+            <span>{typeof ex.title === "string" && (ex.title.includes("$") || ex.title.includes("\\")) ? <MathText>{ex.title}</MathText> : ex.title}</span>
             <small>{ex.label} · {ex.questionCount} câu{ex.alreadyReceived ? " · ✓ Đã có trong kho" : ""}</small>
           </li>
         ))}
@@ -1237,7 +1237,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     <header className="library-detail-head">
       <div>
         <div className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span>{exam.isFork ? <span className="library-chip">Bản sao</span> : null}{canManage ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}</div>
-        <h2>{exam.title}</h2>
+        <h2>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</h2>
         <p>{[exam.school, exam.province, `${data.questions.length} câu`, data.subjects?.length ? data.subjects.join(", ") : "Môn Toán"].filter(Boolean).join(" · ")}</p>
       </div>
       {canManage || canViewAnswers ? <div className="library-detail-actions">
@@ -1690,8 +1690,8 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       <div className="daily-rec-grid">
         {data.dailyRecommendations.map((card) => <button type="button" className="daily-rec-card" key={card.slot}
           onClick={() => openRecommendation(card)} aria-label={`${card.title}: ${card.examTitle}`}>
-          <span className="library-chip strong">{card.title}</span>
-          <b>{card.examTitle}</b>
+          <span className="library-chip strong">{typeof card.title === "string" && (card.title.includes("$") || card.title.includes("\\")) ? <MathText>{card.title}</MathText> : card.title}</span>
+          <b>{typeof card.examTitle === "string" && (card.examTitle.includes("$") || card.examTitle.includes("\\")) ? <MathText>{card.examTitle}</MathText> : card.examTitle}</b>
           <small>{card.reason}</small>
           <span className="library-chips">
             <span className="library-chip">{card.chunkSize ? `Chặng ${card.chunkSize} câu` : `${card.questionCount} câu`}</span>
@@ -1821,13 +1821,13 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           { title: "Đề luyện", exams: data.exams.filter((exam) => exam.group !== "outline") },
           { title: "Đề cương tổng hợp", exams: data.exams.filter((exam) => exam.group === "outline") },
         ] as const).filter((section) => section.exams.length).map((section) => <section key={section.title} aria-label={section.title}>
-          <h3 className="library-group-head">{section.title} ({section.exams.length})</h3>
+          <h3 className="library-group-head">{typeof section.title === "string" && (section.title.includes("$") || section.title.includes("\\")) ? <MathText>{section.title}</MathText> : section.title} ({section.exams.length})</h3>
           <div className="library-rows" role="list">
             {section.exams.map((exam: ExamSummary, index: number) => <div className="library-row-wrap" role="listitem" key={exam.id}>
               <div className="library-row">
                 <span className="library-row-index">{index + 1}</span>
                 <button type="button" className="library-row-main library-row-main-btn" onClick={() => openExam(exam)} aria-label={`Mở đề ${exam.title}`}>
-                  <b>{exam.title}</b><small>{exam.grade ? `Lớp ${exam.grade}` : "Chung"} · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"} · {exam.questionCount} câu · {exam.examType} · {exam.schoolYear}</small>{exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}<span className="library-chips"><RankingChips exam={exam} /></span>
+                  <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b><small>{exam.grade ? `Lớp ${exam.grade}` : "Chung"} · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"} · {exam.questionCount} câu · {exam.examType} · {exam.schoolYear}</small>{exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}<span className="library-chips"><RankingChips exam={exam} /></span>
                 </button>
                 <span className="library-row-attempts">{exam.attemptCount ? `Đã làm ${exam.attemptCount} lần` : "Chưa làm"}</span>
                 <span className="library-row-score">{exam.bestScore !== null ? `${exam.bestScore}/10` : "—"}</span>
@@ -1939,7 +1939,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                         ) : null}
                       </div>
                       <button type="button" className="lib-row-title-col" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-                        <span className="lib-row-title">{exam.title}</span>
+                        <span className="lib-row-title">{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</span>
                         <span className="lib-row-sub">
                           <span className="library-chip strong">{exam.examType}</span>
                           {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
@@ -2010,7 +2010,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                 {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
                 <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
                 <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
-                <b>{exam.title}</b>
+                <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b>
                 {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
                 {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
                 <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>

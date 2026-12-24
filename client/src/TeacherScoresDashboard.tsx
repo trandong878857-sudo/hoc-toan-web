@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { MathText } from "./MathText";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 
@@ -304,7 +305,7 @@ export function TeacherScoresDashboard() {
                     <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", display: "grid", gap: 4 }}>
                       {selectedStudent.attempts.slice(-6).reverse().map((at) => (
                         <li key={at.id}>
-                          <b>{at.lessonTitle}</b> ({at.courseTitle}): đúng {at.score}/{at.total} ·{" "}
+                          <b>{typeof at.lessonTitle === "string" && (at.lessonTitle.includes("$") || at.lessonTitle.includes("\\")) ? <MathText>{at.lessonTitle}</MathText> : at.lessonTitle}</b> ({at.courseTitle}): đúng {at.score}/{at.total} ·{" "}
                           {formatDateShort(at.createdAt)}
                         </li>
                       ))}
@@ -337,7 +338,7 @@ export function TeacherScoresDashboard() {
                     <div className="scores-metric-pills" style={{ marginTop: 8 }}>
                       {selectedStudent.weakTopics.slice(0, 8).map((w) => (
                         <span key={w.topic} className="scores-metric-pill">
-                          {w.topic} (sai {w.wrong}/{w.total})
+                          {typeof w.topic === "string" && (w.topic.includes("$") || w.topic.includes("\\")) ? <MathText>{w.topic}</MathText> : w.topic} (sai {w.wrong}/{w.total})
                         </span>
                       ))}
                     </div>

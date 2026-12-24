@@ -810,9 +810,9 @@ function VideoDetail({ video }: { video: SolutionVideo }) {
     <div className="question-badges">
       <span>{videoKindLabels[video.kind]}</span>
       {video.track ? <span>{video.track}</span> : null}
-      {video.lessonTitle ? <span>Bài học: {video.lessonTitle}</span> : null}
+      {video.lessonTitle ? <span>Bài học: {typeof video.lessonTitle === "string" && (video.lessonTitle.includes("$") || video.lessonTitle.includes("\\")) ? <MathText>{video.lessonTitle}</MathText> : video.lessonTitle}</span> : null}
     </div>
-    {video.summary ? <div className="video-summary"><b>Tóm tắt</b><p>{video.summary}</p></div> : null}
+    {video.summary ? <div className="video-summary"><b>Tóm tắt</b><p>{typeof video.summary === "string" && (video.summary.includes("$") || video.summary.includes("\\")) ? <MathText>{video.summary}</MathText> : video.summary}</p></div> : null}
     {video.questionTex ? <div className="video-question"><b>{video.kind === "solution" ? "Bài toán trong video" : "Câu hỏi liên quan"}</b><MathText>{video.questionTex}</MathText></div> : null}
   </div>;
 }
@@ -1564,7 +1564,7 @@ function LessonLibrary({ lessons, registeredClasses, lessonStats }: { lessons: B
       {saveEdit.error ? <p className="error">{String(saveEdit.error)}</p> : null}
     </form> : null}
     {remove.error ? <p className="error">{String(remove.error)}</p> : null}
-    {groups.length ? <div className="lesson-groups">{groups.map((group) => <section key={group.grade}><header><h3>{group.grade}</h3><span>{group.lessons.length} bài</span></header>{chapterGroups(group.lessons).map((chapterGroup) => <div className="lesson-chapter-group" key={chapterGroup.chapter || "chua-ro-chuong"}>{chapterGroup.chapter ? <h4>{chapterGroup.chapter}</h4> : null}<div>{chapterGroup.lessons.map((lesson) => { const stats = statsOfLesson(lesson.id); return <article key={lesson.id}><div><b>{lesson.title}</b><small>{lesson.questionCount} câu hỏi · {stats.publicQuestions} công khai · {stats.privateQuestions} riêng · video {stats.publicVideos} công khai · {stats.privateVideos} riêng</small></div><div><button className="secondary" onClick={() => beginEdit(lesson)}>Sửa</button>{deleteId === lesson.id ? <><button className="danger" onClick={() => remove.mutate(lesson.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(lesson.id)}>Xóa</button>}</div></article>; })}</div></div>)}</section>)}</div> : <p className="section-intro">Chưa có bài học nào — thêm bài đầu tiên bằng ô phía trên.</p>}
+    {groups.length ? <div className="lesson-groups">{groups.map((group) => <section key={group.grade}><header><h3>{group.grade}</h3><span>{group.lessons.length} bài</span></header>{chapterGroups(group.lessons).map((chapterGroup) => <div className="lesson-chapter-group" key={chapterGroup.chapter || "chua-ro-chuong"}>{chapterGroup.chapter ? <h4>{typeof chapterGroup.chapter === "string" && (chapterGroup.chapter.includes("$") || chapterGroup.chapter.includes("\\")) ? <MathText>{chapterGroup.chapter}</MathText> : chapterGroup.chapter}</h4> : null}<div>{chapterGroup.lessons.map((lesson) => { const stats = statsOfLesson(lesson.id); return <article key={lesson.id}><div><b>{typeof lesson.title === "string" && (lesson.title.includes("$") || lesson.title.includes("\\")) ? <MathText>{lesson.title}</MathText> : lesson.title}</b><small>{lesson.questionCount} câu hỏi · {stats.publicQuestions} công khai · {stats.privateQuestions} riêng · video {stats.publicVideos} công khai · {stats.privateVideos} riêng</small></div><div><button className="secondary" onClick={() => beginEdit(lesson)}>Sửa</button>{deleteId === lesson.id ? <><button className="danger" onClick={() => remove.mutate(lesson.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(lesson.id)}>Xóa</button>}</div></article>; })}</div></div>)}</section>)}</div> : <p className="section-intro">Chưa có bài học nào — thêm bài đầu tiên bằng ô phía trên.</p>}
   </section>;
 }
 
@@ -2204,7 +2204,7 @@ function QuestionLibrary({
                     />
                     <span>
                       <b><MathText text={skill.title} inline allowTables={false} /></b>
-                      <small>{skill.topic}</small>
+                      <small>{typeof skill.topic === "string" && (skill.topic.includes("$") || skill.topic.includes("\\")) ? <MathText>{skill.topic}</MathText> : skill.topic}</small>
                     </span>
                   </label>
                 );
@@ -2456,7 +2456,7 @@ function QuestionLibrary({
           <header className="bank-quick-video-head">
             <div>
               <span className="bank-quick-video-sub">Câu #{quickPreviewVideo.questionId} · {quickPreviewVideo.lesson}</span>
-              <h3 id="quick-video-title">🎬 {quickPreviewVideo.title}</h3>
+              <h3 id="quick-video-title">🎬 {typeof quickPreviewVideo.title === "string" && (quickPreviewVideo.title.includes("$") || quickPreviewVideo.title.includes("\\")) ? <MathText>{quickPreviewVideo.title}</MathText> : quickPreviewVideo.title}</h3>
             </div>
             <button type="button" className="text-button" onClick={() => setQuickPreviewVideo(null)}>✕ Đóng</button>
           </header>
@@ -3591,7 +3591,7 @@ function MatrixGenerateModal({ matrix, onClose }: { matrix: Matrix; onClose: () 
             <span className="bank-quick-video-sub">
               {matrix.grade} · {matrix.durationMinutes} phút · {totalQ} câu · {fmtPoints(specGrand.totalPoints)} điểm
             </span>
-            <h3 id="matrix-gen-title">Sinh đề từ ma trận: {matrix.title}</h3>
+            <h3 id="matrix-gen-title">Sinh đề từ ma trận: {typeof matrix.title === "string" && (matrix.title.includes("$") || matrix.title.includes("\\")) ? <MathText>{matrix.title}</MathText> : matrix.title}</h3>
           </div>
           <button type="button" className="text-button" disabled={generate.isPending} onClick={onClose}>✕ Đóng</button>
         </header>
@@ -3831,7 +3831,7 @@ function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: B
                       >
                         <td className="matrix-col-title">
                           <div className="matrix-title-cell">
-                            <strong className="matrix-row-name">{matrix.title}</strong>
+                            <strong className="matrix-row-name">{typeof matrix.title === "string" && (matrix.title.includes("$") || matrix.title.includes("\\")) ? <MathText>{matrix.title}</MathText> : matrix.title}</strong>
                             <span className="matrix-row-sub">
                               {matrix.rows.length} dòng đặc tả
                               {matrix.rows.length > 0 ? ` · ${matrix.rows[0]?.lesson}${matrix.rows.length > 1 ? ` +${matrix.rows.length - 1}` : ""}` : ""}
@@ -3909,7 +3909,7 @@ function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: B
                             <div className="bank-accordion-body matrix-accordion-body">
                               <div className="bank-accordion-head">
                                 <div className="bank-accordion-meta">
-                                  <b>Chi tiết đặc tả · {matrix.title}</b>
+                                  <b>Chi tiết đặc tả · {typeof matrix.title === "string" && (matrix.title.includes("$") || matrix.title.includes("\\")) ? <MathText>{matrix.title}</MathText> : matrix.title}</b>
                                   <span>{matrix.grade} · {matrix.durationMinutes} phút · {totalQ} câu · {fmtPoints(specGrand.totalPoints)} điểm ({specGrand.totalCommands} lệnh hỏi)</span>
                                 </div>
                                 <div className="bank-row-actions">
@@ -4609,7 +4609,7 @@ function ExamItem({
             />
           </label>
         </div>
-        <button type="button" className="exam-title-link" onClick={onOpen}>{exam.title}</button>
+        <button type="button" className="exam-title-link" onClick={onOpen}>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</button>
         <p className="exam-meta-line">
           <span>Mã <b>{exam.versionCode}</b></span> · <span>{exam.grade}</span> · <span>{exam.durationMinutes} phút</span> · <span>{exam.questionCount} câu</span>
         </p>
@@ -4643,7 +4643,7 @@ function ExamItem({
           <ExamLineageBadge exam={exam} onJumpToRoot={onJumpToRoot} />
         </div>
         <div className="exam-row-main">
-          <button type="button" className="exam-title-link" onClick={onOpen}>{exam.title}</button>
+          <button type="button" className="exam-title-link" onClick={onOpen}>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</button>
           <span className="exam-row-meta">
             Mã <b>{exam.versionCode}</b> · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu
           </span>
@@ -5261,7 +5261,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
           {casioClipCount > 0 ? ` · ${casioClipCount} video bấm máy Casio (${casioList.length} cặp 580/880)` : ""}
           {courseLessonList.length > 0 ? ` · ${courseLessonList.length} video bài giảng khóa học` : ""}
         </span>
-        <h2>Kho video</h2>
+        <h2>Thư viện Video Toán</h2>
       </div>
       <button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button>
     </header>
@@ -5307,23 +5307,23 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
               {courseLessonList.map((lv) => (
                 <article key={`course-lesson-${lv.id}`}>
                   <div className="video-card-head">
-                    <b>{lv.title}</b>
+                    <b>{typeof lv.title === "string" && (lv.title.includes("$") || lv.title.includes("\\")) ? <MathText>{lv.title}</MathText> : lv.title}</b>
                   </div>
                   <div className="question-badges">
                     <span>{lv.grade}</span>
-                    <span>{lv.courseTitle}</span>
+                    <span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span>
                   </div>
                   <div className="video-shell">
                     <EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} />
                   </div>
                   <PlayerSourceNote src={lv.url} />
-                  {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{lv.summary}</p> : null}
+                  {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
                 </article>
               ))}
             </div>
           </section>
         ) : null}
-        {Array.from(groups, ([group, items]) => <section key={group}><header><h3>{group}</h3><span>{items.length} video</span></header><div className="video-card-list">{items.map((video) => <article key={video.id}><div className="video-card-head"><b>{video.title}</b><div className="question-actions"><button className="secondary" onClick={() => setEditing(video)}>Sửa</button>{deleteId === video.id ? <><button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>}</div></div><div className="question-badges"><span>{visibilityLabel(videoExt(video).visibility)}</span>{videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}</div>{video.url ? <><div className="video-shell"><EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} /></div><PlayerSourceNote src={video.url} /></> : <p className="form-note">Video chưa có nguồn phát.</p>}<p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p><VideoDetail video={video} /></article>)}</div></section>)}
+        {Array.from(groups, ([group, items]) => <section key={group}><header><h3>{group}</h3><span>{items.length} video</span></header><div className="video-card-list">{items.map((video) => <article key={video.id}><div className="video-card-head"><b>{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</b><div className="question-actions"><button className="secondary" onClick={() => setEditing(video)}>Sửa</button>{deleteId === video.id ? <><button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>}</div></div><div className="question-badges"><span>{visibilityLabel(videoExt(video).visibility)}</span>{videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}</div>{video.url ? <><div className="video-shell"><EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} /></div><PlayerSourceNote src={video.url} /></> : <p className="form-note">Video chưa có nguồn phát.</p>}<p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p><VideoDetail video={video} /></article>)}</div></section>)}
       </div>
     ) : <div className="inline-empty"><b>Chưa có video nào trong mục này.</b><span>Hãy đổi bộ lọc phía trên hoặc bấm “+ Thêm video” để tải video bài giải / bài học mới.</span></div>}
     {remove.error ? <p className="error">{String(remove.error)}</p> : null}
@@ -5441,10 +5441,10 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
       <div className="video-card-list" style={{ marginBottom: 16 }}>
         {courseLessonVideos.map((lv) => (
           <article key={`stu-course-lesson-${lv.id}`}>
-            <div className="video-card-head"><b>{lv.title}</b></div>
-            <div className="question-badges"><span>{lv.grade}</span><span>{lv.courseTitle}</span></div>
+            <div className="video-card-head"><b>{typeof lv.title === "string" && (lv.title.includes("$") || lv.title.includes("\\")) ? <MathText>{lv.title}</MathText> : lv.title}</b></div>
+            <div className="question-badges"><span>{lv.grade}</span><span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span></div>
             <div className="video-shell"><EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} /></div>
-            {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{lv.summary}</p> : null}
+            {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
           </article>
         ))}
       </div>
@@ -5467,7 +5467,7 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
               return <div className="vn-branch" key={video.id}>
                 <button type="button" className={`vn-video-node${isSelected ? " active" : ""}`} aria-pressed={isSelected} aria-label={`Xem video ${video.title} ở khung giữa`} onClick={() => selectVideo(video.id)}>
                   <span className="vn-video-icon" aria-hidden="true">{done ? "✓" : "▶"}</span>
-                  <span className="vn-video-copy"><b>{video.title}</b><small>{videoKindLabels[video.kind]} · {done ? "Đã xem xong" : watched ? "Đã mở xem" : "Chưa xem"}{saved ? " · Đã lưu" : ""} · ♥ {video.likeCount}</small></span>
+                  <span className="vn-video-copy"><b>{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</b><small>{videoKindLabels[video.kind]} · {done ? "Đã xem xong" : watched ? "Đã mở xem" : "Chưa xem"}{saved ? " · Đã lưu" : ""} · ♥ {video.likeCount}</small></span>
                   {isSelected ? <span className="vn-now">Đang xem</span> : null}
                 </button>
               </div>;
@@ -5530,7 +5530,7 @@ export function SolutionVideoCenterPlayer({ videoId, accessCode, sessionToken, w
       <span className="center-player-crumb">Kho video{groupLabel ? ` · ${groupLabel}` : ""}</span>
     </div>
     <span className="now-playing-label">Video đang xem</span>
-    <h2 className="center-player-title">{video.title}</h2>
+    <h2 className="center-player-title">{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</h2>
     <p className="active-video-place">{videoKindLabels[video.kind]} · {videoPlaceLabel(video)}{done ? " · ✓ Đã xem xong" : watched ? " · Đã mở xem" : ""}</p>
     {video.url ? <><div className="video-shell center-video-shell" ref={videoWrapRef}><EmbedVideoPlayer key={video.id} src={video.url} title={`Video ${video.title}`} onReach80={loggedIn && !done ? () => { if (!autoRecordedRef.current) { autoRecordedRef.current = true; record.mutate({ targetId: video.id, completed: true }); } } : undefined} /></div><PlayerSourceNote src={video.url} />{loggedIn ? <VideoStepTutorTrigger videoContainerRef={videoWrapRef} targetKind="video" targetId={video.id} accessCode={accessCode} sessionToken={sessionToken} /> : null}</> : <p className="form-note">Video chưa có nguồn phát.</p>}
     {loggedIn ? <div className="rail-mark-actions center-mark-actions">
@@ -5898,7 +5898,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     ? (tablePage.data?.questionTotal ?? null)
     : (results.data?.pages[0]?.questionTotal ?? null);
   const lessonFilterOptions = gradeFilter ? data.lessons.filter((item) => item.grade === gradeFilter) : data.lessons;
-  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Kho video</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Quản lý câu hỏi dạng bảng hàng ngang hoặc theo cây Khối → Chương → Bài học.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div><CasioOpenButton compact label="Mở máy tính" /></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button><button className={tab === "casio-skills" ? "active" : ""} onClick={() => setTab("casio-skills")}>🧮 Bài tập nền bấm máy</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
+  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Thư viện Video Toán</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Quản lý câu hỏi dạng bảng hàng ngang hoặc theo cây Khối → Chương → Bài học.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div><CasioOpenButton compact label="Mở máy tính" /></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button><button className={tab === "casio-skills" ? "active" : ""} onClick={() => setTab("casio-skills")}>🧮 Bài tập nền bấm máy</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
     <input aria-label="Tìm câu hỏi" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm theo nội dung câu hỏi, bài, TeX hoặc thẻ…" />
     <select aria-label="Lọc theo khối" value={gradeFilter} onChange={(e) => { setGradeFilter(e.target.value); setLessonFilter(""); }}><option value="">Tất cả khối</option>{gradeOptions(data.lessons).map((item) => <option key={item} value={item}>{item}</option>)}</select>
     <select aria-label="Lọc theo bài học" value={lessonFilter} onChange={(e) => { const value = e.target.value; setLessonFilter(value); const pickedGrade = value.split("\u0000")[0]; if (pickedGrade) setGradeFilter(pickedGrade); }}><option value="">Tất cả bài học</option>{gradeOptions(lessonFilterOptions).map((grade) => chapterGroups(lessonFilterOptions.filter((item) => item.grade === grade)).map((group) => <optgroup key={`${grade}|${group.chapter}`} label={group.chapter ? `${grade} — ${group.chapter}` : grade}>{group.lessons.map((item) => <option key={item.id} value={`${item.grade}\u0000${item.title}`}>{item.title}</option>)}</optgroup>))}</select>
@@ -5962,7 +5962,7 @@ export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamRes
   if (hideList) return null;
   if (list.isPending) return <div className="loading">Đang tải đề luyện…</div>;
   if (!list.data?.exams.length) return showEmpty ? <section className="published-exams"><header><span>Đề luyện đang mở</span><h2>Làm đề trực tiếp</h2></header><div className="inline-empty"><b>Chưa có đề nào đang mở.</b><span>Khi giáo viên mở một đề, em sẽ thấy đề ở đây để làm trực tiếp và được chấm ngay.</span></div></section> : null;
-  return <section className="published-exams"><header><span>Đề luyện đang mở</span><h2>Làm đề trực tiếp</h2></header><div>{list.data.exams.map((exam) => <button key={exam.id} onClick={() => open(exam.id)}><span>{exam.grade} · {exam.durationMinutes} phút</span><b>{exam.title}</b><small>{exam.questionCount} câu · Mã {exam.versionCode}</small><i>→</i></button>)}</div></section>;
+  return <section className="published-exams"><header><span>Đề luyện đang mở</span><h2>Làm đề trực tiếp</h2></header><div>{list.data.exams.map((exam) => <button key={exam.id} onClick={() => open(exam.id)}><span>{exam.grade} · {exam.durationMinutes} phút</span><b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b><small>{exam.questionCount} câu · Mã {exam.versionCode}</small><i>→</i></button>)}</div></section>;
 }
 
 

@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
 import { formatActionError, toast } from "./Toast";
 import { ShowroomAdminTab } from "./StorefrontShowcase";
+import { AdminSepayAndEmailControlCenterV36 } from "./CheckoutSepayV34";
 
 type BillingTab = "compliance" | "showroom" | "student_plus" | "promo_codes" | "teacher_shuffle" | "course_orders" | "sepay_logs";
 
@@ -80,7 +82,43 @@ export function BillingAdminCenter({
   courseOrdersCount: number;
 }) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<BillingTab>("compliance");
+  const [tab, setTab] = useState<BillingTab>(() => {
+    try {
+      const requested = sessionStorage.getItem("ht-billing-initial-tab");
+      if (requested) {
+        sessionStorage.removeItem("ht-billing-initial-tab");
+        if (
+          requested === "course_orders" ||
+          requested === "sepay_logs" ||
+          requested === "showroom" ||
+          requested === "student_plus" ||
+          requested === "teacher_shuffle" ||
+          requested === "compliance"
+        ) {
+          return requested;
+        }
+      }
+      const qTab = new URLSearchParams(window.location.search).get("billingTab");
+      if (
+        qTab === "course_orders" ||
+        qTab === "sepay_logs" ||
+        qTab === "showroom" ||
+        qTab === "compliance"
+      ) {
+        return qTab;
+      }
+    } catch {}
+    return "course_orders";
+  });
+
+  useEffect(() => {
+    const onOpenBillingTab = (ev: Event) => {
+      const next = (ev as CustomEvent<BillingTab>).detail;
+      if (next) setTab(next);
+    };
+    window.addEventListener("ht-open-billing-tab", onOpenBillingTab);
+    return () => window.removeEventListener("ht-open-billing-tab", onOpenBillingTab);
+  }, []);
 
   // 0) Cấu hình Chế độ Thương mại & Pháp lý Bộ Công Thương
   const complianceQuery = useQuery({
@@ -643,7 +681,7 @@ export function BillingAdminCenter({
                         saveCompliance.mutate({ commerceMode: item.mode });
                       }}
                     >
-                      <strong>{item.title}</strong>
+                      <strong>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</strong>
                       <span>{item.desc}</span>
                     </button>
                   );
@@ -1887,102 +1925,12 @@ export function BillingAdminCenter({
         </div>
       ) : null}
 
-      {/* ===== TAB 4: CỔNG SEPAY & NHẬT KÝ ===== */}
+      {/* ===== TAB 4: BẢNG ĐÈN TÍN HIỆU SEPAY · TRANG QR RIÊNG · GMAIL & NHẬT KÝ FORENSIC V3.6 ===== */}
       {tab === "sepay_logs" ? (
         <div className="billing-tab-stack">
+          {void [pgEnv, setPgEnv, pgMerchantId, setPgMerchantId, pgSecretKey, setPgSecretKey, sepayLogs, saveShuffleSettings, shuffleOverview]}
           {bankSettingsNode}
-
-          <div className="data-panel billing-card">
-            <h3>Cổng thanh toán SePay Payment Gateway</h3>
-            <label className="billing-switch-row">
-              <input
-                type="checkbox"
-                checked={shuffleOverview.data?.settings.sepayAutoEnabled !== false}
-                disabled={saveShuffleSettings.isPending}
-                onChange={(e) => saveShuffleSettings.mutate({ sepayAutoEnabled: e.target.checked })}
-              />
-              <span>Tự động duyệt tiền vào qua SePay cho cả 3 luồng (Plus · Trộn đề · Khóa học)</span>
-            </label>
-
-            <div className="billing-quota-grid">
-              <label>
-                <span>Môi trường</span>
-                <select
-                  value={pgEnv}
-                  onChange={() => setPgEnv("production")}
-                >
-                  <option value="production">Production (Chạy thật)</option>
-                </select>
-              </label>
-              <label>
-                <span>Merchant ID</span>
-                <input
-                  value={pgMerchantId}
-                  onChange={(e) => setPgMerchantId(e.target.value)}
-                  placeholder="SP-LIVE-..."
-                />
-              </label>
-              <label>
-                <span>
-                  Secret Key{" "}
-                  {shuffleOverview.data?.sepayPg?.hasSecretKey
-                    ? `(đã lưu: ${shuffleOverview.data.sepayPg.secretKeyMasked})`
-                    : ""}
-                </span>
-                <input
-                  type="password"
-                  value={pgSecretKey}
-                  onChange={(e) => setPgSecretKey(e.target.value)}
-                  placeholder="Để trống để giữ nguyên Secret Key cũ"
-                  autoComplete="off"
-                />
-              </label>
-            </div>
-            <div className="row-actions">
-              <button
-                type="button"
-                className="primary"
-                disabled={saveShuffleSettings.isPending}
-                onClick={() =>
-                  saveShuffleSettings.mutate({
-                    sepayPg: {
-                      env: pgEnv,
-                      merchantId: pgMerchantId.trim(),
-                      ...(pgSecretKey.trim() ? { secretKey: pgSecretKey.trim() } : {}),
-                    },
-                  })
-                }
-              >
-                {saveShuffleSettings.isPending ? "Đang lưu…" : "Lưu cấu hình SePay PG"}
-              </button>
-            </div>
-          </div>
-
-          <div className="data-panel billing-card">
-            <h3>Nhật ký Webhook SePay chung ({sepayLogs.length})</h3>
-            {sepayLogs.length === 0 ? (
-              <p className="form-note">Chưa có nhật ký Webhook SePay nào.</p>
-            ) : (
-              <div className="order-list">
-                {sepayLogs.map((log) => (
-                  <article key={log.id}>
-                    <div>
-                      <span>
-                        Mã GD: <code>{log.sepayTransactionId}</code> ·{" "}
-                        {new Date(log.receivedAt).toLocaleString("vi-VN")}
-                      </span>
-                      <p>{log.note || "—"}</p>
-                    </div>
-                    <div>
-                      <span className={log.status === "fulfilled" || log.status === "paid" ? "paid" : ""}>
-                        {log.status}
-                      </span>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
+          <AdminSepayAndEmailControlCenterV36 />
         </div>
       ) : null}
     </div>

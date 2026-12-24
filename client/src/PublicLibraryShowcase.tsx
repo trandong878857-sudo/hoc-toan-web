@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { MathText } from "./MathText";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
@@ -250,7 +251,7 @@ export function PublicLibraryShowcase({
                     {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
                     <span className="library-chip ok">{exam.questionCount} câu</span>
                   </div>
-                  <h2 className="public-exam-card-title">{exam.title}</h2>
+                  <h2 className="public-exam-card-title">{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</h2>
                   <p className="public-exam-card-meta">
                     <span>🏫 {locationLabel}</span>
                     {exam.lessonSummary ? <span> · {exam.lessonSummary}</span> : null}

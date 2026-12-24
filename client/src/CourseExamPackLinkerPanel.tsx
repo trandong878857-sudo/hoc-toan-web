@@ -555,7 +555,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
             <div>
               <strong>
                 🎬 Đấu nối Video từng câu hỏi — Slot #{String(activeVideoDrawer.slotNumber).padStart(2, "0")}:{" "}
-                {activeVideoDrawer.title}
+                {typeof activeVideoDrawer.title === "string" && (activeVideoDrawer.title.includes("$") || activeVideoDrawer.title.includes("\\")) ? <MathText>{activeVideoDrawer.title}</MathText> : activeVideoDrawer.title}
               </strong>
               <p className="form-note" style={{ margin: "2px 0 0" }}>
                 Gắn video cho câu nào thì video đó lưu thẳng vào câu hỏi gốc và tự động kế thừa sang câu tương ứng ở Đề đổi số 1–1.

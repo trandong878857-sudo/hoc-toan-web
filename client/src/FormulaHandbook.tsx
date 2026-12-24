@@ -267,7 +267,7 @@ export function FormulaHandbook({
                     />
                   </div>
                 </div>
-                <h3 className="formula-card-title">{card.title}</h3>
+                <h3 className="formula-card-title">{typeof card.title === "string" && (card.title.includes("$") || card.title.includes("\\")) ? <MathText>{card.title}</MathText> : card.title}</h3>
                 {card.locked ? (
                   <div className="formula-card-locked">
                     <span>🔒 Công thức {card.tier === "param_m" ? "Tham số m" : "Giải nhanh 9+"} dành cho Học Tốt Plus</span>

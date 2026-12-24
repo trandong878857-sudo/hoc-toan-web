@@ -313,7 +313,7 @@ export const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
   teacherRegisterSection: "Giáo viên tự đăng ký — dịch vụ cơ bản",
   footerSection: "Chân trang",
   headerBrand: "Học Gì Học Đi",
-  headerSub: "Học Gì Học Đi — Học Toán Online",
+  headerSub: "Học Gì Học Đi",
   navLogin: "Đăng nhập/Đăng ký",
   navLibrary: "Thư viện",
   navCasio: "🧮 Phòng bấm máy",
@@ -385,7 +385,7 @@ export const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
   casioLabLibraryBtn: "📚 Làm thử đề thi thật →",
   courseInfo:
     "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.",
-  footerBrand: "Học Gì Học Đi — Học Toán Online",
+  footerBrand: "Học Gì Học Đi",
   footerTeam: "Đội ngũ Học Gì Học Đi",
   businessInfo: "",
   footerNote:

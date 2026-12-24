@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MathText } from "./MathText";
 import "./lesson-study-player.css";
 
 export type LessonTier = "sgk" | "sbt";
@@ -1025,7 +1026,7 @@ export function LessonStudyPlayer({
 
             {groupedSyllabus.map((grp, gIdx) => (
               <div key={gIdx} className="lsp-chapter-group">
-                <div className="lsp-chapter-label">{grp.chapterTitle}</div>
+                <div className="lsp-chapter-label">{typeof grp.chapterTitle === "string" && (grp.chapterTitle.includes("$") || grp.chapterTitle.includes("\\")) ? <MathText>{grp.chapterTitle}</MathText> : grp.chapterTitle}</div>
                 {grp.lessons.map((les: any) => {
                   const isActive = Number(les.lessonId) === Number(meta?.lessonId);
                   return (
@@ -1043,7 +1044,7 @@ export function LessonStudyPlayer({
                           : String(les.orderIndex).padStart(2, "0")}
                       </span>
                       <span className="lsp-lesson-meta">
-                        <strong>{les.title}</strong>
+                        <strong>{typeof les.title === "string" && (les.title.includes("$") || les.title.includes("\\")) ? <MathText>{les.title}</MathText> : les.title}</strong>
                         <span className="lsp-lesson-micro">
                           <span>{les.videoCompleted ? "🎬 Đã xem" : "🎬 Video"}</span>
                           <span>·</span>
@@ -1071,14 +1072,14 @@ export function LessonStudyPlayer({
           <div className="lsp-lesson-banner">
             <div className="lsp-breadcrumb">
               <span>{meta?.gradeLabel}</span>
-              {meta?.chapterTitle ? <span>· {meta.chapterTitle}</span> : null}
+              {meta?.chapterTitle ? <span>· {typeof meta.chapterTitle === "string" && (meta.chapterTitle.includes("$") || meta.chapterTitle.includes("\\")) ? <MathText>{meta.chapterTitle}</MathText> : meta.chapterTitle}</span> : null}
               {meta?.sgkPages ? <span>· SGK KNTT trang {meta.sgkPages}</span> : null}
               {meta?.isElectiveChuyenDe ? (
                 <span className="lsp-badge">Chuyên đề học tập</span>
               ) : null}
             </div>
             <h2>{meta?.displayTitle || meta?.title}</h2>
-            {meta?.summary ? <p>{meta.summary}</p> : null}
+            {meta?.summary ? <p>{typeof meta.summary === "string" && (meta.summary.includes("$") || meta.summary.includes("\\")) ? <MathText>{meta.summary}</MathText> : meta.summary}</p> : null}
           </div>
 
           {/* 4-STEP NAVIGATION BAR */}

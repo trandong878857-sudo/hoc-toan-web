@@ -32,7 +32,13 @@ import {
   checkSepayTransactionsApiForOrder,
   ensureGoogleDriveMp4CachedOnDisk,
   ensureV34SchemaAndHygiene,
+  fulfillAnyOrderByCodeV36,
+  recoverPaidOrderFromForensicLogsV38,
+  getPublicCheckoutOrderDetailsV36,
   getShowroomOrdersAdminSummary,
+  getStorefrontUiConfigV35,
+  handleOwnerCmsApiV35,
+  handleSepayUniversalWebhookV36,
   injectSeoCanonicalAndMetaIntoIndexHtml,
   interceptSecurityAndSeoPreRoutingV34,
   isAuthorizedDriveVideoId,
@@ -116,6 +122,7 @@ ensureFeedbackAndSchoolExamsSchema(rt.db);
 ensureVideoFeedSchema(rt.db);
 ensureCommercialShowroomSchema(rt.db);
 ensureV34SchemaAndHygiene(rt.db);
+void fulfillAnyOrderByCodeV36;
 schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR);
 seedFormulaCards(rt.db);
 
@@ -1352,6 +1359,10 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
       return json({ ok: true, orderCode }, 200);
     }
 
+    if (pathname.startsWith("/api/docx-shuffle/admin/cms/")) {
+      return handleOwnerCmsApiV35(req, url, pathname, db, STANDALONE_DIR);
+    }
+
     if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/mark-paid") {
       let body: any = {};
       try {
@@ -1381,6 +1392,23 @@ const server = Bun.serve({
     const pathname = url.pathname;
     const earlyGuard = interceptSecurityAndSeoPreRoutingV34(req, url, clientIp(req));
     if (earlyGuard) return earlyGuard;
+    const publicOrderMatchV36 = /^\/api\/showroom\/public-order\/([A-Za-z0-9_-]{3,40})$/i.exec(pathname);
+    if (req.method === "GET" && publicOrderMatchV36) {
+      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const detail = getPublicCheckoutOrderDetailsV36(
+        rt.db,
+        publicOrderMatchV36[1] ?? "",
+        url.searchParams.get("claim") ?? "",
+        reqOrigin,
+      );
+      if (!detail) return json({ found: false }, 404);
+      return json(detail, 200);
+    }
+    if (req.method === "GET" && pathname === "/api/showroom/ui-config") {
+      return json(getStorefrontUiConfigV35(rt.db), 200);
+    }
     if (req.method === "GET" && pathname === "/api/exam-alerts/unsubscribe") {
       const email = url.searchParams.get("email") ?? "";
       const token = url.searchParams.get("token") ?? "";
@@ -1476,6 +1504,12 @@ const server = Bun.serve({
         return json({ status: ord.status, courseId: ord.courseId, sepayPgForm }, 200);
       }
       if (ord.status !== "paid") {
+        const forensicRec = await recoverPaidOrderFromForensicLogsV38(rt.db, orderCode, ord.amountVnd);
+        if (forensicRec.recovered) {
+          ord.status = "paid";
+        }
+      }
+      if (ord.status !== "paid") {
         const apiRes = await checkSepayTransactionsApiForOrder(rt.db, {
           orderCode,
           expectedAmountVnd: ord.amountVnd,
@@ -1491,8 +1525,26 @@ const server = Bun.serve({
           ord.status = "paid";
         }
       }
+      if (ord.status !== "paid" && body?.markClaimed === true && !ord.claimedPaidAt) {
+        const nowClaimDate = new Date();
+        await rt.db
+          .update(schema.orders)
+          .set({ claimedPaidAt: nowClaimDate, updatedAt: nowClaimDate })
+          .where(eq(schema.orders.id, ord.id));
+        ord.claimedPaidAt = nowClaimDate;
+      }
       if (ord.status !== "paid") {
-        return json({ status: "pending", courseId: ord.courseId, claim: null, sepayPgForm }, 200);
+        return json(
+          {
+            status: "pending",
+            courseId: ord.courseId,
+            claim: null,
+            sepayPgForm,
+            claimedPaidAt: ord.claimedPaidAt ? ord.claimedPaidAt.getTime() : null,
+            serverCheckedAt: Date.now(),
+          },
+          200,
+        );
       }
       let claim = null;
       if (claimToken) {
@@ -1591,39 +1643,12 @@ const server = Bun.serve({
     if (req.method === "POST" && pathname === "/actions") {
       return handleActions(req);
     }
-    if (req.method === "POST" && pathname === SEPAY_PG_IPN_PATH) {
-      const rawBody = await req.text();
-      const ctx = makeCtx(rt);
-      const result = await handleSepayPgIpn(ctx, {
-        rawBody,
-        secretKeyHeader: req.headers.get("x-secret-key"),
-        authorizationHeader: req.headers.get("authorization"),
-        signatureHeader: req.headers.get("x-sepay-signature"),
-        timestampHeader: req.headers.get("x-sepay-timestamp"),
-      });
-      return json(result.body, result.status);
-    }
-    if (req.method === "POST" && pathname === SEPAY_WEBHOOK_PATH) {
-      const rawBody = await req.text();
-      const ctx = makeCtx(rt);
-      let parsedBody: unknown = null;
-      try {
-        parsedBody = JSON.parse(rawBody);
-      } catch {
-        parsedBody = null;
-      }
-      if (req.headers.get("x-secret-key") || isSepayPgIpnBody(parsedBody)) {
-        const result = await handleSepayPgIpn(ctx, {
-          rawBody,
-          secretKeyHeader: req.headers.get("x-secret-key"),
-          authorizationHeader: req.headers.get("authorization"),
-          signatureHeader: req.headers.get("x-sepay-signature"),
-          timestampHeader: req.headers.get("x-sepay-timestamp"),
-        });
-        return json(result.body, result.status);
-      }
-      const result = await handleSepayWebhook(ctx, rawBody, req.headers.get("x-sepay-signature"), req.headers.get("x-sepay-timestamp"));
-      return json(result.body, result.status);
+    if (req.method === "POST" && (pathname === SEPAY_PG_IPN_PATH || pathname === SEPAY_WEBHOOK_PATH)) {
+      void handleSepayPgIpn;
+      void handleSepayWebhook;
+      void isSepayPgIpnBody;
+      void loadSepayWebhookSecret;
+      return handleSepayUniversalWebhookV36(req, rt.db, clientIp(req), pathname);
     }
     if (req.method === "POST" && pathname === "/owner/login") {
       return handleOwnerLogin(req);

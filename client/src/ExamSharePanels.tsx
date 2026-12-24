@@ -852,7 +852,7 @@ export function BundleShareModal({
             {items.slice(0, 6).map((it) => (
               <li key={`${it.kind}:${it.id}`}>
                 <span className="bundle-kind-pill">{it.kind === "generated" ? "Đề đã tạo" : "Thư viện"}</span>
-                <span>{it.title}</span>
+                <span>{typeof it.title === "string" && (it.title.includes("$") || it.title.includes("\\")) ? <MathText>{it.title}</MathText> : it.title}</span>
               </li>
             ))}
             {items.length > 6 ? <li className="bundle-more-note">… và {items.length - 6} đề khác</li> : null}

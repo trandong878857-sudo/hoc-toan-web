@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { OfflineClassAccessPanel, StudentQuickActivationCodeBox } from "./OfflineClassAccessPanel";
+import { StudentQuickActivationCodeBox } from "./OfflineClassAccessPanel";
 import {
   PersonalDataConsentCheckbox,
   REVIEW_BLOCK_FALLBACK_MESSAGE,
@@ -10,7 +10,8 @@ import {
 import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
-import { AdminRevenueAndOrdersCard, ShowroomQuickCheckoutModalV34 } from "./CheckoutSepayV34";
+import { ShowroomQuickCheckoutModalV34 } from "./CheckoutSepayV34";
+import { AdminSovereignStudioV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
 import { formatActionError, toast } from "./Toast";
 
 const fmtVndPlain = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
@@ -31,6 +32,7 @@ type TripwireTargetKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
 
 export interface ShowroomCourseCard {
   id: number;
+  audienceText?: string;
   title: string;
   grade: string;
   description: string;
@@ -230,6 +232,7 @@ export function StorefrontShowcase({
   onClaimedSession?: (token: string, courseId: number) => void;
 }) {
   const compliance = usePublicComplianceConfig();
+  const uiCfg = useStorefrontUiConfigV35().data;
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const native = isNativeApp();
   const [compassGrade, setCompassGrade] = useState<CompassGrade>("all");
@@ -808,6 +811,24 @@ export function StorefrontShowcase({
         .sr-review-banner { border: 1.5px solid rgba(245,158,11,0.55); background: rgba(245,158,11,0.14); border-radius: 18px; padding: 13px 16px; font-size: 13.5px; line-height: 1.55; }
       `}</style>
 
+      {uiCfg?.announcementEnabled && uiCfg.announcementText ? (
+        <div
+          role="status"
+          style={{
+            order: -1,
+            padding: "12px 18px",
+            borderRadius: 16,
+            background: "linear-gradient(90deg, #1e3a8a, #2563eb)",
+            color: "#ffffff",
+            fontWeight: 800,
+            fontSize: 13.5,
+            textAlign: "center",
+            boxShadow: "0 8px 20px rgba(37,99,235,0.22)",
+          }}
+        >
+          {uiCfg.announcementText}
+        </div>
+      ) : null}
       {/* Banner Ví nâng cấp 39.000đ tự động bật khi học sinh có gói mồi còn hạn 7 ngày */}
       {data.activeTripwireCredit ? (
         <div className="sr-wallet-banner" role="status" style={{ order: 0 }}>
@@ -960,7 +981,7 @@ export function StorefrontShowcase({
                 </span>
                 <span style={{ fontSize: 12, opacity: 0.85 }}>{compassRec.pain}</span>
                 <strong style={{ fontSize: 14.5, lineHeight: 1.35, marginTop: 2 }}>
-                  {compassRec.title}
+                  {typeof compassRec.title === "string" && (compassRec.title.includes("$") || compassRec.title.includes("\\")) ? <MathText>{compassRec.title}</MathText> : compassRec.title}
                 </strong>
                 <span style={{ fontSize: 12, fontWeight: 700, color: "#047857" }}>
                   {compassRec.meta}
@@ -1102,10 +1123,10 @@ export function StorefrontShowcase({
           >
             <div style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ fontSize: 11, fontWeight: 900, color: "#fde047", letterSpacing: "0.05em" }}>
-                ĐANG CHỌN: {curTwMeta.badge}
+                ĐANG CHỌN: {typeof curTwMeta.badge === "string" && (curTwMeta.badge.includes("$") || curTwMeta.badge.includes("\\")) ? <MathText>{curTwMeta.badge}</MathText> : curTwMeta.badge}
               </span>
               <h2 style={{ margin: 0, fontSize: "clamp(18px, 2.2vw, 23px)", fontWeight: 900, lineHeight: 1.3 }}>
-                {curTwMeta.title}
+                {typeof curTwMeta.title === "string" && (curTwMeta.title.includes("$") || curTwMeta.title.includes("\\")) ? <MathText>{curTwMeta.title}</MathText> : curTwMeta.title}
               </h2>
               <p style={{ margin: 0, fontSize: 13.5, opacity: 0.92, lineHeight: 1.55, maxWidth: 740 }}>
                 {curTwMeta.desc}
@@ -1221,7 +1242,8 @@ export function StorefrontShowcase({
               const perExamVnd = Math.round(shownPrice / totalExams);
               const duoPerFriend = pack.duoPriceVnd > 0 ? Math.round(pack.duoPriceVnd / 2) : 0;
               const audienceText =
-                AUDIENCE_BY_SEGMENT[pack.targetSegment] ??
+                ((pack.audienceText && pack.audienceText.trim()) ||
+                AUDIENCE_BY_SEGMENT[pack.targetSegment]) ??
                 "Dành cho học sinh THPT muốn luyện đề bấm giờ sát cấu trúc thi thật kèm video chữa câu chốt điểm.";
 
               return (
@@ -1248,7 +1270,7 @@ export function StorefrontShowcase({
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.68 }}>{pack.grade}</div>
                     <h3 style={{ margin: 0, fontSize: 17.5, fontWeight: 900, lineHeight: 1.32 }}>
-                      {pack.title}
+                      {typeof pack.title === "string" && (pack.title.includes("$") || pack.title.includes("\\")) ? <MathText>{pack.title}</MathText> : pack.title}
                     </h3>
 
                     <div className={`sr-audience-box${isVact20 ? " is-emerald" : ""}`}>
@@ -1444,7 +1466,8 @@ export function StorefrontShowcase({
               const gradeMatched =
                 compassGrade !== "all" && course.targetSegment === `sgk_${compassGrade}`;
               const sgkAudience =
-                AUDIENCE_BY_SEGMENT[course.targetSegment] ??
+                ((course.audienceText && course.audienceText.trim()) ||
+                AUDIENCE_BY_SEGMENT[course.targetSegment]) ??
                 "Học sinh THPT muốn nắm chắc gốc SGK và nâng cao điểm kiểm tra Giữa kỳ, Học kỳ trên lớp.";
               const sgkStatsLine =
                 SGK_STATS_BY_SEGMENT[course.targetSegment] ??
@@ -1470,7 +1493,7 @@ export function StorefrontShowcase({
                       )}
                     </div>
                     <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>
-                      {course.title}
+                      {typeof course.title === "string" && (course.title.includes("$") || course.title.includes("\\")) ? <MathText>{course.title}</MathText> : course.title}
                     </h3>
 
                     <div className="sr-audience-box is-emerald">
@@ -1717,9 +1740,9 @@ export function StorefrontShowcase({
                       ) : null}
                     </div>
                     <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>
-                      {b.title}
+                      {typeof b.title === "string" && (b.title.includes("$") || b.title.includes("\\")) ? <MathText>{b.title}</MathText> : b.title}
                     </h3>
-                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8, lineHeight: 1.5 }}>{b.subtitle}</p>
+                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8, lineHeight: 1.5 }}>{typeof b.subtitle === "string" && (b.subtitle.includes("$") || b.subtitle.includes("\\")) ? <MathText>{b.subtitle}</MathText> : b.subtitle}</p>
                     <ul className="sr-checklist">
                       {b.items.map((it) => (
                         <li key={it.courseId}>
@@ -1826,11 +1849,11 @@ export function StorefrontShowcase({
               <article key={item.key} className="sr-card" style={{ padding: 17, gap: 12 }}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                    <span className={`sr-badge ${item.badgeCls}`}>{item.badge}</span>
+                    <span className={`sr-badge ${item.badgeCls}`}>{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span>
                     <small style={{ fontWeight: 800, color: "#059669" }}>Miễn phí</small>
                   </div>
                   <h3 style={{ margin: 0, fontSize: 15, fontWeight: 900, lineHeight: 1.35 }}>
-                    {item.title}
+                    {typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}
                   </h3>
                   <p style={{ margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.45 }}>
                     {item.meta}
@@ -2566,7 +2589,7 @@ export function ShowroomQuickCheckoutModal({
                 : "THANH TOÁN VIETQR 1 BƯỚC · MỞ KHÓA TỰ ĐỘNG SAU 3 GIÂY"}
             </small>
             <h2 style={{ margin: "2px 0 0", fontSize: 18, fontWeight: 900, lineHeight: 1.3 }}>
-              {target.title}
+              {typeof target.title === "string" && (target.title.includes("$") || target.title.includes("\\")) ? <MathText>{target.title}</MathText> : target.title}
             </h2>
           </div>
           <button type="button" className="secondary" onClick={onClose}>
@@ -3253,397 +3276,5 @@ export function CourseCommercialWorkspacePanel({
 
 // ===== Tab Quản Trị Showroom Cho Chủ Sở Hữu =====
 export function ShowroomAdminTab() {
-  const queryClient = useQueryClient();
-  const catalog = useQuery({
-    queryKey: ["showroom-catalog", "", "", "", true],
-    queryFn: () => api.getShowroomCatalog({ ownerPreview: true }),
-  });
-  const promos = useQuery({
-    queryKey: ["admin-promo-codes"],
-    queryFn: () => api.listPromoCodesAdmin({}),
-  });
-  const alertFunnel = useQuery({
-    queryKey: ["admin-exam-alert-funnel"],
-    queryFn: () =>
-      (
-        api as unknown as {
-          getExamAlertFunnelOverviewAdmin: (args: Record<string, never>) => Promise<{
-            totalActive: number;
-            totalUnsubscribed: number;
-            totalConvertedPaid: number;
-            byExam: { vact: number; hsca: number; sat: number; tot_nghiep: number };
-            csvContent: string;
-          }>;
-        }
-      ).getExamAlertFunnelOverviewAdmin({}),
-  });
-  const [broadcastExam, setBroadcastExam] = useState<"hsca" | "vact" | "sat" | "tot_nghiep">("hsca");
-  const [broadcastHeadline, setBroadcastHeadline] = useState("");
-  const [broadcastBody, setBroadcastBody] = useState("");
-  const broadcastMut = useMutation({
-    mutationFn: () =>
-      (
-        api as unknown as {
-          broadcastExamAlertAdmin: (args: {
-            examKey: "vact" | "hsca" | "sat" | "tot_nghiep";
-            milestoneKey: string;
-            headline: string;
-            bodyText: string;
-          }) => Promise<{ sentCount: number }>;
-        }
-      ).broadcastExamAlertAdmin({
-        examKey: broadcastExam,
-        milestoneKey: `manual_${broadcastExam}_${new Date().toISOString().slice(0, 10)}`,
-        headline: broadcastHeadline,
-        bodyText: broadcastBody,
-      }),
-    onSuccess: (res) => {
-      toast.success(`Đã bắn email nhắc lịch tới ${res.sentCount} học sinh theo dõi kỳ thi này!`);
-      setBroadcastHeadline("");
-      setBroadcastBody("");
-    },
-    onError: (err) => toast.fromError(err, "Không bắn được thông báo nhắc lịch"),
-  });
-
-  const [cloneSourceId, setCloneSourceId] = useState("");
-  const [cloneCourseId, setCloneCourseId] = useState("");
-  const [cloneSlot, setCloneSlot] = useState("1");
-  const [promoCode, setPromoCode] = useState("");
-  const [promoLabel, setPromoLabel] = useState("");
-  const [promoPct, setPromoPct] = useState("10");
-  const [promoTeacherId, setPromoTeacherId] = useState("");
-  const [promoCredits, setPromoCredits] = useState("5");
-
-  const toggleCourseStatus = useMutation({
-    mutationFn: (c: ShowroomCourseCard) =>
-      (
-        api as unknown as {
-          saveShowroomCourseMeta: (args: Record<string, unknown>) => Promise<unknown>;
-        }
-      ).saveShowroomCourseMeta({
-        courseId: c.id,
-        status: c.status === "published" ? "draft" : "published",
-        productKind: c.productKind,
-        targetSegment: c.targetSegment,
-        storefrontShelf: c.storefrontShelf,
-        listPriceVnd: c.listPriceVnd,
-        priceVnd: c.priceVnd,
-        advancedPriceVnd: c.advancedPriceVnd,
-        earlyUpgradeDiffVnd: c.earlyUpgradeDiffVnd,
-        lateUpgradeDiffVnd: c.lateUpgradeDiffVnd,
-        earlyUpgradeDays: c.earlyUpgradeDays,
-        duoPriceVnd: c.duoPriceVnd,
-        badgeText: c.badgeText,
-      }),
-    onSuccess: () => {
-      toast.success("Đã cập nhật trạng thái hiển thị trên Mặt tiền Showroom");
-      void queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] });
-    },
-    onError: (err) => toast.fromError(err, "Không đổi được trạng thái gói"),
-  });
-
-  const toggleBundleStatus = useMutation({
-    mutationFn: (b: ShowroomBundleCard) =>
-      api.upsertShowroomBundle({
-        bundleId: b.id,
-        title: b.title,
-        subtitle: b.subtitle,
-        badgeText: b.badgeText,
-        listPriceVnd: b.listPriceVnd,
-        priceVnd: b.priceVnd,
-        grantPlusDays: b.grantPlusDays,
-        status: b.status === "published" ? "draft" : "published",
-      }),
-    onSuccess: () => {
-      toast.success("Đã cập nhật gói Combo");
-      void queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] });
-    },
-    onError: (err) => toast.fromError(err, "Không lưu được Combo"),
-  });
-
-  const cloneTwinMut = useMutation({
-    mutationFn: () =>
-      api.cloneExamWithNumberSwap({
-        sourceGeneratedExamId: Number(cloneSourceId),
-        autoLinkCourseId: cloneCourseId ? Number(cloneCourseId) : undefined,
-        slotNumber: cloneSlot ? Number(cloneSlot) : undefined,
-        approveImmediately: false,
-      }),
-    onSuccess: (res: { newGeneratedExamId: number; questionCount: number; warningCount: number }) => {
-      toast.success(
-        `Đã sinh Đề Song Sinh #${res.newGeneratedExamId} (${res.questionCount} câu)`,
-        res.warningCount > 0
-          ? `Có ${res.warningCount} câu cần thầy rà lại định dạng trong Ngân hàng câu hỏi trước khi duyệt.`
-          : "Toàn bộ câu đổi số đạt chuẩn định dạng và đã nối kế thừa video phương pháp từ đề gốc!",
-      );
-      void queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] });
-    },
-    onError: (err) => toast.fromError(err, "Không nhân bản được đề đổi số"),
-  });
-
-  const savePromoMut = useMutation({
-    mutationFn: () =>
-      api.upsertPromoCodeAdmin({
-        code: promoCode,
-        label: promoLabel,
-        discountKind: "percent",
-        discountValue: Number(promoPct) || 10,
-        affiliateTeacherId: promoTeacherId ? Number(promoTeacherId) : null,
-        rewardTeacherCredits: Number(promoCredits) || 0,
-        enabled: true,
-      }),
-    onSuccess: (res) => {
-      toast.success(`Đã lưu mã ưu đãi ${res.code}`);
-      setPromoCode("");
-      void queryClient.invalidateQueries({ queryKey: ["admin-promo-codes"] });
-    },
-    onError: (err) => toast.fromError(err, "Không lưu được mã ưu đãi"),
-  });
-
-  const data = catalog.data as
-    | {
-        tripwireCard: ShowroomCourseCard | null;
-        examPacks: ShowroomCourseCard[];
-        twoTierCourses: ShowroomCourseCard[];
-        bundles: ShowroomBundleCard[];
-      }
-    | undefined;
-
-  const allShelfCourses = useMemo(() => {
-    if (!data) return [];
-    return [
-      ...(data.tripwireCard ? [data.tripwireCard] : []),
-      ...data.examPacks,
-      ...data.twoTierCourses,
-    ];
-  }, [data]);
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-      <AdminRevenueAndOrdersCard />
-      <OfflineClassAccessPanel mode="admin_hub" availableCourses={allShelfCourses} />
-      <div>
-        <h3>1. Mặt tiền (Vé 39k · 4 gói đề = 4 kỳ thi · 3 khóa học cả năm)</h3>
-        <div style={{ display: "grid", gap: 10 }}>
-          {allShelfCourses.map((c) => (
-            <div
-              key={c.id}
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 10,
-                padding: 12,
-                border: "1px solid rgba(148,163,184,0.3)",
-                borderRadius: 12,
-              }}
-            >
-              <div>
-                <strong>
-                  #{c.id} · {c.title}
-                </strong>
-                <div style={{ fontSize: 13, opacity: 0.8 }}>
-                  Giá bán: <b>{fmtVndPlain(c.priceVnd)}</b>
-                  {c.advancedPriceVnd > 0 ? ` · Nâng cao + Sách bài tập: ${fmtVndPlain(c.advancedPriceVnd)}` : ""}
-                  {c.duoPriceVnd > 0 ? ` · Mua đôi: ${fmtVndPlain(c.duoPriceVnd)}` : ""} · Trạng
-                  thái: <b>{c.status === "published" ? "Đang mở bán" : "Nháp"}</b>
-                </div>
-              </div>
-              <button
-                type="button"
-                className={c.status === "published" ? "secondary" : "primary"}
-                onClick={() => toggleCourseStatus.mutate(c)}
-              >
-                {c.status === "published" ? "Chuyển về Nháp" : "Bật Mở bán lên Mặt tiền"}
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {data && data.bundles.length > 0 ? (
-        <div>
-          <h3>2. Bộ 4 Gói Combo Lộ Trình Tiết Kiệm</h3>
-          <div style={{ display: "grid", gap: 10 }}>
-            {data.bundles.map((b) => (
-              <div
-                key={b.id}
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: 12,
-                  border: "1px solid rgba(148,163,184,0.3)",
-                  borderRadius: 12,
-                }}
-              >
-                <div>
-                  <strong>{b.title}</strong>
-                  <div style={{ fontSize: 13, opacity: 0.8 }}>
-                    Giá Combo: <b>{fmtVndPlain(b.priceVnd)}</b> (Giá lẻ:{" "}
-                    {fmtVndPlain(b.listPriceVnd)}) · Tặng {b.grantPlusDays} ngày Plus
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={b.status === "published" ? "secondary" : "primary"}
-                  onClick={() => toggleBundleStatus.mutate(b)}
-                >
-                  {b.status === "published" ? "Ẩn về Nháp" : "Bật Mở bán Combo"}
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      <div style={{ padding: 16, border: "1px solid rgba(37,99,235,0.3)", borderRadius: 14 }}>
-        <h3 style={{ marginTop: 0 }}>3. Nhân Bản Đề Song Sinh (Đổi Số 1–1 &amp; Tự Kế Thừa Video Chữa)</h3>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-          <input
-            value={cloneSourceId}
-            onChange={(e) => setCloneSourceId(e.target.value)}
-            placeholder="ID Đề gốc (generated_exams.id)"
-          />
-          <input
-            value={cloneCourseId}
-            onChange={(e) => setCloneCourseId(e.target.value)}
-            placeholder="ID gói đề (tùy chọn)"
-          />
-          <input
-            value={cloneSlot}
-            onChange={(e) => setCloneSlot(e.target.value)}
-            placeholder="Vị trí Slot (1..20)"
-          />
-          <button
-            type="button"
-            className="primary"
-            disabled={!cloneSourceId.trim() || cloneTwinMut.isPending}
-            onClick={() => cloneTwinMut.mutate()}
-          >
-            {cloneTwinMut.isPending ? "AI đang sinh đề đổi số 1–1…" : "Sinh Đề Đổi Số 1–1"}
-          </button>
-        </div>
-      </div>
-
-      <div style={{ padding: 16, border: "1px solid rgba(148,163,184,0.3)", borderRadius: 14 }}>
-        <h3 style={{ marginTop: 0 }}>4. Mã Giảm Giá (Voucher) &amp; Đại Sứ Giáo Viên</h3>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-          <input
-            value={promoCode}
-            onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-            placeholder="Mã (VD: THAYDONG10)"
-          />
-          <input
-            value={promoLabel}
-            onChange={(e) => setPromoLabel(e.target.value)}
-            placeholder="Nhãn hiển thị"
-          />
-          <input
-            value={promoPct}
-            onChange={(e) => setPromoPct(e.target.value)}
-            placeholder="% giảm (VD: 10)"
-          />
-          <input
-            value={promoTeacherId}
-            onChange={(e) => setPromoTeacherId(e.target.value)}
-            placeholder="ID GV đại sứ (tùy chọn)"
-          />
-          <input
-            value={promoCredits}
-            onChange={(e) => setPromoCredits(e.target.value)}
-            placeholder="Thưởng lượt trộn/đơn"
-          />
-          <button
-            type="button"
-            className="primary"
-            disabled={!promoCode.trim() || savePromoMut.isPending}
-            onClick={() => savePromoMut.mutate()}
-          >
-            Lưu mã
-          </button>
-        </div>
-        {Array.isArray((promos.data as unknown as { codes?: unknown[] } | undefined)?.codes) ? (
-          <div style={{ marginTop: 10, fontSize: 13 }}>
-            {(
-              (promos.data as unknown as {
-                codes: Array<{ code: string; discount_value: number; used_count: number; reward_teacher_credits: number }>;
-              }).codes
-            ).map((p) => (
-              <span key={p.code} className="sr-badge sr-badge-blue" style={{ marginRight: 6, marginBottom: 6 }}>
-                {p.code} (-{p.discount_value}% · đã dùng {p.used_count} · thưởng {p.reward_teacher_credits} lượt)
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </div>
-
-      <div style={{ padding: 16, border: "1px solid rgba(148,163,184,0.3)", borderRadius: 14 }}>
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-          <h3 style={{ margin: 0 }}>5. Phễu Học Sinh Nhận Nhắc Lịch Mở Cổng Thi 2027 (Lead Funnel)</h3>
-          {alertFunnel.data?.csvContent ? (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                const blob = new Blob([alertFunnel.data!.csvContent], { type: "text/csv;charset=utf-8;" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `pheu-2k9-nhac-lich-thi-${new Date().toISOString().slice(0, 10)}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-            >
-              Tải danh sách CSV ({alertFunnel.data.totalActive} học sinh)
-            </button>
-          ) : null}
-        </div>
-
-        {alertFunnel.data ? (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, fontSize: 13 }}>
-            <span className="sr-badge sr-badge-emerald">Đang nhận nhắc: {alertFunnel.data.totalActive}</span>
-            <span className="sr-badge sr-badge-blue">Đã mua gói (Lead &rarr; Paid): {alertFunnel.data.totalConvertedPaid}</span>
-            <span className="sr-badge sr-badge-indigo">V-ACT: {alertFunnel.data.byExam.vact}</span>
-            <span className="sr-badge sr-badge-amber">H-SCA: {alertFunnel.data.byExam.hsca}</span>
-            <span className="sr-badge sr-badge-purple">Digital SAT: {alertFunnel.data.byExam.sat}</span>
-            <span className="sr-badge sr-badge-blue">TN THPT: {alertFunnel.data.byExam.tot_nghiep}</span>
-          </div>
-        ) : null}
-
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, marginTop: 12 }}>
-          <select
-            value={broadcastExam}
-            onChange={(e) => setBroadcastExam(e.target.value as "hsca" | "vact" | "sat" | "tot_nghiep")}
-          >
-            <option value="hsca">Tệp theo dõi H-SCA (ĐHSP TP.HCM)</option>
-            <option value="vact">Tệp theo dõi V-ACT (ĐHQG-HCM)</option>
-            <option value="sat">Tệp theo dõi Digital SAT</option>
-            <option value="tot_nghiep">Tệp theo dõi Tốt nghiệp THPT</option>
-          </select>
-          <input
-            value={broadcastHeadline}
-            onChange={(e) => setBroadcastHeadline(e.target.value)}
-            placeholder="Tiêu đề (VD: ĐHSP vừa chốt ngày mở cổng H-SCA 2027!)"
-          />
-          <input
-            value={broadcastBody}
-            onChange={(e) => setBroadcastBody(e.target.value)}
-            placeholder="Nội dung ngắn gửi kèm link cổng chính thức"
-          />
-          <button
-            type="button"
-            className="primary"
-            disabled={!broadcastHeadline.trim() || !broadcastBody.trim() || broadcastMut.isPending}
-            onClick={() => broadcastMut.mutate()}
-          >
-            {broadcastMut.isPending ? "Đang gửi…" : "Bắn Email Nhắc Lịch"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  return <AdminSovereignStudioV35 />;
 }

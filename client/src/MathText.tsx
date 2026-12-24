@@ -762,7 +762,7 @@ if (typeof document !== "undefined" && !document.getElementById("ht-v34-katex-mo
   st.id = "ht-v34-katex-mobile-fix";
   st.textContent = `
     .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; -webkit-overflow-scrolling: touch; }
-    .katex { max-width: 100%; }
+    .katex { max-width: 100%; text-transform: none !important; letter-spacing: normal !important; }\n    .katex * { text-transform: none !important; letter-spacing: normal !important; }
   `;
   document.head.appendChild(st);
 }

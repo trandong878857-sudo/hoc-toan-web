@@ -1,17 +1,31 @@
-// Phân hệ mở rộng V3.4 cho Học Gì Học Đi (hocgihocdi.online):
-// 1) Tường lửa chống xâm nhập / quét lỗ hổng + Chuẩn hóa Alias SEO 301 + Strict Route Whitelist (xóa sạch lỗi Soft-404)
-//    + Bơm thẻ Canonical / Meta Title riêng cho từng trang + Security Headers bảo vệ toàn trang.
-// 2) Tự động tải & đệm bền vững MP4 từ Google Drive (blobs/drive-mp4-cache/<DRIVE_ID>.mp4) + Stream HTTP 206 Byte-Range
-//    sửa dứt điểm lỗi 0:00 không xem được video trên cả Web Desktop lẫn iOS Safari.
-// 3) Hệ sinh thái SePay Hộ kinh doanh: VietQR chữ V đỏ (#2), Đối soát SePay API (#3), Cổng thẻ Production (#5),
-//    Yêu cầu xuất Hóa đơn bán hàng điện tử mẫu số 2 (#6) + Thống kê Doanh thu & Duyệt đơn 1 chạm cho Admin.
+// Phân hệ mở rộng Toàn Quyền V3.6 cho Học Gì Học Đi (hocgihocdi.online):
+// - Trang thanh toán riêng /thanh-toan/:orderCode + Ẩn Thẻ tín dụng + Ẩn/Đổi tên Chủ tài khoản
+// - Universal SePay Webhook Pre-Auth Forensic Logger + Đa chuẩn xác thực (Apikey / HMAC / X-Secret-Key / SePay API)
+// - Hệ thống gửi Email SQLite (Gmail SMTP / Resend / Brevo) cấu hình ngay trên trình duyệt + Nhật ký Email
+// - Hệ Quản trị Tự chủ Toàn diện 8 phân hệ + Sửa chữ trực tiếp toàn trang + Nạp đề TeX ex_test 0% AI + Stream MP4 HTTP 206.
 
-import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
-import { resolveUnifiedOwnerBank } from "./commercialShowroomService";
-import { getEffectiveSepayPgConfig } from "./shuffleService";
+import { createTransport } from "nodemailer";
+import {
+  claimPaidShowroomOrderSession,
+  ensureCommercialShowroomSchema,
+  fulfillShowroomOrderSideEffects,
+  resolveUnifiedOwnerBank,
+} from "./commercialShowroomService";
+import {
+  adminMarkShuffleOrderPaid,
+  getEffectiveSepayPgConfig,
+  tryFulfillSepayPgShuffleOrder,
+  tryFulfillSepayShuffleOrder,
+} from "./shuffleService";
+import {
+  adminMarkStudentPlusOrderPaid,
+  tryFulfillSepayPgStudentPlusOrder,
+  tryFulfillSepayStudentPlusOrder,
+} from "./studentPlusService";
 
 type AnySqlDb = {
   run: (q: ReturnType<typeof sql>) => unknown;
@@ -43,24 +57,157 @@ const BIN_TO_VIETQR_BANK: Record<string, string> = {
 };
 
 const v34InitializedDbs = new WeakSet<object>();
+let latestInitializedDbRef: unknown = null;
 const apiCheckThrottleByOrder = new Map<string, number>();
 const driveMp4InFlight = new Map<string, Promise<string | null>>();
+
+export interface CheckoutUiSettingsV36 {
+  openDedicatedPage: boolean;
+  enableCreditCardCheckout: boolean;
+  showAccountHolderOnCheckout: boolean;
+  customAccountHolderLabel: string;
+  showInvoiceRequestButton: boolean;
+  showPrintAndBackButtons: boolean;
+  fontScale: "large" | "xlarge";
+  pageTitle: string;
+  pageSubtitle: string;
+  pendingStatusText: string;
+  paidStatusText: string;
+  keepContentNotice: string;
+  qrScanHintText: string;
+  supportContactText: string;
+}
+
+export const DEFAULT_CHECKOUT_UI_SETTINGS_V36: CheckoutUiSettingsV36 = {
+  openDedicatedPage: true,
+  enableCreditCardCheckout: false,
+  showAccountHolderOnCheckout: false,
+  customAccountHolderLabel: "Hộ kinh doanh Học Gì Học Đi",
+  showInvoiceRequestButton: true,
+  showPrintAndBackButtons: true,
+  fontScale: "large",
+  pageTitle: "Đặt hàng thành công",
+  pageSubtitle: "Cảm ơn quý phụ huynh & các em đã tin tưởng lựa chọn Học Gì Học Đi.",
+  pendingStatusText: "Đơn hàng chưa được thanh toán",
+  paidStatusText: "Đã nhận thanh toán thành công — Đang mở khóa phòng học!",
+  keepContentNotice: "Vui lòng giữ nguyên nội dung chuyển khoản để hệ thống tự động xác nhận và mở khóa ngay sau vài giây.",
+  qrScanHintText: "Dùng ứng dụng ngân hàng quét mã QR để chuyển khoản",
+  supportContactText: "",
+};
+
+export interface StorefrontUiConfigV35 {
+  announcementEnabled: boolean;
+  announcementText: string;
+  heroBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  stat1Num: string;
+  stat1Label: string;
+  stat2Num: string;
+  stat2Label: string;
+  stat3Num: string;
+  stat3Label: string;
+  stat4Num: string;
+  stat4Label: string;
+  examShelfTitle: string;
+  examShelfDesc: string;
+  sgkShelfTitle: string;
+  sgkShelfDesc: string;
+  comboShelfTitle: string;
+  comboShelfDesc: string;
+  disableStudentAiUi: boolean;
+  checkoutUi: CheckoutUiSettingsV36;
+  customTextMap: Record<string, string>;
+  policyOverrides: Record<string, string>;
+  customCss: string;
+}
+
+export const DEFAULT_STOREFRONT_UI_CONFIG_V35: StorefrontUiConfigV35 = {
+  announcementEnabled: false,
+  announcementText: "🔥 Khai mở lộ trình Luyện đề Thực chiến & Phòng học 4 bước — Mở khóa tự động sau 3 giây qua VietQR!",
+  heroBadge: "● KHÔNG HOANG MANG CHỌN NHẦM · ĐÚNG KHỐI LỚP · ĐÚNG KỲ THI",
+  heroTitle: "Học đúng bài đang yếu trên lớp. Luyện đúng cấu trúc kỳ thi em chọn.",
+  heroSubtitle:
+    "Từ Phòng học 4 bước SGK & SBT Toán 10–11–12 giữ điểm cao trên trường, tới các bộ đề tách bạch rõ từng kỳ thi Tốt nghiệp THPT, Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM, 10+10 Đề H-SCA ĐHSP và Digital SAT Math. Câu dễ đọc lời giải chữ trong 5 giây; câu gài bẫy có video thầy gỡ từng bước.",
+  stat1Num: "130 Video",
+  stat1Label: "Bài giảng SGK & CĐHT 10–12",
+  stat2Num: "134 Video",
+  stat2Label: "Giải sâu 20 Đề V-ACT thật",
+  stat3Num: "27.595+",
+  stat3Label: "Câu hỏi chuẩn TeX & Đổi số",
+  stat4Num: "46 Video",
+  stat4Label: "Bấm máy Casio 580 & 880",
+  examShelfTitle: "Chọn Đúng Bộ Đề Kỳ Thi Em Tham Gia — Bấm Giờ Như Thi Thật & Xem Video Câu Gài Bẫy",
+  examShelfDesc:
+    "Tách riêng rõ ràng từng mục tiêu kỳ thi để em không bao giờ mua nhầm. Hỗ trợ cả mua cá nhân hoặc Đôi bạn cùng bàn (cấp 2 tài khoản email độc lập).",
+  sgkShelfTitle: "130 Video Bài Giảng SGK & Chuyên Đề Học Tập — Gạt Lên Nâng Cao (+SBT) Bất Cứ Lúc Nào",
+  sgkShelfDesc:
+    "Mỗi bài học đều có đủ 4 bước khép kín: Video 16:9 phân cảnh → Phiếu công thức PDF 1 trang A4 → Chốt nhanh lý thuyết → Khay bài tập SGK chấm tự động kèm câu Đổi số 1–1.",
+  comboShelfTitle: "Gói Combo Tiết Kiệm Cho Học Sinh Ôn Song Song Nhiều Mục Tiêu",
+  comboShelfDesc:
+    "Kết hợp nền tảng SGK/SBT trên lớp với bộ đề thực chiến kỳ thi riêng giúp tiết kiệm học phí tối đa và tự động khấu trừ khóa lẻ đã mua.",
+  disableStudentAiUi: false,
+  checkoutUi: { ...DEFAULT_CHECKOUT_UI_SETTINGS_V36 },
+  customTextMap: {},
+  policyOverrides: {},
+  customCss: "",
+};
+
+export interface SepaySecretConfigRowV36 {
+  webhookAuthMode: "smart" | "strict" | "none";
+  webhookSecretKey: string;
+  sepayApiToken: string;
+  pgEnabled: boolean;
+  pgMerchantId: string;
+  pgSecretKey: string;
+  pgIpnSecretKey: string;
+  einvoiceToken: string;
+  einvoiceProviderAccountId: string;
+  einvoiceTemplateCode: string;
+  einvoiceSeries: string;
+  updatedAt: number;
+}
+
+export interface EmailConfigRowV36 {
+  enabled: boolean;
+  provider: "auto" | "gmail_smtp" | "resend" | "brevo";
+  fromName: string;
+  fromEmail: string;
+  replyToEmail: string;
+  bccOwnerEmail: string;
+  gmailUser: string;
+  gmailAppPassword: string;
+  resendApiKey: string;
+  brevoApiKey: string;
+  receiptSubjectTpl: string;
+  receiptIntroTpl: string;
+  receiptFooterTpl: string;
+  updatedAt: number;
+}
+
+export const DEFAULT_EMAIL_CONFIG_V36: EmailConfigRowV36 = {
+  enabled: true,
+  provider: "auto",
+  fromName: "Học Gì Học Đi",
+  fromEmail: "",
+  replyToEmail: "hotro@hocgihocdi.online",
+  bccOwnerEmail: "",
+  gmailUser: "",
+  gmailAppPassword: "",
+  resendApiKey: "",
+  brevoApiKey: "",
+  receiptSubjectTpl: "Biên lai mở khóa: {{ten_goi}} (#{{ma_don}}) — Học Gì Học Đi",
+  receiptIntroTpl: "Hệ thống Học Gì Học Đi xác nhận đã nhận thanh toán và kích hoạt tự động gói học vào tài khoản của em:",
+  receiptFooterTpl: "Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này.",
+  updatedAt: 0,
+};
 
 // ============================================================================
 // PHẦN A: TƯỜNG LỬA CHỐNG XÂM NHẬP, CHUẨN HÓA ALIAS SEO 301 & CHỐNG SOFT-404
 // ============================================================================
-const ALLOWED_SPA_EXACT_ROUTES = new Set<string>([
-  "/", "/bang-gia", "/luyen-bam-may", "/thu-vien", "/tron-de", "/ma-tran", "/de", "/video",
-  "/ngan-hang", "/lop-hoc", "/lop-hoc/hoc-sinh", "/ban-khoa-hoc", "/diem-so", "/gop-y",
-  "/hoc", "/hoc/hom-nay", "/hoc/hoi-lien", "/hoc/video", "/hoc/tong-quan", "/hoc/tong-quan/cung-co",
-  "/hoc/tren-lop", "/hoc/nhiem-vu", "/hoc/vao-lop", "/hoc/nhap-ma", "/hoc/on-tap", "/hoc/thu-vien",
-  "/hoc/so-tay-cong-thuc",
-  "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/thanh-toan",
-  "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/giai-quyet-khieu-nai",
-]);
-const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/digital-sat/", "/e/", "/embed/", "/luyen-bam-may/", "/s/", "/shorts/", "/thi/"];
+const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/de", "/diem-so", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-tran", "/ngan-hang", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
+const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/chinh-sach/", "/e/", "/embed/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thanh-toan/", "/thi/"];
 
-// Bảng điều hướng 301 Permanent Redirect gom các alias người dùng hay gõ về đúng URL chuẩn SEO duy nhất
 const SEO_301_ALIASES: Record<string, string> = {
   "/index.html": "/",
   "/index.htm": "/",
@@ -71,7 +218,6 @@ const SEO_301_ALIASES: Record<string, string> = {
   "/bang-gia-khoa-hoc": "/bang-gia",
   "/pricing": "/bang-gia",
   "/goi-hoc": "/bang-gia",
-  "/khoa-hoc": "/bang-gia",
   "/mua-goi": "/bang-gia",
   "/casio": "/luyen-bam-may",
   "/bam-may": "/luyen-bam-may",
@@ -79,9 +225,8 @@ const SEO_301_ALIASES: Record<string, string> = {
   "/may-tinh-casio": "/luyen-bam-may",
   "/chinh-sach": "/chinh-sach/dieu-khoan-giao-dich",
   "/dieu-khoan": "/chinh-sach/dieu-khoan-giao-dich",
-  "/bao-mat": "/chinh-sach/bao-mat-du-lieu",
-  "/chinh-sach/bao-ve-du-lieu-ca-nhan": "/chinh-sach/bao-mat-du-lieu",
-  "/quyen-rieng-tu": "/chinh-sach/bao-mat-du-lieu",
+  "/bao-mat": "/chinh-sach/bao-ve-du-lieu-ca-nhan",
+  "/quyen-rieng-tu": "/chinh-sach/bao-ve-du-lieu-ca-nhan",
   "/chinh-sach-thanh-toan": "/chinh-sach/thanh-toan",
   "/hoan-tien": "/chinh-sach/hoan-tien-huy-goi",
 };
@@ -90,19 +235,19 @@ const SEO_PAGE_META: Record<string, { title: string; description: string }> = {
   "/": {
     title: "Học Gì Học Đi — Luyện Đề Tốt Nghiệp THPT, 20 Đề V-ACT, H-SCA, Digital SAT & Toán 10–11–12",
     description:
-      "Nền tảng học Toán thích ứng THPT: Phòng học 4 bước SGK & SBT Toán 10–11–12, Kho đề Trường & Sở 2026–2027, 20 Đề V-ACT 134 video, H-SCA ĐHSP, Digital SAT Math và Gia sư AI từng bước.",
+      "Nền tảng học Toán thích ứng THPT: Phòng học 4 bước SGK & SBT Toán 10–11–12, Kho đề Trường & Sở, 20 Đề V-ACT 134 video, H-SCA ĐHSP, Digital SAT Math.",
   },
   "/bang-gia": {
     title: "Bảng Giá Gói Luyện Đề & Khóa Học Toán 10–11–12 — Học Gì Học Đi",
     description:
-      "Bảng giá minh bạch các gói luyện đề Tốt nghiệp THPT 2027, 20 Đề ĐGNL V-ACT ĐHQG TP.HCM, Toán chuyên biệt H-SCA, Digital SAT Math và Khóa Toán 10–11–12 Kết Nối Tri Thức mở khóa tự động qua VietQR.",
+      "Bảng giá minh bạch các gói luyện đề Tốt nghiệp THPT, 20 Đề ĐGNL V-ACT ĐHQG TP.HCM, Toán chuyên biệt H-SCA, Digital SAT Math và Khóa Toán 10–11–12 mở khóa tự động qua VietQR.",
   },
   "/luyen-bam-may": {
     title: "Luyện Bấm Máy Tính Casio fx-580VN X & fx-880BTG Thực Chiến — Học Gì Học Đi",
     description:
       "46 chuyên đề video bấm máy tính Casio fx-580VN X và fx-880BTG giải nhanh trắc nghiệm, mệnh đề Đúng/Sai và 4 ô Trả lời ngắn Toán 10–11–12.",
   },
-  "/chinh-sach/bao-mat-du-lieu": {
+  "/chinh-sach/bao-ve-du-lieu-ca-nhan": {
     title: "Chính Sách Bảo Vệ Dữ Liệu Cá Nhân — Học Gì Học Đi",
     description: "Quy định thu thập, bảo mật và quyền của người học đối với dữ liệu cá nhân tại Hộ kinh doanh Học Gì Học Đi.",
   },
@@ -120,7 +265,6 @@ const SEO_PAGE_META: Record<string, { title: string; description: string }> = {
   },
 };
 
-// Bộ đếm IP quét lỗ hổng: >= 8 lần chạm bẫy scanner trong 5 phút -> khóa IP 15 phút (429)
 const scannerHitsByIp = new Map<string, { hits: number[]; blockedUntil: number }>();
 const SCANNER_WINDOW_MS = 5 * 60 * 1000;
 const SCANNER_BLOCK_MS = 15 * 60 * 1000;
@@ -139,19 +283,8 @@ export const BASE_SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "SAMEORIGIN",
   "referrer-policy": "strict-origin-when-cross-origin",
-  "permissions-policy": "camera=(self), microphone=(self), geolocation=(self), payment=(self)",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 };
-
-export function withSecurityHeadersV34(resp: Response, extra?: Record<string, string>): Response {
-  const h = new Headers(resp.headers);
-  for (const [k, v] of Object.entries(BASE_SECURITY_HEADERS)) {
-    if (!h.has(k)) h.set(k, v);
-  }
-  if (extra) {
-    for (const [k, v] of Object.entries(extra)) h.set(k, v);
-  }
-  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: h });
-}
 
 function recordScannerStrike(ip: string): boolean {
   const now = Date.now();
@@ -180,13 +313,14 @@ export function isIpTemporarilyBlockedByFirewall(ip: string): boolean {
   return Boolean(entry && entry.blockedUntil > Date.now());
 }
 
-/**
- * Kiểm tra sớm ở đầu Bun.serve.fetch(req):
- * - Chặn IP đang bị khóa tạm do quét lỗ hổng (429)
- * - Chặn mọi đường dẫn dò tệp nhạy cảm / Path Traversal / CMS scanner (403, 0 byte)
- * - Chặn sai phương thức GET trên các cổng chỉ nhận POST như /sepay-webhook, /sepay-pg-ipn, /actions, /owner/* (405)
- * - Điều hướng 301 chuẩn SEO cho dấu gạch chéo cuối & các alias thân thiện (/banggia -> /bang-gia, /casio -> /luyen-bam-may)
- */
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 export function interceptSecurityAndSeoPreRoutingV34(
   req: Request,
   url: URL,
@@ -207,7 +341,6 @@ export function interceptSecurityAndSeoPreRoutingV34(
   const rawPath = url.pathname;
   const rawUrlLower = decodeURIComponentSafe(rawPath + url.search).toLowerCase();
 
-  // 1) Chặn Path Traversal, Null-byte, SQLi/XSS thô trên URL & Scanner thăm dò tệp nhạy cảm
   if (
     rawPath.includes("..") ||
     rawUrlLower.includes("..") ||
@@ -226,7 +359,6 @@ export function interceptSecurityAndSeoPreRoutingV34(
     });
   }
 
-  // 2) Cổng chỉ nhận POST (/sepay-webhook, /sepay-pg-ipn, /actions, /owner/*): trả 405 rõ ràng khi gõ GET trên trình duyệt
   if (req.method === "GET" || req.method === "HEAD") {
     if (rawPath === "/sepay-webhook" || rawPath === "/sepay-pg-ipn") {
       return new Response(
@@ -237,7 +369,7 @@ export function interceptSecurityAndSeoPreRoutingV34(
               endpoint: rawPath,
               methodRequired: "POST",
               message:
-                "Cổng nhận biến động thanh toán tự động SePay đang hoạt động bình thường (chỉ tiếp nhận bản tin POST có chữ ký bảo mật từ máy chủ SePay).",
+                "Cổng nhận biến động thanh toán tự động SePay đang hoạt động bình thường (chỉ tiếp nhận bản tin POST từ máy chủ SePay).",
             }),
         {
           status: 405,
@@ -273,7 +405,6 @@ export function interceptSecurityAndSeoPreRoutingV34(
       );
     }
 
-    // 3) Chuẩn hóa SEO 301: bỏ dấu '/' dư ở cuối & gom các alias dễ nhớ về đúng URL chuẩn
     const noTrailing = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : "/";
     const lowerClean = noTrailing.toLowerCase();
     const aliasTarget = SEO_301_ALIASES[lowerClean];
@@ -307,15 +438,11 @@ export function interceptSecurityAndSeoPreRoutingV34(
   return null;
 }
 
-function decodeURIComponentSafe(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
 export function isLegitimateSpaRouteV34(pathname: string): boolean {
+  if (pathname.startsWith("/thanh-toan/")) {
+    const rest = pathname.slice("/thanh-toan/".length);
+    return /^[A-Za-z0-9._~-]{2,80}$/.test(rest);
+  }
   if (ALLOWED_SPA_EXACT_ROUTES.has(pathname)) return true;
   for (const prefix of ALLOWED_SPA_PREFIX_ROUTES) {
     if (pathname.startsWith(prefix)) {
@@ -341,10 +468,17 @@ export function injectSeoCanonicalAndMetaIntoIndexHtml(
   req: Request,
   url: URL,
 ): string {
-  void req;
-  const origin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+  const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
+  const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
+  const origin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : "https://hocgihocdi.online";
   const canonicalUrl = `${origin.replace(/\/+$/, "")}${url.pathname === "/" ? "/" : url.pathname}`;
-  const pageMeta = SEO_PAGE_META[url.pathname];
+  const isPrivateCheckout = url.pathname.startsWith("/thanh-toan");
+  const pageMeta = isPrivateCheckout
+    ? {
+        title: "Thanh Toán Đơn Hàng — Học Gì Học Đi",
+        description: "Trang thanh toán chuyển khoản VietQR mở khóa tự động của nền tảng Học Gì Học Đi.",
+      }
+    : SEO_PAGE_META[url.pathname];
 
   let html = baseHtml;
   const canonicalTag = `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`;
@@ -352,6 +486,10 @@ export function injectSeoCanonicalAndMetaIntoIndexHtml(
     html = html.replace(/<link\s+rel=["']canonical["'][^>]*>/i, canonicalTag);
   } else {
     html = html.replace("</head>", `  ${canonicalTag}\n</head>`);
+  }
+
+  if (isPrivateCheckout && !/<meta\s+name=["']robots["']/i.test(html)) {
+    html = html.replace("</head>", `  <meta name="robots" content="noindex, nofollow" />\n</head>`);
   }
 
   if (pageMeta) {
@@ -406,7 +544,7 @@ export function buildBranded404ResponseV34(req: Request, pathname: string): Resp
 </head>
 <body>
   <main class="card">
-    <div class="logo">∑</div>
+    <div class="logo">Σ</div>
     <h1>Không tìm thấy đường dẫn này (404)</h1>
     <p>Đường dẫn <code>${safePath}</code> không tồn tại trên hệ thống <b>Học Gì Học Đi</b>. Hãy chọn một trong các lối tắt chính thức bên dưới:</p>
     <div class="links">
@@ -430,7 +568,7 @@ export function buildBranded404ResponseV34(req: Request, pathname: string): Resp
 }
 
 // ============================================================================
-// PHẦN B: XỬ LÝ VIDEO GOOGLE DRIVE MP4 & HỆ SINH THÁI SEPAY V3.4
+// PHẦN B: SCHEMA SQLITE V3.6, KHÓA SEPAY, MAIL ĐA TẦNG & LOG FORENSIC
 // ============================================================================
 function dbRun(db: unknown, q: ReturnType<typeof sql>): void {
   const d = db as AnySqlDb;
@@ -452,6 +590,50 @@ function tableExists(db: unknown, name: string): boolean {
   );
 }
 
+function sha256HexLocal(input: string): string {
+  return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+function safeTimingEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  try {
+    return timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+export function maskSecretVisualV36(raw: string | null | undefined): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (s.length <= 6) return `••••${s.slice(-2)}`;
+  const prefix = s.startsWith("spsk_") ? "spsk_" : s.startsWith("re_") ? "re_" : s.slice(0, 3);
+  return `${prefix}••••••••${s.slice(-4)}`;
+}
+
+function safeJsonArray(raw: unknown): string[] {
+  try {
+    const parsed = JSON.parse(String(raw ?? "[]"));
+    if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? ""));
+  } catch {}
+  return [];
+}
+
+export function cleanExamDisplayTitleV35(raw: string): string {
+  return String(raw ?? "")
+    .replace(/^\s*\[?\s*(?:DĐGVT|DDGVT)\s*\d*\s*\]?\s*[-–—·:|]?\s*/i, "")
+    .replace(/\b(?:DĐGVT|DDGVT)\s*\d*\b\s*[-–—·:|]?\s*/gi, "")
+    .replace(/\s*[-–—·|]?\s*\bMã(?:\s*đề)?\s*[A-Za-z0-9]{2,8}\b/gi, "")
+    .replace(/\s*[—\-·|]\s*chưa rõ mã(?:\s*đề)?/gi, "")
+    .replace(/\s*[—\-·|]\s*chưa rõ năm(?:\s*học)?/gi, "")
+    .replace(/(\b202\d\s*[-–]\s*202\d\b)(?:.*\1)+/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 export function extractGoogleDriveFileId(rawUrl: string | null | undefined): string | null {
   const s = String(rawUrl ?? "").trim();
   if (!s) return null;
@@ -465,6 +647,14 @@ export function extractGoogleDriveFileId(rawUrl: string | null | undefined): str
   const m3 = /[?&]id=([A-Za-z0-9_-]{20,60})/.exec(s);
   if (m3?.[1]) return m3[1];
   return null;
+}
+
+export function normalizeVideoUrlForStorageV35(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? "").trim();
+  if (!trimmed) return "";
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) return `/api/media/drive-mp4/${driveId}`;
+  return trimmed;
 }
 
 export function resolveVietQrBankSlug(bankBin: string, bankName: string): string {
@@ -488,8 +678,110 @@ export function resolveVietQrBankSlug(bankBin: string, bankName: string): string
 
 export function ensureV34SchemaAndHygiene(db: unknown): void {
   if (!db || typeof db !== "object") return;
+  latestInitializedDbRef = db;
+
+  // Đăng ký hook gửi mail SQLite toàn cục để standalone/mail.ts đọc cấu hình trực tiếp từ Admin
+  (globalThis as unknown as {
+    __htDeliverMailV36?: (opts: { to: string; subject: string; text: string; html: string; logLabel: string }) => Promise<{ ok: boolean; error?: string; provider?: string }>;
+  }).__htDeliverMailV36 = (opts) => deliverMailWithSqliteConfigV36(latestInitializedDbRef, opts);
+  (globalThis as unknown as { __htIsMailConfiguredV36?: () => boolean }).__htIsMailConfiguredV36 =
+    () => isEmailConfiguredV36(latestInitializedDbRef);
+
   if (v34InitializedDbs.has(db)) return;
   v34InitializedDbs.add(db);
+
+  try {
+    ensureCommercialShowroomSchema(db);
+  } catch {}
+
+  try {
+    dbRun(db, sql`ALTER TABLE courses ADD COLUMN audience_text TEXT NOT NULL DEFAULT ''`);
+  } catch {}
+
+  try {
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS site_storefront_config_v35 (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          config_json TEXT NOT NULL DEFAULT '{}',
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )
+      `,
+    );
+  } catch {}
+
+  // Bảng lưu khóa kết nối SePay (tách bạch rõ Khóa Webhook Ngân hàng vs Khóa PG Thẻ)
+  try {
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS sepay_secret_config_v36 (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          config_json TEXT NOT NULL DEFAULT '{}',
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )
+      `,
+    );
+  } catch {}
+
+  // Bảng nhật ký Forensic lưu 100% mọi lượt gọi /sepay-webhook TRƯỚC khi kiểm tra chữ ký
+  try {
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS sepay_webhook_forensic_logs_v36 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          received_at INTEGER NOT NULL,
+          source_ip TEXT NOT NULL DEFAULT '',
+          endpoint TEXT NOT NULL DEFAULT '/sepay-webhook',
+          auth_scheme TEXT NOT NULL DEFAULT 'None',
+          auth_preview TEXT NOT NULL DEFAULT '',
+          auth_ok INTEGER NOT NULL DEFAULT 0,
+          sepay_tx_id TEXT NOT NULL DEFAULT '',
+          gateway TEXT NOT NULL DEFAULT '',
+          account_number TEXT NOT NULL DEFAULT '',
+          transfer_type TEXT NOT NULL DEFAULT 'in',
+          amount_vnd INTEGER NOT NULL DEFAULT 0,
+          raw_content TEXT NOT NULL DEFAULT '',
+          extracted_order_code TEXT NOT NULL DEFAULT '',
+          match_status TEXT NOT NULL DEFAULT 'received',
+          note TEXT NOT NULL DEFAULT '',
+          http_status INTEGER NOT NULL DEFAULT 200,
+          raw_payload TEXT NOT NULL DEFAULT ''
+        )
+      `,
+    );
+  } catch {}
+
+  // Bảng cấu hình Email (Gmail SMTP / Resend / Brevo) & Bảng nhật ký gửi Email
+  try {
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS email_settings_v36 (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          config_json TEXT NOT NULL DEFAULT '{}',
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )
+      `,
+    );
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS email_delivery_logs_v36 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at INTEGER NOT NULL,
+          to_email TEXT NOT NULL DEFAULT '',
+          subject TEXT NOT NULL DEFAULT '',
+          provider TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending',
+          error_text TEXT NOT NULL DEFAULT '',
+          log_label TEXT NOT NULL DEFAULT ''
+        )
+      `,
+    );
+  } catch {}
 
   try {
     dbRun(
@@ -513,8 +805,681 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
     );
   } catch {}
 
+  // === V3.8_BRAND_HEADER_CLEANUP_AND_RETRO_RECOVERY ===
+  try {
+    if (tableExists(db, "site_content")) {
+      dbRun(
+        db,
+        sql`
+          UPDATE site_content
+             SET value = 'Học Gì Học Đi'
+           WHERE key IN ('headerSub', 'headerBrand', 'footerBrand')
+             AND (value LIKE '%Học Toán Online%' OR trim(coalesce(value, '')) = '')
+        `,
+      );
+    }
+  } catch {}
+
+  try {
+    void recoverPendingOrdersFromForensicLogsV38(db);
+  } catch {}
+
+  // ===== V3.7: TỐI ƯU HÓA TẢI CAO SQLITE (WAL + 64MB CACHE + COMPOSITE B-TREE INDEXES) =====
+  try {
+    dbRun(db, sql`PRAGMA journal_mode = WAL`);
+    dbRun(db, sql`PRAGMA synchronous = NORMAL`);
+    dbRun(db, sql`PRAGMA temp_store = MEMORY`);
+    dbRun(db, sql`PRAGMA cache_size = -64000`);
+    dbRun(db, sql`PRAGMA busy_timeout = 5000`);
+  } catch {}
+
+  try {
+    if (tableExists(db, "bank_questions")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_lesson ON bank_questions(lesson_id, id)`);
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_grade ON bank_questions(grade, lesson_id)`);
+    }
+    if (tableExists(db, "solution_videos")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`);
+      // Chuẩn hóa toàn bộ kind bị lệch ('teacher_explanation', ...) về đúng enum 4 nhóm của listSolutionVideos
+      dbRun(
+        db,
+        sql`
+          UPDATE solution_videos
+             SET kind = CASE
+               WHEN lower(coalesce(track, '')) LIKE 'vact%' OR lower(trim(coalesce(kind, ''))) IN ('vact', 'dgnl', 'v-act') THEN 'vact'
+               WHEN lower(coalesce(track, '')) LIKE 'hk1%' OR lower(coalesce(track, '')) LIKE 'thpt%' OR lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE 'sat%' OR lower(trim(coalesce(kind, ''))) IN ('exam_prep', 'luyen_de') THEN 'exam_prep'
+               WHEN (bank_lesson_id IS NOT NULL AND bank_question_id IS NULL) OR lower(coalesce(track, '')) LIKE 'kntt%' OR lower(coalesce(track, '')) LIKE 'sgk%' OR lower(trim(coalesce(kind, ''))) IN ('lesson', 'bai_giang', 'sgk', 'chuyen_de') THEN 'lesson'
+               ELSE 'solution'
+             END
+           WHERE kind IS NULL OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact')
+        `,
+      );
+      dbRun(
+        db,
+        sql`
+          UPDATE solution_videos
+             SET visibility = 'public'
+           WHERE visibility IS NULL OR visibility NOT IN ('public', 'private')
+        `,
+      );
+    }
+    if (tableExists(db, "orders")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_orders_status_claimed ON orders(status, claimed_paid_at, created_at DESC)`);
+      const nowCleanMs = Date.now();
+      // Tự động dọn các lượt mở xem thử mã VietQR (chưa chuyển khoản) của email quản trị hoặc đã quá hạn 24h
+      dbRun(
+        db,
+        sql`
+          DELETE FROM orders
+           WHERE status = 'pending'
+             AND claimed_paid_at IS NULL
+             AND (
+               lower(trim(coalesce(learner_email, ''))) = 'tranvuonglapdong@gmail.com'
+               OR (expires_at IS NOT NULL AND expires_at > 0 AND expires_at < ${nowCleanMs})
+             )
+        `,
+      );
+    }
+  } catch {}
+
+  try {
+    if (tableExists(db, "solution_videos")) {
+      const driveVids = dbAll<{ id: number; video_url: string }>(
+        db,
+        sql`SELECT id, video_url FROM solution_videos WHERE video_url LIKE '%drive.google.com%'`,
+      );
+      for (const v of driveVids) {
+        const fid = extractGoogleDriveFileId(v.video_url);
+        if (fid) {
+          dbRun(db, sql`UPDATE solution_videos SET video_url = ${`/api/media/drive-mp4/${fid}`} WHERE id = ${v.id}`);
+        }
+      }
+    }
+    if (tableExists(db, "lessons")) {
+      const driveLessons = dbAll<{ id: number; video_url: string; advanced_video_url?: string }>(
+        db,
+        sql`SELECT id, video_url, advanced_video_url FROM lessons WHERE video_url LIKE '%drive.google.com%' OR advanced_video_url LIKE '%drive.google.com%'`,
+      );
+      for (const l of driveLessons) {
+        const fid1 = extractGoogleDriveFileId(l.video_url);
+        if (fid1) {
+          dbRun(db, sql`UPDATE lessons SET video_url = ${`/api/media/drive-mp4/${fid1}`} WHERE id = ${l.id}`);
+        }
+        const fid2 = extractGoogleDriveFileId(l.advanced_video_url);
+        if (fid2) {
+          dbRun(db, sql`UPDATE lessons SET advanced_video_url = ${`/api/media/drive-mp4/${fid2}`} WHERE id = ${l.id}`);
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    if (tableExists(db, "library_exams")) {
+      const dirtyRows = dbAll<{ id: number; title: string }>(
+        db,
+        sql`SELECT id, title FROM library_exams WHERE title LIKE '%DĐGVT%' OR title LIKE '%DDGVT%'`,
+      );
+      for (const r of dirtyRows) {
+        const cleaned = cleanExamDisplayTitleV35(r.title);
+        if (cleaned && cleaned !== r.title) {
+          dbRun(db, sql`UPDATE library_exams SET title = ${cleaned} WHERE id = ${r.id}`);
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    if (tableExists(db, "courses") && tableExists(db, "course_exam_items")) {
+      const tnCourses = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM courses WHERE owner_id = 0 AND target_segment = 'tn_7plus'`,
+      );
+      for (const c of tnCourses) {
+        const hasPreview = dbAll<{ id: number }>(
+          db,
+          sql`SELECT id FROM course_exam_items WHERE course_id = ${c.id} AND is_free_preview = 1 LIMIT 1`,
+        )[0];
+        if (!hasPreview) {
+          const firstSlot = dbAll<{ id: number }>(
+            db,
+            sql`SELECT id FROM course_exam_items WHERE course_id = ${c.id} ORDER BY slot_number ASC LIMIT 1`,
+          )[0];
+          if (firstSlot) {
+            dbRun(db, sql`UPDATE course_exam_items SET is_free_preview = 1 WHERE id = ${firstSlot.id}`);
+          }
+        }
+      }
+    }
+  } catch {}
 }
 
+export function getStorefrontUiConfigV35(db: unknown): StorefrontUiConfigV35 {
+  ensureV34SchemaAndHygiene(db);
+  try {
+    const row = dbAll<{ config_json: string }>(
+      db,
+      sql`SELECT config_json FROM site_storefront_config_v35 WHERE id = 1 LIMIT 1`,
+    )[0];
+    if (row?.config_json) {
+      const parsed = JSON.parse(row.config_json) as Partial<StorefrontUiConfigV35>;
+      return {
+        ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
+        ...parsed,
+        checkoutUi: {
+          ...DEFAULT_CHECKOUT_UI_SETTINGS_V36,
+          ...(parsed.checkoutUi ?? {}),
+        },
+        customTextMap:
+          parsed.customTextMap && typeof parsed.customTextMap === "object"
+            ? parsed.customTextMap
+            : {},
+        policyOverrides:
+          parsed.policyOverrides && typeof parsed.policyOverrides === "object"
+            ? parsed.policyOverrides
+            : {},
+      };
+    }
+  } catch {}
+  return {
+    ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
+    checkoutUi: { ...DEFAULT_CHECKOUT_UI_SETTINGS_V36 },
+    customTextMap: {},
+    policyOverrides: {},
+  };
+}
+
+export function saveStorefrontUiConfigV35(
+  db: unknown,
+  patch: Partial<StorefrontUiConfigV35>,
+): StorefrontUiConfigV35 {
+  ensureV34SchemaAndHygiene(db);
+  const current = getStorefrontUiConfigV35(db);
+  const merged: StorefrontUiConfigV35 = {
+    ...current,
+    ...patch,
+    checkoutUi: {
+      ...current.checkoutUi,
+      ...(patch.checkoutUi ?? {}),
+    },
+    customTextMap:
+      patch.customTextMap !== undefined ? patch.customTextMap : current.customTextMap,
+    policyOverrides:
+      patch.policyOverrides !== undefined ? patch.policyOverrides : current.policyOverrides,
+  };
+  const payload = JSON.stringify(merged);
+  const now = Date.now();
+  dbRun(
+    db,
+    sql`
+      INSERT INTO site_storefront_config_v35 (id, config_json, updated_at)
+      VALUES (1, ${payload}, ${now})
+      ON CONFLICT(id) DO UPDATE SET
+        config_json = excluded.config_json,
+        updated_at = excluded.updated_at
+    `,
+  );
+  return merged;
+}
+
+export function getPaymentAndCheckoutConfigV36(db: unknown): SepaySecretConfigRowV36 {
+  ensureV34SchemaAndHygiene(db);
+  const legacyPg = (() => {
+    try {
+      return getEffectiveSepayPgConfig(db);
+    } catch {
+      return null;
+    }
+  })();
+
+  const base: SepaySecretConfigRowV36 = {
+    webhookAuthMode: "smart",
+    webhookSecretKey: (process.env.SEPAY_WEBHOOK_SECRET ?? "").trim(),
+    sepayApiToken: (process.env.SEPAY_API_TOKEN ?? "").trim(),
+    pgEnabled: false,
+    pgMerchantId: String(legacyPg?.merchantId ?? process.env.SEPAY_PG_MERCHANT_ID ?? "").trim(),
+    pgSecretKey: String(legacyPg?.secretKey ?? process.env.SEPAY_PG_SECRET_KEY ?? "").trim(),
+    pgIpnSecretKey: "",
+    einvoiceToken: (process.env.SEPAY_EINVOICE_TOKEN ?? "").trim(),
+    einvoiceProviderAccountId: (process.env.SEPAY_EINVOICE_PROVIDER_ACCOUNT_ID ?? "").trim(),
+    einvoiceTemplateCode: (process.env.SEPAY_EINVOICE_TEMPLATE_CODE ?? "2").trim(),
+    einvoiceSeries: (process.env.SEPAY_EINVOICE_SERIES ?? "C26HKD").trim(),
+    updatedAt: 0,
+  };
+
+  try {
+    const row = dbAll<{ config_json: string; updated_at: number }>(
+      db,
+      sql`SELECT config_json, updated_at FROM sepay_secret_config_v36 WHERE id = 1 LIMIT 1`,
+    )[0];
+    if (row?.config_json) {
+      const parsed = JSON.parse(row.config_json) as Partial<SepaySecretConfigRowV36>;
+      return {
+        ...base,
+        ...parsed,
+        webhookSecretKey:
+          parsed.webhookSecretKey !== undefined
+            ? String(parsed.webhookSecretKey).trim()
+            : base.webhookSecretKey,
+        sepayApiToken:
+          parsed.sepayApiToken !== undefined
+            ? String(parsed.sepayApiToken).trim()
+            : base.sepayApiToken,
+        pgMerchantId:
+          parsed.pgMerchantId !== undefined
+            ? String(parsed.pgMerchantId).trim()
+            : base.pgMerchantId,
+        pgSecretKey:
+          parsed.pgSecretKey !== undefined && String(parsed.pgSecretKey).trim()
+            ? String(parsed.pgSecretKey).trim()
+            : base.pgSecretKey,
+        updatedAt: Number(row.updated_at ?? parsed.updatedAt ?? 0),
+      };
+    }
+  } catch {}
+  return base;
+}
+
+export function savePaymentAndCheckoutConfigV36(
+  db: unknown,
+  patch: Record<string, unknown>,
+): SepaySecretConfigRowV36 {
+  ensureV34SchemaAndHygiene(db);
+  const cur = getPaymentAndCheckoutConfigV36(db);
+  const next: SepaySecretConfigRowV36 = { ...cur };
+
+  if (patch.webhookAuthMode === "smart" || patch.webhookAuthMode === "strict" || patch.webhookAuthMode === "none") {
+    next.webhookAuthMode = patch.webhookAuthMode;
+  }
+  if (patch.clearWebhookSecret === true) next.webhookSecretKey = "";
+  else if (typeof patch.webhookSecretKey === "string" && patch.webhookSecretKey.trim()) {
+    next.webhookSecretKey = patch.webhookSecretKey.trim();
+  }
+  if (patch.clearSepayApiToken === true) next.sepayApiToken = "";
+  else if (typeof patch.sepayApiToken === "string" && patch.sepayApiToken.trim()) {
+    next.sepayApiToken = patch.sepayApiToken.trim();
+  }
+  if (typeof patch.pgEnabled === "boolean") next.pgEnabled = patch.pgEnabled;
+  if (typeof patch.pgMerchantId === "string") next.pgMerchantId = patch.pgMerchantId.trim();
+  if (patch.clearPgSecret === true) next.pgSecretKey = "";
+  else if (typeof patch.pgSecretKey === "string" && patch.pgSecretKey.trim()) {
+    next.pgSecretKey = patch.pgSecretKey.trim();
+  }
+  if (patch.clearPgIpnSecret === true) next.pgIpnSecretKey = "";
+  else if (typeof patch.pgIpnSecretKey === "string" && patch.pgIpnSecretKey.trim()) {
+    next.pgIpnSecretKey = patch.pgIpnSecretKey.trim();
+  }
+  if (patch.clearEinvoiceToken === true) next.einvoiceToken = "";
+  else if (typeof patch.einvoiceToken === "string" && patch.einvoiceToken.trim()) {
+    next.einvoiceToken = patch.einvoiceToken.trim();
+  }
+  if (typeof patch.einvoiceProviderAccountId === "string") {
+    next.einvoiceProviderAccountId = patch.einvoiceProviderAccountId.trim();
+  }
+  if (typeof patch.einvoiceTemplateCode === "string" && patch.einvoiceTemplateCode.trim()) {
+    next.einvoiceTemplateCode = patch.einvoiceTemplateCode.trim();
+  }
+  if (typeof patch.einvoiceSeries === "string" && patch.einvoiceSeries.trim()) {
+    next.einvoiceSeries = patch.einvoiceSeries.trim();
+  }
+
+  const now = Date.now();
+  next.updatedAt = now;
+  dbRun(
+    db,
+    sql`
+      INSERT INTO sepay_secret_config_v36 (id, config_json, updated_at)
+      VALUES (1, ${JSON.stringify(next)}, ${now})
+      ON CONFLICT(id) DO UPDATE SET
+        config_json = excluded.config_json,
+        updated_at = excluded.updated_at
+    `,
+  );
+  return next;
+}
+
+export function getEmailConfigV36(db: unknown): EmailConfigRowV36 {
+  ensureV34SchemaAndHygiene(db);
+  const envBase: EmailConfigRowV36 = {
+    ...DEFAULT_EMAIL_CONFIG_V36,
+    gmailUser: (process.env.SMTP_USER ?? "").trim(),
+    gmailAppPassword: (process.env.SMTP_PASS ?? "").trim(),
+    resendApiKey: (process.env.RESEND_API_KEY ?? "").trim(),
+    brevoApiKey: (process.env.BREVO_API_KEY ?? "").trim(),
+    replyToEmail: (process.env.MAIL_REPLY_TO ?? "hotro@hocgihocdi.online").trim(),
+  };
+  try {
+    const row = dbAll<{ config_json: string; updated_at: number }>(
+      db,
+      sql`SELECT config_json, updated_at FROM email_settings_v36 WHERE id = 1 LIMIT 1`,
+    )[0];
+    if (row?.config_json) {
+      const parsed = JSON.parse(row.config_json) as Partial<EmailConfigRowV36>;
+      return {
+        ...envBase,
+        ...parsed,
+        gmailUser: parsed.gmailUser !== undefined ? String(parsed.gmailUser).trim() : envBase.gmailUser,
+        gmailAppPassword:
+          parsed.gmailAppPassword !== undefined && String(parsed.gmailAppPassword).trim()
+            ? String(parsed.gmailAppPassword).trim()
+            : envBase.gmailAppPassword,
+        resendApiKey:
+          parsed.resendApiKey !== undefined && String(parsed.resendApiKey).trim()
+            ? String(parsed.resendApiKey).trim()
+            : envBase.resendApiKey,
+        brevoApiKey:
+          parsed.brevoApiKey !== undefined && String(parsed.brevoApiKey).trim()
+            ? String(parsed.brevoApiKey).trim()
+            : envBase.brevoApiKey,
+        updatedAt: Number(row.updated_at ?? 0),
+      };
+    }
+  } catch {}
+  return envBase;
+}
+
+export function saveEmailConfigV36(db: unknown, patch: Record<string, unknown>): EmailConfigRowV36 {
+  ensureV34SchemaAndHygiene(db);
+  const cur = getEmailConfigV36(db);
+  const next: EmailConfigRowV36 = { ...cur };
+
+  if (typeof patch.enabled === "boolean") next.enabled = patch.enabled;
+  if (
+    patch.provider === "auto" ||
+    patch.provider === "gmail_smtp" ||
+    patch.provider === "resend" ||
+    patch.provider === "brevo"
+  ) {
+    next.provider = patch.provider;
+  }
+  if (typeof patch.fromName === "string") next.fromName = patch.fromName.trim() || "Học Gì Học Đi";
+  if (typeof patch.fromEmail === "string") next.fromEmail = patch.fromEmail.trim();
+  if (typeof patch.replyToEmail === "string") next.replyToEmail = patch.replyToEmail.trim();
+  if (typeof patch.bccOwnerEmail === "string") next.bccOwnerEmail = patch.bccOwnerEmail.trim().toLowerCase();
+  if (typeof patch.gmailUser === "string") next.gmailUser = patch.gmailUser.trim();
+  if (patch.clearGmailAppPassword === true) next.gmailAppPassword = "";
+  else if (typeof patch.gmailAppPassword === "string" && patch.gmailAppPassword.trim()) {
+    next.gmailAppPassword = patch.gmailAppPassword.replace(/\s+/g, "");
+  }
+  if (patch.clearResendApiKey === true) next.resendApiKey = "";
+  else if (typeof patch.resendApiKey === "string" && patch.resendApiKey.trim()) {
+    next.resendApiKey = patch.resendApiKey.trim();
+  }
+  if (patch.clearBrevoApiKey === true) next.brevoApiKey = "";
+  else if (typeof patch.brevoApiKey === "string" && patch.brevoApiKey.trim()) {
+    next.brevoApiKey = patch.brevoApiKey.trim();
+  }
+  if (typeof patch.receiptSubjectTpl === "string" && patch.receiptSubjectTpl.trim()) {
+    next.receiptSubjectTpl = patch.receiptSubjectTpl.trim();
+  }
+  if (typeof patch.receiptIntroTpl === "string") next.receiptIntroTpl = patch.receiptIntroTpl.trim();
+  if (typeof patch.receiptFooterTpl === "string") next.receiptFooterTpl = patch.receiptFooterTpl.trim();
+
+  const now = Date.now();
+  next.updatedAt = now;
+  dbRun(
+    db,
+    sql`
+      INSERT INTO email_settings_v36 (id, config_json, updated_at)
+      VALUES (1, ${JSON.stringify(next)}, ${now})
+      ON CONFLICT(id) DO UPDATE SET
+        config_json = excluded.config_json,
+        updated_at = excluded.updated_at
+    `,
+  );
+  return next;
+}
+
+export function isEmailConfiguredV36(db: unknown): boolean {
+  if (!db) {
+    return Boolean(
+      process.env.RESEND_API_KEY?.trim() ||
+        process.env.BREVO_API_KEY?.trim() ||
+        (process.env.SMTP_USER && process.env.SMTP_PASS),
+    );
+  }
+  const cfg = getEmailConfigV36(db);
+  if (!cfg.enabled) return false;
+  return Boolean(
+    (cfg.gmailUser && cfg.gmailAppPassword) ||
+      cfg.resendApiKey ||
+      cfg.brevoApiKey,
+  );
+}
+
+function recordEmailDeliveryLogV36(
+  db: unknown,
+  entry: {
+    toEmail: string;
+    subject: string;
+    provider: string;
+    status: "sent" | "failed" | "not_configured";
+    errorText?: string;
+    logLabel?: string;
+  },
+): void {
+  if (!db) return;
+  try {
+    dbRun(
+      db,
+      sql`
+        INSERT INTO email_delivery_logs_v36 (
+          created_at, to_email, subject, provider, status, error_text, log_label
+        ) VALUES (
+          ${Date.now()},
+          ${entry.toEmail.slice(0, 200)},
+          ${entry.subject.slice(0, 240)},
+          ${entry.provider.slice(0, 40)},
+          ${entry.status},
+          ${String(entry.errorText ?? "").slice(0, 400)},
+          ${String(entry.logLabel ?? "").slice(0, 200)}
+        )
+      `,
+    );
+  } catch {}
+}
+
+export async function deliverMailWithSqliteConfigV36(
+  db: unknown,
+  opts: { to: string; subject: string; text: string; html: string; logLabel: string },
+): Promise<{ ok: boolean; error?: string; provider?: string }> {
+  if (!db) {
+    return { ok: false, error: "Chưa kết nối cơ sở dữ liệu cấu hình Email." };
+  }
+  const cfg = getEmailConfigV36(db);
+  if (!cfg.enabled) {
+    recordEmailDeliveryLogV36(db, {
+      toEmail: opts.to,
+      subject: opts.subject,
+      provider: "disabled",
+      status: "not_configured",
+      errorText: "Đang tắt gửi email trong Admin",
+      logLabel: opts.logLabel,
+    });
+    return { ok: false, error: "Đang tắt gửi email trong Admin." };
+  }
+
+  let finalSubject = opts.subject;
+  let finalHtml = opts.html;
+  let finalText = opts.text;
+
+  // Áp dụng mẫu tùy chỉnh của Thầy Đông cho Email Biên lai Showroom
+  if (opts.logLabel.startsWith("bien lai showroom ")) {
+    const codeMatch = /#([A-Z0-9]{6,20})/.exec(opts.subject);
+    const orderCode = codeMatch?.[1] ?? "";
+    const titleMatch = /^Biên lai mở khóa:\s*(.+?)\s*\(#/.exec(opts.subject);
+    const itemTitle = titleMatch?.[1] ?? "Gói học tập";
+    if (cfg.receiptSubjectTpl) {
+      finalSubject = cfg.receiptSubjectTpl
+        .replace(/\{\{ten_goi\}\}/g, itemTitle)
+        .replace(/\{\{ma_don\}\}/g, orderCode)
+        .replace(/\{\{email\}\}/g, opts.to);
+    }
+    if (cfg.receiptIntroTpl) {
+      finalHtml = finalHtml.replace(
+        /Hệ thống <strong>Học Gì Học Đi<\/strong> đã nhận thanh toán[^<]*<strong>[^<]*<\/strong>:/,
+        escapeHtmlAttr(cfg.receiptIntroTpl),
+      );
+      finalText = `${cfg.receiptIntroTpl}\n\n${finalText}`;
+    }
+    if (cfg.receiptFooterTpl) {
+      finalHtml = finalHtml.replace(
+        /Mọi thắc mắc cần hỗ trợ,[^<]*/,
+        escapeHtmlAttr(cfg.receiptFooterTpl),
+      );
+    }
+  }
+
+  const fromName = cfg.fromName || "Học Gì Học Đi";
+  const defaultFromEmail = cfg.fromEmail || cfg.gmailUser || "noreply@mail.hocgihocdi.online";
+  const replyTo = cfg.replyToEmail || cfg.gmailUser || "hotro@hocgihocdi.online";
+  const bccList =
+    cfg.bccOwnerEmail &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.bccOwnerEmail) &&
+    cfg.bccOwnerEmail.toLowerCase() !== opts.to.trim().toLowerCase()
+      ? [cfg.bccOwnerEmail]
+      : [];
+
+  const tryGmailSmtp = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!cfg.gmailUser || !cfg.gmailAppPassword) {
+      return { ok: false, error: "Chưa nhập Gmail & Mật khẩu ứng dụng 16 ký tự" };
+    }
+    try {
+      const transport = createTransport({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: { user: cfg.gmailUser, pass: cfg.gmailAppPassword },
+      });
+      await transport.sendMail({
+        from: `"${fromName}" <${cfg.gmailUser}>`,
+        replyTo,
+        to: opts.to,
+        ...(bccList.length ? { bcc: bccList.join(", ") } : {}),
+        subject: finalSubject,
+        text: finalText,
+        html: finalHtml,
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const tryResend = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!cfg.resendApiKey) return { ok: false, error: "Chưa nhập Resend API Key" };
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfg.resendApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: `"${fromName}" <${defaultFromEmail}>`,
+          to: [opts.to],
+          ...(bccList.length ? { bcc: bccList } : {}),
+          reply_to: replyTo,
+          subject: finalSubject,
+          text: finalText,
+          html: finalHtml,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return { ok: true };
+      const errBody = await res.text().catch(() => "");
+      return { ok: false, error: `Resend HTTP ${res.status}: ${errBody.slice(0, 180)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const tryBrevo = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!cfg.brevoApiKey) return { ok: false, error: "Chưa nhập Brevo API Key" };
+    try {
+      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "api-key": cfg.brevoApiKey,
+          "Content-Type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          sender: { name: fromName, email: defaultFromEmail },
+          to: [{ email: opts.to }],
+          ...(bccList.length ? { bcc: bccList.map((e) => ({ email: e })) } : {}),
+          replyTo: { email: replyTo, name: fromName },
+          subject: finalSubject,
+          textContent: finalText,
+          htmlContent: finalHtml,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return { ok: true };
+      const errBody = await res.text().catch(() => "");
+      return { ok: false, error: `Brevo HTTP ${res.status}: ${errBody.slice(0, 180)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const chain: Array<{ name: string; fn: () => Promise<{ ok: boolean; error?: string }> }> =
+    cfg.provider === "gmail_smtp"
+      ? [{ name: "gmail_smtp", fn: tryGmailSmtp }]
+      : cfg.provider === "resend"
+        ? [{ name: "resend", fn: tryResend }]
+        : cfg.provider === "brevo"
+          ? [{ name: "brevo", fn: tryBrevo }]
+          : [
+              ...(cfg.gmailUser && cfg.gmailAppPassword ? [{ name: "gmail_smtp", fn: tryGmailSmtp }] : []),
+              ...(cfg.resendApiKey ? [{ name: "resend", fn: tryResend }] : []),
+              ...(cfg.brevoApiKey ? [{ name: "brevo", fn: tryBrevo }] : []),
+            ];
+
+  if (chain.length === 0) {
+    const msg = "Chưa nhập khóa gửi Email (Gmail Mật khẩu ứng dụng 16 số hoặc Resend/Brevo) trong mục Quản trị Thanh toán & Gmail.";
+    recordEmailDeliveryLogV36(db, {
+      toEmail: opts.to,
+      subject: finalSubject,
+      provider: "none",
+      status: "not_configured",
+      errorText: msg,
+      logLabel: opts.logLabel,
+    });
+    return { ok: false, error: msg };
+  }
+
+  const errors: string[] = [];
+  for (const step of chain) {
+    const out = await step.fn();
+    if (out.ok) {
+      recordEmailDeliveryLogV36(db, {
+        toEmail: opts.to,
+        subject: finalSubject,
+        provider: step.name,
+        status: "sent",
+        errorText: "",
+        logLabel: opts.logLabel,
+      });
+      return { ok: true, provider: step.name };
+    }
+    if (out.error) errors.push(`${step.name}: ${out.error}`);
+  }
+
+  const combinedErr = errors.join(" | ") || "Gửi email thất bại.";
+  recordEmailDeliveryLogV36(db, {
+    toEmail: opts.to,
+    subject: finalSubject,
+    provider: chain.map((c) => c.name).join(","),
+    status: "failed",
+    errorText: combinedErr,
+    logLabel: opts.logLabel,
+  });
+  return { ok: false, error: combinedErr };
+}
+
+// ============================================================================
+// PHẦN B2: BỘ ĐỆM MP4 GOOGLE DRIVE HTTP 206 + SEPAY WEBHOOK UNIVERSAL + TRANG /thanh-toan/:orderCode
+// ============================================================================
 function resolveDriveCacheDir(standaloneDir: string): string {
   const candidates = [
     join(standaloneDir, "blobs", "drive-mp4-cache"),
@@ -558,37 +1523,20 @@ export async function ensureGoogleDriveMp4CachedOnDisk(
         const res = await fetch(dlUrl, {
           redirect: "follow",
           headers: {
-            "User-Agent": "Mozilla/5.0 (compatible; HocGiHocDi-MediaStreamer/3.4)",
+            "User-Agent": "Mozilla/5.0 (compatible; HocGiHocDi-MediaStreamer/3.6)",
           },
           signal: AbortSignal.timeout(30_000),
         });
-        if (!res.ok || !res.body) continue;
-        const declared = Number(res.headers.get("content-length") ?? "0");
-        if (declared > 600_000_000) continue;
-        const tmpPath = `${destPath}.part.${process.pid}.${Date.now()}.tmp`;
-        const writer = Bun.file(tmpPath).writer();
-        const reader = res.body.getReader();
-        let total = 0;
-        let head = Buffer.alloc(0);
-        let tooLarge = false;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            total += value.byteLength;
-            if (total > 600_000_000) { tooLarge = true; break; }
-            if (head.length < 16) head = Buffer.concat([head, Buffer.from(value.subarray(0, 16 - head.length))]);
-            writer.write(value);
-          }
-        } finally {
-          await writer.end();
-        }
-        const isMp4 = head.length >= 8 && head.subarray(4, 8).toString("ascii") === "ftyp";
-        if (tooLarge || total < 50_000 || !isMp4) {
-          try { const { unlinkSync } = await import("node:fs"); unlinkSync(tmpPath); } catch {}
+        if (!res.ok) continue;
+        const ab = await res.arrayBuffer();
+        const buf = Buffer.from(ab);
+        if (buf.length < 50_000) continue;
+        const headText = buf.subarray(0, 96).toString("utf8").toLowerCase();
+        if (headText.includes("<!doctype html") || headText.includes("<html")) {
           continue;
         }
+        const tmpPath = `${destPath}.part.${process.pid}.${Date.now()}.tmp`;
+        writeFileSync(tmpPath, buf);
         renameSync(tmpPath, destPath);
         return destPath;
       } catch {}
@@ -611,20 +1559,14 @@ export function isAuthorizedDriveVideoId(db: unknown, driveFileId: string): bool
   if (tableExists(db, "solution_videos")) {
     const hit = dbAll<{ id: number }>(
       db,
-      sql`SELECT id FROM solution_videos WHERE visibility = 'public' AND (video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern}) LIMIT 1`,
+      sql`SELECT id FROM solution_videos WHERE video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern} LIMIT 1`,
     )[0];
     if (hit) return true;
   }
-  if (tableExists(db, "lessons") && tableExists(db, "courses")) {
+  if (tableExists(db, "lessons")) {
     const hit2 = dbAll<{ id: number }>(
       db,
-      sql`
-        SELECT l.id FROM lessons l
-        INNER JOIN courses c ON c.id = l.course_id
-        WHERE c.status = 'published' AND c.storefront_shelf != 'none'
-          AND (l.video_url LIKE ${pattern} OR l.video_blob_key LIKE ${pattern})
-        LIMIT 1
-      `,
+      sql`SELECT id FROM lessons WHERE video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern} OR advanced_video_url LIKE ${pattern} LIMIT 1`,
     )[0];
     if (hit2) return true;
   }
@@ -722,19 +1664,20 @@ export async function resolveAndStreamSolutionVideoV34(opts: {
   const { req, standaloneDir, rtBlobs, blobKey, videoUrl } = opts;
 
   const tryDiskCandidates = (rawRel: string): string | null => {
-    const clean = rawRel.replace(/^\/+/, "").replace(/\\/g, "/");
-    if (!clean || clean.includes("..") || !clean.toLowerCase().endsWith(".mp4")) return null;
+    const clean = rawRel.replace(/^\/+/, "").replace(/\.\./g, "");
+    if (!clean) return null;
     const roots = [standaloneDir, "/srv/hoc-toan", "/app"];
     for (const r of roots) {
-      const blobsRoot = resolve(r, "blobs");
-      const rels = [
-        clean.replace(/^blobs\//, ""),
-        clean.replace(/^lesson-videos\//, "lesson-videos/"),
-        clean.replace(/^casio-videos\//, "casio-videos/"),
+      const candidates = [
+        resolve(r, clean),
+        resolve(r, "blobs", clean),
+        resolve(r, "blobs", "data", clean),
+        resolve(r, "blobs", "lesson-videos", clean.replace(/^lesson-videos\//, "")),
+        resolve(r, "blobs", "solution-videos", clean),
+        resolve(r, "blobs", "casio-videos", clean.replace(/^casio-videos\//, "")),
+        resolve(r, "data", "blobs", clean),
       ];
-      for (const rel of rels) {
-        const c = resolve(blobsRoot, rel);
-        if (!c.startsWith(blobsRoot + "/")) continue;
+      for (const c of candidates) {
         try {
           if (existsSync(c) && statSync(c).isFile()) return c;
         } catch {}
@@ -794,10 +1737,7 @@ export async function resolveAndStreamSolutionVideoV34(opts: {
       const diskHit = tryDiskCandidates(trimmed);
       if (diskHit) return serveLocalMp4WithIosByteRange(req, diskHit, "video/mp4", "public, max-age=86400");
     }
-    if (trimmed.includes("drive.google.com") || trimmed.includes("drive.usercontent.google.com")) {
-      return new Response("video upstream unavailable", { status: 502 });
-    }
-    if (trimmed.startsWith("https://")) {
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
       return Response.redirect(trimmed, 302);
     }
   }
@@ -820,9 +1760,18 @@ export function buildSepayPgCheckoutFormForOrder(
     originUrl: string;
   },
 ): SepayPgFormPayload {
-  const pg = getEffectiveSepayPgConfig(db);
-  const merchantId = String(pg?.merchantId ?? process.env.SEPAY_PG_MERCHANT_ID ?? "").trim();
-  const secretKey = String(pg?.secretKey ?? process.env.SEPAY_PG_SECRET_KEY ?? "").trim();
+  const uiCfg = getStorefrontUiConfigV35(db);
+  const payCfg = getPaymentAndCheckoutConfigV36(db);
+  // Chỉ mở luồng nhảy sang pay.sepay.vn khi Thầy Đông CHỦ ĐỘNG BẬT thanh toán Thẻ tín dụng trong Admin!
+  if (!uiCfg.checkoutUi.enableCreditCardCheckout || !payCfg.pgEnabled) {
+    return {
+      enabled: false,
+      actionUrl: "https://pay.sepay.vn/v1/checkout/init",
+      fields: {},
+    };
+  }
+  const merchantId = payCfg.pgMerchantId;
+  const secretKey = payCfg.pgSecretKey;
   if (!merchantId || !secretKey) {
     return {
       enabled: false,
@@ -838,9 +1787,10 @@ export function buildSepayPgCheckoutFormForOrder(
     operation: "PURCHASE",
     order_description: opts.description.slice(0, 120),
     order_invoice_number: opts.orderCode,
-    success_url: `${cleanOrigin}/?paid_order=${encodeURIComponent(opts.orderCode)}`,
-    error_url: `${cleanOrigin}/?payment_error=${encodeURIComponent(opts.orderCode)}`,
-    cancel_url: `${cleanOrigin}/`,
+    payment_method: "CARD",
+    success_url: `${cleanOrigin}/thanh-toan/${encodeURIComponent(opts.orderCode)}?paid=1`,
+    error_url: `${cleanOrigin}/thanh-toan/${encodeURIComponent(opts.orderCode)}?error=1`,
+    cancel_url: `${cleanOrigin}/thanh-toan/${encodeURIComponent(opts.orderCode)}`,
   };
   const signedString = Object.entries(unsignedFields)
     .map(([k, v]) => `${k}=${v}`)
@@ -860,14 +1810,17 @@ export async function checkSepayTransactionsApiForOrder(
   db: unknown,
   opts: { orderCode: string; expectedAmountVnd: number; force?: boolean },
 ): Promise<{ checked: boolean; matched: boolean; txId: string | null; amountIn: number }> {
-  const token = (process.env.SEPAY_API_TOKEN ?? "").trim();
+  const payCfg = getPaymentAndCheckoutConfigV36(db);
+  const token = (payCfg.sepayApiToken || process.env.SEPAY_API_TOKEN || "").trim();
   if (!token) {
     return { checked: false, matched: false, txId: null, amountIn: 0 };
   }
-  const codeUpper = opts.orderCode.trim().toUpperCase();
+  const codeUpper = opts.orderCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!codeUpper) return { checked: false, matched: false, txId: null, amountIn: 0 };
+
   const now = Date.now();
   const lastCheck = apiCheckThrottleByOrder.get(codeUpper) ?? 0;
-  if (!opts.force && now - lastCheck < 12_000) {
+  if (!opts.force && now - lastCheck < 8_000) {
     return { checked: false, matched: false, txId: null, amountIn: 0 };
   }
   apiCheckThrottleByOrder.set(codeUpper, now);
@@ -875,12 +1828,12 @@ export async function checkSepayTransactionsApiForOrder(
   try {
     const bank = resolveUnifiedOwnerBank(db);
     const accParam = bank.accountNumber ? `&account_number=${encodeURIComponent(bank.accountNumber)}` : "";
-    const res = await fetch(`https://my.sepay.vn/userapi/transactions/list?limit=25${accParam}`, {
+    const res = await fetch(`https://my.sepay.vn/userapi/transactions/list?limit=35${accParam}`, {
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
       return { checked: true, matched: false, txId: null, amountIn: 0 };
@@ -897,9 +1850,11 @@ export async function checkSepayTransactionsApiForOrder(
     let sumIn = 0;
     let firstTxId: string | null = null;
     for (const tx of list) {
-      const content = `${tx.code ?? ""} ${tx.transaction_content ?? ""}`.toUpperCase();
+      const compactContent = `${tx.code ?? ""} ${tx.transaction_content ?? ""}`
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "");
       const amtIn = Number(tx.amount_in ?? 0);
-      if (amtIn > 0 && content.includes(codeUpper)) {
+      if (amtIn > 0 && compactContent.includes(codeUpper)) {
         sumIn += amtIn;
         if (!firstTxId && tx.id !== undefined) firstTxId = `sepay_api_${tx.id}`;
       }
@@ -911,6 +1866,883 @@ export async function checkSepayTransactionsApiForOrder(
   } catch {
     return { checked: true, matched: false, txId: null, amountIn: 0 };
   }
+}
+
+function maskEmailPublic(raw: string): string {
+  const s = String(raw ?? "").trim();
+  const at = s.indexOf("@");
+  if (at <= 1) return s;
+  const local = s.slice(0, at);
+  const domain = s.slice(at);
+  if (local.length <= 3) return `${local[0]}••${domain}`;
+  return `${local.slice(0, 3)}•••${local.slice(-1)}${domain}`;
+}
+
+export function getPublicCheckoutOrderDetailsV36(
+  db: unknown,
+  rawOrderCode: string,
+  claimToken: string,
+  originUrl: string,
+): Record<string, unknown> | null {
+  ensureV34SchemaAndHygiene(db);
+  const orderCode = String(rawOrderCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!orderCode) return null;
+
+  const uiCfg = getStorefrontUiConfigV35(db);
+  const checkoutUi = uiCfg.checkoutUi;
+  const bank = resolveUnifiedOwnerBank(db);
+  const bankSlug = resolveVietQrBankSlug(bank.bankBin, bank.bankName);
+  const accClean = (bank.accountNumber || "").replace(/\D+/g, "");
+  // Theo đúng chỉ đạo của Thầy Đông: mặc định ẨN tên cá nhân VƯƠNG THỊ BÉ; nếu bật thì dùng nhãn tùy chỉnh của thầy!
+  const effectiveAccountHolder = checkoutUi.showAccountHolderOnCheckout
+    ? (checkoutUi.customAccountHolderLabel.trim() || bank.accountHolder)
+    : "";
+
+  const buildQrUrls = (amt: number, code: string) => ({
+    vietQrOnlyUrl: accClean
+      ? `https://vietqr.app/img?acc=${encodeURIComponent(accClean)}&bank=${encodeURIComponent(bankSlug)}&amount=${Math.round(amt)}&des=${encodeURIComponent(code)}&template=compact`
+      : null,
+    vietQrDownloadUrl: accClean
+      ? `https://vietqr.app/img?acc=${encodeURIComponent(accClean)}&bank=${encodeURIComponent(bankSlug)}&amount=${Math.round(amt)}&des=${encodeURIComponent(code)}&template=compact&download=true`
+      : null,
+    sepayQrFallbackUrl: accClean
+      ? `https://qr.sepay.vn/img?acc=${encodeURIComponent(accClean)}&bank=${encodeURIComponent(bankSlug)}&amount=${Math.round(amt)}&des=${encodeURIComponent(code)}&template=compact`
+      : null,
+  });
+
+  if (orderCode === "DEMO") {
+    const demoAmt = 199_000;
+    return {
+      found: true,
+      isDemoPreview: true,
+      orderKind: "showroom",
+      orderCode: "HTDEMO2027",
+      status: "pending",
+      courseId: 22,
+      productTitle: "Kho Đề Thi Thử Tốt Nghiệp THPT 2026–2027 Các Trường & Sở (Xem thử giao diện)",
+      basePriceVnd: 199_000,
+      discountAmountVnd: 0,
+      amountVnd: demoAmt,
+      buyerEmailDisplay: "hocsinh@gmail.com",
+      canEditEmail: true,
+      createdAt: Date.now(),
+      bank: {
+        bankBin: bank.bankBin,
+        bankName: bank.bankName || bankSlug,
+        bankSlug,
+        accountNumber: accClean || "Chưa cấu hình STK",
+        accountHolder: effectiveAccountHolder,
+        configured: Boolean(accClean),
+      },
+      ...buildQrUrls(demoAmt, "HTDEMO2027"),
+      sepayPgForm: buildSepayPgCheckoutFormForOrder(db, {
+        orderCode: "HTDEMO2027",
+        amountVnd: demoAmt,
+        description: "Thanh toan don HTDEMO2027",
+        originUrl,
+      }),
+      checkoutUi,
+    };
+  }
+
+  // 1) Tra trong bảng orders (Khóa học / Bộ đề / Combo / Vé 7 ngày)
+  if (tableExists(db, "orders")) {
+    const ord = dbAll<Record<string, unknown>>(
+      db,
+      sql`
+        SELECT o.*,
+               c.title AS course_title,
+               pb.title AS bundle_title
+        FROM orders o
+        LEFT JOIN courses c ON c.id = o.course_id
+        LEFT JOIN product_bundles pb ON pb.id = o.bundle_id
+        WHERE o.order_code = ${orderCode}
+        LIMIT 1
+      `,
+    )[0];
+
+    if (ord) {
+      const claimHash = String(ord.claim_token_hash ?? "");
+      const hasValidClaim = Boolean(claimToken && claimHash && sha256HexLocal(claimToken.trim()) === claimHash);
+      const rawEmail = String(ord.learner_email ?? "");
+      const amt = Number(ord.amount_vnd ?? 0);
+      const origAmt = Number(ord.original_amount_vnd ?? amt) || amt;
+      const discAmt = Number(ord.discount_amount_vnd ?? Math.max(0, origAmt - amt));
+      let claimResult = null;
+      if (ord.status === "paid" && hasValidClaim) {
+        try {
+          claimResult = claimPaidShowroomOrderSession(db, { orderCode, claimToken: claimToken.trim() });
+        } catch {}
+      }
+      return {
+        found: true,
+        isDemoPreview: false,
+        orderKind: "showroom",
+        orderCode,
+        status: String(ord.status ?? "pending"),
+        courseId: Number(ord.course_id ?? 0),
+        productTitle: String(ord.bundle_title || ord.course_title || `Gói học trực tuyến #${ord.course_id}`),
+        basePriceVnd: origAmt,
+        discountAmountVnd: discAmt,
+        amountVnd: amt,
+        buyerEmailDisplay: hasValidClaim ? rawEmail : maskEmailPublic(rawEmail),
+        claimedPaidAt: ord.claimed_paid_at ? Number(ord.claimed_paid_at) : null,
+        canEditEmail: hasValidClaim && ord.status !== "paid",
+        createdAt: Number(ord.created_at ?? Date.now()),
+        claim: claimResult,
+        bank: {
+          bankBin: bank.bankBin,
+          bankName: bank.bankName || bankSlug,
+          bankSlug,
+          accountNumber: accClean,
+          accountHolder: effectiveAccountHolder,
+          configured: Boolean(accClean),
+        },
+        ...buildQrUrls(amt, orderCode),
+        sepayPgForm: buildSepayPgCheckoutFormForOrder(db, {
+          orderCode,
+          amountVnd: amt,
+          description: `Thanh toan don ${orderCode}`,
+          originUrl,
+        }),
+        checkoutUi,
+      };
+    }
+  }
+
+  // 2) Tra trong bảng shuffle_credit_orders (Đơn nạp lượt Trộn đề Giáo viên)
+  if (tableExists(db, "shuffle_credit_orders")) {
+    const sOrd = dbAll<Record<string, unknown>>(
+      db,
+      sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${orderCode} LIMIT 1`,
+    )[0];
+    if (sOrd) {
+      const amt = Number(sOrd.amount_vnd ?? 0);
+      return {
+        found: true,
+        isDemoPreview: false,
+        orderKind: "shuffle",
+        orderCode,
+        status: String(sOrd.status ?? "pending"),
+        courseId: 0,
+        productTitle: `Gói nạp +${Number(sOrd.credits ?? 0)} lượt Trộn đề Giáo viên`,
+        basePriceVnd: amt,
+        discountAmountVnd: 0,
+        amountVnd: amt,
+        buyerEmailDisplay: maskEmailPublic(String(sOrd.teacher_email ?? "")),
+        canEditEmail: false,
+        createdAt: Number(sOrd.created_at ?? Date.now()),
+        bank: {
+          bankBin: bank.bankBin,
+          bankName: bank.bankName || bankSlug,
+          bankSlug,
+          accountNumber: accClean,
+          accountHolder: effectiveAccountHolder,
+          configured: Boolean(accClean),
+        },
+        ...buildQrUrls(amt, orderCode),
+        sepayPgForm: buildSepayPgCheckoutFormForOrder(db, {
+          orderCode,
+          amountVnd: amt,
+          description: `Thanh toan don ${orderCode}`,
+          originUrl,
+        }),
+        checkoutUi,
+      };
+    }
+  }
+
+  // 3) Tra trong bảng student_plus_orders (Đơn Học sinh Plus)
+  if (tableExists(db, "student_plus_orders")) {
+    const pOrd = dbAll<Record<string, unknown>>(
+      db,
+      sql`SELECT * FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`,
+    )[0];
+    if (pOrd) {
+      const amt = Number(pOrd.amount_vnd ?? 0);
+      return {
+        found: true,
+        isDemoPreview: false,
+        orderKind: "student_plus",
+        orderCode,
+        status: String(pOrd.status ?? "pending"),
+        courseId: 0,
+        productTitle: String(pOrd.package_label || `Gói Học Tốt Plus (+${Number(pOrd.duration_days ?? 30)} ngày)`),
+        basePriceVnd: amt,
+        discountAmountVnd: 0,
+        amountVnd: amt,
+        buyerEmailDisplay: "",
+        canEditEmail: false,
+        createdAt: Number(pOrd.created_at ?? Date.now()),
+        bank: {
+          bankBin: bank.bankBin,
+          bankName: bank.bankName || bankSlug,
+          bankSlug,
+          accountNumber: accClean,
+          accountHolder: effectiveAccountHolder,
+          configured: Boolean(accClean),
+        },
+        ...buildQrUrls(amt, orderCode),
+        sepayPgForm: buildSepayPgCheckoutFormForOrder(db, {
+          orderCode,
+          amountVnd: amt,
+          description: `Thanh toan don ${orderCode}`,
+          originUrl,
+        }),
+        checkoutUi,
+      };
+    }
+  }
+
+  return null;
+}
+
+// Trích xuất mã đơn HT... thông minh (kể cả khi ngân hàng chèn khoảng trắng hoặc dấu gạch ngang)
+function findMatchingOrderCodeInTextV36(
+  db: unknown,
+  rawText: string,
+): { orderCode: string; kind: "showroom" | "shuffle" | "student_plus" } | null {
+  const upper = String(rawText ?? "").toUpperCase();
+  const compact = upper.replace(/[^A-Z0-9]/g, "");
+  if (!compact) return null;
+
+  // 1) Quét trực tiếp mẫu HT + 6..14 ký tự chữ/số
+  const directMatches = [...upper.matchAll(/\b(HT[A-Z0-9]{6,16})\b/g)].map((m) => m[1]!);
+  for (const cand of directMatches) {
+    if (tableExists(db, "orders")) {
+      const hit = dbAll<{ order_code: string }>(
+        db,
+        sql`SELECT order_code FROM orders WHERE order_code = ${cand} LIMIT 1`,
+      )[0];
+      if (hit?.order_code) return { orderCode: hit.order_code, kind: "showroom" };
+    }
+    if (tableExists(db, "shuffle_credit_orders")) {
+      const hit2 = dbAll<{ order_code: string }>(
+        db,
+        sql`SELECT order_code FROM shuffle_credit_orders WHERE order_code = ${cand} LIMIT 1`,
+      )[0];
+      if (hit2?.order_code) return { orderCode: hit2.order_code, kind: "shuffle" };
+    }
+    if (tableExists(db, "student_plus_orders")) {
+      const hit3 = dbAll<{ order_code: string }>(
+        db,
+        sql`SELECT order_code FROM student_plus_orders WHERE order_code = ${cand} LIMIT 1`,
+      )[0];
+      if (hit3?.order_code) return { orderCode: hit3.order_code, kind: "student_plus" };
+    }
+  }
+
+  // 2) Quét đối chiếu trên chuỗi đã gọt sạch dấu cách/gạch với các đơn gần đây
+  if (tableExists(db, "orders")) {
+    const recentOrders = dbAll<{ order_code: string }>(
+      db,
+      sql`SELECT order_code FROM orders WHERE order_code IS NOT NULL AND order_code != '' ORDER BY id DESC LIMIT 120`,
+    );
+    for (const r of recentOrders) {
+      const c = r.order_code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (c.length >= 6 && compact.includes(c)) {
+        return { orderCode: r.order_code, kind: "showroom" };
+      }
+    }
+  }
+  if (tableExists(db, "shuffle_credit_orders")) {
+    const recentSh = dbAll<{ order_code: string }>(
+      db,
+      sql`SELECT order_code FROM shuffle_credit_orders ORDER BY id DESC LIMIT 60`,
+    );
+    for (const r of recentSh) {
+      const c = String(r.order_code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (c.length >= 6 && compact.includes(c)) {
+        return { orderCode: r.order_code, kind: "shuffle" };
+      }
+    }
+  }
+  if (tableExists(db, "student_plus_orders")) {
+    const recentPl = dbAll<{ order_code: string }>(
+      db,
+      sql`SELECT order_code FROM student_plus_orders ORDER BY id DESC LIMIT 60`,
+    );
+    for (const r of recentPl) {
+      const c = String(r.order_code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (c.length >= 6 && compact.includes(c)) {
+        return { orderCode: r.order_code, kind: "student_plus" };
+      }
+    }
+  }
+  return null;
+}
+
+function mirrorToLegacySepayLog(
+  db: unknown,
+  txId: string,
+  amount: number,
+  status: string,
+  note: string,
+  rawPayload: string,
+  orderId: number | null = null,
+): void {
+  if (!tableExists(db, "sepay_webhook_logs")) return;
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const existing = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM sepay_webhook_logs WHERE sepay_transaction_id = ${txId} LIMIT 1`,
+    )[0];
+    if (existing) {
+      dbRun(
+        db,
+        sql`
+          UPDATE sepay_webhook_logs
+          SET status = ${status},
+              note = ${note.slice(0, 400)},
+              order_id = COALESCE(${orderId}, order_id)
+          WHERE id = ${existing.id}
+        `,
+      );
+    } else {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO sepay_webhook_logs (
+            sepay_transaction_id, order_id, status, amount, note, payload_json, received_at
+          ) VALUES (
+            ${txId}, ${orderId}, ${status}, ${Math.round(amount)}, ${note.slice(0, 400)}, ${rawPayload.slice(0, 4000)}, ${nowSec}
+          )
+        `,
+      );
+    }
+  } catch {}
+}
+
+
+export async function recoverPaidOrderFromForensicLogsV38(
+  db: unknown,
+  rawOrderCode: string,
+  expectedAmountVnd: number,
+): Promise<{ recovered: boolean; txId: string; amountIn: number }> {
+  ensureV34SchemaAndHygiene(db);
+  const cleanCode = String(rawOrderCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (cleanCode.length < 6 || !tableExists(db, "sepay_webhook_forensic_logs_v36")) {
+    return { recovered: false, txId: "", amountIn: 0 };
+  }
+  const ownerBank = resolveUnifiedOwnerBank(db);
+  const cleanOwnerAcc = (ownerBank.accountNumber || "").replace(/\D+/g, "");
+
+  const logs = dbAll<{
+    id: number;
+    sepay_tx_id: string;
+    account_number: string;
+    transfer_type: string;
+    amount_vnd: number;
+    raw_content: string;
+    extracted_order_code: string;
+    match_status: string;
+  }>(
+    db,
+    sql`
+      SELECT id, sepay_tx_id, account_number, transfer_type, amount_vnd, raw_content, extracted_order_code, match_status
+        FROM sepay_webhook_forensic_logs_v36
+       WHERE transfer_type = 'in'
+         AND auth_ok = 1
+         AND amount_vnd >= ${Math.max(1, Math.round(expectedAmountVnd))}
+       ORDER BY id DESC
+       LIMIT 120
+    `,
+  );
+
+  for (const lg of logs) {
+    const incomingAcc = String(lg.account_number ?? "").replace(/\D+/g, "");
+    if (
+      cleanOwnerAcc &&
+      incomingAcc &&
+      incomingAcc !== cleanOwnerAcc &&
+      !incomingAcc.endsWith(cleanOwnerAcc) &&
+      !cleanOwnerAcc.endsWith(incomingAcc)
+    ) {
+      continue;
+    }
+    const hay = `${lg.extracted_order_code ?? ""} ${lg.raw_content ?? ""}`
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+    if (!hay.includes(cleanCode)) continue;
+
+    const txId = lg.sepay_tx_id || `forensic_${lg.id}`;
+    const out = await fulfillAnyOrderByCodeV36(db, cleanCode, txId, Number(lg.amount_vnd ?? 0), "sepay");
+    if (out.fulfilled || out.alreadyPaid) {
+      try {
+        dbRun(
+          db,
+          sql`
+            UPDATE sepay_webhook_forensic_logs_v36
+               SET auth_ok = 1,
+                   extracted_order_code = ${cleanCode},
+                   match_status = 'fulfilled',
+                   note = ${`Đã hồi tố & mở khóa tự động đơn ${cleanCode} từ Nhật ký Forensic.`}
+             WHERE id = ${lg.id}
+          `,
+        );
+      } catch {}
+      return { recovered: true, txId, amountIn: Number(lg.amount_vnd ?? 0) };
+    }
+  }
+  return { recovered: false, txId: "", amountIn: 0 };
+}
+
+async function recoverPendingOrdersFromForensicLogsV38(db: unknown): Promise<void> {
+  if (!tableExists(db, "orders") || !tableExists(db, "sepay_webhook_forensic_logs_v36")) return;
+  const pendingRows = dbAll<{ order_code: string; amount_vnd: number }>(
+    db,
+    sql`
+      SELECT order_code, amount_vnd
+        FROM orders
+       WHERE status = 'pending'
+         AND order_code IS NOT NULL
+         AND order_code != ''
+       ORDER BY id DESC
+       LIMIT 60
+    `,
+  );
+  for (const r of pendingRows) {
+    if (r.order_code && Number(r.amount_vnd ?? 0) > 0) {
+      await recoverPaidOrderFromForensicLogsV38(db, r.order_code, Number(r.amount_vnd));
+    }
+  }
+}
+
+export async function fulfillAnyOrderByCodeV36(
+  db: unknown,
+  orderCode: string,
+  txId: string,
+  paidAmountVnd: number,
+  paidVia: string,
+): Promise<{ fulfilled: boolean; alreadyPaid: boolean; note: string; orderId: number | null }> {
+  const cleanCode = orderCode.trim().toUpperCase();
+
+  // 1) Đơn Khóa học / Bộ đề / Combo (bảng orders)
+  if (tableExists(db, "orders")) {
+    const ord = dbAll<{
+      id: number;
+      course_id: number;
+      amount_vnd: number;
+      status: string;
+      learner_name: string;
+      learner_email: string;
+    }>(db, sql`SELECT id, course_id, amount_vnd, status, learner_name, learner_email FROM orders WHERE order_code = ${cleanCode} LIMIT 1`)[0];
+
+    if (ord) {
+      if (ord.status === "paid") {
+        return { fulfilled: true, alreadyPaid: true, note: `Đơn ${cleanCode} đã mở khóa trước đó.`, orderId: ord.id };
+      }
+      if (paidAmountVnd > 0 && paidAmountVnd < ord.amount_vnd) {
+        return {
+          fulfilled: false,
+          alreadyPaid: false,
+          note: `Chuyển thiếu: nhận ${paidAmountVnd.toLocaleString("vi-VN")}đ / cần ${ord.amount_vnd.toLocaleString("vi-VN")}đ cho đơn ${cleanCode}.`,
+          orderId: ord.id,
+        };
+      }
+      const now = Date.now();
+      dbRun(
+        db,
+        sql`UPDATE orders SET status = 'paid', paid_via = ${paidVia}, updated_at = ${now} WHERE id = ${ord.id}`,
+      );
+      await fulfillShowroomOrderSideEffects(db, ord.id, null, now);
+
+      // Nếu học sinh đã đăng ký yêu cầu xuất Hóa đơn điện tử cho đơn này thì tự phát hành bản nháp/hóa đơn
+      if (tableExists(db, "order_invoice_requests")) {
+        const invReq = dbAll<{
+          buyer_name: string;
+          tax_code: string;
+          address: string;
+          receiver_email: string;
+          einvoice_status: string;
+        }>(db, sql`SELECT * FROM order_invoice_requests WHERE order_code = ${cleanCode} LIMIT 1`)[0];
+        if (invReq && invReq.einvoice_status === "pending") {
+          const crsTitle =
+            dbAll<{ title: string }>(db, sql`SELECT title FROM courses WHERE id = ${ord.course_id} LIMIT 1`)[0]?.title ??
+            `Gói học #${ord.course_id}`;
+          await saveInvoiceRequestAndMaybeCreateSepayEInvoice(db, {
+            orderCode: cleanCode,
+            buyerName: invReq.buyer_name,
+            taxCode: invReq.tax_code,
+            address: invReq.address,
+            receiverEmail: invReq.receiver_email,
+            itemName: crsTitle,
+            amountVnd: ord.amount_vnd,
+            isOrderPaid: true,
+          }).catch(() => undefined);
+        }
+      }
+
+      return {
+        fulfilled: true,
+        alreadyPaid: false,
+        note: `Đã mở khóa tự động đơn ${cleanCode} (${ord.learner_email}) & gửi biên lai Email!`,
+        orderId: ord.id,
+      };
+    }
+  }
+
+  // 2) Đơn nạp lượt Trộn đề Giáo viên
+  const ownerBank = resolveUnifiedOwnerBank(db);
+  try {
+    if (paidAmountVnd <= 0) {
+      adminMarkShuffleOrderPaid(db, cleanCode);
+      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt đơn nạp lượt Trộn đề ${cleanCode}.`, orderId: null };
+    }
+    const shRes = tryFulfillSepayShuffleOrder(db, {
+      orderCode: cleanCode,
+      txId,
+      transferAmount: paidAmountVnd,
+      incomingAccountNumber: ownerBank.accountNumber,
+      ownerBankAccountNumber: ownerBank.accountNumber,
+    });
+    if (shRes.matched) {
+      return {
+        fulfilled: shRes.logStatus === "fulfilled",
+        alreadyPaid: shRes.logStatus === "duplicate",
+        note: shRes.note || `Đã xử lý đơn nạp lượt ${cleanCode} (${shRes.logStatus}).`,
+        orderId: null,
+      };
+    }
+    const shPgRes = tryFulfillSepayPgShuffleOrder(db, {
+      orderCode: cleanCode,
+      txId,
+      paidAmountVnd,
+    });
+    if (shPgRes.matched) {
+      return {
+        fulfilled: shPgRes.logStatus === "fulfilled",
+        alreadyPaid: shPgRes.logStatus === "duplicate",
+        note: shPgRes.note || `Đã xử lý đơn PG nạp lượt ${cleanCode}.`,
+        orderId: null,
+      };
+    }
+  } catch {}
+
+  // 3) Đơn Học sinh Plus
+  try {
+    if (paidAmountVnd <= 0) {
+      adminMarkStudentPlusOrderPaid(db, cleanCode);
+      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt đơn Học sinh Plus ${cleanCode}.`, orderId: null };
+    }
+    const plRes = tryFulfillSepayStudentPlusOrder(db, {
+      orderCode: cleanCode,
+      txId,
+      transferAmount: paidAmountVnd,
+      incomingAccountNumber: ownerBank.accountNumber,
+      ownerBankAccountNumber: ownerBank.accountNumber,
+    });
+    if (plRes.matched) {
+      return {
+        fulfilled: plRes.logStatus === "fulfilled",
+        alreadyPaid: plRes.logStatus === "duplicate",
+        note: plRes.note || `Đã xử lý đơn Học sinh Plus ${cleanCode}.`,
+        orderId: null,
+      };
+    }
+    const plPgRes = tryFulfillSepayPgStudentPlusOrder(db, {
+      orderCode: cleanCode,
+      txId,
+      paidAmountVnd,
+    });
+    if (plPgRes.matched) {
+      return {
+        fulfilled: plPgRes.logStatus === "fulfilled",
+        alreadyPaid: plPgRes.logStatus === "duplicate",
+        note: plPgRes.note || `Đã xử lý đơn PG Học sinh Plus ${cleanCode}.`,
+        orderId: null,
+      };
+    }
+  } catch {}
+
+  return {
+    fulfilled: false,
+    alreadyPaid: false,
+    note: `Không tìm thấy đơn hàng nào khớp mã ${cleanCode}.`,
+    orderId: null,
+  };
+}
+
+function verifyHmacCandidate(rawBody: string, timestamp: string | null, signatureHeader: string, secret: string): boolean {
+  const cleanSig = signatureHeader.trim().replace(/^sha256=/i, "");
+  const payloads = timestamp ? [`${timestamp.trim()}.${rawBody}`, rawBody] : [rawBody];
+  for (const p of payloads) {
+    const hex = createHmac("sha256", secret).update(p, "utf8").digest("hex");
+    if (safeTimingEqual(cleanSig.toLowerCase(), hex.toLowerCase())) return true;
+    const b64 = createHmac("sha256", secret).update(p, "utf8").digest("base64");
+    if (safeTimingEqual(cleanSig, b64)) return true;
+  }
+  return false;
+}
+
+export async function handleSepayUniversalWebhookV36(
+  req: Request,
+  db: unknown,
+  ip: string,
+  endpointPath = "/sepay-webhook",
+): Promise<Response> {
+  ensureV34SchemaAndHygiene(db);
+  const now = Date.now();
+  const rawBody = await req.text().catch(() => "");
+
+  const authHeader = (req.headers.get("authorization") ?? "").trim();
+  const sigHeader = (req.headers.get("x-sepay-signature") ?? "").trim();
+  const tsHeader = (req.headers.get("x-sepay-timestamp") ?? "").trim();
+  const xSecretHeader = (req.headers.get("x-secret-key") ?? req.headers.get("x-api-key") ?? "").trim();
+
+  let authScheme = "None";
+  let extractedToken = "";
+  if (/^Apikey\s+/i.test(authHeader)) {
+    authScheme = "Apikey";
+    extractedToken = authHeader.replace(/^Apikey\s+/i, "").trim();
+  } else if (sigHeader) {
+    authScheme = "HMAC-SHA256";
+    extractedToken = sigHeader;
+  } else if (xSecretHeader) {
+    authScheme = "X-Secret-Key";
+    extractedToken = xSecretHeader;
+  } else if (/^Bearer\s+/i.test(authHeader)) {
+    authScheme = "Bearer";
+    extractedToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const j = JSON.parse(rawBody);
+    if (j && typeof j === "object") parsed = j as Record<string, unknown>;
+  } catch {
+    parsed = null;
+  }
+
+  const isPgIpn = Boolean(parsed && typeof parsed.notification_type === "string" && parsed.order);
+  const pgOrderObj = isPgIpn && parsed?.order && typeof parsed.order === "object" ? (parsed.order as Record<string, unknown>) : null;
+  const pgTxObj =
+    isPgIpn && parsed?.transaction && typeof parsed.transaction === "object"
+      ? (parsed.transaction as Record<string, unknown>)
+      : null;
+
+  const sepayTxId = isPgIpn
+    ? String(pgTxObj?.transaction_id ?? pgOrderObj?.order_invoice_number ?? `pg_${now}`)
+    : String(parsed?.id ?? `raw_${now}`);
+  const gateway = isPgIpn ? String(pgTxObj?.payment_method ?? "SePay_PG") : String(parsed?.gateway ?? "");
+  const accountNumber = isPgIpn ? "" : String(parsed?.accountNumber ?? "");
+  const transferType = isPgIpn
+    ? String(parsed?.notification_type ?? "") === "ORDER_PAID"
+      ? "in"
+      : "ignore"
+    : String(parsed?.transferType ?? "in");
+  const amountVnd = isPgIpn
+    ? Math.round(Number(pgOrderObj?.order_amount ?? 0))
+    : Math.round(Number(parsed?.transferAmount ?? 0));
+  const rawContent = isPgIpn
+    ? String(pgOrderObj?.order_invoice_number ?? "")
+    : [parsed?.code, parsed?.content, parsed?.description].filter(Boolean).join(" | ");
+
+  // BƯỚC 0 (BẤT BIẾN): GHI NHẬT KÝ FORENSIC NGAY LẬP TỨC TRƯỚC MỌI KIỂM TRA XÁC THỰC!
+  dbRun(
+    db,
+    sql`
+      INSERT INTO sepay_webhook_forensic_logs_v36 (
+        received_at, source_ip, endpoint, auth_scheme, auth_preview, auth_ok,
+        sepay_tx_id, gateway, account_number, transfer_type, amount_vnd,
+        raw_content, extracted_order_code, match_status, note, http_status, raw_payload
+      ) VALUES (
+        ${now}, ${ip.slice(0, 80)}, ${endpointPath}, ${authScheme}, ${maskSecretVisualV36(extractedToken)}, 0,
+        ${sepayTxId}, ${gateway}, ${accountNumber}, ${transferType}, ${amountVnd},
+        ${rawContent.slice(0, 500)}, '', 'received', 'Đang xử lý...', 200, ${rawBody.slice(0, 4000)}
+      )
+    `,
+  );
+  const forensicId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+  const finalizeWebhook = (
+    httpStatus: number,
+    authOk: boolean,
+    matchStatus: string,
+    extractedCode: string,
+    note: string,
+    orderId: number | null,
+    responseBody: Record<string, unknown>,
+  ): Response => {
+    try {
+      dbRun(
+        db,
+        sql`
+          UPDATE sepay_webhook_forensic_logs_v36
+          SET auth_ok = ${authOk ? 1 : 0},
+              extracted_order_code = ${extractedCode},
+              match_status = ${matchStatus},
+              note = ${note.slice(0, 450)},
+              http_status = ${httpStatus}
+          WHERE id = ${forensicId}
+        `,
+      );
+      mirrorToLegacySepayLog(db, sepayTxId, amountVnd, matchStatus, note, rawBody, orderId);
+    } catch {}
+    return new Response(JSON.stringify(responseBody), {
+      status: httpStatus,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  };
+
+  if (!parsed) {
+    return finalizeWebhook(400, false, "invalid_json", "", "Payload không phải JSON hợp lệ.", null, {
+      success: false,
+      message: "invalid json",
+    });
+  }
+
+  // BƯỚC 1: XÁC THỰC ĐA CHUẨN THÔNG MINH (Apikey / HMAC-SHA256 / X-Secret-Key / Không mật khẩu / Đối soát chéo SePay API)
+  const payCfg = getPaymentAndCheckoutConfigV36(db);
+  const primaryWebhookSecrets = [
+    payCfg.webhookSecretKey,
+    (process.env.SEPAY_WEBHOOK_SECRET ?? "").trim(),
+    payCfg.pgIpnSecretKey,
+  ].filter(Boolean);
+  const fallbackAllSecrets = [
+    ...primaryWebhookSecrets,
+    payCfg.pgSecretKey,
+    (process.env.SEPAY_PG_SECRET_KEY ?? "").trim(),
+  ].filter(Boolean);
+
+  let authOk = false;
+  let authNote = "";
+
+  if (payCfg.webhookAuthMode === "none") {
+    authOk = true;
+    authNote = "Chế độ không mật khẩu";
+  } else if (primaryWebhookSecrets.length === 0 && authScheme === "None") {
+    // Thầy chưa cài khóa Webhook riêng và trên SePay chọn "Không cần chứng thực" -> Cho qua an toàn (không bị khóa PG spsk_... chặn nhầm!)
+    authOk = true;
+    authNote = "SePay Không chứng thực (chưa đặt khóa Webhook riêng)";
+  } else {
+    for (const sec of fallbackAllSecrets) {
+      if (authScheme === "HMAC-SHA256" && sigHeader) {
+        if (verifyHmacCandidate(rawBody, tsHeader || null, sigHeader, sec)) {
+          authOk = true;
+          authNote = "Khớp chữ ký HMAC-SHA256";
+          break;
+        }
+      } else if (extractedToken && safeTimingEqual(extractedToken, sec)) {
+        authOk = true;
+        authNote = `Khớp khóa ${authScheme}`;
+        break;
+      }
+    }
+
+    // Cứu hộ thông minh: nếu khóa Webhook lệch nhưng thầy đã nhập SePay API Token -> hỏi thẳng máy chủ my.sepay.vn xem giao dịch có thật không!
+    if (!authOk && payCfg.webhookAuthMode === "smart") {
+      const matchedPreview = findMatchingOrderCodeInTextV36(db, rawContent);
+      if (matchedPreview && amountVnd > 0) {
+        const apiVerify = await checkSepayTransactionsApiForOrder(db, {
+          orderCode: matchedPreview.orderCode,
+          expectedAmountVnd: amountVnd,
+          force: true,
+        });
+        if (apiVerify.matched) {
+          authOk = true;
+          authNote = "Xác thực chéo thành công trực tiếp từ máy chủ SePay API";
+        }
+      }
+    }
+  }
+
+  if (!authOk) {
+    return finalizeWebhook(
+      401,
+      false,
+      "auth_rejected",
+      findMatchingOrderCodeInTextV36(db, rawContent)?.orderCode ?? "",
+      `Sai khóa xác thực Webhook (SePay gửi kiểu ${authScheme} ${maskSecretVisualV36(extractedToken) || "trống"}). Thầy có thể bấm [Khớp đơn & Mở khóa ngay] ngay tại dòng này!`,
+      null,
+      { success: false, message: "unauthorized" },
+    );
+  }
+
+  // Chống xử lý trùng ID giao dịch SePay
+  const priorFulfilled = dbAll<{ id: number }>(
+    db,
+    sql`
+      SELECT id FROM sepay_webhook_forensic_logs_v36
+      WHERE sepay_tx_id = ${sepayTxId} AND match_status = 'fulfilled' AND id != ${forensicId}
+      LIMIT 1
+    `,
+  )[0];
+  if (priorFulfilled) {
+    return finalizeWebhook(200, true, "duplicate", "", `Giao dịch ${sepayTxId} đã được duyệt trước đó.`, null, {
+      success: true,
+    });
+  }
+
+  if (transferType !== "in") {
+    return finalizeWebhook(200, true, "ignored_out", "", `Bỏ qua biến động không phải tiền vào (${transferType}).`, null, {
+      success: true,
+    });
+  }
+
+  // Kiểm tra số tài khoản nhận (chỉ chặn khi thầy đã cấu hình STK và payload có trả STK khác hẳn)
+  if (!isPgIpn && accountNumber) {
+    const ownerBank = resolveUnifiedOwnerBank(db);
+    const cleanIncomingAcc = accountNumber.replace(/\D+/g, "");
+    const cleanOwnerAcc = (ownerBank.accountNumber || "").replace(/\D+/g, "");
+    if (
+      cleanOwnerAcc &&
+      cleanIncomingAcc &&
+      cleanIncomingAcc !== cleanOwnerAcc &&
+      !cleanIncomingAcc.endsWith(cleanOwnerAcc) &&
+      !cleanOwnerAcc.endsWith(cleanIncomingAcc)
+    ) {
+      // Lưu ý: Nếu là tài khoản ảo VA (subAccount) khớp thì vẫn cho qua
+      const subAcc = String(parsed?.subAccount ?? "").replace(/\D+/g, "");
+      if (!subAcc || (subAcc !== cleanOwnerAcc && !rawContent.toUpperCase().includes("HT"))) {
+        return finalizeWebhook(
+          200,
+          true,
+          "wrong_account",
+          "",
+          `Tiền vào STK ${accountNumber} khác STK nhận đã cấu hình (${ownerBank.accountNumber}). Có thể bấm Khớp thủ công nếu đúng.`,
+          null,
+          { success: true },
+        );
+      }
+    }
+  }
+
+  const foundOrder = findMatchingOrderCodeInTextV36(db, rawContent);
+  if (!foundOrder) {
+    return finalizeWebhook(
+      200,
+      true,
+      "no_match",
+      "",
+      `Đã nhận ${amountVnd.toLocaleString("vi-VN")}đ (${authNote}) nhưng nội dung "${rawContent.slice(0, 120)}" chưa có mã đơn HT... — Bấm [Khớp vào đơn] để mở khóa tay!`,
+      null,
+      { success: true },
+    );
+  }
+
+  const outcome = await fulfillAnyOrderByCodeV36(
+    db,
+    foundOrder.orderCode,
+    sepayTxId,
+    amountVnd,
+    isPgIpn ? "sepay_pg" : "sepay",
+  );
+
+  return finalizeWebhook(
+    200,
+    true,
+    outcome.alreadyPaid ? "duplicate" : outcome.fulfilled ? "fulfilled" : "underpaid",
+    foundOrder.orderCode,
+    `${outcome.note} (${authNote})`,
+    outcome.orderId,
+    { success: true },
+  );
 }
 
 export async function saveInvoiceRequestAndMaybeCreateSepayEInvoice(
@@ -958,8 +2790,9 @@ export async function saveInvoiceRequestAndMaybeCreateSepayEInvoice(
     `,
   );
 
-  const einvoiceToken = (process.env.SEPAY_EINVOICE_TOKEN ?? "").trim();
-  const providerAccountId = (process.env.SEPAY_EINVOICE_PROVIDER_ACCOUNT_ID ?? "").trim();
+  const payCfg = getPaymentAndCheckoutConfigV36(db);
+  const einvoiceToken = payCfg.einvoiceToken;
+  const providerAccountId = payCfg.einvoiceProviderAccountId;
   if (!einvoiceToken || !providerAccountId || !opts.isOrderPaid) {
     return {
       saved: true,
@@ -972,8 +2805,8 @@ export async function saveInvoiceRequestAndMaybeCreateSepayEInvoice(
   try {
     const isoNow = new Date(now + 7 * 3600_000).toISOString().replace("T", " ").slice(0, 19);
     const payload = {
-      template_code: (process.env.SEPAY_EINVOICE_TEMPLATE_CODE ?? "2").trim(),
-      invoice_series: (process.env.SEPAY_EINVOICE_SERIES ?? "C26HKD").trim(),
+      template_code: payCfg.einvoiceTemplateCode || "2",
+      invoice_series: payCfg.einvoiceSeries || "C26HKD",
       issued_date: isoNow,
       currency: "VND",
       provider_account_id: providerAccountId,
@@ -1046,6 +2879,8 @@ export async function saveInvoiceRequestAndMaybeCreateSepayEInvoice(
 
 export function getShowroomOrdersAdminSummary(db: unknown) {
   ensureV34SchemaAndHygiene(db);
+  const payCfg = getPaymentAndCheckoutConfigV36(db);
+  const mailConfigured = isEmailConfiguredV36(db);
   if (!tableExists(db, "orders")) {
     return {
       todayRevenueVnd: 0,
@@ -1054,8 +2889,9 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
       paidCount: 0,
       pendingCount: 0,
       invoicePendingCount: 0,
-      sepayApiTokenConfigured: Boolean((process.env.SEPAY_API_TOKEN ?? "").trim()),
-      sepayEInvoiceConfigured: Boolean((process.env.SEPAY_EINVOICE_TOKEN ?? "").trim()),
+      sepayApiTokenConfigured: Boolean(payCfg.sepayApiToken),
+      sepayEInvoiceConfigured: Boolean(payCfg.einvoiceToken),
+      emailConfigured: mailConfigured,
       orders: [],
     };
   }
@@ -1078,7 +2914,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
         COALESCE(SUM(CASE WHEN status = 'paid' AND updated_at >= ${thirtyDaysAgoMs} THEN amount_vnd ELSE 0 END), 0) AS d30_rev,
         COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_vnd ELSE 0 END), 0) AS all_rev,
         COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) AS paid_cnt,
-        COALESCE(SUM(CASE WHEN status != 'paid' THEN 1 ELSE 0 END), 0) AS pending_cnt
+        COALESCE(SUM(CASE WHEN status != 'paid' AND claimed_paid_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS pending_cnt
       FROM orders
     `,
   )[0];
@@ -1144,8 +2980,9 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     paidCount: Number(stats?.paid_cnt ?? 0),
     pendingCount: Number(stats?.pending_cnt ?? 0),
     invoicePendingCount: Number(invPending),
-    sepayApiTokenConfigured: Boolean((process.env.SEPAY_API_TOKEN ?? "").trim()),
-    sepayEInvoiceConfigured: Boolean((process.env.SEPAY_EINVOICE_TOKEN ?? "").trim()),
+    sepayApiTokenConfigured: Boolean(payCfg.sepayApiToken),
+    sepayEInvoiceConfigured: Boolean(payCfg.einvoiceToken),
+    emailConfigured: mailConfigured,
     orders: rows.map((r) => ({
       id: r.id,
       orderCode: r.order_code,
@@ -1167,4 +3004,1904 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
         : null,
     })),
   };
+}
+
+// ============================================================================
+// PHẦN C: BỘ TÁCH ĐỀ LATEX EX_TEST THUẦN THUẬT TOÁN (0% AI — CHẠY TỨC THÌ 50MS)
+// ============================================================================
+interface DeterministicTexQuestion {
+  questionType: "multiple_choice" | "true_false" | "short_answer";
+  promptTex: string;
+  options: string[];
+  answerTex: string;
+  explanationTex: string;
+  level: number;
+}
+
+function readBalancedBraces(text: string, openBracePos: number): { content: string; endPos: number } | null {
+  if (text[openBracePos] !== "{") return null;
+  let depth = 0;
+  let i = openBracePos;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { content: text.slice(openBracePos + 1, i), endPos: i + 1 };
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function skipWsAndOptionalBracket(text: string, pos: number): number {
+  let i = pos;
+  while (i < text.length && /\s/.test(text[i]!)) i += 1;
+  if (text[i] === "[") {
+    let depth = 1;
+    i += 1;
+    while (i < text.length && depth > 0) {
+      if (text[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (text[i] === "[") depth += 1;
+      else if (text[i] === "]") depth -= 1;
+      i += 1;
+    }
+    while (i < text.length && /\s/.test(text[i]!)) i += 1;
+  }
+  return i;
+}
+
+export function parseExTestLatexDeterministicV35(rawTex: string): DeterministicTexQuestion[] {
+  const stripped = rawTex
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => {
+      let idx = 0;
+      while (idx < line.length) {
+        if (line[idx] === "\\") {
+          idx += 2;
+          continue;
+        }
+        if (line[idx] === "%") {
+          return line.slice(0, idx);
+        }
+        idx += 1;
+      }
+      return line;
+    })
+    .join("\n");
+
+  const results: DeterministicTexQuestion[] = [];
+  const exBlockRegex = /\\begin\{(ex|bt)\}([\s\S]*?)\\end\{\1\}/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = exBlockRegex.exec(stripped)) !== null) {
+    let body = match[2] ?? "";
+
+    let explanationTex = "";
+    const lgMatch = /\\loigiai\b/.exec(body);
+    if (lgMatch) {
+      const braceStart = skipWsAndOptionalBracket(body, lgMatch.index + lgMatch[0].length);
+      const lgParsed = readBalancedBraces(body, braceStart);
+      if (lgParsed) {
+        explanationTex = lgParsed.content.trim();
+        body = (body.slice(0, lgMatch.index) + "\n" + body.slice(lgParsed.endPos)).trim();
+      }
+    }
+
+    const tfMatch = /\\choiceTF(?:t|s)?\b/.exec(body);
+    const mcMatch = !tfMatch ? /\\(?:choice|motcot|haicot|boncot)\b/.exec(body) : null;
+    const saMatch = !tfMatch && !mcMatch ? /\\(?:shortans|kq)\b/.exec(body) : null;
+
+    if (tfMatch) {
+      let cur = skipWsAndOptionalBracket(body, tfMatch.index + tfMatch[0].length);
+      const opts: string[] = [];
+      const tfAns: string[] = [];
+      for (let k = 0; k < 4; k += 1) {
+        while (cur < body.length && /\s/.test(body[cur]!)) cur += 1;
+        const p = readBalancedBraces(body, cur);
+        if (!p) break;
+        const hasTrue = /\\True\b/.test(p.content);
+        tfAns.push(hasTrue ? "Đ" : "S");
+        opts.push(p.content.replace(/\\True\b\s*/g, "").trim());
+        cur = p.endPos;
+      }
+      const promptTex = (body.slice(0, tfMatch.index) + " " + body.slice(cur)).trim();
+      if (promptTex && opts.length === 4) {
+        results.push({
+          questionType: "true_false",
+          promptTex,
+          options: opts,
+          answerTex: tfAns.join(""),
+          explanationTex,
+          level: 2,
+        });
+      }
+      continue;
+    }
+
+    if (mcMatch) {
+      let cur = skipWsAndOptionalBracket(body, mcMatch.index + mcMatch[0].length);
+      const opts: string[] = [];
+      let correctLetter = "A";
+      const letters = ["A", "B", "C", "D"];
+      for (let k = 0; k < 4; k += 1) {
+        while (cur < body.length && /\s/.test(body[cur]!)) cur += 1;
+        const p = readBalancedBraces(body, cur);
+        if (!p) break;
+        if (/\\True\b/.test(p.content)) {
+          correctLetter = letters[k] ?? "A";
+        }
+        opts.push(p.content.replace(/\\True\b\s*/g, "").trim());
+        cur = p.endPos;
+      }
+      const promptTex = (body.slice(0, mcMatch.index) + " " + body.slice(cur)).trim();
+      if (promptTex && opts.length === 4) {
+        results.push({
+          questionType: "multiple_choice",
+          promptTex,
+          options: opts,
+          answerTex: correctLetter,
+          explanationTex,
+          level: 2,
+        });
+      }
+      continue;
+    }
+
+    if (saMatch) {
+      const cur = skipWsAndOptionalBracket(body, saMatch.index + saMatch[0].length);
+      const p = readBalancedBraces(body, cur);
+      const ans = p ? p.content.replace(/^\$+|\$+$/g, "").trim() : "";
+      const promptTex = (body.slice(0, saMatch.index) + " " + (p ? body.slice(p.endPos) : "")).trim();
+      if (promptTex) {
+        results.push({
+          questionType: "short_answer",
+          promptTex,
+          options: [],
+          answerTex: ans,
+          explanationTex,
+          level: 3,
+        });
+      }
+      continue;
+    }
+  }
+
+  return results;
+}
+
+// ============================================================================
+// PHẦN D: HỆ THỐNG CMS TỰ CHỦ TOÀN QUYỀN CHO CHỦ SỞ HỮU (V3.6)
+// ============================================================================
+function jsonResp(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...BASE_SECURITY_HEADERS,
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+function slugifyBundleTitle(raw: string): string {
+  const ascii = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return `${ascii || "combo"}-${randomBytes(2).toString("hex")}`;
+}
+
+function inferGradeLabelFromText(title: string, examType: string): string {
+  const s = `${title} ${examType}`;
+  if (/\b10\b/.test(s)) return "Lớp 10";
+  if (/\b11\b/.test(s)) return "Lớp 11";
+  return "Lớp 12";
+}
+
+export async function handleOwnerCmsApiV35(
+  req: Request,
+  url: URL,
+  pathname: string,
+  db: unknown,
+  standaloneDir: string,
+): Promise<Response> {
+  ensureV34SchemaAndHygiene(db);
+
+  // ===== CÁC API MỚI V3.6: TRUNG TÂM ĐÈN LED SEPAY · TRANG /thanh-toan · GMAIL & FORENSIC LOGS =====
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/prune-draft-orders") {
+    let deletedCount = 0;
+    if (tableExists(db, "orders")) {
+      const beforeCnt = dbAll<{ cnt: number }>(
+        db,
+        sql`SELECT COUNT(*) AS cnt FROM orders WHERE status = 'pending' AND claimed_paid_at IS NULL`,
+      )[0]?.cnt ?? 0;
+      dbRun(
+        db,
+        sql`DELETE FROM orders WHERE status = 'pending' AND claimed_paid_at IS NULL`,
+      );
+      deletedCount = Number(beforeCnt);
+    }
+    return jsonResp({ ok: true, deletedCount });
+  }
+
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/payment-email-overview") {
+    const payCfg = getPaymentAndCheckoutConfigV36(db);
+    const mailCfg = getEmailConfigV36(db);
+    const uiCfg = getStorefrontUiConfigV35(db);
+    const bank = resolveUnifiedOwnerBank(db);
+
+    const forensicLogs = tableExists(db, "sepay_webhook_forensic_logs_v36")
+      ? dbAll<Record<string, unknown>>(
+          db,
+          sql`SELECT * FROM sepay_webhook_forensic_logs_v36 ORDER BY id DESC LIMIT 80`,
+        )
+      : [];
+
+    const emailLogs = tableExists(db, "email_delivery_logs_v36")
+      ? dbAll<Record<string, unknown>>(
+          db,
+          sql`SELECT * FROM email_delivery_logs_v36 ORDER BY id DESC LIMIT 60`,
+        )
+      : [];
+
+    const pendingOrders: Array<{ orderCode: string; label: string; amountVnd: number }> = [];
+    if (tableExists(db, "orders")) {
+      const pRows = dbAll<{ order_code: string; learner_email: string; amount_vnd: number }>(
+        db,
+        sql`SELECT order_code, learner_email, amount_vnd FROM orders WHERE status != 'paid' AND order_code IS NOT NULL ORDER BY id DESC LIMIT 50`,
+      );
+      for (const p of pRows) {
+        if (p.order_code) {
+          pendingOrders.push({
+            orderCode: p.order_code,
+            label: `${p.order_code} · ${p.learner_email} · ${Number(p.amount_vnd).toLocaleString("vi-VN")}đ`,
+            amountVnd: Number(p.amount_vnd),
+          });
+        }
+      }
+    }
+
+    const lastWebhook = forensicLogs[0] ?? null;
+
+    return jsonResp({
+      bank: {
+        bankBin: bank.bankBin,
+        bankName: bank.bankName || resolveVietQrBankSlug(bank.bankBin, bank.bankName),
+        accountNumber: bank.accountNumber,
+        accountHolder: bank.accountHolder,
+        configured: bank.configured,
+      },
+      sepay: {
+        webhookAuthMode: payCfg.webhookAuthMode,
+        hasWebhookSecret: Boolean(payCfg.webhookSecretKey),
+        webhookSecretMasked: maskSecretVisualV36(payCfg.webhookSecretKey),
+        hasSepayApiToken: Boolean(payCfg.sepayApiToken),
+        sepayApiTokenMasked: maskSecretVisualV36(payCfg.sepayApiToken),
+        pgEnabled: payCfg.pgEnabled,
+        pgMerchantId: payCfg.pgMerchantId,
+        hasPgSecret: Boolean(payCfg.pgSecretKey),
+        pgSecretMasked: maskSecretVisualV36(payCfg.pgSecretKey),
+        hasEinvoiceToken: Boolean(payCfg.einvoiceToken),
+        einvoiceTokenMasked: maskSecretVisualV36(payCfg.einvoiceToken),
+        einvoiceProviderAccountId: payCfg.einvoiceProviderAccountId,
+        updatedAt: payCfg.updatedAt,
+        lastWebhookAt: lastWebhook ? Number(lastWebhook.received_at ?? 0) : 0,
+        lastWebhookStatus: lastWebhook ? String(lastWebhook.match_status ?? "") : "",
+        lastWebhookHttp: lastWebhook ? Number(lastWebhook.http_status ?? 0) : 0,
+      },
+      checkoutUi: uiCfg.checkoutUi,
+      email: {
+        enabled: mailCfg.enabled,
+        isReady: isEmailConfiguredV36(db),
+        provider: mailCfg.provider,
+        fromName: mailCfg.fromName,
+        fromEmail: mailCfg.fromEmail,
+        replyToEmail: mailCfg.replyToEmail,
+        bccOwnerEmail: mailCfg.bccOwnerEmail,
+        gmailUser: mailCfg.gmailUser,
+        hasGmailAppPassword: Boolean(mailCfg.gmailAppPassword),
+        gmailAppPasswordMasked: maskSecretVisualV36(mailCfg.gmailAppPassword),
+        hasResendApiKey: Boolean(mailCfg.resendApiKey),
+        resendApiKeyMasked: maskSecretVisualV36(mailCfg.resendApiKey),
+        hasBrevoApiKey: Boolean(mailCfg.brevoApiKey),
+        brevoApiKeyMasked: maskSecretVisualV36(mailCfg.brevoApiKey),
+        receiptSubjectTpl: mailCfg.receiptSubjectTpl,
+        receiptIntroTpl: mailCfg.receiptIntroTpl,
+        receiptFooterTpl: mailCfg.receiptFooterTpl,
+      },
+      forensicLogs: forensicLogs.map((r) => ({
+        id: Number(r.id),
+        receivedAt: Number(r.received_at ?? 0),
+        authScheme: String(r.auth_scheme ?? "None"),
+        authPreview: String(r.auth_preview ?? ""),
+        authOk: Boolean(Number(r.auth_ok ?? 0)),
+        sepayTxId: String(r.sepay_tx_id ?? ""),
+        gateway: String(r.gateway ?? ""),
+        accountNumber: String(r.account_number ?? ""),
+        transferType: String(r.transfer_type ?? "in"),
+        amountVnd: Number(r.amount_vnd ?? 0),
+        rawContent: String(r.raw_content ?? ""),
+        extractedOrderCode: String(r.extracted_order_code ?? ""),
+        matchStatus: String(r.match_status ?? ""),
+        note: String(r.note ?? ""),
+        httpStatus: Number(r.http_status ?? 200),
+      })),
+      emailLogs: emailLogs.map((e) => ({
+        id: Number(e.id),
+        createdAt: Number(e.created_at ?? 0),
+        toEmail: String(e.to_email ?? ""),
+        subject: String(e.subject ?? ""),
+        provider: String(e.provider ?? ""),
+        status: String(e.status ?? ""),
+        errorText: String(e.error_text ?? ""),
+      })),
+      pendingOrders,
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/save-sepay-secrets") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    savePaymentAndCheckoutConfigV36(db, body);
+    if (body.checkoutUi && typeof body.checkoutUi === "object") {
+      const cu = body.checkoutUi as Partial<CheckoutUiSettingsV36>;
+      saveStorefrontUiConfigV35(db, { checkoutUi: cu as CheckoutUiSettingsV36 });
+      if (typeof cu.enableCreditCardCheckout === "boolean") {
+        savePaymentAndCheckoutConfigV36(db, { pgEnabled: cu.enableCreditCardCheckout });
+      }
+    }
+    if (body.bank && typeof body.bank === "object" && tableExists(db, "site_compliance_settings")) {
+      const bk = body.bank as Record<string, unknown>;
+      const bBin = String(bk.bankBin ?? "").replace(/\D+/g, "");
+      const bName = String(bk.bankName ?? "").trim();
+      const bAcc = String(bk.accountNumber ?? "").replace(/\D+/g, "");
+      const bHolder = String(bk.accountHolder ?? "").trim();
+      if (bBin || bAcc) {
+        try {
+          dbRun(
+            db,
+            sql`
+              UPDATE site_compliance_settings
+              SET bank_bin = COALESCE(NULLIF(${bBin}, ''), bank_bin),
+                  bank_name = COALESCE(NULLIF(${bName}, ''), bank_name),
+                  bank_account_number = COALESCE(NULLIF(${bAcc}, ''), bank_account_number),
+                  bank_account_holder = CASE WHEN ${bHolder} != '' THEN ${bHolder} ELSE bank_account_holder END,
+                  updated_at = ${Date.now()}
+              WHERE id = 1
+            `,
+          );
+          if (tableExists(db, "teacher_bank_settings")) {
+            dbRun(
+              db,
+              sql`
+                UPDATE teacher_bank_settings
+                SET bank_bin = COALESCE(NULLIF(${bBin}, ''), bank_bin),
+                    bank_name = COALESCE(NULLIF(${bName}, ''), bank_name),
+                    bank_account_number = COALESCE(NULLIF(${bAcc}, ''), bank_account_number),
+                    bank_account_holder = CASE WHEN ${bHolder} != '' THEN ${bHolder} ELSE bank_account_holder END
+                WHERE teacher_id = 0
+              `,
+            );
+          }
+        } catch {}
+      }
+    }
+    return jsonResp({ ok: true });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/test-webhook-loopback") {
+    const payCfg = getPaymentAndCheckoutConfigV36(db);
+    const bank = resolveUnifiedOwnerBank(db);
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (payCfg.webhookSecretKey) {
+      headers["authorization"] = `Apikey ${payCfg.webhookSecretKey}`;
+    }
+    const samplePayload = JSON.stringify({
+      id: `TEST_${Date.now()}`,
+      gateway: bank.bankName || "MBBank",
+      transactionDate: new Date().toISOString().replace("T", " ").slice(0, 19),
+      accountNumber: bank.accountNumber || "10520101992",
+      code: null,
+      content: "KIEM TRA KET NOI WEBHOOK TU ADMIN",
+      transferType: "out",
+      transferAmount: 1000,
+    });
+    const fakeReq = new Request("https://hocgihocdi.online/sepay-webhook", {
+      method: "POST",
+      headers,
+      body: samplePayload,
+    });
+    const resp = await handleSepayUniversalWebhookV36(fakeReq, db, "127.0.0.1 (Admin Self-Test)", "/sepay-webhook");
+    const respJson = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+    return jsonResp({
+      ok: resp.status === 200 && respJson.success === true,
+      httpStatus: resp.status,
+      response: respJson,
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/manual-match-webhook") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const logId = Number(body.logId ?? 0);
+    const orderCode = String(body.orderCode ?? "").trim().toUpperCase();
+    if (!orderCode) return jsonResp({ error: "Hãy chọn hoặc nhập Mã đơn hàng cần mở khóa." }, 400);
+
+    const outcome = await fulfillAnyOrderByCodeV36(db, orderCode, `manual_log_${logId || Date.now()}`, 0, "sepay_manual_match");
+    if (!outcome.fulfilled && !outcome.alreadyPaid) {
+      return jsonResp({ error: outcome.note }, 400);
+    }
+    if (logId > 0 && tableExists(db, "sepay_webhook_forensic_logs_v36")) {
+      dbRun(
+        db,
+        sql`
+          UPDATE sepay_webhook_forensic_logs_v36
+          SET extracted_order_code = ${orderCode},
+              match_status = 'fulfilled',
+              auth_ok = 1,
+              http_status = 200,
+              note = ${`Đã khớp thủ công bởi Admin → ${outcome.note}`}
+          WHERE id = ${logId}
+        `,
+      );
+    }
+    return jsonResp({ ok: true, note: outcome.note });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/save-email-settings") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    saveEmailConfigV36(db, body);
+    return jsonResp({ ok: true, isReady: isEmailConfiguredV36(db) });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/send-test-email") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const cfg = getEmailConfigV36(db);
+    const toEmail = String(body.toEmail ?? cfg.bccOwnerEmail ?? cfg.gmailUser ?? "").trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      return jsonResp({ error: "Hãy nhập địa chỉ Gmail nhận thư kiểm tra." }, 400);
+    }
+    const res = await deliverMailWithSqliteConfigV36(db, {
+      to: toEmail,
+      subject: "✅ Kiểm tra kết nối gửi Email Biên lai — Học Gì Học Đi",
+      text: "Xin chào thầy Đông,\nHệ thống gửi Email tự động của Học Gì Học Đi đã hoạt động thông suốt 100%!",
+      html:
+        `<div style="font-family:system-ui,sans-serif;max-width:540px;padding:18px;border:1px solid #10b981;border-radius:14px;background:#ecfdf5;color:#0f172a;">` +
+        `<h3 style="margin:0 0 8px;color:#047857;">✅ Kết nối gửi Email Biên lai thành công!</h3>` +
+        `<p style="margin:0 0 8px;">Từ nay mỗi khi học sinh chuyển khoản mua Gói đề hoặc Khóa học, biên lai xác nhận sẽ tự động gửi thẳng về hộp thư Gmail của học sinh.</p>` +
+        `<small style="color:#475569;">Gửi lúc: ${new Date().toLocaleString("vi-VN")}</small>` +
+        `</div>`,
+      logLabel: `admin-test-email to ${toEmail}`,
+    });
+    if (!res.ok) {
+      return jsonResp({ error: res.error || "Không gửi được email thử." }, 400);
+    }
+    return jsonResp({ ok: true, provider: res.provider, toEmail });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/resend-order-receipt") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const orderCode = String(body.orderCode ?? "").trim().toUpperCase();
+    if (!orderCode || !tableExists(db, "orders")) {
+      return jsonResp({ error: "Thiếu mã đơn hàng." }, 400);
+    }
+    const ord = dbAll<{
+      id: number;
+      course_id: number;
+      bundle_id: number | null;
+      learner_name: string;
+      learner_email: string;
+      amount_vnd: number;
+    }>(db, sql`SELECT id, course_id, bundle_id, learner_name, learner_email, amount_vnd FROM orders WHERE order_code = ${orderCode} LIMIT 1`)[0];
+    if (!ord) return jsonResp({ error: `Không tìm thấy đơn ${orderCode}.` }, 404);
+
+    const itemTitle =
+      (ord.bundle_id
+        ? dbAll<{ title: string }>(db, sql`SELECT title FROM product_bundles WHERE id = ${ord.bundle_id} LIMIT 1`)[0]?.title
+        : null) ||
+      dbAll<{ title: string }>(db, sql`SELECT title FROM courses WHERE id = ${ord.course_id} LIMIT 1`)[0]?.title ||
+      `Gói học #${ord.course_id}`;
+
+    const moneyStr = `${Number(ord.amount_vnd).toLocaleString("vi-VN")} đ`;
+    const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
+    const sendRes = await deliverMailWithSqliteConfigV36(db, {
+      to: ord.learner_email,
+      subject: `Biên lai mở khóa: ${itemTitle} (#${orderCode}) — Học Gì Học Đi`,
+      text: `Chào em ${ord.learner_name},\nHọc Gì Học Đi xác nhận đã mở khóa gói "${itemTitle}" (Mã đơn #${orderCode}, ${moneyStr}).\nVào học ngay tại: ${siteUrl}`,
+      html:
+        `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.6;color:#0f172a;">` +
+        `<h2 style="color:#1d4ed8;margin-bottom:8px;">Đã mở khóa tự động thành công!</h2>` +
+        `<p>Chào em <strong>${escapeHtmlAttr(ord.learner_name)}</strong>,</p>` +
+        `<p>Hệ thống <strong>Học Gì Học Đi</strong> đã nhận thanh toán và kích hoạt ngay gói học vào tài khoản <strong>${escapeHtmlAttr(ord.learner_email)}</strong>:</p>` +
+        `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin:14px 0;">` +
+        `<div><strong>Gói đã mở:</strong> ${escapeHtmlAttr(itemTitle)}</div>` +
+        `<div><strong>Mã đơn:</strong> <code>${escapeHtmlAttr(orderCode)}</code></div>` +
+        `<div><strong>Số tiền thanh toán:</strong> <strong>${escapeHtmlAttr(moneyStr)}</strong></div>` +
+        `</div>` +
+        `<p><a href="${escapeHtmlAttr(siteUrl)}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:800;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
+        `<p style="font-size:13.5px;color:#64748b;">Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này.</p>` +
+        `</div>`,
+      logLabel: `bien lai showroom ${orderCode} cho ${ord.learner_email}`,
+    });
+
+    if (!sendRes.ok) return jsonResp({ error: sendRes.error || "Chưa gửi được biên lai." }, 400);
+    return jsonResp({ ok: true, provider: sendRes.provider, toEmail: ord.learner_email });
+  }
+
+  // ===== GIỮ NGUYÊN 100% 16 API QUẢN TRỊ KỆ HÀNG, ĐỀ TEX 0% AI, CÂU HỎI, VIDEO & HỌC VIÊN CỦA V3.5 =====
+  // 1) GET /api/docx-shuffle/admin/cms/bootstrap
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/bootstrap") {
+    const rawCourses = dbAll<Record<string, unknown>>(
+      db,
+      sql`SELECT * FROM courses WHERE owner_id = 0 ORDER BY storefront_shelf DESC, storefront_order ASC, id DESC`,
+    );
+
+    const courses = rawCourses.map((c) => {
+      const cid = Number(c.id);
+      const slotRows = tableExists(db, "course_exam_items")
+        ? dbAll<{ variant_role: string; cnt: number }>(
+            db,
+            sql`SELECT variant_role, COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ${cid} GROUP BY variant_role`,
+          )
+        : [];
+      const origCnt = slotRows.find((r) => r.variant_role === "original")?.cnt ?? 0;
+      const twinCnt = slotRows.find((r) => r.variant_role === "twin")?.cnt ?? 0;
+      const lessonCnt = tableExists(db, "lessons")
+        ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${cid}`)[0]?.cnt ?? 0
+        : 0;
+      const enrCnt = tableExists(db, "course_enrollments")
+        ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM course_enrollments WHERE course_id = ${cid}`)[0]?.cnt ?? 0
+        : 0;
+
+      return {
+        id: cid,
+        title: String(c.title ?? ""),
+        grade: String(c.grade ?? "Lớp 12"),
+        description: String(c.description ?? ""),
+        audienceText: String(c.audience_text ?? ""),
+        status: String(c.status ?? "draft"),
+        productKind: String(c.product_kind ?? "exam_pack"),
+        targetSegment: String(c.target_segment ?? "tn_7plus"),
+        storefrontShelf: String(c.storefront_shelf ?? "exam_10_10"),
+        storefrontOrder: Number(c.storefront_order ?? 0),
+        badgeText: String(c.badge_text ?? ""),
+        listPriceVnd: Number(c.list_price_vnd ?? 0),
+        priceVnd: Number(c.price_vnd ?? 0),
+        advancedPriceVnd: Number(c.advanced_price_vnd ?? 0),
+        earlyUpgradeDiffVnd: Number(c.early_upgrade_diff_vnd ?? 150000),
+        lateUpgradeDiffVnd: Number(c.late_upgrade_diff_vnd ?? 179000),
+        earlyUpgradeDays: Number(c.early_upgrade_days ?? 14),
+        duoPriceVnd: Number(c.duo_price_vnd ?? 0),
+        tripwireCreditEligible: Boolean(Number(c.tripwire_credit_eligible ?? 1)),
+        originalExamCount: origCnt,
+        twinExamCount: twinCnt,
+        lessonCount: lessonCnt,
+        enrollmentCount: enrCnt,
+      };
+    });
+
+    const rawBundles = tableExists(db, "product_bundles")
+      ? dbAll<Record<string, unknown>>(
+          db,
+          sql`SELECT * FROM product_bundles ORDER BY storefront_order ASC, id ASC`,
+        )
+      : [];
+
+    const bundles = rawBundles.map((b) => {
+      const bid = Number(b.id);
+      const items = tableExists(db, "product_bundle_items")
+        ? dbAll<{ course_id: number; granted_tier: string; title: string }>(
+            db,
+            sql`
+              SELECT bi.course_id, bi.granted_tier, COALESCE(c.title, 'Khóa học #' || bi.course_id) AS title
+              FROM product_bundle_items bi
+              LEFT JOIN courses c ON c.id = bi.course_id
+              WHERE bi.bundle_id = ${bid}
+            `,
+          )
+        : [];
+      return {
+        id: bid,
+        slug: String(b.slug ?? ""),
+        title: String(b.title ?? ""),
+        subtitle: String(b.subtitle ?? ""),
+        badgeText: String(b.badge_text ?? ""),
+        grade: String(b.grade ?? "Lớp 12"),
+        listPriceVnd: Number(b.list_price_vnd ?? 0),
+        priceVnd: Number(b.price_vnd ?? 0),
+        grantPlusDays: Number(b.grant_plus_days ?? 0),
+        isFeatured: Boolean(Number(b.is_featured ?? 0)),
+        storefrontOrder: Number(b.storefront_order ?? 0),
+        status: String(b.status ?? "draft"),
+        items: items.map((it) => ({
+          courseId: it.course_id,
+          grantedTier: it.granted_tier === "basic" ? "basic" : "advanced",
+          courseTitle: it.title,
+        })),
+      };
+    });
+
+    const availableExams: Array<{
+      sourceKind: "library" | "generated";
+      examId: number;
+      title: string;
+      cleanTitle: string;
+      grade: string;
+      school: string;
+      examType: string;
+      visibility: string;
+      status: string;
+      questionCount: number;
+    }> = [];
+
+    if (tableExists(db, "library_exams")) {
+      const libRows = dbAll<Record<string, unknown>>(
+        db,
+        sql`
+          SELECT le.id, le.title, le.school, le.province, le.school_year, le.exam_type, le.visibility, le.status,
+                 (SELECT COUNT(*) FROM library_exam_questions lq WHERE lq.exam_id = le.id) AS q_cnt
+          FROM library_exams le
+          ORDER BY le.id DESC
+          LIMIT 500
+        `,
+      );
+      for (const r of libRows) {
+        const rawT = String(r.title ?? "");
+        const exT = String(r.exam_type ?? "");
+        availableExams.push({
+          sourceKind: "library",
+          examId: Number(r.id),
+          title: rawT,
+          cleanTitle: cleanExamDisplayTitleV35(rawT),
+          grade: inferGradeLabelFromText(rawT, exT),
+          school: [String(r.school ?? ""), String(r.province ?? "")].filter(Boolean).join(" · "),
+          examType: exT || String(r.school_year ?? ""),
+          visibility: String(r.visibility ?? "public"),
+          status: String(r.status ?? "published"),
+          questionCount: Number(r.q_cnt ?? 0),
+        });
+      }
+    }
+
+    if (tableExists(db, "generated_exams")) {
+      const genRows = dbAll<Record<string, unknown>>(
+        db,
+        sql`
+          SELECT ge.id, ge.title, ge.grade, ge.duration_minutes, ge.published,
+                 (SELECT COUNT(*) FROM generated_exam_questions gq WHERE gq.exam_id = ge.id) AS q_cnt
+          FROM generated_exams ge
+          ORDER BY ge.id DESC
+          LIMIT 300
+        `,
+      );
+      for (const r of genRows) {
+        const rawT = String(r.title ?? "");
+        availableExams.push({
+          sourceKind: "generated",
+          examId: Number(r.id),
+          title: rawT,
+          cleanTitle: cleanExamDisplayTitleV35(rawT),
+          grade: String(r.grade ?? "Lớp 12"),
+          school: "",
+          examType: `${Number(r.duration_minutes ?? 90)} phút`,
+          visibility: Number(r.published ?? 0) ? "public" : "private",
+          status: Number(r.published ?? 0) ? "published" : "draft",
+          questionCount: Number(r.q_cnt ?? 0),
+        });
+      }
+    }
+
+    const promos = tableExists(db, "promo_codes")
+      ? dbAll<Record<string, unknown>>(db, sql`SELECT * FROM promo_codes ORDER BY id DESC LIMIT 100`)
+      : [];
+
+    const recentEnrollments =
+      tableExists(db, "course_enrollments") && tableExists(db, "students")
+        ? dbAll<{
+            enrollment_id: number;
+            student_id: number;
+            student_name: string;
+            student_email: string;
+            course_id: number;
+            course_title: string;
+            enrolled_tier: string;
+            created_at: number;
+          }>(
+            db,
+            sql`
+              SELECT ce.id AS enrollment_id, s.id AS student_id, s.name AS student_name,
+                     COALESCE(s.email, '') AS student_email, ce.course_id,
+                     COALESCE(c.title, 'Khóa #' || ce.course_id) AS course_title,
+                     ce.enrolled_tier, ce.created_at
+              FROM course_enrollments ce
+              INNER JOIN students s ON s.id = ce.student_id
+              LEFT JOIN courses c ON c.id = ce.course_id
+              ORDER BY ce.id DESC
+              LIMIT 80
+            `,
+          )
+        : [];
+
+    const uiConfig = getStorefrontUiConfigV35(db);
+
+    return jsonResp({
+      courses,
+      bundles,
+      availableExams,
+      promos,
+      recentEnrollments,
+      uiConfig,
+    });
+  }
+
+  // 2) POST /api/docx-shuffle/admin/cms/save-ui-config
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/save-ui-config") {
+    const body = (await req.json().catch(() => ({}))) as Partial<StorefrontUiConfigV35>;
+    const saved = saveStorefrontUiConfigV35(db, body);
+    return jsonResp({ ok: true, uiConfig: saved });
+  }
+
+  // 3) POST /api/docx-shuffle/admin/cms/upsert-course
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/upsert-course") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const courseId = Number(body.courseId ?? 0);
+    const title = String(body.title ?? "").trim();
+    if (title.length < 2) return jsonResp({ error: "Tên gói học cần từ 2 ký tự trở lên." }, 400);
+
+    const grade = String(body.grade ?? "Lớp 12").trim() || "Lớp 12";
+    const description = String(body.description ?? "").trim();
+    const audienceText = String(body.audienceText ?? "").trim();
+    const status = body.status === "published" ? "published" : "draft";
+    const productKind = ["tripwire_pack", "exam_pack", "course_2tier"].includes(String(body.productKind))
+      ? String(body.productKind)
+      : "exam_pack";
+    const targetSegment = String(body.targetSegment ?? "tn_7plus").trim() || "tn_7plus";
+    const storefrontShelf = ["none", "tripwire", "exam_10_10", "sgk_sbt"].includes(String(body.storefrontShelf))
+      ? String(body.storefrontShelf)
+      : "exam_10_10";
+    const storefrontOrder = Math.max(0, Math.floor(Number(body.storefrontOrder ?? 0)));
+    const badgeText = String(body.badgeText ?? "").trim();
+    const priceVnd = Math.max(0, Math.round(Number(body.priceVnd ?? 199000)));
+    const listPriceVnd = Math.max(0, Math.round(Number(body.listPriceVnd ?? 0)));
+    const advancedPriceVnd = Math.max(0, Math.round(Number(body.advancedPriceVnd ?? 0)));
+    const earlyUpgradeDiffVnd = Math.max(0, Math.round(Number(body.earlyUpgradeDiffVnd ?? 150000)));
+    const lateUpgradeDiffVnd = Math.max(0, Math.round(Number(body.lateUpgradeDiffVnd ?? 179000)));
+    const earlyUpgradeDays = Math.max(1, Math.round(Number(body.earlyUpgradeDays ?? 14)));
+    const duoPriceVnd = Math.max(0, Math.round(Number(body.duoPriceVnd ?? 0)));
+    const tripwireEligible = body.tripwireCreditEligible === false ? 0 : 1;
+    const learningMode = productKind === "course_2tier" ? "roadmap" : "exam_only";
+    const now = Date.now();
+
+    if (courseId > 0) {
+      dbRun(
+        db,
+        sql`
+          UPDATE courses
+          SET title = ${title},
+              grade = ${grade},
+              description = ${description},
+              audience_text = ${audienceText},
+              price_vnd = ${priceVnd},
+              status = ${status},
+              product_kind = ${productKind},
+              target_segment = ${targetSegment},
+              list_price_vnd = ${listPriceVnd},
+              advanced_price_vnd = ${advancedPriceVnd},
+              early_upgrade_diff_vnd = ${earlyUpgradeDiffVnd},
+              late_upgrade_diff_vnd = ${lateUpgradeDiffVnd},
+              early_upgrade_days = ${earlyUpgradeDays},
+              duo_price_vnd = ${duoPriceVnd},
+              tripwire_credit_eligible = ${tripwireEligible},
+              storefront_shelf = ${storefrontShelf},
+              storefront_order = ${storefrontOrder},
+              badge_text = ${badgeText},
+              default_learning_mode = ${learningMode},
+              updated_at = ${now}
+          WHERE id = ${courseId}
+        `,
+      );
+      return jsonResp({ ok: true, courseId, created: false });
+    }
+
+    dbRun(
+      db,
+      sql`
+        INSERT INTO courses (
+          title, grade, description, audience_text, price_vnd, status, owner_id, auto_approve,
+          product_kind, target_segment, list_price_vnd, advanced_price_vnd,
+          early_upgrade_diff_vnd, late_upgrade_diff_vnd, early_upgrade_days,
+          duo_price_vnd, tripwire_credit_eligible, storefront_shelf, storefront_order,
+          badge_text, default_learning_mode, created_at, updated_at
+        ) VALUES (
+          ${title}, ${grade}, ${description}, ${audienceText}, ${priceVnd}, ${status}, 0, 0,
+          ${productKind}, ${targetSegment}, ${listPriceVnd}, ${advancedPriceVnd},
+          ${earlyUpgradeDiffVnd}, ${lateUpgradeDiffVnd}, ${earlyUpgradeDays},
+          ${duoPriceVnd}, ${tripwireEligible}, ${storefrontShelf}, ${storefrontOrder},
+          ${badgeText}, ${learningMode}, ${now}, ${now}
+        )
+      `,
+    );
+    const newId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+    return jsonResp({ ok: true, courseId: newId, created: true });
+  }
+
+  // 4) POST /api/docx-shuffle/admin/cms/delete-course
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/delete-course") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const courseId = Number(body.courseId ?? 0);
+    if (!courseId) return jsonResp({ error: "Thiếu courseId." }, 400);
+    const enrCnt = tableExists(db, "course_enrollments")
+      ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM course_enrollments WHERE course_id = ${courseId}`)[0]?.cnt ?? 0
+      : 0;
+    const ordCnt = tableExists(db, "orders")
+      ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM orders WHERE course_id = ${courseId}`)[0]?.cnt ?? 0
+      : 0;
+    if (enrCnt > 0 || ordCnt > 0) {
+      dbRun(
+        db,
+        sql`UPDATE courses SET status = 'draft', storefront_shelf = 'none', updated_at = ${Date.now()} WHERE id = ${courseId}`,
+      );
+      return jsonResp({
+        ok: true,
+        archivedOnly: true,
+        message: "Gói này đã có dữ liệu đơn hàng/học sinh nên hệ thống đã ẩn an toàn khỏi Mặt tiền để bảo toàn lịch sử học.",
+      });
+    }
+    if (tableExists(db, "course_exam_items")) dbRun(db, sql`DELETE FROM course_exam_items WHERE course_id = ${courseId}`);
+    if (tableExists(db, "product_bundle_items")) dbRun(db, sql`DELETE FROM product_bundle_items WHERE course_id = ${courseId}`);
+    dbRun(db, sql`DELETE FROM courses WHERE id = ${courseId} AND owner_id = 0`);
+    return jsonResp({ ok: true, archivedOnly: false });
+  }
+
+  // 5) GET /api/docx-shuffle/admin/cms/course-slots
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/course-slots") {
+    const courseId = Number(url.searchParams.get("courseId") ?? "0");
+    if (!courseId) return jsonResp({ error: "Thiếu courseId." }, 400);
+    const rows = dbAll<Record<string, unknown>>(
+      db,
+      sql`
+        SELECT cei.*,
+               esl.token AS share_token,
+               esl.formula_gate_mode AS formula_gate_mode,
+               le.title AS lib_title,
+               ge.title AS gen_title
+        FROM course_exam_items cei
+        LEFT JOIN exam_share_links esl ON esl.id = cei.share_link_id
+        LEFT JOIN library_exams le ON le.id = cei.library_exam_id
+        LEFT JOIN generated_exams ge ON ge.id = cei.generated_exam_id
+        WHERE cei.course_id = ${courseId}
+        ORDER BY cei.slot_number ASC, cei.variant_role DESC
+      `,
+    );
+
+    const slots = rows.map((r) => {
+      const libId = r.library_exam_id ? Number(r.library_exam_id) : null;
+      const genId = r.generated_exam_id ? Number(r.generated_exam_id) : null;
+      const sourceKind: "library" | "generated" = libId ? "library" : "generated";
+      const examId = libId ?? genId ?? 0;
+      let qCount = 0;
+      let vidCount = 0;
+      if (libId && tableExists(db, "library_exam_questions")) {
+        qCount =
+          dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM library_exam_questions WHERE exam_id = ${libId}`)[0]
+            ?.cnt ?? 0;
+        if (tableExists(db, "solution_videos")) {
+          vidCount =
+            dbAll<{ cnt: number }>(
+              db,
+              sql`
+                SELECT COUNT(DISTINCT lq.id) AS cnt
+                FROM library_exam_questions lq
+                INNER JOIN solution_videos sv ON sv.bank_question_id = lq.bank_question_id
+                WHERE lq.exam_id = ${libId}
+              `,
+            )[0]?.cnt ?? 0;
+        }
+      } else if (genId && tableExists(db, "generated_exam_questions")) {
+        qCount =
+          dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM generated_exam_questions WHERE exam_id = ${genId}`)[0]
+            ?.cnt ?? 0;
+        if (tableExists(db, "solution_videos")) {
+          vidCount =
+            dbAll<{ cnt: number }>(
+              db,
+              sql`
+                SELECT COUNT(DISTINCT gq.bank_question_id) AS cnt
+                FROM generated_exam_questions gq
+                INNER JOIN solution_videos sv ON sv.bank_question_id = gq.bank_question_id
+                WHERE gq.exam_id = ${genId}
+              `,
+            )[0]?.cnt ?? 0;
+        }
+      }
+      const rawFallback = String(r.lib_title ?? r.gen_title ?? `Đề #${examId}`);
+      return {
+        slotItemId: Number(r.id),
+        slotNumber: Number(r.slot_number),
+        variantRole: String(r.variant_role ?? "original"),
+        titleOverride: String(r.title_override ?? ""),
+        resolvedTitle: String(r.title_override || rawFallback),
+        sourceKind,
+        examId,
+        shareLinkId: r.share_link_id ? Number(r.share_link_id) : null,
+        shareToken: r.share_token ? String(r.share_token) : null,
+        durationMinutes: Number(r.duration_minutes ?? 90),
+        examFlavor: String(r.exam_flavor ?? "tn_thpt"),
+        isFreePreview: Boolean(Number(r.is_free_preview ?? 0)),
+        formulaGateMode: String(r.formula_gate_mode ?? "recommended"),
+        questionCount: qCount,
+        videoLinkedCount: vidCount,
+      };
+    });
+
+    return jsonResp({ courseId, slots });
+  }
+
+  // 6) POST /api/docx-shuffle/admin/cms/import-tex-exam
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/import-tex-exam") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const title = cleanExamDisplayTitleV35(String(body.title ?? "").trim());
+    const rawTex = String(body.rawTex ?? "");
+    if (title.length < 3) return jsonResp({ error: "Hãy nhập tên đề thi (từ 3 ký tự trở lên)." }, 400);
+    if (!rawTex.includes("\\begin{ex}") && !rawTex.includes("\\begin{bt}")) {
+      return jsonResp({ error: "Nội dung LaTeX cần chứa các khối câu hỏi \\begin{ex} ... \\end{ex}." }, 400);
+    }
+
+    const parsed = parseExTestLatexDeterministicV35(rawTex);
+    if (parsed.length === 0) {
+      return jsonResp(
+        { error: "Không tách được câu hỏi nào — hãy kiểm tra các lệnh \\choice, \\choiceTF hoặc \\shortans trong khối \\begin{ex}." },
+        400,
+      );
+    }
+
+    const school = String(body.school ?? "").trim();
+    const province = String(body.province ?? "").trim();
+    const examType = String(body.examType ?? "Thi thử THPT").trim() || "Thi thử THPT";
+    const schoolYear = String(body.schoolYear ?? "2026–2027").trim() || "2026–2027";
+    const grade = String(body.grade ?? "12").trim() || "12";
+    const visibility = body.visibility === "public" ? "public" : "private";
+    const attachCourseId = Number(body.attachCourseId ?? 0);
+    const durationMinutes = Math.max(15, Math.min(300, Math.round(Number(body.durationMinutes ?? 90))));
+    const now = Date.now();
+
+    dbRun(
+      db,
+      sql`
+        INSERT INTO library_exams (
+          title, exam_type, school, province, school_year, status, visibility, owner_id, created_at, updated_at
+        ) VALUES (
+          ${title}, ${examType}, ${school}, ${province}, ${schoolYear}, 'published', ${visibility}, 0, ${now}, ${now}
+        )
+      `,
+    );
+    const newExamId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+    for (let i = 0; i < parsed.length; i += 1) {
+      const q = parsed[i]!;
+      const optsJson = JSON.stringify(q.options);
+      dbRun(
+        db,
+        sql`
+          INSERT INTO bank_questions (
+            grade, lesson, question_type, level, prompt_tex, options_json,
+            answer_tex, explanation_tex, tags, status, visibility,
+            shared_stem_tex, has_casio_guide, casio_skill_codes, owner_id, created_at, updated_at
+          ) VALUES (
+            ${grade}, ${examType}, ${q.questionType}, ${q.level}, ${q.promptTex}, ${optsJson},
+            ${q.answerTex}, ${q.explanationTex}, 'tex_direct_v35', 'approved', ${visibility},
+            '', 0, '[]', 0, ${now}, ${now}
+          )
+        `,
+      );
+      const bankQId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+      dbRun(
+        db,
+        sql`
+          INSERT INTO library_exam_questions (
+            exam_id, position, question_type, level, prompt_tex, options_json,
+            answer_tex, explanation_tex, notes, section, shared_stem_tex, bank_question_id
+          ) VALUES (
+            ${newExamId}, ${i + 1}, ${q.questionType}, ${q.level}, ${q.promptTex}, ${optsJson},
+            ${q.answerTex}, ${q.explanationTex}, '', '', '', ${bankQId}
+          )
+        `,
+      );
+    }
+
+    let attachedSlotNumber: number | null = null;
+    if (attachCourseId > 0 && newExamId > 0) {
+      const maxRow = dbAll<{ mx: number | null }>(
+        db,
+        sql`SELECT MAX(slot_number) AS mx FROM course_exam_items WHERE course_id = ${attachCourseId} AND variant_role = 'original'`,
+      )[0];
+      const nextSlot = (Number(maxRow?.mx ?? 0) || 0) + 1;
+      const token = `pk_${attachCourseId}_${nextSlot}a_${randomBytes(6).toString("hex")}`;
+      dbRun(
+        db,
+        sql`
+          INSERT INTO exam_share_links (
+            exam_id, library_exam_id, token, enabled, shuffle_questions, shuffle_options,
+            monitor_tab_switch, duration_minutes, result_visibility, show_answers, hide_wrong_answers,
+            access_mode, formula_gate_mode, is_self_service, owner_id, created_at, required_course_id
+          ) VALUES (
+            NULL, ${newExamId}, ${token}, 1, 0, 0, 0, ${durationMinutes}, 'immediate', 1, 0,
+            'registered', 'recommended', 0, 0, ${now}, ${attachCourseId}
+          )
+        `,
+      );
+      const shareLinkId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+      dbRun(
+        db,
+        sql`
+          INSERT INTO course_exam_items (
+            course_id, slot_number, variant_role, title_override,
+            generated_exam_id, library_exam_id, share_link_id,
+            duration_minutes, exam_flavor, is_free_preview, created_at, updated_at
+          ) VALUES (
+            ${attachCourseId}, ${nextSlot}, 'original', ${title},
+            NULL, ${newExamId}, ${shareLinkId}, ${durationMinutes}, 'tn_thpt', 0, ${now}, ${now}
+          )
+        `,
+      );
+      attachedSlotNumber = nextSlot;
+    }
+
+    return jsonResp({
+      ok: true,
+      libraryExamId: newExamId,
+      questionCount: parsed.length,
+      attachedSlotNumber,
+    });
+  }
+
+  // 7) POST /api/docx-shuffle/admin/cms/attach-exams
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/attach-exams") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const courseId = Number(body.courseId ?? 0);
+    const items = Array.isArray(body.items)
+      ? (body.items as Array<{ sourceKind?: string; examId?: number; titleOverride?: string }>)
+      : [];
+    if (!courseId || !items.length) {
+      return jsonResp({ error: "Hãy chọn gói đề và ít nhất 1 đề cần gắn." }, 400);
+    }
+
+    const variantRole = body.variantRole === "twin" ? "twin" : "original";
+    const durationMinutes = Math.max(10, Math.min(300, Math.round(Number(body.durationMinutes ?? 90))));
+    const examFlavor = ["tn_thpt", "dgnl", "sat_math"].includes(String(body.examFlavor))
+      ? String(body.examFlavor)
+      : "tn_thpt";
+    const formulaGateMode = ["off", "recommended", "required"].includes(String(body.formulaGateMode))
+      ? String(body.formulaGateMode)
+      : "recommended";
+    const autoCleanTitle = body.autoCleanTitle !== false;
+    const lockLibraryPrivate = Boolean(body.lockLibraryPrivate);
+
+    let nextSlot = Number(body.startSlotNumber ?? 0);
+    if (nextSlot <= 0) {
+      const maxRow = dbAll<{ mx: number | null }>(
+        db,
+        sql`SELECT MAX(slot_number) AS mx FROM course_exam_items WHERE course_id = ${courseId} AND variant_role = ${variantRole}`,
+      )[0];
+      nextSlot = (Number(maxRow?.mx ?? 0) || 0) + 1;
+    }
+
+    const now = Date.now();
+    let attachedCount = 0;
+
+    for (const it of items) {
+      const sourceKind = it.sourceKind === "generated" ? "generated" : "library";
+      const examId = Number(it.examId ?? 0);
+      if (!examId) continue;
+
+      let rawTitle = String(it.titleOverride ?? "").trim();
+      if (!rawTitle) {
+        if (sourceKind === "library" && tableExists(db, "library_exams")) {
+          rawTitle =
+            dbAll<{ title: string }>(db, sql`SELECT title FROM library_exams WHERE id = ${examId} LIMIT 1`)[0]?.title ??
+            `Đề thực chiến #${nextSlot}`;
+        } else if (sourceKind === "generated" && tableExists(db, "generated_exams")) {
+          rawTitle =
+            dbAll<{ title: string }>(db, sql`SELECT title FROM generated_exams WHERE id = ${examId} LIMIT 1`)[0]?.title ??
+            `Đề thực chiến #${nextSlot}`;
+        }
+      }
+      const cleanTitle = autoCleanTitle ? cleanExamDisplayTitleV35(rawTitle) : rawTitle;
+
+      if (lockLibraryPrivate && sourceKind === "library" && tableExists(db, "library_exams")) {
+        dbRun(db, sql`UPDATE library_exams SET visibility = 'private' WHERE id = ${examId}`);
+      }
+
+      const token = `pk_${courseId}_${nextSlot}${variantRole === "twin" ? "b" : "a"}_${randomBytes(6).toString("hex")}`;
+      dbRun(
+        db,
+        sql`
+          INSERT INTO exam_share_links (
+            exam_id, library_exam_id, token, enabled, shuffle_questions, shuffle_options,
+            monitor_tab_switch, duration_minutes, result_visibility, show_answers, hide_wrong_answers,
+            access_mode, formula_gate_mode, is_self_service, owner_id, created_at, required_course_id
+          ) VALUES (
+            ${sourceKind === "generated" ? examId : null},
+            ${sourceKind === "library" ? examId : null},
+            ${token}, 1, 0, 0, 0, ${durationMinutes}, 'immediate', 1, 0,
+            'registered', ${formulaGateMode}, 0, 0, ${now}, ${courseId}
+          )
+        `,
+      );
+      const shareLinkId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+
+      dbRun(
+        db,
+        sql`
+          INSERT INTO course_exam_items (
+            course_id, slot_number, variant_role, title_override,
+            generated_exam_id, library_exam_id, share_link_id,
+            duration_minutes, exam_flavor, is_free_preview, created_at, updated_at
+          ) VALUES (
+            ${courseId}, ${nextSlot}, ${variantRole}, ${cleanTitle},
+            ${sourceKind === "generated" ? examId : null},
+            ${sourceKind === "library" ? examId : null},
+            ${shareLinkId}, ${durationMinutes}, ${examFlavor}, 0, ${now}, ${now}
+          )
+          ON CONFLICT(course_id, slot_number, variant_role) DO UPDATE SET
+            title_override = excluded.title_override,
+            generated_exam_id = excluded.generated_exam_id,
+            library_exam_id = excluded.library_exam_id,
+            share_link_id = excluded.share_link_id,
+            duration_minutes = excluded.duration_minutes,
+            exam_flavor = excluded.exam_flavor,
+            updated_at = excluded.updated_at
+        `,
+      );
+
+      nextSlot += 1;
+      attachedCount += 1;
+    }
+
+    return jsonResp({ ok: true, attachedCount });
+  }
+
+  // 8) update-slot & remove-slot
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/update-slot") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const slotItemId = Number(body.slotItemId ?? 0);
+    if (!slotItemId) return jsonResp({ error: "Thiếu slotItemId." }, 400);
+
+    const existing = dbAll<{
+      id: number;
+      course_id: number;
+      slot_number: number;
+      title_override: string;
+      duration_minutes: number;
+      is_free_preview: number;
+      share_link_id: number | null;
+    }>(db, sql`SELECT * FROM course_exam_items WHERE id = ${slotItemId} LIMIT 1`)[0];
+    if (!existing) return jsonResp({ error: "Không tìm thấy đề trong gói." }, 404);
+
+    const nextTitle = body.titleOverride !== undefined ? String(body.titleOverride).trim() : existing.title_override;
+    const nextDuration =
+      body.durationMinutes !== undefined
+        ? Math.max(10, Math.min(300, Math.round(Number(body.durationMinutes))))
+        : existing.duration_minutes;
+    const nextPreview =
+      body.isFreePreview !== undefined ? (body.isFreePreview ? 1 : 0) : existing.is_free_preview;
+    const nextSlotNum =
+      body.slotNumber !== undefined ? Math.max(1, Math.min(1000, Math.round(Number(body.slotNumber)))) : existing.slot_number;
+
+    if (body.isFreePreview === true) {
+      dbRun(db, sql`UPDATE course_exam_items SET is_free_preview = 0 WHERE course_id = ${existing.course_id}`);
+    }
+
+    dbRun(
+      db,
+      sql`
+        UPDATE course_exam_items
+        SET title_override = ${nextTitle},
+            duration_minutes = ${nextDuration},
+            is_free_preview = ${nextPreview},
+            slot_number = ${nextSlotNum},
+            updated_at = ${Date.now()}
+        WHERE id = ${slotItemId}
+      `,
+    );
+
+    if (existing.share_link_id && tableExists(db, "exam_share_links")) {
+      const gate =
+        body.formulaGateMode && ["off", "recommended", "required"].includes(String(body.formulaGateMode))
+          ? String(body.formulaGateMode)
+          : null;
+      dbRun(
+        db,
+        sql`
+          UPDATE exam_share_links
+          SET duration_minutes = ${nextDuration},
+              formula_gate_mode = COALESCE(${gate}, formula_gate_mode)
+          WHERE id = ${existing.share_link_id}
+        `,
+      );
+    }
+
+    return jsonResp({ ok: true });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/remove-slot") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const slotItemId = Number(body.slotItemId ?? 0);
+    if (!slotItemId) return jsonResp({ error: "Thiếu slotItemId." }, 400);
+    const row = dbAll<{ share_link_id: number | null }>(
+      db,
+      sql`SELECT share_link_id FROM course_exam_items WHERE id = ${slotItemId} LIMIT 1`,
+    )[0];
+    if (row?.share_link_id && tableExists(db, "exam_share_links")) {
+      dbRun(db, sql`UPDATE exam_share_links SET enabled = 0 WHERE id = ${row.share_link_id}`);
+    }
+    dbRun(db, sql`DELETE FROM course_exam_items WHERE id = ${slotItemId}`);
+    return jsonResp({ ok: true });
+  }
+
+  // 9) exam-questions
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/exam-questions") {
+    const sourceKind = url.searchParams.get("sourceKind") === "generated" ? "generated" : "library";
+    const examId = Number(url.searchParams.get("examId") ?? "0");
+    if (!examId) return jsonResp({ error: "Thiếu examId." }, 400);
+
+    if (sourceKind === "library") {
+      const rows = dbAll<Record<string, unknown>>(
+        db,
+        sql`
+          SELECT lq.id AS lib_q_id, lq.position, lq.bank_question_id, lq.question_type,
+                 lq.prompt_tex, lq.options_json, lq.answer_tex, lq.explanation_tex,
+                 sv.id AS video_id, sv.title AS video_title, sv.video_url AS video_url
+          FROM library_exam_questions lq
+          LEFT JOIN solution_videos sv ON sv.bank_question_id = lq.bank_question_id AND lq.bank_question_id IS NOT NULL
+          WHERE lq.exam_id = ${examId}
+          ORDER BY lq.position ASC, sv.id DESC
+        `,
+      );
+      const seen = new Set<number>();
+      const questions = [];
+      for (const r of rows) {
+        const lid = Number(r.lib_q_id);
+        if (seen.has(lid)) continue;
+        seen.add(lid);
+        questions.push({
+          position: Number(r.position ?? questions.length + 1),
+          libraryQuestionId: lid,
+          bankQuestionId: r.bank_question_id ? Number(r.bank_question_id) : null,
+          questionType: String(r.question_type ?? "multiple_choice"),
+          promptTex: String(r.prompt_tex ?? ""),
+          options: safeJsonArray(r.options_json),
+          answerTex: String(r.answer_tex ?? ""),
+          explanationTex: String(r.explanation_tex ?? ""),
+          video: r.video_id
+            ? {
+                videoId: Number(r.video_id),
+                title: String(r.video_title ?? ""),
+                videoUrl: String(r.video_url ?? ""),
+              }
+            : null,
+        });
+      }
+      return jsonResp({ sourceKind, examId, questions });
+    }
+
+    const rows = dbAll<Record<string, unknown>>(
+      db,
+      sql`
+        SELECT gq.position, bq.id AS bank_q_id, bq.question_type,
+               bq.prompt_tex, bq.options_json, bq.answer_tex, bq.explanation_tex,
+               sv.id AS video_id, sv.title AS video_title, sv.video_url AS video_url
+        FROM generated_exam_questions gq
+        INNER JOIN bank_questions bq ON bq.id = gq.bank_question_id
+        LEFT JOIN solution_videos sv ON sv.bank_question_id = bq.id
+        WHERE gq.exam_id = ${examId}
+        ORDER BY gq.position ASC, sv.id DESC
+      `,
+    );
+    const seen = new Set<number>();
+    const questions = [];
+    for (const r of rows) {
+      const bid = Number(r.bank_q_id);
+      if (seen.has(bid)) continue;
+      seen.add(bid);
+      questions.push({
+        position: Number(r.position ?? questions.length + 1),
+        libraryQuestionId: null,
+        bankQuestionId: bid,
+        questionType: String(r.question_type ?? "multiple_choice"),
+        promptTex: String(r.prompt_tex ?? ""),
+        options: safeJsonArray(r.options_json),
+        answerTex: String(r.answer_tex ?? ""),
+        explanationTex: String(r.explanation_tex ?? ""),
+        video: r.video_id
+          ? {
+              videoId: Number(r.video_id),
+              title: String(r.video_title ?? ""),
+              videoUrl: String(r.video_url ?? ""),
+            }
+          : null,
+      });
+    }
+    return jsonResp({ sourceKind, examId, questions });
+  }
+
+  // 10) update-question-content
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/update-question-content") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const libraryQuestionId = Number(body.libraryQuestionId ?? 0);
+    const bankQuestionId = Number(body.bankQuestionId ?? 0);
+    const addToExamId = Number(body.addToExamId ?? 0);
+    const addToSourceKind = body.addToSourceKind === "generated" ? "generated" : "library";
+
+    const questionType = ["multiple_choice", "true_false", "short_answer", "essay"].includes(String(body.questionType))
+      ? String(body.questionType)
+      : "multiple_choice";
+    const promptTex = String(body.promptTex ?? "").trim();
+    if (!promptTex) return jsonResp({ error: "Đề bài câu hỏi không được để trống." }, 400);
+    const options = Array.isArray(body.options) ? body.options.map((x) => String(x ?? "").trim()) : [];
+    const optionsJson = JSON.stringify(options);
+    const answerTex = String(body.answerTex ?? "").trim();
+    const explanationTex = String(body.explanationTex ?? "").trim();
+    const now = Date.now();
+
+    if (addToExamId > 0 && !libraryQuestionId && !bankQuestionId) {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO bank_questions (
+            grade, lesson, question_type, level, prompt_tex, options_json,
+            answer_tex, explanation_tex, tags, status, visibility,
+            shared_stem_tex, has_casio_guide, casio_skill_codes, owner_id, created_at, updated_at
+          ) VALUES (
+            '12', 'Luyện đề tổng hợp', ${questionType}, 2, ${promptTex}, ${optionsJson},
+            ${answerTex}, ${explanationTex}, 'admin_manual_v35', 'approved', 'private',
+            '', 0, '[]', 0, ${now}, ${now}
+          )
+        `,
+      );
+      const newBankId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+      if (addToSourceKind === "library") {
+        const nextPos =
+          (dbAll<{ mx: number | null }>(
+            db,
+            sql`SELECT MAX(position) AS mx FROM library_exam_questions WHERE exam_id = ${addToExamId}`,
+          )[0]?.mx ?? 0) + 1;
+        dbRun(
+          db,
+          sql`
+            INSERT INTO library_exam_questions (
+              exam_id, position, question_type, level, prompt_tex, options_json,
+              answer_tex, explanation_tex, notes, section, shared_stem_tex, bank_question_id
+            ) VALUES (
+              ${addToExamId}, ${nextPos}, ${questionType}, 2, ${promptTex}, ${optionsJson},
+              ${answerTex}, ${explanationTex}, '', '', '', ${newBankId}
+            )
+          `,
+        );
+      } else {
+        const nextPos =
+          (dbAll<{ mx: number | null }>(
+            db,
+            sql`SELECT MAX(position) AS mx FROM generated_exam_questions WHERE exam_id = ${addToExamId}`,
+          )[0]?.mx ?? 0) + 1;
+        dbRun(
+          db,
+          sql`
+            INSERT INTO generated_exam_questions (exam_id, bank_question_id, position, option_order_json)
+            VALUES (${addToExamId}, ${newBankId}, ${nextPos}, '[0,1,2,3]')
+          `,
+        );
+      }
+      return jsonResp({ ok: true, added: true, bankQuestionId: newBankId });
+    }
+
+    if (libraryQuestionId > 0 && tableExists(db, "library_exam_questions")) {
+      dbRun(
+        db,
+        sql`
+          UPDATE library_exam_questions
+          SET question_type = ${questionType},
+              prompt_tex = ${promptTex},
+              options_json = ${optionsJson},
+              answer_tex = ${answerTex},
+              explanation_tex = ${explanationTex}
+          WHERE id = ${libraryQuestionId}
+        `,
+      );
+    }
+
+    if (bankQuestionId > 0 && tableExists(db, "bank_questions")) {
+      dbRun(
+        db,
+        sql`
+          UPDATE bank_questions
+          SET question_type = ${questionType},
+              prompt_tex = ${promptTex},
+              options_json = ${optionsJson},
+              answer_tex = ${answerTex},
+              explanation_tex = ${explanationTex},
+              updated_at = ${now}
+          WHERE id = ${bankQuestionId}
+        `,
+      );
+    }
+
+    return jsonResp({ ok: true, added: false });
+  }
+
+  // 11) upsert-question-video
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/upsert-question-video") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    let bankQuestionId = Number(body.bankQuestionId ?? 0);
+    const libraryQuestionId = Number(body.libraryQuestionId ?? 0);
+    const rawVideoUrl = String(body.videoUrl ?? "").trim();
+    const videoTitle = String(body.title ?? "").trim() || "Video thầy chữa chi tiết câu hỏi";
+    const now = Date.now();
+
+    if (!bankQuestionId && libraryQuestionId > 0 && tableExists(db, "library_exam_questions")) {
+      const lq = dbAll<Record<string, unknown>>(
+        db,
+        sql`
+          SELECT lq.*, COALESCE(le.title, '') AS exam_title, COALESCE(le.exam_type, '') AS exam_type
+          FROM library_exam_questions lq
+          LEFT JOIN library_exams le ON le.id = lq.exam_id
+          WHERE lq.id = ${libraryQuestionId}
+          LIMIT 1
+        `,
+      )[0];
+      if (!lq) return jsonResp({ error: "Không tìm thấy câu hỏi." }, 404);
+      if (lq.bank_question_id) {
+        bankQuestionId = Number(lq.bank_question_id);
+      } else {
+        const inferredGrade = inferGradeLabelFromText(String(lq.exam_title ?? ""), String(lq.exam_type ?? "")).replace(/\D+/g, "") || "12";
+        dbRun(
+          db,
+          sql`
+            INSERT INTO bank_questions (
+              grade, lesson, question_type, level, prompt_tex, options_json,
+              answer_tex, explanation_tex, tags, status, visibility,
+              shared_stem_tex, has_casio_guide, casio_skill_codes, owner_id, created_at, updated_at
+            ) VALUES (
+              ${inferredGrade}, 'Luyện đề tổng hợp', ${String(lq.question_type ?? "multiple_choice")},
+              ${Number(lq.level ?? 2)}, ${String(lq.prompt_tex ?? "")}, ${String(lq.options_json ?? "[]")},
+              ${String(lq.answer_tex ?? "")}, ${String(lq.explanation_tex ?? "")}, 'admin_video_linked',
+              'approved', 'private', ${String(lq.shared_stem_tex ?? "")}, 0, '[]', 0, ${now}, ${now}
+            )
+          `,
+        );
+        bankQuestionId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+        dbRun(
+          db,
+          sql`UPDATE library_exam_questions SET bank_question_id = ${bankQuestionId} WHERE id = ${libraryQuestionId}`,
+        );
+      }
+    }
+
+    if (!bankQuestionId) return jsonResp({ error: "Thiếu mã câu hỏi để gắn video." }, 400);
+
+    if (!rawVideoUrl) {
+      dbRun(db, sql`DELETE FROM solution_videos WHERE bank_question_id = ${bankQuestionId}`);
+      return jsonResp({ ok: true, removed: true });
+    }
+
+    const normalizedUrl = normalizeVideoUrlForStorageV35(rawVideoUrl);
+    const existingVid = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM solution_videos WHERE bank_question_id = ${bankQuestionId} ORDER BY id DESC LIMIT 1`,
+    )[0];
+
+    if (existingVid) {
+      dbRun(
+        db,
+        sql`
+          UPDATE solution_videos
+          SET title = ${videoTitle},
+              video_url = ${normalizedUrl},
+              updated_at = ${now}
+          WHERE id = ${existingVid.id}
+        `,
+      );
+    } else {
+      const qPrompt =
+        dbAll<{ prompt_tex: string }>(db, sql`SELECT prompt_tex FROM bank_questions WHERE id = ${bankQuestionId} LIMIT 1`)[0]
+          ?.prompt_tex ?? "";
+      dbRun(
+        db,
+        sql`
+          INSERT INTO solution_videos (
+            title, video_url, created_at, updated_at, kind, track, summary, question_tex, visibility, bank_question_id
+          ) VALUES (
+            ${videoTitle}, ${normalizedUrl}, ${now}, ${now}, 'solution', 'admin_cms',
+            '', ${qPrompt}, 'public', ${bankQuestionId}
+          )
+        `,
+      );
+    }
+
+    const driveId = extractGoogleDriveFileId(rawVideoUrl);
+    if (driveId) {
+      void ensureGoogleDriveMp4CachedOnDisk(standaloneDir, driveId);
+    }
+
+    return jsonResp({ ok: true, removed: false, normalizedUrl, driveCachedQueued: Boolean(driveId) });
+  }
+
+  // 12) course-lessons / upsert-lesson / delete-lesson
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/course-lessons") {
+    const courseId = Number(url.searchParams.get("courseId") ?? "0");
+    if (!courseId || !tableExists(db, "lessons")) return jsonResp({ courseId, lessons: [] });
+    const rows = dbAll<Record<string, unknown>>(
+      db,
+      sql`SELECT * FROM lessons WHERE course_id = ${courseId} ORDER BY position ASC, id ASC`,
+    );
+    const lessons = rows.map((l) => {
+      const lid = Number(l.id);
+      const basicCnt = tableExists(db, "lesson_bank_items")
+        ? dbAll<{ cnt: number }>(
+            db,
+            sql`SELECT COUNT(*) AS cnt FROM lesson_bank_items WHERE lesson_id = ${lid} AND content_tier = 'basic'`,
+          )[0]?.cnt ?? 0
+        : 0;
+      const advCnt = tableExists(db, "lesson_bank_items")
+        ? dbAll<{ cnt: number }>(
+            db,
+            sql`SELECT COUNT(*) AS cnt FROM lesson_bank_items WHERE lesson_id = ${lid} AND content_tier = 'advanced'`,
+          )[0]?.cnt ?? 0
+        : 0;
+      return {
+        id: lid,
+        position: Number(l.position ?? 0),
+        title: String(l.title ?? ""),
+        summary: String(l.summary ?? ""),
+        durationMinutes: Number(l.duration_minutes ?? 45),
+        videoUrl: String(l.video_url ?? ""),
+        videoBlobKey: String(l.video_blob_key ?? ""),
+        advancedVideoUrl: String(l.advanced_video_url ?? ""),
+        summaryPdfBlobKey: String(l.summary_pdf_blob_key ?? ""),
+        basicQuestionCount: basicCnt,
+        advancedQuestionCount: advCnt,
+      };
+    });
+    return jsonResp({ courseId, lessons });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/upsert-lesson") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const courseId = Number(body.courseId ?? 0);
+    const lessonId = Number(body.lessonId ?? 0);
+    const title = String(body.title ?? "").trim();
+    if (!courseId || title.length < 2) return jsonResp({ error: "Hãy nhập tên bài giảng (từ 2 ký tự)." }, 400);
+
+    const summary = String(body.summary ?? "").trim();
+    const durationMinutes = Math.max(1, Math.round(Number(body.durationMinutes ?? 45)));
+    const rawVideoUrl = String(body.videoUrl ?? "").trim();
+    const rawAdvVideoUrl = String(body.advancedVideoUrl ?? "").trim();
+    const videoUrl = rawVideoUrl ? normalizeVideoUrlForStorageV35(rawVideoUrl) : null;
+    const advVideoUrl = rawAdvVideoUrl ? normalizeVideoUrlForStorageV35(rawAdvVideoUrl) : null;
+    const position =
+      body.position !== undefined
+        ? Math.max(1, Math.round(Number(body.position)))
+        : (dbAll<{ mx: number | null }>(db, sql`SELECT MAX(position) AS mx FROM lessons WHERE course_id = ${courseId}`)[0]
+            ?.mx ?? 0) + 1;
+    const now = Date.now();
+
+    if (lessonId > 0) {
+      dbRun(
+        db,
+        sql`
+          UPDATE lessons
+          SET title = ${title},
+              summary = ${summary},
+              duration_minutes = ${durationMinutes},
+              position = ${position},
+              video_url = COALESCE(${videoUrl}, video_url),
+              advanced_video_url = ${advVideoUrl}
+          WHERE id = ${lessonId} AND course_id = ${courseId}
+        `,
+      );
+    } else {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO lessons (
+            course_id, title, summary, duration_minutes, video_url, advanced_video_url, position, created_at
+          ) VALUES (
+            ${courseId}, ${title}, ${summary}, ${durationMinutes}, ${videoUrl ?? ""}, ${advVideoUrl}, ${position}, ${now}
+          )
+        `,
+      );
+    }
+
+    const d1 = extractGoogleDriveFileId(rawVideoUrl);
+    if (d1) void ensureGoogleDriveMp4CachedOnDisk(standaloneDir, d1);
+    const d2 = extractGoogleDriveFileId(rawAdvVideoUrl);
+    if (d2) void ensureGoogleDriveMp4CachedOnDisk(standaloneDir, d2);
+
+    return jsonResp({ ok: true });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/delete-lesson") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const lessonId = Number(body.lessonId ?? 0);
+    if (!lessonId) return jsonResp({ error: "Thiếu lessonId." }, 400);
+    if (tableExists(db, "lesson_bank_items")) dbRun(db, sql`DELETE FROM lesson_bank_items WHERE lesson_id = ${lessonId}`);
+    dbRun(db, sql`DELETE FROM lessons WHERE id = ${lessonId}`);
+    return jsonResp({ ok: true });
+  }
+
+  // 13) upsert-bundle / delete-bundle
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/upsert-bundle") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    let bundleId = Number(body.bundleId ?? 0);
+    const title = String(body.title ?? "").trim();
+    if (title.length < 2) return jsonResp({ error: "Tên gói Combo cần từ 2 ký tự trở lên." }, 400);
+
+    const subtitle = String(body.subtitle ?? "").trim();
+    const badgeText = String(body.badgeText ?? "").trim();
+    const grade = String(body.grade ?? "Lớp 12").trim() || "Lớp 12";
+    const listPriceVnd = Math.max(10000, Math.round(Number(body.listPriceVnd ?? 498000)));
+    const priceVnd = Math.max(10000, Math.round(Number(body.priceVnd ?? 399000)));
+    const grantPlusDays = Math.max(0, Math.round(Number(body.grantPlusDays ?? 90)));
+    const isFeatured = body.isFeatured ? 1 : 0;
+    const storefrontOrder = Math.max(0, Math.round(Number(body.storefrontOrder ?? 1)));
+    const status = body.status === "published" ? "published" : "draft";
+    const items = Array.isArray(body.items)
+      ? (body.items as Array<{ courseId?: number; grantedTier?: string }>)
+      : [];
+    const now = Date.now();
+
+    if (bundleId > 0) {
+      dbRun(
+        db,
+        sql`
+          UPDATE product_bundles
+          SET title = ${title},
+              subtitle = ${subtitle},
+              badge_text = ${badgeText},
+              grade = ${grade},
+              list_price_vnd = ${listPriceVnd},
+              price_vnd = ${priceVnd},
+              grant_plus_days = ${grantPlusDays},
+              is_featured = ${isFeatured},
+              storefront_order = ${storefrontOrder},
+              status = ${status},
+              updated_at = ${now}
+          WHERE id = ${bundleId}
+        `,
+      );
+    } else {
+      const slug = slugifyBundleTitle(title);
+      dbRun(
+        db,
+        sql`
+          INSERT INTO product_bundles (
+            slug, title, subtitle, badge_text, grade, list_price_vnd, price_vnd,
+            grant_learning_mode, grant_plus_days, tripwire_credit_eligible,
+            is_featured, storefront_order, status, created_at, updated_at
+          ) VALUES (
+            ${slug}, ${title}, ${subtitle}, ${badgeText}, ${grade}, ${listPriceVnd}, ${priceVnd},
+            'roadmap', ${grantPlusDays}, 1, ${isFeatured}, ${storefrontOrder}, ${status}, ${now}, ${now}
+          )
+        `,
+      );
+      bundleId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+    }
+
+    if (bundleId > 0 && tableExists(db, "product_bundle_items")) {
+      dbRun(db, sql`DELETE FROM product_bundle_items WHERE bundle_id = ${bundleId}`);
+      for (const it of items) {
+        const cid = Number(it.courseId ?? 0);
+        if (!cid) continue;
+        const tier = it.grantedTier === "basic" ? "basic" : "advanced";
+        dbRun(
+          db,
+          sql`INSERT OR IGNORE INTO product_bundle_items (bundle_id, course_id, granted_tier) VALUES (${bundleId}, ${cid}, ${tier})`,
+        );
+      }
+    }
+
+    return jsonResp({ ok: true, bundleId });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/delete-bundle") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const bundleId = Number(body.bundleId ?? 0);
+    if (!bundleId) return jsonResp({ error: "Thiếu bundleId." }, 400);
+    dbRun(db, sql`DELETE FROM product_bundle_items WHERE bundle_id = ${bundleId}`);
+    dbRun(db, sql`DELETE FROM product_bundles WHERE id = ${bundleId}`);
+    return jsonResp({ ok: true });
+  }
+
+  // 14) update-library-exam / clean-all-library-titles / delete-promo
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/update-library-exam") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const examId = Number(body.examId ?? 0);
+    if (!examId) return jsonResp({ error: "Thiếu examId." }, 400);
+    const title = body.title !== undefined ? String(body.title).trim() : null;
+    const school = body.school !== undefined ? String(body.school).trim() : null;
+    const visibility =
+      body.visibility === "public" || body.visibility === "private" ? String(body.visibility) : null;
+    dbRun(
+      db,
+      sql`
+        UPDATE library_exams
+        SET title = COALESCE(${title}, title),
+            school = COALESCE(${school}, school),
+            visibility = COALESCE(${visibility}, visibility)
+        WHERE id = ${examId}
+      `,
+    );
+    return jsonResp({ ok: true });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/clean-all-library-titles") {
+    let cleanedCount = 0;
+    if (tableExists(db, "library_exams")) {
+      const allRows = dbAll<{ id: number; title: string }>(db, sql`SELECT id, title FROM library_exams`);
+      for (const r of allRows) {
+        const next = cleanExamDisplayTitleV35(r.title);
+        if (next && next !== r.title) {
+          dbRun(db, sql`UPDATE library_exams SET title = ${next} WHERE id = ${r.id}`);
+          cleanedCount += 1;
+        }
+      }
+    }
+    return jsonResp({ ok: true, cleanedCount });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/delete-promo") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const code = String(body.code ?? "").trim().toUpperCase();
+    if (!code) return jsonResp({ error: "Thiếu mã giảm giá." }, 400);
+    dbRun(db, sql`DELETE FROM promo_codes WHERE code = ${code}`);
+    return jsonResp({ ok: true });
+  }
+
+  // 15) grant-student-access / revoke-enrollment
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/grant-student-access") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const email = String(body.email ?? "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResp({ error: "Hãy nhập địa chỉ Email hợp lệ của học sinh." }, 400);
+    }
+    const name = String(body.name ?? "").trim() || email.split("@")[0] || "Học sinh";
+    const grade = String(body.grade ?? "12").trim() || "12";
+    const courseId = Number(body.courseId ?? 0);
+    const bundleId = Number(body.bundleId ?? 0);
+    const tier = body.tier === "basic" ? "basic" : "advanced";
+    if (!courseId && !bundleId) {
+      return jsonResp({ error: "Hãy chọn Khóa học / Gói đề hoặc Gói Combo cần cấp quyền." }, 400);
+    }
+
+    const now = Date.now();
+    let stu = dbAll<{ id: number }>(
+      db,
+      sql`SELECT id FROM students WHERE lower(email) = ${email} LIMIT 1`,
+    )[0];
+    let issuedAccessCode: string | null = null;
+
+    if (!stu) {
+      issuedAccessCode = `HS${randomBytes(3).toString("hex").toUpperCase()}`;
+      const codeHash = sha256HexLocal(issuedAccessCode);
+      dbRun(
+        db,
+        sql`
+          INSERT INTO students (
+            name, class_name, email, access_code_hash, owner_id, grade, learning_mode, created_at
+          ) VALUES (
+            ${name}, 'Cấp trực tiếp Admin', ${email}, ${codeHash}, 0, ${grade}, 'exam_only', ${now}
+          )
+        `,
+      );
+      const newSid = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+      stu = { id: newSid };
+    }
+
+    const targetCourses: Array<{ cid: number; t: string }> = [];
+    if (bundleId > 0 && tableExists(db, "product_bundle_items")) {
+      const bItems = dbAll<{ course_id: number; granted_tier: string }>(
+        db,
+        sql`SELECT course_id, granted_tier FROM product_bundle_items WHERE bundle_id = ${bundleId}`,
+      );
+      for (const bi of bItems) {
+        targetCourses.push({ cid: bi.course_id, t: bi.granted_tier === "basic" ? "basic" : "advanced" });
+      }
+    } else if (courseId > 0) {
+      targetCourses.push({ cid: courseId, t: tier });
+    }
+
+    for (const tc of targetCourses) {
+      const ex = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM course_enrollments WHERE student_id = ${stu.id} AND course_id = ${tc.cid} LIMIT 1`,
+      )[0];
+      if (ex) {
+        dbRun(
+          db,
+          sql`UPDATE course_enrollments SET enrolled_tier = ${tc.t}, upgraded_at = ${now} WHERE id = ${ex.id}`,
+        );
+      } else {
+        dbRun(
+          db,
+          sql`
+            INSERT INTO course_enrollments (
+              student_id, course_id, activation_code_id, created_at,
+              enrolled_tier, paid_amount_vnd, basic_enrolled_at, upgraded_at
+            ) VALUES (
+              ${stu.id}, ${tc.cid}, NULL, ${now}, ${tc.t}, 0,
+              ${tc.t === "basic" ? now : null}, ${tc.t === "advanced" ? now : null}
+            )
+          `,
+        );
+      }
+    }
+
+    return jsonResp({
+      ok: true,
+      studentId: stu.id,
+      email,
+      grantedCoursesCount: targetCourses.length,
+      issuedAccessCode,
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/revoke-enrollment") {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const enrollmentId = Number(body.enrollmentId ?? 0);
+    if (!enrollmentId) return jsonResp({ error: "Thiếu enrollmentId." }, 400);
+    dbRun(db, sql`DELETE FROM course_enrollments WHERE id = ${enrollmentId}`);
+    return jsonResp({ ok: true });
+  }
+
+  // 16) download-db-backup
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/download-db-backup") {
+    try {
+      dbRun(db, sql`PRAGMA wal_checkpoint(PASSIVE)`);
+    } catch {}
+    const dbCandidates = [
+      process.env.DATABASE_PATH ?? "",
+      join(standaloneDir, "app.db"),
+      join(standaloneDir, "data", "app.db"),
+      "/app/app.db",
+      "/app/data/app.db",
+      "/srv/hoc-toan/app.db",
+      "/srv/hoc-toan/data/app.db",
+    ].filter(Boolean);
+
+    for (const cand of dbCandidates) {
+      try {
+        if (existsSync(cand) && statSync(cand).isFile()) {
+          const file = Bun.file(cand);
+          const stamp = new Date().toISOString().slice(0, 10);
+          return new Response(file, {
+            status: 200,
+            headers: {
+              ...BASE_SECURITY_HEADERS,
+              "content-type": "application/x-sqlite3",
+              "content-disposition": `attachment; filename="hocgihocdi-backup-${stamp}.db"`,
+              "cache-control": "no-store",
+            },
+          });
+        }
+      } catch {}
+    }
+    return jsonResp({ error: "Không định vị được tệp app.db trên đĩa máy chủ." }, 404);
+  }
+
+  return jsonResp({ error: "CMS endpoint not found" }, 404);
 }

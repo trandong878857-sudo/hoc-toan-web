@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { MathText } from "./MathText";
 
 // Hệ thống thông báo pop-up (toast) dùng chung toàn app.
 // Mọi thao tác thêm / sửa / xóa / lưu / nộp bài… gọi toast.success(...) khi
@@ -182,7 +183,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: (id: number) =
         <button type="button" className="toast-main" onClick={handleAction} aria-label={`${item.title}${item.message ? ` — ${item.message}` : ""}. ${item.actionLabel ?? "Nhấn để xem hồ sơ"}`}>
           <span className={`toast-icon toast-icon-${item.kind}`} aria-hidden="true">{meta.icon}</span>
           <span className="toast-copy">
-            <b>{item.title}</b>
+            <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
             {item.message ? <span>{item.message}</span> : null}
             <span className="toast-action-label">{item.actionLabel ?? "Nhấn để xem hồ sơ"} <span aria-hidden="true">→</span></span>
           </span>
@@ -191,7 +192,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: (id: number) =
         <>
           <span className={`toast-icon toast-icon-${item.kind}`} aria-hidden="true">{meta.icon}</span>
           <div className="toast-copy">
-            <b>{item.title}</b>
+            <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
             {item.message ? <span>{item.message}</span> : null}
           </div>
         </>

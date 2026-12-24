@@ -130,7 +130,7 @@ function VideoCommentsDrawer({
         <header className="video-sheet-head">
           <div>
             <h3>💬 Bình luận &amp; Hỏi đáp ({comments.length})</h3>
-            <small>{item.title}</small>
+            <small>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</small>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <StudentFeedbackButton
@@ -339,7 +339,7 @@ function VideoSlideCard({
           <div className="video-feed-locked-stage">
             <span className="video-feed-reason-pill">⚡ Chuyên đề Thực chiến Plus</span>
             <h3><MathText>{item.title}</MathText></h3>
-            <p>{item.subtitle}</p>
+            <p>{typeof item.subtitle === "string" && (item.subtitle.includes("$") || item.subtitle.includes("\\")) ? <MathText>{item.subtitle}</MathText> : item.subtitle}</p>
             <div className="video-feed-locked-actions">
               {remainingFreeUnlocksToday > 0 && item.slug ? (
                 <button
@@ -369,7 +369,7 @@ function VideoSlideCard({
         ) : !shouldMountMedia || !activeUrl ? (
           <div className="video-feed-placeholder">
             <span aria-hidden="true">🎬</span>
-            <b>{item.title}</b>
+            <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
           </div>
         ) : ytUrl ? (
           <iframe
@@ -440,8 +440,8 @@ function VideoSlideCard({
             ) : null}
           </div>
 
-          <h2 className="video-feed-title">{item.title}</h2>
-          {item.subtitle ? <p className="video-feed-subtitle">{item.subtitle}</p> : null}
+          <h2 className="video-feed-title">{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</h2>
+          {item.subtitle ? <p className="video-feed-subtitle">{typeof item.subtitle === "string" && (item.subtitle.includes("$") || item.subtitle.includes("\\")) ? <MathText>{item.subtitle}</MathText> : item.subtitle}</p> : null}
 
           {(item.promptTex || item.steps580Tex || item.steps880Tex || item.tipTex) ? (
             <button
@@ -818,8 +818,8 @@ export function StudentVideoFeed({
           <section className="video-sheet-drawer">
             <header className="video-sheet-head">
               <div>
-                <h3>{detailItem.title}</h3>
-                <small>{detailItem.subtitle}</small>
+                <h3>{typeof detailItem.title === "string" && (detailItem.title.includes("$") || detailItem.title.includes("\\")) ? <MathText>{detailItem.title}</MathText> : detailItem.title}</h3>
+                <small>{typeof detailItem.subtitle === "string" && (detailItem.subtitle.includes("$") || detailItem.subtitle.includes("\\")) ? <MathText>{detailItem.subtitle}</MathText> : detailItem.subtitle}</small>
               </div>
               <button type="button" className="text-button" onClick={() => setDetailItem(null)}>
                 ✕ Đóng

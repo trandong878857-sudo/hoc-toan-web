@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MathText } from "./MathText";
 import { useMutation } from "@tanstack/react-query";
 import { api, getTeacherToken, type ApiResponse } from "./api";
 import {
@@ -533,7 +534,7 @@ export function PublicPricingPage({
                     return (
                       <article key={pkg.id} className="pricing-card">
                         <div className="pricing-card-head">
-                          {pkg.badge ? <span className="pricing-badge">{pkg.badge}</span> : null}
+                          {pkg.badge ? <span className="pricing-badge">{typeof pkg.badge === "string" && (pkg.badge.includes("$") || pkg.badge.includes("\\")) ? <MathText>{pkg.badge}</MathText> : pkg.badge}</span> : null}
                           <h3>{pkg.label}</h3>
                           <div className="pricing-amount">
                             {vnd.format(pkg.amountVnd)}
@@ -958,7 +959,7 @@ export function PublicPricingPage({
                     <dd>Chuyển khoản ngân hàng qua cổng thanh toán SePay / VietQR</dd>
                   </div>
                 </dl>
-                <p className="form-note">{selectedPlan.summary}</p>
+                <p className="form-note">{typeof selectedPlan.summary === "string" && (selectedPlan.summary.includes("$") || selectedPlan.summary.includes("\\")) ? <MathText>{selectedPlan.summary}</MathText> : selectedPlan.summary}</p>
 
                 {selectedPlan.kind === "student_plus" ? (
                   <div className="field" style={{ margin: "10px 0" }}>

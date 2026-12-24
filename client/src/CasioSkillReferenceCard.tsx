@@ -349,8 +349,8 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
     <article className="casio-twin-video-card">
       <div className="casio-twin-video-head">
         <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
-          <span className="library-chip strong">{item.topic}</span>
-          {item.badge ? <span className="library-chip">{item.badge}</span> : null}
+          <span className="library-chip strong">{typeof item.topic === "string" && (item.topic.includes("$") || item.topic.includes("\\")) ? <MathText>{item.topic}</MathText> : item.topic}</span>
+          {item.badge ? <span className="library-chip">{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span> : null}
           <span className="library-chip">🎬 {clipCount === 2 ? "2 đời máy 580 & 880" : model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
         </div>
         <div className="casio-model-tabs" role="tablist" aria-label={`Chọn đời máy cho video ${item.title}`}>
@@ -640,8 +640,8 @@ export function CasioSkillReferenceStrip({
             <div className="casio-ref-modal-head">
               <div>
                 <div className="casio-lab-card-head" style={{ marginBottom: 4 }}>
-                  <span className="library-chip strong">{activeSkill.topic}</span>
-                  {activeSkill.badge ? <span className="library-chip">{activeSkill.badge}</span> : null}
+                  <span className="library-chip strong">{typeof activeSkill.topic === "string" && (activeSkill.topic.includes("$") || activeSkill.topic.includes("\\")) ? <MathText>{activeSkill.topic}</MathText> : activeSkill.topic}</span>
+                  {activeSkill.badge ? <span className="library-chip">{typeof activeSkill.badge === "string" && (activeSkill.badge.includes("$") || activeSkill.badge.includes("\\")) ? <MathText>{activeSkill.badge}</MathText> : activeSkill.badge}</span> : null}
                 </div>
                 <h3><MathText>{activeSkill.title}</MathText></h3>
               </div>
@@ -1886,8 +1886,8 @@ export function CasioSkillsManagerPanel({
                   <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
                     <span className={`library-chip ${tierChipClass}`}>{tierChipLabel}</span>
                     {skill.grade ? <span className="library-chip">Toán {skill.grade}{skill.chapterNumber ? ` · Ch.${skill.chapterNumber}` : ""}</span> : null}
-                    <span className="library-chip">{skill.topic}</span>
-                    {skill.badge ? <span className="library-chip">{skill.badge}</span> : null}
+                    <span className="library-chip">{typeof skill.topic === "string" && (skill.topic.includes("$") || skill.topic.includes("\\")) ? <MathText>{skill.topic}</MathText> : skill.topic}</span>
+                    {skill.badge ? <span className="library-chip">{typeof skill.badge === "string" && (skill.badge.includes("$") || skill.badge.includes("\\")) ? <MathText>{skill.badge}</MathText> : skill.badge}</span> : null}
                     <span className="library-chip">🔗 {skill.linkedQuestionCount} câu tham chiếu</span>
                   </div>
                   <code className="casio-skill-code">{skill.code}</code>

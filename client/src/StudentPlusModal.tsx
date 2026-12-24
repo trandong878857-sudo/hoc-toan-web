@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
@@ -607,7 +608,7 @@ export function StudentPlusModal({
                     const perDay = Math.max(100, Math.round(pkg.amountVnd / Math.max(1, pkg.days)));
                     return (
                       <article key={pkg.id} className="student-plus-pkg-card">
-                        {pkg.badge ? <span className="student-plus-pkg-badge">{pkg.badge}</span> : null}
+                        {pkg.badge ? <span className="student-plus-pkg-badge">{typeof pkg.badge === "string" && (pkg.badge.includes("$") || pkg.badge.includes("\\")) ? <MathText>{pkg.badge}</MathText> : pkg.badge}</span> : null}
                         <h3>{pkg.label}</h3>
                         <div className="student-plus-pkg-price">{vnd.format(pkg.amountVnd)}</div>
                         <small>{pkg.days} ngày · chỉ ~{perDay.toLocaleString("vi-VN")}đ/ngày</small>

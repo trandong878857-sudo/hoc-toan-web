@@ -33,6 +33,8 @@ import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
 import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
+import { AdminSovereignStudioV35, LegalPolicyPageWithOwnerOverrideV36, OwnerFloatingStudioDockV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
+import { DedicatedOrderCheckoutPageV36, parseDedicatedCheckoutRouteV36 } from "./CheckoutSepayV34";
 import { OfflineClassAccessPanel } from "./OfflineClassAccessPanel";
 import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
 import { TeacherScoresDashboard } from "./TeacherScoresDashboard";
@@ -299,6 +301,165 @@ function TermsLinks() {
 // không trùng 2 nút — xem theme.css). Không lặp nhóm nút đăng nhập dưới
 // đoạn giới thiệu nữa (Alpha 13/12: trùng với header).
 type AuthIntent = "login" | "register";
+if (typeof document !== "undefined" && !document.getElementById("ht-v38-clean-public-header-css")) {
+  const st = document.createElement("style");
+  st.id = "ht-v38-clean-public-header-css";
+  st.textContent = `
+    .public-header.public-header-v38 {
+      position: sticky !important;
+      top: 0 !important;
+      z-index: 1100 !important;
+      overflow: visible !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 6px !important;
+      padding: 8px max(14px, calc(50% - 610px)) !important;
+      background: var(--surface) !important;
+      border-bottom: 1px solid var(--border) !important;
+    }
+    .public-header-v38 .ph-top-row-v38 {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 10px !important;
+      width: 100% !important;
+      overflow: visible !important;
+    }
+    .public-header-v38 .public-brand {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 9px !important;
+      max-width: none !important;
+      overflow: visible !important;
+      padding: 2px 0 !important;
+      flex: 0 1 auto !important;
+      min-width: 0 !important;
+    }
+    .public-header-v38 .public-brand-copy {
+      display: block !important;
+      max-width: none !important;
+      overflow: visible !important;
+    }
+    .public-header-v38 .public-brand-name {
+      display: block !important;
+      white-space: nowrap !important;
+      font-size: 1.04rem !important;
+      font-weight: 850 !important;
+      letter-spacing: -0.01em !important;
+      color: var(--text) !important;
+    }
+    .public-header-v38 .ph-right-actions-v38 {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 8px !important;
+      flex: none !important;
+      overflow: visible !important;
+      position: relative !important;
+    }
+    .public-header-v38 .public-auth-menu {
+      position: relative !important;
+      overflow: visible !important;
+    }
+    .public-header-v38 .public-login-button {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      padding: 8px 13px !important;
+      font-size: 0.88rem !important;
+      font-weight: 800 !important;
+      border-radius: 999px !important;
+      white-space: nowrap !important;
+      cursor: pointer !important;
+    }
+    .public-header-v38 .public-auth-dropdown {
+      position: absolute !important;
+      top: calc(100% + 8px) !important;
+      right: 0 !important;
+      left: auto !important;
+      z-index: 2500 !important;
+      min-width: 215px !important;
+      padding: 7px !important;
+      border-radius: 14px !important;
+      background: var(--surface, #ffffff) !important;
+      border: 1px solid var(--border, #cbd5e1) !important;
+      box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22) !important;
+      display: grid !important;
+      gap: 4px !important;
+    }
+    .public-header-v38 .public-auth-dropdown button {
+      width: 100% !important;
+      text-align: left !important;
+      padding: 11px 13px !important;
+      border-radius: 9px !important;
+      font-size: 0.93rem !important;
+      font-weight: 750 !important;
+      color: var(--text) !important;
+      background: transparent !important;
+      border: 0 !important;
+      cursor: pointer !important;
+    }
+    .public-header-v38 .public-auth-dropdown button:hover {
+      background: color-mix(in srgb, var(--accent, #0b6b4f) 12%, transparent) !important;
+    }
+    .public-header-v38 .public-nav.ph-nav-row-v38 {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: flex-start !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+      scrollbar-width: none !important;
+      -webkit-overflow-scrolling: touch !important;
+      gap: 4px !important;
+      width: 100% !important;
+      padding: 2px 0 1px !important;
+      border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent) !important;
+    }
+    .public-header-v38 .public-nav.ph-nav-row-v38::-webkit-scrollbar {
+      display: none !important;
+    }
+    .public-header-v38 .public-nav-link {
+      flex: none !important;
+      white-space: nowrap !important;
+      padding: 6px 11px !important;
+      font-size: 0.88rem !important;
+      font-weight: 700 !important;
+      border-radius: 8px !important;
+    }
+    @media (min-width: 980px) {
+      .public-header.public-header-v38 {
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 16px !important;
+        padding-top: 10px !important;
+        padding-bottom: 10px !important;
+      }
+      .public-header-v38 .ph-top-row-v38 {
+        display: contents !important;
+      }
+      .public-header-v38 .public-brand {
+        order: 1 !important;
+      }
+      .public-header-v38 .public-nav.ph-nav-row-v38 {
+        order: 2 !important;
+        width: auto !important;
+        flex: 1 1 auto !important;
+        justify-content: center !important;
+        border-top: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        gap: 6px !important;
+      }
+      .public-header-v38 .ph-right-actions-v38 {
+        order: 3 !important;
+      }
+    }
+  `;
+  document.head.appendChild(st);
+}
+
 function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasioLab, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; onShuffle?: () => void; onCasioLab?: () => void; editable?: boolean }) {
   const site = useSiteContent();
   const compliance = usePublicComplianceConfig();
@@ -344,29 +505,83 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
     }
   };
   const showNav = (key: SiteBlockKey) => editable || siteBlockInfo(blocks, key).visible;
-  const goShuffle = () => { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {} if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return <header className="public-header">
-    <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi — Học Toán Online, về trang chính">
-      <span className="public-logo" aria-hidden="true">∑</span>
-      <span className="public-brand-copy"><EditableSiteBlock blockKey="headerSub" blocks={blocks} editable={editable} as="span" className="public-brand-name" multiline={false} /></span>
-    </button>
-    <nav className="public-nav" aria-label="Menu mặt tiền">
-      {showNav("navLogin") ? (
-        <div className="public-auth-menu" ref={authMenuRef}>
-          <button type="button" className="primary public-login-button" aria-haspopup="menu" aria-expanded={authMenuOpen} onClick={() => setAuthMenuOpen((value) => !value)}><EditableSiteBlock blockKey="navLogin" blocks={blocks} editable={editable} as="span" multiline={false} /><span aria-hidden="true">▾</span></button>
-          {authMenuOpen ? <div className="public-auth-dropdown" role="menu" aria-label="Đăng nhập hoặc đăng ký">
-            <button type="button" role="menuitem" onClick={() => chooseAuth("login")}>Đăng nhập</button>
-            <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>Đăng ký</button>
-          </div> : null}
+  const goShuffle = () => {
+    try {
+      window.localStorage.setItem("ht-teacher-section", "docx-shuffle");
+      window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de");
+    } catch {}
+    if (onShuffle) {
+      onShuffle();
+    } else {
+      window.location.assign("/?teacher-register=1");
+    }
+  };
+  return (
+    <header className="public-header public-header-v38">
+      <div className="ph-top-row-v38">
+        <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi, về trang chính">
+          <span className="public-logo" aria-hidden="true">Σ</span>
+          <span className="public-brand-copy">
+            <EditableSiteBlock blockKey="headerBrand" blocks={blocks} editable={editable} as="span" className="public-brand-name" multiline={false} />
+          </span>
+        </button>
+        <div className="ph-right-actions-v38">
+          {showNav("navLogin") ? (
+            <div className="public-auth-menu" ref={authMenuRef}>
+              <button
+                type="button"
+                className="primary public-login-button"
+                aria-haspopup="menu"
+                aria-expanded={authMenuOpen}
+                onClick={() => setAuthMenuOpen((value) => !value)}
+              >
+                <EditableSiteBlock blockKey="navLogin" blocks={blocks} editable={editable} as="span" multiline={false} />
+                <span aria-hidden="true">▾</span>
+              </button>
+              {authMenuOpen ? (
+                <div className="public-auth-dropdown" role="menu" aria-label="Đăng nhập hoặc đăng ký">
+                  <button type="button" role="menuitem" onClick={() => chooseAuth("login")}>
+                    🔑 Đăng nhập (HS / GV)
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => chooseAuth("register")}>
+                    ✨ Đăng ký tài khoản mới
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <ThemeToggle />
         </div>
-      ) : null}
-      {showNav("navLibrary") ? <button type="button" className="public-nav-link" onClick={goLibrary}><EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
-      {casioVisible && showNav("navCasio") ? <button type="button" className="public-nav-link" onClick={goCasioLab}><EditableSiteBlock blockKey="navCasio" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
-      {!hideSalesUi && showNav("navCourses") ? <button type="button" className="public-nav-link" onClick={goCourses}><EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
-      {editable && showNav("navShuffle") ? <button type="button" className="public-nav-link" onClick={goShuffle}><EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={editable} as="span" multiline={false} /></button> : null}
-      {!hideSalesUi && showNav("navPricing") ? <a className="public-nav-link" href="/bang-gia"><EditableSiteBlock blockKey="navPricing" blocks={blocks} editable={editable} as="span" multiline={false} /></a> : null}
-      <ThemeToggle />
-    </nav>
-  </header>;
+      </div>
+      <nav className="public-nav ph-nav-row-v38" aria-label="Menu mặt tiền">
+        {!hideSalesUi && showNav("navCourses") ? (
+          <button type="button" className="public-nav-link" onClick={goCourses}>
+            <EditableSiteBlock blockKey="navCourses" blocks={blocks} editable={editable} as="span" multiline={false} />
+          </button>
+        ) : null}
+        {showNav("navLibrary") ? (
+          <button type="button" className="public-nav-link" onClick={goLibrary}>
+            <EditableSiteBlock blockKey="navLibrary" blocks={blocks} editable={editable} as="span" multiline={false} />
+          </button>
+        ) : null}
+        {casioVisible && showNav("navCasio") ? (
+          <button type="button" className="public-nav-link" onClick={goCasioLab}>
+            <EditableSiteBlock blockKey="navCasio" blocks={blocks} editable={editable} as="span" multiline={false} />
+          </button>
+        ) : null}
+        {showNav("navShuffle") ? (
+          <button type="button" className="public-nav-link" onClick={goShuffle}>
+            <EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={editable} as="span" multiline={false} />
+          </button>
+        ) : null}
+        {!hideSalesUi && showNav("navPricing") ? (
+          <a className="public-nav-link" href="/bang-gia">
+            <EditableSiteBlock blockKey="navPricing" blocks={blocks} editable={editable} as="span" multiline={false} />
+          </a>
+        ) : null}
+      </nav>
+    </header>
+  );
 }
 
 // Chân trang hợp nhất 1 nguồn duy nhất (LegalFooter đọc trực tiếp ComplianceConfig) —
@@ -729,7 +944,7 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) {
   const otherNews = news.filter((item) => item.status !== "pending" && item.status !== "draft");
   const renderNewsRow = (item: SiteNewsAdminItem) => { const missingSource = !item.source.trim() || !/^https?:\/\//i.test(item.sourceUrl.trim()); return <article key={item.id} className="site-admin-news-row">
     <div>
-      <b>{item.title}</b>
+      <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
       <span className={`status-pill status-${item.status}`}>{SITE_NEWS_STATUS_LABELS[item.status] ?? item.status}</span>
       {item.body ? <p>{item.body}</p> : null}
       <small>{item.source ? `Nguồn: ${item.source}` : "Chưa ghi nguồn"}{item.sourceUrl ? <> · <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a></> : null}{formatSiteDate(item.publishedAt) ? ` · ${formatSiteDate(item.publishedAt)}` : ""}</small>
@@ -865,7 +1080,7 @@ function CourseForm({ initial, onDone, isTeacher = false }: { initial?: CourseSu
         </Field>
         {isTeacher ? <p className="gate-note">Dịch vụ cơ bản không gồm đặt giá, mở bán khóa học hay mở lớp.</p>
         : <><Field label="Giá bán (VNĐ)" hint="Nhập 0 nếu muốn mở miễn phí"><input type="number" min="0" step="1000" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="399000" /></Field>
-        <Field label="Trạng thái" hint={!initial ? "Tạo bản nháp trước; sau khi có video mới có thể mở bán." : "Chỉ mở bán khi đã có ít nhất một video xem được."}><select value={status} onChange={(e) => setStatus(e.target.value as "draft" | "published")}><option value="draft">Bản nháp</option><option value="published" disabled={!initial}>Đang mở bán</option></select></Field></>}
+        <Field label="Trạng thái" hint={!initial ? "Có thể chọn Đang mở bán ngay cho Gói luyện đề hoặc lưu Bản nháp." : "Chỉ mở bán khi đã có ít nhất một video xem được."}><select value={status} onChange={(e) => setStatus(e.target.value as "draft" | "published")}><option value="draft">Bản nháp</option><option value="published">Đang mở bán</option></select></Field></>}
         <Field label={isTeacher ? "Mô tả lớp học" : "Mô tả khóa học"}><textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Học sinh sẽ đạt được gì sau khóa học?" rows={4} /></Field>
       </div>
       <button className="primary" disabled={save.isPending}>{save.isPending ? "Đang lưu…" : initial ? "Lưu thay đổi" : (isTeacher ? "Tạo lớp học" : "Tạo khóa học")}</button>
@@ -1411,7 +1626,7 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
   return (
     <section className="builder">
       <FloatingBackButton onClick={onBack}>← {isTeacher ? "Tất cả lớp học" : "Tất cả khóa học"}</FloatingBackButton>
-      <header className="course-head"><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h1>{course.title}</h1><p>{course.grade}{course.classCode ? ` · Mã lớp: ${course.classCode}` : ""}{isTeacher ? (course.priceVnd > 0 ? ` · ${money.format(course.priceVnd)}` : "") : ` · ${money.format(course.priceVnd)}`}</p></div><div className="head-actions">{course.classCode ? <button type="button" className="secondary" onClick={() => { void copyHeadCode(); }}>{copiedHead ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}<button className="secondary" onClick={() => { if (isTeacher) setEditingInfo((v) => !v); else setCourseTab("price"); }}>Sửa thông tin</button><button className="primary" onClick={onPreview}>Xem như học sinh</button></div></header>
+      <header className="course-head"><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h1>{typeof course.title === "string" && (course.title.includes("$") || course.title.includes("\\")) ? <MathText>{course.title}</MathText> : course.title}</h1><p>{course.grade}{course.classCode ? ` · Mã lớp: ${course.classCode}` : ""}{isTeacher ? (course.priceVnd > 0 ? ` · ${money.format(course.priceVnd)}` : "") : ` · ${money.format(course.priceVnd)}`}</p></div><div className="head-actions">{course.classCode ? <button type="button" className="secondary" onClick={() => { void copyHeadCode(); }}>{copiedHead ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}<button className="secondary" onClick={() => { if (isTeacher) setEditingInfo((v) => !v); else setCourseTab("price"); }}>Sửa thông tin</button><button className="primary" onClick={onPreview}>Xem như học sinh</button></div></header>
       {editingInfo && isTeacher ? <CourseForm initial={course} isTeacher={isTeacher} onDone={() => setEditingInfo(false)} /> : null}
       <nav className="bank-tabs" aria-label="Các phần của khóa học">
         {courseTabs.map((tab) => <button key={tab.key} type="button" className={courseTab === tab.key ? "active" : ""} aria-pressed={courseTab === tab.key} onClick={() => setCourseTab(tab.key)}>{tab.label}</button>)}
@@ -1423,7 +1638,7 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
       {courseTab === "lessons" ? <>
       <div className="timeline-heading"><div><span className="step-no">02</span><h2>Nội dung khóa học</h2></div><button className="primary" onClick={() => setShowLesson((v) => !v)}>{showLesson ? "Đóng" : "+ Thêm bài học"}</button></div>
       {showLesson ? <AddLessonForm courseId={course.id} courseGrade={course.grade} onAdded={() => setShowLesson(false)} /> : null}
-      {detail.data.lessons.length === 0 ? <div className="inline-empty"><b>Chưa có bài học.</b><span>Thêm video đầu tiên để tạo nhịp học cho khóa này.</span></div> : <ol className="lesson-timeline">{detail.data.lessons.map((lesson, index) => <li key={lesson.id}><div className="lesson-index">{String(index + 1).padStart(2, "0")}</div><div className="lesson-body"><div className="lesson-title-row"><div><h3>{lesson.title}</h3><p>{lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Chưa đặt thời lượng"} · {lesson.questions.length} câu hỏi</p></div><div className="lesson-actions"><button className="secondary" onClick={() => setQuestionFor(questionFor === lesson.id ? null : lesson.id)}>+ Câu hỏi</button>{deleteId === lesson.id ? <><button className="danger" onClick={() => removeLesson.mutate(lesson.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="icon-button" aria-label={`Xóa bài ${lesson.title}`} onClick={() => setDeleteId(lesson.id)}>×</button>}</div></div>{lesson.summary ? <p className="lesson-summary">{lesson.summary}</p> : null}{lesson.videoUrl ? <span className="media-ready">Video đã sẵn sàng</span> : <span className="media-missing">Chưa có video</span>}{questionFor === lesson.id ? <AddQuestionForm lessonId={lesson.id} onAdded={() => setQuestionFor(null)} /> : null}</div></li>)}</ol>}
+      {detail.data.lessons.length === 0 ? <div className="inline-empty"><b>Chưa có bài học.</b><span>Thêm video đầu tiên để tạo nhịp học cho khóa này.</span></div> : <ol className="lesson-timeline">{detail.data.lessons.map((lesson, index) => <li key={lesson.id}><div className="lesson-index">{String(index + 1).padStart(2, "0")}</div><div className="lesson-body"><div className="lesson-title-row"><div><h3>{typeof lesson.title === "string" && (lesson.title.includes("$") || lesson.title.includes("\\")) ? <MathText>{lesson.title}</MathText> : lesson.title}</h3><p>{lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Chưa đặt thời lượng"} · {lesson.questions.length} câu hỏi</p></div><div className="lesson-actions"><button className="secondary" onClick={() => setQuestionFor(questionFor === lesson.id ? null : lesson.id)}>+ Câu hỏi</button>{deleteId === lesson.id ? <><button className="danger" onClick={() => removeLesson.mutate(lesson.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="icon-button" aria-label={`Xóa bài ${lesson.title}`} onClick={() => setDeleteId(lesson.id)}>×</button>}</div></div>{lesson.summary ? <p className="lesson-summary">{typeof lesson.summary === "string" && (lesson.summary.includes("$") || lesson.summary.includes("\\")) ? <MathText>{lesson.summary}</MathText> : lesson.summary}</p> : null}{lesson.videoUrl ? <span className="media-ready">Video đã sẵn sàng</span> : <span className="media-missing">Chưa có video</span>}{questionFor === lesson.id ? <AddQuestionForm lessonId={lesson.id} onAdded={() => setQuestionFor(null)} /> : null}</div></li>)}</ol>}
       </> : null}
     </section>
   );
@@ -2020,7 +2235,7 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
         ))}
       </div>
     ) : null}
-    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>▶</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
+    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{typeof lesson.title === "string" && (lesson.title.includes("$") || lesson.title.includes("\\")) ? <MathText>{lesson.title}</MathText> : lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>▶</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{typeof activeLesson.title === "string" && (activeLesson.title.includes("$") || activeLesson.title.includes("\\")) ? <MathText>{activeLesson.title}</MathText> : activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
 }
 
 function WeakTopicChart({ topics }: { topics: StudentDashboardData["weakTopics"] }) {
@@ -2092,7 +2307,7 @@ function StudentRadar({ student }: { student: InsightStudent }) {
 
 function AnalysisReport({ analysis, onOpen }: { analysis: PhotoAnalysis; onOpen?: (courseId: number, lessonId: number) => void }) {
   const statusLabel = analysis.status === "complete" ? "Đã phân tích" : analysis.status === "partial" ? "Ảnh chưa đủ rõ" : "Không đọc được ảnh";
-  return <article className="analysis-report"><header><div><span className={`analysis-status ${analysis.status}`}>{statusLabel}</span><h4>{analysis.testName}</h4><small>{new Date(analysis.createdAt).toLocaleString("vi-VN")}{analysis.scoreText ? ` · ${analysis.scoreText}` : ""}</small></div><b>{analysis.findings.length} lỗi nhận diện</b></header><p className="analysis-summary">{analysis.summary}</p>{analysis.findings.length ? <div className="finding-list">{analysis.findings.map((finding, index) => <section key={`${finding.questionLabel}-${index}`}><div className="finding-title"><span>{finding.questionLabel || `Lỗi ${index + 1}`}</span><b>{finding.topic}</b><small>Độ tin cậy: {finding.confidence === "high" ? "cao" : finding.confidence === "medium" ? "vừa" : "thấp"}</small></div><p><strong>Bằng chứng:</strong> {finding.evidence}</p><p><strong>Nên làm:</strong> {finding.advice}</p>{onOpen && finding.recommendedCourseId && finding.recommendedLessonId ? <button className="secondary" onClick={() => onOpen(finding.recommendedCourseId ?? 0, finding.recommendedLessonId ?? 0)}>Mở bài {finding.recommendedLessonTitle}</button> : null}</section>)}</div> : null}<div className="overall-advice"><b>Lời khuyên chung</b><p>{analysis.overallAdvice}</p></div></article>;
+  return <article className="analysis-report"><header><div><span className={`analysis-status ${analysis.status}`}>{statusLabel}</span><h4>{analysis.testName}</h4><small>{new Date(analysis.createdAt).toLocaleString("vi-VN")}{analysis.scoreText ? ` · ${analysis.scoreText}` : ""}</small></div><b>{analysis.findings.length} lỗi nhận diện</b></header><p className="analysis-summary">{typeof analysis.summary === "string" && (analysis.summary.includes("$") || analysis.summary.includes("\\")) ? <MathText>{analysis.summary}</MathText> : analysis.summary}</p>{analysis.findings.length ? <div className="finding-list">{analysis.findings.map((finding, index) => <section key={`${finding.questionLabel}-${index}`}><div className="finding-title"><span>{finding.questionLabel || `Lỗi ${index + 1}`}</span><b>{typeof finding.topic === "string" && (finding.topic.includes("$") || finding.topic.includes("\\")) ? <MathText>{finding.topic}</MathText> : finding.topic}</b><small>Độ tin cậy: {finding.confidence === "high" ? "cao" : finding.confidence === "medium" ? "vừa" : "thấp"}</small></div><p><strong>Bằng chứng:</strong> {finding.evidence}</p><p><strong>Nên làm:</strong> {finding.advice}</p>{onOpen && finding.recommendedCourseId && finding.recommendedLessonId ? <button className="secondary" onClick={() => onOpen(finding.recommendedCourseId ?? 0, finding.recommendedLessonId ?? 0)}>Mở bài {finding.recommendedLessonTitle}</button> : null}</section>)}</div> : null}<div className="overall-advice"><b>Lời khuyên chung</b><p>{analysis.overallAdvice}</p></div></article>;
 }
 
 function PhotoAnalysisForm({ studentId }: { studentId: number }) {
@@ -2616,7 +2831,7 @@ function StudentProgressPanel({ student }: { student: InsightStudent }) {
       <div><span>Nhiệm vụ đã hoàn thành</span><b>{tasksDone}/{student.tasks.length}</b></div>
       <div className="progress-bar" role="img" aria-label={`Đã hoàn thành ${tasksDone} trên ${student.tasks.length} nhiệm vụ`}><i style={{ width: `${student.tasks.length ? Math.round((tasksDone / student.tasks.length) * 100) : 0}%` }} /></div>
     </div>
-    {student.videoProgress.length ? <div className="video-progress-list">{student.videoProgress.map((item) => <article key={item.videoId}><div><b>{item.title}</b><small>{item.lessonTitle ? `${item.track ? `${item.track} · ` : ""}${item.lessonTitle} · ` : item.track ? `${item.track} · ` : ""}Mở xem {item.watchCount} lần · gần nhất {formatDateTime(item.lastWatchedAt)}</small></div><span className={item.completed ? "watch-state done" : "watch-state"}>{item.completed ? "Đã xem xong" : "Đang xem"}</span></article>)}</div> : <p className="gate-note">Học sinh chưa mở video nào trong kho video.</p>}
+    {student.videoProgress.length ? <div className="video-progress-list">{student.videoProgress.map((item) => <article key={item.videoId}><div><b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b><small>{item.lessonTitle ? `${item.track ? `${item.track} · ` : ""}${item.lessonTitle} · ` : item.track ? `${item.track} · ` : ""}Mở xem {item.watchCount} lần · gần nhất {formatDateTime(item.lastWatchedAt)}</small></div><span className={item.completed ? "watch-state done" : "watch-state"}>{item.completed ? "Đã xem xong" : "Đang xem"}</span></article>)}</div> : <p className="gate-note">Học sinh chưa mở video nào trong kho video.</p>}
   </div>;
 }
 
@@ -2639,7 +2854,7 @@ function StudentTasksPanel({ student }: { student: InsightStudent }) {
     <p className="gate-note">{tasksDone}/{student.tasks.length} nhiệm vụ đã hoàn thành.</p>
     {setStatus.error ? <p className="error">{String(setStatus.error)}</p> : null}
     {removeTask.error ? <p className="error">{String(removeTask.error)}</p> : null}
-    {student.tasks.length ? <div className="task-list">{student.tasks.map((task) => { const overdue = task.status === "pending" && task.dueOn !== null && task.dueOn < today; return <article key={task.assignmentId} className={task.status === "completed" ? "task done" : "task"}><div className="task-main"><b>{task.title}</b><small>{taskKindLabels[task.kind] ?? task.kind} · {task.targetLabel}{task.dueOn ? ` · Hạn: ${new Date(`${task.dueOn}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{overdue ? " · ĐÃ QUÁ HẠN" : ""}</small>{task.instructions ? <small className="task-note">{task.instructions}</small> : null}{task.status === "completed" && task.completedAt ? <small>Hoàn thành lúc {formatDateTime(task.completedAt)}</small> : null}</div><div className="task-actions"><span className={task.status === "completed" ? "task-state done" : "task-state"}>{task.status === "completed" ? "Đã hoàn thành" : "Chưa làm"}</span><button type="button" className="secondary" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ assignmentId: task.assignmentId, status: task.status === "completed" ? "pending" : "completed" })}>{task.status === "completed" ? "Đánh dấu chưa làm" : "Đánh dấu đã làm"}</button>{deleteTaskId === task.taskId ? <><button type="button" className="danger" disabled={removeTask.isPending} onClick={() => removeTask.mutate(task.taskId)}>Xóa cho mọi học sinh được giao</button><button type="button" className="text-button" onClick={() => setDeleteTaskId(null)}>Hủy</button></> : <button type="button" className="text-button muted" onClick={() => setDeleteTaskId(task.taskId)}>Xóa nhiệm vụ</button>}</div></article>; })}</div> : <div className="chart-empty"><b>Chưa giao nhiệm vụ nào.</b><span>Dùng mẫu “Giao nhiệm vụ mới” bên dưới để giao việc xem video hoặc làm bài trắc nghiệm cho học sinh này.</span></div>}
+    {student.tasks.length ? <div className="task-list">{student.tasks.map((task) => { const overdue = task.status === "pending" && task.dueOn !== null && task.dueOn < today; return <article key={task.assignmentId} className={task.status === "completed" ? "task done" : "task"}><div className="task-main"><b>{typeof task.title === "string" && (task.title.includes("$") || task.title.includes("\\")) ? <MathText>{task.title}</MathText> : task.title}</b><small>{taskKindLabels[task.kind] ?? task.kind} · {task.targetLabel}{task.dueOn ? ` · Hạn: ${new Date(`${task.dueOn}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{overdue ? " · ĐÃ QUÁ HẠN" : ""}</small>{task.instructions ? <small className="task-note">{task.instructions}</small> : null}{task.status === "completed" && task.completedAt ? <small>Hoàn thành lúc {formatDateTime(task.completedAt)}</small> : null}</div><div className="task-actions"><span className={task.status === "completed" ? "task-state done" : "task-state"}>{task.status === "completed" ? "Đã hoàn thành" : "Chưa làm"}</span><button type="button" className="secondary" disabled={setStatus.isPending} onClick={() => setStatus.mutate({ assignmentId: task.assignmentId, status: task.status === "completed" ? "pending" : "completed" })}>{task.status === "completed" ? "Đánh dấu chưa làm" : "Đánh dấu đã làm"}</button>{deleteTaskId === task.taskId ? <><button type="button" className="danger" disabled={removeTask.isPending} onClick={() => removeTask.mutate(task.taskId)}>Xóa cho mọi học sinh được giao</button><button type="button" className="text-button" onClick={() => setDeleteTaskId(null)}>Hủy</button></> : <button type="button" className="text-button muted" onClick={() => setDeleteTaskId(task.taskId)}>Xóa nhiệm vụ</button>}</div></article>; })}</div> : <div className="chart-empty"><b>Chưa giao nhiệm vụ nào.</b><span>Dùng mẫu “Giao nhiệm vụ mới” bên dưới để giao việc xem video hoặc làm bài trắc nghiệm cho học sinh này.</span></div>}
   </div>;
 }
 
@@ -2798,7 +3013,7 @@ function PracticeSuggestionsPanel({ onAssign }: { onAssign?: (initial: AssignIni
     {suggestions.isPending ? <div className="loading">Đang tải đề luyện gợi ý…</div>
       : suggestions.error || !suggestions.data ? <p className="error">Không thể tải đề luyện gợi ý: {String(suggestions.error)}</p>
       : suggestions.data.suggestions.length ? <div className="task-list">{suggestions.data.suggestions.map((item) => <article key={item.examId} className="task">
-        <div className="task-main"><b>{item.title}</b>
+        <div className="task-main"><b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
           <small>{item.studentName} · {item.className || "Chưa đặt lớp"}{item.band ? ` · Mức ${item.band}` : ""}</small>
           <small>Yếu: {item.lesson}{item.total ? ` — sai ${item.wrong}/${item.total} (${Math.round((item.wrongRate ?? 0) * 100)}%)` : ""}{item.weakestLevel !== null ? ` · yếu nhất mức ${item.weakestLevel}` : ""}</small>
           <small>Đề nháp {item.questionCount} câu · mức {item.levels.length ? item.levels.join(", ") : "—"} · mã {item.versionCode}</small>
@@ -3046,12 +3261,12 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
         {taskAggs.length ? <>
           <div className="metric-row metrics-4"><article><span>Tổng lượt giao</span><strong>{totalAssignments}</strong></article><article><span>Đã xong</span><strong>{totalDone}</strong></article><article><span>Chưa xong</span><strong>{totalAssignments - totalDone}</strong></article><article><span>Tỉ lệ hoàn thành</span><strong>{overallRate}% ({totalDone}/{totalAssignments})</strong></article></div>
           <div className="progress-bar" role="img" aria-label={`Tỉ lệ hoàn thành nhiệm vụ chung ${overallRate}%`}><i style={{ width: `${overallRate}%` }} /></div>
-          <p className="gate-note">{slowestTask ? <>Nhiệm vụ chậm nhất: <b>{slowestTask.title}</b> — mới xong {slowestTask.done}/{slowestTask.total} ({slowestTask.total ? Math.round((slowestTask.done / slowestTask.total) * 100) : 0}%). </> : null}{bestClass && worstClass && bestClass.cls !== worstClass.cls ? <>Lớp hoàn thành cao nhất: <b>{bestClass.cls}</b> ({bestClass.done}/{bestClass.total} · {bestClass.rate}%). Lớp thấp nhất: <b>{worstClass.cls}</b> ({worstClass.done}/{worstClass.total} · {worstClass.rate}%).</> : bestClass ? <>Lớp <b>{bestClass.cls}</b>: hoàn thành {bestClass.done}/{bestClass.total} ({bestClass.rate}%).</> : null}</p>
+          <p className="gate-note">{slowestTask ? <>Nhiệm vụ chậm nhất: <b>{typeof slowestTask.title === "string" && (slowestTask.title.includes("$") || slowestTask.title.includes("\\")) ? <MathText>{slowestTask.title}</MathText> : slowestTask.title}</b> — mới xong {slowestTask.done}/{slowestTask.total} ({slowestTask.total ? Math.round((slowestTask.done / slowestTask.total) * 100) : 0}%). </> : null}{bestClass && worstClass && bestClass.cls !== worstClass.cls ? <>Lớp hoàn thành cao nhất: <b>{bestClass.cls}</b> ({bestClass.done}/{bestClass.total} · {bestClass.rate}%). Lớp thấp nhất: <b>{worstClass.cls}</b> ({worstClass.done}/{worstClass.total} · {worstClass.rate}%).</> : bestClass ? <>Lớp <b>{bestClass.cls}</b>: hoàn thành {bestClass.done}/{bestClass.total} ({bestClass.rate}%).</> : null}</p>
           {classTaskStats.length ? <div className="task-class-stats">{classTaskStats.map((item) => <div key={item.cls} className="task-class-row"><b>{item.cls}</b><span>{item.done}/{item.total} lượt xong · {item.rate}%</span><div className="progress-bar" role="img" aria-label={`${item.cls} hoàn thành ${item.rate}%`}><i style={{ width: `${item.rate}%` }} /></div></div>)}</div> : null}
         </> : <div className="chart-empty"><b>Chưa giao nhiệm vụ nào.</b><span>Bấm nút “Giao nhiệm vụ” ở đầu tab Học sinh để giao cho một em hoặc cả lớp.</span></div>}
       </section>
       {taskAggs.map((agg) => { const rate = agg.total ? Math.round((agg.done / agg.total) * 100) : 0; const overdue = agg.dueOn !== null && agg.dueOn < todayStr && agg.pending > 0; return <section className="data-panel" key={agg.taskId}>
-        <div className="panel-head"><div><h3>{agg.title}</h3><span>{taskKindLabels[agg.kind] ?? agg.kind} · Giao cho: {Array.from(agg.classes.keys()).join(", ")}{agg.dueOn ? ` · Hạn: ${new Date(`${agg.dueOn}T00:00:00`).toLocaleDateString("vi-VN")}` : " · Không đặt hạn"}{overdue ? " · ĐÃ QUÁ HẠN" : ""}</span></div><b>{agg.done}/{agg.total} xong</b></div>
+        <div className="panel-head"><div><h3>{typeof agg.title === "string" && (agg.title.includes("$") || agg.title.includes("\\")) ? <MathText>{agg.title}</MathText> : agg.title}</h3><span>{taskKindLabels[agg.kind] ?? agg.kind} · Giao cho: {Array.from(agg.classes.keys()).join(", ")}{agg.dueOn ? ` · Hạn: ${new Date(`${agg.dueOn}T00:00:00`).toLocaleDateString("vi-VN")}` : " · Không đặt hạn"}{overdue ? " · ĐÃ QUÁ HẠN" : ""}</span></div><b>{agg.done}/{agg.total} xong</b></div>
         <div className="progress-bar" role="img" aria-label={`Nhiệm vụ ${agg.title} hoàn thành ${rate}%`}><i style={{ width: `${rate}%` }} /></div>
         <p className="gate-note">Đã xong: <b>{agg.done}</b> em · Chưa xong: <b>{agg.pending}</b> em · Tỉ lệ hoàn thành: <b>{rate}% ({agg.done}/{agg.total} em)</b>{agg.classes.size > 1 ? <> · Theo lớp: {Array.from(agg.classes.entries()).map(([cls, value]) => `${cls}: ${value.done}/${value.total}`).join(" · ")}</> : null}</p>
         {agg.pendingNames.length ? <p className="gate-note">Chưa xong: {agg.pendingNames.join(", ")}</p> : <p className="gate-note">Tất cả học sinh được giao đã hoàn thành nhiệm vụ này.</p>}
@@ -3326,7 +3541,7 @@ export function StudentPushSettings({ accessCode, sessionToken }: { accessCode?:
     <div className="announcement-inbox" aria-label="Hộp thư thông báo">
       <h4>Hộp thư thông báo</h4>
       {inbox.isPending ? <p className="gate-note">Đang tải thông báo…</p>
-        : inbox.data?.announcements.length ? inbox.data.announcements.map((item) => <article key={item.id} className="rail-row"><div><b>{item.title}</b><small>{item.courseTitle} · {formatDateTime(item.createdAt)}</small><small>{item.body}</small></div></article>)
+        : inbox.data?.announcements.length ? inbox.data.announcements.map((item) => <article key={item.id} className="rail-row"><div><b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b><small>{typeof item.courseTitle === "string" && (item.courseTitle.includes("$") || item.courseTitle.includes("\\")) ? <MathText>{item.courseTitle}</MathText> : item.courseTitle} · {formatDateTime(item.createdAt)}</small><small>{item.body}</small></div></article>)
         : <p className="gate-note">Chưa có thông báo nào. Khi giáo viên gửi thông báo cho lớp, thông báo sẽ hiện tại hộp thư này (và đẩy về app điện thoại nếu em đã bật nhận thông báo).</p>}
     </div>
     {save.error ? <p className="error">{String(save.error)}</p> : null}
@@ -3673,7 +3888,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             <button type="button" className={active ? "active" : ""} aria-pressed={active} aria-current={active ? "page" : undefined} title={item.label} onClick={() => { if (item.key !== "review") setReviewVideoId(null); pickSection(item.key); }}>
               <span className="nav-rail-icon" aria-hidden="true">{item.icon}</span>
               <span className="student-nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>
-              {item.badge ? <span className="student-nav-badge">{item.badge}</span> : null}
+              {item.badge ? <span className="student-nav-badge">{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span> : null}
               {railBadgeCount(item.badge) ? <span className="nav-rail-count" aria-hidden="true">{railBadgeCount(item.badge)}</span> : null}
             </button>
           </div>;
@@ -3870,7 +4085,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
                   <button key={v.id} type="button" className="muse-feed-card" onClick={() => { openVideoInReview(v.id); setProfilePanelOpen(false); }}>
                     <span className="muse-tick" aria-hidden="true">▶</span>
                     <span className="muse-feed-copy">
-                      <b>{v.title}</b>
+                      <b>{typeof v.title === "string" && (v.title.includes("$") || v.title.includes("\\")) ? <MathText>{v.title}</MathText> : v.title}</b>
                       <small className="muse-feed-meta">♥ {v.likeCount}</small>
                     </span>
                   </button>
@@ -4669,11 +4884,13 @@ function SalesCard({ courses, onOpenSales }: { courses: { id: number; title: str
   if (onSale.length === 0) return <section className="sales-card sales-card-empty" aria-label="Khóa học đang bán"><p><b>Chưa có khóa học nào đang bán.</b><span>Xuất bản khóa học có giá để mở bán.</span></p><button type="button" className="secondary" onClick={onOpenSales}>Mở Bán khóa học / Thanh toán →</button></section>;
   const list = orders.data?.orders ?? [];
   return <section className="sales-card" aria-label="Khóa học đang bán">
-    <header><div><span>Đang mở bán</span><h2>Khóa học đang bán</h2></div><button type="button" className="secondary" onClick={onOpenSales}>Quản lý đơn →</button></header>
+    <header><div><span>Đang mở bán</span><h2>Khóa học đang bán</h2></div><button type="button" className="secondary" onClick={() => { try { sessionStorage.setItem("ht-billing-initial-tab", "course_orders"); window.dispatchEvent(new CustomEvent("ht-open-billing-tab", { detail: "course_orders" })); } catch {} onOpenSales(); }}>Quản lý đơn →</button></header>
     <div className="sales-card-rows">{onSale.map((course) => {
       const courseOrders = list.filter((order) => order.courseId === course.id);
-      const pending = courseOrders.filter((order) => order.status === "pending").length;
-      return <div key={course.id} className="sales-card-row"><div><b>{course.title}</b><small>{orders.isPending ? "Đang tải số đơn…" : orders.error ? "Không tải được số đơn" : `${courseOrders.length} đơn · ${pending} đơn chờ`}</small></div><strong>{money.format(course.priceVnd)}</strong></div>;
+      const paidCnt = courseOrders.filter((order) => order.status === "paid").length;
+      const claimedCnt = courseOrders.filter((order) => order.status === "pending" && Boolean(order.claimedPaidAt)).length;
+      const qrPreviewCnt = courseOrders.filter((order) => order.status === "pending" && !order.claimedPaidAt).length;
+      return <div key={course.id} className="sales-card-row"><div><b><MathText>{course.title}</MathText></b><small>{orders.isPending ? "Đang tải số đơn…" : orders.error ? "Không tải được số đơn" : `${paidCnt} đã thu${claimedCnt > 0 ? ` · ${claimedCnt} báo đã chuyển` : ""}${qrPreviewCnt > 0 ? ` · ${qrPreviewCnt} lượt xem QR` : ""}`}</small></div><strong>{money.format(course.priceVnd)}</strong></div>;
     })}</div>
   </section>;
 }
@@ -4725,21 +4942,66 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
     </form>
   );
 
+  const [showQrDraftPreviewsV37, setShowQrDraftPreviewsV37] = useState(false);
+  const [pruningDraftsV37, setPruningDraftsV37] = useState(false);
+  const allCourseOrdersV37 = orders.data?.orders ?? [];
+  const realOrClaimedOrdersV37 = allCourseOrdersV37.filter((o) => o.status === "paid" || Boolean(o.claimedPaidAt));
+  const qrOnlyDraftCountV37 = allCourseOrdersV37.length - realOrClaimedOrdersV37.length;
+  const visibleCourseOrdersV37 = showQrDraftPreviewsV37 ? allCourseOrdersV37 : realOrClaimedOrdersV37;
+
+  const pruneQrDraftsNowV37 = async () => {
+    if (!window.confirm(`Dọn sạch ${qrOnlyDraftCountV37} lượt chỉ mới mở xem mã VietQR (chưa chuyển khoản)? Các đơn đã thanh toán được giữ nguyên 100%.`)) return;
+    setPruningDraftsV37(true);
+    try {
+      const tk = getTeacherToken();
+      const res = await fetch("/api/docx-shuffle/admin/cms/prune-draft-orders", {
+        method: "POST",
+        credentials: "include",
+        headers: tk ? { Authorization: `Bearer ${tk}` } : {},
+      });
+      const data = (await res.json().catch(() => ({}))) as { deletedCount?: number };
+      await queryClient.invalidateQueries({ queryKey: ["orders"] });
+      await queryClient.invalidateQueries({ queryKey: ["workspace"] });
+      toast.success("Đã dọn sạch lượt mở QR nháp", `Đã xóa ${data.deletedCount ?? qrOnlyDraftCountV37} mã QR xem thử chưa chuyển khoản.`);
+    } catch (err) {
+      toast.fromError(err, "Không thể dọn mã QR nháp");
+    } finally {
+      setPruningDraftsV37(false);
+    }
+  };
+
   const courseOrdersNode = orders.isPending
     ? <div className="loading">Đang tải đơn khóa học…</div>
-    : orders.data?.orders.length
-      ? <div className="order-list">{orders.data.orders.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.expiresAt && orderItem.status === "pending" ? <small>Hết hạn: {new Date(orderItem.expiresAt).toLocaleString("vi-VN")}</small> : null}{orderItem.claimedPaidAt && orderItem.status === "pending" ? <small> · Học sinh báo đã chuyển khoản: {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b>{orderItem.courseTitle}</b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · xác nhận tay"}</span> : <button className="primary" onClick={() => markPaid.mutate(orderItem.id)}>Xác nhận đã trả</button>}</div></article>)}</div>
-      : <div className="inline-empty"><b>Chưa có đơn đăng ký khóa học.</b><span>Đơn mới sẽ xuất hiện khi học sinh đăng ký khóa đang mở bán.</span></div>;
+    : <>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 16px", marginBottom: 12, borderRadius: 12, background: "#f0fdf4", border: "1px solid #86efac", color: "#14532d", fontSize: 13.5 }}>
+          <div style={{ flex: "1 1 360px" }}>
+            <b>⚡ Mở khóa tự động 100% qua SePay (~3 giây):</b> Khi học sinh quét VietQR chuyển khoản thật, SePay tự động gạch nợ, mở khóa gói học và gửi Email biên lai — <b>thầy không cần bấm duyệt tay</b>.
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <button type="button" className="secondary" onClick={() => setShowQrDraftPreviewsV37((v) => !v)}>
+              {showQrDraftPreviewsV37 ? `Ẩn lượt chỉ mở xem QR (${qrOnlyDraftCountV37})` : `Xem cả lượt chỉ mở QR (${qrOnlyDraftCountV37})`}
+            </button>
+            {qrOnlyDraftCountV37 > 0 ? (
+              <button type="button" className="secondary" disabled={pruningDraftsV37} onClick={() => { void pruneQrDraftsNowV37(); }}>
+                {pruningDraftsV37 ? "Đang dọn…" : `🧹 Dọn ${qrOnlyDraftCountV37} QR nháp`}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {visibleCourseOrdersV37.length
+          ? <div className="order-list">{visibleCourseOrdersV37.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.status === "pending" ? (orderItem.claimedPaidAt ? <small style={{ color: "#b45309", fontWeight: 700 }}>🔔 Học sinh báo đã chuyển lúc {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : <small style={{ opacity: 0.78 }}>👁️ Mới mở xem mã QR · Chưa chuyển khoản (SePay tự duyệt khi tiền vào)</small>) : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b><MathText>{orderItem.courseTitle}</MathText></b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · duyệt thu tiền mặt"}</span> : <button type="button" className="secondary" disabled={markPaid.isPending} onClick={() => { if (window.confirm(`Chỉ dùng khi thu tiền mặt trực tiếp cho đơn ${orderItem.orderCode || "#" + orderItem.id} (chuyển khoản ngân hàng đã có SePay tự động mở khóa). Xác nhận cấp quyền học?`)) { markPaid.mutate(orderItem.id); } }}>Duyệt thu tiền mặt</button>}</div></article>)}</div>
+          : <div className="inline-empty"><b>{qrOnlyDraftCountV37 > 0 ? `Chưa có đơn chuyển khoản mới (đang ẩn ${qrOnlyDraftCountV37} lượt chỉ mở xem mã QR).` : "Chưa có đơn đăng ký khóa học."}</b><span>Khi học sinh chuyển khoản qua VietQR, đơn đã thanh toán sẽ tự động xuất hiện tại đây.</span></div>}
+      </>;
 
   return <section className="orders">
     <header className="section-head">
       <div><span className="step-no">03</span><h1>Trung tâm Quản trị Thu phí &amp; Thanh toán</h1></div>
-      <p>Quản lý tập trung Học sinh Plus, Trộn đề Giáo viên, Đơn Khóa học và cổng SePay trên một nguồn dữ liệu duy nhất.</p>
+      <p>Quản lý tập trung Học sinh Plus, Trộn đề Giáo viên, Đơn Khóa học và cổng SePay tự động trên một nguồn dữ liệu duy nhất.</p>
     </header>
     <BillingAdminCenter
       courseOrdersNode={courseOrdersNode}
       bankSettingsNode={bankSettingsNode}
-      courseOrdersCount={orders.data?.orders.length ?? 0}
+      courseOrdersCount={realOrClaimedOrdersV37.length}
     />
   </section>;
 }
@@ -4806,7 +5068,7 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
         <EditableSiteBlock blockKey="newsTitle" blocks={blocks} editable={editable} as="h2" />
         {news.length ? <div className="storefront-news-list">
           {news.map((item) => <article key={item.id} className="storefront-news-card">
-            <h3>{item.title}</h3>
+            <h3>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</h3>
             {item.body ? <p>{item.body}</p> : null}
             <small>
               {item.source ? <>Nguồn: {item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a> : item.source}</> : item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceUrl}</a> : null}
@@ -5405,7 +5667,7 @@ function AssistantQuestionDraftCard({ draft }: { draft: AssistantQuestionDraft }
 function AssistantExamReportCard({ report }: { report: NonNullable<ChatData["examReport"]> }) {
   const shownScores = report.scores.slice(0, 12);
   return <div className="assistant-draft-card">
-    <div className="assistant-draft-head"><b>Báo cáo kết quả — {report.examTitle}</b><span>Mã {report.versionCode} · {report.totalQuestions} câu</span></div>
+    <div className="assistant-draft-head"><b>Báo cáo kết quả — {typeof report.examTitle === "string" && (report.examTitle.includes("$") || report.examTitle.includes("\\")) ? <MathText>{report.examTitle}</MathText> : report.examTitle}</b><span>Mã {report.versionCode} · {report.totalQuestions} câu</span></div>
     <p className="assistant-report-stats">
       <span>Đã nộp: <b>{report.submittedCount}</b> lượt</span>
       <span>Trung bình: <b>{report.averageScore !== null ? `${report.averageScore.toFixed(2).replace(".", ",")}/10` : "—"}</b></span>
@@ -5436,7 +5698,7 @@ function AssistantTaskDraftCard({ draft }: { draft: NonNullable<ChatData["taskDr
   const emptyTargets: TaskTargets = { videos: [], exams: [], lessonQuizzes: [] };
   return <div className="assistant-draft-card">
     <div className="assistant-draft-head"><b>Nhiệm vụ nháp — chờ bạn duyệt</b>{draft.dueOn ? <span>Hạn: {draft.dueOn}</span> : null}</div>
-    <p className="assistant-draft-title">{draft.title}</p>
+    <p className="assistant-draft-title">{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}</p>
     {draft.instructions ? <p>{draft.instructions}</p> : null}
     {created ? <p className="assistant-draft-saved">✓ Đã giao cho cả lớp — xem ở tab Học sinh → Nhiệm vụ đã giao.</p>
     : showForm ? <AssignTaskForm students={insights.data?.students ?? []} targets={insights.data?.taskTargets ?? emptyTargets} initial={{ kind: "custom", title: draft.title, instructions: draft.instructions, dueOn: draft.dueOn, scope: "all" }} onDone={() => { setCreated(true); setShowForm(false); }} />
@@ -5581,7 +5843,7 @@ function BottomNav({ tabs, more }: { tabs: BottomNavItem[]; more?: { label: stri
       {more.items.map((item) => <button key={item.key} type="button" role="menuitem" className={item.active ? "active" : ""} aria-current={item.active ? "page" : undefined} onClick={() => { setMoreOpen(false); item.onSelect(); }}>
         <span className="bottom-nav-sheet-icon" aria-hidden="true">{item.icon}</span>
         <span className="bottom-nav-sheet-label">{item.label}</span>
-        {item.badge ? <span className="bottom-nav-sheet-badge">{item.badge}</span> : null}
+        {item.badge ? <span className="bottom-nav-sheet-badge">{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span> : null}
       </button>)}
     </div> : null}
     <nav className="bottom-nav" aria-label="Điều hướng chính">
@@ -5610,7 +5872,7 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
     { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
   { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
     { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
-    { key: "teacher-videos", label: "Video", hint: "Kho video bài học · bài giải", icon: navIcons.video },
+    { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", icon: navIcons.video },
     { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal} câu` : undefined, icon: navIcons.questions },
     { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
     { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
@@ -6103,7 +6365,7 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
         .filter(() => !isTeacher)
         .map((item) => <button key={item.key} type="button" className={`app-search-row${activeSection === item.key ? " active" : ""}`} aria-current={activeSection === item.key ? "page" : undefined} onClick={() => onNavigate?.(item.key)}>
         <span className="app-search-row-icon" aria-hidden="true">{item.icon}</span>
-        <span className="app-search-row-copy"><b>{item.label}</b>{item.badge ? <small>{item.badge}</small> : null}</span>
+        <span className="app-search-row-copy"><b>{item.label}</b>{item.badge ? <small>{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</small> : null}</span>
         <span className="app-search-row-arrow" aria-hidden="true">→</span>
       </button>)}
     </nav>
@@ -6131,7 +6393,7 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
             <span className="app-search-group-title">{appSearchKindLabels[kind]} · {group.length}</span>
             {group.map((result) => <button key={`${result.kind}-${result.refId}`} type="button" className="app-search-row" aria-label={`Mở ${appSearchKindLabels[kind]}: ${result.title}`} onClick={() => onOpenSearchResult(result)}>
               <span className="app-search-row-icon"><AppSearchKindIcon kind={result.kind} /></span>
-              <span className="app-search-row-copy"><b>{result.title}</b><small>{result.meta}</small></span>
+              <span className="app-search-row-copy"><b>{typeof result.title === "string" && (result.title.includes("$") || result.title.includes("\\")) ? <MathText>{result.title}</MathText> : result.title}</b><small>{result.meta}</small></span>
               <span className="app-search-row-arrow" aria-hidden="true">→</span>
             </button>)}
           </div>;
@@ -6159,6 +6421,7 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
 
 export function App() {
   const queryClient = useQueryClient();
+  useStorefrontUiConfigV35();
   const [publicRoutePath, setPublicRoutePath] = useState<string>(() => {
     try { return window.location.pathname; } catch { return "/"; }
   });
@@ -6190,8 +6453,8 @@ export function App() {
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
   // query key với màn con nên mở tab ra là có dữ liệu ngay, không tải
   // trùng) — gọi không gán biến để khỏi vướng noUnusedLocals.
-  useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), enabled: Boolean(workspace.data?.isOwner) });
-  useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}), enabled: teacherScope });
+  useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), enabled: false });
+  useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}), enabled: false });
   // Luồng chào mừng chỉ dành cho chủ sở hữu — giáo viên ngoài không đi luồng này.
   const onboarding = useQuery({ queryKey: ["teacher-onboarding"], queryFn: () => api.getTeacherOnboarding({}), enabled: Boolean(workspace.data?.isOwner) });
   // Phiên giáo viên hết hạn: máy chủ từ chối getWorkspace khi token cũ
@@ -6447,6 +6710,34 @@ export function App() {
   // Trang Bảng giá công khai (/bang-gia) và 5 trang Chính sách pháp lý (/chinh-sach/:slug):
   // truy cập trực tiếp không cần đăng nhập và không phụ thuộc trạng thái tải workspace.
   const cleanPublicRoute = publicRoutePath.replace(/\/+$/, "") || "/";
+  const dedicatedCheckoutCodeV36 = parseDedicatedCheckoutRouteV36(cleanPublicRoute);
+  if (dedicatedCheckoutCodeV36) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLibrary={() => {
+            window.location.assign("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+        />
+        <DedicatedOrderCheckoutPageV36
+          orderCode={dedicatedCheckoutCodeV36}
+          onNavigate={navigatePublicRoute}
+          onUnlockedSession={(tok, cid) => {
+            if (tok) onStudentSession(tok);
+            navigatePublicRoute("/");
+            if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
+          }}
+        />
+        {workspace.data?.isOwner ? <OwnerFloatingStudioDockV35 /> : null}
+        <SiteFooter />
+      </div>
+    );
+  }
   if (cleanPublicRoute === "/bang-gia") {
     return (
       <div className="app-shell">
@@ -6465,7 +6756,8 @@ export function App() {
     return (
       <div className="app-shell">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
-        <LegalPolicyPage slug={legalPolicySlug} onNavigate={navigatePublicRoute} />
+        <LegalPolicyPageWithOwnerOverrideV36 slug={legalPolicySlug} onNavigate={navigatePublicRoute} FallbackComponent={LegalPolicyPage} />
+        {workspace.data?.isOwner ? <OwnerFloatingStudioDockV35 /> : null}
       </div>
     );
   }
@@ -6476,6 +6768,7 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <PublicHeader
           onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")}
           onLibrary={() => {
             window.location.assign("/?library=1");
             return true;
@@ -6620,10 +6913,10 @@ export function App() {
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
-  if (!data.isOwner && !data.teacher) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
+  if ((!data.isOwner && !data.teacher) || studentLogin || studentRegister || teacherLogin) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean(data.isOwner || data.teacher)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
   // thêm thanh báo đang xem trước kèm nút thoát.
-  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền — nhấp đúp vào khối chữ để sửa tại chỗ; panel quản trị mặt tiền ở cuối trang.</span><button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={data.isOwner} /></div>;
+  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền — nhấp đúp vào khối chữ để sửa tại chỗ; panel quản trị mặt tiền ở cuối trang.</span><button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={data.isOwner} />{data.isOwner ? <OwnerFloatingStudioDockV35 /> : null}</div>;
   // Luồng chào mừng giáo viên mới: chỉ hiện khi máy chủ báo cần (hồ sơ chưa
   // hoàn tất và chưa có dữ liệu cũ, hoặc giáo viên mở lại chủ động từ menu
   // avatar). Giáo viên đã có khóa học / học sinh như hiện tại không bị bắt
@@ -6671,11 +6964,12 @@ export function App() {
       <button type="button" className={teacherSection === "studio" ? "active" : ""} aria-pressed={teacherSection === "studio"} onClick={() => pickTeacherSection("studio")}>Khóa học</button>
       <button type="button" className={teacherSection === "students" ? "active" : ""} aria-pressed={teacherSection === "students"} onClick={() => pickTeacherSection("students")}>Học sinh</button>
     </nav>}
+    {teacherSection === "studio" && !isTeacher && !selected && !creating ? <AdminSovereignStudioV35 initialTab="courses" /> : null}
     {teacherSection === "students" ? <InsightsView tab={studentTab} onTabChange={setStudentTab} focusStudentId={studentFocusId} focusSignal={studentFocusSignal} isTeacher={isTeacher} />
     : selected ? <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openPreviewCourse(selected.id)} />
     : creating ? <><button className="text-button" onClick={() => setCreating(false)}>← Quay lại</button><CourseForm isTeacher={isTeacher} onDone={(id) => { setCreating(false); openCourseDetail(id); }} /></>
     : data.courses.length === 0 ? <><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} /><EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} /></>
-        : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
+        : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{typeof course.title === "string" && (course.title.includes("$") || course.title.includes("\\")) ? <MathText>{course.title}</MathText> : course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
   </div>
     : teacherSection === "docx-shuffle" ? <DocxShufflePanel />
     : teacherSection === "scores" ? <TeacherScoresView />
@@ -6692,7 +6986,7 @@ export function App() {
       <div className={`teacher-layout${rightRailCollapsed ? " teacher-layout--wide" : ""}`}>
         <nav className="teacher-nav" aria-label="Các mảng quản trị">
           {navItems.map((item) => { const itemActive = teacherSection === item.key || (item.key === "bank-questions" && (teacherSection === "bank-lessons" || teacherSection === "bank-questions")) || (item.key === "studio" && teacherSection === "students"); return <div className="student-nav-group teacher-nav-group" key={`${item.key}-${item.label}`}>
-            <button type="button" className={itemActive ? "active" : ""} aria-pressed={itemActive} aria-current={itemActive ? "page" : undefined} title={item.label} onClick={() => pickTeacherSection(item.key)}><span className="nav-rail-icon" aria-hidden="true">{item.icon}</span><span className="student-nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>{item.badge ? <span className="student-nav-badge">{item.badge}</span> : null}{railBadgeCount(item.badge) ? <span className="nav-rail-count" aria-hidden="true">{railBadgeCount(item.badge)}</span> : null}</button>
+            <button type="button" className={itemActive ? "active" : ""} aria-pressed={itemActive} aria-current={itemActive ? "page" : undefined} title={item.label} onClick={() => pickTeacherSection(item.key)}><span className="nav-rail-icon" aria-hidden="true">{item.icon}</span><span className="student-nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>{item.badge ? <span className="student-nav-badge">{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span> : null}{railBadgeCount(item.badge) ? <span className="nav-rail-count" aria-hidden="true">{railBadgeCount(item.badge)}</span> : null}</button>
           </div>; })}
         </nav>
         <main className="teacher-center">
@@ -6718,6 +7012,6 @@ export function App() {
     </div>
     <BottomNav tabs={teacherBottomTabs} />
     <CasioDrawer />
-    {isTeacher ? null : <TeacherAssistant />}
+    {isTeacher ? null : <><TeacherAssistant /><OwnerFloatingStudioDockV35 /></>}
   </div>;
 }

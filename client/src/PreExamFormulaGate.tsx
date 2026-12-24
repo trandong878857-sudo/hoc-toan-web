@@ -230,7 +230,7 @@ export function PreExamFormulaGate({
       </div>
 
       <div className="formula-gate-prompt">
-        <small className="formula-gate-title">{card.title}</small>
+        <small className="formula-gate-title">{typeof card.title === "string" && (card.title.includes("$") || card.title.includes("\\")) ? <MathText>{card.title}</MathText> : card.title}</small>
         <MathText>{card.quizPromptTex}</MathText>
       </div>
 
@@ -276,7 +276,7 @@ export function PreExamFormulaGate({
       {feedback && !feedback.correct ? (
         <div className="formula-rescue-box" role="region" aria-label="Công thức chuẩn và mẹo nhớ">
           <div className="formula-rescue-main">
-            <b>Công thức chuẩn · {feedback.title}</b>
+            <b>Công thức chuẩn · {typeof feedback.title === "string" && (feedback.title.includes("$") || feedback.title.includes("\\")) ? <MathText>{feedback.title}</MathText> : feedback.title}</b>
             <div style={{ marginTop: 6 }}>
               {feedback.formulaRows && feedback.formulaRows.length > 0 ? (
                 <div className="formula-rows-table">

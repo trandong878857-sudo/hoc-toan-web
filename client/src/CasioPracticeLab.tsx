@@ -476,8 +476,8 @@ export function CasioPracticeLab({
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                     <span className={`library-chip ${tierBadge.cls}`}>{tierBadge.label}</span>
                     {card.grade ? <span className="library-chip">Toán {card.grade}</span> : null}
-                    <span className="library-chip strong">{card.topic}</span>
-                    {card.badge ? <span className="library-chip">{card.badge}</span> : null}
+                    <span className="library-chip strong">{typeof card.topic === "string" && (card.topic.includes("$") || card.topic.includes("\\")) ? <MathText>{card.topic}</MathText> : card.topic}</span>
+                    {card.badge ? <span className="library-chip">{typeof card.badge === "string" && (card.badge.includes("$") || card.badge.includes("\\")) ? <MathText>{card.badge}</MathText> : card.badge}</span> : null}
                   </div>
                   <ShareFrameButton
                     type="casio"

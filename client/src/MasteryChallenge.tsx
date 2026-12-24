@@ -25,6 +25,7 @@
 //     StudentMissionsSection để nút "Bắt đầu ôn lại" mở đúng đề; không
 //     truyền thì hiện hướng dẫn mở ở tab Nhiệm vụ).
 import { useState } from "react";
+import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { formatActionError, toast } from "./Toast";
@@ -104,7 +105,7 @@ function MasteryTopicsTable({ topics }: { topics: MasteryTopic[] }) {
     </tr></thead>
     <tbody>
       {groupTopics(topics).flatMap((group) => [
-        <tr key={group.title}><th colSpan={6} style={{ textAlign: "left", background: "rgba(11,107,79,.12)", fontSize: ".95rem" }}>{group.title}</th></tr>,
+        <tr key={group.title}><th colSpan={6} style={{ textAlign: "left", background: "rgba(11,107,79,.12)", fontSize: ".95rem" }}>{typeof group.title === "string" && (group.title.includes("$") || group.title.includes("\\")) ? <MathText>{group.title}</MathText> : group.title}</th></tr>,
         ...group.items.map((topic) => {
         const badge = MASTERY_BADGE[topic.level] ?? MASTERY_BADGE_FALLBACK;
         const status = !topic.sufficient
@@ -240,7 +241,7 @@ function TeacherMasteryChallenge({ studentId, studentName }: { studentId: number
           {buildResult.topics.length ? <ul className="practice-class-list">{buildResult.topics.map((item) => <li key={item.topic}>{item.topic} — lấy {item.picked}/{item.planned} câu (làm lại {item.retryCount} + mới {item.freshCount}){item.missing > 0 ? ` · THIẾU ${item.missing} câu` : ""}</li>)}</ul> : null}
         </div> : null}
         {draft ? <div style={{ marginTop: 12 }}>
-          <b>{draft.title}</b>
+          <b>{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}</b>
           <small style={{ display: "block" }}>Bài ôn nháp {draft.questionCount} câu{draft.assigned ? " · đã giao" : " · chưa giao"}{draft.published ? " · đã mở đề" : ""}</small>
           <ReviewDraftActions
             draft={draft} studentId={studentId} studentName={studentName ?? mastery.data.studentName}
@@ -287,7 +288,7 @@ function StudentMasteryChallenge({ accessCode, sessionToken, onOpenExam }: {
           }
           if (draft.assigned && draft.published) {
             return <div style={{ marginTop: 8 }}>
-              <b>{draft.title}</b>
+              <b>{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}</b>
               <small style={{ display: "block" }}>Bài ôn {draft.questionCount} câu — thầy đã giao và mở đề rồi.</small>
               {onOpenExam
                 ? <button type="button" className="primary" style={{ marginTop: 8 }} onClick={() => onOpenExam(draft.examId)}>Bắt đầu ôn lại →</button>
@@ -295,9 +296,9 @@ function StudentMasteryChallenge({ accessCode, sessionToken, onOpenExam }: {
             </div>;
           }
           if (draft.assigned) {
-            return <div className="gate-note" style={{ marginTop: 8 }}><b>{draft.title}</b> — thầy đã giao bài ôn nhưng chưa mở đề, em hỏi thầy để được mở đề nhé.</div>;
+            return <div className="gate-note" style={{ marginTop: 8 }}><b>{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}</b> — thầy đã giao bài ôn nhưng chưa mở đề, em hỏi thầy để được mở đề nhé.</div>;
           }
-          return <div className="gate-note" style={{ marginTop: 8 }}><b>{draft.title}</b> — thầy đang chuẩn bị đề ôn cho em ({draft.questionCount} câu), thầy giao xong em sẽ thấy ở nhiệm vụ.</div>;
+          return <div className="gate-note" style={{ marginTop: 8 }}><b>{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}</b> — thầy đang chuẩn bị đề ôn cho em ({draft.questionCount} câu), thầy giao xong em sẽ thấy ở nhiệm vụ.</div>;
         })()}
       </>}
   </section>;

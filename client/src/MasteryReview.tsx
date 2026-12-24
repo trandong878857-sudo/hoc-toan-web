@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { formatActionError, toast } from "./Toast";
@@ -119,7 +120,7 @@ export function MasteryReview({ mode, accessCode, sessionToken, studentId, stude
             const style = LEVEL_STYLE[topic.level] ?? LEVEL_STYLE[0];
             return <article key={topic.topic} className="task">
               <div className="task-main">
-                <b>{topic.topic}</b>{" "}
+                <b>{typeof topic.topic === "string" && (topic.topic.includes("$") || topic.topic.includes("\\")) ? <MathText>{topic.topic}</MathText> : topic.topic}</b>{" "}
                 <span style={{ ...style, padding: "2px 8px", borderRadius: 4, fontSize: 12, fontWeight: 700 }}>Mức {topic.level} · {topic.label}</span>
                 {topic.dropped ? <small>{" "}· Tụt 1 mức vì làm sai ở lần gần nhất</small> : null}
                 {topic.due ? <small>{" "}· Đến hạn ôn</small> : topic.eligible ? <small>{" "}· Ôn được rồi</small> : null}
@@ -147,13 +148,13 @@ export function MasteryReview({ mode, accessCode, sessionToken, studentId, stude
         </div> : null}
         {built && !built.ok ? <p className="error" style={{ marginTop: 8 }}>{built.message}</p> : null}
         {draft && mode === "teacher" ? <div className="gate-note" role="status" style={{ marginTop: 8 }}>
-          <b>Bài ôn nháp “{draft.title}”</b> — {draft.questionCount} câu · {draft.assigned || assigned ? "đã giao cho em" : "chưa giao"}.
+          <b>Bài ôn nháp “{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}”</b> — {draft.questionCount} câu · {draft.assigned || assigned ? "đã giao cho em" : "chưa giao"}.
           {" "}{draft.assigned || assigned ? null : <button type="button" className="primary" disabled={assign.isPending} onClick={() => assign.mutate({ examId: draft.examId, title: draft.title })} style={{ marginLeft: 8 }}>{assign.isPending ? "Đang giao…" : "Giao cho em"}</button>}
         </div> : null}
         {draft && mode === "student" ? <div className="row-actions" style={{ marginTop: 12 }}>
           {draft.assigned
             ? <button type="button" className="primary" onClick={() => { if (onRequestOpenExam) onRequestOpenExam(draft.examId); else toast.info("Bài ôn đã được giao", "Mở tab Nhiệm vụ để làm bài ôn này."); }}>Làm bài ôn →</button>
-            : <span className="gate-note">Thầy đã chuẩn bị bài ôn “{draft.title}” ({draft.questionCount} câu) nhưng chưa giao — em nhắc thầy giao nhé.</span>}
+            : <span className="gate-note">Thầy đã chuẩn bị bài ôn “{typeof draft.title === "string" && (draft.title.includes("$") || draft.title.includes("\\")) ? <MathText>{draft.title}</MathText> : draft.title}” ({draft.questionCount} câu) nhưng chưa giao — em nhắc thầy giao nhé.</span>}
         </div> : null}
         {mode === "student" && !draft && plan?.ready ? <p className="gate-note" style={{ marginTop: 12 }}>Bài ôn đã sẵn sàng theo kế hoạch trên — em nhờ thầy tạo và giao bài ôn nhé.</p> : null}
       </>}

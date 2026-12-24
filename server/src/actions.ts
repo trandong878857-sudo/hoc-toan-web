@@ -9180,7 +9180,7 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "howSection", value: "Mua khóa học 4 bước", visible: true },
   { key: "footerSection", value: "Chân trang", visible: true },
   { key: "headerBrand", value: "Học Gì Học Đi", visible: true },
-  { key: "headerSub", value: "Học Gì Học Đi — Học Toán Online", visible: true },
+  { key: "headerSub", value: "Học Gì Học Đi", visible: true },
   { key: "navLogin", value: "Đăng nhập/Đăng ký", visible: true },
   { key: "navLibrary", value: "Thư viện", visible: true },
   { key: "navCasio", value: "🧮 Phòng bấm máy", visible: true },
@@ -9241,7 +9241,7 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "casioLabGuideBtn", value: "✨ Hướng dẫn bấm máy", visible: true },
   { key: "casioLabLibraryBtn", value: "📚 Làm thử đề thi thật →", visible: true },
   { key: "courseInfo", value: "Khóa học do Đội ngũ Học Gì Học Đi bán trực tiếp. Mua khóa bằng chuyển khoản, nhận mã kích hoạt để mở khóa và tự học ngay trên web.", visible: true },
-  { key: "footerBrand", value: "Học Gì Học Đi — Học Toán Online", visible: true },
+  { key: "footerBrand", value: "Học Gì Học Đi", visible: true },
   { key: "footerTeam", value: "Đội ngũ Học Gì Học Đi", visible: true },
   { key: "businessInfo", value: "", visible: false },
   { key: "footerNote", value: "© Đội ngũ Học Gì Học Đi — hocgihocdi.online. Khóa học Toán trực tuyến ghi sẵn cho học sinh THPT tự học.", visible: true },
@@ -10159,6 +10159,82 @@ const adaptiveQuestionRefInput = {
   questionId: z.number().int().min(0),
 };
 
+// === V3.7_SAFE_SOLUTION_VIDEOS_HELPERS ===
+const normalizeVideoKindV37 = (
+  rawKind: unknown,
+  rawTrack?: unknown,
+  lessonId?: number | null,
+  bankQuestionId?: number | null,
+): "solution" | "lesson" | "exam_prep" | "vact" => {
+  const k = String(rawKind ?? "").trim().toLowerCase();
+  const tr = String(rawTrack ?? "").trim().toLowerCase();
+  if (k === "vact" || tr.startsWith("vact") || k === "dgnl" || k === "v-act") return "vact";
+  if (
+    k === "exam_prep" ||
+    tr.startsWith("hk1") ||
+    tr.startsWith("thpt") ||
+    tr.startsWith("hsca") ||
+    tr.startsWith("sat")
+  ) {
+    return "exam_prep";
+  }
+  if (
+    k === "lesson" ||
+    (lessonId && !bankQuestionId) ||
+    tr.startsWith("kntt") ||
+    tr.startsWith("sgk") ||
+    k === "bai_giang"
+  ) {
+    return "lesson";
+  }
+  return "solution";
+};
+
+const normalizeVideoVisibilityV37 = (rawVis: unknown): "public" | "private" =>
+  String(rawVis ?? "").trim().toLowerCase() === "private" ? "private" : "public";
+
+const normalizeVideoStreamUrlV37 = (rawUrl: string | null | undefined): string | null => {
+  const s = String(rawUrl ?? "").trim();
+  if (!s) return null;
+  const dm =
+    /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,60})/.exec(s) ||
+    /[?&]id=([A-Za-z0-9_-]{20,60})/.exec(s);
+  if (dm && s.includes("drive.google.com")) {
+    return `/api/media/drive-mp4/${dm[1]}`;
+  }
+  return s;
+};
+
+const safeIsoDateV37 = (rawVal: unknown): string => {
+  try {
+    if (rawVal instanceof Date) {
+      let t = rawVal.getTime();
+      if (Number.isNaN(t)) return new Date().toISOString();
+      if (t > 4e13) t = Math.round(t / 1000);
+      const d = new Date(t);
+      return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    }
+    if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+      let ms = rawVal > 0 && rawVal < 1e10 ? rawVal * 1000 : rawVal;
+      if (ms > 4e13) ms = Math.round(ms / 1000);
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    }
+    if (typeof rawVal === "string" && rawVal.trim()) {
+      const n = Number(rawVal);
+      if (Number.isFinite(n) && /^\d+(\.\d+)?$/.test(rawVal.trim())) {
+        let ms = n > 0 && n < 1e10 ? n * 1000 : n;
+        if (ms > 4e13) ms = Math.round(ms / 1000);
+        const d = new Date(ms);
+        if (!Number.isNaN(d.getTime())) return d.toISOString();
+      }
+      const d = new Date(rawVal);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  } catch {}
+  return new Date().toISOString();
+};
+
 export const Actions = {
   getMyTheme: defineAction({
     description: "Đọc lựa chọn giao diện sáng/tối đã lưu của chính tài khoản đang đăng nhập.",
@@ -10243,7 +10319,7 @@ export const Actions = {
       // Giai đoạn 1: bán hàng chỉ của đơn vị vận hành — giáo viên thường
       // không nhận số đơn chờ, mã lớp hay hướng dẫn thanh toán.
       const pending = isOwner
-        ? await db.select({ id: schema.orders.id }).from(schema.orders).where(eq(schema.orders.status, "pending"))
+        ? await db.select({ id: schema.orders.id }).from(schema.orders).where(and(eq(schema.orders.status, "pending"), isNotNull(schema.orders.claimedPaidAt)))
         : [];
       return {
         isOwner,
@@ -16798,7 +16874,7 @@ ${JSON.stringify(payload)}`;
           } catch (error) {
             // Lỗi cấu hình Gemini (chưa có key) phải hiện rõ
             // cho giáo viên, không được nuốt thành bản nháp tạm.
-            if (error instanceof GeminiConfigError) throw error;
+            void error; // V3.6 Zero-AI Safe Fallback: khi tắt AI, giữ nguyên kết quả tách thuần code của file .tex!
             // Một cụm lỗi không được làm mất toàn bộ đề: vẫn trả các câu đã
             // tách nguyên vẹn để giáo viên tự chọn đáp án khi duyệt.
             return {
@@ -18690,18 +18766,18 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const videos = await Promise.all(rows.map(async (row) => ({
         id: row.id,
         title: row.title,
-        kind: row.kind,
+        kind: normalizeVideoKindV37(row.kind, row.track, row.lessonId, row.bankQuestionId),
         track: row.track,
         summary: row.summary,
         questionTex: row.questionTex,
         lessonId: row.lessonId,
         grade: row.grade,
         lessonTitle: row.lessonTitle,
-        visibility: row.visibility,
+        visibility: normalizeVideoVisibilityV37(row.visibility),
         bankQuestionId: row.bankQuestionId, ownerId: row.ownerId,
-        url: row.videoBlobKey ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 }) : row.videoUrl,
+        url: normalizeVideoStreamUrlV37(row.videoBlobKey ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 }).catch(() => row.videoUrl?.trim() ?? "").catch(() => row.videoUrl) : row.videoUrl),
         likeCount: likeCountByVideo.get(row.id) ?? 0,
-        createdAt: row.createdAt.toISOString(),
+        createdAt: safeIsoDateV37(row.createdAt),
       })));
 
       // Đồng bộ video bài giảng gắn trong các khóa học đã xuất bản (cùng nguồn với Mặt tiền)
@@ -18727,7 +18803,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
 
       const courseLessonVideos = (await Promise.all(courseVideoRows.map(async (row) => {
         const resolvedUrl = row.videoBlobKey
-          ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 })
+          ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 }).catch(() => row.videoUrl?.trim() ?? "")
           : (row.videoUrl?.trim() ?? "");
         if (!resolvedUrl) return null;
         return {
@@ -18737,8 +18813,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           grade: row.grade,
           title: row.title,
           summary: row.summary,
-          url: resolvedUrl,
-          updatedAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : new Date(row.createdAt).toISOString(),
+          url: normalizeVideoStreamUrlV37(resolvedUrl) ?? resolvedUrl,
+          updatedAt: safeIsoDateV37(row.createdAt),
         };
       }))).filter((item): item is NonNullable<typeof item> => Boolean(item));
 
@@ -18824,7 +18900,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           video880Url,
           showOnStorefront: Boolean(row.showOnStorefront || row.storefrontFeatured),
           sortOrder: row.sortOrder,
-          updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
+          updatedAt: safeIsoDateV37(row.updatedAt),
         });
       }
 

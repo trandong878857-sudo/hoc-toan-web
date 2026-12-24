@@ -112,7 +112,7 @@ function StudentCasioSkillCard({
         <div className="casio-lab-card-head" style={{ marginBottom: 0 }}>
           {skill.grade > 0 ? <span className="library-chip strong">Toán {skill.grade}</span> : null}
           <span className={`library-chip ${tierMeta.className}`}>{tierMeta.label}</span>
-          {skill.badge ? <span className="library-chip">{skill.badge}</span> : null}
+          {skill.badge ? <span className="library-chip">{typeof skill.badge === "string" && (skill.badge.includes("$") || skill.badge.includes("\\")) ? <MathText>{skill.badge}</MathText> : skill.badge}</span> : null}
           {skill.unlockedToday ? <span className="library-chip ok">✓ Đã mở hôm nay</span> : null}
         </div>
         {!skill.locked ? (
@@ -834,7 +834,7 @@ export function CasioDrawerVideoModal({
                       className={`casio-drawer-modal-item${selected ? " is-active" : ""}`}
                       onClick={() => setSelectedCode(s.code)}
                     >
-                      <span className="casio-drawer-modal-item-title">{s.title}</span>
+                      <span className="casio-drawer-modal-item-title">{typeof s.title === "string" && (s.title.includes("$") || s.title.includes("\\")) ? <MathText>{s.title}</MathText> : s.title}</span>
                       <small>
                         {s.grade > 0 ? `Toán ${s.grade} · ` : ""}
                         {s.locked ? (s.lockReason === "plus_required" ? "🔒 Plus" : "🔒 Đăng nhập") : "✓ Mở sẵn"}

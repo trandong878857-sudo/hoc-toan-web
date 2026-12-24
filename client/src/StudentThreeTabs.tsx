@@ -748,7 +748,7 @@ export function StudentClassroomTab({
       {foundClass ? (
         <div className="join-class-found">
           <div>
-            <b>{foundClass.title}</b>
+            <b>{typeof foundClass.title === "string" && (foundClass.title.includes("$") || foundClass.title.includes("\\")) ? <MathText>{foundClass.title}</MathText> : foundClass.title}</b>
             <small>
               {foundClass.grade} · Giáo viên: {foundClass.teacherName}
             </small>
@@ -855,9 +855,9 @@ export function StudentClassroomTab({
             {classAnnouncements.slice(0, 4).map((a) => (
               <article key={a.id} className="classroom-row">
                 <div>
-                  <b>{a.title}</b>
+                  <b>{typeof a.title === "string" && (a.title.includes("$") || a.title.includes("\\")) ? <MathText>{a.title}</MathText> : a.title}</b>
                   <p>{a.body}</p>
-                  <small>{a.courseTitle}</small>
+                  <small>{typeof a.courseTitle === "string" && (a.courseTitle.includes("$") || a.courseTitle.includes("\\")) ? <MathText>{a.courseTitle}</MathText> : a.courseTitle}</small>
                 </div>
               </article>
             ))}
@@ -876,7 +876,7 @@ export function StudentClassroomTab({
             {pendingTasks.map((t) => (
               <article key={t.assignmentId} className="classroom-row">
                 <div>
-                  <b>{t.title}</b>
+                  <b>{typeof t.title === "string" && (t.title.includes("$") || t.title.includes("\\")) ? <MathText>{t.title}</MathText> : t.title}</b>
                   <small>
                     {t.targetLabel}
                     {t.dueOn ? ` · Hạn ${fmtShortDate(t.dueOn)}` : ""}
@@ -932,7 +932,7 @@ export function StudentClassroomTab({
                 onClick={() => onOpenCourse(c.id)}
               >
                 <span className="classroom-course-grade">{c.grade}</span>
-                <b>{c.title}</b>
+                <b>{typeof c.title === "string" && (c.title.includes("$") || c.title.includes("\\")) ? <MathText>{c.title}</MathText> : c.title}</b>
                 <small>{c.lessonCount} bài giảng →</small>
               </button>
             ))}
@@ -1379,7 +1379,7 @@ export function StudentReviewTab({
                           {matchingExams.map((exam) => (
                             <article key={exam.libraryExamId} className="review-exam-row">
                               <div className="review-exam-copy">
-                                <b>{exam.title}</b>
+                                <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b>
                                 <small>
                                   {[
                                     exam.isMySchool ? `⭐ ${exam.school}` : exam.school || exam.province,
@@ -1479,7 +1479,7 @@ export function StudentReviewTab({
                   >
                     <div className="review-chapter-info">
                       <span className="review-chapter-num">Chương {ch.chapterNumber}</span>
-                      <b>{ch.title}</b>
+                      <b>{typeof ch.title === "string" && (ch.title.includes("$") || ch.title.includes("\\")) ? <MathText>{ch.title}</MathText> : ch.title}</b>
                     </div>
                     <div className="review-chapter-right">
                       <div className="review-bkt-wrap" title="Mức độ nắm vững kiến thức">
@@ -1513,7 +1513,7 @@ export function StudentReviewTab({
                             return (
                               <article key={f.slug} className="review-formula-card">
                                 <div className="review-formula-head">
-                                  <b>{f.title}</b>
+                                  <b>{typeof f.title === "string" && (f.title.includes("$") || f.title.includes("\\")) ? <MathText>{f.title}</MathText> : f.title}</b>
                                   <span className={`formula-tier-badge ${tm.className}`}>
                                     {tm.label}
                                   </span>
@@ -1575,7 +1575,7 @@ export function StudentReviewTab({
                                   {v.completed ? "✓" : "▶"}
                                 </span>
                                 <div>
-                                  <b>{v.title}</b>
+                                  <b>{typeof v.title === "string" && (v.title.includes("$") || v.title.includes("\\")) ? <MathText>{v.title}</MathText> : v.title}</b>
                                   <small>
                                     {v.lessonTitle || v.summary || "Video bài học"}
                                     {v.completed ? " · Đã xem xong" : v.watched ? " · Đã xem" : ""}
@@ -1658,7 +1658,7 @@ export function StudentReviewTab({
                             {ch.practiceExams.map((ex) => (
                               <article key={ex.libraryExamId} className="review-exam-row">
                                 <div className="review-exam-copy">
-                                  <b>{ex.title}</b>
+                                  <b>{typeof ex.title === "string" && (ex.title.includes("$") || ex.title.includes("\\")) ? <MathText>{ex.title}</MathText> : ex.title}</b>
                                   <small>
                                     {[ex.examType, ex.schoolYear, `${ex.questionCount} câu`, ex.difficultyLabel]
                                       .filter(Boolean)

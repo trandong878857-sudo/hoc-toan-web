@@ -1986,6 +1986,7 @@ export function resolveBankQuestionSolutionVideos(
 // ===== 5. Danh mục Showroom Mặt tiền 3 Kệ & API Làm thử 5 câu (Chống rò rỉ câu 6..N) =====
 export interface ShowroomCourseCard {
   id: number;
+  audienceText?: string;
   title: string;
   grade: string;
   description: string;
@@ -2100,6 +2101,7 @@ export function getPublicShowroomCatalog(
       originalExamCount: origCnt || (c.product_kind === "tripwire_pack" ? 2 : c.target_segment === "vact_20" ? 20 : 10),
       twinExamCount: c.target_segment === "vact_20" ? 0 : c.target_segment === "tn_7plus" ? twinCnt : (twinCnt || (c.product_kind === "tripwire_pack" ? 2 : 10)),
       lessonCount: lessonCnt > 0 ? lessonCnt : (VERIFIED_SGK_VIDEO_COUNTS[c.target_segment] ?? 0),
+      audienceText: String((c as unknown as { audience_text?: string }).audience_text ?? ""),
       enrolledTier: enrollmentMap.get(c.id) ?? null,
     };
   });
@@ -3372,6 +3374,7 @@ export function buildDynamicRobotsTxt(origin: string): string {
     "Disallow: /api/",
     "Disallow: /sepay-webhook",
     "Disallow: /sepay-pg-ipn",
+    "Disallow: /thanh-toan/",
     "Disallow: /casio-proxy/",
     `Sitemap: ${base}/sitemap.xml`,
     "",

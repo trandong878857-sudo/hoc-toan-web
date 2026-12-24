@@ -263,7 +263,7 @@ export function SharedFrameView({
           <span className="library-chip strong">{typeLabel}</span>
           {data.grade ? <span className="library-chip">{data.grade}</span> : null}
           {data.topicName ? <span className="library-chip">{data.topicName}</span> : null}
-          {data.badge ? <span className="library-chip">{data.badge}</span> : null}
+          {data.badge ? <span className="library-chip">{typeof data.badge === "string" && (data.badge.includes("$") || data.badge.includes("\\")) ? <MathText>{data.badge}</MathText> : data.badge}</span> : null}
           {data.questionType ? (
             <span className="library-chip">{QUESTION_TYPE_LABELS[data.questionType] ?? data.questionType}</span>
           ) : null}
@@ -326,7 +326,7 @@ export function SharedFrameView({
               <div className="shared-frame-formulas">
                 {data.formulaCards.map((fc) => (
                   <div key={fc.slug} className="shared-frame-formula-item">
-                    <h3>{fc.title}</h3>
+                    <h3>{typeof fc.title === "string" && (fc.title.includes("$") || fc.title.includes("\\")) ? <MathText>{fc.title}</MathText> : fc.title}</h3>
                     <FormulaRowsTable formulaTex={fc.formulaTex} />
                     {fc.tipTex ? (
                       <div className="formula-tip-strip formula-tip-compact" style={{ marginTop: 8 }}>

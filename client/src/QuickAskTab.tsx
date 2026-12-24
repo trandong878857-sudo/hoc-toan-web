@@ -620,7 +620,7 @@ export function QuickAskTab({
                       setThreadsDrawerOpen(false);
                     }}
                   >
-                    <b>{t.title}</b>
+                    <b>{typeof t.title === "string" && (t.title.includes("$") || t.title.includes("\\")) ? <MathText>{t.title}</MathText> : t.title}</b>
                     <small>{new Date(t.updatedAt).toLocaleDateString("vi-VN")}</small>
                   </button>
                   <button
