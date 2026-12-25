@@ -14424,24 +14424,53 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      const rawSqlite = getRawSqliteFromDrizzle(db);
       const email = normalizeEmail(args.email);
       await checkPasswordLockout(ctx, email, "student");
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
       if (!student) {
         await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
         await recordPasswordFailure(ctx, email, "student");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "INVALID_CREDENTIALS",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       if (!student.passwordHash) {
         await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "NO_PASSWORD_SET",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       const check = await verifyLinkPassword(args.password, student.passwordHash);
       if (!check.ok) {
         await recordPasswordFailure(ctx, email, "student");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "INVALID_CREDENTIALS",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       await clearPasswordFailures(ctx, email, "student");
+      recordAuthAuditLog(rawSqlite, {
+        eventType: "login_password",
+        actorRole: "student",
+        accountKeyRaw: email,
+        outcome: "ok",
+        detailCode: "STUDENT_LOGIN_OK",
+      });
       try { reconcilePendingOfflineEmailGrantsForStudent(db, { studentId: student.id, email: student.email }); } catch {}
       const sessionToken = await issueStudentSession(ctx, student.id);
       return {
@@ -14795,30 +14824,75 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      const rawSqlite = getRawSqliteFromDrizzle(db);
       const email = normalizeEmail(args.email);
       await checkPasswordLockout(ctx, email, "teacher");
       const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
       if (!teacher) {
         await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
         await recordPasswordFailure(ctx, email, "teacher");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "INVALID_CREDENTIALS",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
-      if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+      if (teacher.status === "suspended") {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "ACCOUNT_SUSPENDED",
+        });
+        throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+      }
       if (!teacher.passwordHash) {
         await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "NO_PASSWORD_SET",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       const check = await verifyLinkPassword(args.password, teacher.passwordHash);
       if (!check.ok) {
         await recordPasswordFailure(ctx, email, "teacher");
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "INVALID_CREDENTIALS",
+        });
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       await clearPasswordFailures(ctx, email, "teacher");
       if (teacher.status === "pending") {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "login_password",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "ACCOUNT_PENDING_VERIFICATION",
+        });
         throw new Error(teacher.rejectReason
           ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
           : "Tài khoản giáo viên chưa xác thực email. Hãy đăng nhập bằng mã 6 số gửi về email để kích hoạt tài khoản.");
       }
+      recordAuthAuditLog(rawSqlite, {
+        eventType: "login_password",
+        actorRole: "teacher",
+        accountKeyRaw: email,
+        outcome: "ok",
+        detailCode: "TEACHER_LOGIN_OK",
+      });
       const sessionToken = await issueTeacherSession(ctx, teacher.id);
       return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status: teacher.status, hasPassword: true } };
     },

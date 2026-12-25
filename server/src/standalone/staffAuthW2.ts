@@ -32,6 +32,7 @@ import {
   verifyOwnerPassword,
   verifyOwnerSession,
 } from "./owner";
+import { recordAuthAuditLog } from "./securityW3";
 
 export const TEACHER_COOKIE_NAME = "ht-teacher-session";
 export const STUDENT_COOKIE_NAME = "ht-student-session";
@@ -1172,6 +1173,14 @@ export async function handleStaffLoginW2(opts: {
   // 1) Kiểm tra 3 tầng khóa mật khẩu bền vững SQLite trước khi băm KDF
   const preLock = checkPasswordRateLimitPreVerifyW2(opts.sqlite, opts.ip, "staff", email);
   if (preLock.blocked) {
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "login_password",
+      actorRole: "staff",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "rate_limited",
+      detailCode: preLock.code ?? "AUTH_RATE_LIMITED",
+    });
     return jsonWithSetCookies(
       { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec },
       429,
@@ -1192,11 +1201,27 @@ export async function handleStaffLoginW2(opts: {
     if (!isOwnerConfigured(opts.standaloneDir)) {
       // Vẫn chạy dummy KDF để không rò thời gian rồi trả lỗi đồng nhất (trừ khi cài đặt lần đầu qua /owner/setup)
       await runWithKdfSemaphore(() => Bun.password.verify(password, DUMMY_BCRYPT_COST10_HASH));
+      recordAuthAuditLog(opts.sqlite, {
+        eventType: "login_password",
+        actorRole: "owner",
+        accountKeyRaw: email,
+        ip: opts.ip,
+        outcome: "deny",
+        detailCode: "OWNER_NOT_CONFIGURED",
+      });
       return jsonWithSetCookies({ error: UNIFORM_INVALID_CREDENTIALS_MSG, code: "INVALID_CREDENTIALS" }, 401);
     }
     const okOwner = await runWithKdfSemaphore(() => verifyOwnerPassword(opts.standaloneDir, password));
     if (!okOwner) {
       const fail = recordPasswordFailureW2(opts.sqlite, opts.ip, "staff", email);
+      recordAuthAuditLog(opts.sqlite, {
+        eventType: "login_password",
+        actorRole: "owner",
+        accountKeyRaw: email,
+        ip: opts.ip,
+        outcome: fail.ipSprayLockedNow ? "rate_limited" : "deny",
+        detailCode: fail.ipSprayLockedNow ? "AUTH_IP_SPRAY_LOCKED" : "INVALID_CREDENTIALS",
+      });
       if (fail.ipSprayLockedNow) {
         return jsonWithSetCookies(
           {
@@ -1220,6 +1245,14 @@ export async function handleStaffLoginW2(opts: {
     }
 
     clearPasswordFailuresForIpAccountW2(opts.sqlite, opts.ip, "staff", email);
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "login_password",
+      actorRole: "owner",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "ok",
+      detailCode: "OWNER_LOGIN_OK",
+    });
     // P0-20: Thu hồi phiên Owner cũ + phiên GV cũ trên máy chủ & xoay mã 32-byte mới
     if (parsedCreds.ownerToken) {
       revokeOwnerSession(opts.standaloneDir, parsedCreds.ownerToken);
@@ -1249,6 +1282,14 @@ export async function handleStaffLoginW2(opts: {
   const okTeacher = await verifyTeacherStoredPasswordConstantCostW2(password, teacher?.passwordHash ?? null);
   if (!teacher || !okTeacher) {
     const fail = recordPasswordFailureW2(opts.sqlite, opts.ip, "staff", email);
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "login_password",
+      actorRole: "teacher",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: fail.ipSprayLockedNow ? "rate_limited" : "deny",
+      detailCode: fail.ipSprayLockedNow ? "AUTH_IP_SPRAY_LOCKED" : "INVALID_CREDENTIALS",
+    });
     if (fail.ipSprayLockedNow) {
       return jsonWithSetCookies(
         {
@@ -1274,6 +1315,14 @@ export async function handleStaffLoginW2(opts: {
   clearPasswordFailuresForIpAccountW2(opts.sqlite, opts.ip, "staff", email);
 
   if (teacher.status === "suspended") {
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "login_password",
+      actorRole: "teacher",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "deny",
+      detailCode: "ACCOUNT_SUSPENDED",
+    });
     return jsonWithSetCookies(
       {
         error: "Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.",
@@ -1283,6 +1332,14 @@ export async function handleStaffLoginW2(opts: {
     );
   }
   if (teacher.status === "pending") {
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "login_password",
+      actorRole: "teacher",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "deny",
+      detailCode: "ACCOUNT_PENDING_VERIFICATION",
+    });
     return jsonWithSetCookies(
       {
         error: teacher.rejectReason
@@ -1293,6 +1350,15 @@ export async function handleStaffLoginW2(opts: {
       403,
     );
   }
+
+  recordAuthAuditLog(opts.sqlite, {
+    eventType: "login_password",
+    actorRole: "teacher",
+    accountKeyRaw: email,
+    ip: opts.ip,
+    outcome: "ok",
+    detailCode: "TEACHER_LOGIN_OK",
+  });
 
   // P0-20 & P0-21: Thu hồi phiên Owner cũ (nếu có) + phiên GV cũ trên máy chủ, xoay token 32-byte mới và xóa chéo cookie
   if (parsedCreds.ownerToken) {
@@ -1361,6 +1427,14 @@ export async function handleStaffRequestCodeW2(opts: {
   const cdRow = readActiveRateRow(opts.sqlite, "otp_cooldown", cdKey, nowMs, REQUEST_CODE_COOLDOWN_MS);
   if (cdRow && nowMs - cdRow.window_started_at_ms < REQUEST_CODE_COOLDOWN_MS) {
     const retrySec = Math.max(1, Math.ceil((REQUEST_CODE_COOLDOWN_MS - (nowMs - cdRow.window_started_at_ms)) / 1000));
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "otp_request",
+      actorRole: "staff",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "rate_limited",
+      detailCode: "OTP_COOLDOWN_ACTIVE",
+    });
     return jsonWithSetCookies(
       {
         error: `Yêu cầu gửi mã quá nhanh. Hãy đợi ${retrySec} giây rồi thử lại.`,
@@ -1376,6 +1450,14 @@ export async function handleStaffRequestCodeW2(opts: {
   const ipOtpRow = readActiveRateRow(opts.sqlite, "otp_ip", ipHash, nowMs, AUTH_RATE_WINDOW_MS);
   if ((ipOtpRow?.failures ?? 0) >= REQUEST_CODE_IP_MAX_15M) {
     const retrySec = Math.max(1, Math.ceil((AUTH_RATE_WINDOW_MS - (nowMs - (ipOtpRow?.window_started_at_ms ?? nowMs))) / 1000));
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "otp_request",
+      actorRole: "staff",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "rate_limited",
+      detailCode: "OTP_IP_RATE_LIMITED",
+    });
     return jsonWithSetCookies(
       {
         error: "Địa chỉ mạng này đã yêu cầu quá nhiều mã xác thực. Hãy thử lại sau ít phút.",
@@ -1422,6 +1504,15 @@ export async function handleStaffRequestCodeW2(opts: {
     }
   }
 
+  recordAuthAuditLog(opts.sqlite, {
+    eventType: "otp_request",
+    actorRole: "staff",
+    accountKeyRaw: email,
+    ip: opts.ip,
+    outcome: "ok",
+    detailCode: "OTP_REQUEST_ACCEPTED",
+  });
+
   return jsonWithSetCookies(
     {
       ok: true,
@@ -1440,6 +1531,7 @@ export async function handleStaffRequestCodeW2(opts: {
  */
 export async function handleStaffVerifyCodeW2(opts: {
   req: Request;
+  ip?: string;
   standaloneDir: string;
   sqlite: Database;
   verifyTeacherOtpAction: (email: string, code: string) => Promise<{
@@ -1470,6 +1562,14 @@ export async function handleStaffVerifyCodeW2(opts: {
   }
   const ownerEmail = normalizeStaffEmailW2(process.env.OWNER_EMAIL);
   if (ownerEmail && email === ownerEmail) {
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "otp_verify",
+      actorRole: "owner",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "deny",
+      detailCode: "OWNER_OTP_DISALLOWED",
+    });
     return jsonWithSetCookies({ error: "Mã xác thực chưa đúng hoặc đã hết hạn.", code: "INVALID_OTP" }, 401);
   }
 
@@ -1484,6 +1584,14 @@ export async function handleStaffVerifyCodeW2(opts: {
     }
     const secure = staffCookieSecure();
     const expiresAt = new Date(Date.now() + STAFF_SESSION_TTL_MS);
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "otp_verify",
+      actorRole: "teacher",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "ok",
+      detailCode: "STAFF_OTP_COOKIE_ISSUED",
+    });
     return jsonWithSetCookies(
       {
         ok: true,
@@ -1498,6 +1606,14 @@ export async function handleStaffVerifyCodeW2(opts: {
       ],
     );
   } catch (err) {
+    recordAuthAuditLog(opts.sqlite, {
+      eventType: "otp_verify",
+      actorRole: "teacher",
+      accountKeyRaw: email,
+      ip: opts.ip,
+      outcome: "deny",
+      detailCode: "STAFF_OTP_VERIFY_FAILED",
+    });
     return jsonWithSetCookies(
       {
         error: err instanceof Error ? err.message : "Mã xác thực chưa đúng hoặc đã hết hạn.",
@@ -1515,11 +1631,13 @@ export async function handleStaffVerifyCodeW2(opts: {
  */
 export function handleStaffLogoutW2(opts: {
   req: Request;
+  ip?: string;
   standaloneDir: string;
   sqlite: Database;
 }): Response {
   const secure = staffCookieSecure();
   const rawCookie = opts.req.headers.get("cookie") ?? "";
+  let revokedRole: "owner" | "teacher" | "staff" = "staff";
   for (const part of rawCookie.split(";")) {
     const eqIdx = part.indexOf("=");
     if (eqIdx < 0) continue;
@@ -1527,14 +1645,31 @@ export function handleStaffLogoutW2(opts: {
     const val = part.slice(eqIdx + 1).trim();
     if (name === OWNER_COOKIE_NAME && TOKEN_HEX64_RE.test(val)) {
       revokeOwnerSession(opts.standaloneDir, val.toLowerCase());
+      revokedRole = "owner";
     } else if (name === TEACHER_COOKIE_NAME && TOKEN_HEX64_RE.test(val)) {
       revokeTeacherSessionByTokenSqliteW2(opts.sqlite, val.toLowerCase());
+      if (revokedRole === "staff") revokedRole = "teacher";
     }
   }
   const xOwner = (opts.req.headers.get("x-owner-token") ?? "").trim();
-  if (TOKEN_HEX64_RE.test(xOwner)) revokeOwnerSession(opts.standaloneDir, xOwner.toLowerCase());
+  if (TOKEN_HEX64_RE.test(xOwner)) {
+    revokeOwnerSession(opts.standaloneDir, xOwner.toLowerCase());
+    revokedRole = "owner";
+  }
   const xTeacher = (opts.req.headers.get("x-teacher-token") ?? "").trim();
-  if (TOKEN_HEX64_RE.test(xTeacher)) revokeTeacherSessionByTokenSqliteW2(opts.sqlite, xTeacher.toLowerCase());
+  if (TOKEN_HEX64_RE.test(xTeacher)) {
+    revokeTeacherSessionByTokenSqliteW2(opts.sqlite, xTeacher.toLowerCase());
+    if (revokedRole === "staff") revokedRole = "teacher";
+  }
+
+  recordAuthAuditLog(opts.sqlite, {
+    eventType: "logout",
+    actorRole: revokedRole,
+    accountKeyRaw: "staff_logout",
+    ip: opts.ip,
+    outcome: "ok",
+    detailCode: "STAFF_LOGOUT_OK",
+  });
 
   return jsonWithSetCookies(
     { ok: true },

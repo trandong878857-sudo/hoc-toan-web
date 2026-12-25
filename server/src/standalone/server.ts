@@ -367,6 +367,14 @@ async function handleActions(req: Request): Promise<Response> {
   if (isPasswordLoginAction && normalizedLoginEmail) {
     const preLock = checkPasswordRateLimitPreVerifyW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail);
     if (preLock.blocked) {
+      recordAuthAuditLog(rt.sqlite, {
+        eventType: "login_password",
+        actorRole: loginAudienceW2,
+        accountKeyRaw: normalizedLoginEmail,
+        ip,
+        outcome: "rate_limited",
+        detailCode: preLock.code ?? "AUTH_RATE_LIMITED",
+      });
       return jsonWithSetCookies(
         { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec },
         429,
@@ -440,6 +448,24 @@ async function handleActions(req: Request): Promise<Response> {
         revokeTeacherSessionByTokenSqliteW2(rt.sqlite, credGate.teacher.sessionToken);
       }
       outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
+      recordAuthAuditLog(rt.sqlite, {
+        eventType: "logout",
+        actorRole: "teacher",
+        accountKeyRaw: "teacherLogout",
+        ip,
+        outcome: "ok",
+        detailCode: "TEACHER_LOGOUT_OK",
+      });
+    } else if (name === "studentLogout") {
+      outCookies.push(buildStaffSessionClearCookie(STUDENT_COOKIE_NAME, secure));
+      recordAuthAuditLog(rt.sqlite, {
+        eventType: "logout",
+        actorRole: "student",
+        accountKeyRaw: "studentLogout",
+        ip,
+        outcome: "ok",
+        detailCode: "STUDENT_LOGOUT_OK",
+      });
     } else if (name === "revokeAllMySessions") {
       if (credGate.isOwner) {
         revokeAllOwnerSessions(STANDALONE_DIR);
@@ -447,6 +473,14 @@ async function handleActions(req: Request): Promise<Response> {
       } else if (credGate.teacher?.sessionToken) {
         outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
       }
+      recordAuthAuditLog(rt.sqlite, {
+        eventType: "logout",
+        actorRole: credGate.isOwner ? "owner" : "teacher",
+        accountKeyRaw: "revokeAllMySessions",
+        ip,
+        outcome: "ok",
+        detailCode: "REVOKE_ALL_SESSIONS_OK",
+      });
     } else if (
       name === "loginTeacherWithPassword" ||
       name === "verifyTeacherLoginCode" ||
@@ -466,12 +500,17 @@ async function handleActions(req: Request): Promise<Response> {
     } else if (
       name === "loginStudentWithPassword" ||
       name === "verifyEmailLoginCode" ||
+      name === "registerStudent" ||
       (name === "resetPasswordWithCode" && parsed.data?.audience === "student")
     ) {
-      // P0-21: Đăng nhập Học sinh cũng thu hồi & xóa sạch cookie phiên Owner / GV trên cùng trình duyệt
+      // P0-21: Đăng nhập Học sinh cũng thu hồi & xóa sạch cookie phiên Owner / GV trên cùng trình duyệt, đồng thời gắn cookie HttpOnly ht-student-session cho luồng media/PDF
       const parsedReqCreds = parseStaffCredentialsFromRequestW2(req, reqUrl);
       if (parsedReqCreds.ownerToken) revokeOwnerSession(STANDALONE_DIR, parsedReqCreds.ownerToken);
       if (parsedReqCreds.teacherToken) revokeTeacherSessionByTokenSqliteW2(rt.sqlite, parsedReqCreds.teacherToken);
+      if (typeof outData?.sessionToken === "string" && outData.sessionToken.length === 64) {
+        const expAt = new Date(Date.now() + STAFF_SESSION_TTL_MS);
+        outCookies.push(buildStaffSessionSetCookie(STUDENT_COOKIE_NAME, outData.sessionToken, expAt, secure));
+      }
       outCookies.push(buildStaffSessionClearCookie("ht-owner-session", secure));
       outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
     }
@@ -484,6 +523,14 @@ async function handleActions(req: Request): Promise<Response> {
     if (isPasswordLoginAction && normalizedLoginEmail && status === 401) {
       const fail = recordPasswordFailureW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail);
       if (fail.ipSprayLockedNow) {
+        recordAuthAuditLog(rt.sqlite, {
+          eventType: "login_password",
+          actorRole: loginAudienceW2,
+          accountKeyRaw: normalizedLoginEmail,
+          ip,
+          outcome: "rate_limited",
+          detailCode: "AUTH_IP_SPRAY_LOCKED",
+        });
         return jsonWithSetCookies(
           {
             error: "Phát hiện quá nhiều lượt đăng nhập thất bại từ địa chỉ mạng này. Hãy thử lại sau 15 phút.",
@@ -525,6 +572,14 @@ async function handleOwnerLogin(req: Request): Promise<Response> {
   const ownerAcct = normalizeStaffEmailW2(process.env.OWNER_EMAIL) || "owner@local";
   const preLock = checkPasswordRateLimitPreVerifyW2(rt.sqlite, ip, "staff", ownerAcct);
   if (preLock.blocked) {
+    recordAuthAuditLog(rt.sqlite, {
+      eventType: "login_password",
+      actorRole: "owner",
+      accountKeyRaw: ownerAcct,
+      ip,
+      outcome: "rate_limited",
+      detailCode: preLock.code ?? "AUTH_RATE_LIMITED",
+    });
     return jsonWithSetCookies(
       { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec },
       429,
@@ -538,6 +593,14 @@ async function handleOwnerLogin(req: Request): Promise<Response> {
   const ok = password.length > 0 && (await runWithKdfSemaphore(() => verifyOwnerPassword(STANDALONE_DIR, password)));
   if (!ok) {
     const fail = recordPasswordFailureW2(rt.sqlite, ip, "staff", ownerAcct);
+    recordAuthAuditLog(rt.sqlite, {
+      eventType: "login_password",
+      actorRole: "owner",
+      accountKeyRaw: ownerAcct,
+      ip,
+      outcome: fail.ipSprayLockedNow ? "rate_limited" : "deny",
+      detailCode: fail.ipSprayLockedNow ? "AUTH_IP_SPRAY_LOCKED" : "INVALID_CREDENTIALS",
+    });
     if (fail.ipSprayLockedNow) {
       return jsonWithSetCookies(
         {
@@ -553,6 +616,14 @@ async function handleOwnerLogin(req: Request): Promise<Response> {
     return json({ error: UNIFORM_INVALID_CREDENTIALS_MSG, code: "INVALID_CREDENTIALS" }, 401);
   }
   clearPasswordFailuresForIpAccountW2(rt.sqlite, ip, "staff", ownerAcct);
+  recordAuthAuditLog(rt.sqlite, {
+    eventType: "login_password",
+    actorRole: "owner",
+    accountKeyRaw: ownerAcct,
+    ip,
+    outcome: "ok",
+    detailCode: "OWNER_LOGIN_OK",
+  });
   const parsedCreds = parseStaffCredentialsFromRequestW2(req, new URL(req.url));
   if (parsedCreds.ownerToken) revokeOwnerSession(STANDALONE_DIR, parsedCreds.ownerToken);
   if (parsedCreds.teacherToken) revokeTeacherSessionByTokenSqliteW2(rt.sqlite, parsedCreds.teacherToken);
@@ -594,6 +665,7 @@ async function handleOwnerSetup(req: Request): Promise<Response> {
 async function handleOwnerLogout(req: Request): Promise<Response> {
   return handleStaffLogoutW2({
     req,
+    ip: clientIp(req),
     standaloneDir: STANDALONE_DIR,
     sqlite: rt.sqlite,
   });
@@ -2032,6 +2104,7 @@ const server = Bun.serve({
     if (req.method === "POST" && pathname === "/api/auth/staff-verify-code") {
       return handleStaffVerifyCodeW2({
         req,
+        ip: clientIp(req),
         standaloneDir: STANDALONE_DIR,
         sqlite: rt.sqlite,
         verifyTeacherOtpAction: async (email, code) => {
@@ -2043,6 +2116,7 @@ const server = Bun.serve({
     if (req.method === "POST" && pathname === "/api/auth/staff-logout") {
       return handleStaffLogoutW2({
         req,
+        ip: clientIp(req),
         standaloneDir: STANDALONE_DIR,
         sqlite: rt.sqlite,
       });
