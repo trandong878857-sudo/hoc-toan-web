@@ -1082,7 +1082,7 @@ export function resolveStudentEntitlements(
     }
   };
 
-  // (a) Kiểm tra lớp học đã duyệt trong class_memberships
+  // (a) Kiểm tra lớp học đã duyệt trong class_memberships (S4 v9.9: lớp GV ngoài owner_id > 0 KHÔNG tự nâng lên class_full toàn sàn!)
   if (tableExists(db, "class_memberships")) {
     try {
       const approved = dbAll<{ cnt: number }>(
@@ -1090,12 +1090,34 @@ export function resolveStudentEntitlements(
         sql`SELECT COUNT(*) AS cnt FROM class_memberships WHERE student_id = ${student.id} AND status = 'approved'`,
       )[0];
       enrolledClassCount = Math.max(0, Number(approved?.cnt ?? 0));
-      if (enrolledClassCount > 0) {
-        promoteTier("class_full");
+      if (enrolledClassCount > 0 && tableExists(db, "courses")) {
+        const ownerClass = dbAll<{ cnt: number }>(
+          db,
+          sql`SELECT COUNT(*) AS cnt FROM class_memberships cm INNER JOIN courses c ON c.id = cm.course_id WHERE cm.student_id = ${student.id} AND cm.status = 'approved' AND c.owner_id = 0`,
+        )[0];
+        if (Number(ownerClass?.cnt ?? 0) > 0) {
+          promoteTier("class_full");
+        }
       }
     } catch {
       // Bỏ qua
     }
+  }
+
+  // (a2) Hợp nhất đa dòng student_entitlements (Hợp đồng v9.9: MAX ai_tier trên các dòng active & còn hạn)
+  if (tableExists(db, "student_entitlements")) {
+    try {
+      const v99Rows = dbAll<{ ai_tier: string }>(
+        db,
+        sql`SELECT ai_tier FROM student_entitlements WHERE student_id = ${student.id} AND status = 'active' AND expires_at_ms > ${nowMs}`,
+      );
+      for (const r of v99Rows) {
+        const t = String(r.ai_tier ?? "").trim();
+        if (t === "exam_only" || t === "exam_pro" || t === "self_paced_plus") {
+          promoteTier(t);
+        }
+      }
+    } catch {}
   }
 
   // (b) Kiểm tra gói student_plus_subscriptions còn hạn

@@ -1,34 +1,32 @@
 #!/usr/bin/env node
-// CLI `ht` — chạy các thao tác của app Học Toán Online bằng lệnh code.
-// Cơ chế: mọi nút bấm trên giao diện web đều gọi POST /actions {action, args}
-// nên CLI chỉ là lớp vỏ mỏng gửi đúng các lệnh đó. Chạy được bằng node (>=18)
-// hoặc bun. KHÔNG sửa dữ liệu qua DB trực tiếp — mọi thay đổi đi qua action.
-//
-//   ht dang-nhap            — đăng nhập owner 1 lần, lưu cookie phiên (chmod 600)
-//   ht tron-de --ma-tran 5 --so-ma 3
-//   ht liet-ke-de           — liệt kê ma trận + đề đã tạo
-//   ht xem-de 821           — xem đề theo id hoặc mã đề (thêm --dap-an để xem đáp án)
-//   ht doi-cau --de 821 --cau 1 [--ngau-nhien | --chon <id-cau-ngan-hang>]
-//   ht tao-link-thi --de 821
-//   ht ket-qua-link <token-hoac-id-link>
-//   ht goi <ten-action> [--json '{...}']
-import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+// CLI `ht` v9.9 — Hợp đồng Thi công Kỹ thuật Toàn diện Học Gì Học Đi (hocgihocdi.online)
+// Chỉ là RPC Client mỏng gọi POST /actions qua Kernel G1..G6:
+// - 0 mở trực tiếp SQLite app.db
+// - Đã gỡ bỏ hoàn toàn HT_OWNER_PASSWORD & cấm truyền --mat-khau trên argv (lộ ps aux / history)
+// - Hỗ trợ Personal Access Token (PAT, chmod 0600, TTL <= 30d, thu hồi qua session_epoch)
+// - Mặc định che PII trên stdout; cấm tuyệt đối tự ký duyệt phiếu Bulk trên CLI
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-const VERSION = "1.0.0";
-const DEFAULT_BASE = "http://localhost:3000";
+const VERSION = "9.9.0";
+const DEFAULT_BASE = "http://127.0.0.1:3000";
 const PUBLIC_URL = "https://hocgihocdi.online";
-const SESSION_FILE = join(homedir(), ".ht-cli-session");
+const CREDENTIALS_FILE = join(homedir(), ".config", "ht", "credentials.json");
+const LEGACY_SESSION_FILE = join(homedir(), ".ht-cli-session");
 const COOKIE_NAME = "ht-owner-session";
 
-// ---------------------------------------------------------------------------
-// Tiện ích nhỏ
-// ---------------------------------------------------------------------------
 function fail(message, hint) {
   console.error(`Lỗi: ${message}`);
   if (hint) console.error(hint);
   process.exit(1);
+}
+
+function maskEmailPii(raw) {
+  return String(raw).replace(
+    /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g,
+    "$1***@$2",
+  );
 }
 
 function parseArgs(argv) {
@@ -36,6 +34,12 @@ function parseArgs(argv) {
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === "--mat-khau" || arg.startsWith("--mat-khau=")) {
+      fail(
+        "FORBIDDEN_ARGV_SECRET: Cấm truyền --mat-khau trên dòng lệnh (lộ qua ps aux và lịch sử shell).",
+        "Hãy dùng --hoi-mat-khau-link để nhập ẩn trên terminal hoặc --mat-khau-stdin.",
+      );
+    }
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       if (eq >= 0) {
@@ -68,54 +72,60 @@ function flagInt(flags, name, fallback) {
   return n;
 }
 
-// ---------------------------------------------------------------------------
-// Phiên đăng nhập owner (cookie ht-owner-session, lưu chmod 600)
-// ---------------------------------------------------------------------------
-function loadSession() {
-  try {
-    if (!existsSync(SESSION_FILE)) return null;
-    const data = JSON.parse(readFileSync(SESSION_FILE, "utf-8"));
-    if (!data?.token) return null;
-    if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) return null;
-    return data;
-  } catch {
-    return null;
+function loadCredentials() {
+  for (const file of [CREDENTIALS_FILE, LEGACY_SESSION_FILE]) {
+    try {
+      if (!existsSync(file)) continue;
+      const data = JSON.parse(readFileSync(file, "utf-8"));
+      if (!data?.token && !data?.pat) continue;
+      if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) continue;
+      return data;
+    } catch {
+      // bỏ qua file hỏng
+    }
+  }
+  return null;
+}
+
+function saveCredentials(payload) {
+  mkdirSync(dirname(CREDENTIALS_FILE), { recursive: true, mode: 0o700 });
+  const tmp = `${CREDENTIALS_FILE}.tmp-${process.pid}`;
+  writeFileSync(
+    tmp,
+    JSON.stringify({ ...payload, savedAt: new Date().toISOString() }, null, 2),
+    { mode: 0o600 },
+  );
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, CREDENTIALS_FILE);
+  chmodSync(CREDENTIALS_FILE, 0o600);
+}
+
+function clearCredentials() {
+  for (const file of [CREDENTIALS_FILE, LEGACY_SESSION_FILE]) {
+    try {
+      if (existsSync(file)) unlinkSync(file);
+    } catch {}
   }
 }
 
-function saveSession(token, expiresAt) {
-  const tmp = `${SESSION_FILE}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify({ token, expiresAt, savedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  // Ghi đè nguyên tử: đổi tên thay vì ghi trực tiếp lên file cũ.
-  renameSync(tmp, SESSION_FILE);
-  chmodSync(SESSION_FILE, 0o600);
+function authHeaders() {
+  const cred = loadCredentials();
+  const headers = {};
+  if (cred?.token) headers.cookie = `${COOKIE_NAME}=${cred.token}`;
+  if (cred?.pat) headers.authorization = `Bearer ${cred.pat}`;
+  return headers;
 }
 
-function clearSession() {
-  try {
-    if (existsSync(SESSION_FILE)) unlinkSync(SESSION_FILE);
-  } catch { /* bỏ qua */ }
-}
-
-function cookieHeader() {
-  const session = loadSession();
-  return session ? `${COOKIE_NAME}=${session.token}` : null;
-}
-
-// Hỏi mật khẩu không hiện chữ ra màn hình. Chỉ chạy được trong terminal;
-// nếu stdin không phải terminal thì đọc HT_OWNER_PASSWORD (phương án dự phòng).
-async function promptPassword(label) {
+// Đã gỡ bỏ hoàn toàn HT_OWNER_PASSWORD theo Hợp đồng v9.9 Điều 5!
+async function promptHiddenInput(label) {
   if (!process.stdin.isTTY) {
-    const fromEnv = process.env.HT_OWNER_PASSWORD;
-    if (fromEnv) return fromEnv;
-    fail("Không đọc được mật khẩu: hãy chạy trong terminal (hoặc đặt biến HT_OWNER_PASSWORD).");
+    fail("Không đọc được thông tin bí mật: bắt buộc nhập trực tiếp trên TTY (HT_OWNER_PASSWORD đã bị vô hiệu hóa vĩnh viễn).");
   }
   process.stdout.write(label);
   const stdin = process.stdin;
   stdin.setRawMode(true);
   stdin.resume();
-  let password = "";
+  let secret = "";
   return await new Promise((resolve) => {
     const cleanup = () => {
       stdin.setRawMode(false);
@@ -127,38 +137,34 @@ async function promptPassword(label) {
         if (ch === "\n" || ch === "\r") {
           cleanup();
           process.stdout.write("\n");
-          resolve(password);
+          resolve(secret);
           return;
         }
-        if (ch === "\u0003") { // Ctrl+C
+        if (ch === "\u0003") {
           cleanup();
           process.stdout.write("\n");
           process.exit(130);
         }
-        if (ch === "\u007f") { // Backspace
-          password = password.slice(0, -1);
+        if (ch === "\u007f") {
+          secret = secret.slice(0, -1);
           continue;
         }
-        password += ch;
+        secret += ch;
       }
     };
     stdin.on("data", onData);
   });
 }
 
-// ---------------------------------------------------------------------------
-// Gọi server
-// ---------------------------------------------------------------------------
 function baseUrl(flags) {
   return (flags.base || process.env.HT_BASE || DEFAULT_BASE).replace(/\/+$/, "");
 }
 
-async function postJson(base, path, body, { withCookie = true } = {}) {
-  const headers = { "content-type": "application/json" };
-  if (withCookie) {
-    const cookie = cookieHeader();
-    if (cookie) headers.cookie = cookie;
-  }
+async function postJson(base, path, body, { withAuth = true } = {}) {
+  const headers = {
+    "content-type": "application/json",
+    ...(withAuth ? authHeaders() : {}),
+  };
   const res = await fetch(`${base}${path}`, {
     method: "POST",
     headers,
@@ -166,27 +172,38 @@ async function postJson(base, path, body, { withCookie = true } = {}) {
   });
   const text = await res.text();
   let parsed = {};
-  try { parsed = JSON.parse(text); } catch { /* giữ nguyên text */ }
+  try {
+    parsed = JSON.parse(text);
+  } catch {}
   return { status: res.status, headers: res.headers, body: parsed, text };
 }
 
-async function callAction(base, name, args) {
-  const payload = { action: name, args };
-  const { status, body } = await postJson(base, "/actions", payload);
+async function callAction(base, name, args, flags = {}) {
+  const envelope = {
+    action: name,
+    args: {
+      ...args,
+      ...(typeof flags["break-glass-reason"] === "string"
+        ? { breakGlassReason: flags["break-glass-reason"] }
+        : {}),
+      ...(typeof flags["incident-ref"] === "string"
+        ? { incidentRef: flags["incident-ref"] }
+        : {}),
+    },
+  };
+  const { status, body } = await postJson(base, "/actions", envelope);
   if (status !== 200 || body.error) {
     const message = body.error || `HTTP ${status}`;
-    if (/đăng nhập/i.test(message)) {
-      fail(message, "Chạy: ht dang-nhap   (đăng nhập owner 1 lần, các lệnh thật mới chạy được)");
+    if (status === 401 || /đăng nhập/i.test(message)) {
+      fail(message, "Chạy: ht dang-nhap   (hoặc cấu hình PAT qua ht token-pat)");
     }
     fail(message);
   }
   return body.data;
 }
 
-// Liệt kê ngân hàng (ma trận + đề đã tạo). Dùng cho liet-ke-de và để tra
-// id đề từ mã đề (versionCode).
 async function loadBank(base) {
-  return await callAction(base, "listQuestionBank", { search: "", limit: 0, offset: 0 });
+  return await callAction(base, "listQuestionBank", { search: "", limit: 50, offset: 0 });
 }
 
 async function resolveExamId(base, ref) {
@@ -201,9 +218,6 @@ async function resolveExamId(base, ref) {
   return hit;
 }
 
-// ---------------------------------------------------------------------------
-// In kết quả ra terminal
-// ---------------------------------------------------------------------------
 function printExam(exam, questions) {
   console.log(`Đề #${exam.id} — mã ${exam.versionCode} — ${exam.title}`);
   console.log(`Khối: ${exam.grade} · ${exam.durationMinutes} phút · ${questions.length} câu · ${exam.published ? "Đã mở" : "Chưa mở"}`);
@@ -217,19 +231,29 @@ function printExam(exam, questions) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Các lệnh
-// ---------------------------------------------------------------------------
-async function cmdDangNhap(base) {
-  const password = await promptPassword("Mật khẩu owner: ");
+function readStdinAll() {
+  return new Promise((resolvePromise, reject) => {
+    let data = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { data += chunk; });
+    process.stdin.on("end", () => resolvePromise(data));
+    process.stdin.on("error", reject);
+  });
+}
+
+async function cmdDangNhap(base, flags) {
+  if (typeof flags["luu-pat"] === "string") {
+    const pat = (await readStdinAll()).trim();
+    if (!pat.startsWith("hghd_pat_")) fail("PAT đọc từ stdin không đúng định dạng hghd_pat_*.");
+    saveCredentials({ pat });
+    console.log("Đã lưu Personal Access Token (PAT) an toàn vào ~/.config/ht/credentials.json (chmod 0600).");
+    return;
+  }
+  const password = await promptHiddenInput("Mật khẩu owner (TTY ẩn): ");
   if (!password) fail("Chưa nhập mật khẩu.");
-  const { status, headers, body } = await postJson(base, "/owner/login", { password }, { withCookie: false });
+  const { status, headers, body } = await postJson(base, "/owner/login", { password }, { withAuth: false });
   if (status !== 200 || body.error) {
-    const serverMessage = body.error || `Đăng nhập thất bại (HTTP ${status}).`;
-    const hint = /chưa đặt mật khẩu/i.test(serverMessage)
-      ? "Tài khoản owner chưa có mật khẩu — đặt lần đầu trên web hoặc bằng `bun run owner:reset` qua SSH."
-      : "Kiểm tra lại mật khẩu owner rồi thử lại.";
-    fail(serverMessage, hint);
+    fail(body.error || `Đăng nhập thất bại (HTTP ${status}).`);
   }
   const setCookies = typeof headers.getSetCookie === "function"
     ? headers.getSetCookie()
@@ -244,22 +268,81 @@ async function cmdDangNhap(base) {
       if (exp) expiresAt = new Date(exp[1]).toISOString();
     }
   }
-  if (!token) fail("Đăng nhập xong nhưng server không trả cookie phiên — thử lại.");
-  saveSession(token, expiresAt);
-  console.log("Đã đăng nhập owner. Phiên lưu ở ~/.ht-cli-session (30 ngày).");
-  console.log("Từ giờ các lệnh sẽ dùng phiên này, không cần nhập lại mật khẩu.");
+  if (!token) fail("Server không trả cookie phiên.");
+  saveCredentials({ token, expiresAt });
+  console.log("Đã đăng nhập. Thông tin phiên lưu tại ~/.config/ht/credentials.json (0600).");
 }
 
 async function cmdDangXuat(base) {
-  const cookie = cookieHeader();
-  if (cookie) await postJson(base, "/owner/logout", {});
-  clearSession();
-  console.log("Đã đăng xuất owner, xóa phiên lưu trên máy này.");
+  await postJson(base, "/owner/logout", {}).catch(() => undefined);
+  clearCredentials();
+  console.log("Đã đăng xuất và xóa sạch tệp phiên cục bộ.");
+}
+
+async function cmdThuHoiPhien(base, flags) {
+  const res = await callAction(base, "revokeAllMySessions", {}, flags);
+  clearCredentials();
+  console.log(`Đã tăng session_epoch (${res.newSessionEpoch}) — thu hồi toàn bộ phiên Web, Mobile & CLI PAT tức thì.`);
+}
+
+async function cmdTokenPat(base, flags, positional) {
+  const sub = positional[0] || "danh-sach";
+  if (sub === "tao") {
+    const label = typeof flags.nhan === "string" ? flags.nhan : "ht-cli";
+    const ttlDays = flagInt(flags, "so-ngay", 14);
+    const res = await callAction(base, "manageCliPat", { op: "create", label, ttlDays }, flags);
+    console.log("Đã cấp PAT mới (chỉ hiển thị 1 lần duy nhất):");
+    console.log(res.plainPatOnce);
+    return;
+  }
+  if (sub === "thu-hoi") {
+    const tokenId = flagInt(flags, "id", NaN);
+    if (!Number.isFinite(tokenId)) fail("Thiếu --id <id-token>.");
+    await callAction(base, "manageCliPat", { op: "revoke", tokenId }, flags);
+    console.log(`Đã thu hồi PAT #${tokenId}.`);
+    return;
+  }
+  const res = await callAction(base, "manageCliPat", { op: "list" }, flags);
+  console.log(`Danh sách CLI PAT (${(res.tokens || []).length}):`);
+  for (const t of res.tokens || []) {
+    console.log(`  #${t.id} · ${t.label} · hết hạn ${new Date(t.expiresAtMs).toISOString()} · ${t.revoked ? "ĐÃ THU HỒI" : "ACTIVE"}`);
+  }
+}
+
+async function cmdPhieuDuyet(base, flags, positional) {
+  const sub = positional[0] || "danh-sach";
+  if (sub === "duyet" || sub === "approve" || sub === "ky") {
+    fail(
+      "CLI_SELF_APPROVAL_FORBIDDEN: Cấm tuyệt đối ký duyệt phiếu Bulk trên CLI!",
+      "Người duyệt thứ 2 (approver != requester) bắt buộc mở Web Admin và chạm khóa phần cứng FIDO2 Passkey (ES256).",
+    );
+  }
+  if (sub === "tao") {
+    const raw = flags.json === "-" ? await readStdinAll() : String(flags.json || "");
+    if (!raw) fail("Thiếu --json '{...}' mô tả kế hoạch đóng băng T0.");
+    const parsed = JSON.parse(raw);
+    const res = await callAction(base, "createApprovalPlan", parsed, flags);
+    console.log(`Đã đóng băng kế hoạch T0: ticketId=${res.ticketId} · plan_hash=${res.planHash} · hết hạn=${new Date(res.expiresAtMs).toISOString()}`);
+    return;
+  }
+  if (sub === "thuc-thi") {
+    const ticketId = String(flags.phieu || "");
+    const planHash = String(flags["plan-hash"] || "");
+    if (!ticketId || planHash.length !== 64) fail("Bắt buộc truyền đủ --phieu <ticketId> và --plan-hash <64-hex>.");
+    const res = await callAction(base, "executeApprovedPlan", { ticketId, planHash }, flags);
+    console.log(`Đã thực thi nguyên tử kế hoạch ${ticketId} trong BEGIN IMMEDIATE (${res.affectedCount} dòng).`);
+    return;
+  }
+  const res = await callAction(base, "listApprovalTickets", {}, flags);
+  console.log(`Danh sách phiếu phê duyệt (${(res.tickets || []).length}):`);
+  for (const t of res.tickets || []) {
+    console.log(`  ${t.id} · ${t.actionName} · ${t.status} · hash=${String(t.planHash).slice(0, 12)}...`);
+  }
 }
 
 async function cmdGoi(base, flags, positional) {
   const name = positional[0];
-  if (!name) fail("Thiếu tên action.", "Ví dụ: ht goi listQuestionBank --json '{\"search\":\"\",\"limit\":0,\"offset\":0}'");
+  if (!name) fail("Thiếu tên action.");
   let args = {};
   if (flags.json) {
     let raw = String(flags.json);
@@ -270,24 +353,14 @@ async function cmdGoi(base, flags, positional) {
       fail("--json phải là JSON hợp lệ.");
     }
   }
-  const data = await callAction(base, name, args);
-  console.log(JSON.stringify(data, null, 2));
-}
-
-// Đọc toàn bộ stdin (dùng khi --json "-" để tránh giới hạn độ dài dòng lệnh).
-function readStdinAll() {
-  return new Promise((resolvePromise, reject) => {
-    let data = "";
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (chunk) => { data += chunk; });
-    process.stdin.on("end", () => resolvePromise(data));
-    process.stdin.on("error", reject);
-  });
+  const data = await callAction(base, name, args, flags);
+  const rawOut = JSON.stringify(data, null, 2);
+  console.log(flagBool(flags, "hien-pii") ? rawOut : maskEmailPii(rawOut));
 }
 
 async function cmdTronDe(base, flags) {
   const matrixId = flagInt(flags, "ma-tran", NaN);
-  if (!Number.isFinite(matrixId)) fail("Thiếu --ma-tran <id>.", "Ví dụ: ht tron-de --ma-tran 5 --so-ma 3");
+  if (!Number.isFinite(matrixId)) fail("Thiếu --ma-tran <id>.");
   const args = {
     matrixId,
     publish: flagBool(flags, "xuat-ban"),
@@ -295,95 +368,71 @@ async function cmdTronDe(base, flags) {
   };
   const firstCode = flagInt(flags, "ma-dau", NaN);
   if (Number.isFinite(firstCode)) args.firstCode = firstCode;
-  const data = await callAction(base, "generateExam", args);
+  const data = await callAction(base, "generateExam", args, flags);
   if (!data.ok) {
     console.log("Chưa sinh được đề.");
     if (data.blockedReason) console.log(`Lý do: ${data.blockedReason}`);
-    for (const s of data.shortages || []) {
-      console.log(`  Thiếu: ${s.lesson} · ${s.questionType} · Mức ${s.level} — cần ${s.required}, có ${s.available} (thiếu ${s.missing})`);
-    }
-    if ((data.excluded || []).length) {
-      console.log(`  Có ${data.excluded.length} câu bị loại do chưa đạt chuẩn nhất quán.`);
-    }
     process.exit(1);
   }
-  console.log(`Đã sinh ${data.codes.length} mã đề: ${data.codes.join(", ")}`);
-  console.log(`ID đề: ${data.ids.join(", ")}`);
+  console.log(`Đã sinh ${data.codes.length} mã đề: ${data.codes.join(", ")} (ID: ${data.ids.join(", ")})`);
 }
 
 async function cmdLietKeDe(base) {
   const bank = await loadBank(base);
-  console.log(`Ma trận (${(bank.matrices || []).length}):`);
-  for (const m of bank.matrices || []) {
-    const rows = (m.rows || []).map((r) => `${r.lesson} (${r.questionType} M${r.level} x${r.quantity})`).join("; ");
-    console.log(`  #${m.id} — ${m.title} · ${m.grade} · ${m.durationMinutes} phút · trộn câu: ${m.shuffleQuestions ? "có" : "không"} · trộn đáp án: ${m.shuffleOptions ? "có" : "không"}`);
-    if (rows) console.log(`      ${rows}`);
-  }
-  console.log(`\nĐề đã tạo (${(bank.exams || []).length}):`);
+  console.log(`Ma trận (${(bank.matrices || []).length}) · Đề đã tạo (${(bank.exams || []).length}):`);
   for (const e of bank.exams || []) {
-    console.log(`  #${e.id} — mã ${e.versionCode} — ${e.title} · ${e.grade} · ${e.durationMinutes} phút · ${e.questionCount} câu · ${e.published ? "Đã mở" : "Chưa mở"}`);
+    console.log(`  #${e.id} — mã ${e.versionCode} — ${e.title} · ${e.grade} · ${e.durationMinutes}p · ${e.questionCount} câu`);
   }
 }
 
 async function cmdXemDe(base, flags, positional) {
   const ref = positional[0];
-  if (!ref) fail("Thiếu mã đề hoặc id đề.", "Ví dụ: ht xem-de 821");
+  if (!ref) fail("Thiếu mã đề hoặc id đề.");
   const exam = await resolveExamId(base, ref);
-  const detail = await callAction(base, "getGeneratedExam", { id: exam.id });
+  const detail = await callAction(base, "getGeneratedExam", { id: exam.id }, flags);
   printExam(detail.exam, detail.questions);
-  if (detail.excludedCount) console.log(`\n(Có ${detail.excludedCount} câu bị loại khỏi đáp án do chưa đạt chuẩn.)`);
   if (flagBool(flags, "dap-an")) {
-    const key = await callAction(base, "getExamAnswerKey", { id: exam.id });
+    const key = await callAction(base, "getExamAnswerKey", { id: exam.id }, flags);
     console.log(`\nĐáp án (mã ${key.versionCode}):`);
-    for (const a of key.answers || []) {
-      console.log(`  Câu ${a.position}: ${a.answer}`);
-    }
-    if ((key.excluded || []).length) console.log(`  (Có ${key.excluded.length} câu chưa có đáp án do bị loại.)`);
+    for (const a of key.answers || []) console.log(`  Câu ${a.position}: ${a.answer}`);
   }
 }
 
 async function cmdDoiCau(base, flags) {
   const ref = flags.de;
   const position = flagInt(flags, "cau", NaN);
-  if (!ref) fail("Thiếu --de <id-hoặc-mã-đề>.");
-  if (!Number.isFinite(position)) fail("Thiếu --cau <vị-trí-câu-trong-đề> (số thứ tự câu, bắt đầu từ 1).");
+  if (!ref || !Number.isFinite(position)) fail("Bắt buộc truyền --de <mã> --cau <vị-trí>.");
   const exam = await resolveExamId(base, ref);
-  const detail = await callAction(base, "getGeneratedExam", { id: exam.id });
+  const detail = await callAction(base, "getGeneratedExam", { id: exam.id }, flags);
   const row = (detail.questions || []).find((q) => q.position === position);
-  if (!row) fail(`Đề mã ${exam.versionCode} không có câu ở vị trí ${position}.`, `Đề có ${detail.questions.length} câu.`);
+  if (!row) fail(`Không có câu vị trí ${position}.`);
   const search = typeof flags.tim === "string" ? flags.tim : undefined;
-
   if (flagBool(flags, "ngau-nhien")) {
-    const data = await callAction(base, "swapRandomExamQuestion", { examId: exam.id, generatedQuestionId: row.id, search });
-    console.log(`Đã đổi ngẫu nhiên câu ${position} (mã ${exam.versionCode}) sang câu ngân hàng #${data.newBankQuestionId}. Vị trí, phần thi và điểm giữ nguyên.`);
+    const data = await callAction(base, "swapRandomExamQuestion", { examId: exam.id, generatedQuestionId: row.id, search }, flags);
+    console.log(`Đã đổi ngẫu nhiên câu ${position} sang câu ngân hàng #${data.newBankQuestionId}.`);
     return;
   }
   if (flags.chon !== undefined) {
     const newId = flagInt(flags, "chon", NaN);
-    if (!Number.isFinite(newId)) fail("--chon phải là id câu trong ngân hàng (số nguyên).");
-    const data = await callAction(base, "swapExamQuestion", { examId: exam.id, generatedQuestionId: row.id, newBankQuestionId: newId });
-    console.log(`Đã đổi câu ${position} (mã ${exam.versionCode}) sang câu ngân hàng #${data.newBankQuestionId}. Vị trí, phần thi và điểm giữ nguyên.`);
+    const data = await callAction(base, "swapExamQuestion", { examId: exam.id, generatedQuestionId: row.id, newBankQuestionId: newId }, flags);
+    console.log(`Đã đổi câu ${position} sang câu ngân hàng #${data.newBankQuestionId}.`);
     return;
   }
-  const page = await callAction(base, "listSwapCandidates", { examId: exam.id, generatedQuestionId: row.id, search, limit: 5, offset: 0 });
-  console.log(`Câu hiện tại ${position} (mã ${exam.versionCode}): ${page.current.lesson} · ${page.current.questionType} · Mức ${page.current.level}`);
-  console.log(`Có ${page.totalCandidates} câu phù hợp để đổi (đang hiện ${page.candidates.length}):`);
-  for (const c of page.candidates) {
-    console.log(`\n  #${c.id} — ${c.lesson} · ${c.questionType} · Mức ${c.level}`);
-    console.log(`  ${c.promptTex}`);
-    if (Array.isArray(c.options) && c.options.length) {
-      c.options.forEach((opt, i) => console.log(`  ${"ABCD"[i] || i + 1}. ${opt}`));
-    }
-    console.log(`  Đáp án: ${c.answerTex}`);
-  }
-  console.log(`\nĐể đổi sang một câu trên: ht doi-cau --de ${ref} --cau ${position} --chon <id-cau>`);
-  console.log(`Để bốc ngẫu nhiên: ht doi-cau --de ${ref} --cau ${position} --ngau-nhien`);
+  const page = await callAction(base, "listSwapCandidates", { examId: exam.id, generatedQuestionId: row.id, search, limit: 5, offset: 0 }, flags);
+  console.log(`Có ${page.totalCandidates} câu phù hợp (hiện ${page.candidates.length}).`);
 }
 
 async function cmdTaoLinkThi(base, flags) {
   const ref = flags.de;
-  if (!ref) fail("Thiếu --de <id-hoặc-mã-đề>.", "Ví dụ: ht tao-link-thi --de 821");
+  if (!ref) fail("Thiếu --de <id-hoặc-mã-đề>.");
   const exam = await resolveExamId(base, ref);
+  let password;
+  if (flagBool(flags, "hoi-mat-khau-link")) {
+    password = await promptHiddenInput("Mật khẩu phòng thi (ẩn): ");
+  } else if (flagBool(flags, "mat-khau-stdin")) {
+    password = (await readStdinAll()).trim() || undefined;
+  }
+  const maxUses = flags["so-luot"] !== undefined ? flagInt(flags, "so-luot", 200) : undefined;
   const config = {
     shuffleQuestions: !flagBool(flags, "khong-tron-cau"),
     shuffleOptions: !flagBool(flags, "khong-tron-dap-an"),
@@ -391,90 +440,42 @@ async function cmdTaoLinkThi(base, flags) {
     maxTabSwitches: flags["gioi-han-chuyen-tab"] !== undefined ? flagInt(flags, "gioi-han-chuyen-tab", 0) : undefined,
     openAt: typeof flags.mo === "string" ? flags.mo : undefined,
     closeAt: typeof flags.dong === "string" ? flags.dong : undefined,
-    password: typeof flags["mat-khau"] === "string" ? flags["mat-khau"] : undefined,
+    password,
+    maxUses,
     resultVisibility: typeof flags["ket-qua"] === "string" ? flags["ket-qua"] : "immediate",
     showAnswers: !flagBool(flags, "an-dap-an"),
     hideWrongAnswers: flagBool(flags, "an-cau-sai"),
     accessMode: typeof flags["doi-tuong"] === "string" ? flags["doi-tuong"] : "open",
   };
-  const data = await callAction(base, "createExamShareLink", { examId: exam.id, config });
-  console.log(`Đã tạo link thi cho đề mã ${exam.versionCode} (${exam.title}).`);
-  console.log(`Link: ${PUBLIC_URL}/thi/${data.token}`);
-  console.log(`ID link: ${data.linkId}`);
+  const data = await callAction(base, "createExamShareLink", { examId: exam.id, config }, flags);
+  console.log(`Đã tạo link thi an toàn (ép close_at <= 30d & max_uses): ${PUBLIC_URL}/thi/${data.token} (ID: ${data.linkId})`);
 }
 
 async function cmdKetQuaLink(base, flags, positional) {
   const ref = positional[0];
-  if (!ref) fail("Thiếu token hoặc id link.", "Ví dụ: ht ket-qua-link 4afd76918d8dfc24f903b2ce0b815c099a3b");
+  if (!ref) fail("Thiếu token hoặc id link.");
   let linkId = Number.parseInt(String(ref), 10);
   if (!Number.isFinite(linkId) || String(linkId) !== String(ref).trim()) {
-    const links = await callAction(base, "listExamShareLinks", {});
+    const links = await callAction(base, "listExamShareLinks", {}, flags);
     const hit = (links.links || []).find((l) => l.token === String(ref).trim());
-    if (!hit) fail(`Không tìm thấy link có token "${ref}".`, "Chạy: ht ket-qua-link <id-link> — xem id bằng lệnh liệt kê link trong app, hoặc dán đúng token trong link thi.");
+    if (!hit) fail(`Không tìm thấy link "${ref}".`);
     linkId = hit.id;
   }
-  const data = await callAction(base, "getExamLinkResults", { linkId });
-  if (!(data.results || []).length) {
-    console.log(`Link #${linkId} chưa có lượt làm bài nào.`);
-    return;
-  }
-  console.log(`Kết quả link #${linkId} (${data.results.length} lượt):`);
-  for (const r of data.results) {
+  const data = await callAction(base, "getExamLinkResults", { linkId }, flags);
+  for (const r of data.results || []) {
     const score = r.score === null || r.score === undefined ? "—" : `${(r.score / 100).toFixed(2)}/${(r.total / 100).toFixed(2)}`;
-    console.log(`  ${r.studentName}${r.isGuest ? " (khách)" : ""} · ${r.studentClass || "—"} · ${r.status} · điểm ${score} · chuyển tab ${r.tabSwitchCount} lần`);
+    const safeName = flagBool(flags, "hien-pii") ? r.studentName : maskEmailPii(r.studentName);
+    console.log(`  ${safeName}${r.isGuest ? " (khách)" : ""} · ${r.studentClass || "—"} · ${r.status} · điểm ${score}`);
   }
 }
 
 function printHelp() {
-  console.log(`ht ${VERSION} — CLI cho app Học Toán Online (hocgihocdi.online)
-Chạy mọi thao tác trên app bằng lệnh, không cần bấm nút. Mọi lệnh đều gọi
-đúng action của server (POST /actions), nên kết quả giống hệt làm trên web.
-
-CÁCH DÙNG
-  ht <lenh> [tùy-chọn] [--base <url>]
-
-ĐĂNG NHẬP (chỉ cần 1 lần)
-  ht dang-nhap          Hỏi mật khẩu owner (không hiện chữ khi gõ), lưu phiên
-                        vào ~/.ht-cli-session (chmod 600, 30 ngày).
-  ht dang-xuat          Xóa phiên đã lưu trên máy này.
-
-LỆNH THÂN THIỆN
-  ht tron-de --ma-tran <id> [--so-ma N] [--ma-dau N] [--xuat-ban]
-                        Sinh/trộn đề từ ma trận. Mặc định 1 mã đề.
-  ht liet-ke-de         Liệt kê ma trận + đề đã tạo.
-  ht xem-de <id|mã-đề> [--dap-an]
-                        Xem nội dung đề. Thêm --dap-an để in đáp án.
-  ht doi-cau --de <id|mã-đề> --cau <vị-trí> [--tim <từ-khóa>]
-                        Liệt kê câu phù hợp để đổi câu đó.
-  ht doi-cau --de <id|mã-đề> --cau <vị-trí> --chon <id-câu-ngân-hàng>
-                        Đổi sang đúng câu đã chọn.
-  ht doi-cau --de <id|mã-đề> --cau <vị-trí> --ngau-nhien
-                        Bốc ngẫu nhiên một câu phù hợp để đổi ngay.
-  ht tao-link-thi --de <id|mã-đề> [--mat-khau X] [--doi-tuong open|registered]
-                        [--mo <ISO>] [--dong <ISO>] [--gioi-han-chuyen-tab N]
-                        [--khong-tron-cau] [--khong-tron-dap-an]
-                        Tạo link thi /thi/<token>. Mặc định: trộn câu + đáp án,
-                        giám sát chuyển tab, ai cũng vào được (nhập họ tên + lớp).
-  ht ket-qua-link <token-hoặc-id-link>
-                        Xem bảng kết quả của một link thi.
-  ht goi <tên-action> [--json '{...}']
-                        Gọi thẳng một action bất kỳ của server.
-
-VÍ DỤ
-  ht tron-de --ma-tran 5 --so-ma 3
-  ht xem-de 821 --dap-an
-  ht doi-cau --de 821 --cau 3 --ngau-nhien
-  ht tao-link-thi --de 821 --doi-tuong registered
-  ht goi listQuestionBank --json '{"search":"","limit":0,"offset":0}'
-
-BIẾN MÔI TRƯỜNG
-  HT_BASE   Địa chỉ server (mặc định http://localhost:3000 khi chạy trên
-            debian-2; đặt HT_BASE=https://hocgihocdi.online để gọi qua mạng).`);
+  console.log(`ht ${VERSION} — CLI chuẩn Hợp đồng Bảo mật v9.9 (hocgihocdi.online)
+Đủ 12 nhánh lệnh chuẩn (0 chạm thẳng SQLite, 0 mật khẩu argv/env, che PII mặc định):
+  dang-nhap | dang-xuat | thu-hoi-phien | token-pat | phieu-duyet
+  tron-de   | liet-ke-de | xem-de | doi-cau | tao-link-thi | ket-qua-link | goi`);
 }
 
-// ---------------------------------------------------------------------------
-// Điều phối
-// ---------------------------------------------------------------------------
 async function main() {
   const argv = process.argv.slice(2);
   const { flags, positional } = parseArgs(argv);
@@ -485,33 +486,24 @@ async function main() {
   const base = baseUrl(flags);
   const cmd = positional[0];
   const rest = positional.slice(1);
-  try {
-    switch (cmd) {
-      case "dang-nhap": await cmdDangNhap(base); break;
-      case "dang-xuat": await cmdDangXuat(base); break;
-      case "goi": await cmdGoi(base, flags, rest); break;
-      case "tron-de": await cmdTronDe(base, flags); break;
-      case "liet-ke-de": await cmdLietKeDe(base); break;
-      case "xem-de": await cmdXemDe(base, flags, rest); break;
-      case "doi-cau": await cmdDoiCau(base, flags); break;
-      case "tao-link-thi": await cmdTaoLinkThi(base, flags); break;
-      case "ket-qua-link": await cmdKetQuaLink(base, flags, rest); break;
-      default:
-        fail(`Không biết lệnh "${cmd}".`, "Chạy: ht --help   để xem danh sách lệnh.");
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message !== "Lỗi") {
-      const msg = err.message || String(err);
-      if (!msg.startsWith("Lỗi:")) fail(msg);
-    }
-    throw err;
+  switch (cmd) {
+    case "dang-nhap": await cmdDangNhap(base, flags); break;
+    case "dang-xuat": await cmdDangXuat(base); break;
+    case "thu-hoi-phien": await cmdThuHoiPhien(base, flags); break;
+    case "token-pat": await cmdTokenPat(base, flags, rest); break;
+    case "phieu-duyet": await cmdPhieuDuyet(base, flags, rest); break;
+    case "goi": await cmdGoi(base, flags, rest); break;
+    case "tron-de": await cmdTronDe(base, flags); break;
+    case "liet-ke-de": await cmdLietKeDe(base); break;
+    case "xem-de": await cmdXemDe(base, flags, rest); break;
+    case "doi-cau": await cmdDoiCau(base, flags); break;
+    case "tao-link-thi": await cmdTaoLinkThi(base, flags); break;
+    case "ket-qua-link": await cmdKetQuaLink(base, flags, rest); break;
+    default:
+      fail(`Không biết lệnh "${cmd}".`, "Chạy: ht --help   để xem đủ 12 nhánh lệnh.");
   }
 }
 
 main().catch((err) => {
-  const message = err instanceof Error ? err.message : String(err);
-  if (/fetch failed|ECONNREFUSED|ENOTFOUND/i.test(message)) {
-    fail("Không kết nối được server.", "Kiểm tra server có đang chạy không (curl http://localhost:3000/healthz trên debian-2), hoặc đặt HT_BASE đúng địa chỉ server.");
-  }
-  fail(message);
+  fail(err instanceof Error ? err.message : String(err));
 });

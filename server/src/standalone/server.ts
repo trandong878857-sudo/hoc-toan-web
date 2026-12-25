@@ -25,6 +25,9 @@ import { convertDocToDocxIfNeeded } from "../docConvert";
 import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texShuffler";
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
+import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
+
+export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
   BASE_SECURITY_HEADERS,
   buildBranded404ResponseV34,
@@ -186,7 +189,7 @@ function recordOwnerLoginFailure(ip: string): void {
 function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", ...(extraHeaders ?? {}) },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store", ...(extraHeaders ?? {}) },
   });
 }
 
@@ -210,6 +213,14 @@ function statusForError(err: unknown): number {
 }
 
 async function handleActions(req: Request): Promise<Response> {
+  if (hostSealController.isSealed()) {
+    return json({ error: "Máy chủ vừa khởi động lại, đang chờ KMS Unseal vào RAM tmpfs.", code: "SEALED_WAITING_KEYS" }, 503);
+  }
+  try {
+    if (new URL(req.url).searchParams.has("ownerToken")) {
+      return json({ error: "Cấm truyền ownerToken trên URL query.", code: "QUERY_TOKEN_FORBIDDEN" }, 400);
+    }
+  } catch {}
   let body: any;
   try {
     body = await req.json();
@@ -274,13 +285,7 @@ async function handleActions(req: Request): Promise<Response> {
 function ownerViewer(req: Request): Viewer | undefined {
   const cookieToken = parseOwnerSessionToken(req.headers.get("cookie"));
   const headerToken = (req.headers.get("x-owner-token") ?? "").trim();
-  let queryToken = "";
-  try {
-    queryToken = (new URL(req.url).searchParams.get("ownerToken") ?? "").trim();
-  } catch {
-    queryToken = "";
-  }
-  const token = cookieToken || headerToken || queryToken || null;
+  const token = cookieToken || headerToken || null;
   return verifyOwnerSession(STANDALONE_DIR, token) ? { kind: "local", isOwner: true } : undefined;
 }
 
@@ -354,7 +359,8 @@ async function handleMedia(req: Request, pathname: string): Promise<Response> {
   });
   if (!resolved) return new Response("not found", { status: 404 });
   const { path, meta } = resolved;
-  return serveLocalMp4WithIosByteRange(req, path, meta.contentType, "private, max-age=3600");
+  if (url.searchParams.has("ownerToken")) return json({ error: "QUERY_TOKEN_FORBIDDEN" }, 400);
+  return serveLocalMp4WithIosByteRange(req, path, meta.contentType, "private, no-store");
 }
 
 // Video bài tập nền Casio 9:16 ở blobs/casio-videos/*.mp4 — route tĩnh
@@ -377,7 +383,7 @@ async function handleCasioVideo(req: Request, pathname: string): Promise<Respons
   const headers: Record<string, string> = {
     "content-type": "video/mp4",
     "accept-ranges": "bytes",
-    "cache-control": "public, max-age=604800",
+    "cache-control": "private, no-store",
   };
   const range = req.headers.get("range");
   if (range) {
@@ -1616,6 +1622,18 @@ const server = Bun.serve({
         blobKey: vRow.blobKey,
         videoUrl: vRow.videoUrl,
       });
+    }
+    if (pathname === "/health/seal-status") {
+      return json({ sealed: hostSealController.isSealed(), status: hostSealController.isSealed() ? "SEALED_WAITING_KEYS" : "READY" }, hostSealController.isSealed() ? 503 : 200);
+    }
+    if (pathname === "/auth/webauthn/approve-challenge" && req.method === "POST") {
+      if (hostSealController.isSealed()) return json({ error: "SEALED_WAITING_KEYS" }, 503);
+      const viewer = ownerViewer(req);
+      if (!viewer?.isOwner) return json({ error: "UNAUTHORIZED_APPROVER" }, 401);
+      const body: any = await req.json().catch(() => ({}));
+      const planHash = typeof body?.planHash === "string" ? body.planHash.trim() : "";
+      if (!/^[a-f0-9]{64}$/.test(planHash)) return json({ error: "INVALID_PLAN_HASH" }, 400);
+      return json({ rpId: "hocgihocdi.online", alg: -7, challengeB64Url: Buffer.from(planHash, "utf8").toString("base64url") });
     }
     if (req.method === "GET" && pathname === "/healthz") {
       return json({ ok: true });

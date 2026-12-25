@@ -203,6 +203,11 @@ export const students = sqliteTable("students", {
   // Chế độ giao diện: 'exam_only' (luyện đề thuần) | 'roadmap' (lộ trình đầy đủ) — migration 0077.
   learningMode: text("learning_mode", { enum: ["exam_only", "roadmap"] }).notNull().default("roadmap"),
   lastPushReminderDate: text("last_push_reminder_date"),
+  sessionEpoch: integer("session_epoch").notNull().default(1),
+  status: text("status", { enum: ["active", "suspended", "pending_deletion", "shredded"] }).notNull().default("active"),
+  entitlementVer: integer("entitlement_ver").notNull().default(1),
+  gradeLockedAt: integer("grade_locked_at"),
+  pendingDeleteUntilMs: integer("pending_delete_until_ms"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -228,6 +233,7 @@ export const studentSessions = sqliteTable("student_sessions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
   tokenHash: text("token_hash").notNull().unique(),
+  sessionEpoch: integer("session_epoch").notNull().default(1),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1051,6 +1057,8 @@ export const examShareLinks = sqliteTable("exam_share_links", {
   // Đánh dấu link tự luyện từ Thư viện đề (true) so với link giáo viên tự tạo (false).
   // Mọi link giáo viên tạo (isSelfService = false) không bao giờ bị chặn hay trừ hạn mức Học sinh Plus.
   isSelfService: integer("is_self_service", { mode: "boolean" }).notNull().default(false),
+  maxUses: integer("max_uses"),
+  usedCount: integer("used_count").notNull().default(0),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
@@ -1136,6 +1144,8 @@ export const teachers = sqliteTable("teachers", {
   passwordHash: text("password_hash"),
   // Giao diện sáng/tối riêng của giáo viên (migration 0056), mặc định sáng.
   themeMode: text("theme_mode", { enum: ["light", "dark"] }).notNull().default("light"),
+  sessionEpoch: integer("session_epoch").notNull().default(1),
+  canManageClasses: integer("can_manage_classes", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1179,6 +1189,7 @@ export const teacherSessions = sqliteTable("teacher_sessions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   teacherId: integer("teacher_id").notNull().references(() => teachers.id, { onDelete: "cascade" }),
   tokenHash: text("token_hash").notNull().unique(),
+  sessionEpoch: integer("session_epoch").notNull().default(1),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -1668,3 +1679,189 @@ export const promoRedemptions = sqliteTable("promo_redemptions", {
   index("promo_redemptions_code_email_idx").on(table.promoCodeId, table.buyerEmail),
   index("promo_redemptions_affiliate_idx").on(table.affiliateTeacherId, table.paidAt),
 ]);
+
+// ===== Hợp đồng Thi công Kỹ thuật Toàn diện v9.9 (Migrations 0080..0083) =====
+export const securityAuditEvents = sqliteTable("security_audit_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  seqNo: integer("seq_no").notNull().unique(),
+  occurredAtMs: integer("occurred_at_ms").notNull(),
+  actorKey: text("actor_key").notNull(),
+  actionName: text("action_name").notNull(),
+  resourceRef: text("resource_ref").notNull(),
+  decision: text("decision").notNull(),
+  reasonOrTicket: text("reason_or_ticket").notNull().default(""),
+  prevHash: text("prev_hash").notNull(),
+  eventHash: text("event_hash").notNull(),
+});
+
+export const studentEntitlements = sqliteTable("student_entitlements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  scopeId: text("scope_id").notNull(),
+  sourceKind: text("source_kind").notNull(),
+  sourceRefId: text("source_ref_id").notNull(),
+  bundleOrderId: text("bundle_order_id"),
+  aiTier: text("ai_tier").notNull().default("free"),
+  status: text("status", { enum: ["active", "on_leave", "expired", "revoked"] }).notNull().default("active"),
+  startsAtMs: integer("starts_at_ms").notNull(),
+  expiresAtMs: integer("expires_at_ms").notNull(),
+  paidAmountVnd: integer("paid_amount_vnd").notNull().default(0),
+  pauseCount: integer("pause_count").notNull().default(0),
+  maxPauses: integer("max_pauses").notNull().default(0),
+  freezeUsedMs: integer("freeze_used_ms").notNull().default(0),
+  maxFreezeMs: integer("max_freeze_ms").notNull().default(0),
+  pausedAtMs: integer("paused_at_ms"),
+  frozenRemainingMs: integer("frozen_remaining_ms"),
+  autoResumeAtMs: integer("auto_resume_at_ms"),
+  hideSensitiveLabel: integer("hide_sensitive_label", { mode: "boolean" }).notNull().default(false),
+  reviewAtMs: integer("review_at_ms"),
+  rowVer: integer("row_ver").notNull().default(1),
+  updatedAtMs: integer("updated_at_ms").notNull(),
+});
+
+export const studentDailyUsageV99 = sqliteTable("student_daily_usage_v99", {
+  studentId: integer("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  dateVn: text("date_vn").notNull(),
+  aiTurnsUsed: integer("ai_turns_used").notNull().default(0),
+  quickAskUsed: integer("quick_ask_used").notNull().default(0),
+  deepQuestionsJson: text("deep_questions_json").notNull().default("[]"),
+  essayAiUsed: integer("essay_ai_used").notNull().default(0),
+  selfExamsUsed: integer("self_exams_used").notNull().default(0),
+  explanationsJson: text("explanations_json").notNull().default("[]"),
+  casioTrialsUsed: integer("casio_trials_used").notNull().default(0),
+}, (table) => [
+  primaryKey({ columns: [table.studentId, table.dateVn] }),
+]);
+
+export const commercialRefundClawbacks = sqliteTable("commercial_refund_clawbacks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  orderRef: text("order_ref").notNull(),
+  studentId: integer("student_id").notNull(),
+  refundKind: text("refund_kind").notNull(),
+  refundAmountVnd: integer("refund_amount_vnd").notNull(),
+  keptScopesJson: text("kept_scopes_json").notNull().default("[]"),
+  clawbackTripwireVnd: integer("clawback_tripwire_vnd").notNull().default(0),
+  clawbackAffiliateVnd: integer("clawback_affiliate_vnd").notNull().default(0),
+  clawbackShuffleCredits: integer("clawback_shuffle_credits").notNull().default(0),
+  createdAtMs: integer("created_at_ms").notNull(),
+});
+
+export const courseTeachers = sqliteTable("course_teachers", {
+  courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
+  teacherId: integer("teacher_id").notNull().references(() => teachers.id, { onDelete: "cascade" }),
+  role: text("role", { enum: ["primary_owner", "co_teacher", "ta"] }).notNull(),
+  canPublishOpenLink: integer("can_publish_open_link", { mode: "boolean" }).notNull().default(false),
+  assignedAttemptIdsJson: text("assigned_attempt_ids_json").notNull().default("[]"),
+  status: text("status", { enum: ["active", "revoked"] }).notNull().default("active"),
+  rowVer: integer("row_ver").notNull().default(1),
+  updatedAtMs: integer("updated_at_ms").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.courseId, table.teacherId] }),
+]);
+
+export const ownershipTransferRequests = sqliteTable("ownership_transfer_requests", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  resourceKind: text("resource_kind").notNull(),
+  resourceId: integer("resource_id").notNull(),
+  fromTeacherId: integer("from_teacher_id").notNull(),
+  toTeacherId: integer("to_teacher_id").notNull(),
+  status: text("status", { enum: ["pending", "accepted", "cancelled", "expired"] }).notNull().default("pending"),
+  expiresAtMs: integer("expires_at_ms").notNull(),
+  createdAtMs: integer("created_at_ms").notNull(),
+  decidedAtMs: integer("decided_at_ms"),
+});
+
+export const approvalTickets = sqliteTable("approval_tickets", {
+  id: text("id").primaryKey(),
+  planHash: text("plan_hash").notNull().unique(),
+  canonicalPlanJson: text("canonical_plan_json").notNull(),
+  actionName: text("action_name").notNull(),
+  requesterId: text("requester_id").notNull(),
+  approverId: text("approver_id"),
+  isBreakGlass: integer("is_break_glass", { mode: "boolean" }).notNull().default(false),
+  breakGlassReason: text("break_glass_reason").notNull().default(""),
+  incidentRef: text("incident_ref").notNull().default(""),
+  webauthnCredId: text("webauthn_cred_id"),
+  es256Signature: text("es256_signature"),
+  witnessCosig: text("witness_cosig"),
+  nonce256b: text("nonce_256b").notNull().unique(),
+  nonceUsed: integer("nonce_used", { mode: "boolean" }).notNull().default(false),
+  status: text("status", { enum: ["pending", "approved", "consumed", "rejected"] }).notNull().default("pending"),
+  createdAtMs: integer("created_at_ms").notNull(),
+  expiresAtMs: integer("expires_at_ms").notNull(),
+  consumedAtMs: integer("consumed_at_ms"),
+  reviewDueAtMs: integer("review_due_at_ms"),
+  reviewClosedBy: text("review_closed_by"),
+  reviewClosedAtMs: integer("review_closed_at_ms"),
+});
+
+export const actorMutationWindows = sqliteTable("actor_mutation_windows", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  windowKey: text("window_key").notNull(),
+  actionFamily: text("action_family").notNull(),
+  affectedCount: integer("affected_count").notNull(),
+  committedAtMs: integer("committed_at_ms").notNull(),
+});
+
+export const cliPersonalTokens = sqliteTable("cli_personal_tokens", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  principalKind: text("principal_kind", { enum: ["owner", "teacher"] }).notNull(),
+  principalId: integer("principal_id").notNull(),
+  label: text("label").notNull().default(""),
+  tokenHash: text("token_hash").notNull().unique(),
+  scopesJson: text("scopes_json").notNull().default("[]"),
+  sessionEpoch: integer("session_epoch").notNull().default(1),
+  expiresAtMs: integer("expires_at_ms").notNull(),
+  revokedAtMs: integer("revoked_at_ms"),
+  createdAtMs: integer("created_at_ms").notNull(),
+});
+
+export const guestAttemptPins = sqliteTable("guest_attempt_pins", {
+  attemptId: integer("attempt_id").primaryKey().references(() => examAttempts.id, { onDelete: "cascade" }),
+  linkId: integer("link_id").notNull().references(() => examShareLinks.id, { onDelete: "cascade" }),
+  pinHash: text("pin_hash").notNull(),
+  claimedByStudentId: integer("claimed_by_student_id"),
+  claimedAtMs: integer("claimed_at_ms"),
+  createdAtMs: integer("created_at_ms").notNull(),
+});
+
+export const studentCryptoKeys = sqliteTable("student_crypto_keys", {
+  studentId: integer("student_id").primaryKey(),
+  kekKid: text("kek_kid").notNull(),
+  wrappedDek: text("wrapped_dek").notNull(),
+  shreddedAtMs: integer("shredded_at_ms"),
+  updatedAtMs: integer("updated_at_ms").notNull(),
+});
+
+export const erasureTombstones = sqliteTable("erasure_tombstones", {
+  tombstoneHash: text("tombstone_hash").primaryKey(),
+  studentIdHint: integer("student_id_hint"),
+  erasedAtMs: integer("erased_at_ms").notNull(),
+  wormReceiptSig: text("worm_receipt_sig").notNull().default(""),
+});
+
+export const auditOutbox = sqliteTable("audit_outbox", {
+  seqNo: integer("seq_no").primaryKey({ autoIncrement: true }),
+  occurredAtMs: integer("occurred_at_ms").notNull(),
+  actorKey: text("actor_key").notNull(),
+  actionName: text("action_name").notNull(),
+  sensitivity: text("sensitivity").notNull(),
+  scope: text("scope").notNull(),
+  resourceRef: text("resource_ref").notNull(),
+  decision: text("decision").notNull(),
+  planHash: text("plan_hash").notNull().default(""),
+  prevHash: text("prev_hash").notNull(),
+  eventHash: text("event_hash").notNull(),
+  shippedAtMs: integer("shipped_at_ms"),
+  wormReceipt: text("worm_receipt").notNull().default(""),
+});
+
+export const writeIdempotencyLedger = sqliteTable("write_idempotency_ledger", {
+  dedupeKey: text("dedupe_key").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  sessionEpoch: integer("session_epoch").notNull(),
+  entitlementVer: integer("entitlement_ver").notNull(),
+  actionName: text("action_name").notNull(),
+  responseJson: text("response_json").notNull(),
+  createdAtMs: integer("created_at_ms").notNull(),
+});

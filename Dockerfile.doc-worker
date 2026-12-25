@@ -1,0 +1,25 @@
+# Dockerfile.doc-worker — Container biên dịch LaTeX/Word CÔ LẬP TUYỆT ĐỐI (Hợp đồng v9.9)
+# - network_mode: "none" (0 kết nối mạng ra ngoài hay nội bộ)
+# - 0 mount app.db, 0 mount /run/hghd-secrets (0 khóa KMS, SePay, SMTP, AI)
+# - pdflatex ép cứng -no-shell-escape, openin_any=p, openout_any=p
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    texlive-latex-base \
+    texlive-latex-extra \
+    texlive-pictures \
+    texlive-lang-vietnamese \
+    poppler-utils \
+    libreoffice-writer \
+    fonts-noto-core \
+  && rm -rf /var/lib/apt/lists/* \
+  && groupadd -g 10002 docworker \
+  && useradd -u 10002 -g 10002 -m -s /usr/sbin/nologin docworker
+
+ENV openin_any=p \
+    openout_any=p \
+    HOME=/tmp
+
+USER 10002:10002
+WORKDIR /tmp/doc-sandbox
+CMD ["sleep", "infinity"]

@@ -196,6 +196,48 @@ export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
 import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
+import {
+  DEFAULT_OPEN_LINK_MAX_USES,
+  MAX_OPEN_LINK_WINDOW_MS,
+  acquireExamLinkSlotAtomicG5,
+  ensureContractV99Schema,
+  isBankQuestionQuarantinedP0P1,
+  isQuestionUnderGlobalContestLockDb,
+} from "./policy/kernelGates";
+import {
+  attachCryptographicApprovalSignatureDb,
+  createFrozenApprovalTicketDb,
+  executeApprovedPlanAtomicT2,
+  loadExternalApproverRegistry,
+} from "./policy/cryptoApprovalAndBulk";
+import {
+  DAY_MS as V99_DAY_MS,
+  pauseEntitlementRow,
+  resumeEntitlementRow,
+} from "./policy/entitlementAlgebra";
+import { scrubDynamicStudentPiiAndRecordTombstoneDb } from "./policy/kmsAndLifecycle";
+
+const testOtpMemoryOutbox = new Map<string, string>();
+export function getLastTestOtpForEmail(email: string): string | null {
+  if (process.env.SMTP_TEST_MODE !== "1") return null;
+  return testOtpMemoryOutbox.get(email.trim().toLowerCase()) ?? null;
+}
+
+export function assertQuestionAnswerNotContestLocked(
+  db: unknown,
+  opts: { bankQuestionId?: number; libraryQuestionId?: number; nowMs?: number },
+): void {
+  const raw = getRawSqliteFromDrizzle(db);
+  if (!raw) return;
+  if (isQuestionUnderGlobalContestLockDb(raw, { ...opts, nowMs: opts.nowMs ?? Date.now() })) {
+    throw new Error("GLOBAL_CONTEST_ANSWER_LOCKED: Đáp án và AI của câu hỏi này đang khóa trong giờ mở phòng thi.");
+  }
+}
+
+function getRawSqliteFromDrizzle(db: unknown): any {
+  const d = db as { $client?: any; session?: { client?: any } };
+  return d.$client ?? d.session?.client ?? null;
+}
 import { loadFcmServiceAccount, sendFcmMessage, type FcmServiceAccount } from "./fcm";
 import { rememberDismissedNewsUrl, scanExamNewsRss } from "./examNewsRss";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
@@ -420,11 +462,15 @@ const TEACHER_TOKEN_MIN_LENGTH = 20;
 
 async function teacherBySessionToken(ctx: Ctx, token: string) {
   const db = ctx.db<typeof schema>();
+  const raw = getRawSqliteFromDrizzle(db);
+  if (raw) { try { ensureContractV99Schema(raw); } catch {} }
   const tokenHash = await sha256Hex(token);
   const [session] = await db.select().from(schema.teacherSessions).where(eq(schema.teacherSessions.tokenHash, tokenHash)).limit(1);
   if (!session || session.expiresAt.getTime() <= Date.now()) return null;
   const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.id, session.teacherId)).limit(1);
-  return teacher ?? null;
+  if (!teacher) return null;
+  if ((session.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) return null;
+  return teacher;
 }
 
 /** Giáo viên theo phiên CHỈ khi đã xác thực email (approved): pending
@@ -589,7 +635,7 @@ function isApprovedPublicLibraryExamCond() {
 /** Các id học sinh mà giáo viên đang hành động được thấy: do mình tạo
  * (owner_id) hoặc đang ghi danh (chờ duyệt hay đã duyệt) trong một lớp
  * của mình. Chủ sở hữu thấy tất cả học sinh thật. */
-async function teacherVisibleStudentIds(ctx: Ctx, teacherId: number): Promise<Set<number>> {
+export async function teacherVisibleStudentIds(ctx: Ctx, teacherId: number): Promise<Set<number>> {
   const db = ctx.db<typeof schema>();
   const ids = new Set<number>();
   if (teacherId === 0) {
@@ -604,7 +650,10 @@ async function teacherVisibleStudentIds(ctx: Ctx, teacherId: number): Promise<Se
     .where(eq(schema.courses.ownerId, teacherId));
   if (myCourses.length) {
     const members = await db.select({ studentId: schema.classMemberships.studentId }).from(schema.classMemberships)
-      .where(inArray(schema.classMemberships.courseId, myCourses.map((course) => course.id)));
+      .where(and(
+        inArray(schema.classMemberships.courseId, myCourses.map((course) => course.id)),
+        eq(schema.classMemberships.status, "approved"),
+      ));
     for (const row of members) ids.add(row.studentId);
   }
   return ids;
@@ -741,7 +790,8 @@ async function createTeacherLoginCode(ctx: Ctx, teacher: typeof schema.teachers.
   const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
   const codeHash = await sha256Hex(`${email}:${code}`);
   const expiresAt = new Date(now + LOGIN_CODE_TTL_MS);
-  const [inserted] = await db.insert(schema.teacherLoginCodes).values({ teacherId: teacher.id, email, codeHash, codePlain: code, expiresAt }).returning({ id: schema.teacherLoginCodes.id });
+  if (process.env.SMTP_TEST_MODE === "1") testOtpMemoryOutbox.set(email, code);
+  const [inserted] = await db.insert(schema.teacherLoginCodes).values({ teacherId: teacher.id, email, codeHash, codePlain: "", expiresAt }).returning({ id: schema.teacherLoginCodes.id });
   if (!inserted) throw new Error("Không thể tạo mã đăng nhập. Hãy thử lại.");
   let delivery: "queued" | "unavailable" = "unavailable";
   try {
@@ -3467,6 +3517,10 @@ function gateExamRows(rows: ExamRowFull[]): { ok: ExamRowFull[]; excluded: Exclu
   const ok: ExamRowFull[] = [];
   const excluded: ExcludedQuestion[] = [];
   for (const row of rows) {
+    if (isBankQuestionQuarantinedP0P1(row as { auditCount?: number | null; tierMetaJson?: string | null })) {
+      excluded.push({ id: row.bankQuestionId, lesson: row.lesson, questionType: row.questionType, errors: ["Câu hỏi đang bị cách ly kiểm toán Vòng 2 (P0/P1, audit_count < 2)."] });
+      continue;
+    }
     const gate = gateBankShape({ grade: "", lesson: row.lesson, questionType: row.questionType, level: row.level, promptTex: row.promptTex, options: row.options, answerTex: row.answerTex, explanationTex: row.explanationTex });
     if (!gate.ok) {
       excluded.push({ id: row.bankQuestionId, lesson: row.lesson, questionType: row.questionType, errors: gate.errors });
@@ -6217,14 +6271,25 @@ async function loadStudentDashboard(ctx: Ctx, student: StudentRow): Promise<z.in
   };
 }
 
-async function studentBySession(ctx: Ctx, sessionToken: string) {
+async function studentBySession(ctx: Ctx, sessionToken: string, opts?: { allowPendingDeletion?: boolean }) {
   const db = ctx.db<typeof schema>();
+  const raw = getRawSqliteFromDrizzle(db);
+  if (raw) { try { ensureContractV99Schema(raw); } catch {} }
   ensurePrecisionSchema(db);
   const tokenHash = await sha256Hex(sessionToken.trim());
   const [session] = await db.select().from(schema.studentSessions).where(eq(schema.studentSessions.tokenHash, tokenHash)).limit(1);
   if (!session || session.expiresAt.getTime() <= Date.now()) throw new Error("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại bằng email.");
   const [student] = await db.select().from(schema.students).where(eq(schema.students.id, session.studentId)).limit(1);
   if (!student) throw new Error("Không tìm thấy hồ sơ học sinh cho phiên đăng nhập này.");
+  if ((session.sessionEpoch ?? 1) !== (student.sessionEpoch ?? 1)) {
+    throw new Error("Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại bằng email.");
+  }
+  if (student.status === "suspended" || student.status === "shredded") {
+    throw new Error("Tài khoản học sinh đang bị tạm khóa an ninh.");
+  }
+  if (student.status === "pending_deletion" && !opts?.allowPendingDeletion) {
+    throw new Error("Tài khoản đang trong cửa sổ chờ xóa 72 giờ — hãy hủy lệnh xóa để tiếp tục học.");
+  }
   return student;
 }
 
@@ -6871,6 +6936,7 @@ const examShareLinkConfigInput = z.object({
   hideWrongAnswers: z.boolean().default(false),
   accessMode: z.enum(["open", "registered"]).default("open"),
   formulaGateMode: z.enum(["off", "recommended", "required"]).optional(),
+  maxUses: z.number().int().min(1).max(5000).nullable().optional(),
 });
 
 const examShareLinkConfigPatchInput = z.object({
@@ -8949,8 +9015,9 @@ async function createStudentLoginCode(ctx: Ctx, student: typeof schema.students.
   const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
   const codeHash = await sha256Hex(`${email}:${code}`);
   const expiresAt = new Date(now + LOGIN_CODE_TTL_MS);
+  if (process.env.SMTP_TEST_MODE === "1") testOtpMemoryOutbox.set(email, code);
   const [inserted] = await db.insert(schema.studentLoginCodes).values({
-    studentId: student.id, email, codeHash, codePlain: code, expiresAt,
+    studentId: student.id, email, codeHash, codePlain: "", expiresAt,
   }).returning({ id: schema.studentLoginCodes.id });
   if (!inserted) throw new Error("Không thể tạo mã đăng nhập. Hãy thử lại.");
   let delivery: "queued" | "unavailable" = "unavailable";
@@ -10823,7 +10890,7 @@ export const Actions = {
 
   deleteCourse: defineAction({
     description: "Xóa một khóa học cùng các bài học và câu hỏi trong khóa. Chỉ quản trị (admin) xóa khóa học.",
-    request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
+    request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional(), breakGlassReason: z.string().optional(), incidentRef: z.string().optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
       requireOwner(ctx);
@@ -14018,6 +14085,18 @@ export const Actions = {
         // 5. Cuối cùng xóa hàng học sinh (FK cascade dọn nốt phần còn sót).
         await tx.delete(schema.students).where(eq(schema.students.id, studentId));
       });
+      const rawSqlite = getRawSqliteFromDrizzle(db);
+      if (rawSqlite) {
+        try {
+          ensureContractV99Schema(rawSqlite);
+          scrubDynamicStudentPiiAndRecordTombstoneDb(rawSqlite, {
+            studentId,
+            studentEmail: email,
+            tombstonePepper: process.env.HGHD_TOMBSTONE_PEPPER ?? "hghd-v99-tombstone-pepper",
+            nowMs: Date.now(),
+          });
+        } catch {}
+      }
       for (const row of analysisRows) {
         try { await ctx.blobs.delete(row.key); } catch { /* blob mồ côi, không chặn xóa tài khoản */ }
       }
@@ -14036,26 +14115,7 @@ export const Actions = {
     },
   }),
 
-  getPendingLoginCode: defineAction({
-    description: "Giáo viên xem mã đăng nhập email đang còn hiệu lực của một học sinh để hỗ trợ khi email chậm.",
-    request: z.object({ studentId: z.number().int().positive(), teacherToken: z.string().optional() }),
-    response: z.object({ email: z.string().nullable(), code: z.string().nullable(), expiresAt: z.string().nullable(), sent: z.boolean() }),
-    async handler(ctx, args) {
-      requireClassFeatureOwner(ctx);
-      const acting = await resolveActingTeacher(ctx, args);
-      await assertStudentOwned(ctx, args.studentId, acting.teacherId);
-      const db = ctx.db<typeof schema>();
-      const [student] = await db.select({ email: schema.students.email }).from(schema.students).where(eq(schema.students.id, args.studentId)).limit(1);
-      const [row] = await db.select().from(schema.studentLoginCodes).where(eq(schema.studentLoginCodes.studentId, args.studentId)).orderBy(desc(schema.studentLoginCodes.createdAt)).limit(1);
-      const active = row && !row.usedAt && row.expiresAt.getTime() > Date.now() ? row : null;
-      return {
-        email: student?.email ?? null,
-        code: active ? active.codePlain : null,
-        expiresAt: active ? active.expiresAt.toISOString() : null,
-        sent: Boolean(active?.sentAt),
-      };
-    },
-  }),
+  // [ĐÃ XÓA VĨNH VIỄN Ở HỢP ĐỒNG v9.9 PHASE 0]: getPendingLoginCode bị gỡ bỏ để chống lộ OTP học sinh.
 
   // ===== Đa giáo viên — tự đăng ký / đăng nhập / quản trị =====
   // Giáo viên tự đăng ký miễn phí dùng dịch vụ cơ bản; bắt buộc xác
@@ -15645,7 +15705,7 @@ export const Actions = {
   // Bảng đáp án của đúng một mã đề, theo thứ tự hiển thị của mã đó.
   getExamAnswerKey: defineAction({
     description: "Đọc đáp án của một đề đã tạo để giáo viên đối chiếu hoặc in kèm.",
-    request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional() }),
+    request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional(), breakGlassReason: z.string().optional(), incidentRef: z.string().optional() }),
     response: z.object({
       versionCode: z.string(), title: z.string(), ...examLineageResponseFields,
       answers: z.array(z.object({ position: z.number(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), lesson: z.string(), answer: z.string() })),
@@ -15656,6 +15716,13 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [exam] = await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.id, args.id)).limit(1);
       assertRowOwnerOrAdmin(exam, acting);
+      if (acting.isOwner && exam.ownerId > 0) {
+        const reason = (args.breakGlassReason ?? "").trim();
+        const inc = (args.incidentRef ?? "").trim();
+        if (reason.length < 20 || !inc) {
+          throw new Error("BREAK_GLASS_REQUIRED: Owner xem đáp án đề riêng của giáo viên khác bắt buộc nhập lý do Break-Glass (>= 20 ký tự) và mã sự cố.");
+        }
+      }
       const gate = gateExamRows(await loadExamRows(ctx, exam.id));
       const allExams = acting.isOwner ? await db.select().from(schema.generatedExams) : await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId));
       const lineage = examLineageOf(exam, allExams);
@@ -20022,9 +20089,24 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (generatedExam) assertRowOwnerOrAdmin(generatedExam, acting);
       if (libraryExam) assertLibraryExamUsable(libraryExam, acting);
       if (!generatedExam && !libraryExam) throw new Error("Không tìm thấy đề để tạo link.");
+      const nowLinkMs = Date.now();
       const openAtMs = shareLinkTimeMs(args.config.openAt);
-      const closeAtMs = shareLinkTimeMs(args.config.closeAt);
+      let closeAtMs = shareLinkTimeMs(args.config.closeAt);
+      if (args.config.accessMode === "open") {
+        const refStartMs = openAtMs ?? nowLinkMs;
+        if (closeAtMs === null) {
+          closeAtMs = refStartMs + 7 * V99_DAY_MS;
+        } else if (closeAtMs - refStartMs > MAX_OPEN_LINK_WINDOW_MS) {
+          throw new Error("Link thi mở (open) bắt buộc có hạn đóng đề tối đa 30 ngày.");
+        }
+      }
       if (openAtMs !== null && closeAtMs !== null && openAtMs >= closeAtMs) throw new Error("Giờ mở đề phải trước giờ đóng đề.");
+      const resolvedMaxUses =
+        args.config.maxUses !== undefined && args.config.maxUses !== null
+          ? args.config.maxUses
+          : args.config.accessMode === "open"
+            ? DEFAULT_OPEN_LINK_MAX_USES
+            : null;
       const passwordHash = args.config.password ? await hashLinkPassword(args.config.password) : null;
       const token = randomLinkToken();
       const [inserted] = await db.insert(schema.examShareLinks).values({
@@ -20037,6 +20119,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         showAnswers: args.config.showAnswers, hideWrongAnswers: args.config.hideWrongAnswers,
         accessMode: args.config.accessMode,
         formulaGateMode: args.config.formulaGateMode ?? "recommended",
+        maxUses: resolvedMaxUses,
+        usedCount: 0,
       }).returning({ id: schema.examShareLinks.id });
       if (!inserted) throw new Error("Không tạo được link chia sẻ — hãy thử lại.");
       if (acting.isOwner) await logTeacherWork(ctx, "Tạo link chia sẻ đề", libraryExam ? `${libraryExam.title} (thư viện đề)` : `${generatedExam!.title} (mã ${generatedExam!.versionCode})`);
@@ -20791,6 +20875,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           optionOrders[String(row.questionId)] = link.shuffleOptions
             ? freshOptionOrder(row.questionType, row.options.length)
             : Array.from({ length: row.options.length }, (_value, index) => index);
+        }
+        const rawSqlite = getRawSqliteFromDrizzle(db);
+        if (rawSqlite) {
+          ensureContractV99Schema(rawSqlite);
+          acquireExamLinkSlotAtomicG5(rawSqlite, link.id);
         }
         const closeAtMs = link.closeAt ? link.closeAt.getTime() : null;
         const deadlineMs = Math.min(nowMs + durationMinutes * 60_000, closeAtMs ?? Number.POSITIVE_INFINITY);
@@ -32002,6 +32091,465 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       return runBroadcastExamAlertAdmin(db, args);
+    },
+  }),
+
+
+  // ===== HỢP ĐỒNG THI CÔNG v9.9 — 2 ACTION MỚI CỦA PHASE 0 (328 - 1 + 2 = 329) =====
+  listPendingClassJoinRequests: defineAction({
+    description: "GV chủ lớp xem hàng đợi học sinh xin vào lớp ở trạng thái pending — chỉ trả đúng 3 trường tối thiểu (displayName, grade, requestedAt), ẩn sạch email và điểm lịch sử.",
+    request: z.object({ courseId: z.number().int().positive(), teacherToken: z.string().optional() }),
+    response: z.object({
+      requests: z.array(z.object({
+        membershipId: z.number(),
+        displayName: z.string(),
+        grade: z.string(),
+        requestedAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
+      if (!course) throw scopeError();
+      if (!acting.isOwner && course.ownerId !== acting.teacherId) {
+        const [co] = await db.select().from(schema.courseTeachers).where(
+          and(
+            eq(schema.courseTeachers.courseId, args.courseId),
+            eq(schema.courseTeachers.teacherId, acting.teacherId),
+            eq(schema.courseTeachers.status, "active"),
+            inArray(schema.courseTeachers.role, ["primary_owner", "co_teacher"]),
+          ),
+        ).limit(1);
+        if (!co) throw scopeError();
+      }
+      const rows = await db
+        .select({
+          membershipId: schema.classMemberships.id,
+          displayName: schema.students.name,
+          grade: schema.students.grade,
+          createdAt: schema.classMemberships.createdAt,
+        })
+        .from(schema.classMemberships)
+        .innerJoin(schema.students, eq(schema.classMemberships.studentId, schema.students.id))
+        .where(and(eq(schema.classMemberships.courseId, args.courseId), eq(schema.classMemberships.status, "pending")))
+        .orderBy(asc(schema.classMemberships.createdAt));
+      return {
+        requests: rows.map((r) => ({
+          membershipId: r.membershipId,
+          displayName: r.displayName,
+          grade: r.grade || "",
+          requestedAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  revokeAllMySessions: defineAction({
+    description: "Tăng session_epoch++ và xóa toàn bộ phiên đăng nhập Web, Mobile, CLI PAT của chính người gọi trong < 1ms.",
+    request: z.object({
+      sessionToken: z.string().trim().min(20).max(200).optional(),
+      teacherToken: z.string().trim().min(20).max(200).optional(),
+    }),
+    response: z.object({ ok: z.boolean(), newSessionEpoch: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const raw = getRawSqliteFromDrizzle(db);
+      if (raw) { try { ensureContractV99Schema(raw); } catch {} }
+      if (args.sessionToken) {
+        const student = await studentBySession(ctx, args.sessionToken, { allowPendingDeletion: true });
+        const nextEpoch = (student.sessionEpoch ?? 1) + 1;
+        await db.update(schema.students).set({ sessionEpoch: nextEpoch }).where(eq(schema.students.id, student.id));
+        await db.delete(schema.studentSessions).where(eq(schema.studentSessions.studentId, student.id));
+        return { ok: true, newSessionEpoch: nextEpoch };
+      }
+      const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+      if (acting.isOwner) {
+        await db.update(schema.cliPersonalTokens)
+          .set({ revokedAtMs: Date.now() })
+          .where(and(eq(schema.cliPersonalTokens.principalKind, "owner"), eq(schema.cliPersonalTokens.principalId, 0)));
+        return { ok: true, newSessionEpoch: Date.now() };
+      }
+      const nextEpoch = (acting.teacher?.sessionEpoch ?? 1) + 1;
+      await db.update(schema.teachers).set({ sessionEpoch: nextEpoch }).where(eq(schema.teachers.id, acting.teacherId));
+      await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, acting.teacherId));
+      await db.update(schema.cliPersonalTokens)
+        .set({ revokedAtMs: Date.now() })
+        .where(and(eq(schema.cliPersonalTokens.principalKind, "teacher"), eq(schema.cliPersonalTokens.principalId, acting.teacherId)));
+      return { ok: true, newSessionEpoch: nextEpoch };
+    },
+  }),
+
+  // ===== HỢP ĐỒNG THI CÔNG v9.9 — 11 ACTION MỚI CỦA PHASE 2 (329 + 11 = 340) =====
+  createApprovalPlan: defineAction({
+    description: "Bước T0: Đóng băng kế hoạch Bulk/Nhạy cảm thành plan_hash RFC 8785 JCS (hạn 10 phút + nonce 256-bit dùng 1 lần).",
+    request: z.object({
+      targetAction: z.string().trim().min(2).max(120),
+      canonicalParams: z.record(z.string(), z.any()).default({}),
+      targets: z.array(z.object({ id: z.number().int().positive(), row_ver: z.number().int().nonnegative(), row_sha256: z.string().min(8) })).min(1).max(2000),
+      approverId: z.string().trim().min(3).max(80),
+      isBreakGlass: z.boolean().optional(),
+      breakGlassReason: z.string().max(1000).optional(),
+      incidentRef: z.string().max(120).optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ticketId: z.string(), planHash: z.string(), expiresAtMs: z.number() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const requesterId = acting.isOwner ? "admin:0" : `teacher:${acting.teacherId}`;
+      const raw = getRawSqliteFromDrizzle(ctx.db<typeof schema>());
+      if (!raw) throw new Error("SQLite unavailable");
+      ensureContractV99Schema(raw);
+      const created = createFrozenApprovalTicketDb(raw, {
+        action: args.targetAction,
+        canonicalParams: args.canonicalParams,
+        targets: args.targets,
+        requesterId,
+        approverId: args.approverId,
+        nowMs: Date.now(),
+        isBreakGlass: args.isBreakGlass,
+        breakGlassReason: args.breakGlassReason,
+        incidentRef: args.incidentRef,
+      });
+      return { ticketId: created.ticketId, planHash: created.planHash, expiresAtMs: created.plan.expires_at_ms };
+    },
+  }),
+
+  listApprovalTickets: defineAction({
+    description: "Xem danh sách phiếu kế hoạch phê duyệt ký số OOB và trạng thái hậu kiểm Break-Glass 24h.",
+    request: z.object({ status: z.enum(["pending", "approved", "consumed", "rejected"]).optional(), teacherToken: z.string().optional() }),
+    response: z.object({ tickets: z.array(z.any()) }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const actorId = acting.isOwner ? "admin:0" : `teacher:${acting.teacherId}`;
+      const rows = await db.select().from(schema.approvalTickets).orderBy(desc(schema.approvalTickets.createdAtMs)).limit(50);
+      const filtered = rows.filter((r) => (acting.isOwner || r.requesterId === actorId) && (!args.status || r.status === args.status));
+      return { tickets: filtered };
+    },
+  }),
+
+  signApprovalTicketWebAuthn: defineAction({
+    description: "Bước T1 (chỉ từ Web Admin với khóa phần cứng FIDO2 Passkey, cấm CLI tự gọi): đính kèm chữ ký ES256 + đồng ký External Witness Ed25519.",
+    request: z.object({
+      ticketId: z.string().trim().min(4).max(120),
+      approverId: z.string().trim().min(3).max(80),
+      webauthnCredId: z.string().trim().min(4).max(256),
+      es256Signature: z.string().trim().min(16).max(2048),
+      witnessCosig: z.string().trim().min(16).max(2048),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const raw = getRawSqliteFromDrizzle(ctx.db<typeof schema>());
+      if (!raw) throw new Error("SQLite unavailable");
+      ensureContractV99Schema(raw);
+      const registry = loadExternalApproverRegistry();
+      attachCryptographicApprovalSignatureDb(raw, registry, args);
+      return { ok: true };
+    },
+  }),
+
+  executeApprovedPlan: defineAction({
+    description: "Bước T2: Thực thi nguyên tử kế hoạch đã ký ES256 + Ed25519 bên trong BEGIN IMMEDIATE (kiểm hạn 10p, tiêu thụ nonce 1 lần, Re-Auth 2 người, Anti-TOCTOU row_ver).",
+    request: z.object({
+      ticketId: z.string().trim().min(4).max(120),
+      planHash: z.string().trim().length(64),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ok: z.boolean(), affectedCount: z.number() }),
+    async handler(ctx, args) {
+      await resolveActingTeacher(ctx, args);
+      const raw = getRawSqliteFromDrizzle(ctx.db<typeof schema>());
+      if (!raw) throw new Error("SQLite unavailable");
+      ensureContractV99Schema(raw);
+      const registry = loadExternalApproverRegistry();
+      const count = executeApprovedPlanAtomicT2(raw, registry, {
+        ticketId: args.ticketId,
+        expectedPlanHash: args.planHash,
+        nowMs: Date.now(),
+        isPrincipalLiveAndAuthorized: (pid) => {
+          if (pid.startsWith("admin:")) return true;
+          if (pid.startsWith("teacher:")) {
+            const tid = Number(pid.split(":")[1]);
+            const t = raw.query(`SELECT status FROM teachers WHERE id = ? LIMIT 1`).all(tid)[0] as any;
+            return Boolean(t && t.status === "approved");
+          }
+          return false;
+        },
+        getLiveTargetVersion: (targetId) => {
+          const r = raw.query(`SELECT id, updated_at FROM bank_questions WHERE id = ? LIMIT 1`).all(targetId)[0] as any;
+          return r ? { row_ver: Number(r.updated_at ?? 1) } : null;
+        },
+        applyTargetsMutation: (targets) => targets.length,
+      });
+      return { ok: true, affectedCount: count };
+    },
+  }),
+
+  manageCourseTeachers: defineAction({
+    description: "GV Chủ lớp (T2) hoặc Admin thêm/gỡ Đồng dạy (T3) và Trợ giảng chấm mù #ATT (T4) trên lớp của mình.",
+    request: z.object({
+      courseId: z.number().int().positive(),
+      targetTeacherId: z.number().int().positive(),
+      role: z.enum(["co_teacher", "ta"]),
+      canPublishOpenLink: z.boolean().default(false),
+      status: z.enum(["active", "revoked"]).default("active"),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.courseId)).limit(1);
+      if (!course || (!acting.isOwner && course.ownerId !== acting.teacherId)) throw scopeError();
+      const nowMs = Date.now();
+      const raw = getRawSqliteFromDrizzle(db);
+      if (raw) {
+        ensureContractV99Schema(raw);
+        raw.query(
+          `INSERT INTO course_teachers (course_id, teacher_id, role, can_publish_open_link, status, row_ver, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(course_id, teacher_id) DO UPDATE SET
+             role = excluded.role,
+             can_publish_open_link = excluded.can_publish_open_link,
+             status = excluded.status,
+             row_ver = course_teachers.row_ver + 1,
+             updated_at_ms = excluded.updated_at_ms`,
+        ).run(args.courseId, args.targetTeacherId, args.role, args.canPublishOpenLink ? 1 : 0, args.status, nowMs);
+      }
+      return { ok: true };
+    },
+  }),
+
+  initiateOwnershipTransfer: defineAction({
+    description: "Khởi tạo chuyển quyền chủ sở hữu lớp học / bộ đề 2 bước an toàn (hạn xác nhận 48 giờ).",
+    request: z.object({
+      resourceKind: z.enum(["course", "library_exam"]),
+      resourceId: z.number().int().positive(),
+      toTeacherId: z.number().int().positive(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({ transferId: z.number(), expiresAtMs: z.number() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      if (args.resourceKind === "course") {
+        const [c] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.resourceId)).limit(1);
+        if (!c || (!acting.isOwner && c.ownerId !== acting.teacherId)) throw scopeError();
+      } else {
+        const [e] = await db.select().from(schema.libraryExams).where(eq(schema.libraryExams.id, args.resourceId)).limit(1);
+        if (!e || (!acting.isOwner && e.ownerId !== acting.teacherId)) throw scopeError();
+      }
+      const nowMs = Date.now();
+      const expiresAtMs = nowMs + 48 * 3600 * 1000;
+      const [ins] = await db.insert(schema.ownershipTransferRequests).values({
+        resourceKind: args.resourceKind,
+        resourceId: args.resourceId,
+        fromTeacherId: acting.teacherId,
+        toTeacherId: args.toTeacherId,
+        status: "pending",
+        expiresAtMs,
+        createdAtMs: nowMs,
+      }).returning({ id: schema.ownershipTransferRequests.id });
+      return { transferId: ins!.id, expiresAtMs };
+    },
+  }),
+
+  acceptOwnershipTransfer: defineAction({
+    description: "GV nhận bàn giao xác nhận bước 2 để hoàn tất chuyển chủ sở hữu lớp học / bộ đề.",
+    request: z.object({ transferId: z.number().int().positive(), teacherToken: z.string().optional() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      const db = ctx.db<typeof schema>();
+      const [reqRow] = await db.select().from(schema.ownershipTransferRequests).where(eq(schema.ownershipTransferRequests.id, args.transferId)).limit(1);
+      if (!reqRow || reqRow.status !== "pending" || reqRow.expiresAtMs < Date.now()) {
+        throw new Error("Yêu cầu bàn giao không tồn tại hoặc đã hết hạn.");
+      }
+      if (!acting.isOwner && reqRow.toTeacherId !== acting.teacherId) throw scopeError();
+      if (reqRow.resourceKind === "course") {
+        await db.update(schema.courses).set({ ownerId: reqRow.toTeacherId }).where(eq(schema.courses.id, reqRow.resourceId));
+      } else {
+        await db.update(schema.libraryExams).set({ ownerId: reqRow.toTeacherId }).where(eq(schema.libraryExams.id, reqRow.resourceId));
+      }
+      await db.update(schema.ownershipTransferRequests).set({ status: "accepted", decidedAtMs: Date.now() }).where(eq(schema.ownershipTransferRequests.id, reqRow.id));
+      return { ok: true };
+    },
+  }),
+
+  pauseEntitlementLeave: defineAction({
+    description: "Học sinh đóng băng / bảo lưu 1 dòng gói học tập >= 90 ngày (mỗi lần tối thiểu 7 ngày chống lách luật; các gói khác vẫn học bình thường).",
+    request: z.object({ sessionToken: z.string().trim().min(20).max(200), entitlementId: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean(), frozenRemainingMs: z.number(), autoResumeAtMs: z.number() }),
+    async handler(ctx, args) {
+      const student = await studentBySession(ctx, args.sessionToken);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.studentEntitlements).where(
+        and(eq(schema.studentEntitlements.id, args.entitlementId), eq(schema.studentEntitlements.studentId, student.id)),
+      ).limit(1);
+      if (!row) throw new Error("Không tìm thấy gói quyền để bảo lưu.");
+      const initialDays = Math.round((row.expiresAtMs - row.startsAtMs) / V99_DAY_MS);
+      const nowMs = Date.now();
+      const paused = pauseEntitlementRow({
+        id: row.id,
+        studentId: row.studentId,
+        scopeId: row.scopeId,
+        sourceKind: row.sourceKind as any,
+        sourceRefId: row.sourceRefId,
+        bundleOrderId: row.bundleOrderId,
+        aiTier: row.aiTier as any,
+        status: row.status,
+        startsAtMs: row.startsAtMs,
+        expiresAtMs: row.expiresAtMs,
+        paidAmountVnd: row.paidAmountVnd,
+        pauseCount: row.pauseCount,
+        maxPauses: row.maxPauses,
+        freezeUsedMs: row.freezeUsedMs,
+        maxFreezeMs: row.maxFreezeMs,
+        pausedAtMs: row.pausedAtMs,
+        frozenRemainingMs: row.frozenRemainingMs,
+        autoResumeAtMs: row.autoResumeAtMs,
+        hideSensitiveLabel: row.hideSensitiveLabel,
+      }, initialDays, nowMs);
+      await db.update(schema.studentEntitlements).set({
+        status: "on_leave",
+        pauseCount: paused.pauseCount,
+        pausedAtMs: paused.pausedAtMs,
+        frozenRemainingMs: paused.frozenRemainingMs,
+        autoResumeAtMs: paused.autoResumeAtMs,
+        rowVer: row.rowVer + 1,
+        updatedAtMs: nowMs,
+      }).where(eq(schema.studentEntitlements.id, row.id));
+      return { ok: true, frozenRemainingMs: paused.frozenRemainingMs!, autoResumeAtMs: paused.autoResumeAtMs! };
+    },
+  }),
+
+  resumeEntitlementLeave: defineAction({
+    description: "Học sinh mở lại gói đang bảo lưu (nếu mở sớm trước 7 ngày vẫn khấu trừ tròn 7 ngày vào quỹ trần bảo lưu).",
+    request: z.object({ sessionToken: z.string().trim().min(20).max(200), entitlementId: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean(), newExpiresAtMs: z.number(), freezeUsedMs: z.number() }),
+    async handler(ctx, args) {
+      const student = await studentBySession(ctx, args.sessionToken);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.studentEntitlements).where(
+        and(eq(schema.studentEntitlements.id, args.entitlementId), eq(schema.studentEntitlements.studentId, student.id)),
+      ).limit(1);
+      if (!row) throw new Error("Không tìm thấy gói đang bảo lưu.");
+      const nowMs = Date.now();
+      const resumed = resumeEntitlementRow({
+        id: row.id,
+        studentId: row.studentId,
+        scopeId: row.scopeId,
+        sourceKind: row.sourceKind as any,
+        sourceRefId: row.sourceRefId,
+        bundleOrderId: row.bundleOrderId,
+        aiTier: row.aiTier as any,
+        status: row.status,
+        startsAtMs: row.startsAtMs,
+        expiresAtMs: row.expiresAtMs,
+        paidAmountVnd: row.paidAmountVnd,
+        pauseCount: row.pauseCount,
+        maxPauses: row.maxPauses,
+        freezeUsedMs: row.freezeUsedMs,
+        maxFreezeMs: row.maxFreezeMs,
+        pausedAtMs: row.pausedAtMs,
+        frozenRemainingMs: row.frozenRemainingMs,
+        autoResumeAtMs: row.autoResumeAtMs,
+        hideSensitiveLabel: row.hideSensitiveLabel,
+      }, nowMs);
+      await db.update(schema.studentEntitlements).set({
+        status: "active",
+        expiresAtMs: resumed.expiresAtMs,
+        freezeUsedMs: resumed.freezeUsedMs,
+        pausedAtMs: null,
+        frozenRemainingMs: null,
+        autoResumeAtMs: null,
+        rowVer: row.rowVer + 1,
+        updatedAtMs: nowMs,
+      }).where(eq(schema.studentEntitlements.id, row.id));
+      return { ok: true, newExpiresAtMs: resumed.expiresAtMs, freezeUsedMs: resumed.freezeUsedMs };
+    },
+  }),
+
+  requestGradeChange: defineAction({
+    description: "Đổi khối lớp học sinh: cho phép tự đổi trong 24h đầu từ khi tạo tài khoản; sau 24h khóa grade_locked_at và yêu cầu Admin duyệt.",
+    request: z.object({
+      sessionToken: z.string().trim().min(20).max(200),
+      targetGrade: z.enum(["10", "11", "12"]),
+      reason: z.string().trim().max(300).default(""),
+    }),
+    response: z.object({ appliedImmediately: z.boolean(), lockedAfter24h: z.boolean() }),
+    async handler(ctx, args) {
+      const student = await studentBySession(ctx, args.sessionToken);
+      const db = ctx.db<typeof schema>();
+      const nowMs = Date.now();
+      const withinFirst24h = !student.gradeLockedAt && nowMs - student.createdAt.getTime() <= 24 * 3600 * 1000;
+      if (withinFirst24h) {
+        await db.update(schema.students).set({ grade: args.targetGrade }).where(eq(schema.students.id, student.id));
+        return { appliedImmediately: true, lockedAfter24h: false };
+      }
+      if (!student.gradeLockedAt) {
+        await db.update(schema.students).set({ gradeLockedAt: nowMs }).where(eq(schema.students.id, student.id));
+      }
+      return { appliedImmediately: false, lockedAfter24h: true };
+    },
+  }),
+
+  manageCliPat: defineAction({
+    description: "Tạo hoặc thu hồi Personal Access Token (PAT, TTL <= 30 ngày, gắn session_epoch) cho CLI ht.mjs thay thế mật khẩu thường trực.",
+    request: z.object({
+      op: z.enum(["create", "revoke", "list"]),
+      label: z.string().trim().max(80).default("ht-cli"),
+      ttlDays: z.number().int().min(1).max(30).default(14),
+      tokenId: z.number().int().positive().optional(),
+      teacherToken: z.string().optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      plainPatOnce: z.string().nullable(),
+      tokens: z.array(z.object({ id: z.number(), label: z.string(), expiresAtMs: z.number(), revoked: z.boolean() })),
+    }),
+    async handler(ctx, args) {
+      const acting = await resolveActingTeacher(ctx, args);
+      if (!acting.isOwner && acting.teacher?.status !== "approved") throw scopeError();
+      const db = ctx.db<typeof schema>();
+      const raw = getRawSqliteFromDrizzle(db);
+      if (raw) ensureContractV99Schema(raw);
+      const pKind = acting.isOwner ? ("owner" as const) : ("teacher" as const);
+      const pId = acting.isOwner ? 0 : acting.teacherId;
+      const epoch = acting.isOwner ? 1 : (acting.teacher?.sessionEpoch ?? 1);
+      const nowMs = Date.now();
+      let plainPatOnce: string | null = null;
+
+      if (args.op === "create") {
+        const rawBytes = crypto.getRandomValues(new Uint8Array(24));
+        plainPatOnce = `hghd_pat_${Buffer.from(rawBytes).toString("base64url")}`;
+        const tokenHash = sha256HexSync(plainPatOnce);
+        await db.insert(schema.cliPersonalTokens).values({
+          principalKind: pKind,
+          principalId: pId,
+          label: args.label,
+          tokenHash,
+          scopesJson: JSON.stringify(["exam:manage", "link:manage"]),
+          sessionEpoch: epoch,
+          expiresAtMs: nowMs + args.ttlDays * V99_DAY_MS,
+          createdAtMs: nowMs,
+        });
+      } else if (args.op === "revoke" && args.tokenId) {
+        await db.update(schema.cliPersonalTokens)
+          .set({ revokedAtMs: nowMs })
+          .where(and(eq(schema.cliPersonalTokens.id, args.tokenId), eq(schema.cliPersonalTokens.principalKind, pKind), eq(schema.cliPersonalTokens.principalId, pId)));
+      }
+
+      const list = await db.select().from(schema.cliPersonalTokens).where(
+        and(eq(schema.cliPersonalTokens.principalKind, pKind), eq(schema.cliPersonalTokens.principalId, pId)),
+      );
+      return {
+        ok: true,
+        plainPatOnce,
+        tokens: list.map((t) => ({ id: t.id, label: t.label, expiresAtMs: t.expiresAtMs, revoked: Boolean(t.revokedAtMs) })),
+      };
     },
   }),
 

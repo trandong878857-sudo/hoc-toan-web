@@ -23,6 +23,7 @@ function loadAllMigrationSqls(): string[] {
  */
 export function createMigratedTestDb(opts: { foreignKeys?: boolean } = {}) {
   const sqlite = new Database(":memory:");
+  sqlite.exec("PRAGMA secure_delete = ON");
   for (const sqlText of loadAllMigrationSqls()) {
     sqlite.exec(sqlText);
   }

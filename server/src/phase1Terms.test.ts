@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as schema from "./schema";
-import { Actions } from "./actions";
+import { Actions, getLastTestOtpForEmail } from "./actions";
 import type { Ctx } from "./standalone/shim";
 
 function makeDb() {
@@ -140,13 +140,15 @@ describe("GV tự đăng ký + xác thực email; bỏ quản trị tạo", () =
     })).rejects.toThrow(/chưa xác thực email/);
     // Mã sai bị tính lượt thử; mã đúng kích hoạt + mở phiên.
     const [codeRow] = await db.select().from(schema.teacherLoginCodes).where(eq(schema.teacherLoginCodes.teacherId, registered.teacherId));
-    expect(codeRow?.codePlain).toMatch(/^\d{6}$/);
-    const wrongCode = codeRow!.codePlain === "000000" ? "111111" : "000000";
+    expect(codeRow?.codePlain).toBe("");
+    const sentOtp1 = getLastTestOtpForEmail("gv-tu-dang-ky@example.com")!;
+    expect(sentOtp1).toMatch(/^\d{6}$/);
+    const wrongCode = sentOtp1 === "000000" ? "111111" : "000000";
     await expect(Actions.verifyTeacherLoginCode.handler(fakeCtx(db), {
       email: "gv-tu-dang-ky@example.com", code: wrongCode,
     })).rejects.toThrow(/chưa đúng/);
     const verified = await Actions.verifyTeacherLoginCode.handler(fakeCtx(db), {
-      email: "gv-tu-dang-ky@example.com", code: codeRow!.codePlain,
+      email: "gv-tu-dang-ky@example.com", code: sentOtp1,
     });
     expect(verified.teacher.status).toBe("approved");
     expect(verified.sessionToken.length).toBeGreaterThanOrEqual(20);
@@ -178,9 +180,9 @@ describe("GV tự đăng ký + xác thực email; bỏ quản trị tạo", () =
     const registered = await Actions.registerTeacher.handler(fakeCtx(db), {
       name: "GV Bị Khóa TEST", email: "gv-bi-khoa@example.com", password: "matkhau123", phone: "", subject: "", school: "",
     });
-    const [codeRow] = await db.select().from(schema.teacherLoginCodes).where(eq(schema.teacherLoginCodes.teacherId, registered.teacherId));
+    const sentOtp2 = getLastTestOtpForEmail("gv-bi-khoa@example.com")!;
     const verified = await Actions.verifyTeacherLoginCode.handler(fakeCtx(db), {
-      email: "gv-bi-khoa@example.com", code: codeRow!.codePlain,
+      email: "gv-bi-khoa@example.com", code: sentOtp2,
     });
     await db.insert(schema.libraryExams).values({ id: 99, title: "Đề nháp GV TEST", examType: "GK1", school: "", province: "", schoolYear: "2026-2027", status: "draft", ownerId: registered.teacherId });
     const beforeLock = await Actions.listExamLibrary.handler(fakeCtx(db), { teacherToken: verified.sessionToken });
@@ -240,8 +242,10 @@ describe("GV tự đăng ký + xác thực email; bỏ quản trị tạo", () =
       // Mã gửi về email mới xác thực lại được.
       const codes = await db.select().from(schema.teacherLoginCodes).where(eq(schema.teacherLoginCodes.teacherId, 7));
       expect(codes).toHaveLength(1);
+      expect(codes[0]!.codePlain).toBe("");
+      const sentOtp3 = getLastTestOtpForEmail("gv-email-moi@example.com")!;
       const verified = await Actions.verifyTeacherLoginCode.handler(fakeCtx(db), {
-        email: "gv-email-moi@example.com", code: codes[0]!.codePlain,
+        email: "gv-email-moi@example.com", code: sentOtp3,
       });
       expect(verified.teacher.status).toBe("approved");
     } finally {

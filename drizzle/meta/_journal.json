@@ -1,559 +1,587 @@
 {
- "version": "7",
- "dialect": "sqlite",
- "entries": [
-  {
-   "idx": 0,
-   "version": "6",
-   "when": 1791773353726,
-   "tag": "0001_initial",
-   "breakpoints": true
-  },
-  {
-   "idx": 1,
-   "version": "6",
-   "when": 1791773353726,
-   "tag": "0002_learning_commerce_model",
-   "breakpoints": true
-  },
-  {
-   "idx": 2,
-   "version": "6",
-   "when": 1791861471088,
-   "tag": "0003_add_student_progress_insights",
-   "breakpoints": true
-  },
-  {
-   "idx": 3,
-   "version": "6",
-   "when": 1791868178050,
-   "tag": "0004_add_submission_photo_analysis",
-   "breakpoints": true
-  },
-  {
-   "idx": 4,
-   "version": "6",
-   "when": 1791869206455,
-   "tag": "0005_add_question_bank_and_exam_builder",
-   "breakpoints": true
-  },
-  {
-   "idx": 5,
-   "version": "6",
-   "when": 1791869924998,
-   "tag": "0006_add_question_bank_lesson_catalog",
-   "breakpoints": true
-  },
-  {
-   "idx": 6,
-   "version": "6",
-   "when": 1792557011817,
-   "tag": "0007_add_bank_images",
-   "breakpoints": true
-  },
-  {
-   "idx": 7,
-   "version": "6",
-   "when": 1792591116241,
-   "tag": "0008_add_question_drafts_and_solution_videos",
-   "breakpoints": true
-  },
-  {
-   "idx": 8,
-   "version": "6",
-   "when": 1792593987867,
-   "tag": "0009_add_student_email_login",
-   "breakpoints": true
-  },
-  {
-   "idx": 9,
-   "version": "6",
-   "when": 1792595517358,
-   "tag": "0010_add_video_kinds_summary_and_question",
-   "breakpoints": true
-  },
-  {
-   "idx": 10,
-   "version": "6",
-   "when": 1792648581361,
-   "tag": "0011_add_login_activity_video_progress_and_learning_tasks",
-   "breakpoints": true
-  },
-  {
-   "idx": 11,
-   "version": "6",
-   "when": 1792767338831,
-   "tag": "0012_add_lesson_chapter",
-   "breakpoints": true
-  },
-  {
-   "idx": 12,
-   "version": "6",
-   "when": 1792770505443,
-   "tag": "0013_add_matrix_section_points",
-   "breakpoints": true
-  },
-  {
-   "idx": 13,
-   "version": "6",
-   "when": 1792819131489,
-   "tag": "0014_add_student_video_marks",
-   "breakpoints": true
-  },
-  {
-   "idx": 14,
-   "version": "6",
-   "when": 1792857278890,
-   "tag": "0015_add_exam_lineage",
-   "breakpoints": true
-  },
-  {
-   "idx": 15,
-   "version": "6",
-   "when": 1792859736375,
-   "tag": "0016_add_chunked_video_uploads",
-   "breakpoints": true
-  },
-  {
-   "idx": 16,
-   "version": "6",
-   "when": 1792862565679,
-   "tag": "0017_add_demo_mode_flags",
-   "breakpoints": true
-  },
-  {
-   "idx": 17,
-   "version": "6",
-   "when": 1792939097954,
-   "tag": "0018_add_teacher_assistant_chat",
-   "breakpoints": true
-  },
-  {
-   "idx": 18,
-   "version": "6",
-   "when": 1792939538985,
-   "tag": "0019_add_activation_codes_and_enrollments",
-   "breakpoints": true
-  },
-  {
-   "idx": 19,
-   "version": "6",
-   "when": 1792978159452,
-   "tag": "0020_add_teacher_avatar_and_work_log",
-   "breakpoints": true
-  },
-  {
-   "idx": 20,
-   "version": "6",
-   "when": 1792980646259,
-   "tag": "0021_add_teacher_search_history",
-   "breakpoints": true
-  },
-  {
-   "idx": 21,
-   "version": "6",
-   "when": 1792981317618,
-   "tag": "0022_add_student_open_events_and_exam_answers",
-   "breakpoints": true
-  },
-  {
-   "idx": 22,
-   "version": "6",
-   "when": 1792982192753,
-   "tag": "0023_add_teacher_onboarding_profile",
-   "breakpoints": true
-  },
-  {
-   "idx": 23,
-   "version": "6",
-   "when": 1793079247560,
-   "tag": "0024_add_course_registration_links_and_student_school",
-   "breakpoints": true
-  },
-  {
-   "idx": 24,
-   "version": "6",
-   "when": 1793777291063,
-   "tag": "0025_add_gemini_api_keys_and_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 25,
-   "version": "6",
-   "when": 1793850475075,
-   "tag": "0026_add_gemini_key_attempt_log",
-   "breakpoints": true
-  },
-  {
-   "idx": 26,
-   "version": "6",
-   "when": 1793851308541,
-   "tag": "0027_switch_gemini_models_to_3_8",
-   "breakpoints": true
-  },
-  {
-   "idx": 27,
-   "version": "6",
-   "when": 1793855130749,
-   "tag": "0028_add_groq_api_keys_and_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 28,
-   "version": "6",
-   "when": 1793897555427,
-   "tag": "0029_add_openrouter_api_keys_and_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 29,
-   "version": "6",
-   "when": 1794107698386,
-   "tag": "0030_switch_gemini_models_to_latest_aliases",
-   "breakpoints": true
-  },
-  {
-   "idx": 30,
-   "version": "6",
-   "when": 1794110376839,
-   "tag": "0031_add_exam_library",
-   "breakpoints": true
-  },
-  {
-   "idx": 31,
-   "version": "6",
-   "when": 1794900954222,
-   "tag": "0032_add_gemini_web_bridge_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 32,
-   "version": "6",
-   "when": 1796019217344,
-   "tag": "0033_add_freellmapi_api_keys_and_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 33,
-   "version": "6",
-   "when": 1796137571272,
-   "tag": "0034_add_exam_share_links",
-   "breakpoints": true
-  },
-  {
-   "idx": 34,
-   "version": "6",
-   "when": 1796175127073,
-   "tag": "0035_add_multi_teacher_phase1",
-   "breakpoints": true
-  },
-  {
-   "idx": 35,
-   "version": "6",
-   "when": 1796181770511,
-   "tag": "0036_add_exam_link_access_mode",
-   "breakpoints": true
-  },
-  {
-   "idx": 36,
-   "version": "6",
-   "when": 1796230703237,
-   "tag": "0037_add_library_question_section",
-   "breakpoints": true
-  },
-  {
-   "idx": 37,
-   "version": "6",
-   "when": 1796232600068,
-   "tag": "0038_library_exam_share_links",
-   "breakpoints": true
-  },
-  {
-   "idx": 38,
-   "version": "6",
-   "when": 1796233397405,
-   "tag": "0039_fix_exam_attempts_fk",
-   "breakpoints": true
-  },
-  {
-   "idx": 39,
-   "version": "6",
-   "when": 1796261608178,
-   "tag": "0040_exam_share_codes",
-   "breakpoints": true
-  },
-  {
-   "idx": 40,
-   "version": "6",
-   "when": 1796362037408,
-   "tag": "0041_practice_exams_weakness",
-   "breakpoints": true
-  },
-  {
-   "idx": 41,
-   "version": "6",
-   "when": 1796365602298,
-   "tag": "0042_student_profiles_personalization",
-   "breakpoints": true
-  },
-  {
-   "idx": 42,
-   "version": "6",
-   "when": 1796430899034,
-   "tag": "0043_drop_demo_columns",
-   "breakpoints": true
-  },
-  {
-   "idx": 43,
-   "version": "6",
-   "when": 1796467688087,
-   "tag": "0044_question_video_visibility",
-   "breakpoints": true
-  },
-  {
-   "idx": 44,
-   "version": "6",
-   "when": 1796469572921,
-   "tag": "0045_teacher_payment_instructions",
-   "breakpoints": true
-  },
-  {
-   "idx": 45,
-   "version": "6",
-   "when": 1796472429295,
-   "tag": "0046_bank_lessons_unique_per_owner",
-   "breakpoints": true
-  },
-  {
-   "idx": 46,
-   "version": "6",
-   "when": 1796721033489,
-   "tag": "0047_shared_stem_tex",
-   "breakpoints": true
-  },
-  {
-   "idx": 47,
-   "version": "6",
-   "when": 1796741430082,
-   "tag": "0048_password_login",
-   "breakpoints": true
-  },
-  {
-   "idx": 48,
-   "version": "6",
-   "when": 1796833329712,
-   "tag": "0049_library_exam_lesson_summary_override",
-   "breakpoints": true
-  },
-  {
-   "idx": 49,
-   "version": "6",
-   "when": 1796873850612,
-   "tag": "0050_backfill_class_codes",
-   "breakpoints": true
-  },
-  {
-   "idx": 50,
-   "version": "6",
-   "when": 1796903312750,
-   "tag": "0051_push_notifications",
-   "breakpoints": true
-  },
-  {
-   "idx": 51,
-   "version": "6",
-   "when": 1796906344631,
-   "tag": "0052_sepay_payments",
-   "breakpoints": true
-  },
-  {
-   "idx": 52,
-   "version": "6",
-   "when": 1797090188614,
-   "tag": "0053_teacher_work_log_teacher",
-   "breakpoints": true
-  },
-  {
-   "idx": 53,
-   "version": "6",
-   "when": 1797091902950,
-   "tag": "0054_class_announcements",
-   "breakpoints": true
-  },
-  {
-   "idx": 54,
-   "version": "6",
-   "when": 1797128421725,
-   "tag": "0055_site_content_news",
-   "breakpoints": true
-  },
-  {
-   "idx": 55,
-   "version": "6",
-   "when": 1797136250723,
-   "tag": "0056_account_theme_mode",
-   "breakpoints": true
-  },
-  {
-   "idx": 56,
-   "version": "6",
-   "when": 1797150529804,
-   "tag": "0057_library_exam_visibility",
-   "breakpoints": true
-  },
-  {
-   "idx": 57,
-   "version": "6",
-   "when": 1797177632099,
-   "tag": "0058_adaptive_core",
-   "breakpoints": true
-  },
-  {
-   "idx": 58,
-   "version": "6",
-   "when": 1797252663388,
-   "tag": "0059_student_intake_assessment",
-   "breakpoints": true
-  },
-  {
-   "idx": 59,
-   "version": "6",
-   "when": 1797302161690,
-   "tag": "0060_adaptive_meta_formula_summary",
-   "breakpoints": true
-  },
-  {
-   "idx": 60,
-   "version": "6",
-   "when": 1797310502658,
-   "tag": "0061_ai_provider_toggles",
-   "breakpoints": true
-  },
-  {
-   "idx": 61,
-   "version": "6",
-   "when": 1797445946266,
-   "tag": "0062_teachers_province",
-   "breakpoints": true
-  },
-  {
-   "idx": 62,
-   "version": "6",
-   "when": 1797483403631,
-   "tag": "0063_formula_drill",
-   "breakpoints": true
-  },
-  {
-   "idx": 63,
-   "version": "6",
-   "when": 1797485500000,
-   "tag": "0064_student_plus",
-   "breakpoints": true
-  },
-  {
-   "idx": 64,
-   "version": "6",
-   "when": 1797488000000,
-   "tag": "0065_step_tutor",
-   "breakpoints": true
-  },
-  {
-   "idx": 65,
-   "version": "6",
-   "when": 1797510000000,
-   "tag": "0066_student_three_tabs_precision",
-   "breakpoints": true
-  },
-  {
-   "idx": 66,
-   "version": "6",
-   "when": 1797570000000,
-   "tag": "0067_exam_share_bundles",
-   "breakpoints": true
-  },
-  {
-   "idx": 67,
-   "version": "6",
-   "when": 1797571000000,
-   "tag": "0068_student_quick_ask",
-   "breakpoints": true
-  },
-  {
-   "idx": 68,
-   "version": "6",
-   "when": 1797572000000,
-   "tag": "0069_site_compliance_settings",
-   "breakpoints": true
-  },
-  {
-   "idx": 69,
-   "version": "6",
-   "when": 1797573000000,
-   "tag": "0070_casio_emulator_flags",
-   "breakpoints": true
-  },
-  {
-   "idx": 70,
-   "version": "6",
-   "when": 1797574000000,
-   "tag": "0071_library_exam_owner_approved",
-   "breakpoints": true
-  },
-  {
-   "idx": 71,
-   "version": "6",
-   "when": 1797575000000,
-   "tag": "0072_casio_skills",
-   "breakpoints": true
-  },
-  {
-   "idx": 72,
-   "version": "6",
-   "when": 1797576000000,
-   "tag": "0073_casio_skills_kntt",
-   "breakpoints": true
-  },
-  {
-   "idx": 73,
-   "version": "6",
-   "when": 1797577000000,
-   "tag": "0074_casio_access_tiers",
-   "breakpoints": true
-  },
-  {
-   "idx": 74,
-   "version": "6",
-   "when": 1797580000000,
-   "tag": "0075_student_feedback_and_school_exams",
-   "breakpoints": true
-  },
-  {
-   "idx": 75,
-   "version": "6",
-   "when": 1797585000000,
-   "tag": "0076_student_video_feed_and_comments",
-   "breakpoints": true
-  },
-  {
-   "idx": 76,
-   "version": "6",
-   "when": 1797670000000,
-   "tag": "0077_fast_qr_4tier_upgrade_similar",
-   "breakpoints": true
-  },
-  {
-   "idx": 77,
-   "version": "6",
-   "when": 1797720000000,
-   "tag": "0078_promo_codes_and_affiliate",
-   "breakpoints": true
-  },
-  {
-   "idx": 78,
-   "version": "6",
-   "when": 1798000000000,
-   "tag": "0079_sepay_v34_invoice_requests",
-   "breakpoints": true
-  }
- ]
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1791773353726,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1791773353726,
+      "tag": "0002_learning_commerce_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1791861471088,
+      "tag": "0003_add_student_progress_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1791868178050,
+      "tag": "0004_add_submission_photo_analysis",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1791869206455,
+      "tag": "0005_add_question_bank_and_exam_builder",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1791869924998,
+      "tag": "0006_add_question_bank_lesson_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1792557011817,
+      "tag": "0007_add_bank_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1792591116241,
+      "tag": "0008_add_question_drafts_and_solution_videos",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1792593987867,
+      "tag": "0009_add_student_email_login",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1792595517358,
+      "tag": "0010_add_video_kinds_summary_and_question",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1792648581361,
+      "tag": "0011_add_login_activity_video_progress_and_learning_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1792767338831,
+      "tag": "0012_add_lesson_chapter",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1792770505443,
+      "tag": "0013_add_matrix_section_points",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1792819131489,
+      "tag": "0014_add_student_video_marks",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1792857278890,
+      "tag": "0015_add_exam_lineage",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1792859736375,
+      "tag": "0016_add_chunked_video_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1792862565679,
+      "tag": "0017_add_demo_mode_flags",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1792939097954,
+      "tag": "0018_add_teacher_assistant_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1792939538985,
+      "tag": "0019_add_activation_codes_and_enrollments",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1792978159452,
+      "tag": "0020_add_teacher_avatar_and_work_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1792980646259,
+      "tag": "0021_add_teacher_search_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1792981317618,
+      "tag": "0022_add_student_open_events_and_exam_answers",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1792982192753,
+      "tag": "0023_add_teacher_onboarding_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1793079247560,
+      "tag": "0024_add_course_registration_links_and_student_school",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1793777291063,
+      "tag": "0025_add_gemini_api_keys_and_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1793850475075,
+      "tag": "0026_add_gemini_key_attempt_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1793851308541,
+      "tag": "0027_switch_gemini_models_to_3_8",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1793855130749,
+      "tag": "0028_add_groq_api_keys_and_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1793897555427,
+      "tag": "0029_add_openrouter_api_keys_and_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1794107698386,
+      "tag": "0030_switch_gemini_models_to_latest_aliases",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1794110376839,
+      "tag": "0031_add_exam_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1794900954222,
+      "tag": "0032_add_gemini_web_bridge_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796019217344,
+      "tag": "0033_add_freellmapi_api_keys_and_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796137571272,
+      "tag": "0034_add_exam_share_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796175127073,
+      "tag": "0035_add_multi_teacher_phase1",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796181770511,
+      "tag": "0036_add_exam_link_access_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796230703237,
+      "tag": "0037_add_library_question_section",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796232600068,
+      "tag": "0038_library_exam_share_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796233397405,
+      "tag": "0039_fix_exam_attempts_fk",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796261608178,
+      "tag": "0040_exam_share_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796362037408,
+      "tag": "0041_practice_exams_weakness",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796365602298,
+      "tag": "0042_student_profiles_personalization",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796430899034,
+      "tag": "0043_drop_demo_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796467688087,
+      "tag": "0044_question_video_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796469572921,
+      "tag": "0045_teacher_payment_instructions",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796472429295,
+      "tag": "0046_bank_lessons_unique_per_owner",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796721033489,
+      "tag": "0047_shared_stem_tex",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796741430082,
+      "tag": "0048_password_login",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796833329712,
+      "tag": "0049_library_exam_lesson_summary_override",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796873850612,
+      "tag": "0050_backfill_class_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796903312750,
+      "tag": "0051_push_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796906344631,
+      "tag": "0052_sepay_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1797090188614,
+      "tag": "0053_teacher_work_log_teacher",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1797091902950,
+      "tag": "0054_class_announcements",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797128421725,
+      "tag": "0055_site_content_news",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797136250723,
+      "tag": "0056_account_theme_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797150529804,
+      "tag": "0057_library_exam_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797177632099,
+      "tag": "0058_adaptive_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797252663388,
+      "tag": "0059_student_intake_assessment",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797302161690,
+      "tag": "0060_adaptive_meta_formula_summary",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797310502658,
+      "tag": "0061_ai_provider_toggles",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797445946266,
+      "tag": "0062_teachers_province",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797483403631,
+      "tag": "0063_formula_drill",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797485500000,
+      "tag": "0064_student_plus",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797488000000,
+      "tag": "0065_step_tutor",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797510000000,
+      "tag": "0066_student_three_tabs_precision",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797570000000,
+      "tag": "0067_exam_share_bundles",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797571000000,
+      "tag": "0068_student_quick_ask",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797572000000,
+      "tag": "0069_site_compliance_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1797573000000,
+      "tag": "0070_casio_emulator_flags",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1797574000000,
+      "tag": "0071_library_exam_owner_approved",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797575000000,
+      "tag": "0072_casio_skills",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797576000000,
+      "tag": "0073_casio_skills_kntt",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1797577000000,
+      "tag": "0074_casio_access_tiers",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1797580000000,
+      "tag": "0075_student_feedback_and_school_exams",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1797585000000,
+      "tag": "0076_student_video_feed_and_comments",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1797670000000,
+      "tag": "0077_fast_qr_4tier_upgrade_similar",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1797720000000,
+      "tag": "0078_promo_codes_and_affiliate",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1798000000000,
+      "tag": "0079_sepay_v34_invoice_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1798180000000,
+      "tag": "0080_phase0_p0_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "6",
+      "when": 1798181000000,
+      "tag": "0081_entitlements_commercial_v99",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1798182000000,
+      "tag": "0082_multi_teacher_oob_crypto_v99",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1798183000000,
+      "tag": "0083_worm_outbox_kms_v99",
+      "breakpoints": true
+    }
+  ]
 }

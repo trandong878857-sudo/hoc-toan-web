@@ -1,70 +1,66 @@
-# Học Toán Online — bản standalone trên debian-2.
-# Chạy từ /srv/hoc-toan:  docker compose up -d --build
-#   - 1 process Bun, cổng nội bộ 3000, publish 3000 trên mọi interface
-#     (đi được qua Tailscale 100.100.89.76:3000; chưa có HTTPS — Bước 8).
-#   - Dữ liệu bind-mount từ host để rebuild image không mất dữ liệu:
-#     app.db, blobs/, server/config/ (owner.json + sessions), .media-secret.
-#   - SMTP Gmail (Bước 8): SMTP_USER cố định, SMTP_PASS đọc từ file .env
-#     trên host (/srv/hoc-toan/.env, KHÔNG rsync, KHÔNG đưa vào image —
-#     xem .dockerignore). Chưa có .env thì gửi OTP vẫn trả { ok:false }.
-#     Tạo .env xong phải restart container (docker compose up -d) để nhận.
-#   - OWNER_COOKIE_SECURE=1 đã bật từ 27/11 (HTTPS đã chạy qua tunnel).
-#     Cookie owner chỉ đi qua HTTPS.
+# docker-compose.yml — Hợp đồng Thi công Kỹ thuật Toàn diện v9.9 (hocgihocdi.online)
+# - Khóa cổng chỉ nghe loopback 127.0.0.1:3000:3000 (đi qua Reverse Proxy / Cloudflare mTLS KEY-08)
+# - Toàn bộ khóa KEY-06..KEY-14 đọc từ RAM /run/hghd-secrets (tmpfs 0400, xóa bỏ .media-secret đĩa & secret trong env)
+# - Ghim chỉ-đọc /etc/hghd/approver_pubkeys.json:ro NGOÀI app.db để xác thực chữ ký phần cứng Passkey ES256
+# - Cô lập pdflatex & LibreOffice sang container doc-worker (network_mode: "none", read_only: true, 0 khóa, 0 app.db)
 services:
   app:
     build: .
     container_name: hoc-toan-app
+    user: "10001:10001"
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       PORT: "3000"
-      MAIL_FROM: "${MAIL_FROM:-}"
-      MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
-      RESEND_API_KEY: "${RESEND_API_KEY:-}"
-      BREVO_API_KEY: "${BREVO_API_KEY:-}"
-      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
-      SMTP_PORT: "${SMTP_PORT:-465}"
-      SMTP_USER: "${SMTP_USER:-trandong878857@gmail.com}"
-      SMTP_PASS: "${SMTP_PASS:-}"
-      SEPAY_API_TOKEN: "${SEPAY_API_TOKEN:-}"
-      # Email đăng nhập của chủ sở hữu ở cổng đăng nhập chung (tab Giáo viên):
-      # nhập đúng email này thì hiện ô mật khẩu owner, email khác thì gửi mã
-      # OTP giáo viên. Đọc qua action getOwnerLoginEmail; không lưu trong
-      # server/config/owner.json (file đó chỉ có passwordHash).
       OWNER_EMAIL: "trandong878857@gmail.com"
       OWNER_COOKIE_SECURE: "1"
-      # Máy trộn Word tron-de-api chạy trên host (systemd, cổng 8000):
-      # container phải gọi qua host.docker.internal (extra_hosts bên dưới),
-      # KHÔNG phải 127.0.0.1 (đó là chính container). Giá trị đọc từ .env.
+      HGHD_SECRETS_DIR: "/run/hghd-secrets"
+      HGHD_APPROVER_PUBKEYS_PATH: "/etc/hghd/approver_pubkeys.json"
+      DOC_WORKER_EXCHANGE_DIR: "/tmp/doc-exchange"
       TRONDE_API_URL: "${TRONDE_API_URL:-http://host.docker.internal:8000}"
-      TRONDE_API_KEY: "${TRONDE_API_KEY:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./app.db:/app/app.db
-      # WAL của SQLite: chỉ bind-mount mỗi app.db thì file -wal/-shm nằm
-      # trong overlay của container — recreate container là mất hết các ghi
-      # chưa checkpoint (đã mất link thi + bài nộp sáng 02/12/2026 khi
-      # deploy). Bind-mount cả 2 file này để WAL sống qua recreate.
       - ./app.db-wal:/app/app.db-wal
       - ./app.db-shm:/app/app.db-shm
       - ./blobs:/app/blobs
       - ./server/config:/app/server/config
-      - ./.media-secret:/app/.media-secret
+      - /run/hghd-secrets:/run/hghd-secrets:ro
+      - /etc/hghd/approver_pubkeys.json:/etc/hghd/approver_pubkeys.json:ro
+      - doc_exchange:/tmp/doc-exchange
     networks:
       - default
-      # Mạng của FreeLLMAPI (router tự host trên cùng máy chủ): app gọi
-      # router bằng tên dịch vụ http://freellmapi:3001/v1 trong mạng nội
-      # bộ — cổng 3001 của router CHỈ nghe 127.0.0.1 trên máy chủ, không
-      # mở ra internet và không có ingress Cloudflare.
       - freellmapi
     healthcheck:
       test: ["CMD", "bun", "-e", "const r = await fetch('http://127.0.0.1:3000/healthz'); process.exit(r.ok ? 0 : 1);"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
+      start_period: 45s
+
+  doc-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.doc-worker
+    container_name: hoc-toan-doc-worker
+    user: "10002:10002"
+    restart: unless-stopped
+    network_mode: "none"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=128m,mode=1777,noexec,nosuid
+    volumes:
+      - doc_exchange:/tmp/doc-exchange
+      - /usr/local/share/fonts/mathtype:/usr/local/share/fonts/mathtype:ro
+
+volumes:
+  doc_exchange:
 
 networks:
   freellmapi:
