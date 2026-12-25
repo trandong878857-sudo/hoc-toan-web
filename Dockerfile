@@ -10,6 +10,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     fonts-dejavu-core \
     poppler-utils \
+    libreoffice \
+    libreoffice-writer \
+    libreoffice-draw \
+    texlive-latex-base \
+    texlive-latex-recommended \
+    texlive-latex-extra \
+    texlive-pictures \
+    texlive-science \
+    texlive-lang-other \
+    texlive-fonts-recommended \
+    cm-super \
+    lmodern \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd -g 10001 hghd \
   && useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin hghd

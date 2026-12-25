@@ -18,7 +18,21 @@ services:
       HGHD_SECRETS_DIR: "/run/hghd-secrets"
       HGHD_APPROVER_PUBKEYS_PATH: "/etc/hghd/approver_pubkeys.json"
       DOC_WORKER_EXCHANGE_DIR: "/tmp/doc-exchange"
+      MAIL_FROM: "${MAIL_FROM:-}"
+      MAIL_REPLY_TO: "${MAIL_REPLY_TO:-}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      BREVO_API_KEY: "${BREVO_API_KEY:-}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_USER: "${SMTP_USER:-trandong878857@gmail.com}"
+      SMTP_PASS: "${SMTP_PASS:-}"
+      SEPAY_WEBHOOK_SECRET: "${SEPAY_WEBHOOK_SECRET:-}"
+      SEPAY_API_TOKEN: "${SEPAY_API_TOKEN:-}"
+      SEPAY_PG_MERCHANT_ID: "${SEPAY_PG_MERCHANT_ID:-}"
+      SEPAY_PG_SECRET_KEY: "${SEPAY_PG_SECRET_KEY:-}"
       TRONDE_API_URL: "${TRONDE_API_URL:-http://host.docker.internal:8000}"
+      TRONDE_API_KEY: "${TRONDE_API_KEY:-}"
+      MATHTYPE_API_KEY: "${MATHTYPE_API_KEY:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -27,6 +41,7 @@ services:
       - ./app.db-shm:/app/app.db-shm
       - ./blobs:/app/blobs
       - ./server/config:/app/server/config
+      - ./.media-secret:/app/.media-secret:ro
       - /run/hghd-secrets:/run/hghd-secrets:ro
       - /etc/hghd/approver_pubkeys.json:/etc/hghd/approver_pubkeys.json:ro
       - doc_exchange:/tmp/doc-exchange

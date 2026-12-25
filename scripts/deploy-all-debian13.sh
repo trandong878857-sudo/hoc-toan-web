@@ -18,9 +18,18 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   exit 1
 fi
 
-echo "=== [1/6] Checkpoint WAL & Sao lưu nguyên tử VACUUM INTO (0 dùng cp -a thô!) ==="
+echo "=== [0/6] Build image mới trong lúc app cũ vẫn chạy ==="
+cd "${REPO_DIR}"
+if command -v docker >/dev/null 2>&1; then
+  mkdir -p /run/hghd-secrets /etc/hghd
+  [[ -f /etc/hghd/approver_pubkeys.json ]] || echo '{"approvers":{},"witnessEd25519PublicKeyPem":""}' > /etc/hghd/approver_pubkeys.json
+  docker compose build
+fi
+
+echo "=== [1/6] Checkpoint WAL, dừng app cũ & Sao lưu nguyên tử VACUUM INTO (0 dùng cp -a thô!) ==="
 if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -q '^hoc-toan-app$'; then
   docker exec hoc-toan-app bun -e "import { Database } from 'bun:sqlite'; const db = new Database('/app/app.db'); db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close();" || true
+  docker stop hoc-toan-app
 fi
 
 BACKUP_DIR="/var/backups/hghd-encrypted"
@@ -51,7 +60,8 @@ if [[ ! -f /etc/hghd/approver_pubkeys.json ]]; then
   echo '{"approvers":{},"witnessEd25519PublicKeyPem":""}' > /etc/hghd/approver_pubkeys.json
 fi
 chmod 0444 /etc/hghd/approver_pubkeys.json
-rm -f "${REPO_DIR}/.media-secret" 2>/dev/null || true
+# Giữ .media-secret hiện hữu (mount ro) để không làm hỏng URL media đã ký;
+# chỉ chuyển sang tmpfs khi đã có quy trình unseal sau reboot được kiểm chứng.
 
 echo "=== [3/6] Áp migrations additive 0080..0083 & Chống bẫy bind-mount WAL/SHM (AGENTS.md) ==="
 if [[ -f "${REPO_DIR}/app.db" ]]; then
@@ -97,17 +107,26 @@ PY
 fi
 
 echo "=== [4/6] Cài font MathType & Khóa dịch vụ tron-de-api trên Loopback ==="
-if [[ -f "${REPO_DIR}/scripts/install-mathtype-debian13.sh" ]]; then
+if [[ -f "${REPO_DIR}/scripts/install-mathtype-debian13.sh" && ! -d /usr/local/share/fonts/mathtype ]]; then
   bash "${REPO_DIR}/scripts/install-mathtype-debian13.sh"
 fi
 if [[ -f "${REPO_DIR}/tron-de-api/scripts/install-debian13.sh" ]]; then
-  bash "${REPO_DIR}/tron-de-api/scripts/install-debian13.sh"
-  if [[ ! -f /run/hghd-secrets/key11_tronde_internal ]]; then
-    openssl rand -hex 32 > /run/hghd-secrets/key11_tronde_internal
-    chown 10001:10001 /run/hghd-secrets/key11_tronde_internal
-    chmod 0400 /run/hghd-secrets/key11_tronde_internal
+  if ! systemctl cat tron-de-api >/dev/null 2>&1; then
+    bash "${REPO_DIR}/tron-de-api/scripts/install-debian13.sh"
   fi
-  KEY11="$(cat /run/hghd-secrets/key11_tronde_internal)"
+  # Giữ nguyên khóa Trộn đề hiện tại từ .env để app và service không lệch khóa.
+  KEY11="$(sed -n 's/^TRONDE_API_KEY=//p' "${REPO_DIR}/.env" 2>/dev/null | tail -n 1)"
+  if [[ -z "${KEY11}" && -f /etc/tron-de-api.env ]]; then
+    KEY11="$(sed -n 's/^TRONDE_API_KEYS=//p' /etc/tron-de-api.env | tail -n 1)"
+  fi
+  if [[ -z "${KEY11}" ]]; then
+    KEY11="$(openssl rand -hex 32)"
+    printf '\nTRONDE_API_KEY=%s\n' "${KEY11}" >> "${REPO_DIR}/.env"
+    chmod 600 "${REPO_DIR}/.env"
+  fi
+  printf '%s' "${KEY11}" > /run/hghd-secrets/key11_tronde_internal
+  chown 10001:10001 /run/hghd-secrets/key11_tronde_internal
+  chmod 0400 /run/hghd-secrets/key11_tronde_internal
   DOCKER_GW="$(ip -4 addr show docker0 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]}' || echo "${LOOPBACK}")"
   cat > /etc/tron-de-api.env <<ENV
 TRONDE_HOST=${DOCKER_GW}
@@ -125,7 +144,7 @@ fi
 echo "=== [5/6] Khởi chạy hoc-toan-app (127.0.0.1:3000) & doc-worker (network_mode: none) ==="
 cd "${REPO_DIR}"
 if command -v docker >/dev/null 2>&1; then
-  docker compose up -d --build
+  docker compose up -d
 else
   bun install --frozen-lockfile
   bun run typecheck
@@ -133,7 +152,7 @@ else
 fi
 
 echo "=== [6/6] Nghiệm thu Healthz & Chế độ Niêm phong ==="
-for _ in $(seq 1 20); do
+for _ in $(seq 1 90); do
   if curl -fsS "http://${LOOPBACK}:3000/healthz" >/dev/null 2>&1; then
     break
   fi
