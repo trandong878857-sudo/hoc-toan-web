@@ -265,7 +265,7 @@ function getDeviceFingerprint(): string {
 }
 
 function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "x-requested-with": "XMLHttpRequest" };
   void getTeacherToken();
   const fp = getDeviceFingerprint();
   if (fp) headers["x-device-fp"] = fp;

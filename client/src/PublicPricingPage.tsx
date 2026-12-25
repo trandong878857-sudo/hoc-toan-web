@@ -320,6 +320,7 @@ export function PublicPricingPage({
         credentials: "same-origin",
         headers: {
           "content-type": "application/json",
+          "x-requested-with": "XMLHttpRequest",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ packageId }),

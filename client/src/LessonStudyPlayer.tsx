@@ -55,7 +55,8 @@ export interface LessonStudyPlayerProps {
 async function defaultRpcCall(action: string, input: Record<string, any>): Promise<any> {
   const res = await fetch("/actions", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
     body: JSON.stringify({ action, args: input }),
   });
   const json = await res.json().catch(() => ({}));

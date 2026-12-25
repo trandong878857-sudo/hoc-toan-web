@@ -705,7 +705,8 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           : `space-action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
         void fetch("/actions", {
           method: "POST",
-          headers: { "content-type": "application/json", "x-request-id": actionCallId },
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", "x-request-id": actionCallId, "x-requested-with": "XMLHttpRequest" },
           body: JSON.stringify({ action: "saveExamAnswer", args: { attemptId: currentAttempt.attemptId, questionId, selectedValue: entry.value, ...access }, actionCallId }),
           keepalive: true,
         }).catch(() => undefined);

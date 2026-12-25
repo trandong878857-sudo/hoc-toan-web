@@ -135,7 +135,9 @@ async function cmsFetch<T = unknown>(path: string, body?: Record<string, unknown
   const r = await fetch(`/api/docx-shuffle/admin/cms/${path}`, {
     method: body ? "POST" : "GET",
     credentials: "include",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: body
+      ? { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }
+      : { "x-requested-with": "XMLHttpRequest" },
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = (await r.json().catch(() => ({}))) as T & { error?: string };

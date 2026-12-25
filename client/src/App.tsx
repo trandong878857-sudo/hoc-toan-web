@@ -1402,7 +1402,11 @@ function PublicRegistrationForm({ token }: { token: string }) {
 // TRƯỚC khi setTeacherToken; lỗi dọn phiên thì vẫn tiếp tục đăng nhập.
 async function clearOwnerSession(): Promise<void> {
   try {
-    await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin" });
+    await fetch("/api/auth/staff-logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "x-requested-with": "XMLHttpRequest" },
+    });
   } catch {
     /* dọn phiên lỗi thì vẫn tiếp tục */
   }
@@ -1463,7 +1467,7 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
       const res = await fetch("/api/auth/staff-verify-code", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ email: sentTo, code: otp }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; teacher?: { name: string } };
@@ -5001,7 +5005,7 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
       const res = await fetch("/api/docx-shuffle/admin/cms/prune-draft-orders", {
         method: "POST",
         credentials: "include",
-        headers: tk ? { Authorization: `Bearer ${tk}` } : {},
+        headers: { "x-requested-with": "XMLHttpRequest", ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
       });
       const data = (await res.json().catch(() => ({}))) as { deletedCount?: number };
       await queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -5218,7 +5222,7 @@ function OwnerPasswordLoginForm({ email, onUseOtherEmail }: { email: string; onU
     try {
       const res = await fetch("/owner/login", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ password }),
         credentials: "same-origin",
       });
@@ -5257,7 +5261,7 @@ function OwnerPasswordLoginForm({ email, onUseOtherEmail }: { email: string; onU
     try {
       const res = await fetch("/owner/setup", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ password: setupPassword }),
         credentials: "same-origin",
       });
@@ -5453,7 +5457,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
       const res = await fetch("/api/auth/staff-login", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ email: teacherEmail.trim(), password: teacherPassword }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -5491,7 +5495,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     const res = await fetch("/api/auth/staff-request-code", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
       body: JSON.stringify({ email: targetEmail.trim() }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -5536,7 +5540,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
       const res = await fetch("/api/auth/staff-verify-code", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ email: teacherSentTo, code: teacherOtp }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -6056,7 +6060,7 @@ function TeachersAdminPanel() {
     onSuccess: async (_result, { action }) => { await queryClient.invalidateQueries({ queryKey: ["teachers"] }); toast.success(action === "suspend" ? "Đã khóa tài khoản giáo viên" : action === "approve" ? "Đã duyệt kích hoạt giáo viên" : "Đã mở lại tài khoản giáo viên", action === "suspend" ? "Mọi phiên đăng nhập của giáo viên đó đã bị đăng xuất." : ""); },
     onError: (error) => toast.fromError(error, "Không cập nhật được trạng thái giáo viên"),
   });
-  const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/overview", { headers: token ? { authorization: `Bearer ${token}` } : {} }); if (!r.ok) return null; return (await r.json()) as { teachers?: { id: number; credits: number; totalPurchased: number }[] }; } }); const walletByTeacherId = useMemo(() => { const map = new Map<number, { credits: number; totalPurchased: number }>(); for (const t of shuffleOverview.data?.teachers ?? []) { map.set(t.id, { credits: t.credits ?? 0, totalPurchased: t.totalPurchased ?? 0 }); } return map; }, [shuffleOverview.data]); const grantCredits = useMutation({ mutationFn: async (teacher: TeacherRow) => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ teacherId: teacher.id, email: teacher.email, delta: 10 }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async (_res, teacher) => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã cộng +10 lượt trộn", `Tài khoản ${teacher.email} đã được cộng 10 lượt trộn.`); }, onError: (error) => toast.fromError(error, "Không cộng được lượt trộn") }); const teachers = list.data?.teachers ?? [];
+  const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/overview", { headers: token ? { authorization: `Bearer ${token}` } : {} }); if (!r.ok) return null; return (await r.json()) as { teachers?: { id: number; credits: number; totalPurchased: number }[] }; } }); const walletByTeacherId = useMemo(() => { const map = new Map<number, { credits: number; totalPurchased: number }>(); for (const t of shuffleOverview.data?.teachers ?? []) { map.set(t.id, { credits: t.credits ?? 0, totalPurchased: t.totalPurchased ?? 0 }); } return map; }, [shuffleOverview.data]); const grantCredits = useMutation({ mutationFn: async (teacher: TeacherRow) => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ teacherId: teacher.id, email: teacher.email, delta: 10 }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async (_res, teacher) => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã cộng +10 lượt trộn", `Tài khoản ${teacher.email} đã được cộng 10 lượt trộn.`); }, onError: (error) => toast.fromError(error, "Không cộng được lượt trộn") }); const teachers = list.data?.teachers ?? [];
   return <section className="teachers-admin">
     <header className="studio-heading"><div><span>Chỉ chủ sở hữu</span><h1>Giáo viên tự đăng ký</h1><p>Giáo viên tự đăng ký dịch vụ cơ bản: soạn đề, ngân hàng câu hỏi và video; không bán khóa hay mở lớp. Quản trị chỉ khóa hoặc mở lại tài khoản tại đây.</p></div></header>
     <nav className="bank-tabs" aria-label="Lọc giáo viên theo trạng thái">
@@ -6364,7 +6368,7 @@ function TeacherRightPanel({
   const searchHistory = useQuery({ queryKey: ["teacher-search-history"], queryFn: () => api.listTeacherSearchHistory({}), enabled: !isTeacher });
   const teacherLogout = useMutation({
     mutationFn: async () => {
-      await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin" });
+      await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: { "x-requested-with": "XMLHttpRequest" } });
       return { ok: true };
     },
     onSuccess: () => { setTeacherToken(null); window.location.assign("/"); },
@@ -6488,7 +6492,7 @@ function TeacherRightPanel({
       {/* Đăng xuất owner thì dọn HẾT cache (không chỉ workspace): các
           query ngân hàng / học sinh / mã kích hoạt đang giữ dữ liệu phạm
           vi chủ sở hữu — để lại là bộ đếm hiện số cũ sau khi đổi tài khoản. */}
-      <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin" }); } catch { /* vẫn thoát khỏi trang quản trị */ } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
+      <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: { "x-requested-with": "XMLHttpRequest" } }); } catch { /* vẫn thoát khỏi trang quản trị */ } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
     </div>
     {isTeacher && accountOpen ? <section className="teacher-panel-result account-section" aria-label="Tài khoản giáo viên">
       <h3 className="settings-section-title">Tài khoản</h3>

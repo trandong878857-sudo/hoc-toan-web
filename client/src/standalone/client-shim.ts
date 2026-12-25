@@ -328,6 +328,7 @@ export function createActionClient<
       headers: {
         "content-type": "application/json",
         "x-request-id": actionCallId,
+        "x-requested-with": "XMLHttpRequest",
       },
       body: JSON.stringify({
         action,

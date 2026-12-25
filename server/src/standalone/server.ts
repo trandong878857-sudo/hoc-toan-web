@@ -143,6 +143,11 @@ import {
   TEACHER_COOKIE_NAME,
   UNIFORM_INVALID_CREDENTIALS_MSG,
 } from "./staffAuthW2";
+import {
+  checkCsrfProtectionW3,
+  ensureAuthAuditLogsSchema,
+  recordAuthAuditLog,
+} from "./securityW3";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
 const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
@@ -162,7 +167,8 @@ ensureVideoFeedSchema(rt.db);
 ensureCommercialShowroomSchema(rt.db);
 ensureV34SchemaAndHygiene(rt.db);
 ensureWave2AuthSchema(rt.sqlite);
-void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure];
+ensureAuthAuditLogsSchema(rt.sqlite);
+void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure, recordAuthAuditLog];
 
 const sepayPollerHealth = {
   enabled: process.env.DISABLE_SEPAY_POLLER !== "1",
@@ -1714,6 +1720,13 @@ const server = Bun.serve({
     const pathname = url.pathname;
     const earlyGuard = interceptSecurityAndSeoPreRoutingV34(req, url, clientIp(req));
     if (earlyGuard) return earlyGuard;
+    const csrfGuard = checkCsrfProtectionW3({
+      req,
+      url,
+      ip: clientIp(req),
+      sqlite: rt.sqlite,
+    });
+    if (csrfGuard) return csrfGuard;
     const publicOrderMatchV36 = /^\/api\/showroom\/public-order\/([A-Za-z0-9_-]{3,40})$/i.exec(pathname);
     if (req.method === "GET" && publicOrderMatchV36) {
       const reqOrigin = resolveSafeCanonicalOriginV104(req);

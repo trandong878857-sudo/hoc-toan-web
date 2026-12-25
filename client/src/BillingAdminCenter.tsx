@@ -69,7 +69,10 @@ const vnd = new Intl.NumberFormat("vi-VN", {
 
 function shuffleAuthHeaders(): Record<string, string> {
   const token = getTeacherToken();
-  return token ? { authorization: `Bearer ${token}` } : {};
+  return {
+    "x-requested-with": "XMLHttpRequest",
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+  };
 }
 
 export function BillingAdminCenter({

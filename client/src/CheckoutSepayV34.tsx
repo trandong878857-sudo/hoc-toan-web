@@ -216,7 +216,7 @@ export function DedicatedOrderCheckoutPageV36({
       try {
         const r = await fetch("/api/showroom/check-transfer", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
           body: JSON.stringify({
             orderCode: data.orderCode,
             claimToken,
@@ -515,7 +515,7 @@ export function DedicatedOrderCheckoutPageV36({
                               }
                               const r = await fetch("/api/showroom/update-order-email", {
                                 method: "POST",
-                                headers: { "Content-Type": "application/json" },
+                                headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
                                 body: JSON.stringify({
                                   orderCode: data.orderCode,
                                   claimToken,
@@ -610,7 +610,7 @@ export function DedicatedOrderCheckoutPageV36({
                     }
                     const r = await fetch("/api/showroom/invoice-request", {
                       method: "POST",
-                      headers: { "Content-Type": "application/json" },
+                      headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
                       body: JSON.stringify({
                         orderCode: data.orderCode,
                         claimToken,
@@ -708,7 +708,7 @@ export function DedicatedOrderCheckoutPageV36({
                   try {
                     const r = await fetch("/api/showroom/check-transfer", {
                       method: "POST",
-                      headers: { "Content-Type": "application/json" },
+                      headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
                       body: JSON.stringify({
                         orderCode: data.orderCode,
                         claimToken,
@@ -1878,7 +1878,7 @@ export function AdminSepayAndEmailControlCenterV36() {
     const r = await fetch(`/api/docx-shuffle/admin/cms/${endpoint}`, {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
       body: JSON.stringify(payload),
     });
     const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
@@ -2739,7 +2739,7 @@ export function AdminRevenueAndOrdersCard() {
       const r = await fetch("/api/docx-shuffle/admin/approve-course-order", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ orderCode }),
       });
       const j = (await r.json()) as { ok?: boolean; error?: string };
@@ -2833,7 +2833,7 @@ export function AdminRevenueAndOrdersCard() {
                               const r = await fetch("/api/docx-shuffle/admin/cms/resend-order-receipt", {
                                 method: "POST",
                                 credentials: "include",
-                                headers: { "Content-Type": "application/json" },
+                                headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
                                 body: JSON.stringify({ orderCode: o.orderCode }),
                               });
                               const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
