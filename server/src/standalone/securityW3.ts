@@ -233,10 +233,11 @@ export function checkCsrfProtectionW3(opts: {
     return null;
   }
 
-  // 5) Nhánh App di động React Native (hoc-toan-mobile) trên POST /actions:
-  //    Không có cookie phiên, không có Origin, nhưng có content-type: application/json + x-request-id (hoặc x-requested-with)
+  // 5) Nhánh App di động React Native (hoc-toan-mobile) / JSON RPC không cookie trên POST /actions:
+  //    Không có cookie phiên, không có Origin/Referer, nhưng gửi content-type: application/json
+  //    (form HTML trình duyệt không bao giờ gửi được application/json, còn fetch từ trình duyệt luôn kèm Origin).
   if (origin.length === 0 && referer.length === 0) {
-    if (contentType.includes("application/json") && hasAjaxHeader) {
+    if (contentType.includes("application/json") && (hasAjaxHeader || pathname === "/actions")) {
       return null;
     }
     // Chặn form POST trần không có Origin và không có header AJAX
@@ -482,7 +483,7 @@ export function resolveMediaViewerW3(opts: {
   if (teacherToken && sqlite) {
     const activeTeacher = lookupActiveTeacherSessionSqliteW2(sqlite, teacherToken);
     if (activeTeacher && activeTeacher.status === "approved") {
-      return { role: "teacher", isOwner: false, teacherId: activeTeacher.teacherId, studentId: null };
+      return { role: "teacher", isOwner: false, teacherId: activeTeacher.id, studentId: null };
     }
   }
 
@@ -674,43 +675,57 @@ export function authorizeLessonPdfAccessW3(opts: {
     const baseName = cleanRel.split("/").pop() ?? cleanRel;
     const archivedIds = getArchivedCourseIdsW2Db(db);
 
-    // 2a) Tra bảng lesson_study_assets nối với lessons + courses
-    if (sqliteHasTableW3(sqlite, "lesson_study_assets") && sqliteHasTableW3(sqlite, "lessons")) {
+    // 2a) Tra bảng lesson_study_assets (chỉ dùng cột hiện hữu để an toàn mọi schema)
+    if (sqliteHasTableW3(sqlite, "lesson_study_assets")) {
       const hasIsFree = sqliteHasColumnW3(sqlite, "lesson_study_assets", "is_free_preview");
-      const hasShelf = sqliteHasColumnW3(sqlite, "courses", "storefront_shelf");
-      const hasPrice = sqliteHasColumnW3(sqlite, "courses", "price_vnd");
-      const rows = sqlite
-        .query(
-          `SELECT a.lesson_id, l.course_id, l.position, c.status${hasIsFree ? ", a.is_free_preview" : ""}${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
-           FROM lesson_study_assets a
-           INNER JOIN lessons l ON l.id = a.lesson_id
-           INNER JOIN courses c ON c.id = l.course_id
-           WHERE (a.pdf_local_url LIKE ? OR a.pdf_file_name = ?) AND c.status = 'published'`,
-        )
-        .all(`%${cleanRel}`, baseName) as Array<{
-        lesson_id: number;
-        course_id: number;
-        position: number;
-        status: string;
-        is_free_preview?: number;
-        storefront_shelf?: string;
-        price_vnd?: number;
-      }>;
-
-      for (const r of rows) {
-        if (archivedIds.has(Number(r.course_id))) continue;
-        if (Number(r.is_free_preview ?? 0) === 1) {
+      const hasLessonId = sqliteHasColumnW3(sqlite, "lesson_study_assets", "lesson_id");
+      if (hasIsFree && !hasLessonId) {
+        const freeRow = sqlite
+          .query(
+            `SELECT id FROM lesson_study_assets
+             WHERE (pdf_local_url LIKE ? OR pdf_file_name = ?) AND COALESCE(is_free_preview, 0) = 1
+             LIMIT 1`,
+          )
+          .get(`%${cleanRel}`, baseName) as { id?: number } | null;
+        if (freeRow?.id) {
           return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_PREVIEW", isFreePreview: true };
         }
-        if (hasPrice && Number(r.price_vnd ?? 1) === 0) {
-          return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_COURSE", isFreePreview: true };
-        }
-        if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
-          const minRow = sqlite
-            .query(`SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ?`)
-            .get(r.course_id) as { min_pos?: number | null } | null;
-          if (minRow?.min_pos !== null && minRow?.min_pos !== undefined && Number(r.position) === Number(minRow.min_pos)) {
-            return { allowed: true, status: 200, reason: "LESSON_PDF_FIRST_PREVIEW", isFreePreview: true };
+      } else if (hasLessonId && sqliteHasTableW3(sqlite, "lessons")) {
+        const hasShelf = sqliteHasColumnW3(sqlite, "courses", "storefront_shelf");
+        const hasPrice = sqliteHasColumnW3(sqlite, "courses", "price_vnd");
+        const rows = sqlite
+          .query(
+            `SELECT a.lesson_id, l.course_id, l.position, c.status${hasIsFree ? ", a.is_free_preview" : ""}${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
+             FROM lesson_study_assets a
+             INNER JOIN lessons l ON l.id = a.lesson_id
+             INNER JOIN courses c ON c.id = l.course_id
+             WHERE (a.pdf_local_url LIKE ? OR a.pdf_file_name = ?) AND c.status = 'published'`,
+          )
+          .all(`%${cleanRel}`, baseName) as Array<{
+          lesson_id: number;
+          course_id: number;
+          position: number;
+          status: string;
+          is_free_preview?: number;
+          storefront_shelf?: string;
+          price_vnd?: number;
+        }>;
+
+        for (const r of rows) {
+          if (archivedIds.has(Number(r.course_id))) continue;
+          if (Number(r.is_free_preview ?? 0) === 1) {
+            return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_PREVIEW", isFreePreview: true };
+          }
+          if (hasPrice && Number(r.price_vnd ?? 1) === 0) {
+            return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_COURSE", isFreePreview: true };
+          }
+          if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
+            const minRow = sqlite
+              .query(`SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ?`)
+              .get(r.course_id) as { min_pos?: number | null } | null;
+            if (minRow?.min_pos !== null && minRow?.min_pos !== undefined && Number(r.position) === Number(minRow.min_pos)) {
+              return { allowed: true, status: 200, reason: "LESSON_PDF_FIRST_PREVIEW", isFreePreview: true };
+            }
           }
         }
       }

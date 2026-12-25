@@ -552,28 +552,9 @@ export function EditableSiteBlock({
   }
   if (!editable && (!info.visible || !info.value.trim())) return null;
   const Tag = as;
-  const toggleButton =
-    editable && showToggle ? (
-      <button
-        type="button"
-        className="site-block-toggle"
-        disabled={save.isPending || blockKey === "contactEmail"}
-        title={
-          blockKey === "contactEmail"
-            ? "Email liên hệ luôn hiện — không tắt được"
-            : info.visible
-              ? "Ẩn nội dung này khỏi mặt tiền khách xem"
-              : "Hiện nội dung này trên mặt tiền"
-        }
-        onClick={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          save.mutate({ value: info.value, visible: !info.visible });
-        }}
-      >
-        {info.visible ? "Đang hiện · Ẩn" : "Đang ẩn · Hiện"}
-      </button>
-    ) : null;
+  // W3-M7: Tắt render nút nổi ẩn/hiện đè lên thanh Header/Logo Mặt tiền.
+  void showToggle;
+  const toggleButton = null;
   if (editable && (!info.visible || !info.value.trim())) {
     return (
       <div className="site-block-hidden" onClick={(e) => e.stopPropagation()}>
@@ -650,17 +631,7 @@ export function SiteSection({
   ariaLabel?: string;
   children: ReactNode;
 }) {
-  const queryClient = useQueryClient();
   const info = siteBlockInfo(blocks, sectionKey);
-  const toggle = useMutation({
-    mutationFn: () =>
-      siteApi.saveSiteBlock({ key: sectionKey, value: info.value || label, visible: !info.visible }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["site-content"] });
-      toast.success(info.visible ? "Đã ẩn mục khỏi mặt tiền" : "Đã hiện mục trên mặt tiền", label);
-    },
-    onError: (error) => toast.fromError(error, "Không đổi được trạng thái mục"),
-  });
   if (!editable && !info.visible) return null;
   return (
     <section
@@ -668,20 +639,10 @@ export function SiteSection({
       className={`${className ?? ""}${editable && !info.visible ? " site-section-hidden" : ""}`.trim()}
       aria-label={ariaLabel ?? label}
     >
-      {editable ? (
+      {/* W3-M7: Gỡ nút nổi ẩn/hiện mục khỏi Mặt tiền; việc ẩn/hiện mục quản trị qua CMS */}
+      {editable && !info.visible ? (
         <div className="site-section-bar">
-          <span>
-            Mục: {label}
-            {info.visible ? "" : " — đang ẩn với khách"}
-          </span>
-          <button
-            type="button"
-            className="site-block-toggle"
-            disabled={toggle.isPending}
-            onClick={() => toggle.mutate()}
-          >
-            {info.visible ? "Đang hiện · Ẩn mục" : "Đang ẩn · Hiện mục"}
-          </button>
+          <span>Mục: {label} — đang ẩn với khách</span>
         </div>
       ) : null}
       {children}
