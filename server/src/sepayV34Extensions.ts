@@ -35,9 +35,13 @@ import {
 } from "./shuffleService";
 import {
   adminMarkStudentPlusOrderPaid,
+  getStudentPlusSettings,
+  getStudentPlusStatus,
   tryFulfillSepayPgStudentPlusOrder,
   tryFulfillSepayStudentPlusOrder,
 } from "./studentPlusService";
+import { normalizeCasioAccessTier } from "./casioSkillsService";
+import type { MediaViewerW3 } from "./standalone/securityW3";
 
 type AnySqlDb = {
   run: (q: ReturnType<typeof sql>) => unknown;
@@ -1573,25 +1577,281 @@ export async function ensureGoogleDriveMp4CachedOnDisk(
   }
 }
 
-export function isAuthorizedDriveVideoId(db: unknown, driveFileId: string): boolean {
-  if (!/^[A-Za-z0-9_-]{20,60}$/.test(driveFileId)) return false;
-  ensureV34SchemaAndHygiene(db);
+export interface DriveVideoAuthResultW3 {
+  allowed: boolean;
+  status: 200 | 401 | 403;
+  isPublicSample: boolean;
+  reason: string;
+}
+
+function hasColumnSafeV34(db: unknown, table: string, column: string): boolean {
+  if (!tableExists(db, table)) return false;
+  try {
+    const rows = dbAll<{ name: string }>(db, sql.raw(`PRAGMA table_info(${table})`));
+    return rows.some((r) => r.name === column);
+  } catch {
+    return false;
+  }
+}
+
+export function authorizeDriveVideoAccessW3(
+  db: unknown,
+  driveFileId: string,
+  viewer: MediaViewerW3 = { role: "guest", isOwner: false, teacherId: null, studentId: null },
+): DriveVideoAuthResultW3 {
+  if (!/^[A-Za-z0-9_-]{20,60}$/.test(driveFileId)) {
+    return { allowed: false, status: 403, isPublicSample: false, reason: "INVALID_DRIVE_ID" };
+  }
   const pattern = `%${driveFileId}%`;
+  const archivedIds = getArchivedCourseIdsW2Db(db);
+  const nowMs = Date.now();
+  let matchedAnyGatedResource = false;
+
+  const isStudentPlusActive = (): boolean => {
+    if (viewer.role !== "student" || !viewer.studentId) return false;
+    try {
+      const settings = getStudentPlusSettings(db);
+      if (!settings.billingEnabled) return true;
+      return getStudentPlusStatus(db, viewer.studentId).isPlus;
+    } catch {
+      return false;
+    }
+  };
+
+  const isStudentEnrolledInCourse = (courseId: number): boolean => {
+    if (viewer.role !== "student" || !viewer.studentId) return false;
+    if (tableExists(db, "course_enrollments")) {
+      const hasExp = hasColumnSafeV34(db, "course_enrollments", "expires_at");
+      const rows = dbAll<{ id: number; expires_at?: number | null }>(
+        db,
+        hasExp
+          ? sql`SELECT id, expires_at FROM course_enrollments WHERE student_id = ${viewer.studentId} AND course_id = ${courseId}`
+          : sql`SELECT id FROM course_enrollments WHERE student_id = ${viewer.studentId} AND course_id = ${courseId}`,
+      );
+      for (const r of rows) {
+        if (!hasExp || r.expires_at === null || r.expires_at === undefined) return true;
+        const exp = Number(r.expires_at);
+        const expMs = exp > 0 && exp < 1e11 ? exp * 1000 : exp;
+        if (expMs > nowMs) return true;
+      }
+    }
+    if (tableExists(db, "class_memberships")) {
+      const hit = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM class_memberships WHERE student_id = ${viewer.studentId} AND course_id = ${courseId} AND status = 'approved' LIMIT 1`,
+      )[0];
+      if (hit) return true;
+    }
+    return false;
+  };
+
+  // 1) Kiểm tra bảng casio_skills (nếu gắn drive_file_id / video_url / calculators_json)
+  if (tableExists(db, "casio_skills")) {
+    const hasDriveCol = hasColumnSafeV34(db, "casio_skills", "drive_file_id");
+    const hasAccessTier = hasColumnSafeV34(db, "casio_skills", "access_tier");
+    const hasShow = hasColumnSafeV34(db, "casio_skills", "show_on_storefront");
+    const hasFeat = hasColumnSafeV34(db, "casio_skills", "storefront_featured");
+    const hasCalc = hasColumnSafeV34(db, "casio_skills", "calculators_json");
+    const cond = hasDriveCol && hasCalc
+      ? sql`drive_file_id = ${driveFileId} OR video_url LIKE ${pattern} OR calculators_json LIKE ${pattern}`
+      : hasDriveCol
+        ? sql`drive_file_id = ${driveFileId} OR video_url LIKE ${pattern}`
+        : sql`video_url LIKE ${pattern}`;
+    const skillRows = dbAll<{
+      access_tier?: string;
+      show_on_storefront?: number;
+      storefront_featured?: number;
+    }>(
+      db,
+      sql`SELECT ${hasAccessTier ? sql.raw("access_tier") : sql.raw("'free_member' AS access_tier")},
+                 ${hasShow ? sql.raw("show_on_storefront") : sql.raw("0 AS show_on_storefront")},
+                 ${hasFeat ? sql.raw("storefront_featured") : sql.raw("0 AS storefront_featured")}
+          FROM casio_skills WHERE ${cond} LIMIT 5`,
+    );
+    for (const sr of skillRows) {
+      matchedAnyGatedResource = true;
+      const tier = normalizeCasioAccessTier(sr.access_tier, Boolean(sr.show_on_storefront || sr.storefront_featured));
+      if (tier === "storefront") {
+        return { allowed: true, status: 200, isPublicSample: true, reason: "CASIO_STOREFRONT_DRIVE" };
+      }
+      if (viewer.role === "owner" || viewer.role === "teacher") {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "STAFF_CASIO_DRIVE" };
+      }
+      if (tier === "free_member" && viewer.role === "student") {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "MEMBER_CASIO_DRIVE" };
+      }
+      if (tier === "plus" && isStudentPlusActive()) {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "PLUS_CASIO_DRIVE" };
+      }
+    }
+  }
+
+  // 2) Kiểm tra bảng solution_videos (chỉ mở công khai cho bản ghi visibility = 'public' thuộc Owner hoặc câu mẫu miễn phí)
   if (tableExists(db, "solution_videos")) {
-    const hit = dbAll<{ id: number }>(
+    const hasVis = hasColumnSafeV34(db, "solution_videos", "visibility");
+    const hasOwner = hasColumnSafeV34(db, "solution_videos", "owner_id");
+    const hasBankQ = hasColumnSafeV34(db, "solution_videos", "bank_question_id");
+    const svRows = dbAll<{
+      id: number;
+      visibility?: string;
+      owner_id?: number;
+      bank_question_id?: number | null;
+    }>(
       db,
-      sql`SELECT id FROM solution_videos WHERE video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern} LIMIT 1`,
-    )[0];
-    if (hit) return true;
+      sql`SELECT id
+                 ${hasVis ? sql.raw(", visibility") : sql.raw("")}
+                 ${hasOwner ? sql.raw(", owner_id") : sql.raw("")}
+                 ${hasBankQ ? sql.raw(", bank_question_id") : sql.raw("")}
+          FROM solution_videos
+          WHERE video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern}
+          LIMIT 10`,
+    );
+    for (const sv of svRows) {
+      matchedAnyGatedResource = true;
+      const isPublic = (!hasVis || sv.visibility === "public") && (!hasOwner || Number(sv.owner_id ?? 0) === 0);
+      if (isPublic) {
+        return { allowed: true, status: 200, isPublicSample: true, reason: "PUBLIC_SOLUTION_VIDEO" };
+      }
+      // Câu mẫu học thử miễn phí trên Mặt tiền thuộc khóa đã xuất bản
+      if (
+        hasBankQ &&
+        sv.bank_question_id &&
+        tableExists(db, "lesson_bank_items") &&
+        tableExists(db, "lessons") &&
+        tableExists(db, "courses")
+      ) {
+        const freeHit = dbAll<{ course_id: number }>(
+          db,
+          sql`SELECT l.course_id
+              FROM lesson_bank_items lbi
+              INNER JOIN lessons l ON l.id = lbi.lesson_id
+              INNER JOIN courses c ON c.id = l.course_id
+              WHERE lbi.bank_question_id = ${sv.bank_question_id}
+                AND COALESCE(lbi.is_free_preview, 0) = 1
+                AND c.status = 'published'
+              LIMIT 1`,
+        )[0];
+        if (freeHit && !archivedIds.has(Number(freeHit.course_id))) {
+          return { allowed: true, status: 200, isPublicSample: true, reason: "FREE_PREVIEW_BANK_SAMPLE" };
+        }
+      }
+      if (viewer.role === "owner") {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "OWNER_SOLUTION_VIDEO" };
+      }
+      if (viewer.role === "teacher" && (!hasOwner || Number(sv.owner_id ?? 0) === 0 || Number(sv.owner_id) === viewer.teacherId)) {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "TEACHER_SOLUTION_VIDEO" };
+      }
+      if (viewer.role === "student" && isStudentPlusActive()) {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "PLUS_SOLUTION_VIDEO" };
+      }
+    }
   }
-  if (tableExists(db, "lessons")) {
-    const hit2 = dbAll<{ id: number }>(
+
+  // 3) Kiểm tra bảng lessons + courses: chặn sạch khóa nháp/ẩn & bài giảng trả phí với khách lạ
+  if (tableExists(db, "lessons") && tableExists(db, "courses")) {
+    const hasAdv = hasColumnSafeV34(db, "lessons", "advanced_video_url");
+    const hasPos = hasColumnSafeV34(db, "lessons", "position");
+    const hasLessonFree = hasColumnSafeV34(db, "lessons", "is_free_preview");
+    const hasShelf = hasColumnSafeV34(db, "courses", "storefront_shelf");
+    const hasPrice = hasColumnSafeV34(db, "courses", "price_vnd");
+    const hasCourseOwner = hasColumnSafeV34(db, "courses", "owner_id");
+    const whereMatch = hasAdv
+      ? sql`l.video_url LIKE ${pattern} OR l.video_blob_key LIKE ${pattern} OR l.advanced_video_url LIKE ${pattern}`
+      : sql`l.video_url LIKE ${pattern} OR l.video_blob_key LIKE ${pattern}`;
+    const lessonRows = dbAll<{
+      id: number;
+      course_id: number;
+      position?: number;
+      video_url?: string | null;
+      video_blob_key?: string | null;
+      advanced_video_url?: string | null;
+      is_free_preview?: number;
+      status?: string;
+      storefront_shelf?: string;
+      price_vnd?: number;
+      owner_id?: number;
+    }>(
       db,
-      sql`SELECT id FROM lessons WHERE video_url LIKE ${pattern} OR video_blob_key LIKE ${pattern} OR advanced_video_url LIKE ${pattern} LIMIT 1`,
-    )[0];
-    if (hit2) return true;
+      sql`SELECT l.id, l.course_id, l.video_url, l.video_blob_key
+                 ${hasPos ? sql.raw(", l.position") : sql.raw(", 0 AS position")}
+                 ${hasAdv ? sql.raw(", l.advanced_video_url") : sql.raw("")}
+                 ${hasLessonFree ? sql.raw(", l.is_free_preview") : sql.raw("")}
+                 , c.status
+                 ${hasShelf ? sql.raw(", c.storefront_shelf") : sql.raw(", 'none' AS storefront_shelf")}
+                 ${hasPrice ? sql.raw(", c.price_vnd") : sql.raw(", 1 AS price_vnd")}
+                 ${hasCourseOwner ? sql.raw(", c.owner_id") : sql.raw(", 0 AS owner_id")}
+          FROM lessons l
+          INNER JOIN courses c ON c.id = l.course_id
+          WHERE ${whereMatch}
+          LIMIT 10`,
+    );
+
+    for (const lr of lessonRows) {
+      matchedAnyGatedResource = true;
+      const courseId = Number(lr.course_id);
+      const isPublished = lr.status === "published" && !archivedIds.has(courseId);
+
+      if (viewer.role === "owner") {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "OWNER_LESSON_VIDEO" };
+      }
+      if (viewer.role === "teacher") {
+        if (Number(lr.owner_id ?? 0) === viewer.teacherId || isPublished) {
+          return { allowed: true, status: 200, isPublicSample: false, reason: "TEACHER_LESSON_VIDEO" };
+        }
+        continue;
+      }
+
+      if (!isPublished) {
+        // Khóa nháp / đã lưu trữ -> cấm cả khách lẫn học sinh!
+        continue;
+      }
+
+      // Kiểm tra bài học thử miễn phí công khai trên khóa đã xuất bản
+      const isPrimaryLessonVideo =
+        String(lr.video_url ?? "").includes(driveFileId) || String(lr.video_blob_key ?? "").includes(driveFileId);
+      const isExplicitFreeLesson = Number(lr.is_free_preview ?? 0) === 1;
+      const isFreeCourse = hasPrice && Number(lr.price_vnd ?? 1) === 0;
+      let isFirstStorefrontPreview = false;
+      if (isPrimaryLessonVideo && hasShelf && String(lr.storefront_shelf ?? "none") !== "none" && hasPos) {
+        const minPosRow = dbAll<{ min_pos: number | null }>(
+          db,
+          sql`SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ${courseId}`,
+        )[0];
+        if (minPosRow && minPosRow.min_pos !== null && Number(lr.position ?? -1) === Number(minPosRow.min_pos)) {
+          isFirstStorefrontPreview = true;
+        }
+      }
+      if (isExplicitFreeLesson || isFreeCourse || isFirstStorefrontPreview) {
+        return { allowed: true, status: 200, isPublicSample: true, reason: "PUBLISHED_FREE_PREVIEW_LESSON" };
+      }
+
+      // Video bài giảng trả phí: chỉ cho Học sinh đã ghi danh khóa học HOẶC có gói Plus còn hạn
+      if (viewer.role === "student" && viewer.studentId) {
+        if (isStudentEnrolledInCourse(courseId) || isStudentPlusActive()) {
+          return { allowed: true, status: 200, isPublicSample: false, reason: "STUDENT_ENTITLED_LESSON" };
+        }
+      }
+    }
   }
-  return false;
+
+  if (matchedAnyGatedResource) {
+    return {
+      allowed: false,
+      status: viewer.role === "guest" ? 401 : 403,
+      isPublicSample: false,
+      reason: viewer.role === "guest" ? "DRIVE_VIDEO_AUTH_REQUIRED" : "DRIVE_VIDEO_ENTITLEMENT_REQUIRED",
+    };
+  }
+  return { allowed: false, status: 403, isPublicSample: false, reason: "DRIVE_VIDEO_NOT_REGISTERED" };
+}
+
+export function isAuthorizedDriveVideoId(db: unknown, driveFileId: string): boolean {
+  return authorizeDriveVideoAccessW3(db, driveFileId, {
+    role: "guest",
+    isOwner: false,
+    teacherId: null,
+    studentId: null,
+  }).allowed;
 }
 
 export function schedulePrewarmPreviewVideosV34(db: unknown, standaloneDir: string): void {

@@ -8,7 +8,19 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { hashClientIpW2, runWithKdfSemaphore } from "./staffAuthW2";
+import {
+  hashClientIpW2,
+  lookupActiveTeacherSessionSqliteW2,
+  runWithKdfSemaphore,
+  sha256HexSync,
+  STUDENT_COOKIE_NAME,
+  TEACHER_COOKIE_NAME,
+} from "./staffAuthW2";
+import { OWNER_COOKIE_NAME, verifyOwnerSession } from "./owner";
+import { normalizeCasioAccessTier } from "../casioSkillsService";
+import { verifySolutionVideoStreamSignature } from "../commercialShowroomService";
+import { getStudentPlusSettings, getStudentPlusStatus } from "../studentPlusService";
+import { getArchivedCourseIdsW2Db } from "../policy/w2DataAndCatalog";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set(["/sepay-webhook", "/api/sepay/ipn", "/api/webhooks/sepay"]);
@@ -345,4 +357,403 @@ export async function verifyOtpCodeHashW3(opts: {
   }
 
   return false;
+}
+
+// ============================================================================
+// W3-M4: Khóa quyền 4 Cổng Video / PDF Trực tiếp
+// ============================================================================
+
+export interface MediaViewerW3 {
+  role: "guest" | "student" | "teacher" | "owner";
+  isOwner: boolean;
+  teacherId: number | null;
+  studentId: number | null;
+}
+
+const HEX64_TOKEN_RE = /^[0-9a-f]{64}$/i;
+
+function readNamedCookieFromRequest(req: Request, cookieName: string): string | null {
+  const raw = req.headers.get("cookie") ?? "";
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx < 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    if (name !== cookieName) continue;
+    const val = part.slice(eqIdx + 1).trim();
+    if (HEX64_TOKEN_RE.test(val)) return val.toLowerCase();
+  }
+  return null;
+}
+
+function sqliteHasTableW3(sqlite: Database | null | undefined, tableName: string): boolean {
+  if (!sqlite) return false;
+  try {
+    const row = sqlite
+      .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+      .get(tableName) as { name?: string } | null;
+    return Boolean(row?.name);
+  } catch {
+    return false;
+  }
+}
+
+function sqliteHasColumnW3(sqlite: Database | null | undefined, tableName: string, colName: string): boolean {
+  if (!sqlite || !sqliteHasTableW3(sqlite, tableName)) return false;
+  try {
+    const cols = sqlite.query(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+    return cols.some((c) => c.name === colName);
+  } catch {
+    return false;
+  }
+}
+
+export function lookupActiveStudentSessionSqliteW3(
+  sqlite: Database | null | undefined,
+  rawToken: string | null | undefined,
+  nowMs = Date.now(),
+): { studentId: number } | null {
+  if (!sqlite || !rawToken || !HEX64_TOKEN_RE.test(rawToken.trim())) return null;
+  if (!sqliteHasTableW3(sqlite, "student_sessions") || !sqliteHasTableW3(sqlite, "students")) {
+    return null;
+  }
+  try {
+    const tokenHash = sha256HexSync(rawToken.trim().toLowerCase());
+    const hasSessionEpoch =
+      sqliteHasColumnW3(sqlite, "student_sessions", "session_epoch") &&
+      sqliteHasColumnW3(sqlite, "students", "session_epoch");
+    const hasStatus = sqliteHasColumnW3(sqlite, "students", "status");
+    const row = sqlite
+      .query(
+        `SELECT ss.student_id, ss.expires_at${hasSessionEpoch ? ", ss.session_epoch AS ss_epoch, st.session_epoch AS st_epoch" : ""}${hasStatus ? ", st.status AS st_status" : ""}
+         FROM student_sessions ss
+         INNER JOIN students st ON st.id = ss.student_id
+         WHERE ss.token_hash = ?
+         LIMIT 1`,
+      )
+      .get(tokenHash) as
+      | {
+          student_id: number;
+          expires_at: number;
+          ss_epoch?: number;
+          st_epoch?: number;
+          st_status?: string;
+        }
+      | null;
+    if (!row) return null;
+    const expMs = Number(row.expires_at ?? 0);
+    // Hỗ trợ cả timestamp ms lẫn timestamp sec
+    const effectiveExpMs = expMs > 0 && expMs < 1e11 ? expMs * 1000 : expMs;
+    if (effectiveExpMs <= nowMs) return null;
+    if (hasSessionEpoch && Number(row.ss_epoch ?? 1) !== Number(row.st_epoch ?? 1)) return null;
+    if (hasStatus && (row.st_status === "deleted" || row.st_status === "pending_delete")) return null;
+    return { studentId: Number(row.student_id) };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveMediaViewerW3(opts: {
+  req: Request;
+  sqlite: Database | null | undefined;
+  standaloneDir: string;
+}): MediaViewerW3 {
+  const { req, sqlite, standaloneDir } = opts;
+
+  // 1) Owner cookie hoặc x-owner-token
+  const ownerCookie = readNamedCookieFromRequest(req, OWNER_COOKIE_NAME);
+  const ownerHeader = (req.headers.get("x-owner-token") ?? "").trim();
+  const ownerToken = ownerCookie || (HEX64_TOKEN_RE.test(ownerHeader) ? ownerHeader.toLowerCase() : null);
+  if (ownerToken && verifyOwnerSession(standaloneDir, ownerToken)) {
+    return { role: "owner", isOwner: true, teacherId: null, studentId: null };
+  }
+
+  const authHeader = (req.headers.get("authorization") ?? "").trim();
+  const bearerMatch = /^Bearer\s+([0-9a-f]{64})$/i.exec(authHeader);
+  const bearerHex = bearerMatch ? bearerMatch[1]!.toLowerCase() : null;
+
+  // 2) Teacher cookie / x-teacher-token / Bearer 64-hex
+  const teacherCookie = readNamedCookieFromRequest(req, TEACHER_COOKIE_NAME);
+  const teacherHeader = (req.headers.get("x-teacher-token") ?? "").trim();
+  const teacherToken =
+    teacherCookie ||
+    (HEX64_TOKEN_RE.test(teacherHeader) ? teacherHeader.toLowerCase() : null) ||
+    bearerHex;
+  if (teacherToken && sqlite) {
+    const activeTeacher = lookupActiveTeacherSessionSqliteW2(sqlite, teacherToken);
+    if (activeTeacher && activeTeacher.status === "approved") {
+      return { role: "teacher", isOwner: false, teacherId: activeTeacher.teacherId, studentId: null };
+    }
+  }
+
+  // 3) Student cookie / x-student-token / Bearer 64-hex
+  const studentCookie = readNamedCookieFromRequest(req, STUDENT_COOKIE_NAME);
+  const studentHeader = (req.headers.get("x-student-token") ?? "").trim();
+  const studentToken =
+    studentCookie ||
+    (HEX64_TOKEN_RE.test(studentHeader) ? studentHeader.toLowerCase() : null) ||
+    bearerHex;
+  if (studentToken && sqlite) {
+    const activeStudent = lookupActiveStudentSessionSqliteW3(sqlite, studentToken);
+    if (activeStudent) {
+      return { role: "student", isOwner: false, teacherId: null, studentId: activeStudent.studentId };
+    }
+  }
+
+  return { role: "guest", isOwner: false, teacherId: null, studentId: null };
+}
+
+export function authorizeCasioVideoAccessW3(opts: {
+  db: unknown;
+  sqlite: Database | null | undefined;
+  fileName: string;
+  url: URL;
+  viewer: MediaViewerW3;
+  verifyBlobSig?: (key: string, exp: string, sig: string) => boolean;
+}): { allowed: boolean; status: 200 | 401 | 403; reason: string; isPublicSample: boolean } {
+  const { db, sqlite, fileName, url, viewer, verifyBlobSig } = opts;
+
+  // 1) Kiểm tra chữ ký stream hợp lệ (?exp=&sig= hoặc ?exp=&v=&sig=&vid=)
+  const expParam = url.searchParams.get("exp") ?? "";
+  const sigParam = url.searchParams.get("sig") ?? "";
+  const vParam = url.searchParams.get("v") ?? "";
+  const vidParam = Number(url.searchParams.get("vid") ?? "0");
+  if (expParam && sigParam) {
+    if (verifyBlobSig && verifyBlobSig(`casio-videos/${fileName}`, expParam, sigParam)) {
+      return { allowed: true, status: 200, reason: "SIGNED_BLOB_STREAM", isPublicSample: false };
+    }
+    if (vidParam > 0 && vParam && verifySolutionVideoStreamSignature({ videoId: vidParam, exp: Number(expParam), viewerTag: vParam, sig: sigParam })) {
+      return { allowed: true, status: 200, reason: "SIGNED_SOLUTION_STREAM", isPublicSample: false };
+    }
+  }
+
+  // 2) Owner / Teacher đã duyệt luôn có quyền xem video Casio
+  if (viewer.role === "owner" || viewer.role === "teacher") {
+    return { allowed: true, status: 200, reason: "STAFF_ALLOWED", isPublicSample: false };
+  }
+
+  // 3) Tra cứu bảng casio_skills theo tên tệp / đường dẫn / calculators_json / mã kỹ năng
+  const lowerName = fileName.toLowerCase();
+  const baseStem = lowerName.replace(/\.mp4$/, "");
+  const likePattern = `%${fileName}%`;
+  if (sqlite && sqliteHasTableW3(sqlite, "casio_skills")) {
+    const hasAccessTier = sqliteHasColumnW3(sqlite, "casio_skills", "access_tier");
+    const hasCalculatorsJson = sqliteHasColumnW3(sqlite, "casio_skills", "calculators_json");
+    const hasShowOnStorefront = sqliteHasColumnW3(sqlite, "casio_skills", "show_on_storefront");
+    const hasStorefrontFeatured = sqliteHasColumnW3(sqlite, "casio_skills", "storefront_featured");
+    const hasSkillCode = sqliteHasColumnW3(sqlite, "casio_skills", "skill_code");
+
+    const rows = sqlite
+      .query(
+        `SELECT code${hasSkillCode ? ", skill_code" : ""}${hasAccessTier ? ", access_tier" : ""}${hasShowOnStorefront ? ", show_on_storefront" : ""}${hasStorefrontFeatured ? ", storefront_featured" : ""}, video_url${hasCalculatorsJson ? ", calculators_json" : ""}
+         FROM casio_skills`,
+      )
+      .all() as Array<{
+      code?: string;
+      skill_code?: string;
+      access_tier?: string;
+      show_on_storefront?: number;
+      storefront_featured?: number;
+      video_url?: string;
+      calculators_json?: string;
+    }>;
+
+    const matchedSkill = rows.find((r) => {
+      const vUrl = String(r.video_url ?? "").toLowerCase();
+      const calcJson = String(r.calculators_json ?? "").toLowerCase();
+      const codeLow = String(r.code ?? "").trim().toLowerCase();
+      const skLow = String(r.skill_code ?? "").trim().toLowerCase();
+      if (vUrl.includes(lowerName) || calcJson.includes(lowerName)) return true;
+      if (codeLow && (baseStem === codeLow || baseStem.startsWith(`${codeLow}_`) || baseStem.startsWith(`${codeLow}-`))) {
+        return true;
+      }
+      if (skLow && (baseStem === skLow || baseStem.startsWith(`${skLow}_`) || baseStem.startsWith(`${skLow}-`))) {
+        return true;
+      }
+      return false;
+    });
+
+    if (matchedSkill) {
+      const tier = normalizeCasioAccessTier(
+        matchedSkill.access_tier,
+        Boolean(matchedSkill.show_on_storefront || matchedSkill.storefront_featured),
+      );
+      if (tier === "storefront") {
+        return { allowed: true, status: 200, reason: "CASIO_STOREFRONT_PUBLIC", isPublicSample: true };
+      }
+      if (tier === "free_member") {
+        if (viewer.role === "student" && viewer.studentId) {
+          return { allowed: true, status: 200, reason: "CASIO_FREE_MEMBER_OK", isPublicSample: false };
+        }
+        return { allowed: false, status: 401, reason: "CASIO_LOGIN_REQUIRED", isPublicSample: false };
+      }
+      // tier === "plus"
+      if (viewer.role !== "student" || !viewer.studentId) {
+        return { allowed: false, status: 401, reason: "CASIO_PLUS_LOGIN_REQUIRED", isPublicSample: false };
+      }
+      try {
+        const settings = getStudentPlusSettings(db);
+        if (!settings.billingEnabled) {
+          return { allowed: true, status: 200, reason: "BILLING_DISABLED", isPublicSample: false };
+        }
+        const st = getStudentPlusStatus(db, viewer.studentId);
+        if (st.isPlus) {
+          return { allowed: true, status: 200, reason: "CASIO_PLUS_ACTIVE", isPublicSample: false };
+        }
+        const skillCodeUpper = String(matchedSkill.code || matchedSkill.skill_code || "").trim().toUpperCase();
+        if (skillCodeUpper && sqliteHasTableW3(sqlite, "student_daily_quota_usage")) {
+          const hasCol = sqliteHasColumnW3(sqlite, "student_daily_quota_usage", "casio_unlocked_codes_json");
+          if (hasCol) {
+            const qRow = sqlite
+              .query(
+                `SELECT casio_unlocked_codes_json FROM student_daily_quota_usage WHERE student_id = ? ORDER BY date_key DESC LIMIT 1`,
+              )
+              .get(viewer.studentId) as { casio_unlocked_codes_json?: string } | null;
+            if (qRow?.casio_unlocked_codes_json) {
+              const unlocked = JSON.parse(qRow.casio_unlocked_codes_json) as unknown[];
+              if (Array.isArray(unlocked) && unlocked.some((c) => String(c).toUpperCase() === skillCodeUpper)) {
+                return { allowed: true, status: 200, reason: "CASIO_QUOTA_UNLOCKED", isPublicSample: false };
+              }
+            }
+          }
+        }
+      } catch {
+        // Nếu kiểm tra Plus gặp lỗi -> fail-closed
+      }
+      return { allowed: false, status: 403, reason: "CASIO_PLUS_REQUIRED", isPublicSample: false };
+    }
+  }
+
+  // 4) Tra bảng solution_videos xem có phải video mẫu công khai không
+  if (sqlite && sqliteHasTableW3(sqlite, "solution_videos")) {
+    const hasVis = sqliteHasColumnW3(sqlite, "solution_videos", "visibility");
+    const hasOwnerId = sqliteHasColumnW3(sqlite, "solution_videos", "owner_id");
+    const svRow = sqlite
+      .query(
+        `SELECT id${hasVis ? ", visibility" : ""}${hasOwnerId ? ", owner_id" : ""}
+         FROM solution_videos
+         WHERE video_url LIKE ? OR video_blob_key LIKE ?
+         LIMIT 1`,
+      )
+      .get(likePattern, likePattern) as { id: number; visibility?: string; owner_id?: number } | null;
+    if (svRow) {
+      const isPublic = (!hasVis || svRow.visibility === "public") && (!hasOwnerId || Number(svRow.owner_id ?? 0) === 0);
+      if (isPublic) {
+        return { allowed: true, status: 200, reason: "SOLUTION_VIDEO_PUBLIC_SAMPLE", isPublicSample: true };
+      }
+      if (viewer.role === "student" && viewer.studentId) {
+        return { allowed: true, status: 200, reason: "SOLUTION_VIDEO_MEMBER_OK", isPublicSample: false };
+      }
+      return { allowed: false, status: 401, reason: "SOLUTION_VIDEO_LOGIN_REQUIRED", isPublicSample: false };
+    }
+  }
+
+  // 5) Không khớp kỹ năng storefront công khai -> fail-closed yêu cầu đăng nhập
+  if (viewer.role === "student" && viewer.studentId) {
+    return { allowed: true, status: 200, reason: "MEMBER_DEFAULT_OK", isPublicSample: false };
+  }
+  return { allowed: false, status: 401, reason: "CASIO_UNMAPPED_LOGIN_REQUIRED", isPublicSample: false };
+}
+
+export function authorizeLessonPdfAccessW3(opts: {
+  db: unknown;
+  sqlite: Database | null | undefined;
+  relPdf: string;
+  viewer: MediaViewerW3;
+}): { allowed: boolean; status: 200 | 401; reason: string; isFreePreview: boolean } {
+  const { db, sqlite, relPdf, viewer } = opts;
+
+  // 1) Đã đăng nhập (Owner / Teacher / Student) -> cho phép đọc PDF
+  if (viewer.role !== "guest") {
+    return { allowed: true, status: 200, reason: "AUTHENTICATED_PDF_ACCESS", isFreePreview: false };
+  }
+
+  // 2) Khách ẩn danh: CHỈ mở nếu tài liệu thuộc bài học thử miễn phí hoặc khóa miễn phí đã xuất bản
+  if (sqlite && sqliteHasTableW3(sqlite, "courses")) {
+    const cleanRel = relPdf.replace(/^\/+/, "");
+    const baseName = cleanRel.split("/").pop() ?? cleanRel;
+    const archivedIds = getArchivedCourseIdsW2Db(db);
+
+    // 2a) Tra bảng lesson_study_assets nối với lessons + courses
+    if (sqliteHasTableW3(sqlite, "lesson_study_assets") && sqliteHasTableW3(sqlite, "lessons")) {
+      const hasIsFree = sqliteHasColumnW3(sqlite, "lesson_study_assets", "is_free_preview");
+      const hasShelf = sqliteHasColumnW3(sqlite, "courses", "storefront_shelf");
+      const hasPrice = sqliteHasColumnW3(sqlite, "courses", "price_vnd");
+      const rows = sqlite
+        .query(
+          `SELECT a.lesson_id, l.course_id, l.position, c.status${hasIsFree ? ", a.is_free_preview" : ""}${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
+           FROM lesson_study_assets a
+           INNER JOIN lessons l ON l.id = a.lesson_id
+           INNER JOIN courses c ON c.id = l.course_id
+           WHERE (a.pdf_local_url LIKE ? OR a.pdf_file_name = ?) AND c.status = 'published'`,
+        )
+        .all(`%${cleanRel}`, baseName) as Array<{
+        lesson_id: number;
+        course_id: number;
+        position: number;
+        status: string;
+        is_free_preview?: number;
+        storefront_shelf?: string;
+        price_vnd?: number;
+      }>;
+
+      for (const r of rows) {
+        if (archivedIds.has(Number(r.course_id))) continue;
+        if (Number(r.is_free_preview ?? 0) === 1) {
+          return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_PREVIEW", isFreePreview: true };
+        }
+        if (hasPrice && Number(r.price_vnd ?? 1) === 0) {
+          return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_COURSE", isFreePreview: true };
+        }
+        if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
+          const minRow = sqlite
+            .query(`SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ?`)
+            .get(r.course_id) as { min_pos?: number | null } | null;
+          if (minRow?.min_pos !== null && minRow?.min_pos !== undefined && Number(r.position) === Number(minRow.min_pos)) {
+            return { allowed: true, status: 200, reason: "LESSON_PDF_FIRST_PREVIEW", isFreePreview: true };
+          }
+        }
+      }
+    }
+
+    // 2b) Tra trực tiếp lessons.summary_pdf_blob_key nối với courses
+    if (sqliteHasTableW3(sqlite, "lessons") && sqliteHasColumnW3(sqlite, "lessons", "summary_pdf_blob_key")) {
+      const hasIsFreeLesson = sqliteHasColumnW3(sqlite, "lessons", "is_free_preview");
+      const hasShelf = sqliteHasColumnW3(sqlite, "courses", "storefront_shelf");
+      const hasPrice = sqliteHasColumnW3(sqlite, "courses", "price_vnd");
+      const rows = sqlite
+        .query(
+          `SELECT l.id, l.course_id, l.position, c.status${hasIsFreeLesson ? ", l.is_free_preview" : ""}${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
+           FROM lessons l
+           INNER JOIN courses c ON c.id = l.course_id
+           WHERE l.summary_pdf_blob_key LIKE ? AND c.status = 'published'`,
+        )
+        .all(`%${cleanRel}%`) as Array<{
+        id: number;
+        course_id: number;
+        position: number;
+        status: string;
+        is_free_preview?: number;
+        storefront_shelf?: string;
+        price_vnd?: number;
+      }>;
+
+      for (const r of rows) {
+        if (archivedIds.has(Number(r.course_id))) continue;
+        if (Number(r.is_free_preview ?? 0) === 1 || (hasPrice && Number(r.price_vnd ?? 1) === 0)) {
+          return { allowed: true, status: 200, reason: "LESSON_PDF_FREE_PREVIEW", isFreePreview: true };
+        }
+        if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
+          const minRow = sqlite
+            .query(`SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ?`)
+            .get(r.course_id) as { min_pos?: number | null } | null;
+          if (minRow?.min_pos !== null && minRow?.min_pos !== undefined && Number(r.position) === Number(minRow.min_pos)) {
+            return { allowed: true, status: 200, reason: "LESSON_PDF_FIRST_PREVIEW", isFreePreview: true };
+          }
+        }
+      }
+    }
+  }
+
+  return { allowed: false, status: 401, reason: "LESSON_PDF_AUTH_REQUIRED", isFreePreview: false };
 }

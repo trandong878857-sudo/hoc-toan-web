@@ -12,10 +12,10 @@ import { Database } from "bun:sqlite";
 import type { BlobClient, BlobMetadata } from "./shim";
 
 export interface LocalBlobClient extends BlobClient {
-  /** Trả file object + metadata cho key (kèm kiểm tra quyền qua exp/sig). */
+  /** Trả file object + metadata cho key (kèm kiểm tra quyền qua exp/sig hoặc Owner bypass). */
   resolve(
     key: string,
-    query?: { exp?: string; sig?: string },
+    query?: { exp?: string; sig?: string; bypassPrivateAuth?: boolean },
   ): { path: string; meta: BlobMetadata } | null;
   verifySignature(key: string, exp: string, sig: string): boolean;
   close(): void;
@@ -170,6 +170,10 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient {
       if (!row) return null;
       const meta = rowToMeta(row);
       if (meta.visibility === "public") {
+        const path = objectPath(row.object_id);
+        return existsSync(path) ? { path, meta } : null;
+      }
+      if (query?.bypassPrivateAuth === true) {
         const path = objectPath(row.object_id);
         return existsSync(path) ? { path, meta } : null;
       }

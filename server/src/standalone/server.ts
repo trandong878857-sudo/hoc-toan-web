@@ -1,5 +1,5 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { asc, eq, sql } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
@@ -32,6 +32,7 @@ import { classifyRpcHttpStatusV104, remediateWave2DataDb } from "../policy/w2Dat
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
+  authorizeDriveVideoAccessW3,
   BASE_SECURITY_HEADERS,
   buildBranded404ResponseV34,
   buildSepayPgCheckoutFormForOrder,
@@ -47,7 +48,6 @@ import {
   handleSepayUniversalWebhookV36,
   injectSeoCanonicalAndMetaIntoIndexHtml,
   interceptSecurityAndSeoPreRoutingV34,
-  isAuthorizedDriveVideoId,
   isLegitimateSpaRouteV34,
   resolveAndStreamSolutionVideoV34,
   saveInvoiceRequestAndMaybeCreateSepayEInvoice,
@@ -144,9 +144,12 @@ import {
   UNIFORM_INVALID_CREDENTIALS_MSG,
 } from "./staffAuthW2";
 import {
+  authorizeCasioVideoAccessW3,
+  authorizeLessonPdfAccessW3,
   checkCsrfProtectionW3,
   ensureAuthAuditLogsSchema,
   recordAuthAuditLog,
+  resolveMediaViewerW3,
 } from "./securityW3";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
@@ -682,18 +685,31 @@ async function handleMedia(req: Request, pathname: string): Promise<Response> {
   }
   const url = new URL(req.url);
   if (url.searchParams.has("ownerToken")) return json({ error: "QUERY_TOKEN_FORBIDDEN" }, 400);
+  const meta = await rt.blobs.head(key);
+  if (!meta) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+  const isOwner = Boolean(ownerViewer(req)?.isOwner);
   const resolved = rt.blobs.resolve(key, {
     exp: url.searchParams.get("exp") ?? undefined,
     sig: url.searchParams.get("sig") ?? undefined,
+    bypassPrivateAuth: isOwner,
   });
-  if (!resolved) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
-  const { path, meta } = resolved;
-  return serveLocalMp4WithIosByteRange(req, path, meta.contentType, "private, no-store");
+  if (!resolved) {
+    return new Response(req.method === "HEAD" ? null : "forbidden", {
+      status: 403,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "private, no-store",
+      },
+    });
+  }
+  const { path } = resolved;
+  return serveLocalMp4WithIosByteRange(req, path, resolved.meta.contentType, "private, no-store");
 }
 
-// Video bài tập nền Casio 9:16 ở blobs/casio-videos/*.mp4 — route tĩnh
-// công khai có byte-range để iOS Safari/Android tua mượt (206 + suffix
-// range), chỉ nhận tên tệp .mp4 phẳng, không duyệt thư mục.
+// Video bài tập nền Casio 9:16 ở blobs/casio-videos/*.mp4 — W3-M4 khóa 3 tầng
+// (storefront mở công khai; free_member/plus yêu cầu phiên hợp lệ hoặc chữ ký stream),
+// giữ nguyên hỗ trợ byte-range 206/416 để iOS Safari/Android tua mượt.
 async function handleCasioVideo(req: Request, pathname: string): Promise<Response> {
   const rawName = pathname.slice("/casio-videos/".length);
   let name: string;
@@ -710,6 +726,27 @@ async function handleCasioVideo(req: Request, pathname: string): Promise<Respons
   const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath;
   const file = Bun.file(videoPath);
   if (!(await file.exists())) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+
+  const url = new URL(req.url);
+  const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+  const gate = authorizeCasioVideoAccessW3({
+    db: rt.db,
+    sqlite: rt.sqlite,
+    fileName: name,
+    url,
+    viewer,
+    verifyBlobSig: (k, exp, sig) => rt.blobs.verifySignature(k, exp, sig),
+  });
+  if (!gate.allowed) {
+    return new Response(req.method === "HEAD" ? null : gate.reason, {
+      status: gate.status,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "private, no-store",
+      },
+    });
+  }
   return serveLocalMp4WithIosByteRange(req, videoPath, "video/mp4", "private, no-store");
 }
 
@@ -1967,12 +2004,26 @@ const server = Bun.serve({
     const driveMp4Match = /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,60})$/.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && driveMp4Match) {
       const driveId = driveMp4Match[1]!;
-      if (!isAuthorizedDriveVideoId(rt.db, driveId)) {
-        return new Response("forbidden", { status: 403 });
+      const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const access = authorizeDriveVideoAccessW3(rt.db, driveId, viewer);
+      if (!access.allowed) {
+        return new Response(req.method === "HEAD" ? null : "forbidden", {
+          status: access.status,
+          headers: {
+            ...BASE_SECURITY_HEADERS,
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "private, no-store",
+          },
+        });
       }
       const cachedMp4 = await ensureGoogleDriveMp4CachedOnDisk(STANDALONE_DIR, driveId);
       if (!cachedMp4) return new Response("video upstream unavailable", { status: 502 });
-      return serveLocalMp4WithIosByteRange(req, cachedMp4, "video/mp4", "public, max-age=86400");
+      return serveLocalMp4WithIosByteRange(
+        req,
+        cachedMp4,
+        "video/mp4",
+        access.isPublicSample ? "public, max-age=3600" : "private, no-store",
+      );
     }
 
     const lessonPreviewMatch = /^\/api\/media\/lesson-preview\/(\d+)$/.exec(pathname);
@@ -2137,32 +2188,53 @@ const server = Bun.serve({
       return handleCasioVideo(req, pathname);
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/lesson-pdfs/")) {
-      /* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */
-      const relPdf = decodeURIComponent(pathname.slice("/lesson-pdfs/".length)).replace(/\\/g, "/");
+      /* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + W3-M4 */
+      let relPdf = "";
+      try {
+        relPdf = decodeURIComponent(pathname.slice("/lesson-pdfs/".length)).replace(/\\/g, "/");
+      } catch {
+        return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      }
       if (!relPdf || relPdf.includes("..") || relPdf.startsWith("/")) {
-        return new Response("Invalid path", { status: 400 });
+        return new Response("Invalid path", { status: 400, headers: { ...BASE_SECURITY_HEADERS, "cache-control": "no-store" } });
       }
       const pdfCandidates = [
         `/srv/hoc-toan/blobs/lesson-pdfs/${relPdf}`,
+        join(rt.blobsDir, "lesson-pdfs", relPdf),
         join(STANDALONE_DIR, "blobs", "lesson-pdfs", relPdf),
         join(process.cwd(), "blobs", "lesson-pdfs", relPdf),
         join(process.cwd(), "public", "lesson-pdfs", relPdf),
       ];
+      let foundPdfPath: string | null = null;
       for (const candidatePath of pdfCandidates) {
-        if (existsSync(candidatePath)) {
-          const buf = readFileSync(candidatePath);
-          return new Response(req.method === "HEAD" ? null : buf, {
-            status: 200,
-            headers: {
-              "content-type": "application/pdf",
-              "content-length": String(buf.byteLength),
-              "cache-control": "public, max-age=86400",
-              "accept-ranges": "bytes",
-            },
-          });
-        }
+        try {
+          if (existsSync(candidatePath) && statSync(candidatePath).isFile()) {
+            foundPdfPath = candidatePath;
+            break;
+          }
+        } catch {}
       }
-      return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      if (!foundPdfPath) {
+        return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      }
+      const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const pdfGate = authorizeLessonPdfAccessW3({
+        db: rt.db,
+        sqlite: rt.sqlite,
+        relPdf,
+        viewer,
+      });
+      if (!pdfGate.allowed) {
+        return new Response(req.method === "HEAD" ? null : "unauthorized", {
+          status: pdfGate.status,
+          headers: {
+            ...BASE_SECURITY_HEADERS,
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "private, no-store",
+          },
+        });
+      }
+      return serveLocalMp4WithIosByteRange(req, foundPdfPath, "application/pdf", "private, no-store");
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/.well-known/apple-app-site-association") {
       return respondTextWithHeadParity(req, JSON.stringify(buildAppleAppSiteAssociation(), null, 2), 200, {
