@@ -227,6 +227,12 @@ import {
   resumeEntitlementRow,
 } from "./policy/entitlementAlgebra";
 import { scrubDynamicStudentPiiAndRecordTombstoneDb } from "./policy/kmsAndLifecycle";
+import {
+  hashOtpCodeArgon2idW3,
+  recordAuthAuditLog,
+  UNIFORM_OTP_ERROR_MSG,
+  verifyOtpCodeHashW3,
+} from "./standalone/securityW3";
 
 const testOtpMemoryOutbox = new Map<string, string>();
 export function getLastTestOtpForEmail(email: string): string | null {
@@ -823,11 +829,23 @@ async function createTeacherLoginCode(ctx: Ctx, teacher: typeof schema.teachers.
   const withinHour = recent.filter((row) => now - row.createdAt.getTime() < 60 * 60 * 1000).length;
   if (withinHour >= LOGIN_CODE_HOURLY_LIMIT) throw new Error("Đã xin mã quá nhiều lần trong một giờ. Hãy đợi một lúc rồi thử lại.");
   const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
-  const codeHash = await sha256Hex(`${email}:${code}`);
+  // W3-M2: Vô hiệu hóa mọi mã OTP cũ chưa dùng của cùng tài khoản trước khi cấp mã mới
+  await db
+    .update(schema.teacherLoginCodes)
+    .set({ usedAt: new Date(now) })
+    .where(and(eq(schema.teacherLoginCodes.teacherId, teacher.id), isNull(schema.teacherLoginCodes.usedAt)));
+  const codeHash = await hashOtpCodeArgon2idW3({ audience: "teacher", email, code });
   const expiresAt = new Date(now + LOGIN_CODE_TTL_MS);
   if (process.env.SMTP_TEST_MODE === "1") testOtpMemoryOutbox.set(email, code);
   const [inserted] = await db.insert(schema.teacherLoginCodes).values({ teacherId: teacher.id, email, codeHash, codePlain: "", expiresAt }).returning({ id: schema.teacherLoginCodes.id });
   if (!inserted) throw new Error("Không thể tạo mã đăng nhập. Hãy thử lại.");
+  recordAuthAuditLog(getRawSqliteFromDrizzle(db), {
+    eventType: "otp_issue",
+    actorRole: "teacher",
+    accountKeyRaw: email,
+    outcome: "ok",
+    detailCode: purpose === "reset" ? "OTP_ISSUED_RESET" : "OTP_ISSUED_LOGIN",
+  });
   let delivery: "queued" | "unavailable" = "unavailable";
   try {
     const sent = await sendLoginCodeEmail({ email, name: teacher.name, code, codeId: inserted.id, audience: "teacher", purpose });
@@ -9238,13 +9256,25 @@ async function createStudentLoginCode(ctx: Ctx, student: typeof schema.students.
   const withinHour = recent.filter((row) => now - row.createdAt.getTime() < 60 * 60 * 1000).length;
   if (withinHour >= LOGIN_CODE_HOURLY_LIMIT) throw new Error("Đã xin mã quá nhiều lần trong một giờ. Hãy đợi một lúc hoặc nhờ giáo viên hỗ trợ.");
   const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
-  const codeHash = await sha256Hex(`${email}:${code}`);
+  // W3-M2: Vô hiệu hóa mọi mã OTP cũ chưa dùng của cùng tài khoản trước khi cấp mã mới
+  await db
+    .update(schema.studentLoginCodes)
+    .set({ usedAt: new Date(now) })
+    .where(and(eq(schema.studentLoginCodes.studentId, student.id), isNull(schema.studentLoginCodes.usedAt)));
+  const codeHash = await hashOtpCodeArgon2idW3({ audience: "student", email, code });
   const expiresAt = new Date(now + LOGIN_CODE_TTL_MS);
   if (process.env.SMTP_TEST_MODE === "1") testOtpMemoryOutbox.set(email, code);
   const [inserted] = await db.insert(schema.studentLoginCodes).values({
     studentId: student.id, email, codeHash, codePlain: "", expiresAt,
   }).returning({ id: schema.studentLoginCodes.id });
   if (!inserted) throw new Error("Không thể tạo mã đăng nhập. Hãy thử lại.");
+  recordAuthAuditLog(getRawSqliteFromDrizzle(db), {
+    eventType: "otp_issue",
+    actorRole: "student",
+    accountKeyRaw: email,
+    outcome: "ok",
+    detailCode: purpose === "reset" ? "OTP_ISSUED_RESET" : "OTP_ISSUED_LOGIN",
+  });
   let delivery: "queued" | "unavailable" = "unavailable";
   try {
     // Standalone: gửi trực tiếp bằng SMTP Gmail (server/src/standalone/mail.ts).
@@ -14273,21 +14303,79 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const email = normalizeEmail(args.email);
+      const rawSqlite = getRawSqliteFromDrizzle(db);
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
-      if (!student) throw new Error("Email này chưa có trong hồ sơ học sinh.");
+      if (!student) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "ACCOUNT_NOT_FOUND",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
       const [row] = await db.select().from(schema.studentLoginCodes)
         .where(eq(schema.studentLoginCodes.studentId, student.id))
         .orderBy(desc(schema.studentLoginCodes.createdAt)).limit(1);
-      if (!row || row.usedAt) throw new Error("Chưa có mã đăng nhập còn hiệu lực cho email này. Hãy xin mã mới.");
-      if (row.expiresAt.getTime() <= Date.now()) throw new Error("Mã đã hết hạn sau 20 phút. Hãy xin mã mới.");
-      if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw new Error("Mã đã bị khóa vì nhập sai quá nhiều lần. Hãy xin mã mới.");
-      const expectedHash = await sha256Hex(`${email}:${args.code}`);
-      if (expectedHash !== row.codeHash) {
-        await db.update(schema.studentLoginCodes).set({ attempts: row.attempts + 1 }).where(eq(schema.studentLoginCodes.id, row.id));
-        const remaining = LOGIN_CODE_MAX_ATTEMPTS - row.attempts - 1;
-        throw new Error(remaining > 0 ? `Mã chưa đúng. Còn ${remaining} lần thử cho mã này.` : "Mã chưa đúng và đã bị khóa. Hãy xin mã mới.");
+      if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: !row || row.usedAt ? "OTP_NOT_ACTIVE" : row.expiresAt.getTime() <= Date.now() ? "OTP_EXPIRED" : "OTP_MAX_ATTEMPTS",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
       }
-      await db.update(schema.studentLoginCodes).set({ usedAt: new Date() }).where(eq(schema.studentLoginCodes.id, row.id));
+      const valid = await verifyOtpCodeHashW3({
+        audience: "student",
+        email,
+        code: args.code,
+        storedHash: row.codeHash,
+      });
+      if (!valid) {
+        await db
+          .update(schema.studentLoginCodes)
+          .set({ attempts: sql`${schema.studentLoginCodes.attempts} + 1` })
+          .where(eq(schema.studentLoginCodes.id, row.id));
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "OTP_INVALID_CODE",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
+      const consumed = await db
+        .update(schema.studentLoginCodes)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(schema.studentLoginCodes.id, row.id),
+            isNull(schema.studentLoginCodes.usedAt),
+            lt(schema.studentLoginCodes.attempts, LOGIN_CODE_MAX_ATTEMPTS),
+          ),
+        )
+        .returning({ id: schema.studentLoginCodes.id });
+      if (consumed.length !== 1) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "OTP_ALREADY_CONSUMED",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
+      recordAuthAuditLog(rawSqlite, {
+        eventType: "otp_verify",
+        actorRole: "student",
+        accountKeyRaw: email,
+        outcome: "ok",
+        detailCode: "OTP_LOGIN_OK",
+      });
       const sessionToken = await issueStudentSession(ctx, student.id);
       return {
         sessionToken,
@@ -14600,23 +14688,81 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const email = normalizeEmail(args.email);
+      const rawSqlite = getRawSqliteFromDrizzle(db);
       const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
-      if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên.");
+      if (!teacher) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "ACCOUNT_NOT_FOUND",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
       if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
       if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
       const [row] = await db.select().from(schema.teacherLoginCodes)
         .where(eq(schema.teacherLoginCodes.teacherId, teacher.id))
         .orderBy(desc(schema.teacherLoginCodes.createdAt)).limit(1);
-      if (!row || row.usedAt) throw new Error("Chưa có mã đăng nhập còn hiệu lực cho email này. Hãy xin mã mới.");
-      if (row.expiresAt.getTime() <= Date.now()) throw new Error("Mã đã hết hạn sau 20 phút. Hãy xin mã mới.");
-      if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw new Error("Mã đã bị khóa vì nhập sai quá nhiều lần. Hãy xin mã mới.");
-      const expectedHash = await sha256Hex(`${email}:${args.code}`);
-      if (expectedHash !== row.codeHash) {
-        await db.update(schema.teacherLoginCodes).set({ attempts: row.attempts + 1 }).where(eq(schema.teacherLoginCodes.id, row.id));
-        const remaining = LOGIN_CODE_MAX_ATTEMPTS - row.attempts - 1;
-        throw new Error(remaining > 0 ? `Mã chưa đúng. Còn ${remaining} lần thử cho mã này.` : "Mã chưa đúng và đã bị khóa. Hãy xin mã mới.");
+      if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: !row || row.usedAt ? "OTP_NOT_ACTIVE" : row.expiresAt.getTime() <= Date.now() ? "OTP_EXPIRED" : "OTP_MAX_ATTEMPTS",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
       }
-      await db.update(schema.teacherLoginCodes).set({ usedAt: new Date() }).where(eq(schema.teacherLoginCodes.id, row.id));
+      const valid = await verifyOtpCodeHashW3({
+        audience: "teacher",
+        email,
+        code: args.code,
+        storedHash: row.codeHash,
+      });
+      if (!valid) {
+        await db
+          .update(schema.teacherLoginCodes)
+          .set({ attempts: sql`${schema.teacherLoginCodes.attempts} + 1` })
+          .where(eq(schema.teacherLoginCodes.id, row.id));
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "OTP_INVALID_CODE",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
+      const consumed = await db
+        .update(schema.teacherLoginCodes)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(schema.teacherLoginCodes.id, row.id),
+            isNull(schema.teacherLoginCodes.usedAt),
+            lt(schema.teacherLoginCodes.attempts, LOGIN_CODE_MAX_ATTEMPTS),
+          ),
+        )
+        .returning({ id: schema.teacherLoginCodes.id });
+      if (consumed.length !== 1) {
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_verify",
+          actorRole: "teacher",
+          accountKeyRaw: email,
+          outcome: "deny",
+          detailCode: "OTP_ALREADY_CONSUMED",
+        });
+        throw new Error(UNIFORM_OTP_ERROR_MSG);
+      }
+      recordAuthAuditLog(rawSqlite, {
+        eventType: "otp_verify",
+        actorRole: "teacher",
+        accountKeyRaw: email,
+        outcome: "ok",
+        detailCode: "OTP_LOGIN_OK",
+      });
       // Nhập đúng mã 6 số = đã xác thực email: kích hoạt tài khoản.
       let status = teacher.status;
       if (status === "pending") {
@@ -14875,32 +15021,98 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const email = normalizeEmail(args.email);
-      // Kiểm mã đúng như luồng xác thực mã đăng nhập (mã mới nhất, chưa
-      // dùng, còn hạn, tối đa 5 lần thử sai).
+      const rawSqlite = getRawSqliteFromDrizzle(db);
+      // Kiểm mã + tiêu thụ nguyên tử (mã mới nhất, chưa dùng, còn hạn, tối đa 5 lần thử sai).
       type CodeRow = { id: number; codeHash: string; usedAt: Date | null; expiresAt: Date; attempts: number };
-      const checkCode = async (row: CodeRow | undefined, table: "teacher" | "student") => {
-        if (!row || row.usedAt) throw new Error("Chưa có mã đặt lại mật khẩu còn hiệu lực cho email này. Hãy xin mã mới.");
-        if (row.expiresAt.getTime() <= Date.now()) throw new Error("Mã đã hết hạn sau 20 phút. Hãy xin mã mới.");
-        if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw new Error("Mã đã bị khóa vì nhập sai quá nhiều lần. Hãy xin mã mới.");
-        const expectedHash = await sha256Hex(`${email}:${args.code}`);
-        if (expectedHash !== row.codeHash) {
-          if (table === "teacher") await db.update(schema.teacherLoginCodes).set({ attempts: row.attempts + 1 }).where(eq(schema.teacherLoginCodes.id, row.id));
-          else await db.update(schema.studentLoginCodes).set({ attempts: row.attempts + 1 }).where(eq(schema.studentLoginCodes.id, row.id));
-          const remaining = LOGIN_CODE_MAX_ATTEMPTS - row.attempts - 1;
-          throw new Error(remaining > 0 ? `Mã chưa đúng. Còn ${remaining} lần thử cho mã này.` : "Mã chưa đúng và đã bị khóa. Hãy xin mã mới.");
+      const checkAndConsumeCode = async (row: CodeRow | undefined, table: "teacher" | "student") => {
+        if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
+          recordAuthAuditLog(rawSqlite, {
+            eventType: "otp_reset_verify",
+            actorRole: table,
+            accountKeyRaw: email,
+            outcome: "deny",
+            detailCode: !row || row.usedAt ? "OTP_NOT_ACTIVE" : row.expiresAt.getTime() <= Date.now() ? "OTP_EXPIRED" : "OTP_MAX_ATTEMPTS",
+          });
+          throw new Error(UNIFORM_OTP_ERROR_MSG);
         }
+        const valid = await verifyOtpCodeHashW3({
+          audience: table,
+          email,
+          code: args.code,
+          storedHash: row.codeHash,
+        });
+        if (!valid) {
+          if (table === "teacher") {
+            await db
+              .update(schema.teacherLoginCodes)
+              .set({ attempts: sql`${schema.teacherLoginCodes.attempts} + 1` })
+              .where(eq(schema.teacherLoginCodes.id, row.id));
+          } else {
+            await db
+              .update(schema.studentLoginCodes)
+              .set({ attempts: sql`${schema.studentLoginCodes.attempts} + 1` })
+              .where(eq(schema.studentLoginCodes.id, row.id));
+          }
+          recordAuthAuditLog(rawSqlite, {
+            eventType: "otp_reset_verify",
+            actorRole: table,
+            accountKeyRaw: email,
+            outcome: "deny",
+            detailCode: "OTP_INVALID_CODE",
+          });
+          throw new Error(UNIFORM_OTP_ERROR_MSG);
+        }
+        const consumed = table === "teacher"
+          ? await db
+              .update(schema.teacherLoginCodes)
+              .set({ usedAt: new Date() })
+              .where(
+                and(
+                  eq(schema.teacherLoginCodes.id, row.id),
+                  isNull(schema.teacherLoginCodes.usedAt),
+                  lt(schema.teacherLoginCodes.attempts, LOGIN_CODE_MAX_ATTEMPTS),
+                ),
+              )
+              .returning({ id: schema.teacherLoginCodes.id })
+          : await db
+              .update(schema.studentLoginCodes)
+              .set({ usedAt: new Date() })
+              .where(
+                and(
+                  eq(schema.studentLoginCodes.id, row.id),
+                  isNull(schema.studentLoginCodes.usedAt),
+                  lt(schema.studentLoginCodes.attempts, LOGIN_CODE_MAX_ATTEMPTS),
+                ),
+              )
+              .returning({ id: schema.studentLoginCodes.id });
+        if (consumed.length !== 1) {
+          recordAuthAuditLog(rawSqlite, {
+            eventType: "otp_reset_verify",
+            actorRole: table,
+            accountKeyRaw: email,
+            outcome: "deny",
+            detailCode: "OTP_ALREADY_CONSUMED",
+          });
+          throw new Error(UNIFORM_OTP_ERROR_MSG);
+        }
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_reset_verify",
+          actorRole: table,
+          accountKeyRaw: email,
+          outcome: "ok",
+          detailCode: "OTP_RESET_OK",
+        });
       };
       const passwordHash = await hashLinkPassword(args.newPassword);
       if (args.audience === "teacher") {
         const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
-        if (!teacher) throw new Error("Email này chưa đăng ký làm giáo viên.");
+        if (!teacher) throw new Error(UNIFORM_OTP_ERROR_MSG);
         if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
         if (teacher.status === "pending" && teacher.rejectReason) throw new Error(`Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`);
         const [row] = await db.select().from(schema.teacherLoginCodes)
           .where(eq(schema.teacherLoginCodes.teacherId, teacher.id))
           .orderBy(desc(schema.teacherLoginCodes.createdAt)).limit(1);
-        await checkCode(row, "teacher");
-        await db.update(schema.teacherLoginCodes).set({ usedAt: new Date() }).where(eq(schema.teacherLoginCodes.id, (row as CodeRow).id));
+        await checkAndConsumeCode(row, "teacher");
         // Đặt lại mật khẩu bằng mã email cũng là xác thực email.
         await db.update(schema.teachers).set({
           passwordHash, updatedAt: new Date(),
@@ -14911,12 +15123,11 @@ export const Actions = {
         return { sessionToken, account: { kind: "teacher" as const, id: teacher.id, name: teacher.name, email: teacher.email } };
       }
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
-      if (!student) throw new Error("Email này chưa có trong hồ sơ học sinh.");
+      if (!student) throw new Error(UNIFORM_OTP_ERROR_MSG);
       const [row] = await db.select().from(schema.studentLoginCodes)
         .where(eq(schema.studentLoginCodes.studentId, student.id))
         .orderBy(desc(schema.studentLoginCodes.createdAt)).limit(1);
-      await checkCode(row, "student");
-      await db.update(schema.studentLoginCodes).set({ usedAt: new Date() }).where(eq(schema.studentLoginCodes.id, (row as CodeRow).id));
+      await checkAndConsumeCode(row, "student");
       await db.update(schema.students).set({ passwordHash }).where(eq(schema.students.id, student.id));
       await clearPasswordFailures(ctx, email, "student");
       const sessionToken = await issueStudentSession(ctx, student.id);
