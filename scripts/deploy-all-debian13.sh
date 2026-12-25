@@ -62,6 +62,10 @@ fi
 chmod 0444 /etc/hghd/approver_pubkeys.json
 # Giữ .media-secret hiện hữu (mount ro) để không làm hỏng URL media đã ký;
 # chỉ chuyển sang tmpfs khi đã có quy trình unseal sau reboot được kiểm chứng.
+if [[ -f "${REPO_DIR}/.media-secret" ]]; then
+  chown 10001:10001 "${REPO_DIR}/.media-secret"
+  chmod 600 "${REPO_DIR}/.media-secret"
+fi
 
 echo "=== [3/6] Áp migrations additive 0080..0083 & Chống bẫy bind-mount WAL/SHM (AGENTS.md) ==="
 if [[ -f "${REPO_DIR}/app.db" ]]; then
