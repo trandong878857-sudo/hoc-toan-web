@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     texlive-latex-base \
     texlive-latex-extra \
     texlive-pictures \
-    texlive-lang-vietnamese \
+    texlive-lang-other \
     poppler-utils \
     libreoffice-writer \
     fonts-noto-core \
