@@ -41,7 +41,7 @@ import {
   tryFulfillSepayStudentPlusOrder,
 } from "./studentPlusService";
 import { normalizeCasioAccessTier } from "./casioSkillsService";
-import type { MediaViewerW3 } from "./standalone/securityW3";
+import { recordAuthAuditLog, type MediaViewerW3 } from "./standalone/securityW3";
 
 type AnySqlDb = {
   run: (q: ReturnType<typeof sql>) => unknown;
@@ -2821,6 +2821,40 @@ export async function fulfillAnyOrderByCodeV36(
   };
 }
 
+const SEPAY_HMAC_MAX_SKEW_MS = 300_000; // ±300 giây
+
+function isFreshSepayHmacTimestampW3(tsHeader: string, nowMs: number): boolean {
+  const clean = tsHeader.trim();
+  if (!clean || !/^\d{10,13}$/.test(clean)) return false;
+  const raw = Number(clean);
+  if (!Number.isFinite(raw) || raw <= 0) return false;
+  const tsMs = clean.length <= 10 ? raw * 1000 : raw;
+  return Math.abs(nowMs - tsMs) <= SEPAY_HMAC_MAX_SKEW_MS;
+}
+
+export function ensureSepayProcessedWebhooksSchemaW3(rawSqlite: unknown, db: unknown): void {
+  const ddl = `
+    CREATE TABLE IF NOT EXISTS sepay_processed_webhooks (
+      dedup_key TEXT PRIMARY KEY,
+      sepay_tx_id TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      order_code TEXT NOT NULL,
+      amount_vnd INTEGER NOT NULL,
+      outcome_status TEXT NOT NULL,
+      processed_at_ms INTEGER NOT NULL
+    )
+  `;
+  try {
+    if (rawSqlite && typeof (rawSqlite as { exec?: (s: string) => void }).exec === "function") {
+      (rawSqlite as { exec: (s: string) => void }).exec(ddl);
+      return;
+    }
+    dbRun(db, sql.raw(ddl));
+  } catch {
+    // Bỏ qua nếu kết nối read-only
+  }
+}
+
 function verifyHmacCandidate(rawBody: string, timestamp: string | null, signatureHeader: string, secret: string): boolean {
   const cleanSig = signatureHeader.trim().replace(/^sha256=/i, "");
   const payloads = timestamp ? [`${timestamp.trim()}.${rawBody}`, rawBody] : [rawBody];
@@ -2956,7 +2990,7 @@ export async function handleSepayUniversalWebhookV36(
     });
   }
 
-  // BƯỚC 1: XÁC THỰC ĐA CHUẨN THÔNG MINH (Apikey / HMAC-SHA256 / X-Secret-Key / Không mật khẩu / Đối soát chéo SePay API)
+  // BƯỚC 1: XÁC THỰC ĐA CHUẨN FAIL-CLOSED (W3-M6: gỡ bỏ hoàn toàn fail-open, bắt buộc secret & kiểm tra ±300s với HMAC-SHA256)
   const payCfg = getPaymentAndCheckoutConfigV36(db);
   const primaryWebhookSecrets = [
     payCfg.webhookSecretKey,
@@ -2969,47 +3003,72 @@ export async function handleSepayUniversalWebhookV36(
     (process.env.SEPAY_PG_SECRET_KEY ?? "").trim(),
   ].filter(Boolean);
 
+  if (fallbackAllSecrets.length === 0) {
+    recordAuthAuditLog(rawSqlite as any, {
+      eventType: "sepay_webhook_blocked",
+      actorRole: "sepay_webhook",
+      accountKeyRaw: endpointPath,
+      ip,
+      outcome: "deny",
+      detailCode: "WEBHOOK_SECRET_NOT_CONFIGURED",
+    });
+    return finalizeWebhook(
+      401,
+      false,
+      "secret_not_configured",
+      findMatchingOrderCodeInTextV36(db, rawContent)?.orderCode ?? "",
+      "Chưa cấu hình khóa bí mật Webhook SePay trên máy chủ (WEBHOOK_SECRET_NOT_CONFIGURED).",
+      null,
+      { success: false, code: "WEBHOOK_SECRET_NOT_CONFIGURED", message: "webhook secret not configured" },
+    );
+  }
+
+  if (authScheme === "HMAC-SHA256" && !isFreshSepayHmacTimestampW3(tsHeader, now)) {
+    recordAuthAuditLog(rawSqlite as any, {
+      eventType: "sepay_webhook_blocked",
+      actorRole: "sepay_webhook",
+      accountKeyRaw: endpointPath,
+      ip,
+      outcome: "deny",
+      detailCode: "HMAC_TIMESTAMP_EXPIRED",
+    });
+    return finalizeWebhook(
+      401,
+      false,
+      "hmac_timestamp_rejected",
+      findMatchingOrderCodeInTextV36(db, rawContent)?.orderCode ?? "",
+      `Thiếu hoặc quá hạn X-SePay-Timestamp (vượt quá ±300 giây so với giờ máy chủ).`,
+      null,
+      { success: false, code: "HMAC_TIMESTAMP_EXPIRED", message: "hmac timestamp out of window" },
+    );
+  }
+
   let authOk = false;
   let authNote = "";
 
-  // Fail-closed: tuyệt đối không tự động cho qua Webhook không xác thực trên production!
-  // Chỉ cho phép bỏ qua xác thực khi biến môi trường kiểm thử cục bộ SEPAY_ALLOW_UNAUTHENTICATED_TEST=1 được bật tường minh.
-  if (process.env.SEPAY_ALLOW_UNAUTHENTICATED_TEST === "1" && payCfg.webhookAuthMode === "none") {
-    authOk = true;
-    authNote = "Chế độ kiểm thử nội bộ (SEPAY_ALLOW_UNAUTHENTICATED_TEST=1)";
-  } else {
-    for (const sec of fallbackAllSecrets) {
-      if (authScheme === "HMAC-SHA256" && sigHeader) {
-        if (verifyHmacCandidate(rawBody, tsHeader || null, sigHeader, sec)) {
-          authOk = true;
-          authNote = "Khớp chữ ký HMAC-SHA256";
-          break;
-        }
-      } else if (extractedToken && safeTimingEqual(extractedToken, sec)) {
+  for (const sec of fallbackAllSecrets) {
+    if (authScheme === "HMAC-SHA256" && sigHeader) {
+      if (verifyHmacCandidate(rawBody, tsHeader || null, sigHeader, sec)) {
         authOk = true;
-        authNote = `Khớp khóa ${authScheme}`;
+        authNote = "Khớp chữ ký HMAC-SHA256";
         break;
       }
-    }
-
-    // Cứu hộ thông minh: nếu chưa khớp khóa nhưng thầy đã nhập SePay API Token -> hỏi thẳng máy chủ my.sepay.vn xem giao dịch có thật không!
-    if (!authOk && payCfg.webhookAuthMode === "smart") {
-      const matchedPreview = findMatchingOrderCodeInTextV36(db, rawContent);
-      if (matchedPreview && amountVnd > 0) {
-        const apiVerify = await checkSepayTransactionsApiForOrder(db, {
-          orderCode: matchedPreview.orderCode,
-          expectedAmountVnd: amountVnd,
-          force: true,
-        });
-        if (apiVerify.matched) {
-          authOk = true;
-          authNote = "Xác thực chéo thành công trực tiếp từ máy chủ SePay API";
-        }
-      }
+    } else if (extractedToken && safeTimingEqual(extractedToken, sec)) {
+      authOk = true;
+      authNote = `Khớp khóa ${authScheme}`;
+      break;
     }
   }
 
   if (!authOk) {
+    recordAuthAuditLog(rawSqlite as any, {
+      eventType: "sepay_webhook_blocked",
+      actorRole: "sepay_webhook",
+      accountKeyRaw: endpointPath,
+      ip,
+      outcome: "deny",
+      detailCode: "SEPAY_AUTH_REJECTED",
+    });
     return finalizeWebhook(
       401,
       false,
@@ -3017,11 +3076,11 @@ export async function handleSepayUniversalWebhookV36(
       findMatchingOrderCodeInTextV36(db, rawContent)?.orderCode ?? "",
       `Sai khóa xác thực Webhook (SePay gửi kiểu ${authScheme} ${maskSecretVisualV36(extractedToken) || "trống"}). Thầy có thể bấm [Khớp đơn & Mở khóa ngay] ngay tại dòng này!`,
       null,
-      { success: false, message: "unauthorized" },
+      { success: false, code: "AUTH_REJECTED", message: "unauthorized" },
     );
   }
 
-  // Chống xử lý trùng ID giao dịch SePay
+  // Chống xử lý trùng ID giao dịch SePay (tầng đọc nhanh trước khi khóa ghi nguyên tử)
   const priorFulfilled = dbAll<{ id: number }>(
     db,
     sql`
@@ -3033,6 +3092,7 @@ export async function handleSepayUniversalWebhookV36(
   if (priorFulfilled) {
     return finalizeWebhook(200, true, "duplicate", "", `Giao dịch ${sepayTxId} đã được duyệt trước đó.`, null, {
       success: true,
+      duplicate: true,
     });
   }
 
@@ -3074,6 +3134,93 @@ export async function handleSepayUniversalWebhookV36(
   const isPhase2MarketplacePayload = /\bHT(?:DUO|MKT|AFF|SPLIT)[A-Z0-9]{3,}\b/i.test(rawContent);
   const canQuarantineSuspense = amountVnd > 0 && hasSqliteTable(rawSqlite, "suspense_cash_obligations") && hasSqliteTable(rawSqlite, "system_identity");
 
+  // W3-M6: Khóa chống Replay nguyên tử bằng BEGIN IMMEDIATE trên bảng sepay_processed_webhooks
+  // TRƯỚC mọi thao tác mở khóa đơn / cộng quyền / hạch toán Sổ Tiền Treo.
+  const dedupKey = `${isPgIpn ? "pg" : "bank"}:${sepayTxId}`;
+  const initialOrderCode = foundOrder?.orderCode ?? "";
+  ensureSepayProcessedWebhooksSchemaW3(rawSqlite, db);
+  if (
+    rawSqlite &&
+    typeof (rawSqlite as { exec?: (s: string) => void }).exec === "function" &&
+    typeof (rawSqlite as { query?: (s: string) => { run: (...args: unknown[]) => unknown } }).query === "function"
+  ) {
+    const sq = rawSqlite as {
+      exec: (s: string) => void;
+      query: (s: string) => { run: (...args: unknown[]) => unknown };
+    };
+    let inTx = false;
+    try {
+      sq.exec("BEGIN IMMEDIATE");
+      inTx = true;
+      sq.query(
+        `INSERT INTO sepay_processed_webhooks (
+           dedup_key, sepay_tx_id, endpoint, order_code, amount_vnd, outcome_status, processed_at_ms
+         ) VALUES (?, ?, ?, ?, ?, 'processing', ?)`,
+      ).run(dedupKey, sepayTxId, endpointPath, initialOrderCode, amountVnd, now);
+      sq.exec("COMMIT");
+      inTx = false;
+    } catch (lockErr) {
+      if (inTx) {
+        try { sq.exec("ROLLBACK"); } catch {}
+      }
+      const errMsg = lockErr instanceof Error ? lockErr.message : String(lockErr);
+      if (/UNIQUE|PRIMARY KEY|CONSTRAINT/i.test(errMsg)) {
+        recordAuthAuditLog(rawSqlite as any, {
+          eventType: "sepay_webhook_blocked",
+          actorRole: "sepay_webhook",
+          accountKeyRaw: dedupKey,
+          ip,
+          outcome: "deny",
+          detailCode: "SEPAY_REPLAY_DUPLICATE",
+        });
+        return finalizeWebhook(
+          200,
+          true,
+          "duplicate",
+          initialOrderCode,
+          `Giao dịch ${sepayTxId} đã được ghi nhận nguyên tử trước đó (chống replay).`,
+          null,
+          { success: true, duplicate: true },
+        );
+      }
+      throw lockErr;
+    }
+  } else {
+    try {
+      dbRun(
+        db,
+        sql`INSERT INTO sepay_processed_webhooks (
+              dedup_key, sepay_tx_id, endpoint, order_code, amount_vnd, outcome_status, processed_at_ms
+            ) VALUES (${dedupKey}, ${sepayTxId}, ${endpointPath}, ${initialOrderCode}, ${amountVnd}, 'processing', ${now})`,
+      );
+    } catch (lockErr) {
+      const errMsg = lockErr instanceof Error ? lockErr.message : String(lockErr);
+      if (/UNIQUE|PRIMARY KEY|CONSTRAINT/i.test(errMsg)) {
+        return finalizeWebhook(
+          200,
+          true,
+          "duplicate",
+          initialOrderCode,
+          `Giao dịch ${sepayTxId} đã được ghi nhận trước đó (chống replay).`,
+          null,
+          { success: true, duplicate: true },
+        );
+      }
+      throw lockErr;
+    }
+  }
+
+  const updateDedupOutcome = (outcomeStatus: string, resolvedOrderCode: string): void => {
+    try {
+      dbRun(
+        db,
+        sql`UPDATE sepay_processed_webhooks
+            SET outcome_status = ${outcomeStatus}, order_code = ${resolvedOrderCode}
+            WHERE dedup_key = ${dedupKey}`,
+      );
+    } catch {}
+  };
+
   if (!foundOrder) {
     let obligationId: number | undefined;
     if (canQuarantineSuspense && rawSqlite) {
@@ -3087,10 +3234,12 @@ export async function handleSepayUniversalWebhookV36(
       });
       obligationId = q.obligationId;
     }
+    const statusLabel = isPhase2MarketplacePayload ? "quarantined_phase2_off" : "no_match";
+    updateDedupOutcome(statusLabel, "");
     return finalizeWebhook(
       200,
       true,
-      isPhase2MarketplacePayload ? "quarantined_phase2_off" : "no_match",
+      statusLabel,
       "",
       `Đã nhận ${amountVnd.toLocaleString("vi-VN")}đ (${authNote}) nhưng nội dung "${rawContent.slice(0, 120)}" không khớp đơn mở bán Phase 1${obligationId ? ` -> Đã hạch toán Sổ Tiền Treo 24h (#${obligationId})` : ""}.`,
       null,
@@ -3116,6 +3265,7 @@ export async function handleSepayUniversalWebhookV36(
       nowMs: now,
     });
     if (q.outcome === "QUARANTINED_TO_SUSPENSE_24H") {
+      updateDedupOutcome("quarantined_phase2_off", foundOrder.orderCode);
       return finalizeWebhook(
         200,
         true,
@@ -3135,15 +3285,17 @@ export async function handleSepayUniversalWebhookV36(
     amountVnd,
     isPgIpn ? "sepay_pg" : "sepay",
   );
+  const finalStatus = outcome.alreadyPaid ? "duplicate" : outcome.fulfilled ? "fulfilled" : "underpaid";
+  updateDedupOutcome(finalStatus, foundOrder.orderCode);
 
   return finalizeWebhook(
     200,
     true,
-    outcome.alreadyPaid ? "duplicate" : outcome.fulfilled ? "fulfilled" : "underpaid",
+    finalStatus,
     foundOrder.orderCode,
     `${outcome.note} (${authNote})`,
     outcome.orderId,
-    { success: true },
+    outcome.alreadyPaid ? { success: true, duplicate: true } : { success: true },
   );
 }
 
