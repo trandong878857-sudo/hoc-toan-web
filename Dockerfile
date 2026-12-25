@@ -31,8 +31,8 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-COPY . .
-RUN bun run build:client && chown -R 10001:10001 /app
+COPY --chown=10001:10001 . .
+RUN bun run build:client
 
 ENV PORT=3000 \
     openin_any=p \
