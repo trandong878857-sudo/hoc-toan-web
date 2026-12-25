@@ -26,6 +26,7 @@ import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texSh
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
+import { PHASE2_GATED_ACTIONS_11, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
@@ -231,6 +232,28 @@ async function handleActions(req: Request): Promise<Response> {
   const def: any = (Actions as any)[name];
   if (!def) {
     return json({ error: `unknown action: ${name}` }, 404);
+  }
+  if (PHASE2_GATED_ACTIONS_11.has(name)) {
+    const p2 = evaluatePhase2RuntimeUnlockStatus(rt.sqlite);
+    if (!p2.unlocked) {
+      try {
+        recordOutOfBandRejectionAuditDb(rt.sqlite, {
+          actorKey: `ip:${clientIp(req)}`,
+          actionName: name,
+          resourceRef: "http_rpc_gate",
+          decisionCode: "DENIED_PHASE2_API_GATE",
+          detail: p2.reasonCode,
+        });
+      } catch {}
+      return json(
+        {
+          error: "Tính năng Sàn/Phase 2 đang tắt cứng trên Production theo quy chế vận hành.",
+          code: "PHASE2_DISABLED_ON_PRODUCTION",
+          reason: p2.reasonCode,
+        },
+        403,
+      );
+    }
   }
   if (
     name === "getOrCreateSelfServiceExamLink" &&

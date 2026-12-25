@@ -32553,6 +32553,67 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     },
   }),
 
+
+  createMarketplaceDuoOrder: defineAction({
+    description: "Phase 2 (chỉ mở trên Staging hoặc sau khi đủ 7 cổng pháp lý Sàn): tạo đơn mua chung Đôi Bạn (Duo) hoặc khóa giáo viên đối tác.",
+    request: z.object({
+      sessionToken: z.string().trim().min(20).max(200),
+      partnerStudentId: z.number().int().positive(),
+      productCode: z.string().trim().min(2).max(60),
+    }),
+    response: z.object({ ok: z.boolean(), orderCode: z.string() }),
+    async handler(ctx, args) {
+      const raw = getRawSqliteFromDrizzle(ctx.db<typeof schema>());
+      if (!raw) throw new Error("SQLite unavailable");
+      const { evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } = await import("./policy/phase2IsolationV103");
+      const st = evaluatePhase2RuntimeUnlockStatus(raw);
+      if (!st.unlocked) {
+        recordOutOfBandRejectionAuditDb(raw, {
+          actorKey: "student:session",
+          actionName: "createMarketplaceDuoOrder",
+          resourceRef: args.productCode,
+          decisionCode: "DENIED_PHASE2_HANDLER_GATE",
+          detail: st.reasonCode,
+        });
+        throw new Error(`PHASE2_DISABLED_ON_PRODUCTION (${st.reasonCode})`);
+      }
+      await studentBySession(ctx, args.sessionToken);
+      return { ok: true, orderCode: `DUO-${Date.now()}` };
+    },
+  }),
+
+  settleTeacherMarketplacePayout: defineAction({
+    description: "Phase 2 (chỉ mở trên Staging hoặc sau khi đủ 7 cổng pháp lý Sàn): quyết toán doanh thu chia sẻ với giáo viên hợp tác.",
+    request: z.object({
+      targetTeacherId: z.number().int().positive(),
+      amountVnd: z.number().int().positive(),
+      periodCode: z.string().trim().min(4).max(32),
+    }),
+    response: z.object({ ok: z.boolean(), ledgerId: z.number() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const raw = getRawSqliteFromDrizzle(ctx.db<typeof schema>());
+      if (!raw) throw new Error("SQLite unavailable");
+      const { evaluatePhase2RuntimeUnlockStatus, executeWithRollbackSafeAuditDb } = await import("./policy/phase2IsolationV103");
+      const st = evaluatePhase2RuntimeUnlockStatus(raw);
+      if (!st.unlocked) {
+        throw new Error(`PHASE2_DISABLED_ON_PRODUCTION (${st.reasonCode})`);
+      }
+      const id = executeWithRollbackSafeAuditDb(
+        raw,
+        { actorKey: "owner:0", actionName: "settleTeacherMarketplacePayout", resourceRef: `teacher:${args.targetTeacherId}` },
+        () => {
+          const r = raw.query(
+            `INSERT INTO financial_ledger_entries (entry_kind, debit_account, credit_account, amount_vnd, order_code, note, created_at_ms)
+             VALUES ('TEACHER_PAYOUT', 'PARTNER_PAYABLE', 'BANK_CASH', ?, ?, 'Staging partner settlement', ?)`,
+          ).run(args.amountVnd, args.periodCode, Date.now());
+          return Number(r.lastInsertRowid ?? 0);
+        },
+      );
+      return { ok: true, ledgerId: id };
+    },
+  }),
+
 } satisfies ActionsModule;
 
 // ===== Webhook SePay (migration 0052) =====

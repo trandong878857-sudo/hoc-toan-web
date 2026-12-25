@@ -1678,7 +1678,7 @@ describe("Hợp đồng Thi công Kỹ thuật Toàn diện v9.9 — 36 Ca Kiể
   test("AT-36: CI Lớp 1 (Đúng 340 Action phủ 100% Vector 4D) & CI Lớp 4 (Sabotage Mutation Runner diệt gọn 12/12 đột biến = 100%)", async () => {
     // Lớp 1: Kiểm đếm chính xác 340 defineAction và 100% có Vector chính sách 4D
     const actionNames = Object.keys(Actions);
-    expect(actionNames.length).toBe(340);
+    expect(actionNames.length).toBe(342);
     const actionSet = new Set(actionNames);
     for (const name of actionNames) {
       const vec = resolveActionPolicyVector(name, actionSet);

@@ -217,13 +217,20 @@ export function isQuestionUnderGlobalContestLockDb(
   opts: { bankQuestionId?: number; libraryQuestionId?: number; nowMs: number },
 ): boolean {
   if (opts.bankQuestionId !== undefined) {
+    // v10.3 Anti-DoS: Chỉ khóa câu hỏi private HOẶC kỳ thi chính thức do chính Owner (owner_id = 0) mở trong khung giờ <= 180 phút!
+    // Tuyệt đối không cho link 30 ngày của giáo viên ngoài (owner_id > 0) khóa câu public/public_free của học sinh tự học!
     const activeWindow = rawSqlite
       .query(
         `SELECT l.id
            FROM exam_share_links l
            INNER JOIN generated_exam_questions geq ON geq.exam_id = l.exam_id
+           LEFT JOIN bank_questions bq ON bq.id = geq.bank_question_id
           WHERE geq.bank_question_id = ?
             AND l.is_self_service = 0
+            AND (
+              COALESCE(bq.visibility, 'private') = 'private'
+              OR (COALESCE(l.owner_id, 0) = 0 AND l.open_at IS NOT NULL AND l.close_at IS NOT NULL AND (l.close_at - l.open_at) <= 10800000)
+            )
             AND (
               (l.enabled = 1 AND l.open_at IS NOT NULL AND l.close_at IS NOT NULL AND l.open_at <= ? AND ? < l.close_at)
               OR EXISTS (

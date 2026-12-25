@@ -21,12 +21,14 @@ function loadAllMigrationSqls(): string[] {
  * để mọi unit test luôn khớp 100% với Drizzle schema hiện hành, không bị thiếu
  * cột (như commitment_completed, province, owner_approved...) khi schema mở rộng.
  */
-export function createMigratedTestDb(opts: { foreignKeys?: boolean } = {}) {
+export function createMigratedTestDb(opts: { foreignKeys?: boolean; dbRole?: "production_live" | "staging_synthetic" | "legacy_fixture_test" } = {}) {
   const sqlite = new Database(":memory:");
   sqlite.exec("PRAGMA secure_delete = ON");
   for (const sqlText of loadAllMigrationSqls()) {
     sqlite.exec(sqlText);
   }
   sqlite.exec(opts.foreignKeys ? "PRAGMA foreign_keys = ON" : "PRAGMA foreign_keys = OFF");
+  const role = opts.dbRole ?? "legacy_fixture_test";
+  sqlite.exec(`UPDATE system_identity SET db_role = '${role}' WHERE id = 1`);
   return { sqlite, db: drizzle(sqlite, { schema }) };
 }

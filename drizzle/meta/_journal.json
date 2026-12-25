@@ -582,6 +582,13 @@
       "when": 1798183000000,
       "tag": "0083_worm_outbox_kms_v99",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "6",
+      "when": 1798200000000,
+      "tag": "0084_v103_phase2_complete_lock_and_ledger",
+      "breakpoints": true
     }
   ]
 }

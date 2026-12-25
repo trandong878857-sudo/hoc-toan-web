@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# deploy-all-debian13.sh — Kịch bản Triển khai Chuẩn Hợp đồng v9.9 trên Debian 13
+# deploy-all-debian13.sh — Kịch bản Triển khai Chuẩn Hợp đồng v10.3 trên Debian 13
 #   1. Checkpoint WAL + Sao lưu nguyên tử bằng VACUUM INTO + mã hóa 1 chiều `age` (KEY-02 PUB)
 #   2. Khởi tạo thư mục RAM /run/hghd-secrets (tmpfs 0400, UID 10001) & ghim /etc/hghd/approver_pubkeys.json (ro)
-#   3. Áp migrations mới 0080..0083 (foreign_keys=OFF khi migrate) + chống bẫy xóa app.db-wal/-shm (AGENTS.md)
+#   3. Áp migrations mới 0080..0084 (foreign_keys=OFF khi migrate) + chống bẫy xóa app.db-wal/-shm (AGENTS.md)
 #   4. Khóa tron-de-api trên loopback/docker-bridge (cấm mở 0.0.0.0 ra Internet)
 #   5. Khởi chạy hoc-toan-app (127.0.0.1:3000, UID 10001) + doc-worker (network_mode: none)
 # ==============================================================================
@@ -67,13 +67,14 @@ if [[ -f "${REPO_DIR}/.media-secret" ]]; then
   chmod 600 "${REPO_DIR}/.media-secret"
 fi
 
-echo "=== [3/6] Áp migrations additive 0080..0083 & Chống bẫy bind-mount WAL/SHM (AGENTS.md) ==="
+echo "=== [3/6] Áp migrations additive 0080..0084 & Chống bẫy bind-mount WAL/SHM (AGENTS.md) ==="
 if [[ -f "${REPO_DIR}/app.db" ]]; then
   for MIG in \
     "0080_phase0_p0_hardening.sql" \
     "0081_entitlements_commercial_v99.sql" \
     "0082_multi_teacher_oob_crypto_v99.sql" \
-    "0083_worm_outbox_kms_v99.sql"; do
+    "0083_worm_outbox_kms_v99.sql" \
+    "0084_v103_phase2_complete_lock_and_ledger.sql"; do
     MIG_PATH="${REPO_DIR}/drizzle/${MIG}"
     if [[ -f "${MIG_PATH}" ]]; then
       python3 - "${REPO_DIR}/app.db" "${MIG_PATH}" <<'PY'
@@ -165,4 +166,4 @@ done
 curl -fsS "http://${LOOPBACK}:3000/healthz" && echo
 curl -fsS "http://${LOOPBACK}:3000/health/seal-status" || true
 echo
-echo "=== HOÀN TẤT DEPLOY HỢP ĐỒNG BẢO MẬT v9.9 TRÊN DEBIAN 13! ==="
+echo "=== HOÀN TẤT DEPLOY HỢP ĐỒNG BẢO MẬT v10.3 TRÊN DEBIAN 13! ==="

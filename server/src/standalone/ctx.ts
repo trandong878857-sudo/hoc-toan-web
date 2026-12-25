@@ -36,6 +36,7 @@ export interface StandaloneRuntime {
   readonly standaloneDir: string;
   readonly appDbPath: string;
   readonly blobsDir: string;
+  readonly sqlite: Database;
   readonly db: ReturnType<typeof drizzle<typeof schema>>;
   readonly blobs: ReturnType<typeof createBlobClient>;
   close(): void;
@@ -128,6 +129,7 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
     standaloneDir,
     appDbPath,
     blobsDir,
+    sqlite,
     db,
     blobs,
     close() {

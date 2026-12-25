@@ -18,6 +18,7 @@ function makeDb() {
   for (const name of readdirSync(dir).filter((item) => item.endsWith(".sql")).sort()) {
     sqlite.exec(readFileSync(join(dir, name), "utf8"));
   }
+  sqlite.exec("UPDATE system_identity SET db_role = 'legacy_fixture_test' WHERE id = 1;");
   return drizzle(sqlite, { schema });
 }
 type TestDb = ReturnType<typeof makeDb>;
