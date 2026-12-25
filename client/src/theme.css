@@ -35,7 +35,15 @@
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
+  --bottom-nav-h: 0px;
   color-scheme: light;
+}
+
+@media (max-width: 1100px) {
+  .student-shell,
+  .teacher-shell {
+    --bottom-nav-h: 64px;
+  }
 }
 
 /* Giao diện tối: chỉ khi tài khoản đã đăng nhập chọn tối (data-theme=

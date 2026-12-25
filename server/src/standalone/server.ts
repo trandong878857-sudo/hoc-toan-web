@@ -27,7 +27,7 @@ import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreproces
 import { initRuntime, makeCtx } from "./ctx";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
 import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
-import { auditAndRemediatePostExposureW1Db } from "../policy/approvedBankSql";
+import { auditAndRemediatePostExposureW1Db, resolveSafeCanonicalOriginV104 } from "../policy/approvedBankSql";
 import { classifyRpcHttpStatusV104, remediateWave2DataDb } from "../policy/w2DataAndCatalog";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
@@ -83,6 +83,7 @@ import {
   ownerSessionClearCookie,
   ownerSessionCookie,
   parseOwnerSessionToken,
+  revokeAllOwnerSessions,
   revokeOwnerSession,
   setOwnerPassword,
   verifyOwnerPassword,
@@ -433,6 +434,13 @@ async function handleActions(req: Request): Promise<Response> {
         revokeTeacherSessionByTokenSqliteW2(rt.sqlite, credGate.teacher.sessionToken);
       }
       outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
+    } else if (name === "revokeAllMySessions") {
+      if (credGate.isOwner) {
+        revokeAllOwnerSessions(STANDALONE_DIR);
+        outCookies.push(buildStaffSessionClearCookie("ht-owner-session", secure));
+      } else if (credGate.teacher?.sessionToken) {
+        outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
+      }
     } else if (
       name === "loginTeacherWithPassword" ||
       name === "verifyTeacherLoginCode" ||
@@ -786,9 +794,44 @@ function consumeTexAiQuota(opts: {
   return { allowed: true, remaining: Math.max(0, limit - (used + 1)) };
 }
 
+const shuffleDownloadTickets = new Map<string, { pathname: string; actor: ShuffleActor; expiresAtMs: number }>();
+
+function issueShuffleDownloadTicket(pathname: string, actor: ShuffleActor): string {
+  const now = Date.now();
+  for (const [k, v] of shuffleDownloadTickets.entries()) {
+    if (v.expiresAtMs <= now) shuffleDownloadTickets.delete(k);
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const ticket = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  shuffleDownloadTickets.set(ticket, { pathname, actor, expiresAtMs: now + 120_000 });
+  return ticket;
+}
+
+function consumeValidShuffleDownloadTicket(ticket: string | null, pathname: string): ShuffleActor | null {
+  if (!ticket || !/^[0-9a-f]{48}$/i.test(ticket)) return null;
+  const entry = shuffleDownloadTickets.get(ticket.toLowerCase());
+  if (!entry) return null;
+  if (entry.expiresAtMs <= Date.now()) {
+    shuffleDownloadTickets.delete(ticket.toLowerCase());
+    return null;
+  }
+  if (entry.pathname !== pathname) return null;
+  return entry.actor;
+}
+
 async function handleDocxShuffleWithW2Gate(req: Request, url: URL, pathname: string): Promise<Response> {
   if (req.method === "GET" && pathname === "/api/docx-shuffle/public-config") {
     return handleDocxShuffle(req, url, pathname);
+  }
+  if (req.method === "GET" && (pathname.startsWith("/api/docx-shuffle/jobs/") || pathname.startsWith("/api/docx-shuffle/tex-jobs/"))) {
+    const dlTicket = url.searchParams.get("dlTicket");
+    if (dlTicket) {
+      const ticketActor = consumeValidShuffleDownloadTicket(dlTicket, pathname);
+      if (!ticketActor) {
+        return json({ error: "Vé tải tệp đã hết hạn (2 phút). Hãy bấm tải lại." }, 401);
+      }
+      return handleDocxShuffle(req, url, pathname, ticketActor);
+    }
   }
   const routeKind = pathname.startsWith("/api/docx-shuffle/admin/")
     ? "shuffle_owner_admin"
@@ -803,11 +846,16 @@ async function handleDocxShuffleWithW2Gate(req: Request, url: URL, pathname: str
   if (!credGate.allow) {
     return credGate.response;
   }
-  const resp = await handleDocxShuffle(req, url, pathname);
+  const resolvedActor: ShuffleActor | undefined = credGate.isOwner
+    ? { ok: true, isOwner: true, teacherId: 0, email: "owner" }
+    : credGate.teacher
+      ? { ok: true, isOwner: false, teacherId: credGate.teacher.id, email: credGate.teacher.email }
+      : undefined;
+  const resp = await handleDocxShuffle(req, url, pathname, resolvedActor);
   return appendCookiesAndHeadersToResponse(resp, credGate.cleanupSetCookies, credGate.extraResponseHeaders);
 }
 
-async function handleDocxShuffle(req: Request, url: URL, pathname: string): Promise<Response> {
+async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAuthActor?: ShuffleActor): Promise<Response> {
   const db = makeCtx(rt).db<typeof schema>();
 
   // Endpoint công khai cho banner mặt tiền / form đăng ký giáo viên
@@ -826,7 +874,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
     });
   }
 
-  const auth = await authorizeDocxShuffle(req, url);
+  const auth = preAuthActor ?? (await authorizeDocxShuffle(req, url));
   if (!auth.ok) return json({ error: auth.error }, auth.status);
 
   const ipHash = (await sha256HexLocal(clientIp(req))).slice(0, 24);
@@ -1296,6 +1344,19 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string): Prom
   }
 
   // 4. Mở khóa tải xuống cho 1 Job trộn đề (trừ 1 lượt duy nhất cho cả Job)
+  if (req.method === "POST" && pathname === "/api/docx-shuffle/download-ticket") {
+    let body: any = null;
+    try { body = await req.json(); } catch { return json({ error: "Dữ liệu không hợp lệ." }, 400); }
+    const targetPath = typeof body?.pathname === "string" ? body.pathname.trim() : "";
+    if (
+      !/^\/api\/docx-shuffle\/(jobs\/[0-9a-f]{16}\/(files|preview)\/[^/?#]+|tex-jobs\/[0-9a-f]{16}\/files\/[^/?#]+)$/.test(targetPath)
+    ) {
+      return json({ error: "Đường dẫn tải tệp không hợp lệ." }, 400);
+    }
+    const dlTicket = issueShuffleDownloadTicket(targetPath, auth);
+    return json({ dlTicket, expiresInSec: 120 }, 200);
+  }
+
   const unlockMatch = /^\/api\/docx-shuffle\/jobs\/(docx|tex)\/([0-9a-f]{16})\/unlock$/.exec(pathname);
   if (req.method === "POST" && unlockMatch) {
     const kind = unlockMatch[1];
@@ -1655,9 +1716,7 @@ const server = Bun.serve({
     if (earlyGuard) return earlyGuard;
     const publicOrderMatchV36 = /^\/api\/showroom\/public-order\/([A-Za-z0-9_-]{3,40})$/i.exec(pathname);
     if (req.method === "GET" && publicOrderMatchV36) {
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
       const detail = getPublicCheckoutOrderDetailsV36(
         rt.db,
         publicOrderMatchV36[1] ?? "",
@@ -1753,9 +1812,7 @@ const server = Bun.serve({
       if (!checkHash || checkHash !== checkSha(claimToken)) {
         return json({ error: "Phiên đơn hàng không khớp." }, 403);
       }
-      const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-      const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-      const reqOrigin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : url.origin;
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
       const sepayPgForm = buildSepayPgCheckoutFormForOrder(rt.db, {
         orderCode: ord.orderCode ?? orderCode,
         amountVnd: ord.amountVnd,

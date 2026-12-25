@@ -2712,13 +2712,11 @@ export async function handleSepayUniversalWebhookV36(
   let authOk = false;
   let authNote = "";
 
-  if (payCfg.webhookAuthMode === "none") {
+  // Fail-closed: tuyệt đối không tự động cho qua Webhook không xác thực trên production!
+  // Chỉ cho phép bỏ qua xác thực khi biến môi trường kiểm thử cục bộ SEPAY_ALLOW_UNAUTHENTICATED_TEST=1 được bật tường minh.
+  if (process.env.SEPAY_ALLOW_UNAUTHENTICATED_TEST === "1" && payCfg.webhookAuthMode === "none") {
     authOk = true;
-    authNote = "Chế độ không mật khẩu";
-  } else if (primaryWebhookSecrets.length === 0 && authScheme === "None") {
-    // Thầy chưa cài khóa Webhook riêng và trên SePay chọn "Không cần chứng thực" -> Cho qua an toàn (không bị khóa PG spsk_... chặn nhầm!)
-    authOk = true;
-    authNote = "SePay Không chứng thực (chưa đặt khóa Webhook riêng)";
+    authNote = "Chế độ kiểm thử nội bộ (SEPAY_ALLOW_UNAUTHENTICATED_TEST=1)";
   } else {
     for (const sec of fallbackAllSecrets) {
       if (authScheme === "HMAC-SHA256" && sigHeader) {
@@ -2734,7 +2732,7 @@ export async function handleSepayUniversalWebhookV36(
       }
     }
 
-    // Cứu hộ thông minh: nếu khóa Webhook lệch nhưng thầy đã nhập SePay API Token -> hỏi thẳng máy chủ my.sepay.vn xem giao dịch có thật không!
+    // Cứu hộ thông minh: nếu chưa khớp khóa nhưng thầy đã nhập SePay API Token -> hỏi thẳng máy chủ my.sepay.vn xem giao dịch có thật không!
     if (!authOk && payCfg.webhookAuthMode === "smart") {
       const matchedPreview = findMatchingOrderCodeInTextV36(db, rawContent);
       if (matchedPreview && amountVnd > 0) {
@@ -5019,7 +5017,74 @@ export async function handleOwnerCmsApiV35(
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const enrollmentId = Number(body.enrollmentId ?? 0);
     if (!enrollmentId) return jsonResp({ error: "Thiếu enrollmentId." }, 400);
+    const nowRevokeMs = Date.now();
+    const enrRow = dbAll<{ student_id: number; course_id: number }>(
+      db,
+      sql`SELECT student_id, course_id FROM course_enrollments WHERE id = ${enrollmentId} LIMIT 1`,
+    )[0];
     dbRun(db, sql`DELETE FROM course_enrollments WHERE id = ${enrollmentId}`);
+    if (enrRow) {
+      // Thu hồi đồng bộ class_memberships, offline_course_email_grants và student_entitlements liên quan để không tự hồi sinh khi đăng nhập lại
+      try {
+        if (tableExists(db, "class_memberships")) {
+          dbRun(
+            db,
+            sql`DELETE FROM class_memberships WHERE student_id = ${enrRow.student_id} AND course_id = ${enrRow.course_id}`,
+          );
+        }
+      } catch {}
+      try {
+        if (tableExists(db, "offline_course_email_grants")) {
+          const stuRow = dbAll<{ email: string | null }>(
+            db,
+            sql`SELECT email FROM students WHERE id = ${enrRow.student_id} LIMIT 1`,
+          )[0];
+          const emailLower = (stuRow?.email ?? "").trim().toLowerCase();
+          if (emailLower) {
+            dbRun(
+              db,
+              sql`
+                UPDATE offline_course_email_grants
+                SET status = 'revoked', revoked_at = ${nowRevokeMs}
+                WHERE course_id = ${enrRow.course_id}
+                  AND lower(email) = ${emailLower}
+                  AND status = 'active'
+              `,
+            );
+          }
+          dbRun(
+            db,
+            sql`
+              UPDATE offline_course_email_grants
+              SET status = 'revoked', revoked_at = ${nowRevokeMs}
+              WHERE course_id = ${enrRow.course_id}
+                AND student_id = ${enrRow.student_id}
+                AND status = 'active'
+            `,
+          );
+        }
+      } catch {}
+      try {
+        if (tableExists(db, "student_entitlements")) {
+          const courseRef = `course:${enrRow.course_id}`;
+          const classRef = `class_grant:${enrRow.course_id}`;
+          dbRun(
+            db,
+            sql`
+              UPDATE student_entitlements
+              SET status = 'revoked', row_ver = row_ver + 1, updated_at_ms = ${nowRevokeMs}
+              WHERE student_id = ${enrRow.student_id}
+                AND (scope_id = ${courseRef} OR scope_id = ${classRef} OR source_ref_id = ${String(enrRow.course_id)})
+                AND status IN ('active', 'on_leave')
+            `,
+          );
+          dbRun(
+            db,
+            sql`UPDATE students SET entitlement_ver = COALESCE(entitlement_ver, 1) + 1 WHERE id = ${enrRow.student_id}`,
+          );
+        }
+      } catch {}
+    }
     return jsonResp({ ok: true });
   }
 

@@ -1061,12 +1061,36 @@ export function redeemUniversalActivationCodeSql(
         const tokenHash = sha256HexNode(rawToken);
         const expiresAt = nowMs + 30 * 86_400_000;
         const sessCols = getTableColumns(db, "student_sessions");
-        if (sessCols.has("device_hint") && sessCols.has("last_seen_at")) {
+        let stuEpoch = 1;
+        if (stuCols.has("session_epoch")) {
+          const epRow = dbAll<{ session_epoch?: number | null }>(
+            db,
+            sql`SELECT session_epoch FROM students WHERE id = ${targetStudentId} LIMIT 1`,
+          )[0];
+          if (epRow && Number(epRow.session_epoch) > 0) stuEpoch = Number(epRow.session_epoch);
+        }
+        if (sessCols.has("device_hint") && sessCols.has("last_seen_at") && sessCols.has("session_epoch")) {
+          dbRun(
+            db,
+            sql`
+              INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at, session_epoch)
+              VALUES (${targetStudentId}, ${tokenHash}, ${expiresAt}, ${nowMs}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${nowMs}, ${stuEpoch})
+            `,
+          );
+        } else if (sessCols.has("device_hint") && sessCols.has("last_seen_at")) {
           dbRun(
             db,
             sql`
               INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
               VALUES (${targetStudentId}, ${tokenHash}, ${expiresAt}, ${nowMs}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${nowMs})
+            `,
+          );
+        } else if (sessCols.has("session_epoch")) {
+          dbRun(
+            db,
+            sql`
+              INSERT INTO student_sessions (student_id, token_hash, expires_at, session_epoch)
+              VALUES (${targetStudentId}, ${tokenHash}, ${expiresAt}, ${stuEpoch})
             `,
           );
         } else {

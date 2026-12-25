@@ -34,6 +34,10 @@ import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
 import { ensureStudentPlusSchema } from "./studentPlusService";
 import { ensureShuffleSchema } from "./shuffleService";
 import {
+  COMMERCIAL_CATALOG_17_V99,
+  grantCommercialOrderEntitlementsDb,
+} from "./policy/entitlementAlgebra";
+import {
   sendDuoPartnerInviteEmail,
   sendExamAlertMilestoneEmail,
   sendExamAlertWelcomeEmail,
@@ -1694,6 +1698,53 @@ export async function fulfillShowroomOrderSideEffects(
     });
   }
 
+  // Phản chiếu đơn showroom đã thanh toán sang bảng student_entitlements đa gói độc lập (Hợp đồng v9.9, best-effort)
+  try {
+    const rawSql = (db as { $client?: any; session?: { client?: any } })?.$client ??
+      (db as { session?: { client?: any } })?.session?.client;
+    if (rawSql && typeof rawSql.query === "function" && tableExists(db, "student_entitlements")) {
+      const targetStudentIds = partnerStudentId ? [buyer.studentId, partnerStudentId] : [buyer.studentId];
+      let catalogCode: string | null = null;
+      if (order.order_purpose === "bundle_purchase" && order.bundle_id) {
+        const bRow = dbAll<{ code?: string | null }>(
+          db,
+          sql`SELECT code FROM product_bundles WHERE id = ${order.bundle_id} LIMIT 1`,
+        )[0];
+        const bCode = String(bRow?.code ?? "").trim();
+        if (bCode && COMMERCIAL_CATALOG_17_V99[bCode]) catalogCode = bCode;
+      }
+      if (!catalogCode && course) {
+        const cMeta = dbAll<{ target_segment?: string | null; grade?: string | null }>(
+          db,
+          sql`SELECT target_segment, grade FROM courses WHERE id = ${course.id} LIMIT 1`,
+        )[0];
+        const seg = String(cMeta?.target_segment ?? "").trim();
+        if (course.product_kind === "tripwire_pack") catalogCode = "tripwire_pack";
+        else if (seg && COMMERCIAL_CATALOG_17_V99[seg]) catalogCode = seg;
+        else if (seg === "sat_math") catalogCode = "sat_math_20";
+        else if (seg === "sgk_10") catalogCode = "sgk_10_step4";
+        else if (seg === "sgk_11") catalogCode = "sgk_11_step4";
+        else if (seg === "sgk_12") catalogCode = "sgk_12_step4";
+        else if (course.product_kind === "exam_pack") catalogCode = "tn_7plus";
+        else if (course.product_kind === "course_2tier") {
+          const g = String(cMeta?.grade ?? "12").replace(/[^0-9]/g, "");
+          catalogCode = g === "10" ? "sgk_10_step4" : g === "11" ? "sgk_11_step4" : "sgk_12_step4";
+        }
+      }
+      if (catalogCode && COMMERCIAL_CATALOG_17_V99[catalogCode]) {
+        grantCommercialOrderEntitlementsDb(rawSql, {
+          orderId: order.order_code || `ORD${order.id}`,
+          productCode: catalogCode,
+          studentIds: targetStudentIds,
+          paidAmountVnd: Number(order.amount_vnd ?? 0),
+          paidAtMs: nowMs,
+        });
+      }
+    }
+  } catch {
+    // Không chặn fulfill nếu DB unit test cũ chưa có student_entitlements
+  }
+
   // Đóng dấu đã sử dụng tripwire_credit nếu đơn này có trừ 39k
   const orderCodeStr = order.order_code || `ORD${order.id}`;
   if (order.tripwire_credit_id && order.tripwire_discount_vnd > 0) {
@@ -1926,13 +1977,34 @@ export function claimPaidShowroomOrderSession(
   const rawSession = randomBytes(32).toString("hex");
   const tokenHash = sha256HexSync(rawSession);
   const expiresAt = now + 30 * 86_400_000;
-  dbRun(
-    db,
-    sql`
-      INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
-      VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${now})
-    `,
+  let stuEpoch = 1;
+  try {
+    const epRow = dbAll<{ session_epoch?: number | null }>(
+      db,
+      sql`SELECT session_epoch FROM students WHERE id = ${stu.id} LIMIT 1`,
+    )[0];
+    if (epRow && Number(epRow.session_epoch) > 0) stuEpoch = Number(epRow.session_epoch);
+  } catch {}
+  const sessCols = new Set(
+    dbAll<{ name: string }>(db, sql.raw("PRAGMA table_info(student_sessions)")).map((r) => r.name),
   );
+  if (sessCols.has("session_epoch")) {
+    dbRun(
+      db,
+      sql`
+        INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at, session_epoch)
+        VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${now}, ${stuEpoch})
+      `,
+    );
+  } else {
+    dbRun(
+      db,
+      sql`
+        INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
+        VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${(opts.deviceHint ?? "").slice(0, 120)}, ${now})
+      `,
+    );
+  }
   dbRun(db, sql`UPDATE orders SET claimed_session_at = ${now} WHERE id = ${order.id}`);
 
   return {

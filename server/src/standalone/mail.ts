@@ -63,11 +63,11 @@ export function isAnyMailProviderConfigured(): boolean {
 }
 
 function getSmtpTransport(): Transporter | null {
-  if (!isSmtpConfigured()) return null;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
   const host = (process.env.SMTP_HOST ?? "smtp.gmail.com").trim() || "smtp.gmail.com";
   const port = Number(process.env.SMTP_PORT ?? 465) || 465;
-  const user = process.env.SMTP_USER as string;
-  const pass = process.env.SMTP_PASS as string;
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
   const key = `${host}:${port}:${user}:${pass.length}`;
   if (!cachedSmtpTransport || cachedSmtpKey !== key) {
     cachedSmtpTransport = buildGmailTransport(user, pass, host, port);
@@ -290,6 +290,39 @@ export async function deliverMail(opts: MailDeliverOptions): Promise<MailDeliver
 
   const transport = getSmtpTransport();
   if (!transport) {
+    // Fallback sang bộ gửi mail cấu hình qua SQLite Admin UI (V3.6) khi không đặt env RESEND/BREVO/SMTP
+    const sqlDeliver = (
+      globalThis as unknown as {
+        __htDeliverMailV36?: (m: {
+          to: string;
+          subject: string;
+          text: string;
+          html: string;
+          logLabel: string;
+        }) => Promise<{ ok: boolean; error?: string; provider?: string }>;
+      }
+    ).__htDeliverMailV36;
+    if (!opts.fetchFn && !opts.smtpSendFn && typeof sqlDeliver === "function") {
+      try {
+        const resV36 = await sqlDeliver({
+          to: opts.to,
+          subject: opts.subject,
+          text: opts.text,
+          html: opts.html,
+          logLabel: opts.logLabel,
+        });
+        if (resV36.ok) {
+          const prov =
+            resV36.provider === "resend" || resV36.provider === "brevo" || resV36.provider === "smtp"
+              ? resV36.provider
+              : "smtp";
+          return { ok: true, provider: prov };
+        }
+        if (resV36.error) errors.push(`v36:${resV36.error}`);
+      } catch (err) {
+        errors.push(`v36:${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     if (!errors.length) {
       console.warn(`[mail] Chua cau hinh Resend/Brevo/SMTP — KHONG gui mail ${opts.logLabel}.`);
     }

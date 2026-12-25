@@ -13,6 +13,7 @@
  *   - Mọi thao tác SQLite tự động kiểm tra PRAGMA table_info(...) idempotent, không phá schema hiện hữu.
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { signSolutionVideoStreamUrl } from "./commercialShowroomService";
@@ -491,84 +492,149 @@ interface LearnerAuthInfo {
   isTeacherPreview: boolean;
 }
 
+function sha256HexLocal(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function isStudentStatusActive(db: SqliteDbLike, studentId: number): { active: boolean; sessionEpoch: number } {
+  if (!tableExists(db, "students")) return { active: true, sessionEpoch: 1 };
+  const stuCols = getTableColumns(db, "students");
+  const statusExpr = stuCols.has("status") ? "status" : "'active'";
+  const epochExpr = stuCols.has("session_epoch") ? "COALESCE(session_epoch, 1)" : "1";
+  const row = db
+    .prepare(`SELECT ${statusExpr} AS st, ${epochExpr} AS ep FROM students WHERE id = ? LIMIT 1`)
+    .get(studentId);
+  if (!row) return { active: false, sessionEpoch: 1 };
+  const st = String(row.st ?? "active").trim().toLowerCase();
+  return {
+    active: st === "" || st === "active",
+    sessionEpoch: Number(row.ep ?? 1),
+  };
+}
+
 function resolveLearnerAuth(
   db: SqliteDbLike,
-  input: { accessCode?: string; sessionToken?: string; ownerPreview?: boolean }
+  input: {
+    accessCode?: string;
+    sessionToken?: string;
+    ownerPreview?: boolean;
+    resolvedStudentId?: number | null;
+  }
 ): LearnerAuthInfo {
+  const isPreview = Boolean(input.ownerPreview);
+  if (input.resolvedStudentId && Number(input.resolvedStudentId) > 0) {
+    const sid = Number(input.resolvedStudentId);
+    const st = isStudentStatusActive(db, sid);
+    if (st.active) {
+      return {
+        studentKey: `student:${sid}`,
+        studentId: sid,
+        authenticated: true,
+        isTeacherPreview: isPreview,
+      };
+    }
+  }
+
   const sessionToken = String(input.sessionToken ?? "").trim();
   const accessCode = String(input.accessCode ?? "").trim();
 
   if (sessionToken) {
+    const tokenHash = sha256HexLocal(sessionToken);
+    const nowMs = Date.now();
     for (const sessTbl of ["student_sessions", "sessions"]) {
+      if (!tableExists(db, sessTbl)) continue;
       const cols = getTableColumns(db, sessTbl);
-      const tokenCol = cols.has("token")
-        ? "token"
-        : cols.has("session_token")
-        ? "session_token"
-        : null;
       const studentCol = cols.has("student_id")
         ? "student_id"
         : cols.has("user_id")
         ? "user_id"
         : null;
-      if (tokenCol && studentCol) {
-        const row = db
-          .prepare(`SELECT ${studentCol} AS sid FROM ${sessTbl} WHERE ${tokenCol} = ? LIMIT 1`)
-          .get(sessionToken);
-        if (row && row.sid) {
-          return {
-            studentKey: `student:${row.sid}`,
-            studentId: Number(row.sid),
-            authenticated: true,
-            isTeacherPreview: Boolean(input.ownerPreview),
-          };
+      if (!studentCol) continue;
+
+      const hasExpires = cols.has("expires_at");
+      const hasEpoch = cols.has("session_epoch");
+      const selCols = [
+        `${studentCol} AS sid`,
+        hasExpires ? "expires_at AS exp" : "NULL AS exp",
+        hasEpoch ? "COALESCE(session_epoch, 1) AS ep" : "1 AS ep",
+      ].join(", ");
+
+      let row: any = null;
+      if (cols.has("token_hash")) {
+        row = db
+          .prepare(`SELECT ${selCols} FROM ${sessTbl} WHERE token_hash = ? LIMIT 1`)
+          .get(tokenHash);
+      } else {
+        const tokenCol = cols.has("token")
+          ? "token"
+          : cols.has("session_token")
+          ? "session_token"
+          : null;
+        if (tokenCol) {
+          row = db
+            .prepare(`SELECT ${selCols} FROM ${sessTbl} WHERE ${tokenCol} = ? LIMIT 1`)
+            .get(sessionToken);
         }
       }
-    }
-  }
 
-  if (accessCode) {
-    const stuCols = getTableColumns(db, "students");
-    const codeCol = stuCols.has("access_code")
-      ? "access_code"
-      : stuCols.has("code")
-      ? "code"
-      : null;
-    if (codeCol) {
-      const row = db
-        .prepare(`SELECT id FROM students WHERE ${codeCol} = ? LIMIT 1`)
-        .get(accessCode);
-      if (row && row.id) {
+      if (row && row.sid) {
+        if (hasExpires && row.exp != null) {
+          const expMs = typeof row.exp === "number" ? row.exp : Date.parse(String(row.exp));
+          if (Number.isFinite(expMs) && expMs <= nowMs) continue;
+        }
+        const sid = Number(row.sid);
+        const stuState = isStudentStatusActive(db, sid);
+        if (!stuState.active) continue;
+        if (hasEpoch && Number(row.ep ?? 1) !== stuState.sessionEpoch) continue;
         return {
-          studentKey: `student:${row.id}`,
-          studentId: Number(row.id),
+          studentKey: `student:${sid}`,
+          studentId: sid,
           authenticated: true,
-          isTeacherPreview: Boolean(input.ownerPreview),
+          isTeacherPreview: isPreview,
         };
       }
     }
-    return {
-      studentKey: `code:${accessCode.slice(0, 32)}`,
-      studentId: null,
-      authenticated: true,
-      isTeacherPreview: Boolean(input.ownerPreview),
-    };
   }
 
-  if (sessionToken) {
-    return {
-      studentKey: `token:${sessionToken.slice(0, 24)}`,
-      studentId: null,
-      authenticated: true,
-      isTeacherPreview: Boolean(input.ownerPreview),
-    };
+  if (accessCode && tableExists(db, "students")) {
+    const stuCols = getTableColumns(db, "students");
+    let row: any = null;
+    if (stuCols.has("access_code_hash")) {
+      const upperHash = sha256HexLocal(accessCode.toUpperCase());
+      const rawHash = sha256HexLocal(accessCode);
+      row = db
+        .prepare("SELECT id FROM students WHERE access_code_hash = ? OR access_code_hash = ? LIMIT 1")
+        .get(upperHash, rawHash);
+    } else {
+      const codeCol = stuCols.has("access_code")
+        ? "access_code"
+        : stuCols.has("code")
+        ? "code"
+        : null;
+      if (codeCol) {
+        row = db
+          .prepare(`SELECT id FROM students WHERE ${codeCol} = ? LIMIT 1`)
+          .get(accessCode);
+      }
+    }
+    if (row && row.id) {
+      const sid = Number(row.id);
+      if (isStudentStatusActive(db, sid).active) {
+        return {
+          studentKey: `student:${sid}`,
+          studentId: sid,
+          authenticated: true,
+          isTeacherPreview: isPreview,
+        };
+      }
+    }
   }
 
   return {
     studentKey: "guest:preview",
     studentId: null,
     authenticated: false,
-    isTeacherPreview: Boolean(input.ownerPreview),
+    isTeacherPreview: isPreview,
   };
 }
 
@@ -584,11 +650,20 @@ function resolveCourseEnrollmentTier(
   productKind: string;
 } {
   if (!courseId || !tableExists(db, "courses")) {
+    if (auth.isTeacherPreview) {
+      return {
+        courseRow: null,
+        enrolled: true,
+        enrolledTier: "advanced",
+        locked: false,
+        productKind: "course_2tier",
+      };
+    }
     return {
       courseRow: null,
-      enrolled: true,
-      enrolledTier: "advanced",
-      locked: false,
+      enrolled: false,
+      enrolledTier: "basic",
+      locked: !auth.authenticated,
       productKind: "course_2tier",
     };
   }
@@ -624,7 +699,7 @@ function resolveCourseEnrollmentTier(
   let enrolled = false;
   let enrolledTier: "basic" | "advanced" = "basic";
 
-  for (const tbl of ["course_enrollments", "enrollments", "activation_codes"]) {
+  for (const tbl of ["course_enrollments", "enrollments"]) {
     if (!tableExists(db, tbl)) continue;
     const cols = getTableColumns(db, tbl);
     if (!cols.has("course_id")) continue;
@@ -648,15 +723,31 @@ function resolveCourseEnrollmentTier(
     }
   }
 
-  // If course does not require activation or has public lessons
+  if (!enrolled && auth.studentId && tableExists(db, "class_memberships")) {
+    const cmCols = getTableColumns(db, "class_memberships");
+    if (cmCols.has("course_id") && cmCols.has("student_id") && cmCols.has("status")) {
+      const cm = db
+        .prepare(
+          "SELECT id FROM class_memberships WHERE course_id = ? AND student_id = ? AND status = 'approved' LIMIT 1"
+        )
+        .get(courseId, auth.studentId);
+      if (cm) {
+        enrolled = true;
+        enrolledTier = "advanced";
+      }
+    }
+  }
+
+  // Khóa có phí (priceVnd > 0) HOẶC requires_activation = 1 đều bắt buộc đã ghi danh
   const reqActCol = courseCols.has("requires_activation")
     ? Number(courseRow.requires_activation ?? 0) === 1
-    : priceVnd > 0;
+    : false;
+  const requiresEnrollment = priceVnd > 0 || reqActCol;
 
-  const locked = reqActCol && !enrolled;
+  const locked = requiresEnrollment && !enrolled;
   return {
     courseRow,
-    enrolled: enrolled || !reqActCol,
+    enrolled: enrolled || !requiresEnrollment,
     enrolledTier,
     locked,
     productKind,
@@ -1040,14 +1131,16 @@ function loadLessonExercisesForTier(
 
   if (hasBankQ && params.bankLesson) {
     const statusFilter = hasStatusCol
-      ? "AND (status IS NULL OR status NOT IN ('quarantined', 'deleted', 'rejected'))"
+      ? "AND (status IS NULL OR status NOT IN ('draft', 'quarantined', 'deleted', 'rejected'))"
       : "";
+    const ownerFilter = bqCols.has("owner_id") ? "AND COALESCE(owner_id, 0) = 0" : "";
+    const visFilter = bqCols.has("visibility") ? "AND COALESCE(visibility, 'public') = 'public'" : "";
     const nonTwinFilter = hasParentCol ? "AND parent_question_id IS NULL" : "";
     const auditFilter = bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
     const rows = db
       .prepare(
         `SELECT * FROM bank_questions
-         WHERE grade = ? AND lesson = ? ${statusFilter} ${nonTwinFilter} ${auditFilter}
+         WHERE grade = ? AND lesson = ? ${statusFilter} ${ownerFilter} ${visFilter} ${nonTwinFilter} ${auditFilter}
          ORDER BY COALESCE(level, 2) ASC, id ASC
          LIMIT 60`
       )
@@ -1343,6 +1436,7 @@ export function createLessonStudyPlayerActions(
       accessCode?: string;
       sessionToken?: string;
       ownerPreview?: boolean;
+      resolvedStudentId?: number | null;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
@@ -1670,6 +1764,8 @@ export function createLessonStudyPlayerActions(
       watchedPct?: number;
       accessCode?: string;
       sessionToken?: string;
+      ownerPreview?: boolean;
+      resolvedStudentId?: number | null;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
@@ -1677,6 +1773,15 @@ export function createLessonStudyPlayerActions(
       const bankLessonId = Number(input.bankLessonId ?? 0);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
       const auth = resolveLearnerAuth(db, input);
+      if (!auth.authenticated && !auth.isTeacherPreview) {
+        throw new Error("Hãy đăng nhập tài khoản học sinh để lưu tiến độ học bài.");
+      }
+      if (courseId > 0) {
+        const enrollInfo = resolveCourseEnrollmentTier(db, courseId, auth);
+        if (enrollInfo.locked) {
+          throw new Error("Khóa học này cần kích hoạt trước khi vào Phòng học 4 bước.");
+        }
+      }
 
       const progRow = loadOrInitStepProgressRow(db, {
         studentKey: auth.studentKey,
@@ -1756,8 +1861,20 @@ export function createLessonStudyPlayerActions(
       answers: Record<string, number>;
       accessCode?: string;
       sessionToken?: string;
+      ownerPreview?: boolean;
+      resolvedStudentId?: number | null;
     }) {
       boot();
+      const quickAuth = resolveLearnerAuth(db, input);
+      if (!quickAuth.authenticated && !quickAuth.isTeacherPreview) {
+        throw new Error("Hãy đăng nhập tài khoản học sinh để làm phần Chốt nhanh lý thuyết.");
+      }
+      if (Number(input.courseId ?? 0) > 0) {
+        const enrollInfo = resolveCourseEnrollmentTier(db, Number(input.courseId), quickAuth);
+        if (enrollInfo.locked) {
+          throw new Error("Khóa học này cần kích hoạt trước khi vào Phòng học 4 bước.");
+        }
+      }
       const courseId = Number(input.courseId ?? 0);
       const lessonId = Number(input.lessonId);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
@@ -1870,21 +1987,58 @@ export function createLessonStudyPlayerActions(
       };
       accessCode?: string;
       sessionToken?: string;
+      ownerPreview?: boolean;
+      resolvedStudentId?: number | null;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
       const lessonId = Number(input.lessonId);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
       const auth = resolveLearnerAuth(db, input);
+      if (!auth.authenticated && !auth.isTeacherPreview) {
+        throw new Error("Hãy đăng nhập tài khoản học sinh để làm bài tập và xem lời giải.");
+      }
+      if (courseId > 0) {
+        const enrollInfo = resolveCourseEnrollmentTier(db, courseId, auth);
+        if (enrollInfo.locked) {
+          throw new Error("Khóa học này cần kích hoạt trước khi làm bài tập.");
+        }
+      }
       const qId = Number(input.questionId);
       const sourceKind = input.sourceKind === "course" ? "course" : "bank";
 
       let qRow: any | null = null;
       if (sourceKind === "bank" && tableExists(db, "bank_questions")) {
         qRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(qId);
+        if (qRow && !auth.isTeacherPreview) {
+          const bqCols = getTableColumns(db, "bank_questions");
+          const st = String(qRow.status ?? "approved").toLowerCase();
+          if (["draft", "quarantined", "deleted", "rejected"].includes(st)) {
+            throw new Error("Bài tập này hiện không mở cho học sinh.");
+          }
+          if (bqCols.has("owner_id") && Number(qRow.owner_id ?? 0) !== 0) {
+            throw new Error("Bài tập riêng tư không mở công khai.");
+          }
+          if (bqCols.has("visibility") && String(qRow.visibility ?? "public") !== "public") {
+            throw new Error("Bài tập riêng tư không mở công khai.");
+          }
+          if (bqCols.has("audit_count") && Number(qRow.audit_count ?? 2) < 2) {
+            throw new Error("Bài tập này đang kiểm duyệt, chưa mở cho học sinh.");
+          }
+        }
       } else if (tableExists(db, "questions")) {
         const cq = db.prepare("SELECT * FROM questions WHERE id = ? LIMIT 1").get(qId);
         if (cq) {
+          if (!auth.isTeacherPreview && cq.lesson_id && tableExists(db, "lessons")) {
+            const lessonMeta = db.prepare("SELECT course_id FROM lessons WHERE id = ? LIMIT 1").get(cq.lesson_id);
+            const owningCourseId = Number(lessonMeta?.course_id ?? 0);
+            if (owningCourseId > 0) {
+              const owningEnroll = resolveCourseEnrollmentTier(db, owningCourseId, auth);
+              if (owningEnroll.locked) {
+                throw new Error("Khóa học này cần kích hoạt trước khi làm bài tập.");
+              }
+            }
+          }
           qRow = {
             id: cq.id,
             question_type: cq.question_type ?? "multiple_choice",
@@ -2188,8 +2342,20 @@ export function createLessonStudyPlayerActions(
       excludeIds?: number[];
       accessCode?: string;
       sessionToken?: string;
+      ownerPreview?: boolean;
+      resolvedStudentId?: number | null;
     }) {
       boot();
+      const auth = resolveLearnerAuth(db, input);
+      if (!auth.authenticated && !auth.isTeacherPreview) {
+        throw new Error("Hãy đăng nhập tài khoản học sinh để lấy bài tập tương tự.");
+      }
+      if (Number(input.courseId ?? 0) > 0) {
+        const enrollInfo = resolveCourseEnrollmentTier(db, Number(input.courseId), auth);
+        if (enrollInfo.locked) {
+          throw new Error("Khóa học này cần kích hoạt trước khi luyện bài tương tự.");
+        }
+      }
       const baseId = Number(input.questionId);
       if (!tableExists(db, "bank_questions")) {
         throw new Error("Ngân hàng câu hỏi chưa sẵn sàng.");
@@ -2203,8 +2369,28 @@ export function createLessonStudyPlayerActions(
       }
 
       const bqCols = getTableColumns(db, "bank_questions");
+      if (!auth.isTeacherPreview) {
+        const st = String(baseRow.status ?? "approved").toLowerCase();
+        if (["draft", "quarantined", "deleted", "rejected"].includes(st)) {
+          throw new Error("Câu gốc hiện không mở công khai.");
+        }
+        if (bqCols.has("owner_id") && Number(baseRow.owner_id ?? 0) !== 0) {
+          throw new Error("Câu gốc riêng tư không mở công khai.");
+        }
+        if (bqCols.has("visibility") && String(baseRow.visibility ?? "public") !== "public") {
+          throw new Error("Câu gốc riêng tư không mở công khai.");
+        }
+        if (bqCols.has("audit_count") && Number(baseRow.audit_count ?? 2) < 2) {
+          throw new Error("Câu gốc đang kiểm duyệt, chưa mở công khai.");
+        }
+      }
       const hasParentCol = bqCols.has("parent_question_id");
-      const twinAuditCond = bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
+      const twinAuditCond = [
+        bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "",
+        bqCols.has("owner_id") ? "AND COALESCE(owner_id, 0) = 0" : "",
+        bqCols.has("visibility") ? "AND COALESCE(visibility, 'public') = 'public'" : "",
+        bqCols.has("status") ? "AND (status IS NULL OR status NOT IN ('draft', 'quarantined', 'deleted', 'rejected'))" : "",
+      ].filter(Boolean).join(" ");
       const excludeSet = new Set<number>([
         baseId,
         ...(input.excludeIds ?? []).map((n) => Number(n)),

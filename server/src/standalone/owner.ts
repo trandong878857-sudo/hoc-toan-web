@@ -173,6 +173,11 @@ export function revokeOwnerSession(
   );
 }
 
+/** Thu hồi toàn bộ phiên Owner trong owner-sessions.json (dùng cho revokeAllMySessions). */
+export function revokeAllOwnerSessions(standaloneDir: string): void {
+  writeSessions(ownerConfigDir(standaloneDir), []);
+}
+
 /** Xóa toàn bộ file auth owner (dùng khi hủy mật khẩu tạm sau test). */
 export function clearOwnerAuth(standaloneDir: string): void {
   const dir = ownerConfigDir(standaloneDir);

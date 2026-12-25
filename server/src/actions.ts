@@ -476,6 +476,30 @@ async function teacherBySessionToken(ctx: Ctx, token: string) {
   const raw = getRawSqliteFromDrizzle(db);
   if (raw) { try { ensureContractV99Schema(raw); } catch {} }
   const tokenHash = await sha256Hex(token);
+  if (token.startsWith("hghd_pat_")) {
+    const nowMs = Date.now();
+    const [pat] = await db
+      .select()
+      .from(schema.cliPersonalTokens)
+      .where(eq(schema.cliPersonalTokens.tokenHash, tokenHash))
+      .limit(1);
+    if (!pat || pat.principalKind !== "teacher" || pat.revokedAtMs != null || pat.expiresAtMs <= nowMs) {
+      return null;
+    }
+    const [teacher] = await db
+      .select()
+      .from(schema.teachers)
+      .where(eq(schema.teachers.id, pat.principalId))
+      .limit(1);
+    if (!teacher) return null;
+    if ((pat.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) return null;
+    if (raw) {
+      try {
+        raw.query("UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?").run(nowMs, pat.id);
+      } catch {}
+    }
+    return teacher;
+  }
   const [session] = await db.select().from(schema.teacherSessions).where(eq(schema.teacherSessions.tokenHash, tokenHash)).limit(1);
   if (!session || session.expiresAt.getTime() <= Date.now()) return null;
   const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.id, session.teacherId)).limit(1);
@@ -974,8 +998,14 @@ async function issueTeacherSession(ctx: Ctx, teacherId: number): Promise<string>
   const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
   const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const tokenHash = await sha256Hex(sessionToken);
+  const [tRow] = await db
+    .select({ sessionEpoch: schema.teachers.sessionEpoch })
+    .from(schema.teachers)
+    .where(eq(schema.teachers.id, teacherId))
+    .limit(1);
+  const sessionEpoch = tRow?.sessionEpoch ?? 1;
   await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, teacherId));
-  await db.insert(schema.teacherSessions).values({ teacherId, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
+  await db.insert(schema.teacherSessions).values({ teacherId, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS), sessionEpoch });
   return sessionToken;
 }
 
@@ -987,7 +1017,13 @@ async function issueStudentSession(ctx: Ctx, studentId: number): Promise<string>
   const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
   const sessionToken = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const tokenHash = await sha256Hex(sessionToken);
-  await db.insert(schema.studentSessions).values({ studentId, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
+  const [sRow] = await db
+    .select({ sessionEpoch: schema.students.sessionEpoch })
+    .from(schema.students)
+    .where(eq(schema.students.id, studentId))
+    .limit(1);
+  const sessionEpoch = sRow?.sessionEpoch ?? 1;
+  await db.insert(schema.studentSessions).values({ studentId, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS), sessionEpoch });
   // Giới hạn tối đa 2 thiết bị đăng nhập đồng thời (máy tính + điện thoại) — xóa các phiên cũ từ thứ 3 trở đi
   const activeSessions = await db
     .select({ id: schema.studentSessions.id })
@@ -6944,6 +6980,7 @@ const examShareLinkConfigPatchInput = z.object({
   hideWrongAnswers: z.boolean().optional(),
   accessMode: z.enum(["open", "registered"]).optional(),
   formulaGateMode: z.enum(["off", "recommended", "required"]).optional(),
+  maxUses: z.number().int().min(1).max(5000).nullable().optional(),
 });
 
 function shareLinkTimeMs(value: number | string | null | undefined): number | null {
@@ -6959,6 +6996,201 @@ function parseAttemptQuestionOrder(json: string): number[] {
     return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
   } catch {
     return [];
+  }
+}
+
+function assertStudentGradeEditable(student: StudentRow, nextGrade: string): void {
+  const currentGrade = (student.grade ?? "").trim();
+  if (!currentGrade || !["10", "11", "12"].includes(currentGrade)) return;
+  if (nextGrade === currentGrade) return;
+  const nowMs = Date.now();
+  const createdMs = student.createdAt instanceof Date ? student.createdAt.getTime() : Number(student.createdAt ?? 0);
+  const over24h = Number.isFinite(createdMs) && createdMs > 0 && nowMs - createdMs > 24 * 3600 * 1000;
+  if (student.gradeLockedAt != null || over24h) {
+    throw new Error("GRADE_LOCKED: Khối lớp của em đã được khóa sau 24 giờ kể từ lúc tạo tài khoản. Hãy gửi yêu cầu đổi khối lớp để quản trị viên duyệt.");
+  }
+}
+
+async function assertStudentCanRevealQuestionSolution(
+  ctx: Ctx,
+  studentId: number,
+  kind: "bank" | "library" | "lesson",
+  qId: number,
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  if (kind === "bank") {
+    assertQuestionAnswerNotContestLocked(db, { bankQuestionId: qId });
+  } else if (kind === "library") {
+    assertQuestionAnswerNotContestLocked(db, { libraryQuestionId: qId });
+  }
+
+  // 1. Chặn gian lận đang trong giờ làm bài: nếu học sinh có lượt exam_attempts đang in_progress chứa câu hỏi này -> khóa tuyệt đối!
+  const activeAttempts = await db
+    .select({
+      linkId: schema.examAttempts.linkId,
+      questionOrderJson: schema.examAttempts.questionOrderJson,
+      examId: schema.examShareLinks.examId,
+      libraryExamId: schema.examShareLinks.libraryExamId,
+    })
+    .from(schema.examAttempts)
+    .innerJoin(schema.examShareLinks, eq(schema.examAttempts.linkId, schema.examShareLinks.id))
+    .where(and(eq(schema.examAttempts.studentId, studentId), eq(schema.examAttempts.status, "in_progress")));
+
+  if (activeAttempts.length > 0 && (kind === "library" || kind === "bank")) {
+    const activeGenExamIds = [...new Set(activeAttempts.map((a) => a.examId).filter((id): id is number => id !== null))];
+    const activeLibExamIds = [...new Set(activeAttempts.map((a) => a.libraryExamId).filter((id): id is number => id !== null))];
+
+    if (kind === "library") {
+      const [lq] = await db
+        .select({ examId: schema.libraryExamQuestions.examId })
+        .from(schema.libraryExamQuestions)
+        .where(eq(schema.libraryExamQuestions.id, qId))
+        .limit(1);
+      if (lq && activeLibExamIds.includes(lq.examId)) {
+        throw new Error("EXAM_IN_PROGRESS_ANSWER_LOCKED: Không thể xem lời giải hoặc hỏi trợ giảng câu hỏi nằm trong đề em đang làm dở.");
+      }
+      if (activeAttempts.some((a) => parseAttemptQuestionOrder(a.questionOrderJson).includes(qId))) {
+        throw new Error("EXAM_IN_PROGRESS_ANSWER_LOCKED: Không thể xem lời giải hoặc hỏi trợ giảng câu hỏi nằm trong đề em đang làm dở.");
+      }
+    } else if (kind === "bank") {
+      if (activeGenExamIds.length > 0) {
+        const [inGen] = await db
+          .select({ id: schema.generatedExamQuestions.id })
+          .from(schema.generatedExamQuestions)
+          .where(and(
+            inArray(schema.generatedExamQuestions.examId, activeGenExamIds),
+            eq(schema.generatedExamQuestions.bankQuestionId, qId),
+          ))
+          .limit(1);
+        if (inGen) {
+          throw new Error("EXAM_IN_PROGRESS_ANSWER_LOCKED: Không thể xem lời giải hoặc hỏi trợ giảng câu hỏi nằm trong đề em đang làm dở.");
+        }
+      }
+      if (activeLibExamIds.length > 0) {
+        const [inLib] = await db
+          .select({ id: schema.libraryExamQuestions.id })
+          .from(schema.libraryExamQuestions)
+          .where(and(
+            inArray(schema.libraryExamQuestions.examId, activeLibExamIds),
+            eq(schema.libraryExamQuestions.bankQuestionId, qId),
+          ))
+          .limit(1);
+        if (inLib) {
+          throw new Error("EXAM_IN_PROGRESS_ANSWER_LOCKED: Không thể xem lời giải hoặc hỏi trợ giảng câu hỏi nằm trong đề em đang làm dở.");
+        }
+      }
+    }
+  }
+
+  // 2. Chặn trích xuất câu riêng tư / nháp / khóa có phí chưa ghi danh
+  const nowMs = Date.now();
+  const hasSubmittedAnswerVisibleExam = async (opts: { examIds?: number[]; libraryExamIds?: number[] }): Promise<boolean> => {
+    const submitted = await db
+      .select({
+        examId: schema.examShareLinks.examId,
+        libraryExamId: schema.examShareLinks.libraryExamId,
+        showAnswers: schema.examShareLinks.showAnswers,
+        resultVisibility: schema.examShareLinks.resultVisibility,
+        closeAt: schema.examShareLinks.closeAt,
+      })
+      .from(schema.examAttempts)
+      .innerJoin(schema.examShareLinks, eq(schema.examAttempts.linkId, schema.examShareLinks.id))
+      .where(and(eq(schema.examAttempts.studentId, studentId), ne(schema.examAttempts.status, "in_progress")));
+    for (const s of submitted) {
+      if (!s.showAnswers || s.resultVisibility === "never") continue;
+      if (s.resultVisibility === "after_close" && s.closeAt && s.closeAt.getTime() > nowMs) continue;
+      if (opts.examIds && s.examId !== null && opts.examIds.includes(s.examId)) return true;
+      if (opts.libraryExamIds && s.libraryExamId !== null && opts.libraryExamIds.includes(s.libraryExamId)) return true;
+    }
+    return false;
+  };
+
+  if (kind === "bank") {
+    const [bq] = await db
+      .select({
+        id: schema.bankQuestions.id,
+        ownerId: schema.bankQuestions.ownerId,
+        visibility: schema.bankQuestions.visibility,
+        status: schema.bankQuestions.status,
+        auditCount: schema.bankQuestions.auditCount,
+      })
+      .from(schema.bankQuestions)
+      .where(eq(schema.bankQuestions.id, qId))
+      .limit(1);
+    if (!bq) throw new Error("Không tìm thấy câu hỏi.");
+    const isPublicApproved =
+      bq.ownerId === 0 &&
+      bq.visibility === "public" &&
+      bq.status === "approved" &&
+      (bq.auditCount ?? 2) >= 2;
+    if (!isPublicApproved) {
+      const genRefs = await db
+        .select({ examId: schema.generatedExamQuestions.examId })
+        .from(schema.generatedExamQuestions)
+        .where(eq(schema.generatedExamQuestions.bankQuestionId, qId));
+      const libRefs = await db
+        .select({ examId: schema.libraryExamQuestions.examId })
+        .from(schema.libraryExamQuestions)
+        .where(eq(schema.libraryExamQuestions.bankQuestionId, qId));
+      const ok = await hasSubmittedAnswerVisibleExam({
+        examIds: genRefs.map((r) => r.examId),
+        libraryExamIds: libRefs.map((r) => r.examId),
+      });
+      if (!ok) throw new Error("Câu hỏi này đang riêng tư hoặc chưa kiểm duyệt công khai.");
+    }
+  } else if (kind === "library") {
+    const [lq] = await db
+      .select({
+        examId: schema.libraryExamQuestions.examId,
+        status: schema.libraryExams.status,
+        visibility: schema.libraryExams.visibility,
+        ownerId: schema.libraryExams.ownerId,
+        ownerApproved: schema.libraryExams.ownerApproved,
+      })
+      .from(schema.libraryExamQuestions)
+      .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
+      .where(eq(schema.libraryExamQuestions.id, qId))
+      .limit(1);
+    if (!lq) throw new Error("Không tìm thấy câu hỏi.");
+    const isPublicExam =
+      lq.status === "published" &&
+      lq.visibility === "public" &&
+      (lq.ownerId === 0 || lq.ownerApproved === 1);
+    if (!isPublicExam) {
+      const ok = await hasSubmittedAnswerVisibleExam({ libraryExamIds: [lq.examId] });
+      if (!ok) throw new Error("Câu hỏi thuộc đề chưa công khai — không thể mở lời giải.");
+    }
+  } else {
+    const [cq] = await db
+      .select({
+        courseId: schema.lessons.courseId,
+        priceVnd: schema.courses.priceVnd,
+      })
+      .from(schema.questions)
+      .innerJoin(schema.lessons, eq(schema.questions.lessonId, schema.lessons.id))
+      .innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
+      .where(eq(schema.questions.id, qId))
+      .limit(1);
+    if (!cq) throw new Error("Không tìm thấy câu hỏi.");
+    if (cq.priceVnd > 0) {
+      const [enr] = await db
+        .select({ id: schema.courseEnrollments.id })
+        .from(schema.courseEnrollments)
+        .where(and(eq(schema.courseEnrollments.studentId, studentId), eq(schema.courseEnrollments.courseId, cq.courseId)))
+        .limit(1);
+      if (!enr) {
+        const [cm] = await db
+          .select({ id: schema.classMemberships.id })
+          .from(schema.classMemberships)
+          .where(and(
+            eq(schema.classMemberships.studentId, studentId),
+            eq(schema.classMemberships.courseId, cq.courseId),
+            eq(schema.classMemberships.status, "approved"),
+          ))
+          .limit(1);
+        if (!cm) throw new Error("Khóa học này cần kích hoạt trước khi xem lời giải bài tập.");
+      }
+    }
   }
 }
 
@@ -14398,7 +14630,12 @@ export const Actions = {
       // Đăng nhập mới thì thu hồi các phiên cũ của cùng giáo viên này để
       // phiên không tích lũy không giới hạn.
       await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.teacherId, teacher.id));
-      await db.insert(schema.teacherSessions).values({ teacherId: teacher.id, tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
+      await db.insert(schema.teacherSessions).values({
+        teacherId: teacher.id,
+        tokenHash,
+        expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+        sessionEpoch: teacher.sessionEpoch ?? 1,
+      });
       return { sessionToken, teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status, hasPassword: Boolean(teacher.passwordHash) } };
     },
   }),
@@ -14941,6 +15178,28 @@ export const Actions = {
         await db.update(schema.classMemberships).set({ status: "approved", updatedAt: new Date() }).where(eq(schema.classMemberships.id, args.membershipId));
       } else {
         await db.delete(schema.classMemberships).where(eq(schema.classMemberships.id, args.membershipId));
+        // Thu hồi luôn offline_course_email_grants tương ứng để học sinh bị xóa khỏi lớp không tự hồi sinh khi đăng nhập lại
+        try {
+          const [stu] = await db.select({ email: schema.students.email }).from(schema.students).where(eq(schema.students.id, membership.studentId)).limit(1);
+          const nowRevoke = Date.now();
+          const emailLower = (stu?.email ?? "").trim().toLowerCase();
+          if (emailLower) {
+            await db.run(sql`
+              UPDATE offline_course_email_grants
+              SET status = 'revoked', revoked_at = ${nowRevoke}
+              WHERE course_id = ${membership.courseId}
+                AND lower(email) = ${emailLower}
+                AND status = 'active'
+            `);
+          }
+          await db.run(sql`
+            UPDATE offline_course_email_grants
+            SET status = 'revoked', revoked_at = ${nowRevoke}
+            WHERE course_id = ${membership.courseId}
+              AND student_id = ${membership.studentId}
+              AND status = 'active'
+          `);
+        } catch {}
       }
       return { ok: true };
     },
@@ -18764,6 +19023,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     response: z.object({ ok: z.boolean(), profile: studentProfileSchema, name: z.string() }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
+      assertStudentGradeEditable(student, args.grade);
       const db = ctx.db<typeof schema>();
       const interests = args.grade === "12" ? [...new Set(args.examInterests)] : [];
       let schoolId = student.schoolId;
@@ -18981,7 +19241,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
 
   listSolutionVideos: defineAction({
     description: "Liệt kê kho video hợp nhất: video bài giải/bài học trong kho, video bài giảng trong khóa học và các cặp video bấm máy Casio song ánh (fx-580VN X & fx-880BTG).",
-    request: z.object({ teacherToken: z.string().optional() }),
+    request: z.object({
+      teacherToken: z.string().optional(),
+      sessionToken: z.string().trim().max(200).optional(),
+      accessCode: z.string().trim().max(40).optional(),
+    }),
     response: z.object({
       videos: z.array(z.object({
         id: z.number(), title: z.string(),
@@ -19077,12 +19341,35 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         createdAt: safeIsoDateV37(row.createdAt),
       })));
 
-      // Đồng bộ video bài giảng gắn trong các khóa học đã xuất bản (cùng nguồn với Mặt tiền)
+      // Đồng bộ video bài giảng gắn trong các khóa học đã xuất bản (chặn rò video khóa có phí cho người chưa ghi danh!)
+      let viewerStudent: StudentRow | null = null;
+      if (!isOwnerViewer && !actingTeacher && (args.sessionToken || args.accessCode)) {
+        try {
+          viewerStudent = await studentByCreds(ctx, { sessionToken: args.sessionToken, accessCode: args.accessCode });
+        } catch {
+          viewerStudent = null;
+        }
+      }
+      const enrolledCourseIds = new Set<number>();
+      if (viewerStudent) {
+        const enrRows = await db
+          .select({ courseId: schema.courseEnrollments.courseId })
+          .from(schema.courseEnrollments)
+          .where(eq(schema.courseEnrollments.studentId, viewerStudent.id));
+        for (const e of enrRows) enrolledCourseIds.add(e.courseId);
+        const cmRows = await db
+          .select({ courseId: schema.classMemberships.courseId })
+          .from(schema.classMemberships)
+          .where(and(eq(schema.classMemberships.studentId, viewerStudent.id), eq(schema.classMemberships.status, "approved")));
+        for (const c of cmRows) enrolledCourseIds.add(c.courseId);
+      }
+
       const courseVideoRows = await db.select({
         id: schema.lessons.id,
         courseId: schema.courses.id,
         courseTitle: schema.courses.title,
         grade: schema.courses.grade,
+        priceVnd: schema.courses.priceVnd,
         title: schema.lessons.title,
         summary: schema.lessons.summary,
         videoBlobKey: schema.lessons.videoBlobKey,
@@ -19098,7 +19385,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         ))
         .orderBy(asc(schema.courses.grade), asc(schema.courses.id), asc(schema.lessons.position));
 
-      const courseLessonVideos = (await Promise.all(courseVideoRows.map(async (row) => {
+      const allowedCourseVideoRows = isOwnerViewer || actingTeacher
+        ? courseVideoRows
+        : courseVideoRows.filter((row) => row.priceVnd <= 0 || enrolledCourseIds.has(row.courseId));
+
+      const courseLessonVideos = (await Promise.all(allowedCourseVideoRows.map(async (row) => {
         const resolvedUrl = row.videoBlobKey
           ? await ctx.blobs.getUrl(row.videoBlobKey, { expiresInSeconds: 3600 }).catch(() => row.videoUrl?.trim() ?? "")
           : (row.videoUrl?.trim() ?? "");
@@ -19115,8 +19406,21 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         };
       }))).filter((item): item is NonNullable<typeof item> => Boolean(item));
 
-      // Đồng bộ toàn bộ cặp video bấm máy Casio song ánh (fx-580VN X & fx-880BTG) từ casio_skills
+      // Đồng bộ toàn bộ cặp video bấm máy Casio song ánh (fx-580VN X & fx-880BTG) từ casio_skills — khóa cứng tầng Plus cho khách/tài khoản miễn phí
       ensureCasioSkillsSchema(db);
+      const casioSettings = getStudentPlusSettings(db);
+      const casioPlusStatus = viewerStudent ? getStudentPlusStatus(db, viewerStudent.id) : null;
+      const casioViewerRole: CasioViewerRole = isOwnerViewer
+        ? "owner"
+        : actingTeacher
+          ? "teacher"
+          : viewerStudent
+            ? (casioPlusStatus?.isPlus ? "student_plus" : "student_free")
+            : "guest";
+      const enforceCasioPlus = Boolean(casioSettings.billingEnabled && casioSettings.lockAdvancedCasio);
+      const unlockedCasioToday = new Set<string>(
+        (casioPlusStatus?.quotasToday.unlockedCasioSkillCodes ?? []).map((c: string) => c.toUpperCase()),
+      );
       const casioRows = await db.select().from(schema.casioSkills)
         .orderBy(asc(schema.casioSkills.sortOrder), asc(schema.casioSkills.id));
       const linkedSolVideoIds = [...new Set(casioRows.map((r) => r.videoId).filter((id): id is number => id !== null && id > 0))];
@@ -19152,6 +19456,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       }> = [];
       let casioClipCount = 0;
       for (const row of casioRows) {
+        if (!isOwnerViewer && row.isActive === false) continue;
         let calcObj: Record<string, { videoUrl?: unknown; stepsTex?: unknown; keys?: unknown } | null> = {};
         try {
           const parsed: unknown = row.calculatorsJson ? JSON.parse(row.calculatorsJson) : null;
@@ -19163,39 +19468,61 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const v880Raw = typeof calcObj.fx880btg?.videoUrl === "string" ? calcObj.fx880btg.videoUrl.trim() : "";
         const directRowVideoUrl = row.videoUrl?.trim() ?? "";
         const fallbackVideoUrl = directRowVideoUrl || (row.videoId !== null ? (linkedVideoUrlById.get(row.videoId) ?? "") : "");
-        const video580Url = v580Raw || fallbackVideoUrl || null;
-        const video880Url = v880Raw || null;
-        if (!video580Url && !video880Url) continue;
+        const rawVideo580Url = v580Raw || fallbackVideoUrl || null;
+        const rawVideo880Url = v880Raw || null;
+        if (!rawVideo580Url && !rawVideo880Url) continue;
+
+        const rowCode = (row.code || row.skillCode || `casio-${row.id}`).trim();
+        const isStorefrontFlag = Boolean(row.showOnStorefront || row.storefrontFeatured);
+        const accessTier = normalizeCasioAccessTier(row.accessTier, isStorefrontFlag);
+        const access = evaluateCasioSkillAccess({
+          code: rowCode,
+          accessTier,
+          viewerRole: casioViewerRole,
+          enforcePlusLock: enforceCasioPlus,
+          unlockedCodesToday: unlockedCasioToday,
+        });
+
+        const video580Url = access.locked ? null : rawVideo580Url;
+        const video880Url = access.locked ? null : rawVideo880Url;
         if (video580Url) casioClipCount += 1;
         if (video880Url) casioClipCount += 1;
-        const steps580Tex = (typeof calcObj.fx580vnx?.stepsTex === "string" && calcObj.fx580vnx.stepsTex.trim())
-          ? calcObj.fx580vnx.stepsTex.trim()
-          : (row.steps580Tex || row.steps580TexKntt || "");
-        const steps880Tex = (typeof calcObj.fx880btg?.stepsTex === "string" && calcObj.fx880btg.stepsTex.trim())
-          ? calcObj.fx880btg.stepsTex.trim()
-          : (row.steps880Tex || row.steps880TexKntt || "");
-        const keys580 = Array.isArray(calcObj.fx580vnx?.keys) && calcObj.fx580vnx.keys.length
-          ? calcObj.fx580vnx.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
-          : (() => { const a = parseKeysArr(row.keys580Json); return a.length ? a : parseKeysArr(row.keys580JsonKntt); })();
-        const keys880 = Array.isArray(calcObj.fx880btg?.keys) && calcObj.fx880btg.keys.length
-          ? calcObj.fx880btg.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
-          : (() => { const a = parseKeysArr(row.keys880Json); return a.length ? a : parseKeysArr(row.keys880JsonKntt); })();
+        const steps580Tex = access.locked
+          ? ""
+          : (typeof calcObj.fx580vnx?.stepsTex === "string" && calcObj.fx580vnx.stepsTex.trim())
+            ? calcObj.fx580vnx.stepsTex.trim()
+            : (row.steps580Tex || row.steps580TexKntt || "");
+        const steps880Tex = access.locked
+          ? ""
+          : (typeof calcObj.fx880btg?.stepsTex === "string" && calcObj.fx880btg.stepsTex.trim())
+            ? calcObj.fx880btg.stepsTex.trim()
+            : (row.steps880Tex || row.steps880TexKntt || "");
+        const keys580 = access.locked
+          ? []
+          : Array.isArray(calcObj.fx580vnx?.keys) && calcObj.fx580vnx.keys.length
+            ? calcObj.fx580vnx.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+            : (() => { const a = parseKeysArr(row.keys580Json); return a.length ? a : parseKeysArr(row.keys580JsonKntt); })();
+        const keys880 = access.locked
+          ? []
+          : Array.isArray(calcObj.fx880btg?.keys) && calcObj.fx880btg.keys.length
+            ? calcObj.fx880btg.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+            : (() => { const a = parseKeysArr(row.keys880Json); return a.length ? a : parseKeysArr(row.keys880JsonKntt); })();
         casioVideos.push({
           id: row.id,
-          code: row.code || row.skillCode || `casio-${row.id}`,
+          code: rowCode,
           topic: row.topic || (row.grade ? `Toán ${row.grade}${row.chapterTitle ? ` · ${row.chapterTitle}` : ""}` : "Bấm máy Casio"),
           badge: row.badge || (row.lessonTitle ? row.lessonTitle : ""),
           title: row.title,
           promptTex: row.promptTex,
-          expectedTex: row.expectedTex,
-          tipTex: row.tipTex,
+          expectedTex: access.locked ? "" : row.expectedTex,
+          tipTex: access.locked ? "" : row.tipTex,
           steps580Tex,
           steps880Tex,
           keys580,
           keys880,
           video580Url,
           video880Url,
-          showOnStorefront: Boolean(row.showOnStorefront || row.storefrontFeatured),
+          showOnStorefront: isStorefrontFlag,
           sortOrder: row.sortOrder,
           updatedAt: safeIsoDateV37(row.updatedAt),
         });
@@ -20500,11 +20827,26 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (config.hideWrongAnswers !== undefined) patch.hideWrongAnswers = config.hideWrongAnswers;
       if (config.accessMode !== undefined) patch.accessMode = config.accessMode;
       if (config.formulaGateMode !== undefined) patch.formulaGateMode = config.formulaGateMode;
+      if (config.maxUses !== undefined) patch.maxUses = config.maxUses;
       if (config.password !== undefined) {
         patch.passwordHash = config.password ? await hashLinkPassword(config.password) : null;
       }
+      const mergedAccessMode = patch.accessMode ?? link.accessMode;
       const mergedOpenAt = patch.openAt !== undefined ? patch.openAt : link.openAt;
-      const mergedCloseAt = patch.closeAt !== undefined ? patch.closeAt : link.closeAt;
+      let mergedCloseAt = patch.closeAt !== undefined ? patch.closeAt : link.closeAt;
+      if (mergedAccessMode === "open") {
+        const refStartMs = mergedOpenAt ? mergedOpenAt.getTime() : Date.now();
+        if (!mergedCloseAt) {
+          mergedCloseAt = new Date(refStartMs + 7 * V99_DAY_MS);
+          patch.closeAt = mergedCloseAt;
+        } else if (mergedCloseAt.getTime() - refStartMs > MAX_OPEN_LINK_WINDOW_MS) {
+          throw new Error("Link thi mở (open) bắt buộc có hạn đóng đề tối đa 30 ngày.");
+        }
+        const mergedMaxUses = patch.maxUses !== undefined ? patch.maxUses : link.maxUses;
+        if (mergedMaxUses === null || mergedMaxUses === undefined) {
+          patch.maxUses = DEFAULT_OPEN_LINK_MAX_USES;
+        }
+      }
       if (mergedOpenAt && mergedCloseAt && mergedOpenAt.getTime() >= mergedCloseAt.getTime()) throw new Error("Giờ mở đề phải trước giờ đóng đề.");
       if (Object.keys(patch).length) await db.update(schema.examShareLinks).set(patch).where(eq(schema.examShareLinks.id, link.id));
       ctx.invalidateQueries();
@@ -22753,9 +23095,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       }
       const [row] = await db.select().from(schema.bankQuestions)
         .where(eq(schema.bankQuestions.id, args.questionId)).limit(1);
-      if (!row || row.questionType !== "multiple_choice" || row.status !== "approved") {
+      if (
+        !row ||
+        row.questionType !== "multiple_choice" ||
+        row.status !== "approved" ||
+        row.ownerId !== 0 ||
+        row.visibility !== "public" ||
+        (row.auditCount ?? 2) < 2
+      ) {
         throw new Error("Câu ôn nhanh này không còn dùng được — em bấm ôn lại từ câu đã sai nhé.");
       }
+      assertQuestionAnswerNotContestLocked(db, { bankQuestionId: row.id });
       const correctIndex = correctOptionIndex(row.answerTex);
       if (correctIndex === null) throw new Error("Câu ôn nhanh này chưa có đáp án chuẩn — em báo giáo viên kiểm tra nhé.");
       const correct = args.selectedIndex === correctIndex;
@@ -23347,6 +23697,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
+      assertStudentGradeEditable(student, args.grade);
       const db = ctx.db<typeof schema>();
       const catalog = intakeDomainsForGrade(args.grade);
       const valid = new Set(catalog.map((d) => d.code));
@@ -23540,6 +23891,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      await assertStudentCanRevealQuestionSolution(ctx, student.id, args.questionSource, args.questionId);
       const question = await loadAdaptiveQuestion(ctx, args.questionSource, args.questionId);
       if (!question) throw new Error("Không tìm thấy câu hỏi cho phiên Socratic này.");
 
@@ -24630,8 +24982,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>();
       const match = /^(library|bank|lesson):(\d+)$/.exec(args.questionKey);
       if (!match) throw new Error("Mã câu hỏi không hợp lệ.");
-      const kind = match[1];
+      const kind = match[1] as "library" | "bank" | "lesson";
       const qId = Number(match[2]);
+      await assertStudentCanRevealQuestionSolution(ctx, student.id, kind, qId);
 
       let explanationTex = "";
       if (kind === "library") {
@@ -25744,6 +26097,48 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const isLessonVid =
         args.targetKind === "lesson" &&
         (args.isLessonVideo === true || args.videoTimestampSec !== undefined);
+      if (args.targetKind === "bank" || args.targetKind === "library" || (args.targetKind === "lesson" && !isLessonVid)) {
+        await assertStudentCanRevealQuestionSolution(ctx, student.id, args.targetKind, args.targetId);
+      } else if (args.targetKind === "lesson" && isLessonVid) {
+        const [lv] = await db
+          .select({ courseId: schema.lessons.courseId, priceVnd: schema.courses.priceVnd })
+          .from(schema.lessons)
+          .innerJoin(schema.courses, eq(schema.lessons.courseId, schema.courses.id))
+          .where(eq(schema.lessons.id, args.targetId))
+          .limit(1);
+        if (!lv) throw new Error("Không tìm thấy bài giảng video.");
+        if (lv.priceVnd > 0) {
+          const [enr] = await db
+            .select({ id: schema.courseEnrollments.id })
+            .from(schema.courseEnrollments)
+            .where(and(eq(schema.courseEnrollments.studentId, student.id), eq(schema.courseEnrollments.courseId, lv.courseId)))
+            .limit(1);
+          if (!enr) {
+            const [cm] = await db
+              .select({ id: schema.classMemberships.id })
+              .from(schema.classMemberships)
+              .where(and(
+                eq(schema.classMemberships.studentId, student.id),
+                eq(schema.classMemberships.courseId, lv.courseId),
+                eq(schema.classMemberships.status, "approved"),
+              ))
+              .limit(1);
+            if (!cm) throw new Error("Khóa học này cần kích hoạt trước khi hỏi trợ giảng về bài giảng video.");
+          }
+        }
+      } else if (args.targetKind === "video") {
+        const [vid] = await db
+          .select({ ownerId: schema.solutionVideos.ownerId, visibility: schema.solutionVideos.visibility, bankQuestionId: schema.solutionVideos.bankQuestionId })
+          .from(schema.solutionVideos)
+          .where(eq(schema.solutionVideos.id, args.targetId))
+          .limit(1);
+        if (!vid || vid.ownerId !== 0 || vid.visibility !== "public") {
+          throw new Error("Video bài giải này không mở công khai.");
+        }
+        if (vid.bankQuestionId) {
+          await assertStudentCanRevealQuestionSolution(ctx, student.id, "bank", vid.bankQuestionId);
+        }
+      }
       const targetKey = isLessonVid
         ? `lesson_video:${args.targetId}`
         : `${args.targetKind}:${args.targetId}`;
@@ -26054,6 +26449,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     }),
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
+      assertStudentGradeEditable(student, args.grade);
       const db = ctx.db<typeof schema>();
       ensurePrecisionSchema(db);
       ensureFeedbackAndSchoolExamsSchema(db);
@@ -31592,10 +31988,20 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
       const rawDb = db.$client ?? db.session?.client;
       if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      let resolvedStudentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          resolvedStudentId = stu.id;
+        } catch {
+          resolvedStudentId = null;
+        }
+      }
       const svc = createLessonStudyPlayerActions(rawDb);
       return svc.getLessonStudyRoom({
         ...(args as any),
-        ownerPreview: Boolean(ctx.viewer?.isOwner) || Boolean((args as any)?.ownerPreview),
+        resolvedStudentId,
+        ownerPreview: ctx.viewer?.isOwner === true,
       });
     },
   }),
@@ -31608,8 +32014,21 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
       const rawDb = db.$client ?? db.session?.client;
       if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      let resolvedStudentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          resolvedStudentId = stu.id;
+        } catch {
+          resolvedStudentId = null;
+        }
+      }
       const svc = createLessonStudyPlayerActions(rawDb);
-      return svc.recordLessonStudyMedia(args as any);
+      return svc.recordLessonStudyMedia({
+        ...(args as any),
+        resolvedStudentId,
+        ownerPreview: ctx.viewer?.isOwner === true,
+      });
     },
   }),
 
@@ -31621,8 +32040,21 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
       const rawDb = db.$client ?? db.session?.client;
       if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      let resolvedStudentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          resolvedStudentId = stu.id;
+        } catch {
+          resolvedStudentId = null;
+        }
+      }
       const svc = createLessonStudyPlayerActions(rawDb);
-      return svc.submitLessonQuickCheck(args as any);
+      return svc.submitLessonQuickCheck({
+        ...(args as any),
+        resolvedStudentId,
+        ownerPreview: ctx.viewer?.isOwner === true,
+      });
     },
   }),
 
@@ -31634,8 +32066,21 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
       const rawDb = db.$client ?? db.session?.client;
       if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      let resolvedStudentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          resolvedStudentId = stu.id;
+        } catch {
+          resolvedStudentId = null;
+        }
+      }
       const svc = createLessonStudyPlayerActions(rawDb);
-      return svc.submitLessonExerciseAttempt(args as any);
+      return svc.submitLessonExerciseAttempt({
+        ...(args as any),
+        resolvedStudentId,
+        ownerPreview: ctx.viewer?.isOwner === true,
+      });
     },
   }),
 
@@ -31647,13 +32092,26 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
       const rawDb = db.$client ?? db.session?.client;
       if (!rawDb) throw new Error("Không truy cập được kết nối SQLite cho Phòng học 4 bước.");
+      let resolvedStudentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          resolvedStudentId = stu.id;
+        } catch {
+          resolvedStudentId = null;
+        }
+      }
       const svc = createLessonStudyPlayerActions(rawDb);
-      return svc.getLessonTwinExercise(args as any);
+      return svc.getLessonTwinExercise({
+        ...(args as any),
+        resolvedStudentId,
+        ownerPreview: ctx.viewer?.isOwner === true,
+      });
     },
   }),
 
 
-  startOrResumeSatAttempt: defineAction({ description: "Bắt đầu/khôi phục phòng thi Digital SAT Bluebook 2 module.", request: z.object({ examId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).startOrResumeSatAttempt(stu.id,args.examId); } }),
+  startOrResumeSatAttempt: defineAction({ description: "Bắt đầu/khôi phục phòng thi Digital SAT Bluebook 2 module.", request: z.object({ examId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).startOrResumeSatAttempt(stu.id,args.examId,{ isOwner: ctx.viewer?.isOwner === true }); } }),
   saveSatModuleDraft: defineAction({ description: "Lưu nháp module Digital SAT.", request: z.object({ attemptId: z.number().int().positive(), moduleIndex: z.union([z.literal(1),z.literal(2)]), draftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).saveModuleDraft(stu.id,args.attemptId,args.moduleIndex,args.draftMap); } }),
   submitSatModule1AndRoute: defineAction({ description: "Nộp module 1 Digital SAT và rẽ nhánh module 2.", request: z.object({ attemptId: z.number().int().positive(), finalDraftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).submitModule1AndRoute(stu.id,args.attemptId,args.finalDraftMap); } }),
   submitSatModule2AndFinish: defineAction({ description: "Nộp module 2 Digital SAT và chấm điểm 200-800.", request: z.object({ attemptId: z.number().int().positive(), finalDraftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).submitModule2AndFinish(stu.id,args.attemptId,args.finalDraftMap); } }),

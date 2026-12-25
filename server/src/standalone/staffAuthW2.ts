@@ -500,8 +500,11 @@ export interface ParsedRequestCredentialsW2 {
   clearTeacherCookie: boolean;
   ownerToken: string | null;
   teacherToken: string | null;
+  cliPatToken: string | null;
   hasExplicitLegacyTeacherHeaderOrArg: boolean;
 }
+
+const CLI_PAT_RE = /^hghd_pat_[A-Za-z0-9_-]{16,160}$/;
 
 export function parseStaffCredentialsFromRequestW2(
   req: Request,
@@ -526,6 +529,7 @@ export function parseStaffCredentialsFromRequestW2(
         clearTeacherCookie: true,
         ownerToken: null,
         teacherToken: null,
+        cliPatToken: null,
         hasExplicitLegacyTeacherHeaderOrArg: false,
       };
     }
@@ -584,6 +588,7 @@ export function parseStaffCredentialsFromRequestW2(
   const authHeader = req.headers.get("authorization");
   const queryTeacherToken = url.searchParams.get("teacherToken");
   let legacyTeacherToken: string | null = null;
+  let cliPatToken: string | null = null;
   let hasExplicitLegacyTeacherHeaderOrArg = false;
 
   if (xTeacherHeader !== null && xTeacherHeader.length > 0) {
@@ -600,13 +605,16 @@ export function parseStaffCredentialsFromRequestW2(
 
   if (!malformed && authHeader !== null && authHeader.trim().length > 0) {
     const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
-    hasExplicitLegacyTeacherHeaderOrArg = true;
-    if (!m || !TOKEN_HEX64_RE.test(m[1]!)) {
+    if (m && CLI_PAT_RE.test(m[1]!)) {
+      cliPatToken = m[1]!;
+    } else if (!m || !TOKEN_HEX64_RE.test(m[1]!)) {
+      hasExplicitLegacyTeacherHeaderOrArg = true;
       malformed = true;
       malformedReason = "MALFORMED_AUTHORIZATION_BEARER";
       clearTeacherCookie = true;
-    } else if (!legacyTeacherToken) {
-      legacyTeacherToken = m[1]!.toLowerCase();
+    } else {
+      hasExplicitLegacyTeacherHeaderOrArg = true;
+      if (!legacyTeacherToken) legacyTeacherToken = m[1]!.toLowerCase();
     }
   }
 
@@ -661,8 +669,71 @@ export function parseStaffCredentialsFromRequestW2(
     clearTeacherCookie,
     ownerToken: cookieOwnerToken ?? headerOwnerToken,
     teacherToken: cookieTeacherToken ?? legacyTeacherToken,
+    cliPatToken,
     hasExplicitLegacyTeacherHeaderOrArg,
   };
+}
+
+export function lookupActiveCliPatSqliteW2(
+  sqlite: Database,
+  patToken: string | null,
+):
+  | { kind: "owner"; scopes: string[] }
+  | { kind: "teacher"; teacher: ActiveTeacherRecordW2; scopes: string[] }
+  | null {
+  if (!patToken || !CLI_PAT_RE.test(patToken)) return null;
+  const tokenHash = sha256HexSync(patToken);
+  const nowMs = Date.now();
+  try {
+    const row = sqlite
+      .query(
+        `SELECT id, principal_kind AS principalKind, principal_id AS principalId,
+                scopes_json AS scopesJson, expires_at_ms AS expiresAtMs, revoked_at_ms AS revokedAtMs
+         FROM cli_personal_tokens
+         WHERE token_hash = ?
+         LIMIT 1`,
+      )
+      .get(tokenHash) as {
+      id: number;
+      principalKind: string;
+      principalId: number;
+      scopesJson: string;
+      expiresAtMs: number;
+      revokedAtMs: number | null;
+    } | null;
+    if (!row || row.revokedAtMs !== null || Number(row.expiresAtMs) <= nowMs) return null;
+    let scopes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.scopesJson || "[]");
+      if (Array.isArray(parsed)) scopes = parsed.map(String);
+    } catch {}
+    try {
+      sqlite.query(`UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?`).run(nowMs, row.id);
+    } catch {}
+    if (row.principalKind === "owner") {
+      return { kind: "owner", scopes };
+    }
+    if (row.principalKind === "teacher" && row.principalId > 0) {
+      const tRow = sqlite
+        .query(`SELECT id, name, email, status FROM teachers WHERE id = ? LIMIT 1`)
+        .get(row.principalId) as { id: number; name: string; email: string; status: "pending" | "approved" | "suspended" } | null;
+      if (!tRow || tRow.status !== "approved") return null;
+      return {
+        kind: "teacher",
+        teacher: {
+          id: tRow.id,
+          name: tRow.name,
+          email: tRow.email,
+          status: tRow.status,
+          sessionToken: patToken,
+        },
+        scopes,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export interface ActiveTeacherRecordW2 {
@@ -796,8 +867,22 @@ export const OWNER_ONLY_ACTIONS_W2 = new Set<string>([
   "saveSiteNews",
   "deleteSiteNews",
   "saveComplianceConfig",
-  "markOrderClaimedPaid",
   "markOrderPaid",
+  "deleteCourse",
+  "listOrders",
+  "createActivationCodes",
+  "listActivationCodes",
+  "setActivationCodeDisabled",
+  "savePaymentInstructions",
+  "getBankSettings",
+  "saveShowroomCourseMeta",
+  "upsertShowroomBundle",
+  "updateStudentPlusSettings",
+  "createRegistrationLink",
+  "sendDuePushReminders",
+  "sendExamReminders",
+  "importCasioSkills",
+  "scanExamNewsRss",
   "listPromoCodesAdmin",
   "savePromoCodeAdmin",
   "togglePromoCodeAdmin",
@@ -898,14 +983,33 @@ export function evaluateRequestCredentialMatrixW2(opts: {
     };
   }
 
-  const ownerProvided = parsed.ownerToken !== null;
-  const ownerValid = ownerProvided ? verifyOwnerSession(opts.standaloneDir, parsed.ownerToken) : false;
-  const ownerStale = ownerProvided && !ownerValid;
+  const patProvided = parsed.cliPatToken !== null;
+  const patResolved = patProvided ? lookupActiveCliPatSqliteW2(opts.sqlite, parsed.cliPatToken) : null;
+  if (patProvided && !patResolved) {
+    return {
+      allow: false,
+      response: jsonWithSetCookies(
+        {
+          error: "CLI Personal Access Token (PAT) đã hết hạn hoặc bị thu hồi.",
+          code: "CLI_PAT_EXPIRED",
+        },
+        401,
+      ),
+    };
+  }
 
-  const teacherProvided = parsed.teacherToken !== null;
-  const activeTeacher = teacherProvided
-    ? lookupActiveTeacherSessionSqliteW2(opts.sqlite, parsed.teacherToken)
-    : null;
+  const ownerValid =
+    patResolved?.kind === "owner" ||
+    (parsed.ownerToken !== null ? verifyOwnerSession(opts.standaloneDir, parsed.ownerToken) : false);
+  const ownerStale = parsed.ownerToken !== null && !verifyOwnerSession(opts.standaloneDir, parsed.ownerToken) && patResolved?.kind !== "owner";
+
+  const teacherProvided = parsed.teacherToken !== null || patResolved?.kind === "teacher";
+  const activeTeacher =
+    patResolved?.kind === "teacher"
+      ? patResolved.teacher
+      : parsed.teacherToken !== null
+        ? lookupActiveTeacherSessionSqliteW2(opts.sqlite, parsed.teacherToken)
+        : null;
   const teacherValid = activeTeacher !== null;
   const teacherStale = teacherProvided && !teacherValid;
 

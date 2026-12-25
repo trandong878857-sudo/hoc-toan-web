@@ -15,6 +15,10 @@ import { getComplianceIfInitialized, type CommerceMode } from "./complianceServi
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
 import { ensurePromoSchema, recordPaidPromoRedemption } from "./promoService";
 import { sendOrderReceiptEmail } from "./standalone/mail";
+import {
+  COMMERCIAL_CATALOG_17_V99,
+  grantCommercialOrderEntitlementsDb,
+} from "./policy/entitlementAlgebra";
 
 export type StudentPackageTier = "exam_only" | "exam_pro" | "self_paced_plus";
 export type EffectiveStudentTier = "free" | "exam_only" | "exam_pro" | "self_paced_plus" | "class_full";
@@ -830,13 +834,55 @@ function ensureDailyQuotaRow(db: unknown, studentId: number, dateVn: string): vo
   `);
 }
 
-export function studentHasEnrolledFreePlus(db: unknown, studentId: number): boolean {
+export function studentHasEnrolledFreePlus(
+  db: unknown,
+  studentId: number,
+  nowMs: number = Date.now(),
+): boolean {
   if (tableExists(db, "course_enrollments")) {
-    const enrolled = dbAll<{ id: number }>(
-      db,
-      sql`SELECT id FROM course_enrollments WHERE student_id = ${studentId} LIMIT 1`,
-    )[0];
-    if (enrolled) return true;
+    if (tableExists(db, "courses")) {
+      const courseCols = tableColumns(db, "courses");
+      const enrollmentCols = tableColumns(db, "course_enrollments");
+      const ownerExpr = courseCols.has("owner_id") ? "COALESCE(c.owner_id, 0)" : "0";
+      const kindExpr = courseCols.has("product_kind") ? "c.product_kind" : "NULL";
+      const createdExpr = enrollmentCols.has("created_at") ? "ce.created_at" : "NULL";
+      const basicExpr = enrollmentCols.has("basic_enrolled_at") ? "ce.basic_enrolled_at" : "NULL";
+      try {
+        const rows = dbAll<{
+          owner_id: number;
+          product_kind: string | null;
+          created_at: number | null;
+          basic_enrolled_at: number | null;
+        }>(
+          db,
+          sql.raw(`
+            SELECT ${ownerExpr} AS owner_id, ${kindExpr} AS product_kind,
+                   ${createdExpr} AS created_at, ${basicExpr} AS basic_enrolled_at
+            FROM course_enrollments ce
+            INNER JOIN courses c ON c.id = ce.course_id
+            WHERE ce.student_id = ${Math.trunc(studentId)}
+          `),
+        );
+        const hasValidOwnerCourse = rows.some((row) => {
+          if (Number(row.owner_id ?? 0) !== 0) return false;
+          const kind = String(row.product_kind ?? "").trim();
+          if (kind === "tripwire_pack") {
+            const enrolledAt = Number(row.basic_enrolled_at ?? row.created_at ?? 0);
+            return enrolledAt > 0 && nowMs >= enrolledAt && nowMs - enrolledAt <= 7 * DAY_MS;
+          }
+          return true;
+        });
+        if (hasValidOwnerCourse) return true;
+      } catch {
+        // Fallback nếu test fixture tối giản thiếu cột
+      }
+    } else {
+      const enrolled = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM course_enrollments WHERE student_id = ${studentId} LIMIT 1`,
+      )[0];
+      if (enrolled) return true;
+    }
   }
   if (tableExists(db, "class_memberships") && tableExists(db, "courses")) {
     const approvedOwnerClass = dbAll<{ id: number }>(
@@ -1139,34 +1185,52 @@ export function resolveStudentEntitlements(
     promoteTier(sub.activeTier);
   }
 
-  // (c) Kiểm tra course_enrollments gắn với courses (package_tier + features_json)
+  // (c) Kiểm tra course_enrollments gắn với courses (chỉ khóa của Owner owner_id=0; tôn trọng hạn 7 ngày của tripwire_pack & không đội nhầm class_full)
   let featureOverrides: Record<string, unknown> = {};
   const hasEnrolledCourseAiAccess = studentHasEnrolledCourseAiAccess(db, student.id, nowMs);
   if (tableExists(db, "course_enrollments") && tableExists(db, "courses")) {
     try {
+      const courseCols = tableColumns(db, "courses");
+      const enrollmentCols = tableColumns(db, "course_enrollments");
+      const ownerExpr = courseCols.has("owner_id") ? "COALESCE(c.owner_id, 0)" : "0";
+      const ptExpr = courseCols.has("package_tier") ? "c.package_tier" : "NULL";
+      const kindExpr = courseCols.has("product_kind") ? "c.product_kind" : "NULL";
+      const featExpr = courseCols.has("features_json") ? "c.features_json" : "NULL";
+      const createdExpr = enrollmentCols.has("created_at") ? "ce.created_at" : "NULL";
+      const basicExpr = enrollmentCols.has("basic_enrolled_at") ? "ce.basic_enrolled_at" : "NULL";
       const enrolledCourses = dbAll<{
+        owner_id?: number | null;
         package_tier?: string | null;
         product_kind?: string | null;
         features_json?: string | null;
+        created_at?: number | null;
+        basic_enrolled_at?: number | null;
       }>(
         db,
-        sql`
-          SELECT c.package_tier, c.product_kind, c.features_json
+        sql.raw(`
+          SELECT ${ownerExpr} AS owner_id, ${ptExpr} AS package_tier, ${kindExpr} AS product_kind,
+                 ${featExpr} AS features_json, ${createdExpr} AS created_at, ${basicExpr} AS basic_enrolled_at
           FROM course_enrollments ce
           INNER JOIN courses c ON c.id = ce.course_id
-          WHERE ce.student_id = ${student.id}
-        `,
+          WHERE ce.student_id = ${Math.trunc(student.id)}
+        `),
       );
       for (const c of enrolledCourses) {
+        // Không để khóa/lớp của giáo viên ngoài (owner_id > 0) tự thăng hạng Plus toàn sàn!
+        if (Number(c.owner_id ?? 0) > 0) continue;
+        const kind = String(c.product_kind ?? "").trim();
         const pt = String(c.package_tier ?? "").trim();
-        if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") {
+        if (kind === "tripwire_pack") {
+          const enrolledAt = Number(c.basic_enrolled_at ?? c.created_at ?? 0);
+          if (enrolledAt > 0 && nowMs >= enrolledAt && nowMs - enrolledAt <= 7 * DAY_MS) {
+            promoteTier("exam_pro");
+          }
+        } else if (kind === "exam_pack") {
+          promoteTier(pt === "exam_only" ? "exam_only" : "exam_pro");
+        } else if (kind === "course_2tier" || kind === "self_paced_course") {
+          promoteTier("self_paced_plus");
+        } else if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") {
           promoteTier(pt);
-        } else if (c.product_kind === "exam_pack") {
-          promoteTier("exam_pro");
-        } else if (c.product_kind === "course_2tier") {
-          promoteTier("self_paced_plus");
-        } else if (c.product_kind === "self_paced_course") {
-          promoteTier("self_paced_plus");
         } else {
           promoteTier("class_full");
         }
@@ -2181,6 +2245,40 @@ function activatePaidStudentPlusOrder(
     replaceExpiry: isUpgrade,
     nowMs: now,
   });
+  // Phản chiếu sang bảng student_entitlements độc lập theo từng gói (Hợp đồng v9.9, best-effort nếu bảng đã khởi tạo)
+  try {
+    const rawSql = (db as { $client?: any; session?: { client?: any } })?.$client ??
+      (db as { session?: { client?: any } })?.session?.client;
+    if (rawSql && typeof rawSql.query === "function" && tableExists(db, "student_entitlements")) {
+      const pid = String(row.package_id ?? "").trim();
+      const catalogCode =
+        pid && COMMERCIAL_CATALOG_17_V99[pid]
+          ? pid
+          : Number(row.duration_days) >= 240
+            ? "plus300"
+            : Number(row.duration_days) >= 90
+              ? "plus150"
+              : "plus14";
+      const insertedEntIds = grantCommercialOrderEntitlementsDb(rawSql, {
+        orderId: String(row.order_code || `plus:${row.id}`),
+        productCode: catalogCode,
+        studentIds: [resolved.studentId],
+        paidAmountVnd: Number(row.amount_vnd ?? 0),
+        paidAtMs: now,
+        sourceKind: "sepay_order",
+        customCycleDays: Math.max(1, Number(row.duration_days) || 14),
+      });
+      if (insertedEntIds.length > 0 && pkgTier !== COMMERCIAL_CATALOG_17_V99[catalogCode]?.aiTier) {
+        for (const entId of insertedEntIds) {
+          rawSql
+            .query(`UPDATE student_entitlements SET ai_tier = ? WHERE id = ?`)
+            .run(pkgTier, entId);
+        }
+      }
+    }
+  } catch {
+    // Không chặn kích hoạt nếu bảng v9.9 chưa khởi tạo trong DB unit test cũ
+  }
   // Ghi nhận lượt dùng mã giảm giá & thưởng lượt trộn đề cho Đại sứ Giáo viên (idempotent theo order_code)
   if ((row.promo_code ?? "").trim() && (row.order_code ?? "").trim()) {
     try {

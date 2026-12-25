@@ -470,10 +470,125 @@ export class DigitalSatExamService {
     };
   }
 
+  private tableExists(tableName: string): boolean {
+    try {
+      const row = this.db
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`)
+        .get(tableName);
+      return Boolean(row?.name);
+    } catch {
+      return false;
+    }
+  }
+
+  private tableColumns(tableName: string): Set<string> {
+    try {
+      const rows = this.db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: string }>;
+      return new Set(rows.map((r) => String(r.name ?? "")));
+    } catch {
+      return new Set();
+    }
+  }
+
+  private assertSatExamAccess(userId: number, examId: number, isOwner = false): void {
+    const examRow = this.db
+      .prepare(`SELECT * FROM library_exams WHERE id = ? LIMIT 1`)
+      .get(examId);
+    if (!examRow) {
+      throw new Error('Không tìm thấy đề Digital SAT.');
+    }
+    if (isOwner) return;
+
+    const exCols = this.tableColumns('library_exams');
+    if (exCols.has('status') && String(examRow.status ?? 'published') !== 'published') {
+      throw new Error('Đề thi Digital SAT này chưa được xuất bản.');
+    }
+
+    // Kiểm tra xem đề có gắn vào khóa/gói có phí trong course_exam_items không
+    let linkedCourses: Array<{ course_id: number; price_vnd: number; is_free_preview: number }> = [];
+    if (this.tableExists('course_exam_items') && this.tableExists('courses')) {
+      const ceiCols = this.tableColumns('course_exam_items');
+      const freeExpr = ceiCols.has('is_free_preview') ? 'COALESCE(cei.is_free_preview, 0)' : '0';
+      linkedCourses = this.db
+        .prepare(
+          `SELECT cei.course_id, COALESCE(c.price_vnd, 0) AS price_vnd, ${freeExpr} AS is_free_preview
+           FROM course_exam_items cei
+           INNER JOIN courses c ON c.id = cei.course_id
+           WHERE cei.library_exam_id = ?`
+        )
+        .all(examId) as Array<{ course_id: number; price_vnd: number; is_free_preview: number }>;
+    }
+
+    if (linkedCourses.length > 0) {
+      const hasFreeAccess = linkedCourses.some(
+        (lc) => Number(lc.price_vnd) <= 0 || Number(lc.is_free_preview) === 1
+      );
+      if (hasFreeAccess) return;
+
+      // Yêu cầu đã ghi danh ít nhất 1 khóa chứa đề này hoặc có entitlement sat_math_20/tripwire_pack còn hạn
+      let enrolled = false;
+      if (this.tableExists('course_enrollments')) {
+        for (const lc of linkedCourses) {
+          const r = this.db
+            .prepare(`SELECT id FROM course_enrollments WHERE student_id = ? AND course_id = ? LIMIT 1`)
+            .get(userId, lc.course_id);
+          if (r) {
+            enrolled = true;
+            break;
+          }
+        }
+      }
+      if (!enrolled && this.tableExists('class_memberships')) {
+        for (const lc of linkedCourses) {
+          const r = this.db
+            .prepare(
+              `SELECT id FROM class_memberships WHERE student_id = ? AND course_id = ? AND status = 'approved' LIMIT 1`
+            )
+            .get(userId, lc.course_id);
+          if (r) {
+            enrolled = true;
+            break;
+          }
+        }
+      }
+      if (!enrolled && this.tableExists('student_entitlements')) {
+        const nowMs = Date.now();
+        const ent = this.db
+          .prepare(
+            `SELECT id FROM student_entitlements
+             WHERE student_id = ? AND status = 'active' AND expires_at_ms > ?
+               AND scope_id IN ('sat_math_20', 'tripwire_pack')
+             LIMIT 1`
+          )
+          .get(userId, nowMs);
+        if (ent) enrolled = true;
+      }
+      if (!enrolled) {
+        throw new Error('Đề thi Digital SAT này thuộc gói trả phí — em cần kích hoạt gói trước khi làm bài.');
+      }
+      return;
+    }
+
+    // Nếu không thuộc khóa đã ghi danh: chỉ mở đề công khai đã được duyệt
+    if (exCols.has('visibility') && String(examRow.visibility ?? 'public') !== 'public') {
+      throw new Error('Đề thi Digital SAT này đang ở chế độ riêng tư.');
+    }
+    if (exCols.has('owner_id') && Number(examRow.owner_id ?? 0) !== 0) {
+      if (!exCols.has('owner_approved') || Number(examRow.owner_approved ?? 0) !== 1) {
+        throw new Error('Đề thi Digital SAT này chưa được duyệt công khai.');
+      }
+    }
+  }
+
   /**
    * Bắt đầu (hoặc khôi phục) phiên làm bài Digital SAT Math 2 Module.
    */
-  public startOrResumeSatAttempt(userId: number, examId: number): any {
+  public startOrResumeSatAttempt(
+    userId: number,
+    examId: number,
+    opts?: { isOwner?: boolean }
+  ): any {
+    this.assertSatExamAccess(userId, examId, opts?.isOwner === true);
     const cfg = this.getExamConfig(examId);
     const nowSec = Math.floor(Date.now() / 1000);
 
@@ -554,6 +669,14 @@ export class DigitalSatExamService {
         ? 'module2_draft_json'
         : null;
     if (!col) return { saved: false };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const deadlineAt = Number(
+      moduleIndex === 1 ? attempt.module1_deadline_at : attempt.module2_deadline_at
+    );
+    if (Number.isFinite(deadlineAt) && deadlineAt > 0 && nowSec > deadlineAt + SAT_GRACE_BUFFER_SEC) {
+      return { saved: false };
+    }
 
     this.db
       .prepare(

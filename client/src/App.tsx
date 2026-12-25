@@ -3267,7 +3267,7 @@ function InsightsView({ tab, onTabChange, focusStudentId, focusSignal, isTeacher
   const worstClass = classTaskStats.length ? classTaskStats[classTaskStats.length - 1] : undefined;
   const todayStr = new Date().toISOString().slice(0, 10);
   return <section className="insights">
-    <header className="studio-heading"><div><span>Chỉ bạn thấy mục này</span><h1>Cài đặt AI</h1><p>Chuỗi gọi: <b>1 Gemini Web → 2 Gemini API → 3 Groq → 4 FreeLLMAPI → 5 OpenRouter</b>. Lượt có ảnh chỉ đi <b>Gemini API → FreeLLMAPI vision → OpenRouter VL</b>.</p></div></header>
+    <header className="studio-heading"><div><span>Quản lý lớp &amp; tiến độ</span><h1>Học sinh &amp; Tiến độ</h1><p>Theo dõi nhiệm vụ đã giao, hồ sơ năng lực, kết quả làm đề và bản đồ độ vững từng bài học của học sinh.</p></div></header>
     <div className="student-tabs" role="tablist" aria-label="Các lựa chọn trong thẻ Học sinh">
       <button type="button" role="tab" aria-selected={tab === "tasks"} className={`student-tab${tab === "tasks" ? " active" : ""}`} onClick={() => onTabChange("tasks")}>Nhiệm vụ đã giao{pendingTaskCount ? <span className="student-tab-badge">{pendingTaskCount} chưa xong</span> : null}</button>
       <button type="button" role="tab" aria-selected={tab === "find"} className={`student-tab${tab === "find" ? " active" : ""}`} onClick={() => onTabChange("find")}>Tìm &amp; chọn học sinh</button>
