@@ -2,6 +2,7 @@
 
 import { sql } from "drizzle-orm";
 import { getSiteComplianceConfig } from "./complianceService";
+import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog";
 import { getStudentPlusSettings } from "./studentPlusService";
 
 const SITEMAP_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -119,14 +120,16 @@ export function buildSitemapXml(db: unknown, origin?: string, nowMs: number = Da
     }
   }
 
-  // Khóa học / Bộ đề công khai của đơn vị vận hành
+  // Khóa học / Bộ đề công khai của đơn vị vận hành (W3-M5: chỉ status = 'published' và loại trừ khóa đã lưu trữ archived)
   if (tableExists(db, "courses")) {
     try {
+      const archivedIds = getArchivedCourseIdsW2Db(db);
       const courses = dbAll<{ id: number; updated_at?: number }>(
         db,
         sql`SELECT id, updated_at FROM courses WHERE status = 'published' AND owner_id = 0 ORDER BY id DESC LIMIT 500`,
       );
       for (const c of courses) {
+        if (archivedIds.has(Number(c.id))) continue;
         const lm = c.updated_at ? new Date(Number(c.updated_at)).toISOString().slice(0, 10) : todayIso;
         entries.push({
           loc: `${base}/?course=${Number(c.id)}`,

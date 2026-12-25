@@ -114,6 +114,7 @@ import {
   buildAndroidAssetLinks,
   buildAppleAppSiteAssociation,
   buildSharedFrameOgHtml,
+  getPublishedCourseShareOgMeta,
   getSharedFrameOgMeta,
 } from "../shareFrameService";
 import { isShareFrameType } from "../shareSlug";
@@ -2291,7 +2292,7 @@ const server = Bun.serve({
         "content-type": "text/html; charset=utf-8",
         "x-robots-tag": "noindex, nofollow",
       };
-      if (parts.length !== 2 || !isShareFrameType(rawType)) {
+      if (parts.length !== 2 || (rawType !== "khoa-hoc" && !isShareFrameType(rawType))) {
         return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
       let decodedSlug = rawSlug;
@@ -2300,9 +2301,22 @@ const server = Bun.serve({
       } catch {
         return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+      if (rawType === "khoa-hoc") {
+        const courseOg = getPublishedCourseShareOgMeta(rt.db, decodedSlug, reqOrigin);
+        if (!courseOg) {
+          return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
+        }
+        const injectedCourseHtml = buildSharedFrameOgHtml(baseHtml, courseOg);
+        return respondTextWithHeadParity(req, injectedCourseHtml, 200, {
+          ...BASE_SECURITY_HEADERS,
+          ...ANTI_STALE_HTML_SW_HEADERS,
+          "content-type": "text/html; charset=utf-8",
+          vary: "Host",
+        });
+      }
       const calcParam = url.searchParams.get("calc");
       const calc = calcParam === "580" || calcParam === "880" ? calcParam : undefined;
-      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const ogMeta = await getSharedFrameOgMeta(
         rt.db,
         { type: rawType, slug: decodedSlug, calc, origin: reqOrigin },

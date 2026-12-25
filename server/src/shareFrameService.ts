@@ -3,8 +3,9 @@
 // - Cắt sạch dữ liệu lời giải / đáp án / bước bấm máy / link video .mp4 ngay tại Server khi unlocked === false.
 // - ZERO-MIGRATION: kế thừa trực tiếp từ cờ động sẵn có (showOnStorefront, storefrontFeatured, level, visibility, ownerApproved, formulaCards.tier).
 
-import { eq, or } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
+import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog";
 import {
   ensureCasioSkillsSchema,
   extractCasioPreviewStepTex,
@@ -618,6 +619,89 @@ function escapeHtmlAttr(raw: string): string {
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+export function normalizeCourseShareSlug(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96);
+}
+
+/**
+ * W3-M5: Trả metadata OpenGraph cho /s/khoa-hoc/:slug CHỈ KHI khóa học có
+ * status = 'published' VÀ không nằm trong danh sách khóa đã lưu trữ (archived).
+ * Mọi khóa draft / archived / không tồn tại trả null (-> HTTP 404 + noindex, nofollow).
+ */
+export function getPublishedCourseShareOgMeta(
+  db: unknown,
+  slug: string,
+  origin: string,
+): SharedFrameOgMeta | null {
+  const cleanSlug = String(slug ?? "").trim();
+  if (!cleanSlug || cleanSlug.length > 120) return null;
+  const d = db as { all?: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[] };
+  if (typeof d?.all !== "function") return null;
+
+  try {
+    const hasCourses = d.all<{ name: string }>(
+      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'courses' LIMIT 1`,
+    )[0];
+    if (!hasCourses) return null;
+
+    const archivedIds = getArchivedCourseIdsW2Db(db);
+    const idPrefixMatch = /^(\d+)(?:-|$)/.exec(cleanSlug);
+    const parsedId = idPrefixMatch ? Number(idPrefixMatch[1]) : null;
+
+    const rows = parsedId && Number.isInteger(parsedId) && parsedId > 0
+      ? d.all<{ id: number; title: string; grade?: string; description?: string; status: string }>(
+          sql`SELECT id, title, grade, description, status FROM courses WHERE id = ${parsedId} LIMIT 1`,
+        )
+      : d.all<{ id: number; title: string; grade?: string; description?: string; status: string }>(
+          sql`SELECT id, title, grade, description, status FROM courses WHERE status = 'published' ORDER BY id DESC LIMIT 500`,
+        );
+
+    let matched: { id: number; title: string; grade?: string; description?: string; status: string } | null = null;
+    if (parsedId && rows[0]) {
+      const c = rows[0];
+      if (c.status === "published" && !archivedIds.has(Number(c.id))) {
+        matched = c;
+      }
+    } else {
+      const targetNorm = normalizeCourseShareSlug(cleanSlug);
+      if (targetNorm) {
+        for (const c of rows) {
+          if (c.status !== "published" || archivedIds.has(Number(c.id))) continue;
+          const titleSlug = normalizeCourseShareSlug(c.title);
+          if (titleSlug === targetNorm || `${c.id}-${titleSlug}` === targetNorm) {
+            matched = c;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!matched) return null;
+
+    const cleanOrigin = origin.replace(/\/+$/, "") || "https://hocgihocdi.online";
+    const plainTitle = latexToPlainUnicode(matched.title, 90);
+    const plainDesc = latexToPlainUnicode(matched.description ?? "", 180);
+    const gradePart = matched.grade ? `${matched.grade} · ` : "";
+    return {
+      title: `${gradePart}${plainTitle} — Khóa học | Học Gì Học Đi`,
+      description: plainDesc || `Khóa học ${plainTitle} trên nền tảng Toán THPT Học Gì Học Đi.`,
+      url: `${cleanOrigin}/s/khoa-hoc/${encodeURIComponent(cleanSlug)}`,
+      image: `${cleanOrigin}/og-banner.svg`,
+      type: "article",
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Tạo metadata OpenGraph Unicode sạch cho GET /s/:loai/:slug (luôn chạy với vai trò guest để không bao giờ lộ đáp án/lời giải). */
