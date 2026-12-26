@@ -3,6 +3,7 @@
 // Khởi tạo bảng SQLite hoàn toàn additive (CREATE TABLE IF NOT EXISTS / ALTER TABLE ADD COLUMN bọc try-catch).
 
 import { sql } from "drizzle-orm";
+import { syncOwnerBankConfigUnifiedDb } from "./policy/w2DataAndCatalog";
 import { VIETQR_BANKS } from "./vietqr";
 
 export type CommerceMode = "live" | "review" | "hidden";
@@ -527,6 +528,21 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
       force_casio_in_review = excluded.force_casio_in_review,
       updated_at = excluded.updated_at
   `);
+
+  // ADM-07: Đồng bộ 2 chiều sang teacher_payment_instructions(teacher_id = 0) để xóa tận gốc split-brain
+  if (
+    patch.bankBin !== undefined ||
+    patch.bankName !== undefined ||
+    patch.bankAccountNumber !== undefined ||
+    patch.bankAccountHolder !== undefined
+  ) {
+    syncOwnerBankConfigUnifiedDb(db, {
+      bankBin: nextBankBin,
+      bankName: nextBankName,
+      accountNumber: nextBankAccountNumber,
+      accountHolder: nextBankAccountHolder,
+    });
+  }
 
   const cleanAcc = nextBankAccountNumber.replace(/\D+/g, "");
   if (typeof nextBankBin === "string" && nextBankBin.length === 6 && cleanAcc.length >= 6 && tableExists(db, "teacher_payment_instructions")) {

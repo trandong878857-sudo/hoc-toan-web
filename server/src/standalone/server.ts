@@ -28,6 +28,7 @@ import { initRuntime, makeCtx } from "./ctx";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
 import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
 import { auditAndRemediatePostExposureW1Db } from "../policy/approvedBankSql";
+import { classifyRpcHttpStatusV104, remediateWave2DataDb } from "../policy/w2DataAndCatalog";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
@@ -146,6 +147,15 @@ if (process.env.HGHD_SKIP_BOOT_W1_AUDIT !== "1") {
   }
 }
 
+let w2BootRemediationSummary: ReturnType<typeof remediateWave2DataDb> | null = null;
+if (process.env.HGHD_SKIP_BOOT_W2_REMEDIATION !== "1") {
+  try {
+    w2BootRemediationSummary = remediateWave2DataDb(rt.sqlite as any);
+  } catch (err) {
+    console.error("[v10.4-w2] Lỗi chạy chuẩn hóa dữ liệu W2 lúc khởi động:", err);
+  }
+}
+
 void fulfillAnyOrderByCodeV36;
 schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR);
 seedFormulaCards(rt.db);
@@ -215,22 +225,7 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 }
 
 function statusForError(err: unknown): number {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.startsWith("Chỉ chủ sở hữu")) return 403;
-  const lower = msg.toLocaleLowerCase("vi");
-  if (
-    lower.includes("phiên đăng nhập đã hết hạn") ||
-    lower.includes("phiên không hợp lệ") ||
-    lower.includes("phiên hết hạn") ||
-    lower.includes("phiên giáo viên đã hết hạn") ||
-    lower.includes("mã học sinh không đúng") ||
-    lower.includes("chưa đăng nhập") ||
-    lower.includes("hãy đăng nhập trước") ||
-    lower.includes("không tìm thấy hồ sơ học sinh cho phiên đăng nhập này")
-  ) {
-    return 401;
-  }
-  return 500;
+  return classifyRpcHttpStatusV104(err);
 }
 
 async function handleActions(req: Request): Promise<Response> {
@@ -1676,6 +1671,7 @@ const server = Bun.serve({
           ...mandatoryObligationScheduler.getHealthSnapshot(),
           sepayPoller: sepayPollerHealth,
           w1BootRemediation: w1BootRemediationSummary,
+          w2BootRemediation: w2BootRemediationSummary,
         },
         200,
       );

@@ -12,6 +12,11 @@ import {
   resolveSafeCanonicalOriginV104,
   verifyAndConsumeStepUpTicketV104Db,
 } from "./policy/approvedBankSql";
+import {
+  getArchivedCourseIdsW2Db,
+  resolveCanonicalCourseContentCountsDb,
+  syncOwnerBankConfigUnifiedDb,
+} from "./policy/w2DataAndCatalog";
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
@@ -3474,40 +3479,19 @@ export async function handleOwnerCmsApiV35(
         savePaymentAndCheckoutConfigV36(db, { pgEnabled: cu.enableCreditCardCheckout });
       }
     }
-    if (body.bank && typeof body.bank === "object" && tableExists(db, "site_compliance_settings")) {
+    if (body.bank && typeof body.bank === "object") {
       const bk = body.bank as Record<string, unknown>;
       const bBin = String(bk.bankBin ?? "").replace(/\D+/g, "");
       const bName = String(bk.bankName ?? "").trim();
       const bAcc = String(bk.accountNumber ?? "").replace(/\D+/g, "");
       const bHolder = String(bk.accountHolder ?? "").trim();
-      if (bBin || bAcc) {
-        try {
-          dbRun(
-            db,
-            sql`
-              UPDATE site_compliance_settings
-              SET bank_bin = COALESCE(NULLIF(${bBin}, ''), bank_bin),
-                  bank_name = COALESCE(NULLIF(${bName}, ''), bank_name),
-                  bank_account_number = COALESCE(NULLIF(${bAcc}, ''), bank_account_number),
-                  bank_account_holder = CASE WHEN ${bHolder} != '' THEN ${bHolder} ELSE bank_account_holder END,
-                  updated_at = ${Date.now()}
-              WHERE id = 1
-            `,
-          );
-          if (tableExists(db, "teacher_bank_settings")) {
-            dbRun(
-              db,
-              sql`
-                UPDATE teacher_bank_settings
-                SET bank_bin = COALESCE(NULLIF(${bBin}, ''), bank_bin),
-                    bank_name = COALESCE(NULLIF(${bName}, ''), bank_name),
-                    bank_account_number = COALESCE(NULLIF(${bAcc}, ''), bank_account_number),
-                    bank_account_holder = CASE WHEN ${bHolder} != '' THEN ${bHolder} ELSE bank_account_holder END
-                WHERE teacher_id = 0
-              `,
-            );
-          }
-        } catch {}
+      if (bBin || bAcc || bName || bHolder) {
+        syncOwnerBankConfigUnifiedDb(db, {
+          ...(bBin ? { bankBin: bBin } : {}),
+          ...(bName ? { bankName: bName } : {}),
+          ...(bAcc ? { accountNumber: bAcc } : {}),
+          ...(bHolder ? { accountHolder: bHolder } : {}),
+        });
       }
     }
     return jsonResp({ ok: true });
@@ -3684,24 +3668,26 @@ export async function handleOwnerCmsApiV35(
   // ===== GIỮ NGUYÊN 100% 16 API QUẢN TRỊ KỆ HÀNG, ĐỀ TEX 0% AI, CÂU HỎI, VIDEO & HỌC VIÊN CỦA V3.5 =====
   // 1) GET /api/docx-shuffle/admin/cms/bootstrap
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/bootstrap") {
+    const archivedIds = getArchivedCourseIdsW2Db(db);
     const rawCourses = dbAll<Record<string, unknown>>(
       db,
       sql`SELECT * FROM courses WHERE owner_id = 0 ORDER BY storefront_shelf DESC, storefront_order ASC, id DESC`,
-    );
+    ).filter((c) => !archivedIds.has(Number(c.id)));
 
     const courses = rawCourses.map((c) => {
       const cid = Number(c.id);
-      const slotRows = tableExists(db, "course_exam_items")
-        ? dbAll<{ variant_role: string; cnt: number }>(
-            db,
-            sql`SELECT variant_role, COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ${cid} GROUP BY variant_role`,
-          )
-        : [];
-      const origCnt = slotRows.find((r) => r.variant_role === "original")?.cnt ?? 0;
-      const twinCnt = slotRows.find((r) => r.variant_role === "twin")?.cnt ?? 0;
-      const lessonCnt = tableExists(db, "lessons")
-        ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${cid}`)[0]?.cnt ?? 0
-        : 0;
+      const canonicalCounts = resolveCanonicalCourseContentCountsDb(db, {
+        id: cid,
+        grade: String(c.grade ?? "Lớp 12"),
+        product_kind: String(c.product_kind ?? "exam_pack"),
+        target_segment: String(c.target_segment ?? "tn_7plus"),
+      });
+      const origCnt = canonicalCounts.originalExamCount;
+      const twinCnt = canonicalCounts.twinExamCount;
+      const pKind = String(c.product_kind ?? "exam_pack");
+      const tSeg = String(c.target_segment ?? "tn_7plus");
+      const lessonCnt =
+        pKind === "course_2tier" || tSeg.startsWith("sgk_") ? canonicalCounts.lessonCount : 0;
       const enrCnt = tableExists(db, "course_enrollments")
         ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM course_enrollments WHERE course_id = ${cid}`)[0]?.cnt ?? 0
         : 0;

@@ -978,6 +978,7 @@ export const libraryExams = sqliteTable("library_exams", {
   // dùng cho tường lửa khối cứng và chuỗi dự đoán cấu trúc 3 bậc.
   inferredGrade: text("inferred_grade").notNull().default(""),
   inferredTerm: text("inferred_term").notNull().default(""),
+  showcasePinned: integer("showcase_pinned").notNull().default(0),
   inferredDifficulty: real("inferred_difficulty"),
   coveredCodesJson: text("covered_codes_json").notNull().default("[]"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),

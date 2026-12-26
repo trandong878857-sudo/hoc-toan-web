@@ -136,3 +136,121 @@ export function rankVideoCandidate(
 
   return { score, reasonTag };
 }
+
+/**
+ * HS-03: Bộ đếm Video Công Khai ĐƠN NGUỒN duy nhất cho toàn bộ hệ thống
+ * (`getSiteContent`, `listSolutionVideos`, `getStudentMissions`):
+ * 1) Video bài giải công khai của Owner (`owner_id = 0, visibility = 'public'`) có file hoặc URL thật,
+ * 2) Video bài giảng gắn trong các khóa học đã xuất bản của Owner (`owner_id = 0, status = 'published'`) có file hoặc URL thật,
+ * 3) Các clip bấm máy Casio song ánh (`fx-580VN X` & `fx-880BTG`) đang hoạt động (`is_active != 0`) có URL/videoId hợp lệ.
+ */
+export function countUnifiedPublicVideosDb(db: unknown): {
+  publicSolutionVideos: number;
+  publishedCourseLessonVideos: number;
+  casioClips: number;
+  totalPublicVideos: number;
+} {
+  const runner = db as { all?: <T>(q: ReturnType<typeof sql>) => T[] };
+  if (typeof runner?.all !== "function") {
+    return { publicSolutionVideos: 0, publishedCourseLessonVideos: 0, casioClips: 0, totalPublicVideos: 0 };
+  }
+  const allFn = runner.all.bind(runner);
+  const hasTbl = (name: string) => {
+    try {
+      return (allFn<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${name} LIMIT 1`) ?? []).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const tableCols = (tbl: string) => {
+    try {
+      return new Set((allFn<{ name: string }>(sql.raw(`PRAGMA table_info(${tbl})`)) ?? []).map((c) => c.name));
+    } catch {
+      return new Set<string>();
+    }
+  };
+
+  let solCnt = 0;
+  const validSolIds = new Set<number>();
+  if (hasTbl("solution_videos")) {
+    const svCols = tableCols("solution_videos");
+    const hasBlob = svCols.has("video_blob_key");
+    const hasUrl = svCols.has("video_url");
+    if (hasBlob || hasUrl) {
+      const ownerPred = svCols.has("owner_id") ? "owner_id = 0" : "1 = 1";
+      const visPred = svCols.has("visibility") ? "visibility = 'public'" : "1 = 1";
+      const mediaPred =
+        hasBlob && hasUrl
+          ? "(video_blob_key IS NOT NULL OR COALESCE(TRIM(video_url), '') != '')"
+          : hasBlob
+            ? "video_blob_key IS NOT NULL"
+            : "COALESCE(TRIM(video_url), '') != ''";
+      const rows =
+        allFn<{ id: number }>(
+          sql.raw(`SELECT id FROM solution_videos WHERE ${ownerPred} AND ${visPred} AND ${mediaPred}`),
+        ) ?? [];
+      solCnt = rows.length;
+      for (const r of rows) validSolIds.add(Number(r.id));
+    }
+  }
+
+  let lessonCnt = 0;
+  if (hasTbl("lessons") && hasTbl("courses")) {
+    const lCols = tableCols("lessons");
+    const cCols = tableCols("courses");
+    const hasBlob = lCols.has("video_blob_key");
+    const hasUrl = lCols.has("video_url");
+    if ((hasBlob || hasUrl) && lCols.has("course_id")) {
+      const ownerPred = cCols.has("owner_id") ? "c.owner_id = 0" : "1 = 1";
+      const statusPred = cCols.has("status") ? "c.status = 'published'" : "1 = 1";
+      const mediaPred =
+        hasBlob && hasUrl
+          ? "(l.video_blob_key IS NOT NULL OR COALESCE(TRIM(l.video_url), '') != '')"
+          : hasBlob
+            ? "l.video_blob_key IS NOT NULL"
+            : "COALESCE(TRIM(l.video_url), '') != ''";
+      const r = (allFn<{ cnt: number }>(
+        sql.raw(
+          `SELECT COUNT(*) AS cnt FROM lessons l INNER JOIN courses c ON c.id = l.course_id WHERE ${ownerPred} AND ${statusPred} AND ${mediaPred}`,
+        ),
+      ) ?? [])[0];
+      lessonCnt = Number(r?.cnt ?? 0);
+    }
+  }
+
+  let casioCnt = 0;
+  if (hasTbl("casio_skills")) {
+    const cCols = tableCols("casio_skills");
+    const activeFilter = cCols.has("is_active") ? sql`WHERE COALESCE(is_active, 1) != 0` : sql``;
+    const cRows = allFn<{
+      calculators_json?: string | null;
+      video_id?: number | null;
+      video_url?: string | null;
+    }>(sql`SELECT calculators_json, video_id, video_url FROM casio_skills ${activeFilter}`) ?? [];
+
+    for (const r of cRows) {
+      let has580 = false;
+      let has880 = false;
+      try {
+        const parsed: unknown = r.calculators_json ? JSON.parse(r.calculators_json) : null;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const obj = parsed as Record<string, { videoUrl?: unknown } | null>;
+          if (typeof obj.fx580vnx?.videoUrl === "string" && obj.fx580vnx.videoUrl.trim()) has580 = true;
+          if (typeof obj.fx880btg?.videoUrl === "string" && obj.fx880btg.videoUrl.trim()) has880 = true;
+        }
+      } catch {}
+      const directUrl = String(r.video_url ?? "").trim();
+      const linkedValid = r.video_id !== null && r.video_id !== undefined && validSolIds.has(Number(r.video_id));
+      if (!has580 && (directUrl.length > 0 || linkedValid)) has580 = true;
+      if (has580) casioCnt += 1;
+      if (has880) casioCnt += 1;
+    }
+  }
+
+  return {
+    publicSolutionVideos: solCnt,
+    publishedCourseLessonVideos: lessonCnt,
+    casioClips: casioCnt,
+    totalPublicVideos: solCnt + lessonCnt + casioCnt,
+  };
+}
