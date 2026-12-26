@@ -78,14 +78,16 @@ PY
 fi
 
 # 2. HS-01 & HS-03 & ADM-04: Đối chiếu 1:1 giữa getSiteContent.stats với listExamLibrary & listSolutionVideos
-SITE_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getSiteContent","args":{}}')"
-LIB_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listExamLibrary","args":{"includePastTerms":true,"limit":1000}}')"
-VID_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listSolutionVideos","args":{}}')"
-python3 - "${SITE_JSON}" "${LIB_JSON}" "${VID_JSON}" <<'PY'
+SITE_JSON_FILE="$(mktemp)"; LIB_JSON_FILE="$(mktemp)"; VID_JSON_FILE="$(mktemp)"
+trap 'rm -f "${SITE_JSON_FILE}" "${LIB_JSON_FILE}" "${VID_JSON_FILE}"' EXIT
+curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getSiteContent","args":{}}' -o "${SITE_JSON_FILE}"
+curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listExamLibrary","args":{"includePastTerms":true,"limit":1000}}' -o "${LIB_JSON_FILE}"
+curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listSolutionVideos","args":{}}' -o "${VID_JSON_FILE}"
+python3 - "${SITE_JSON_FILE}" "${LIB_JSON_FILE}" "${VID_JSON_FILE}" <<'PY'
 import json, re, sys
-site = json.loads(sys.argv[1])["data"]
-lib = json.loads(sys.argv[2])["data"]
-vid = json.loads(sys.argv[3])["data"]
+site = json.load(open(sys.argv[1], encoding="utf-8"))["data"]
+lib = json.load(open(sys.argv[2], encoding="utf-8"))["data"]
+vid = json.load(open(sys.argv[3], encoding="utf-8"))["data"]
 stats = site["stats"]
 exams = lib.get("exams", [])
 total_exams = lib.get("totalExams", len(exams))
@@ -101,10 +103,11 @@ print(f"[PASS 2/6] HS-01, HS-03 & ADM-04: Mặt tiền khớp 1:1 Thư viện đ
 PY
 
 # 3. ADM-02: Kiểm tra danh mục gói Mồi thống nhất 39.000đ / 7 ngày
-PLUS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getStudentPlusStatus","args":{}}')"
-python3 - "${PLUS_JSON}" <<'PY'
+PLUS_JSON_FILE="$(mktemp)"; trap 'rm -f "${SITE_JSON_FILE}" "${LIB_JSON_FILE}" "${VID_JSON_FILE}" "${PLUS_JSON_FILE}"' EXIT
+curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getStudentPlusStatus","args":{}}' -o "${PLUS_JSON_FILE}"
+python3 - "${PLUS_JSON_FILE}" <<'PY'
 import json, sys
-cat = json.loads(sys.argv[1])["data"]
+cat = json.load(open(sys.argv[1], encoding="utf-8"))["data"]
 pkgs = cat.get("packages", [])
 assert len(pkgs) > 0, "ADM-02 FAIL: getStudentPlusStatus.packages rỗng!"
 first = pkgs[0]
@@ -115,10 +118,11 @@ print(f"[PASS 3/6] ADM-02: Gói trải nghiệm thống nhất đơn nguồn {fi
 PY
 
 # 4. HS-02 & ADM-13: Kiểm tra danh sách khóa học công khai getWorkspace có số bài/câu thật > 0 và không trùng khóa v1 rỗng
-WS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getWorkspace","args":{}}')"
-python3 - "${WS_JSON}" <<'PY'
+WS_JSON_FILE="$(mktemp)"; trap 'rm -f "${SITE_JSON_FILE}" "${LIB_JSON_FILE}" "${VID_JSON_FILE}" "${PLUS_JSON_FILE}" "${WS_JSON_FILE}"' EXIT
+curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getWorkspace","args":{}}' -o "${WS_JSON_FILE}"
+python3 - "${WS_JSON_FILE}" <<'PY'
 import json, sys
-ws = json.loads(sys.argv[1])["data"]
+ws = json.load(open(sys.argv[1], encoding="utf-8"))["data"]
 courses = ws.get("courses", [])
 zero_courses = [f"#{c['id']} {c['title']}" for c in courses if c.get("lessonCount", 0) <= 0 or c.get("questionCount", 0) <= 0]
 assert len(zero_courses) == 0, f"HS-02 FAIL: vẫn còn khóa học đang mở báo 0 bài / 0 câu: {zero_courses}"
