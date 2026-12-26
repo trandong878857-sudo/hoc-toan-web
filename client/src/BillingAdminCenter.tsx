@@ -56,7 +56,7 @@ type ShuffleAdminOverviewData = {
 };
 
 const DEFAULT_STUDENT_PLUS_PKGS: StudentPlusPackageItem[] = [
-  { id: "plus14", label: "Vé Nước Rút Mùa Thi", days: 14, amountVnd: 39000, badge: "Phổ biến mùa thi", enabled: true, tier: "exam_pro" },
+  { id: "plus14", label: "Vé Học & Thi Thử 7 Ngày", days: 7, amountVnd: 39000, badge: "Khấu trừ 100% học phí", enabled: true, tier: "exam_pro" },
   { id: "plus150", label: "Gói Học Kỳ Plus", days: 150, amountVnd: 119000, badge: "Tiết kiệm", enabled: true, tier: "self_paced_plus" },
   { id: "plus300", label: "Gói Trọn Năm + TN THPT & V-ACT", days: 300, amountVnd: 199000, badge: "Trọn gói 12", enabled: true, tier: "self_paced_plus" },
 ];

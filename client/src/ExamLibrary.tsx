@@ -75,10 +75,27 @@ const OPTION_LETTERS = ["A", "B", "C", "D"];
 // không tự thấy). Nháp KHÔNG phải Riêng tư — thẻ đề Nháp không hiện
 // địa cầu/ổ khóa. Duyệt xong đề ở Riêng tư cho tới khi chọn Công khai.
 type ExamVisibility = "public" | "pending_public" | "private";
-type BulkLibraryAction = "approve" | "public" | "pending_public" | "request_public" | "private" | "delete";
+type BulkLibraryAction =
+  | "approve"
+  | "public"
+  | "pending_public"
+  | "request_public"
+  | "private"
+  | "delete"
+  | "set_exam_type"
+  | "set_grade"
+  | "set_showcase_pin";
 type BulkLibraryFilter = {
   examType?: string; province?: string; school?: string; schoolYear?: string;
   search?: string; status?: "draft" | "published"; visibility?: ExamVisibility;
+};
+type BulkLibraryPayload = {
+  action: BulkLibraryAction;
+  ids?: number[];
+  filter?: BulkLibraryFilter;
+  targetExamType?: string;
+  targetGrade?: "10" | "11" | "12" | "";
+  showcasePinned?: boolean;
 };
 type BulkLibraryResult = { changed: number; skipped: number; total: number };
 
@@ -90,8 +107,8 @@ function examVisibilityOf(exam: { status: ExamSummary["status"]; visibility?: un
 function examSelectable(exam: ExamSummary): boolean {
   return (exam as { canManage?: boolean }).canManage !== false;
 }
-function bulkUpdateLibraryExams(args: { action: BulkLibraryAction; ids?: number[]; filter?: BulkLibraryFilter }): Promise<BulkLibraryResult> {
-  const bulkApi = api as unknown as { bulkUpdateLibraryExams: (a: typeof args) => Promise<BulkLibraryResult> };
+function bulkUpdateLibraryExams(args: BulkLibraryPayload): Promise<BulkLibraryResult> {
+  const bulkApi = api as unknown as { bulkUpdateLibraryExams: (a: BulkLibraryPayload) => Promise<BulkLibraryResult> };
   return bulkApi.bulkUpdateLibraryExams(args);
 }
 function ExamStatusChip({ status, visibility }: { status: ExamSummary["status"]; visibility: ExamVisibility }) {
@@ -1500,28 +1517,37 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const [selectedExamIds, setSelectedExamIds] = useState<Set<number>>(new Set());
   const [selectAllFiltered, setSelectAllFiltered] = useState(false);
   const [bulkAction, setBulkAction] = useState<BulkLibraryAction | null>(null);
+  const [bulkTargetExamType, setBulkTargetExamType] = useState<string>("TERM:HK1");
+  const [bulkTargetGrade, setBulkTargetGrade] = useState<"10" | "11" | "12" | "">("12");
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const queryClient = useQueryClient();
   const clearSelection = () => { setSelectedExamIds(new Set()); setSelectAllFiltered(false); setBulkAction(null); setDeleteConfirmText(""); };
   const bulkMutation = useMutation({
-    mutationFn: (input: { action: BulkLibraryAction; ids?: number[]; filter?: BulkLibraryFilter }) => bulkUpdateLibraryExams(input),
+    mutationFn: (input: BulkLibraryPayload) => bulkUpdateLibraryExams(input),
     onSuccess: (result, input) => {
       const verb =
         input.action === "approve" ? "Đã duyệt"
           : input.action === "public" ? "Admin đã duyệt 🌐 Công khai"
             : input.action === "request_public" || input.action === "pending_public" ? "Đã đề xuất ⏳ Chờ Admin duyệt"
               : input.action === "private" ? "Đã chuyển sang 🔒 Riêng tư"
-                : "Đã xóa";
+                : input.action === "set_exam_type" ? "Đã cập nhật Loại kỳ thi cho"
+                  : input.action === "set_grade" ? "Đã cập nhật Khối lớp cho"
+                    : input.action === "set_showcase_pin" ? (input.showcasePinned ? "Đã ghim lên Mặt tiền" : "Đã bỏ ghim Mặt tiền")
+                      : "Đã xóa";
       const note = input.action === "approve"
         ? "Đề vừa duyệt ở 🔒 Riêng tư — dùng cho lớp mình hoặc gửi Admin duyệt công khai."
         : input.action === "public" ? "Học sinh và khách vãng lai giờ xem & làm được các đề này trên Thư viện chung (đề Nháp bị bỏ qua)."
           : input.action === "request_public" || input.action === "pending_public" ? "Các đề đã gửi sang hàng chờ Admin duyệt lên Thư viện chung (đề Nháp bị bỏ qua)."
             : input.action === "private" ? "Các đề vẫn Hoàn thiện, không hiện trên Thư viện chung nữa."
-              : "Các câu đã đưa vào ngân hàng đề (nếu có) vẫn còn trong ngân hàng.";
+              : input.action === "set_exam_type" || input.action === "set_grade" || input.action === "set_showcase_pin"
+                ? "Bộ đếm Mặt tiền và bộ lọc Thư viện đề đã tự động đồng bộ ngay."
+                : "Các câu đã đưa vào ngân hàng đề (nếu có) vẫn còn trong ngân hàng.";
       if (result.changed) toast.success(`${verb} ${result.changed}/${result.total} đề${result.skipped ? `, bỏ qua ${result.skipped} đề` : ""}`, note);
       else toast.info(`Không có đề nào thay đổi (0/${result.total}, bỏ qua ${result.skipped} đề)`, "Đề đã ở đúng trạng thái đích, chưa Hoàn thiện (với Công khai/Riêng tư), hoặc không thuộc quyền quản lý của bạn.");
       clearSelection();
       void queryClient.invalidateQueries({ queryKey: ["exam-library"] });
+      void queryClient.invalidateQueries({ queryKey: ["site-content"] });
+      void queryClient.invalidateQueries({ queryKey: ["showroom-public-free-exams"] });
     },
     onError: (error) => toast.fromError(error, "Chưa xử lý được các đề đã chọn"),
   });
@@ -1618,9 +1644,15 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     schoolYear: schoolYear || undefined, search: search || undefined,
     status: statusFilter || undefined, visibility: visibilityFilter || undefined,
   });
-  const runBulk = (action: BulkLibraryAction) => {
+  const runBulk = (
+    action: BulkLibraryAction,
+    extra?: Pick<BulkLibraryPayload, "targetExamType" | "targetGrade" | "showcasePinned">,
+  ) => {
     if (!selectionCount || bulkMutation.isPending) return;
-    bulkMutation.mutate(selectAllFiltered ? { action, filter: currentBulkFilter() } : { action, ids: [...selectedExamIds] });
+    const base = selectAllFiltered
+      ? { action, filter: currentBulkFilter() }
+      : { action, ids: [...selectedExamIds] };
+    bulkMutation.mutate({ ...base, ...(extra ?? {}) });
   };
   const bulkConfirmText = (action: BulkLibraryAction): string => {
     const scope = selectAllFiltered ? `${selectionCount} đề khớp bộ lọc hiện tại` : `${selectionCount} đề đã chọn`;
@@ -1900,6 +1932,69 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
             ? <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("public"); setDeleteConfirmText(""); }}>🌐 Duyệt Công khai</button>
             : <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("request_public"); setDeleteConfirmText(""); }}>📤 Đề xuất Công khai (Chờ Admin duyệt)</button>}
           <button type="button" className="secondary" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("private"); setDeleteConfirmText(""); }}>🔒 Riêng tư</button>
+          {data?.isOwner ? (
+            <>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <select
+                  aria-label="Chọn Loại kỳ thi mới cho các đề đã tick"
+                  value={bulkTargetExamType}
+                  disabled={bulkMutation.isPending}
+                  onChange={(e) => setBulkTargetExamType(e.target.value)}
+                  style={{ padding: "6px 8px", borderRadius: 8, fontSize: 12.5, fontWeight: 700 }}
+                >
+                  {EXAM_TYPE_GROUP_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={bulkMutation.isPending || !bulkTargetExamType}
+                  onClick={() => runBulk("set_exam_type", { targetExamType: bulkTargetExamType })}
+                >
+                  🏷️ Đổi nhãn kỳ thi
+                </button>
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <select
+                  aria-label="Chọn Khối lớp mới cho các đề đã tick"
+                  value={bulkTargetGrade}
+                  disabled={bulkMutation.isPending}
+                  onChange={(e) => setBulkTargetGrade(e.target.value as "10" | "11" | "12" | "")}
+                  style={{ padding: "6px 8px", borderRadius: 8, fontSize: 12.5, fontWeight: 700 }}
+                >
+                  <option value="12">Toán 12</option>
+                  <option value="11">Toán 11</option>
+                  <option value="10">Toán 10</option>
+                  <option value="">Đề chung</option>
+                </select>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={bulkMutation.isPending}
+                  onClick={() => runBulk("set_grade", { targetGrade: bulkTargetGrade })}
+                >
+                  🎓 Đổi khối
+                </button>
+              </span>
+              <button
+                type="button"
+                className="secondary"
+                disabled={bulkMutation.isPending}
+                onClick={() => runBulk("set_showcase_pin", { showcasePinned: true })}
+              >
+                📌 Ghim mặt tiền
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                disabled={bulkMutation.isPending}
+                onClick={() => runBulk("set_showcase_pin", { showcasePinned: false })}
+              >
+                Bỏ ghim
+              </button>
+            </>
+          ) : null}
           <button type="button" className="danger" disabled={bulkMutation.isPending} onClick={() => { setBulkAction("delete"); setDeleteConfirmText(""); }}>Xóa</button>
           <button type="button" className="text-button" disabled={bulkMutation.isPending} onClick={clearSelection}>Bỏ chọn</button>
           {bulkAction ? <div className="bulk-lib-confirm" role="group" aria-label="Xác nhận thao tác hàng loạt">

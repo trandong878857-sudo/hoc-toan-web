@@ -766,3 +766,115 @@ if (typeof document !== "undefined" && !document.getElementById("ht-v34-katex-mo
   `;
   document.head.appendChild(st);
 }
+
+
+function escapeHtmlForMathText(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineTextToHtmlString(value: string): string {
+  return value
+    .split("\\\\")
+    .map((chunk) => {
+      const converted = chunk
+        .replace(/\\textit\{([^{}]*)\}/g, "*$1*")
+        .replace(/\\emph\{([^{}]*)\}/g, "*$1*")
+        .replace(/\\textbf\{([^{}]*)\}/g, "**$1**");
+      let out = "";
+      let last = 0;
+      for (const match of converted.matchAll(INLINE_MD)) {
+        const index = match.index ?? 0;
+        if (index > last) out += escapeHtmlForMathText(converted.slice(last, index));
+        const token = match[0];
+        if (match[1]) out += `<strong>${escapeHtmlForMathText(token.slice(2, -2))}</strong>`;
+        else if (match[2]) out += `<em>${escapeHtmlForMathText(token.slice(1, -1))}</em>`;
+        else if (match[3]) out += `<code class="tex-code">${escapeHtmlForMathText(token.slice(1, -1))}</code>`;
+        else if (match[4]) {
+          const closeBracket = token.indexOf("](");
+          const href = escapeHtmlForMathText(token.slice(closeBracket + 2, -1));
+          const lbl = escapeHtmlForMathText(token.slice(1, closeBracket));
+          out += `<a href="${href}" target="_blank" rel="noreferrer">${lbl}</a>`;
+        }
+        last = index + token.length;
+      }
+      if (last < converted.length) out += escapeHtmlForMathText(converted.slice(last));
+      return out.replace(/\n/g, "<br/>");
+    })
+    .join("<br/>");
+}
+
+function renderFormulaToHtmlString(value: string, display: boolean): string {
+  const cleaned = sanitizeMathForKatex(value);
+  try {
+    const html = katex.renderToString(cleaned, {
+      displayMode: display,
+      throwOnError: true,
+      strict: "ignore",
+      trust: false,
+      output: "htmlAndMathml",
+    });
+    return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="katex">${html}</span>`;
+  } catch {
+    try {
+      const mjxHtml = renderWithMathJax(cleaned, display);
+      if (!mjxHtml.includes('data-mml-node="merror"')) {
+        return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="mathjax">${mjxHtml}</span>`;
+      }
+    } catch {}
+    try {
+      const html = katex.renderToString(cleaned, {
+        displayMode: display,
+        throwOnError: false,
+        errorColor: "#b45309",
+        strict: "ignore",
+        trust: false,
+        output: "htmlAndMathml",
+      });
+      return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="katex">${html}</span>`;
+    } catch {
+      return `<code class="tex-unrendered">${escapeHtmlForMathText(value)}</code>`;
+    }
+  }
+}
+
+/**
+ * HS-05: Bộ render HTML chuỗi KaTeX dùng chung cho Digital SAT Bluebook Player,
+ * tái sử dụng 100% pipeline tách công thức của MathText (0 còn LaTeX thô).
+ */
+export function renderMathToHtmlString(rawInput: string, allowTables = true): string {
+  const source = normalizeLatexListEnvironmentsV34(String(rawInput ?? ""));
+  if (!source) return "";
+  const segments = splitTikzBlocks(source, allowTables);
+  return segments
+    .map((segment) => {
+      if (segment.kind === "math") {
+        return renderFormulaToHtmlString(segment.value, segment.display);
+      }
+      if (segment.kind === "table" && segment.table && segment.table.rows.length > 0) {
+        const [first, ...rest] = segment.table.rows;
+        const renderCellHtml = (cell: TexTableCell, tag: "th" | "td") => {
+          const spanAttrs = `${cell.colspan > 1 ? ` colspan="${cell.colspan}"` : ""}${cell.rowspan > 1 ? ` rowspan="${cell.rowspan}"` : ""}`;
+          const inner = renderMathToHtmlString(cell.content, false);
+          return `<${tag}${spanAttrs} class="tex-align-${cell.align}">${cell.bold ? `<strong>${inner}</strong>` : inner}</${tag}>`;
+        };
+        const thead = first ? `<thead><tr>${first.cells.map((c) => renderCellHtml(c, "th")).join("")}</tr></thead>` : "";
+        const tbody = rest.length
+          ? `<tbody>${rest.map((r) => `<tr>${r.cells.map((c) => renderCellHtml(c, "td")).join("")}</tr>`).join("")}</tbody>`
+          : "";
+        return `<div class="tex-table-wrap"><table class="tex-table">${thead}${tbody}</table></div>`;
+      }
+      if (segment.kind === "image") {
+        return `<span class="tex-image"><img src="${escapeHtmlForMathText(segment.value)}" alt="${escapeHtmlForMathText(segment.alt ?? "")}" loading="lazy" /></span>`;
+      }
+      if (segment.kind === "tikz") {
+        return `<pre class="tex-tikz-fallback">${escapeHtmlForMathText(segment.value)}</pre>`;
+      }
+      return renderInlineTextToHtmlString(segment.value);
+    })
+    .join("");
+}

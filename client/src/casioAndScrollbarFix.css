@@ -164,7 +164,31 @@
   .public-nav::-webkit-scrollbar { display: none; }
   .public-nav-link, .public-login-button { flex: none !important; }
   .public-nav .theme-toggle { margin-left: 2px !important; }
-  .page-scroll-top { width: 38px !important; height: 38px !important; right: 10px !important; bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important; font-size: 1.05rem !important; opacity: .94; }
+  .page-scroll-top { width: 38px !important; height: 38px !important; right: 10px !important; bottom: calc(var(--bottom-nav-h, 0px) + 14px) !important; font-size: 1.05rem !important; opacity: .94; }
   .sr-tripwire-hero { padding: 16px 14px !important; }
   .sr-tripwire-tag, .sr-tripwire-subtag { max-width: calc(100% - 44px); }
+}
+
+/* HS-07: Tự ẩn nút cuộn ↑ trong mọi phòng thi / trình học bài / khi đang mở khay Casio & co vừa CasioDrawer 88dvh ở màn thấp 360x640 */
+body.ht-casio-sheet-open .page-scroll-top,
+body:has(.exam-player, .public-exam, .dsat-shell, .dsat-bluebook-root, .lesson-study-player) .page-scroll-top {
+  display: none !important;
+}
+
+.casio-drawer {
+  max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px)) !important;
+}
+
+@media (max-width: 1023px) and (max-height: 700px) {
+  .casio-drawer {
+    max-height: 88dvh !important;
+  }
+  .casio-drawer-head {
+    padding: 4px 8px !important;
+    min-height: 34px !important;
+  }
+  .casio-subbar {
+    padding: 3px 8px !important;
+    min-height: 30px !important;
+  }
 }

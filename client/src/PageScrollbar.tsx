@@ -222,7 +222,7 @@ export function PageScrollbar() {
         onKeyDown={onKeyDown}
       />
     </div>
-    {showTop ? <button type="button" className="page-scroll-top" aria-label="Về đầu trang" title="Về đầu trang" onClick={() => { const target = getScroller(); target?.scrollTo({ top: 0, behavior: "smooth" }); }}>↑</button> : null}
+    {showTop && !(typeof window !== "undefined" && (/^\/(?:thi|e|digital-sat)\b/.test(window.location.pathname) || document.body.classList.contains("ht-casio-sheet-open"))) ? <button type="button" className="page-scroll-top" aria-label="Về đầu trang" title="Về đầu trang" onClick={() => { const target = getScroller(); target?.scrollTo({ top: 0, behavior: "smooth" }); }}>↑</button> : null}
     </>
   );
 }

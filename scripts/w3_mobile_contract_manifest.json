@@ -1,0 +1,26 @@
+{
+  "contractVersion": "v10.4.1-W3",
+  "mobileBaseCommit": "408108524eea0e0e249b19f5039119b8ac016cdc",
+  "mobileHideCommerce": true,
+  "forbiddenMatches": {
+    "vietQrJsxCount": 0,
+    "vndPriceLiteralCount": 0
+  },
+  "examTakeHasFriendlyErrorCard": true,
+  "teacherBankHasRetryAndApprovedSummary": true,
+  "taxonomySyncedWithWeb": true,
+  "files": {
+    "src/lib/api.ts": "7f77c8e445de26b80e90c7e462b92fd3c0002e7bc5c9a0b537d633fcbddcc1a1",
+    "src/lib/examTypeTaxonomy.ts": "5348e2fe34547c2e62cb9bb2cf346ad3943eb40a2aa2a068af1be12833668897",
+    "src/components/VietQrBox.tsx": "831c1b17d16afa991f74d49d79a7d6dc13b265530ec801578e250f11c6c36332",
+    "src/components/StudentPlusModal.tsx": "4bde6961b1ef4c4f5bff94f4bbf74c63e849384d704b40fe03a043a383cc2686",
+    "src/app/(teacher)/more.tsx": "92b252c183ec55af6c57e24bf545f927d21767357ec8b6d9b61feb54e11f25e5",
+    "src/app/(teacher)/orders.tsx": "8fe43921813f26dd9a7d2e6c791dd10493b3b12083f690cfdd73a85fc0b65307",
+    "src/app/(teacher)/payment.tsx": "0f5f4fbb1ab44333a712ca4c8f9b1084a4c0cc83179866c01febc4977f82ac0b",
+    "src/app/(teacher)/(tabs)/courses.tsx": "3667108f63307ec104509cf639f94c0d204f28ed05ceb933dbf9b17132b67fb3",
+    "src/app/(teacher)/course/[id].tsx": "558ebddf1bdde4fc5cace0718d86f2a8305ebe942453a077b0d1838466980f81",
+    "src/app/(teacher)/shuffle.tsx": "21c783c5b91b7f9d06bd94e9db0dd96b911c1303f286d9a91b6145bbe31caa85",
+    "src/app/(teacher)/bank.tsx": "e19f8168d739ee5b7bb40941e557561771a5e8fa1701aecf5358c7c3ea623c0e",
+    "src/app/(app)/exam/take/[token].tsx": "9246532fd127ac546f1aa70f8737cb83e21db9780a1daafb3b9e67d9c2c5853a"
+  }
+}

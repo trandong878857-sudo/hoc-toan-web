@@ -217,8 +217,8 @@ export const DEFAULT_EMAIL_CONFIG_V36: EmailConfigRowV36 = {
 // ============================================================================
 // PHẦN A: TƯỜNG LỬA CHỐNG XÂM NHẬP, CHUẨN HÓA ALIAS SEO 301 & CHỐNG SOFT-404
 // ============================================================================
-const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/de", "/diem-so", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-tran", "/ngan-hang", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
-const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/chinh-sach/", "/e/", "/embed/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thanh-toan/", "/thi/"];
+const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
+const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/chinh-sach/", "/digital-sat/", "/e/", "/embed/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thanh-toan/", "/thi/"];
 
 const SEO_301_ALIASES: Record<string, string> = {
   "/index.html": "/",
@@ -258,6 +258,10 @@ const SEO_PAGE_META: Record<string, { title: string; description: string }> = {
     title: "Luyện Bấm Máy Tính Casio fx-580VN X & fx-880BTG Thực Chiến — Học Gì Học Đi",
     description:
       "46 chuyên đề video bấm máy tính Casio fx-580VN X và fx-880BTG giải nhanh trắc nghiệm, mệnh đề Đúng/Sai và 4 ô Trả lời ngắn Toán 10–11–12.",
+  },
+  "/chinh-sach/bao-mat-du-lieu": {
+    title: "Chính Sách Bảo Mật & Bảo Vệ Dữ Liệu Cá Nhân — Học Gì Học Đi",
+    description: "Quy định thu thập, bảo mật và quyền của người học đối với dữ liệu cá nhân tại Hộ kinh doanh Học Gì Học Đi.",
   },
   "/chinh-sach/bao-ve-du-lieu-ca-nhan": {
     title: "Chính Sách Bảo Vệ Dữ Liệu Cá Nhân — Học Gì Học Đi",
