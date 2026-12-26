@@ -358,10 +358,60 @@ export function getComplianceIfInitialized(db: unknown): SiteComplianceConfig | 
   return rowToConfig(row);
 }
 
+const PLACEHOLDER_IDENTITY_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i;
+
+export function hasExplicitIdentityPlaceholder(cfg: SiteComplianceConfig): boolean {
+  const fields = [
+    cfg.legalName,
+    cfg.registrationNumber,
+    cfg.taxCode,
+    cfg.registeredAddress,
+    cfg.contactPhone,
+    cfg.contactEmail,
+    cfg.bankAccountHolder,
+  ];
+  return fields.some((v) => PLACEHOLDER_IDENTITY_RE.test(String(v ?? "")));
+}
+
+export function isPhase1SellerIdentityIncomplete(cfg: SiteComplianceConfig): boolean {
+  if (hasExplicitIdentityPlaceholder(cfg)) return true;
+  const required = [
+    cfg.legalName,
+    cfg.registrationNumber,
+    cfg.taxCode,
+    cfg.registeredAddress,
+    cfg.contactPhone,
+    cfg.contactEmail,
+    cfg.bankAccountNumber,
+    cfg.bankAccountHolder,
+  ];
+  return required.some((v) => String(v ?? "").trim().length < 2);
+}
+
+function isProductionLiveComplianceDb(db: unknown): boolean {
+  if (process.env.HGHD_ENFORCE_STRICT_LIVE_IDENTITY === "1") return true;
+  if (!db || typeof db !== "object") return false;
+  if (!tableExists(db, "system_identity")) return false;
+  const r = dbAll<{ db_role?: string }>(
+    db,
+    sql`SELECT db_role FROM system_identity WHERE id = 1 LIMIT 1`,
+  )[0];
+  return String(r?.db_role ?? "") === "production_live";
+}
+
 export function getSiteComplianceConfig(db: unknown): SiteComplianceConfig {
   ensureComplianceSchema(db);
   const row = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0];
-  return rowToConfig(row);
+  const cfg = rowToConfig(row);
+  // P0-6 Fail-closed: Trên Production (hoặc khi cấu hình chứa placeholder "Đang cập nhật"),
+  // nếu chưa điền đủ định danh pháp lý HKD Phase 1 thì tự động hạ hiệu lực xuống "review" (khóa tạo QR mới).
+  if (
+    cfg.commerceMode === "live" &&
+    (hasExplicitIdentityPlaceholder(cfg) || (isProductionLiveComplianceDb(db) && isPhase1SellerIdentityIncomplete(cfg)))
+  ) {
+    return { ...cfg, commerceMode: "review" };
+  }
+  return cfg;
 }
 
 export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfigPatch): SiteComplianceConfig {

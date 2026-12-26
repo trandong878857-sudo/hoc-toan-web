@@ -6,6 +6,12 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { extractRawSqliteFromDrizzle, hasSqliteTable, routeSepayIncomingWithSuspenseQuarantineDb } from "./policy/phase2IsolationV103";
+import {
+  decryptConfigEnvelopeV104,
+  encryptConfigEnvelopeV104,
+  resolveSafeCanonicalOriginV104,
+  verifyAndConsumeStepUpTicketV104Db,
+} from "./policy/approvedBankSql";
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
@@ -469,9 +475,7 @@ export function injectSeoCanonicalAndMetaIntoIndexHtml(
   req: Request,
   url: URL,
 ): string {
-  const fwdProto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim();
-  const fwdHost = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]?.trim();
-  const origin = fwdHost ? `${fwdProto || "https"}://${fwdHost}` : "https://hocgihocdi.online";
+  const origin = resolveSafeCanonicalOriginV104(req);
   const canonicalUrl = `${origin.replace(/\/+$/, "")}${url.pathname === "/" ? "/" : url.pathname}`;
   const isPrivateCheckout = url.pathname.startsWith("/thanh-toan");
   const pageMeta = isPrivateCheckout
@@ -1053,7 +1057,8 @@ export function getPaymentAndCheckoutConfigV36(db: unknown): SepaySecretConfigRo
       sql`SELECT config_json, updated_at FROM sepay_secret_config_v36 WHERE id = 1 LIMIT 1`,
     )[0];
     if (row?.config_json) {
-      const parsed = JSON.parse(row.config_json) as Partial<SepaySecretConfigRowV36>;
+      const plainConfigJson = decryptConfigEnvelopeV104(row.config_json);
+      const parsed = JSON.parse(plainConfigJson) as Partial<SepaySecretConfigRowV36>;
       return {
         ...base,
         ...parsed,
@@ -1125,11 +1130,12 @@ export function savePaymentAndCheckoutConfigV36(
 
   const now = Date.now();
   next.updatedAt = now;
+  const serializedCfg = encryptConfigEnvelopeV104(JSON.stringify(next));
   dbRun(
     db,
     sql`
       INSERT INTO sepay_secret_config_v36 (id, config_json, updated_at)
-      VALUES (1, ${JSON.stringify(next)}, ${now})
+      VALUES (1, ${serializedCfg}, ${now})
       ON CONFLICT(id) DO UPDATE SET
         config_json = excluded.config_json,
         updated_at = excluded.updated_at
@@ -2316,8 +2322,49 @@ export async function fulfillAnyOrderByCodeV36(
   txId: string,
   paidAmountVnd: number,
   paidVia: string,
+  opts?: { allowVerifiedManualOverride?: boolean },
 ): Promise<{ fulfilled: boolean; alreadyPaid: boolean; note: string; orderId: number | null }> {
   const cleanCode = orderCode.trim().toUpperCase();
+  const cleanTxId = String(txId ?? "").trim();
+  const allowManualZero = Boolean(opts?.allowVerifiedManualOverride);
+
+  // P0-4 Guard: Tuyệt đối cấm mở khóa đơn tự động khi số tiền <= 0 hoặc không hợp lệ!
+  if (!allowManualZero && (!Number.isFinite(paidAmountVnd) || paidAmountVnd <= 0)) {
+    return {
+      fulfilled: false,
+      alreadyPaid: false,
+      note: `V104_REJECT_ZERO_OR_NEGATIVE_AMOUNT: Từ chối duyệt tự động đơn ${cleanCode} với số tiền ${String(paidAmountVnd)}đ.`,
+      orderId: null,
+    };
+  }
+
+  // Khóa Idempotency trên tx_id của SePay: 1 giao dịch ngân hàng không bao giờ được mở 2 đơn khác nhau
+  dbRun(
+    db,
+    sql`CREATE TABLE IF NOT EXISTS sepay_processed_tx_v104 (
+      tx_id TEXT PRIMARY KEY NOT NULL,
+      order_code TEXT NOT NULL,
+      paid_amount_vnd INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    )`,
+  );
+  if (cleanTxId && !cleanTxId.startsWith("manual_")) {
+    const existingTx = dbAll<{ order_code: string }>(
+      db,
+      sql`SELECT order_code FROM sepay_processed_tx_v104 WHERE tx_id = ${cleanTxId} LIMIT 1`,
+    )[0];
+    if (existingTx) {
+      if (existingTx.order_code === cleanCode) {
+        return { fulfilled: true, alreadyPaid: true, note: `Giao dịch ${cleanTxId} đã được xử lý cho đơn ${cleanCode}.`, orderId: null };
+      }
+      return {
+        fulfilled: false,
+        alreadyPaid: false,
+        note: `V104_DUPLICATE_SEPAY_TX_ID: Giao dịch ${cleanTxId} đã gắn với đơn ${existingTx.order_code}, từ chối gắn trùng sang ${cleanCode}.`,
+        orderId: null,
+      };
+    }
+  }
 
   // 1) Đơn Khóa học / Bộ đề / Combo (bảng orders)
   if (tableExists(db, "orders")) {
@@ -2334,7 +2381,7 @@ export async function fulfillAnyOrderByCodeV36(
       if (ord.status === "paid") {
         return { fulfilled: true, alreadyPaid: true, note: `Đơn ${cleanCode} đã mở khóa trước đó.`, orderId: ord.id };
       }
-      if (paidAmountVnd > 0 && paidAmountVnd < ord.amount_vnd) {
+      if (!allowManualZero && (ord.amount_vnd <= 0 || paidAmountVnd < ord.amount_vnd)) {
         return {
           fulfilled: false,
           alreadyPaid: false,
@@ -2343,10 +2390,24 @@ export async function fulfillAnyOrderByCodeV36(
         };
       }
       const now = Date.now();
+      const updatedRes = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM orders WHERE id = ${ord.id} AND status = 'pending' LIMIT 1`,
+      )[0];
+      if (!updatedRes && ord.status !== "quarantined_unpaid_audit") {
+        return { fulfilled: false, alreadyPaid: false, note: `Đơn ${cleanCode} không ở trạng thái chờ thanh toán (${ord.status}).`, orderId: ord.id };
+      }
+      const safePaidVia = paidVia === "manual" ? "manual" : "sepay";
       dbRun(
         db,
-        sql`UPDATE orders SET status = 'paid', paid_via = ${paidVia}, updated_at = ${now} WHERE id = ${ord.id}`,
+        sql`UPDATE orders SET status = 'paid', paid_via = ${safePaidVia}, updated_at = ${now} WHERE id = ${ord.id}`,
       );
+      if (cleanTxId && !cleanTxId.startsWith("manual_")) {
+        dbRun(
+          db,
+          sql`INSERT OR IGNORE INTO sepay_processed_tx_v104 (tx_id, order_code, paid_amount_vnd, created_at) VALUES (${cleanTxId}, ${cleanCode}, ${Math.round(paidAmountVnd)}, ${now})`,
+        );
+      }
       await fulfillShowroomOrderSideEffects(db, ord.id, null, now);
 
       // Nếu học sinh đã đăng ký yêu cầu xuất Hóa đơn điện tử cho đơn này thì tự phát hành bản nháp/hóa đơn
@@ -2387,9 +2448,9 @@ export async function fulfillAnyOrderByCodeV36(
   // 2) Đơn nạp lượt Trộn đề Giáo viên
   const ownerBank = resolveUnifiedOwnerBank(db);
   try {
-    if (paidAmountVnd <= 0) {
+    if (allowManualZero && paidAmountVnd <= 0) {
       adminMarkShuffleOrderPaid(db, cleanCode);
-      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt đơn nạp lượt Trộn đề ${cleanCode}.`, orderId: null };
+      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt thủ công (Step-Up) đơn nạp lượt Trộn đề ${cleanCode}.`, orderId: null };
     }
     const shRes = tryFulfillSepayShuffleOrder(db, {
       orderCode: cleanCode,
@@ -2423,9 +2484,9 @@ export async function fulfillAnyOrderByCodeV36(
 
   // 3) Đơn Học sinh Plus
   try {
-    if (paidAmountVnd <= 0) {
+    if (allowManualZero && paidAmountVnd <= 0) {
       adminMarkStudentPlusOrderPaid(db, cleanCode);
-      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt đơn Học sinh Plus ${cleanCode}.`, orderId: null };
+      return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt thủ công (Step-Up) đơn Học sinh Plus ${cleanCode}.`, orderId: null };
     }
     const plRes = tryFulfillSepayStudentPlusOrder(db, {
       orderCode: cleanCode,
@@ -3487,9 +3548,39 @@ export async function handleOwnerCmsApiV35(
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const logId = Number(body.logId ?? 0);
     const orderCode = String(body.orderCode ?? "").trim().toUpperCase();
+    const stepUpTicket = String(body.stepUpTicket ?? req.headers.get("x-step-up-ticket") ?? "").trim();
     if (!orderCode) return jsonResp({ error: "Hãy chọn hoặc nhập Mã đơn hàng cần mở khóa." }, 400);
 
-    const outcome = await fulfillAnyOrderByCodeV36(db, orderCode, `manual_log_${logId || Date.now()}`, 0, "sepay_manual_match");
+    let verifiedLogAmount = 0;
+    let matchedTxId = `manual_log_${logId || Date.now()}`;
+    if (logId > 0 && tableExists(db, "sepay_webhook_forensic_logs_v36")) {
+      const fLog = dbAll<{ amount_vnd: number; sepay_tx_id: string; transfer_type: string }>(
+        db,
+        sql`SELECT COALESCE(amount_vnd, 0) AS amount_vnd, COALESCE(sepay_tx_id, '') AS sepay_tx_id, COALESCE(transfer_type, 'in') AS transfer_type FROM sepay_webhook_forensic_logs_v36 WHERE id = ${logId} LIMIT 1`,
+      )[0];
+      if (fLog && fLog.transfer_type === "in") {
+        verifiedLogAmount = Number(fLog.amount_vnd ?? 0);
+        if (fLog.sepay_tx_id) matchedTxId = fLog.sepay_tx_id;
+      }
+    }
+
+    let allowVerifiedManualOverride = false;
+    if (verifiedLogAmount <= 0) {
+      const stepCheck = verifyAndConsumeStepUpTicketV104Db(db, stepUpTicket, "manual_zero_override");
+      if (!stepCheck.ok) {
+        return jsonResp({ error: stepCheck.message, code: stepCheck.code }, 403);
+      }
+      allowVerifiedManualOverride = true;
+    }
+
+    const outcome = await fulfillAnyOrderByCodeV36(
+      db,
+      orderCode,
+      matchedTxId,
+      verifiedLogAmount,
+      allowVerifiedManualOverride ? "manual" : "sepay",
+      { allowVerifiedManualOverride },
+    );
     if (!outcome.fulfilled && !outcome.alreadyPaid) {
       return jsonResp({ error: outcome.note }, 400);
     }
@@ -4916,8 +5007,13 @@ export async function handleOwnerCmsApiV35(
     return jsonResp({ ok: true });
   }
 
-  // 16) download-db-backup
+  // 16) download-db-backup (Bắt buộc Step-Up T2 vé ký số còn hạn — ADM-12 / P0-3)
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/download-db-backup") {
+    const stepTicket = req.headers.get("x-step-up-ticket") ?? url.searchParams.get("stepUpTicket");
+    const stepCheck = verifyAndConsumeStepUpTicketV104Db(db, stepTicket, "download_db_backup");
+    if (!stepCheck.ok) {
+      return jsonResp({ ok: false, code: stepCheck.code, error: stepCheck.message }, 403);
+    }
     try {
       dbRun(db, sql`PRAGMA wal_checkpoint(PASSIVE)`);
     } catch {}

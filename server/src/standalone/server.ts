@@ -27,6 +27,7 @@ import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreproces
 import { initRuntime, makeCtx } from "./ctx";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
 import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
+import { auditAndRemediatePostExposureW1Db } from "../policy/approvedBankSql";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
@@ -126,6 +127,25 @@ ensureFeedbackAndSchoolExamsSchema(rt.db);
 ensureVideoFeedSchema(rt.db);
 ensureCommercialShowroomSchema(rt.db);
 ensureV34SchemaAndHygiene(rt.db);
+
+const sepayPollerHealth = {
+  enabled: process.env.DISABLE_SEPAY_POLLER !== "1",
+  totalRuns: 0,
+  consecutiveFailures: 0,
+  lastRunAtMs: null as number | null,
+  lastSuccessAtMs: null as number | null,
+  lastError: null as string | null,
+};
+
+let w1BootRemediationSummary: ReturnType<typeof auditAndRemediatePostExposureW1Db> | null = null;
+if (process.env.HGHD_SKIP_BOOT_W1_AUDIT !== "1") {
+  try {
+    w1BootRemediationSummary = auditAndRemediatePostExposureW1Db(rt.sqlite as any);
+  } catch (err) {
+    console.error("[v10.4-w1] Lỗi chạy post-exposure audit lúc khởi động:", err);
+  }
+}
+
 void fulfillAnyOrderByCodeV36;
 schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR);
 seedFormulaCards(rt.db);
@@ -484,7 +504,8 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
       headers: {
         ...BASE_SECURITY_HEADERS,
         "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-cache",
+        "cache-control": "no-cache, no-store, must-revalidate",
+        "vary": "Host",
       },
     });
   }
@@ -1650,7 +1671,14 @@ const server = Bun.serve({
       return json({ sealed: hostSealController.isSealed(), status: hostSealController.isSealed() ? "SEALED_WAITING_KEYS" : "READY" }, hostSealController.isSealed() ? 503 : 200);
     }
     if (req.method === "GET" && pathname === "/health/obligations-status") {
-      return json(mandatoryObligationScheduler.getHealthSnapshot(), 200);
+      return json(
+        {
+          ...mandatoryObligationScheduler.getHealthSnapshot(),
+          sepayPoller: sepayPollerHealth,
+          w1BootRemediation: w1BootRemediationSummary,
+        },
+        200,
+      );
     }
     if (pathname === "/auth/webauthn/approve-challenge" && req.method === "POST") {
       if (hostSealController.isSealed()) return json({ error: "SEALED_WAITING_KEYS" }, 503);
@@ -1899,14 +1927,22 @@ if (process.env.DISABLE_EXAM_NEWS_RSS !== "1") {
 // Đối soát bù giao dịch SePay tự động sau khi máy chủ mất điện / rớt mạng (SePay Catch-up Poller).
 if (process.env.DISABLE_SEPAY_POLLER !== "1") {
   const runSepayCatchUp = async () => {
+    sepayPollerHealth.totalRuns += 1;
+    sepayPollerHealth.lastRunAtMs = Date.now();
     try {
       const ctx = makeCtx(rt, { kind: "local", isOwner: true });
       const res = await reconcilePendingOrdersWithSepayApi(ctx);
+      sepayPollerHealth.consecutiveFailures = 0;
+      sepayPollerHealth.lastSuccessAtMs = Date.now();
+      sepayPollerHealth.lastError = null;
       if (res.ran && res.fulfilledCount > 0) {
         console.log(`[sepay-poller] Đã đối soát bù thành công ${res.fulfilledCount} đơn hàng chờ.`);
       }
     } catch (err) {
-      console.warn(`[sepay-poller] Lỗi đối soát bù:`, err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      sepayPollerHealth.consecutiveFailures += 1;
+      sepayPollerHealth.lastError = msg;
+      console.error(`[sepay-poller] Lỗi đối soát bù (lần liên tiếp #${sepayPollerHealth.consecutiveFailures}):`, msg);
     }
   };
   const sepayInitTimer = setTimeout(() => {

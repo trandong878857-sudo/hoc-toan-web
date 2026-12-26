@@ -939,11 +939,13 @@ function buildQuickCheckDeck(
 
   // 2. Supplement up to 2 cards from level-1 bank_questions ONLY when formula_cards has < 2 cards
   if (deck.length < 2 && ctx.bankLesson && tableExists(db, "bank_questions")) {
+    const deckBqCols = getTableColumns(db, "bank_questions");
+    const deckAuditCond = deckBqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
     const bqRows = db
       .prepare(
         `SELECT id, prompt_tex, options_json, answer_tex, explanation_tex
          FROM bank_questions
-         WHERE grade = ? AND lesson = ? AND question_type = 'multiple_choice' AND COALESCE(level, 1) <= 2
+         WHERE grade = ? AND lesson = ? AND question_type = 'multiple_choice' AND COALESCE(level, 1) <= 2 ${deckAuditCond}
          ORDER BY COALESCE(level, 1) ASC, id ASC
          LIMIT ?`
       )
@@ -1041,10 +1043,11 @@ function loadLessonExercisesForTier(
       ? "AND (status IS NULL OR status NOT IN ('quarantined', 'deleted', 'rejected'))"
       : "";
     const nonTwinFilter = hasParentCol ? "AND parent_question_id IS NULL" : "";
+    const auditFilter = bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
     const rows = db
       .prepare(
         `SELECT * FROM bank_questions
-         WHERE grade = ? AND lesson = ? ${statusFilter} ${nonTwinFilter}
+         WHERE grade = ? AND lesson = ? ${statusFilter} ${nonTwinFilter} ${auditFilter}
          ORDER BY COALESCE(level, 2) ASC, id ASC
          LIMIT 60`
       )
@@ -2201,6 +2204,7 @@ export function createLessonStudyPlayerActions(
 
       const bqCols = getTableColumns(db, "bank_questions");
       const hasParentCol = bqCols.has("parent_question_id");
+      const twinAuditCond = bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
       const excludeSet = new Set<number>([
         baseId,
         ...(input.excludeIds ?? []).map((n) => Number(n)),
@@ -2217,7 +2221,7 @@ export function createLessonStudyPlayerActions(
         const candidates = db
           .prepare(
             `SELECT * FROM bank_questions
-             WHERE parent_question_id = ? OR id = ?
+             WHERE (parent_question_id = ? OR id = ?) ${twinAuditCond}
              ORDER BY id ASC
              LIMIT 10`
           )
@@ -2232,7 +2236,7 @@ export function createLessonStudyPlayerActions(
         const siblings = db
           .prepare(
             `SELECT * FROM bank_questions
-             WHERE grade = ? AND lesson = ? AND question_type = ?
+             WHERE grade = ? AND lesson = ? AND question_type = ? ${twinAuditCond}
              ORDER BY ABS(COALESCE(level, 2) - ?) ASC, id DESC
              LIMIT 25`
           )

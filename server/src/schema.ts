@@ -378,6 +378,7 @@ export const bankQuestions = sqliteTable("bank_questions", {
   externalCode: text("external_code").unique(),
   // Tham chiếu 0, 1 hoặc nhiều Bài tập nền bấm máy SGK (mảng JSON mã code trong bảng casio_skills).
   casioSkillCodes: text("casio_skill_codes").notNull().default("[]"),
+  auditCount: integer("audit_count").notNull().default(2),
   ownerId: integer("owner_id").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),

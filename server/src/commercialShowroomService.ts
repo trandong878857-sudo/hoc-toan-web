@@ -8,6 +8,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
+import { hasBankAuditCountColumn } from "./policy/approvedBankSql";
 import {
   resolveFallbackPreviewQuestionsForTarget,
   cleanLivingDdgvtTitle,
@@ -1335,11 +1336,58 @@ export function createShowroomOrder(
 
   const rawClaimToken = randomBytes(24).toString("hex");
   const claimTokenHash = sha256HexSync(rawClaimToken);
-  const orderCode = generateShowroomOrderCode(db);
-  const expiresAtMs = now + 24 * 3_600_000;
+  const bundleIdNullable = quote.targetKind === "bundle" ? quote.targetId : null;
   const gradeClean = ["10", "11", "12"].includes((opts.buyerGrade ?? "").trim())
     ? (opts.buyerGrade ?? "12").trim()
     : "12";
+
+  // P0-4 Idempotency: Tái sử dụng đơn pending còn hạn của cùng (học viên, gói, số tiền) tránh đẻ cặp đơn trùng (#10 pending / #11 paid)
+  const reusablePending = dbAll<{ id: number; order_code: string; expires_at: number }>(
+    db,
+    sql`
+      SELECT id, order_code, expires_at
+        FROM orders
+       WHERE status = 'pending'
+         AND lower(learner_email) = ${learnerEmail}
+         AND course_id = ${anchorCourseId}
+         AND amount_vnd = ${quote.finalAmountVnd}
+         AND COALESCE(bundle_id, 0) = ${bundleIdNullable ?? 0}
+         AND COALESCE(is_duo_order, 0) = ${quote.isDuoOrder ? 1 : 0}
+         AND COALESCE(expires_at, 0) > ${now + 5 * 60_000}
+       ORDER BY id DESC
+       LIMIT 1
+    `,
+  )[0];
+
+  if (reusablePending && reusablePending.order_code) {
+    dbRun(
+      db,
+      sql`UPDATE orders SET claim_token_hash = ${claimTokenHash}, learner_name = ${learnerName}, buyer_grade = ${gradeClean}, updated_at = ${now} WHERE id = ${reusablePending.id}`,
+    );
+    const bankReuse = resolveUnifiedOwnerBank(db);
+    const qrReuse = bankReuse.configured
+      ? buildVietQrPayload({
+          bin: bankReuse.bankBin,
+          accountNumber: bankReuse.accountNumber,
+          amount: quote.finalAmountVnd,
+          purpose: reusablePending.order_code,
+        })
+      : null;
+    return {
+      orderId: reusablePending.id,
+      orderCode: reusablePending.order_code,
+      amountVnd: quote.finalAmountVnd,
+      status: "pending",
+      expiresAtMs: Number(reusablePending.expires_at),
+      claimToken: rawClaimToken,
+      quote,
+      bank: bankReuse,
+      qrPayload: qrReuse,
+    };
+  }
+
+  const orderCode = generateShowroomOrderCode(db);
+  const expiresAtMs = now + 24 * 3_600_000;
 
   dbRun(
     db,
@@ -2269,6 +2317,7 @@ export function getShowroomInstantPreview(
           FROM generated_exam_questions geq
           INNER JOIN bank_questions bq ON bq.id = geq.bank_question_id
           WHERE geq.exam_id = ${slot.generated_exam_id}
+            AND (${hasBankAuditCountColumn(db) ? sql`COALESCE(bq.audit_count, 2) >= 2` : sql`1 = 1`})
           ORDER BY geq.position ASC
           LIMIT 120
         `,
@@ -2475,6 +2524,7 @@ export function getShowroomInstantPreview(
               FROM lesson_bank_items lbi
               INNER JOIN bank_questions bq ON bq.id = lbi.bank_question_id
               WHERE lbi.lesson_id = ${firstLesson.id}
+                AND (${hasBankAuditCountColumn(db) ? sql`COALESCE(bq.audit_count, 2) >= 2` : sql`1 = 1`})
               ORDER BY lbi.position ASC
               LIMIT 5
             `,
@@ -2692,6 +2742,7 @@ export function getCourseCommercialWorkspace(
           FROM lesson_bank_items lbi
           INNER JOIN bank_questions bq ON bq.id = lbi.bank_question_id
           WHERE lbi.lesson_id = ${les.id}
+            AND (${hasBankAuditCountColumn(db) ? sql`COALESCE(bq.audit_count, 2) >= 2` : sql`1 = 1`})
           ORDER BY lbi.position ASC, lbi.id ASC
         `,
       );

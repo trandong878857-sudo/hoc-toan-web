@@ -11,6 +11,7 @@ import {
   upsertEnrollmentForGrantOrCode,
 } from "./offlineClassGrantService";
 import { VERIFIED_SGK_VIDEO_COUNTS } from "./showroomV2MigrationAndPreviews";
+import { approvedBankQuestionWhereSql, isApprovedBankQuestionRow } from "./policy/approvedBankSql";
 import { randomBytes } from "node:crypto";
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
 import {
@@ -7540,6 +7541,7 @@ async function loadValidSwapCandidates(ctx: Ctx, target: SwapTarget, usedIds: Se
     eq(schema.bankQuestions.questionType, target.current.questionType),
     eq(schema.bankQuestions.level, target.current.level),
     eq(schema.bankQuestions.status, "approved"),
+    approvedBankQuestionWhereSql(),
     inArray(schema.bankQuestions.ownerId, [...new Set([0, target.exam.ownerId, target.acting.teacherId])]),
   )).orderBy(asc(schema.bankQuestions.id));
   return pool.filter((item) => !usedIds.has(item.id) && (item.ownerId !== 0 || item.visibility === "public" || target.exam.ownerId === 0)).flatMap((item) => {
@@ -7560,6 +7562,7 @@ async function loadNearSwapCandidates(ctx: Ctx, target: SwapTarget, usedIds: Set
     eq(schema.bankQuestions.lesson, target.current.lesson),
     eq(schema.bankQuestions.questionType, target.current.questionType),
     eq(schema.bankQuestions.status, "approved"),
+    approvedBankQuestionWhereSql(),
     inArray(schema.bankQuestions.ownerId, [...new Set([0, target.exam.ownerId, target.acting.teacherId])]),
   )).orderBy(asc(schema.bankQuestions.id));
   const near = pool.filter((item) => item.level !== target.current.level && !usedIds.has(item.id) && (item.ownerId !== 0 || item.visibility === "public" || target.exam.ownerId === 0)).flatMap((item) => {
@@ -9081,10 +9084,30 @@ async function createOneActivationCode(ctx: Ctx, courseId: number): Promise<{ id
     plain = randomActivationCode();
     hash = await sha256Hex(normalizeActivationCode(plain));
   }
-  const [inserted] = await db.insert(schema.activationCodes).values({ courseId, codeHash: hash, codePlain: plain }).returning({ id: schema.activationCodes.id });
+  const [inserted] = await db.insert(schema.activationCodes).values({ courseId, codeHash: hash, codePlain: "" }).returning({ id: schema.activationCodes.id });
   if (!inserted) throw new Error("Không tạo được mã kích hoạt.");
+  rememberEphemeralActivationPlain(inserted.id, plain);
   return { id: inserted.id, plain };
 }
+
+// Bộ đệm RAM ngắn hạn (tuyệt đối KHÔNG ghi xuống SQLite app.db) chỉ phục vụ trả lại mã vừa cấp trong cùng phiên tiến trình.
+const ephemeralActivationPlainById = new Map<number, string>();
+function rememberEphemeralActivationPlain(codeId: number, plain: string): void {
+  if (ephemeralActivationPlainById.size >= 500) {
+    const oldest = ephemeralActivationPlainById.keys().next().value;
+    if (oldest !== undefined) ephemeralActivationPlainById.delete(oldest);
+  }
+  ephemeralActivationPlainById.set(codeId, plain);
+}
+function resolveIssuedActivationPlain(codeId: number | null | undefined, dbCodePlain: string | null | undefined): string | null {
+  if (dbCodePlain && dbCodePlain.trim().length > 0) return dbCodePlain;
+  if (codeId && ephemeralActivationPlainById.has(codeId)) return ephemeralActivationPlainById.get(codeId) ?? null;
+  return null;
+}
+
+// Bộ đệm vân tay trùng lặp đề bài theo (tổng dòng + max updatedAt) để listQuestionBank phản hồi < 30ms thay vì 4.611ms.
+let cachedBankDupSignature = "";
+let cachedBankDupMap = new Map<number, number>();
 
 /**
  * Cấp mã cho một đơn đã trả tiền (dùng chung cho giáo viên xác nhận tay
@@ -9104,7 +9127,7 @@ async function fulfillOrderPaid(
   const db = ctx.db<typeof schema>();
   if (order.status === "paid" && order.activationCodeId) {
     const [row] = await db.select({ codePlain: schema.activationCodes.codePlain }).from(schema.activationCodes).where(eq(schema.activationCodes.id, order.activationCodeId)).limit(1);
-    return { activationCode: row?.codePlain ?? null, alreadyPaid: true };
+    return { activationCode: resolveIssuedActivationPlain(order.activationCodeId, row?.codePlain), alreadyPaid: true };
   }
   // Đánh dấu đã trả trước (chỉ thành công khi đơn còn chờ) rồi mới tạo mã.
   const [updated] = await db.update(schema.orders).set({
@@ -9116,7 +9139,7 @@ async function fulfillOrderPaid(
     const [fresh] = await db.select().from(schema.orders).where(eq(schema.orders.id, order.id)).limit(1);
     if (fresh?.activationCodeId) {
       const [row] = await db.select({ codePlain: schema.activationCodes.codePlain }).from(schema.activationCodes).where(eq(schema.activationCodes.id, fresh.activationCodeId)).limit(1);
-      return { activationCode: row?.codePlain ?? null, alreadyPaid: true };
+      return { activationCode: resolveIssuedActivationPlain(fresh.activationCodeId, row?.codePlain), alreadyPaid: true };
     }
     return { activationCode: null, alreadyPaid: true };
   }
@@ -9206,7 +9229,7 @@ async function orderCheckoutResponse(
   let activationCode: string | null = null;
   if (order.status === "paid" && order.activationCodeId) {
     const [row] = await db.select({ codePlain: schema.activationCodes.codePlain }).from(schema.activationCodes).where(eq(schema.activationCodes.id, order.activationCodeId)).limit(1);
-    activationCode = row?.codePlain ?? null;
+    activationCode = resolveIssuedActivationPlain(order.activationCodeId, row?.codePlain);
   }
   let sepayPgCheckout: ReturnType<typeof buildSepayPgCheckout> = null;
   if (order.orderCode && order.status === "pending") {
@@ -10048,7 +10071,7 @@ async function findAdaptiveDrill(
     const byId = new Map(questions.map((row) => [row.id, row]));
     for (const id of metaIds) {
       const row = byId.get(id);
-      if (row) pushBankQuestion(row, row.level);
+      if (row && isApprovedBankQuestionRow(row)) pushBankQuestion(row, row.level);
     }
   }
   // Dự phòng khi meta có < 3 câu: truy vấn trực tiếp bank_questions cùng grade + lesson (ưu tiên câu chưa làm đúng).
@@ -10074,6 +10097,7 @@ async function findAdaptiveDrill(
           eq(schema.bankQuestions.questionType, "multiple_choice"),
           eq(schema.bankQuestions.status, "approved"),
           eq(schema.bankQuestions.visibility, "public"),
+          approvedBankQuestionWhereSql(),
           fallbackLesson.endsWith("%")
             ? like(schema.bankQuestions.lesson, fallbackLesson)
             : eq(schema.bankQuestions.lesson, fallbackLesson),
@@ -11548,16 +11572,24 @@ export const Actions = {
         status: schema.orders.status, createdAt: schema.orders.createdAt,
         orderCode: schema.orders.orderCode, expiresAt: schema.orders.expiresAt,
         claimedPaidAt: schema.orders.claimedPaidAt, paidVia: schema.orders.paidVia,
+        activationCodeId: schema.orders.activationCodeId,
         activationCode: schema.activationCodes.codePlain,
       };
-      // Lọc theo chủ khóa học: giáo viên ngoài chỉ thấy đơn của khóa mình
-      // (nối orders → courses, so courses.ownerId với teacherId của
-      // người gọi); chủ sở hữu (teacherId 0) thấy tất cả.
+      // Lọc theo chủ khóa học và chỉ lấy đơn hợp lệ (pending | paid) để các đơn đã cách ly/đóng trùng (quarantined_unpaid_audit / expired_duplicate) không làm vỡ schema Zod.
       const rows = acting.isOwner
-        ? await db.select(columns).from(schema.orders).innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id)).leftJoin(schema.activationCodes, eq(schema.activationCodes.id, schema.orders.activationCodeId)).orderBy(desc(schema.orders.createdAt))
+        ? await db.select(columns).from(schema.orders).innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id)).leftJoin(schema.activationCodes, eq(schema.activationCodes.id, schema.orders.activationCodeId)).where(inArray(schema.orders.status, ["pending", "paid"])).orderBy(desc(schema.orders.createdAt))
         : await db.select(columns).from(schema.orders).innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id)).leftJoin(schema.activationCodes, eq(schema.activationCodes.id, schema.orders.activationCodeId))
-            .where(eq(schema.courses.ownerId, acting.teacherId)).orderBy(desc(schema.orders.createdAt));
-      return { orders: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt?.toISOString() ?? null, claimedPaidAt: row.claimedPaidAt?.toISOString() ?? null })) };
+            .where(and(eq(schema.courses.ownerId, acting.teacherId), inArray(schema.orders.status, ["pending", "paid"]))).orderBy(desc(schema.orders.createdAt));
+      return {
+        orders: rows.map(({ activationCodeId, ...row }) => ({
+          ...row,
+          paidVia: (row.paidVia === "manual" ? "manual" : "sepay") as "manual" | "sepay",
+          activationCode: resolveIssuedActivationPlain(activationCodeId, row.activationCode),
+          createdAt: row.createdAt.toISOString(),
+          expiresAt: row.expiresAt?.toISOString() ?? null,
+          claimedPaidAt: row.claimedPaidAt?.toISOString() ?? null,
+        })),
+      };
     },
   }),
 
@@ -12922,7 +12954,7 @@ export const Actions = {
       return {
         codes: rows.map((row) => ({
           id: row.id,
-          code: row.codePlain,
+          code: resolveIssuedActivationPlain(row.id, row.codePlain) ?? "",
           status: row.disabled ? "disabled" as const : row.usedByStudentId ? "used" as const : "unused" as const,
           usedByName: row.usedByStudentId ? (row.usedByName ?? "Học sinh đã bị xóa") : null,
           usedAt: row.usedAt ? row.usedAt.toISOString() : null,
@@ -14901,16 +14933,27 @@ export const Actions = {
       for (const lesson of lessonCatalog) chapterByLesson.set(`${lesson.grade}\u0000${lesson.title}`, effectiveChapter(lesson.grade, lesson.title, lesson.chapter));
       // Hàng "nhẹ" chỉ gồm các cột cần cho đếm/lọc/tìm — không kéo lời giải
       // và phương án đầy đủ của hàng nghìn câu lên chỉ để đếm số lượng.
+      const needFullTextScan = args.search.trim().length > 0;
       const lightSelect = {
         id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
         questionType: schema.bankQuestions.questionType, level: schema.bankQuestions.level, status: schema.bankQuestions.status,
         visibility: schema.bankQuestions.visibility, updatedAt: schema.bankQuestions.updatedAt,
-        promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, tags: schema.bankQuestions.tags,
+        promptTex: needFullTextScan ? schema.bankQuestions.promptTex : sql<string>`''`,
+        optionsJson: needFullTextScan ? schema.bankQuestions.optionsJson : sql<string>`'[]'`,
+        tags: schema.bankQuestions.tags,
       };
       const lightRows = acting.isOwner
         ? await db.select(lightSelect).from(schema.bankQuestions).orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id))
         : await db.select(lightSelect).from(schema.bankQuestions)
-          .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))))
+          .where(or(
+            eq(schema.bankQuestions.ownerId, acting.teacherId),
+            and(
+              eq(schema.bankQuestions.ownerId, 0),
+              eq(schema.bankQuestions.status, "approved"),
+              eq(schema.bankQuestions.visibility, "public"),
+              approvedBankQuestionWhereSql(),
+            ),
+          ))
           .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id));
       const videoRows = acting.isOwner
         ? await db.select({
@@ -14993,22 +15036,39 @@ export const Actions = {
       const attemptStats = await bankQuestionAttemptStats(ctx, pageIds);
       // Trùng lặp NGUYÊN VĂN trong toàn ngân hàng (so theo đề đã chuẩn hoá
       // — rẻ, O(n)); trùng gần đúng (≥90%) vẫn chỉ báo ở lúc lưu câu mới.
-      const duplicateOf = new Map<number, number>();
-      {
-        const idsByText = new Map<string, number[]>();
-        for (const item of lightRows) {
-          const key = normalizedPromptForDuplicate(item.promptTex).text;
-          if (key.length < 12) continue;
-          const bucket = idsByText.get(key) ?? [];
-          bucket.push(item.id);
-          idsByText.set(key, bucket);
+      let duplicateOf = new Map<number, number>();
+      if (acting.isOwner && pageRows.length > 0) {
+        let maxTs = 0;
+        for (const r of lightRows) {
+          const t = r.updatedAt.getTime();
+          if (t > maxTs) maxTs = t;
         }
-        for (const ids of idsByText.values()) {
-          if (ids.length < 2) continue;
-          for (const id of ids) {
-            const other = ids.find((candidate) => candidate !== id);
-            if (other !== undefined) duplicateOf.set(id, other);
+        const sig = `${lightRows.length}:${maxTs}`;
+        if (sig === cachedBankDupSignature) {
+          duplicateOf = cachedBankDupMap;
+        } else {
+          const promptRows = needFullTextScan
+            ? lightRows.map((r) => ({ id: r.id, promptTex: r.promptTex }))
+            : await db.select({ id: schema.bankQuestions.id, promptTex: schema.bankQuestions.promptTex }).from(schema.bankQuestions);
+          const nextDup = new Map<number, number>();
+          const idsByText = new Map<string, number[]>();
+          for (const item of promptRows) {
+            const key = normalizedPromptForDuplicate(item.promptTex).text;
+            if (key.length < 12) continue;
+            const bucket = idsByText.get(key) ?? [];
+            bucket.push(item.id);
+            idsByText.set(key, bucket);
           }
+          for (const ids of idsByText.values()) {
+            if (ids.length < 2) continue;
+            for (const id of ids) {
+              const other = ids.find((candidate) => candidate !== id);
+              if (other !== undefined) nextDup.set(id, other);
+            }
+          }
+          cachedBankDupSignature = sig;
+          cachedBankDupMap = nextDup;
+          duplicateOf = nextDup;
         }
       }
       // 4 số mỗi bài học: câu hỏi công khai/riêng + video công khai/riêng.
@@ -15573,7 +15633,7 @@ export const Actions = {
       // Pool chung: câu của chủ ma trận + câu kho chung (ownerId = 0)
       // đã duyệt và công khai. Câu riêng tư của kho chung không bốc.
       const poolOwnerIds = [...new Set([0, matrix.ownerId, acting.teacherId])];
-      const allQuestions = (await db.select().from(schema.bankQuestions).where(and(eq(schema.bankQuestions.grade, matrix.grade), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.ownerId, poolOwnerIds))))
+      const allQuestions = (await db.select().from(schema.bankQuestions).where(and(eq(schema.bankQuestions.grade, matrix.grade), eq(schema.bankQuestions.status, "approved"), approvedBankQuestionWhereSql(), inArray(schema.bankQuestions.ownerId, poolOwnerIds))))
         .filter((item) => item.ownerId !== 0 || item.visibility === "public" || matrix.ownerId === 0);
       // Cổng chuẩn hoá trước sinh đề: chỉ câu ĐÃ DUYỆT và đạt chuẩn nhất
       // quán mới được bốc (bản nháp vẫn bị loại như trước). Câu lỗi bị loại
@@ -20446,7 +20506,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           if (slot.total > 0 && slot.explained === slot.total) fullyExplainedExamCount += 1;
         }
       }
-      const [bank] = await db.select({ c: count() }).from(schema.bankQuestions).where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")));
+      const [bank] = await db.select({ c: count() }).from(schema.bankQuestions).where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"), approvedBankQuestionWhereSql()));
       return { examCount: exams.length, questionCount, bankQuestionCount: bank?.c ?? 0, fullyExplainedExamCount, explainedQuestionCount, byType };
     },
   }),
@@ -20506,7 +20566,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
         .where(isApprovedPublicLibraryExamCond());
       const [bankQuestions] = await db.select({ c: count() }).from(schema.bankQuestions)
-        .where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")));
+        .where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"), approvedBankQuestionWhereSql()));
       const [publishedCourses] = await db.select({ c: count() }).from(schema.courses)
         .where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0)));
       const [lessonVideos] = await db.select({ c: count() }).from(schema.lessons)
@@ -22782,7 +22842,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             const byId = new Map(qRows.map((r) => [r.id, r]));
             for (const cid of candidateIds) {
               const r = byId.get(cid);
-              if (r && r.visibility === "public") pushRow(r);
+              if (r && r.visibility === "public" && isApprovedBankQuestionRow(r)) pushRow(r);
             }
           }
         }
@@ -22796,6 +22856,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               eq(schema.bankQuestions.questionType, "multiple_choice"),
               eq(schema.bankQuestions.status, "approved"),
               eq(schema.bankQuestions.visibility, "public"),
+              approvedBankQuestionWhereSql(),
               lNum !== null ? like(schema.bankQuestions.lesson, `Bài ${lNum}%`) : eq(schema.bankQuestions.lesson, srcLesson),
             ))
             .limit(200);
@@ -26671,6 +26732,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               and(
                 eq(schema.bankQuestions.status, "approved"),
                 eq(schema.bankQuestions.visibility, "public"),
+                approvedBankQuestionWhereSql(),
               ),
             );
           const gradeBank = bankPoolAll.filter((q) => gradeOfBankGrade(q.grade) === grade);
@@ -26845,6 +26907,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           and(
             eq(schema.bankQuestions.status, "approved"),
             eq(schema.bankQuestions.visibility, "public"),
+            approvedBankQuestionWhereSql(),
           ),
         );
       const gradeBankOnly = allApprovedBank.filter((q) => gradeOfBankGrade(q.grade) === grade);
@@ -27339,6 +27402,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           and(
             eq(schema.bankQuestions.status, "approved"),
             eq(schema.bankQuestions.visibility, "public"),
+            approvedBankQuestionWhereSql(),
           ),
         );
       const bankCountByChapter = new Map<number, number>();
@@ -27699,6 +27763,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           and(
             eq(schema.bankQuestions.status, "approved"),
             eq(schema.bankQuestions.visibility, "public"),
+            approvedBankQuestionWhereSql(),
           ),
         );
 

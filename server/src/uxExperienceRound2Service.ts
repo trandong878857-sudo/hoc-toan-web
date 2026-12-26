@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { hasBankAuditCountColumn } from "./policy/approvedBankSql";
 import { ensureCommercialShowroomSchema } from "./commercialShowroomService";
 
 type SqlRunner = {
@@ -1003,6 +1004,7 @@ export function listExamQuestionsWithVideoBinding(
         FROM generated_exam_questions geq
         INNER JOIN bank_questions b ON b.id = geq.bank_question_id
         WHERE geq.exam_id = ${params.examId}
+          AND (${hasBankAuditCountColumn(db) ? sql`COALESCE(b.audit_count, 2) >= 2` : sql`1 = 1`})
         ORDER BY geq.position ASC
       `,
     );

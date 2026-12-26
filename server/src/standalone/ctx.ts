@@ -59,6 +59,11 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
   sqlite.exec("PRAGMA secure_delete=ON");
   try { ensureContractV99Schema(sqlite as any); } catch { /* additive v9.9 guard */ }
   try {
+    sqlite.exec("ALTER TABLE bank_questions ADD COLUMN audit_count INTEGER NOT NULL DEFAULT 2");
+  } catch {
+    // Cột audit_count đã tồn tại trên Production app.db
+  }
+  try {
     sqlite.exec("ALTER TABLE teachers ADD COLUMN province TEXT NOT NULL DEFAULT ''");
   } catch {
     // Cột province đã tồn tại trong bảng teachers
