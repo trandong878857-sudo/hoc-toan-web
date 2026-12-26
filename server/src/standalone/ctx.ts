@@ -64,6 +64,11 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
     // Cột audit_count đã tồn tại trên Production app.db
   }
   try {
+    sqlite.exec("ALTER TABLE library_exams ADD COLUMN showcase_pinned INTEGER NOT NULL DEFAULT 0");
+  } catch {
+    // Cột showcase_pinned đã tồn tại
+  }
+  try {
     sqlite.exec("ALTER TABLE teachers ADD COLUMN province TEXT NOT NULL DEFAULT ''");
   } catch {
     // Cột province đã tồn tại trong bảng teachers

@@ -278,12 +278,19 @@ export function resolveFallbackPreviewQuestionsForTarget(
 }
 
 export function cleanPublicExamTitle(rawTitle: string): string {
-  return String(rawTitle ?? "")
+  let out = String(rawTitle ?? "")
+    .normalize("NFC")
+    .replace(/^(?:.*[\\/])+/g, "")
+    .replace(/\.(?:docx|doc|tex|pdf|txt|zip)(?=\b|$|\s|\)|\])/gi, "")
+    .replace(/[._\-]+(?:cleaned|clean|final|fixed|import|converted|copy|v\d+)(?=\b|$)/gi, "")
     .replace(/\s*[—\-·|]\s*chưa rõ mã(?:\s*đề)?/gi, "")
     .replace(/\s*[—\-·|]\s*chưa rõ năm(?:\s*học)?/gi, "")
-    .replace(/\(\s*chưa rõ[^)]*\)/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+    .replace(/\(\s*chưa rõ[^)]*\)/gi, "");
+  // Nếu tên là tên file nối bằng dấu gạch dưới không khoảng trắng (vd De_CK1_Toan_11_THPT_ABC), thay '_' bằng khoảng trắng
+  if (out.includes("_") && !out.includes("\$")) {
+    out = out.replace(/_+/g, " ");
+  }
+  return out.replace(/\s{2,}/g, " ").trim();
 }
 
 function livingTitleKey(raw: string): string {

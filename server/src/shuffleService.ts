@@ -165,10 +165,14 @@ export function ensureShuffleSchema(db: unknown): void {
       credits INTEGER NOT NULL DEFAULT 0,
       total_purchased INTEGER NOT NULL DEFAULT 0,
       free_grant_claimed INTEGER NOT NULL DEFAULT 0,
+      initial_free_grant_applied INTEGER NOT NULL DEFAULT 0,
       canonical_email TEXT NOT NULL DEFAULT '',
       updated_at INTEGER NOT NULL
     )
   `);
+  try {
+    d.run(sql`ALTER TABLE teacher_shuffle_wallets ADD COLUMN initial_free_grant_applied INTEGER NOT NULL DEFAULT 0`);
+  } catch {}
 
   d.run(sql`
     CREATE TABLE IF NOT EXISTS shuffle_free_grants (
@@ -436,9 +440,53 @@ export function getOrInitTeacherShuffleWallet(
     credits: number;
     total_purchased: number;
     free_grant_claimed: number;
+    initial_free_grant_applied?: number;
   }>(db, sql`SELECT * FROM teacher_shuffle_wallets WHERE teacher_id = ${opts.teacherId} LIMIT 1`)[0];
 
   if (existing) {
+    // GV-05: Nếu ví đã khởi tạo từ lúc chưa duyệt email (credits = 0, free_grant_claimed = 0, initial_free_grant_applied = 0),
+    // cấp bù idempotent đúng 1 lần duy nhất khi freeCreditsOnSignup > 0 và email hợp lệ.
+    const settingsExisting = getShuffleBillingSettings(db);
+    const alreadyApplied = Boolean(existing.free_grant_claimed) || Boolean(existing.initial_free_grant_applied);
+    if (
+      !alreadyApplied &&
+      existing.credits === 0 &&
+      existing.total_purchased === 0 &&
+      settingsExisting.freeCreditsOnSignup > 0 &&
+      opts.email &&
+      !isDisposableEmailDomain(opts.email)
+    ) {
+      const canonicalExisting = canonicalEmailForFreeGrant(opts.email);
+      const dupGrant = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM shuffle_free_grants WHERE canonical_email = ${canonicalExisting} LIMIT 1`,
+      )[0];
+      if (!dupGrant) {
+        const nowExisting = Date.now();
+        const grantCnt = settingsExisting.freeCreditsOnSignup;
+        d.run(sql`
+          INSERT OR IGNORE INTO shuffle_free_grants (canonical_email, teacher_id, ip_hash, device_fp, credits_granted, created_at)
+          VALUES (${canonicalExisting}, ${opts.teacherId}, ${(opts.ipHash ?? "").trim()}, ${(opts.deviceFp ?? "").trim()}, ${grantCnt}, ${nowExisting})
+        `);
+        d.run(sql`
+          UPDATE teacher_shuffle_wallets
+             SET credits = credits + ${grantCnt},
+                 free_grant_claimed = 1,
+                 initial_free_grant_applied = 1,
+                 canonical_email = ${canonicalExisting},
+                 updated_at = ${nowExisting}
+           WHERE teacher_id = ${opts.teacherId}
+             AND COALESCE(free_grant_claimed, 0) = 0
+             AND COALESCE(initial_free_grant_applied, 0) = 0
+        `);
+        return {
+          teacherId: existing.teacher_id,
+          credits: existing.credits + grantCnt,
+          totalPurchased: existing.total_purchased,
+          freeGrantClaimed: true,
+        };
+      }
+    }
     return {
       teacherId: existing.teacher_id,
       credits: existing.credits,
@@ -497,8 +545,8 @@ export function getOrInitTeacherShuffleWallet(
   }
 
   d.run(sql`
-    INSERT OR IGNORE INTO teacher_shuffle_wallets (teacher_id, credits, total_purchased, free_grant_claimed, canonical_email, updated_at)
-    VALUES (${opts.teacherId}, ${granted}, 0, ${granted > 0 ? 1 : 0}, ${canonical}, ${now})
+    INSERT OR IGNORE INTO teacher_shuffle_wallets (teacher_id, credits, total_purchased, free_grant_claimed, initial_free_grant_applied, canonical_email, updated_at)
+    VALUES (${opts.teacherId}, ${granted}, 0, ${granted > 0 ? 1 : 0}, 1, ${canonical}, ${now})
   `);
 
   return {

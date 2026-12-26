@@ -139,10 +139,10 @@ export interface StudentPlusOrderRow {
 export const DEFAULT_STUDENT_PLUS_PACKAGES: StudentPlusPackage[] = [
   {
     id: "plus14",
-    label: "Vé Nước Rút Mùa Thi",
-    days: 14,
+    label: "Vé Học & Thi Thử 7 Ngày",
+    days: 7,
     amountVnd: 39_000,
-    badge: "Phổ biến mùa thi",
+    badge: "Khấu trừ 100% học phí",
     enabled: true,
     tier: "exam_pro",
   },
@@ -518,7 +518,20 @@ function normalizePackages(raw: unknown): StudentPlusPackage[] {
     const enabled = obj.enabled !== false;
     const tier = normalizePackageTier(obj.tier, id, days);
     if (!id || !label || !Number.isFinite(days) || !Number.isFinite(amountVnd)) continue;
-    cleaned.push({ id: id.slice(0, 40), label: label.slice(0, 120), days, amountVnd, badge, enabled, tier });
+    // ADM-02 (Q2 = 7 ngày): Tự động nâng cấp dòng mặc định cũ "Vé Nước Rút Mùa Thi" 14 ngày / 39.000đ về chuẩn 7 ngày / 39.000đ khớp 100% Mặt tiền Showroom
+    const isLegacyDefault14d =
+      id === "plus14" &&
+      days === 14 &&
+      amountVnd === 39_000;
+    cleaned.push({
+      id: id.slice(0, 40),
+      label: (isLegacyDefault14d ? "Vé Học & Thi Thử 7 Ngày" : label).slice(0, 120),
+      days: isLegacyDefault14d ? 7 : days,
+      amountVnd,
+      badge: isLegacyDefault14d ? "Khấu trừ 100% học phí" : badge,
+      enabled,
+      tier,
+    });
   }
   return cleaned.length > 0 ? cleaned : DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p }));
 }
@@ -1967,9 +1980,11 @@ export function createStudentPlusOrder(
   ensureStudentPlusSchema(db);
   const settings = getStudentPlusSettings(db);
   const enabledPkgs = settings.packages.filter((p) => p.enabled);
+  const normalizedPkgId =
+    opts.packageId === "plus7" || opts.packageId === "tripwire_7d" ? "plus14" : opts.packageId;
   const pkg =
-    enabledPkgs.find((p) => p.id === opts.packageId) ??
-    settings.packages.find((p) => p.id === opts.packageId) ??
+    enabledPkgs.find((p) => p.id === opts.packageId || p.id === normalizedPkgId) ??
+    settings.packages.find((p) => p.id === opts.packageId || p.id === normalizedPkgId) ??
     enabledPkgs[0] ??
     settings.packages[0];
   if (!pkg) throw new Error("Chưa có gói Học sinh Plus hợp lệ.");
@@ -2509,8 +2524,10 @@ export function previewTierUpgrade(
   }
 
   const settings = getStudentPlusSettings(db);
-  const pkg = settings.packages.find((p) => p.id === opts.targetPackageId && p.enabled)
-    ?? settings.packages.find((p) => p.id === opts.targetPackageId);
+  const normTargetId =
+    opts.targetPackageId === "plus7" || opts.targetPackageId === "tripwire_7d" ? "plus14" : opts.targetPackageId;
+  const pkg = settings.packages.find((p) => (p.id === opts.targetPackageId || p.id === normTargetId) && p.enabled)
+    ?? settings.packages.find((p) => p.id === opts.targetPackageId || p.id === normTargetId);
   if (!pkg) {
     return {
       allowed: false,

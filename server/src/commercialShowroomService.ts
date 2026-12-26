@@ -10,6 +10,11 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { sql } from "drizzle-orm";
 import { hasBankAuditCountColumn } from "./policy/approvedBankSql";
 import {
+  getArchivedCourseIdsW2Db,
+  resolveCanonicalCourseContentCountsDb,
+  syncOwnerBankConfigUnifiedDb,
+} from "./policy/w2DataAndCatalog";
+import {
   resolveFallbackPreviewQuestionsForTarget,
   cleanLivingDdgvtTitle,
   ddgvtExamNumber,
@@ -17,7 +22,6 @@ import {
   runShowroomV3LivingCatalogMigration,
   runShowroomV31CatalogMigration,
   runShowroomV32CatalogMigration,
-  VERIFIED_SGK_VIDEO_COUNTS,
 } from "./showroomV2MigrationAndPreviews";
 import {
   assertCompliancePaymentAllowed,
@@ -699,10 +703,11 @@ export function resolveUnifiedOwnerBank(db: unknown): UnifiedOwnerBank {
   }
   const cCfg = getSiteComplianceConfig(db);
 
-  const bankBin = (tRow?.bank_bin || cCfg.bankBin || "").replace(/\D+/g, "");
-  const accountNumber = (tRow?.bank_account_number || cCfg.bankAccountNumber || "").replace(/\D+/g, "");
-  const bankName = (tRow?.bank_name || cCfg.bankName || "").trim();
-  const accountHolder = (tRow?.bank_account_holder || cCfg.bankAccountHolder || "").trim();
+  // ADM-07: Ưu tiên đọc từ site_compliance_settings (nguồn chuẩn pháp lý HKD), fallback sang teacher_payment_instructions(0)
+  const bankBin = (cCfg.bankBin || tRow?.bank_bin || "").replace(/\D+/g, "");
+  const accountNumber = (cCfg.bankAccountNumber || tRow?.bank_account_number || "").replace(/\D+/g, "");
+  const bankName = (cCfg.bankName || tRow?.bank_name || "").trim();
+  const accountHolder = (cCfg.bankAccountHolder || tRow?.bank_account_holder || "").trim();
   const paymentInstructions = (tRow?.payment_instructions || "").trim();
   const configured = /^\d{6}$/.test(bankBin) && /^\d{6,19}$/.test(accountNumber);
 
@@ -726,21 +731,7 @@ export function syncTeacherZeroBankToCompliance(
   db: unknown,
   info: { bankBin: string; bankName: string; accountNumber: string; accountHolder: string },
 ): void {
-  if (!tableExists(db, "site_compliance_settings")) return;
-  try {
-    dbRun(
-      db,
-      sql`
-        UPDATE site_compliance_settings
-        SET bank_bin = ${info.bankBin},
-            bank_name = ${info.bankName},
-            bank_account_number = ${info.accountNumber},
-            bank_account_holder = ${info.accountHolder},
-            updated_at = ${Date.now()}
-        WHERE id = 1
-      `,
-    );
-  } catch {}
+  syncOwnerBankConfigUnifiedDb(db, info);
 }
 
 // ===== 2. Ví khấu trừ Gói mồi 39.000đ trong 7 ngày & Mã giảm giá (Voucher / Đại sứ GV) =====
@@ -2118,41 +2109,39 @@ export function getPublicShowroomCatalog(
     }
   }
 
-  const cards: ShowroomCourseCard[] = rawCourses.map((c) => {
-    const examCounts = dbAll<{ variant_role: string; cnt: number }>(
-      db,
-      sql`SELECT variant_role, COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ${c.id} GROUP BY variant_role`,
-    );
-    const origCnt = examCounts.find((r) => r.variant_role === "original")?.cnt ?? 0;
-    const twinCnt = examCounts.find((r) => r.variant_role === "twin")?.cnt ?? 0;
-    const lessonCnt = tableExists(db, "lessons")
-      ? dbAll<{ cnt: number }>(db, sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${c.id}`)[0]?.cnt ?? 0
-      : 0;
+  const archivedIds = getArchivedCourseIdsW2Db(db);
+  const cards: ShowroomCourseCard[] = rawCourses
+    .filter((c) => !archivedIds.has(c.id))
+    .map((c) => {
+      const counts = resolveCanonicalCourseContentCountsDb(db, c);
 
-    return {
-      id: c.id,
-      title: c.title,
-      grade: c.grade,
-      description: c.description,
-      productKind: c.product_kind,
-      targetSegment: c.target_segment,
-      storefrontShelf: c.storefront_shelf,
-      badgeText: c.badge_text,
-      listPriceVnd: c.list_price_vnd > 0 ? c.list_price_vnd : c.price_vnd,
-      priceVnd: c.price_vnd,
-      advancedPriceVnd: c.advanced_price_vnd,
-      earlyUpgradeDiffVnd: c.early_upgrade_diff_vnd || 150_000,
-      lateUpgradeDiffVnd: c.late_upgrade_diff_vnd || 179_000,
-      earlyUpgradeDays: c.early_upgrade_days || 14,
-      duoPriceVnd: c.duo_price_vnd || 0,
-      status: c.status,
-      originalExamCount: origCnt || (c.product_kind === "tripwire_pack" ? 2 : c.target_segment === "vact_20" ? 20 : 10),
-      twinExamCount: c.target_segment === "vact_20" ? 0 : c.target_segment === "tn_7plus" ? twinCnt : (twinCnt || (c.product_kind === "tripwire_pack" ? 2 : 10)),
-      lessonCount: lessonCnt > 0 ? lessonCnt : (VERIFIED_SGK_VIDEO_COUNTS[c.target_segment] ?? 0),
-      audienceText: String((c as unknown as { audience_text?: string }).audience_text ?? ""),
-      enrolledTier: enrollmentMap.get(c.id) ?? null,
-    };
-  });
+      return {
+        id: c.id,
+        title: c.title,
+        grade: c.grade,
+        description: c.description,
+        productKind: c.product_kind,
+        targetSegment: c.target_segment,
+        storefrontShelf: c.storefront_shelf,
+        badgeText: c.badge_text,
+        listPriceVnd: c.list_price_vnd > 0 ? c.list_price_vnd : c.price_vnd,
+        priceVnd: c.price_vnd,
+        advancedPriceVnd: c.advanced_price_vnd,
+        earlyUpgradeDiffVnd: c.early_upgrade_diff_vnd || 150_000,
+        lateUpgradeDiffVnd: c.late_upgrade_diff_vnd || 179_000,
+        earlyUpgradeDays: c.early_upgrade_days || 14,
+        duoPriceVnd: c.duo_price_vnd || 0,
+        status: c.status,
+        originalExamCount: counts.originalExamCount,
+        twinExamCount: counts.twinExamCount,
+        lessonCount:
+          c.product_kind === "course_2tier" || c.target_segment.startsWith("sgk_")
+            ? counts.lessonCount
+            : 0,
+        audienceText: String((c as unknown as { audience_text?: string }).audience_text ?? ""),
+        enrolledTier: enrollmentMap.get(c.id) ?? null,
+      };
+    });
 
   const rawBundles = dbAll<{
     id: number;
@@ -2925,12 +2914,13 @@ function isDdgvtTitle(title: string): boolean {
  * không bị loại bởi luật này; chỉ loại kỳ cuối học kỳ.
  */
 function isSemesterFinalExam(row: { title: string; exam_type?: string | null }): boolean {
+  // HS-02 / Q3: Loại sạch CẢ đề Giữa học kỳ (GK1/GHK1/GK2/GHK2) LẪN Cuối học kỳ (CK1/HK1/CK2/HK2) khỏi Kho đề Tốt nghiệp THPT (Course 22)!
   const typeKey = normalizeLivingExamKey(String(row.exam_type ?? ""));
-  if (["hk1", "hk2", "ck1", "ck2"].includes(typeKey)) return true;
+  if (["gk1", "ghk1", "gk2", "ghk2", "hk1", "hk2", "ck1", "ck2"].includes(typeKey)) return true;
+  if (/\b(gk1|ghk1|gk2|ghk2|ck1|ck2|hk1|hk2|giua hoc ky|giua ky|cuoi hoc ky|cuoi ky)\b/.test(typeKey)) return true;
   const key = normalizeLivingExamKey(row.title);
-  if (/\b(ck1|ck2|hk2)\b/.test(key)) return true;
-  if (/\bhk1\b/.test(key) && !/\bgiua hk1\b/.test(key)) return true;
-  return /\b(cuoi hoc ky|cuoi ki|hoc ky 1|hoc ky 2|cuoi ky 1|cuoi ky 2)\b/.test(key);
+  if (/\b(gk1|ghk1|gk2|ghk2|ck1|ck2|hk1|hk2)\b/.test(key)) return true;
+  return /\b(giua hoc ky|giua ki|giua ky|giua hk1|giua hk2|cuoi hoc ky|cuoi ki|hoc ky 1|hoc ky 2|cuoi ky 1|cuoi ky 2)\b/.test(key);
 }
 
 function isHsgExam(row: { title: string; exam_type?: string | null }): boolean {

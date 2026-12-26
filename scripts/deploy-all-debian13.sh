@@ -75,7 +75,8 @@ if [[ -f "${REPO_DIR}/app.db" ]]; then
     "0082_multi_teacher_oob_crypto_v99.sql" \
     "0083_worm_outbox_kms_v99.sql" \
     "0084_v103_phase2_complete_lock_and_ledger.sql" \
-    "0085_v104_w1_containment.sql"; do
+    "0085_v104_w1_containment.sql" \
+    "0086_v104_w2_data_archive_audit.sql"; do
     MIG_PATH="${REPO_DIR}/drizzle/${MIG}"
     if [[ -f "${MIG_PATH}" ]]; then
       python3 - "${REPO_DIR}/app.db" "${MIG_PATH}" <<'PY'

@@ -226,39 +226,135 @@ export type CanonicalExamTypeGroup =
   | "SAT"
   | "DRILL";
 
+export const CANONICAL_EXAM_TYPE_LABEL_BY_GROUP: Record<Exclude<CanonicalExamTypeGroup, "">, string> = {
+  GK1: "Giữa học kỳ I",
+  HK1: "Cuối học kỳ I",
+  GK2: "Giữa học kỳ II",
+  HK2: "Cuối học kỳ II",
+  THPT: "Thi thử Tốt nghiệp THPT",
+  VACT: "Đánh giá năng lực (V-ACT)",
+  HSCA: "ĐGNL chuyên biệt (H-SCA)",
+  SAT: "Digital SAT",
+  DRILL: "Rèn luyện theo bài",
+};
+
+export function stripSchoolNameNoiseForExamTaxonomy(folded: string): string {
+  if (!folded) return "";
+  return folded
+    .replace(/\b(?:cum\s+)?(?:truong\s+)?(?:thcs\s+(?:va\s+)?)?thpt\s+(?:chuyen\s+)?(?!quoc\s+gia\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,3}/g, " ")
+    .replace(/\btruong\s+thpt\b/g, " ")
+    .replace(/\btoan\s+(?:10|11|12)\s+thpt\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function detectSemesterOrSpecializedGroupServer(foldedText: string): CanonicalExamTypeGroup {
+  if (!foldedText) return "";
+  if (/\b(h sca|hsca)\b/.test(foldedText) || foldedText.includes("chuyen biet")) return "HSCA";
+  if (/\b(digital sat|sat math)\b/.test(foldedText) || /^sat\b|\bsat$/.test(foldedText)) return "SAT";
+  if (foldedText.includes("ren luyen")) return "DRILL";
+  if (
+    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i)\b/.test(foldedText) ||
+    foldedText.includes("giua hoc ky i") ||
+    foldedText.includes("giua hoc ki i") ||
+    foldedText.includes("giua hoc ky 1") ||
+    foldedText.includes("giua hoc ki 1")
+  ) {
+    return "GK1";
+  }
+  if (
+    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii)\b/.test(foldedText) ||
+    foldedText.includes("giua hoc ky ii") ||
+    foldedText.includes("giua hoc ki ii") ||
+    foldedText.includes("giua hoc ky 2") ||
+    foldedText.includes("giua hoc ki 2")
+  ) {
+    return "GK2";
+  }
+  if (
+    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i)\b/.test(foldedText) ||
+    foldedText.includes("cuoi hoc ky i") ||
+    foldedText.includes("cuoi hoc ki i") ||
+    foldedText.includes("cuoi hoc ky 1") ||
+    foldedText.includes("cuoi hoc ki 1") ||
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
+    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+  ) {
+    return "HK1";
+  }
+  if (
+    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii)\b/.test(foldedText) ||
+    foldedText.includes("cuoi hoc ky ii") ||
+    foldedText.includes("cuoi hoc ki ii") ||
+    foldedText.includes("cuoi hoc ky 2") ||
+    foldedText.includes("cuoi hoc ki 2") ||
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(2|ii)\b/.test(foldedText) ||
+    /^hoc\s+k[yi]\s+(2|ii)$/.test(foldedText)
+  ) {
+    return "HK2";
+  }
+  if (/\b(v act|vact|dgnl)\b/.test(foldedText) || foldedText.includes("danh gia nang luc")) return "VACT";
+  return "";
+}
+
 /**
- * Taxonomy chuẩn cho bộ lọc Loại kỳ thi (24/12/2026): gộp alias ở tầng lọc,
- * không sửa exam_type gốc. exam_type tường minh thắng inferredTerm/tiêu đề
- * (vd Rèn luyện theo bài có inferred HK2 vẫn thuộc DRILL; H-SCA tách khỏi V-ACT).
+ * Taxonomy chuẩn cho bộ lọc Loại kỳ thi — Nâng cấp v10.4-W2 (ADM-01 & HS-01):
+ * Bóc bỏ tên trường "Trường THPT ..." trước khi xét từ khóa "thpt" và ưu tiên dấu hiệu đề Học kỳ (GK1/CK1/GK2/CK2).
  */
 export function canonicalExamTypeGroup(
   title: string,
   examType: string,
   inferredTerm?: string | null,
 ): CanonicalExamTypeGroup {
+  const rawType = String(examType ?? "").trim();
+  if (rawType.startsWith("TERM:")) {
+    const code = rawType.slice(5).trim().toUpperCase();
+    if (["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "SAT", "DRILL"].includes(code)) {
+      return code as CanonicalExamTypeGroup;
+    }
+  }
   const fold = (raw: string) =>
     stripVietnameseDiacritics(String(raw ?? ""))
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, " ")
       .trim()
       .replace(/\s+/g, " ");
-  const type = fold(examType);
-  if (type) {
-    if (/\b(h sca|hsca)\b/.test(type)) return "HSCA";
-    if (/\b(digital sat|sat)\b/.test(type)) return "SAT";
-    if (type.includes("ren luyen")) return "DRILL";
-    if (/\b(gk1|ghk1)\b/.test(type) || type.includes("giua hoc ky i") || type.includes("giua ky 1")) return "GK1";
-    if (/\b(hk1|ck1)\b/.test(type) || type.includes("cuoi hoc ky i") || type.includes("cuoi ky 1")) return "HK1";
-    if (/\b(gk2|ghk2)\b/.test(type) || type.includes("giua hoc ky ii") || type.includes("giua ky 2")) return "GK2";
-    if (/\b(hk2|ck2)\b/.test(type) || type.includes("cuoi hoc ky ii") || type.includes("cuoi ky 2")) return "HK2";
-    if (/\b(v act|vact|dgnl)\b/.test(type) || type.includes("danh gia nang luc")) return "VACT";
-    if (type.includes("tot nghiep") || /\bthpt\b/.test(type)) return "THPT";
+  const typeFolded = fold(rawType);
+  const titleFolded = fold(title);
+
+  if (typeFolded) {
+    const explicitNonThpt = detectSemesterOrSpecializedGroupServer(typeFolded);
+    if (explicitNonThpt) return explicitNonThpt;
   }
-  const combined = fold(`${examType ?? ""} ${title ?? ""}`);
-  if (/\b(h sca|hsca)\b/.test(combined)) return "HSCA";
-  if (/\bdigital sat\b/.test(combined)) return "SAT";
-  if (combined.includes("ren luyen theo bai")) return "DRILL";
-  return inferCanonicalExamTerm(title, examType, inferredTerm);
+
+  const titleExplicitGrad =
+    titleFolded.includes("thi thu tot nghiep") ||
+    titleFolded.includes("tot nghiep thpt") ||
+    /\bthi thu tn\b/.test(titleFolded);
+  if (!titleExplicitGrad) {
+    const fromTitleSemester = detectSemesterOrSpecializedGroupServer(titleFolded);
+    if (fromTitleSemester) return fromTitleSemester;
+  }
+
+  const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
+  const strippedTitle = stripSchoolNameNoiseForExamTaxonomy(titleFolded);
+  const strippedCombined = `${strippedType} ${strippedTitle}`.trim();
+
+  if (
+    typeFolded.includes("tot nghiep") ||
+    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedCombined) ||
+    strippedCombined.includes("tot nghiep") ||
+    strippedType === "thpt"
+  ) {
+    return "THPT";
+  }
+
+  const fallback = inferCanonicalExamTerm(
+    stripSchoolNameNoiseForExamTaxonomy(titleFolded),
+    stripSchoolNameNoiseForExamTaxonomy(typeFolded),
+    inferredTerm,
+  );
+  return fallback;
 }
 
 export function termOrderRank(term: CanonicalSchoolTerm): number {

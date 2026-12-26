@@ -47,6 +47,10 @@ export function ensureFeedbackAndSchoolExamsSchema(db: FeedbackSqliteDb): void {
       ON student_feedback_reports (student_id, created_at)
     `));
     db.run(sql.raw(`
+      CREATE INDEX IF NOT EXISTS idx_v104_w2_feedback_cat_created
+      ON student_feedback_reports (category, status, created_at DESC)
+    `));
+    db.run(sql.raw(`
       CREATE TABLE IF NOT EXISTS school_exam_schedules (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         school_name TEXT NOT NULL,
