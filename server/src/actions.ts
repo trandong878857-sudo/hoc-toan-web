@@ -193,6 +193,7 @@ import {
   type SepayWebhookPayload,
 } from "./sepay";
 export { SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "./sepay";
+import { extractRawSqliteFromDrizzle, hasSqliteTable, routeSepayIncomingWithSuspenseQuarantineDb } from "./policy/phase2IsolationV103";
 import { buildVietQrPayload, normalizeBankAccount, VIETQR_BANKS } from "./vietqr";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, notLike, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
@@ -32688,9 +32689,19 @@ export async function processVerifiedSepayPayload(
   }
 
   // Khớp mã đơn: trường code của SePay trước, rồi quét nội dung.
+  const rawSqliteForSepay = extractRawSqliteFromDrizzle(db);
+  const canSuspenseSepay = payload.transferAmount > 0 && hasSqliteTable(rawSqliteForSepay, "suspense_cash_obligations") && hasSqliteTable(rawSqliteForSepay, "system_identity");
   const orderCode = extractOrderCodeFromSepayPayload(payload);
   if (!orderCode) {
-    await updateSepayLog(ctx, txId, { status: "no_match", note: "Không tìm thấy mã đơn trong nội dung chuyển khoản." });
+    if (canSuspenseSepay && rawSqliteForSepay) {
+      routeSepayIncomingWithSuspenseQuarantineDb(rawSqliteForSepay, {
+        sepayTxId: txId,
+        orderCodeRaw: String(payload.content ?? "").slice(0, 120),
+        transferAmountVnd: Math.round(payload.transferAmount),
+        targetCourseOwnerId: null,
+      });
+    }
+    await updateSepayLog(ctx, txId, { status: "no_match", note: "Không tìm thấy mã đơn trong nội dung chuyển khoản (đã ghi Sổ Tiền Treo 24h)." });
     return { status: 200, body: { success: true, message: "no_match" } };
   }
   if (!getShuffleBillingSettings(db).sepayAutoEnabled) {    await updateSepayLog(ctx, txId, {      status: "paused_manual",      note: `Admin đang tắt tự động duyệt SePay (mã đơn ${orderCode}) — chờ xác nhận thủ công.`,    });    return { status: 200, body: { success: true, message: "paused_manual" } };  }  const [order] = await db.select().from(schema.orders).where(eq(schema.orders.orderCode, orderCode)).limit(1);
@@ -32730,7 +32741,15 @@ const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
           body: { success: true, message: plusFulfill.message ?? plusFulfill.logStatus },
         };
       }
-    await updateSepayLog(ctx, txId, { status: "no_match", note: `Không có đơn nào mang mã ${orderCode}.` });
+    if (canSuspenseSepay && rawSqliteForSepay) {
+      routeSepayIncomingWithSuspenseQuarantineDb(rawSqliteForSepay, {
+        sepayTxId: txId,
+        orderCodeRaw: orderCode,
+        transferAmountVnd: Math.round(payload.transferAmount),
+        targetCourseOwnerId: null,
+      });
+    }
+    await updateSepayLog(ctx, txId, { status: "no_match", note: `Không có đơn nào mang mã ${orderCode} (đã ghi Sổ Tiền Treo 24h).` });
     return { status: 200, body: { success: true, message: "no_match" } };
   }
   await updateSepayLog(ctx, txId, { orderId: order.id });
@@ -32746,6 +32765,21 @@ const shuffleFulfill = tryFulfillSepayShuffleOrder(db, {
   // Đối chiếu tài khoản nhận: tiền phải vào đúng tài khoản ngân hàng mà
   // giáo viên sở hữu khóa đã đăng ký (so sánh chỉ theo chữ số).
   const [course] = await db.select({ ownerId: schema.courses.ownerId }).from(schema.courses).where(eq(schema.courses.id, order.courseId)).limit(1);
+  if (course && course.ownerId > 0 && canSuspenseSepay && rawSqliteForSepay) {
+    const q = routeSepayIncomingWithSuspenseQuarantineDb(rawSqliteForSepay, {
+      sepayTxId: txId,
+      orderCodeRaw: orderCode,
+      transferAmountVnd: Math.round(payload.transferAmount),
+      targetCourseOwnerId: course.ownerId,
+    });
+    if (q.outcome === "QUARANTINED_TO_SUSPENSE_24H") {
+      await updateSepayLog(ctx, txId, {
+        status: "quarantined_phase2_off",
+        note: `Phase 2 đang TẮT: đã cách ly tiền đơn ${orderCode} vào Sổ Tiền Treo 24h (#${q.obligationId ?? 0}).`,
+      });
+      return { status: 200, body: { success: true, message: "quarantined_phase2_off", obligationId: q.obligationId ?? 0 } };
+    }
+  }
   const bankRow = course ? await getBankSettingsRow(ctx, course.ownerId) : null;
   if (!bankRow?.bankAccountNumber) {
     await updateSepayLog(ctx, txId, { status: "no_bank_config", note: `Giáo viên sở hữu khóa chưa đăng ký tài khoản ngân hàng.` });

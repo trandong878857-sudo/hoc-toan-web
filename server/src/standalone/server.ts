@@ -26,7 +26,7 @@ import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texSh
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
-import { PHASE2_GATED_ACTIONS_11, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
+import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
@@ -1649,6 +1649,9 @@ const server = Bun.serve({
     if (pathname === "/health/seal-status") {
       return json({ sealed: hostSealController.isSealed(), status: hostSealController.isSealed() ? "SEALED_WAITING_KEYS" : "READY" }, hostSealController.isSealed() ? 503 : 200);
     }
+    if (req.method === "GET" && pathname === "/health/obligations-status") {
+      return json(mandatoryObligationScheduler.getHealthSnapshot(), 200);
+    }
     if (pathname === "/auth/webauthn/approve-challenge" && req.method === "POST") {
       if (hostSealController.isSealed()) return json({ error: "SEALED_WAITING_KEYS" }, 503);
       const viewer = ownerViewer(req);
@@ -1689,7 +1692,7 @@ const server = Bun.serve({
       void handleSepayWebhook;
       void isSepayPgIpnBody;
       void loadSepayWebhookSecret;
-      return handleSepayUniversalWebhookV36(req, rt.db, clientIp(req), pathname);
+      return handleSepayUniversalWebhookV36(req, rt.db, clientIp(req), pathname, rt.sqlite);
     }
     if (req.method === "POST" && pathname === "/owner/login") {
       return handleOwnerLogin(req);
@@ -1850,7 +1853,11 @@ const server = Bun.serve({
 
 console.log(`[server] hoc-toan-standalone dang chay: localhost:${server.port}`);
 console.log(`[server] ${ACTION_COUNT} actions | app.db: ${rt.appDbPath}`);
+const obligationInitDelayMs = Number(process.env.HGHD_OBLIGATION_INITIAL_DELAY_MS ?? 1500);
+const obligationIntervalMs = Number(process.env.HGHD_OBLIGATION_INTERVAL_MS ?? 15 * 60 * 1000);
+export const mandatoryObligationScheduler = createMandatoryObligationScheduler(rt.sqlite, { initialDelayMs: obligationInitDelayMs, intervalMs: obligationIntervalMs });
 console.log(`[server] client/dist: ${CLIENT_DIST}`);
+console.log(`[server] mandatory-obligations-cron: ACTIVE (${obligationIntervalMs}ms) + webhook-suspense: WIRED`);
 
 // Tự động quét RSS tin thi cử chính thống định kỳ mỗi 12 giờ (lưu vào hàng chờ pending để Admin duyệt).
 // Toàn bộ lỗi mạng / timeout được bắt êm, tuyệt đối không ảnh hưởng tiến trình chính.

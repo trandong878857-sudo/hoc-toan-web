@@ -47,8 +47,8 @@ let runtime: StandaloneRuntime | null = null;
 /** Khởi tạo (một lần) DB + blobs cho process server. */
 export function initRuntime(standaloneDir: string): StandaloneRuntime {
   if (runtime) return runtime;
-  const appDbPath = join(standaloneDir, "app.db");
-  const blobsDir = join(standaloneDir, "blobs");
+  const appDbPath = process.env.APP_DB_PATH?.trim() || join(standaloneDir, "app.db");
+  const blobsDir = process.env.BLOBS_DIR?.trim() || join(standaloneDir, "blobs");
   const sqlite = new Database(appDbPath);
   sqlite.exec("PRAGMA journal_mode=WAL");
   // Chờ tối đa 5 giây khi DB đang bận ghi (cron/backup/ghi đồng

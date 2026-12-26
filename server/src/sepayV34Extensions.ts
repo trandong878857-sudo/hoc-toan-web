@@ -5,6 +5,7 @@
 // - Hệ Quản trị Tự chủ Toàn diện 8 phân hệ + Sửa chữ trực tiếp toàn trang + Nạp đề TeX ex_test 0% AI + Stream MP4 HTTP 206.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { extractRawSqliteFromDrizzle, hasSqliteTable, routeSepayIncomingWithSuspenseQuarantineDb } from "./policy/phase2IsolationV103";
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
@@ -2481,7 +2482,9 @@ export async function handleSepayUniversalWebhookV36(
   db: unknown,
   ip: string,
   endpointPath = "/sepay-webhook",
+  explicitRawSqlite?: unknown,
 ): Promise<Response> {
+  const rawSqlite = extractRawSqliteFromDrizzle(db, explicitRawSqlite);
   ensureV34SchemaAndHygiene(db);
   const now = Date.now();
   const rawBody = await req.text().catch(() => "");
@@ -2714,16 +2717,61 @@ export async function handleSepayUniversalWebhookV36(
   }
 
   const foundOrder = findMatchingOrderCodeInTextV36(db, rawContent);
+  const isPhase2MarketplacePayload = /\bHT(?:DUO|MKT|AFF|SPLIT)[A-Z0-9]{3,}\b/i.test(rawContent);
+  const canQuarantineSuspense = amountVnd > 0 && hasSqliteTable(rawSqlite, "suspense_cash_obligations") && hasSqliteTable(rawSqlite, "system_identity");
+
   if (!foundOrder) {
+    let obligationId: number | undefined;
+    if (canQuarantineSuspense && rawSqlite) {
+      const q = routeSepayIncomingWithSuspenseQuarantineDb(rawSqlite, {
+        sepayTxId,
+        orderCodeRaw: rawContent.slice(0, 120),
+        transferAmountVnd: amountVnd,
+        targetCourseOwnerId: null,
+        isPhase2MarketplacePayload,
+        nowMs: now,
+      });
+      obligationId = q.obligationId;
+    }
     return finalizeWebhook(
       200,
       true,
-      "no_match",
+      isPhase2MarketplacePayload ? "quarantined_phase2_off" : "no_match",
       "",
-      `Đã nhận ${amountVnd.toLocaleString("vi-VN")}đ (${authNote}) nhưng nội dung "${rawContent.slice(0, 120)}" chưa có mã đơn HT... — Bấm [Khớp vào đơn] để mở khóa tay!`,
+      `Đã nhận ${amountVnd.toLocaleString("vi-VN")}đ (${authNote}) nhưng nội dung "${rawContent.slice(0, 120)}" không khớp đơn mở bán Phase 1${obligationId ? ` -> Đã hạch toán Sổ Tiền Treo 24h (#${obligationId})` : ""}.`,
       null,
-      { success: true },
+      { success: true, ...(obligationId ? { quarantined: true, obligationId } : {}) },
     );
+  }
+
+  if (canQuarantineSuspense && rawSqlite) {
+    let targetCourseOwnerId = 0;
+    if (foundOrder.kind === "showroom" && tableExists(db, "orders")) {
+      const ownerRow = dbAll<{ owner_id: number }>(
+        db,
+        sql`SELECT COALESCE(c.owner_id, 0) AS owner_id FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.order_code = ${foundOrder.orderCode} LIMIT 1`,
+      )[0];
+      targetCourseOwnerId = Number(ownerRow?.owner_id ?? 0);
+    }
+    const q = routeSepayIncomingWithSuspenseQuarantineDb(rawSqlite, {
+      sepayTxId,
+      orderCodeRaw: foundOrder.orderCode,
+      transferAmountVnd: amountVnd,
+      targetCourseOwnerId,
+      isPhase2MarketplacePayload,
+      nowMs: now,
+    });
+    if (q.outcome === "QUARANTINED_TO_SUSPENSE_24H") {
+      return finalizeWebhook(
+        200,
+        true,
+        "quarantined_phase2_off",
+        foundOrder.orderCode,
+        `Phase 2 đang TẮT trên Production: đã cách ly ${amountVnd.toLocaleString("vi-VN")}đ của mã ${foundOrder.orderCode} vào Sổ Tiền Treo 24h (#${q.obligationId ?? 0}) chờ hoàn trả.`,
+        null,
+        { success: true, quarantined: true, obligationId: q.obligationId ?? 0 },
+      );
+    }
   }
 
   const outcome = await fulfillAnyOrderByCodeV36(

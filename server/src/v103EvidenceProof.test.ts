@@ -1,5 +1,11 @@
 // Hợp đồng Kỹ thuật & Bằng chứng Thực thi Thật v10.3 — Bộ 8 Ca Kiểm Thử Phá Hoại & Bằng Chứng Độc Lập (KT-L1 -> KT-L8)
 import { describe, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
+import { handleSepayUniversalWebhookV36 } from "./sepayV34Extensions";
 import { Actions } from "./actions";
 import { createMigratedTestDb } from "./testDb";
 import { ensureContractV99Schema, isQuestionUnderGlobalContestLockDb } from "./policy/kernelGates";
@@ -504,5 +510,213 @@ describe("Hợp đồng v10.3 — Gói Bằng Chứng Thực Thi Thật 8 Ca (KT
       mode: "TWO_PERSON_4_EYES",
       distinctAdmins: 2,
     });
+  });
+
+  test("KT-L9: Nối trực tiếp HTTP Webhook SePay thật (handleSepayUniversalWebhookV36) — Đơn Owner 0 mở bình thường; mã sàn/lạ hạch toán Sổ Tiền Treo 24h & chống ghi đúp khi SePay bắn lại", async () => {
+    const { sqlite, db } = makeV103Db();
+    const prevSecret = process.env.SEPAY_WEBHOOK_SECRET;
+    process.env.SEPAY_WEBHOOK_SECRET = "test-live-sepay-secret-v1031";
+    try {
+      sqlite
+        .query(`INSERT INTO courses (id, title, grade, description, price_vnd, owner_id, created_at, updated_at) VALUES (10, 'Khóa Owner 0', '12', '', 249000, 0, 1800000000, 1800000000)`)
+        .run();
+      sqlite
+        .query(
+          `INSERT INTO orders (id, course_id, learner_name, learner_email, amount_vnd, status, order_code, created_at, updated_at)
+           VALUES (1, 10, 'HS Phase 1', 'hsp1@test.vn', 249000, 'pending', 'HTP1LIVE001', 1800000000, 1800000000)`,
+        )
+        .run();
+
+      const makeSignedSepayReq = (bodyObj: Record<string, unknown>) => {
+        const raw = JSON.stringify(bodyObj);
+        const ts = String(Math.floor(Date.now() / 1000));
+        const sig = createHmac("sha256", "test-live-sepay-secret-v1031").update(`${ts}.${raw}`, "utf8").digest("hex");
+        return new Request("https://hocgihocdi.online/sepay-webhook", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-sepay-timestamp": ts,
+            "x-sepay-signature": sig,
+          },
+          body: raw,
+        });
+      };
+
+      // 1) Giao dịch khớp đơn bán lẻ trực tiếp Phase 1 (Owner 0) -> mở đơn bình thường, 0 treo
+      const r1 = await handleSepayUniversalWebhookV36(
+        makeSignedSepayReq({
+          id: 990001,
+          gateway: "Vietcombank",
+          transferType: "in",
+          transferAmount: 249000,
+          content: "Thanh toan HTP1LIVE001",
+        }),
+        db,
+        "203.113.10.1",
+        "/sepay-webhook",
+        sqlite,
+      );
+      expect(r1.status).toBe(200);
+      const ord1 = sqlite.query(`SELECT status FROM orders WHERE id = 1`).all()[0] as { status: string };
+      expect(ord1.status).toBe("paid");
+      expect((sqlite.query(`SELECT COUNT(*) AS c FROM suspense_cash_obligations`).all()[0] as any).c).toBe(0);
+
+      // 2) Giao dịch mang mã Sàn Phase 2 (HTMKT77002) khi Phase 2 OFF -> hạch toán Sổ Tiền Treo 24h + Sổ cái SUSPENSE_UNALLOCATED_CASH
+      const mktPayload = {
+        id: 990002,
+        gateway: "Vietcombank",
+        transferType: "in",
+        transferAmount: 399000,
+        content: "Chuyen khoan don san HTMKT77002",
+      };
+      const r2 = await handleSepayUniversalWebhookV36(
+        makeSignedSepayReq(mktPayload),
+        db,
+        "203.113.10.2",
+        "/sepay-webhook",
+        sqlite,
+      );
+      expect(r2.status).toBe(200);
+      const j2 = (await r2.json()) as Record<string, any>;
+      expect(j2.quarantined).toBe(true);
+      expect(j2.obligationId).toBeGreaterThan(0);
+
+      // Bắn lặp lại cùng ID giao dịch SePay 990002 -> Idempotent 100%, không nhân đôi bút toán sổ cái!
+      const r2Dup = await handleSepayUniversalWebhookV36(
+        makeSignedSepayReq(mktPayload),
+        db,
+        "203.113.10.2",
+        "/sepay-webhook",
+        sqlite,
+      );
+      expect(r2Dup.status).toBe(200);
+      expect((sqlite.query(`SELECT COUNT(*) AS c FROM suspense_cash_obligations WHERE sepay_tx_id = '990002'`).all()[0] as any).c).toBe(1);
+      expect((sqlite.query(`SELECT COUNT(*) AS c FROM financial_ledger_entries WHERE bank_tx_ref = '990002'`).all()[0] as any).c).toBe(1);
+    } finally {
+      if (prevSecret === undefined) delete process.env.SEPAY_WEBHOOK_SECRET;
+      else process.env.SEPAY_WEBHOOK_SECRET = prevSecret;
+    }
+  });
+
+  test("KT-L10: Khởi chạy tiến trình server.ts THẬT qua TCP HTTP — chứng minh Scheduler xóa PII 72h, /health/obligations-status, /api/webhooks/sepay Suspense và /actions 403 chạy sống trên Production!", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "hghd-live-srv-v1031-"));
+    const dbPath = join(tmpDir, "app.db");
+    const port = 39100 + Math.floor(Math.random() * 700);
+    let proc: ReturnType<typeof Bun.spawn> | null = null;
+
+    try {
+      // 1) Tạo tệp app.db vật lý chạy đủ 84 migrations như máy chủ Production thật
+      const seedSqlite = new Database(dbPath);
+      seedSqlite.exec("PRAGMA foreign_keys = OFF");
+      const drizzleDir = join(import.meta.dir, "..", "..", "drizzle");
+      for (const f of readdirSync(drizzleDir).filter((x) => x.endsWith(".sql")).sort()) {
+        const raw = readFileSync(join(drizzleDir, f), "utf8");
+        for (const stmt of raw.split("--> statement-breakpoint")) {
+          const s = stmt.trim();
+          if (s) seedSqlite.exec(s);
+        }
+      }
+      ensureContractV99Schema(seedSqlite as any);
+
+      const expiredMs = Date.now() - 10_000;
+      seedSqlite
+        .query(
+          `INSERT INTO students (id, name, class_name, email, access_code_hash, owner_id, status, pending_delete_until_ms, created_at)
+           VALUES (9501, 'HS Test Cron Thật', '11A2', 'cronlive9501@school.vn', 'h', 0, 'pending_deletion', ?, 1800000000)`,
+        )
+        .run(expiredMs);
+      seedSqlite.close();
+
+      // 2) Khởi chạy tiến trình server/src/standalone/server.ts THẬT
+      proc = Bun.spawn([process.execPath, "run", "server/src/standalone/server.ts"], {
+        cwd: join(import.meta.dir, "..", ".."),
+        env: {
+          ...process.env,
+          PORT: String(port),
+          APP_DB_PATH: dbPath,
+          BLOBS_DIR: join(tmpDir, "blobs"),
+          SEPAY_WEBHOOK_SECRET: "live-tcp-sepay-secret",
+          DISABLE_EXAM_NEWS_RSS: "1",
+          DISABLE_SEPAY_POLLER: "1",
+          HGHD_OBLIGATION_INITIAL_DELAY_MS: "40",
+          HGHD_OBLIGATION_INTERVAL_MS: "60000",
+        },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+
+      // Chờ server mở cổng TCP và chạy xong tick đầu tiên của mandatoryObligationScheduler
+      let healthJson: any = null;
+      for (let attempt = 0; attempt < 150; attempt++) {
+        await new Promise((r) => setTimeout(r, 100));
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/health/obligations-status`);
+          if (res.ok) {
+            const j = (await res.json()) as any;
+            if (j?.mandatoryCron?.ticksRun >= 1) {
+              healthJson = j;
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      expect(healthJson).not.toBeNull();
+      expect(healthJson.ok).toBe(true);
+      expect(healthJson.dbRole).toBe("production_live");
+      expect(healthJson.phase2Unlocked).toBe(false);
+      expect(healthJson.verifiedLegalGates).toBe("0/7");
+      expect(healthJson.webhookSuspenseWired).toBe(true);
+      expect(healthJson.mandatoryCron.active).toBe(true);
+      expect(healthJson.mandatoryCron.lastResult.erasedExpiredPendingStudents).toBe(1);
+
+      // 3) Gửi HTTP POST thật tới /api/webhooks/sepay với chữ ký HMAC-SHA256 mang mã đơn sàn HTMKT88990
+      const rawWebhook = JSON.stringify({
+        id: 8899001,
+        gateway: "MBBank",
+        transferType: "in",
+        transferAmount: 299000,
+        content: "TT don san HTMKT88990",
+      });
+      const ts = String(Math.floor(Date.now() / 1000));
+      const sig = createHmac("sha256", "live-tcp-sepay-secret").update(`${ts}.${rawWebhook}`, "utf8").digest("hex");
+      const whRes = await fetch(`http://127.0.0.1:${port}/sepay-webhook`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-sepay-timestamp": ts,
+          "x-sepay-signature": sig,
+        },
+        body: rawWebhook,
+      });
+      expect(whRes.status).toBe(200);
+      const whBody = (await whRes.json()) as any;
+      expect(whBody.quarantined).toBe(true);
+
+      // Kiểm tra lại /health/obligations-status thấy ngay 1 khoản tiền treo 299.000đ!
+      const healthAfter = (await (await fetch(`http://127.0.0.1:${port}/health/obligations-status`)).json()) as any;
+      expect(healthAfter.suspensePendingCount).toBe(1);
+      expect(healthAfter.suspensePendingAmountVnd).toBe(299000);
+
+      // 4) Gửi HTTP POST thật tới /actions gọi createMarketplaceDuoOrder -> bị chặn cứng 403 PHASE2_DISABLED_ON_PRODUCTION!
+      const actRes = await fetch(`http://127.0.0.1:${port}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "createMarketplaceDuoOrder", args: {} }),
+      });
+      expect(actRes.status).toBe(403);
+      const actBody = (await actRes.json()) as any;
+      expect(String(actBody.code ?? actBody.error)).toContain("PHASE2_DISABLED_ON_PRODUCTION");
+    } finally {
+      if (proc) {
+        try {
+          proc.kill();
+          await proc.exited;
+        } catch {}
+      }
+      try {
+        rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
   });
 });

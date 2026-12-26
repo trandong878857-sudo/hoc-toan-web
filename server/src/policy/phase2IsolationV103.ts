@@ -8,6 +8,7 @@
 import { createPublicKey, verify as edVerify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { sha256HexSync } from "./cryptoApprovalAndBulk";
+import { scrubDynamicStudentPiiAndRecordTombstoneDb } from "./kmsAndLifecycle";
 
 export const FROZEN_METRICS_V103 = {
   migrationsBaseline8edebfd: 79,
@@ -378,27 +379,32 @@ export function confirmRefundPayoutAndRevokeAtomicDb(
  */
 export function runMandatoryObligationCronTickDb(
   rawSqlite: RawSqliteLike,
-  opts: { nowMs: number; tombstonePepper: string },
+  opts?: { nowMs?: number; tombstonePepper?: string },
 ): { erasedExpiredPendingStudents: number; expiredEntitlementsSwept: number } {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const tombstonePepper = opts?.tombstonePepper ?? process.env.HGHD_TOMBSTONE_PEPPER ?? "hghd-prod-tombstone-v103";
   rawSqlite.exec("PRAGMA secure_delete = ON");
   const dueStudents = rawSqlite
     .query(
       `SELECT id, email FROM students
         WHERE status = 'pending_deletion' AND pending_delete_until_ms IS NOT NULL AND pending_delete_until_ms <= ?`,
     )
-    .all(opts.nowMs) as Array<{ id: number; email: string | null }>;
+    .all(nowMs) as Array<{ id: number; email: string | null }>;
 
   for (const stu of dueStudents) {
-    const tombHash = sha256HexSync(`${opts.tombstonePepper}:student:${stu.id}`);
-    rawSqlite
-      .query(`INSERT OR REPLACE INTO erasure_tombstones (tombstone_hash, student_id_hint, erased_at_ms, worm_receipt_sig) VALUES (?, NULL, ?, 'CRON_72H_OBLIGATION')`)
-      .run(tombHash, opts.nowMs);
+    scrubDynamicStudentPiiAndRecordTombstoneDb(rawSqlite, {
+      studentId: stu.id,
+      studentEmail: stu.email,
+      tombstonePepper,
+      nowMs,
+      wormReceiptSig: "CRON_72H_OBLIGATION",
+    });
     rawSqlite.query(`DELETE FROM students WHERE id = ?`).run(stu.id);
   }
 
   const expRes = rawSqlite
     .query(`UPDATE student_entitlements SET status = 'expired', updated_at_ms = ? WHERE status = 'active' AND expires_at_ms <= ?`)
-    .run(opts.nowMs, opts.nowMs);
+    .run(nowMs, nowMs);
 
   return {
     erasedExpiredPendingStudents: dueStudents.length,
@@ -439,6 +445,13 @@ export function routeSepayIncomingWithSuspenseQuarantineDb(
       : opts.isPhase2MarketplacePayload
         ? "PHASE2_OFF_MARKETPLACE_ORDER"
         : "UNMATCHED_BANK_TRANSFER";
+
+  const prior = rawSqlite
+    .query(`SELECT id FROM suspense_cash_obligations WHERE sepay_tx_id = ? LIMIT 1`)
+    .all(opts.sepayTxId)[0] as { id?: number } | undefined;
+  if (prior?.id) {
+    return { outcome: "QUARANTINED_TO_SUSPENSE_24H", obligationId: Number(prior.id) };
+  }
 
   rawSqlite.exec("BEGIN IMMEDIATE");
   try {
@@ -528,4 +541,105 @@ export function resolveAdminApprovalAssuranceMode(
     return { mode: "TWO_PERSON_4_EYES", distinctAdmins: unique.size };
   }
   return { mode: "SINGLE_OWNER_STEP_UP", distinctAdmins: unique.size };
+}
+
+export function extractRawSqliteFromDrizzle(db: unknown, explicitRawSqlite?: unknown): RawSqliteLike | null {
+  const candidate = (explicitRawSqlite ?? (db as any)?.$client ?? (db as any)?.session?.client ?? null) as RawSqliteLike | null;
+  if (candidate && typeof candidate.exec === "function" && typeof candidate.query === "function") {
+    return candidate;
+  }
+  return null;
+}
+
+export function hasSqliteTable(rawSqlite: RawSqliteLike | null, tableName: string): boolean {
+  if (!rawSqlite) return false;
+  try {
+    return Boolean(
+      rawSqlite.query(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`).all(tableName)[0],
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createMandatoryObligationScheduler(
+  rawSqlite: RawSqliteLike,
+  opts?: { intervalMs?: number; initialDelayMs?: number; autoStart?: boolean; tombstonePepper?: string },
+) {
+  const intervalMs = opts?.intervalMs ?? 15 * 60 * 1000;
+  const initialDelayMs = opts?.initialDelayMs ?? 1500;
+  let ticksRun = 0;
+  let lastTickAtMs: number | null = null;
+  let lastResult = { erasedExpiredPendingStudents: 0, expiredEntitlementsSwept: 0 };
+  let lastError: string | null = null;
+  let initTimer: ReturnType<typeof setTimeout> | null = null;
+  let loopTimer: ReturnType<typeof setInterval> | null = null;
+
+  const runTickNow = (nowMs = Date.now()) => {
+    try {
+      if (!hasSqliteTable(rawSqlite, "system_identity")) {
+        return lastResult;
+      }
+      lastResult = runMandatoryObligationCronTickDb(rawSqlite, {
+        nowMs,
+        tombstonePepper: opts?.tombstonePepper,
+      });
+      ticksRun += 1;
+      lastTickAtMs = nowMs;
+      lastError = null;
+      return lastResult;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      return lastResult;
+    }
+  };
+
+  if (opts?.autoStart !== false) {
+    initTimer = setTimeout(() => {
+      runTickNow();
+    }, initialDelayMs);
+    if (typeof (initTimer as any)?.unref === "function") (initTimer as any).unref();
+    loopTimer = setInterval(() => {
+      runTickNow();
+    }, intervalMs);
+    if (typeof (loopTimer as any)?.unref === "function") (loopTimer as any).unref();
+  }
+
+  const stop = () => {
+    if (initTimer) clearTimeout(initTimer);
+    if (loopTimer) clearInterval(loopTimer);
+    initTimer = null;
+    loopTimer = null;
+  };
+
+  const getHealthSnapshot = () => {
+    const p2 = hasSqliteTable(rawSqlite, "system_identity")
+      ? evaluatePhase2RuntimeUnlockStatus(rawSqlite)
+      : { unlocked: false, dbRole: "production_live" as const, verifiedGatesCount: 0, reasonCode: "NO_IDENTITY_TABLE" };
+    const suspenseRow = hasSqliteTable(rawSqlite, "suspense_cash_obligations")
+      ? (rawSqlite
+          .query(`SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_vnd), 0) AS sum_vnd FROM suspense_cash_obligations WHERE status = 'PENDING_REFUND_24H'`)
+          .all()[0] as { cnt?: number; sum_vnd?: number } | undefined)
+      : undefined;
+    return {
+      ok: true,
+      dbRole: p2.dbRole,
+      phase2Unlocked: p2.unlocked,
+      phase2ReasonCode: p2.reasonCode,
+      verifiedLegalGates: `${p2.verifiedGatesCount}/7`,
+      webhookSuspenseWired: true,
+      suspensePendingCount: Number(suspenseRow?.cnt ?? 0),
+      suspensePendingAmountVnd: Number(suspenseRow?.sum_vnd ?? 0),
+      mandatoryCron: {
+        active: loopTimer !== null || ticksRun > 0,
+        intervalMs,
+        ticksRun,
+        lastTickAtMs,
+        lastResult,
+        lastError,
+      },
+    };
+  };
+
+  return { runTickNow, stop, getHealthSnapshot };
 }
