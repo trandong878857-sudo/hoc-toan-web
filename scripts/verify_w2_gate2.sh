@@ -78,9 +78,9 @@ PY
 fi
 
 # 2. HS-01 & HS-03 & ADM-04: Đối chiếu 1:1 giữa getSiteContent.stats với listExamLibrary & listSolutionVideos
-SITE_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"getSiteContent","args":{}}')"
-LIB_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"listExamLibrary","args":{"includePastTerms":true,"limit":1000}}')"
-VID_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"listSolutionVideos","args":{}}')"
+SITE_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getSiteContent","args":{}}')"
+LIB_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listExamLibrary","args":{"includePastTerms":true,"limit":1000}}')"
+VID_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"listSolutionVideos","args":{}}')"
 python3 - "${SITE_JSON}" "${LIB_JSON}" "${VID_JSON}" <<'PY'
 import json, re, sys
 site = json.loads(sys.argv[1])["data"]
@@ -101,7 +101,7 @@ print(f"[PASS 2/6] HS-01, HS-03 & ADM-04: Mặt tiền khớp 1:1 Thư viện đ
 PY
 
 # 3. ADM-02: Kiểm tra danh mục gói Mồi thống nhất 39.000đ / 7 ngày
-PLUS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"getStudentPlusStatus","args":{}}')"
+PLUS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getStudentPlusStatus","args":{}}')"
 python3 - "${PLUS_JSON}" <<'PY'
 import json, sys
 cat = json.loads(sys.argv[1])["data"]
@@ -115,7 +115,7 @@ print(f"[PASS 3/6] ADM-02: Gói trải nghiệm thống nhất đơn nguồn {fi
 PY
 
 # 4. HS-02 & ADM-13: Kiểm tra danh sách khóa học công khai getWorkspace có số bài/câu thật > 0 và không trùng khóa v1 rỗng
-WS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"getWorkspace","args":{}}')"
+WS_JSON="$(curl -fsS -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getWorkspace","args":{}}')"
 python3 - "${WS_JSON}" <<'PY'
 import json, sys
 ws = json.loads(sys.argv[1])["data"]
@@ -126,7 +126,7 @@ print(f"[PASS 4/6] HS-02 & ADM-13: Toàn bộ {len(courses)} khóa học đang m
 PY
 
 # 5. HS-08: Kiểm tra getPreExamFormulaDrill({}) không truyền tham số vẫn trả HTTP 200 OK
-DRILL_HTTP="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"name":"getPreExamFormulaDrill","args":{}}')"
+DRILL_HTTP="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/actions" -H 'Content-Type: application/json' -d '{"action":"getPreExamFormulaDrill","args":{}}')"
 if [[ "${DRILL_HTTP}" != "200" ]]; then
   echo "[FAIL Gate-2 / HS-08] getPreExamFormulaDrill({}) trả HTTP ${DRILL_HTTP} (kỳ vọng 200)!" >&2
   exit 1
