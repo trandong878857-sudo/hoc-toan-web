@@ -33,7 +33,7 @@ import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
 import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
-import { AdminSovereignStudioV35, LegalPolicyPageWithOwnerOverrideV36, OwnerFloatingStudioDockV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
+import { AdminSovereignStudioV35, LegalPolicyPageWithOwnerOverrideV36, OwnerStudioModalDialogV35, useOwnerPendingShowroomOrdersCountV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
 import { DedicatedOrderCheckoutPageV36, parseDedicatedCheckoutRouteV36 } from "./CheckoutSepayV34";
 import { OfflineClassAccessPanel } from "./OfflineClassAccessPanel";
 import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
@@ -83,7 +83,7 @@ import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_M
 import { BASIC_CLASS_PRESETS, bankGradeForClass, ClassSelect, isExamPrepClass, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
 import { DocxShufflePanel } from "./DocxShufflePanel";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
-import { MathText, stripDuplicateOptionLabel } from "./MathText";
+import { MathText, renderMathToHtmlString, stripDuplicateOptionLabel } from "./MathText";
 import { ColorThemePicker } from "./ColorTheme";
 import { syncAccountTheme, ThemeToggle } from "./ThemeToggle";
 import { formatActionError, toast } from "./Toast";
@@ -155,10 +155,14 @@ const TEACHER_PATH_SECTIONS: Record<string, TeacherSection> = {
   "/": "matrices",
   "/ma-tran": "matrices",
   "/de": "matrices",
+  "/de-thi": "matrices",
+  "/nhap-de": "matrices",
   "/video": "teacher-videos",
   "/thu-vien": "matrices",
   "/khoa-hoc": "studio",
+  "/ma-kich-hoat": "studio",
   "/ngan-hang": "bank-questions",
+  "/danh-muc-bai-hoc": "bank-lessons",
   "/lop-hoc": "studio",
   "/lop-hoc/hoc-sinh": "students",
   "/ban-khoa-hoc": "sales",
@@ -198,7 +202,11 @@ const legacyBankTab = (value: unknown): BankTab | null =>
 const bankTabForPath = (pathname: string): BankTab | null => {
   try {
     const clean = pathname.replace(/\/+$/, "") || "/";
-    return clean === "/thu-vien" ? "library" : clean === "/de" ? "exams" : null;
+    if (clean === "/thu-vien") return "library";
+    if (clean === "/de" || clean === "/de-thi") return "exams";
+    if (clean === "/nhap-de") return "import";
+    if (clean === "/danh-muc-bai-hoc") return "lessons";
+    return null;
   } catch { return null; }
 };
 const sectionPathFor = (section: TeacherSection): string | null => TEACHER_SECTION_PATHS[section] ?? null;
@@ -222,9 +230,11 @@ const syncSectionUrl = (section: TeacherSection, tab?: BankTab | null) => {
     let target = sectionPathFor(section) ?? "/";
     if (section === "matrices" && tab === "library") target = "/thu-vien";
     else if (section === "matrices" && tab === "exams") target = "/de";
-    const current = window.history.state as { section?: unknown } | null;
-    if (window.location.pathname === target && current?.section === section) return;
-    window.history.pushState({ section }, "", target);
+    else if (section === "matrices" && tab === "import") target = "/nhap-de";
+    else if (section === "bank-lessons" || tab === "lessons") target = "/danh-muc-bai-hoc";
+    const current = window.history.state as { section?: unknown; bankTab?: unknown } | null;
+    if (window.location.pathname === target && current?.section === section && (tab ? current?.bankTab === tab : true)) return;
+    window.history.pushState({ section, ...(tab ? { bankTab: tab } : {}) }, "", target);
   } catch { /* Trình duyệt chặn thì chỉ giữ trong phiên. */ }
 };
 
@@ -4471,13 +4481,14 @@ function AiSettingsView() {
       <div className="panel-head"><h3>Bật/tắt từng hãng AI</h3><span>Tắt hãng nào thì lượt gọi bỏ qua hãng đó, qua hãng kế tiếp đang bật</span></div>
       <div className="ai-provider-list">
         {AI_PROVIDERS.map((provider, index) => {
-          const enabled = data?.providerEnabled[provider.field] ?? true;
-          const next = AI_PROVIDERS.slice(index + 1).find((item) => data?.providerEnabled[item.field] ?? true);
-          return <div key={provider.key} className={`ai-provider-row${enabled ? "" : " disabled"}`}>
+          const isLoaded = Boolean(data);
+          const enabled = isLoaded ? Boolean(data?.providerEnabled[provider.field]) : false;
+          const next = isLoaded ? AI_PROVIDERS.slice(index + 1).find((item) => Boolean(data?.providerEnabled[item.field])) : undefined;
+          return <div key={provider.key} className={`ai-provider-row${!isLoaded || enabled ? "" : " disabled"}`}>
             <span className="ai-provider-order" aria-hidden="true">{provider.order}</span>
             <div className="ai-provider-main">
               <b>{provider.label}</b>
-              <p>{enabled ? provider.note : next ? `Đang tắt — bỏ qua, chuyển tới ${next.order}) ${next.label}` : "Đang tắt — phía sau không còn hãng nào đang bật"}</p>
+              <p>{!isLoaded ? "Đang đồng bộ trạng thái thực tế từ máy chủ…" : enabled ? provider.note : next ? `Đang tắt — bỏ qua, chuyển tới ${next.order}) ${next.label}` : "Đang tắt — phía sau không còn hãng nào đang bật"}</p>
             </div>
             <button
               type="button"
@@ -4485,11 +4496,11 @@ function AiSettingsView() {
               aria-checked={enabled}
               aria-label={`${enabled ? "Tắt" : "Bật"} ${provider.label}`}
               className={`ai-provider-switch${enabled ? " on" : ""}`}
-              disabled={!data || toggleProvider.isPending}
+              disabled={!isLoaded || toggleProvider.isPending}
               onClick={() => toggleProvider.mutate({ provider: provider.key, enabled: !enabled })}
             >
               <span className="ai-switch-track" aria-hidden="true"><span className="ai-switch-thumb" /></span>
-              <span>{enabled ? "Đang bật" : "Đang tắt"}</span>
+              <span>{!isLoaded ? "Đang tải…" : enabled ? "Đang bật" : "Đang tắt"}</span>
             </button>
           </div>;
         })}
@@ -5705,9 +5716,8 @@ function AssistantTaskDraftCard({ draft }: { draft: NonNullable<ChatData["taskDr
   </div>;
 }
 
-function TeacherAssistant() {
+function TeacherAssistant({ open, onClose }: { open: boolean; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [lastFailed, setLastFailed] = useState("");
   const history = useQuery({ queryKey: ["teacher-chat"], queryFn: () => api.listTeacherChat({}), enabled: open });
@@ -5723,13 +5733,13 @@ function TeacherAssistant() {
     send.mutate({ message });
   };
   const suggestions = ["Ma trận còn thiếu ô nào?", "Ngân hàng có bao nhiêu câu theo mức?", "Tóm tắt mảng yếu của lớp", "Báo cáo kết quả đề 821", "Soạn một câu hỏi nháp"];
-  if (!open) return <button type="button" className="assistant-fab" aria-label="Mở khung chat Trợ lý giáo viên" onClick={() => setOpen(true)}>✦ Trợ lý giáo viên</button>;
+  if (!open) return null;
   const messages = history.data?.messages ?? [];
   return <section className="assistant-panel" aria-label="Khung chat Trợ lý giáo viên">
     <header className="assistant-head">
       <div><h2>Trợ lý giáo viên</h2><span>Chỉ đề xuất & soạn bản nháp — bạn duyệt mới có hiệu lực</span></div>
       <div className="assistant-head-actions">
-        <button type="button" className="icon-button" aria-label="Đóng khung chat Trợ lý giáo viên" onClick={() => setOpen(false)}>×</button>
+        <button type="button" className="icon-button" aria-label="Đóng khung chat Trợ lý giáo viên" onClick={onClose}>×</button>
       </div>
     </header>
     <div className="assistant-messages" aria-live="polite">
@@ -5808,7 +5818,7 @@ const navIcons = {
 };
 // Số đầu tiên trong huy hiệu ("2 việc chờ" → "2") để hiện bong bóng số
 // trên thanh biểu tượng hẹp; huy hiệu đầy đủ vẫn giữ trong tên truy cập.
-const railBadgeCount = (badge?: string): string | null => badge?.match(/\d+/)?.[0] ?? null;
+const railBadgeCount = (badge?: string): string | null => badge?.match(/\d+(?:[.,]\d{3})*/)?.[0] ?? null;
 
 // ===== Bottom nav màn hẹp (≤1100px, đợt 1 mục #1) =====
 // Thay thanh nav trái (rộng: nhãn đầy đủ; hẹp cũ: cột icon 58px không
@@ -5872,7 +5882,7 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
   { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
     { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
     { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", icon: navIcons.video },
-    { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal} câu` : undefined, icon: navIcons.questions },
+    { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal.toLocaleString("vi-VN")} câu` : undefined, icon: navIcons.questions },
     { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
     { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
   ];
@@ -6169,7 +6179,29 @@ function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher =
   </section>;
 }
 
-function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktopRail, onNavigate, activeSection, isTeacher = false, teacher }: { onOpenSearchResult: (result: AppSearchResult) => void; onClosePanel?: () => void; onCollapseDesktopRail?: () => void; onNavigate?: (section: TeacherSection) => void; activeSection?: TeacherSection; isTeacher?: boolean; teacher?: { name: string; email: string; phone?: string; subject?: string; province?: string; school?: string; status: string } | null }) {
+function TeacherRightPanel({
+  isTeacher = false,
+  teacher = null,
+  onOpenSearchResult,
+  onClosePanel,
+  onCollapseDesktopRail,
+  onNavigate,
+  activeSection,
+  onOpenOwnerStudio,
+  onOpenAssistant,
+  pendingOrdersCount = 0,
+}: {
+  isTeacher?: boolean;
+  teacher?: { name: string; email: string; phone?: string; subject?: string; province?: string; school?: string; status: string } | null;
+  onOpenSearchResult: (result: AppSearchResult) => void;
+  onClosePanel?: () => void;
+  onCollapseDesktopRail?: () => void;
+  onNavigate?: (section: TeacherSection) => void;
+  activeSection?: TeacherSection;
+  onOpenOwnerStudio?: () => void;
+  onOpenAssistant?: () => void;
+  pendingOrdersCount?: number;
+}) {
   // Khung phải giữ trạng thái RIÊNG: bấm một biểu tượng pill thì kết quả
   // của nó mở rộng NGAY BÊN DƯỚI thanh pill trong chính khung phải —
   // khung giữa không đổi. Áp dụng cho cả 3 thẻ cũ (thêm câu hỏi, giao
@@ -6245,11 +6277,14 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
     },
     onError: (error) => toast.fromError(error, "Không xóa được tài khoản"),
   });
-  const search = useMutation({
-    mutationFn: (query: string) => api.searchApp({ query }),
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["teacher-search-history"] }); },
-    onError: (error) => toast.fromError(error, "Không tìm kiếm được"),
-  });
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchData, setSearchData] = useState<{ query: string; results: AppSearchResult[] } | null>(null);
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, [activeSection]);
   const clearHistory = useMutation({
     mutationFn: () => api.clearTeacherSearchHistory({}),
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["teacher-search-history"] }); toast.success("Đã xóa lịch sử tìm kiếm", "Danh sách “Tìm kiếm gần đây” trong phạm vi này đã được làm trống."); },
@@ -6259,9 +6294,27 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
     const query = raw.trim();
     if (!query) return;
     setSearchInput(query);
-    search.mutate(query);
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
+    setSearchBusy(true);
+    api
+      .searchApp({ query })
+      .then(async (res) => {
+        if (ctrl.signal.aborted) return;
+        setSearchData(res);
+        await queryClient.invalidateQueries({ queryKey: ["teacher-search-history"] });
+      })
+      .catch((error) => {
+        if (ctrl.signal.aborted) return;
+        toast.fromError(error, "Không tìm kiếm được");
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setSearchBusy(false);
+      });
   };
-  const searchResults = search.data?.results ?? [];
+  const search = { isPending: searchBusy, data: searchData };
+  const searchResults = searchData?.results ?? [];
   return <section className="muse-panel teacher-panel" aria-label="Panel giáo viên: thao tác nhanh">
     {onCollapseDesktopRail ? (
       <button
@@ -6351,23 +6404,72 @@ function TeacherRightPanel({ onOpenSearchResult, onClosePanel, onCollapseDesktop
         trái / bottom nav nên không còn ở đây; "Mặt tiền" không bao giờ
         sáng active vì khi mở xem trước thì component đã return sớm ở
         màn xem trước. */}
-    <nav className="teacher-panel-admin" aria-label="Mục quản trị">
-      {([
-        { key: "storefront", label: "Mặt tiền", badge: undefined, icon: navIcons.eye },
-        { key: "teachers", label: "Giáo viên", badge: undefined, icon: navIcons.students },
-        { key: "ai-settings", label: "Cài đặt AI", badge: undefined, icon: navIcons.key },
-      ] as { key: TeacherSection; label: string; badge?: string; icon: ReactNode }[])
-        // Cả 3 mục đều chỉ chủ sở hữu: "Giáo viên" và "Cài đặt AI" hiện
-        // lỗi JSON thô 403 nếu để lại; "Mặt tiền" bỏ với GV ngoài theo
-        // yêu cầu Alpha 05/12 (GV ngoài chỉ còn Tìm kiếm | Lịch sử |
-        // Giao diện trong panel này).
-        .filter(() => !isTeacher)
-        .map((item) => <button key={item.key} type="button" className={`app-search-row${activeSection === item.key ? " active" : ""}`} aria-current={activeSection === item.key ? "page" : undefined} onClick={() => onNavigate?.(item.key)}>
-        <span className="app-search-row-icon" aria-hidden="true">{item.icon}</span>
-        <span className="app-search-row-copy"><b>{item.label}</b>{item.badge ? <small>{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</small> : null}</span>
-        <span className="app-search-row-arrow" aria-hidden="true">→</span>
-      </button>)}
-    </nav>
+    {!isTeacher ? (
+      <nav className="teacher-panel-admin" aria-label="Mục quản trị">
+        {onOpenOwnerStudio ? (
+          <button
+            type="button"
+            className="app-search-row"
+            onClick={() => {
+              onClosePanel?.();
+              onOpenOwnerStudio();
+            }}
+          >
+            <span className="app-search-row-icon" aria-hidden="true">{navIcons.storefront}</span>
+            <span className="app-search-row-copy">
+              <b>Quản Trị Toàn Trang</b>
+              <small>{pendingOrdersCount > 0 ? `${pendingOrdersCount} đơn chờ xử lý · Kệ hàng & SePay` : "Kệ hàng · SePay · Giao diện"}</small>
+            </span>
+            <span className="app-search-row-arrow" aria-hidden="true">→</span>
+          </button>
+        ) : null}
+        {onOpenAssistant ? (
+          <button
+            type="button"
+            className="app-search-row"
+            onClick={() => {
+              onClosePanel?.();
+              onOpenAssistant();
+            }}
+          >
+            <span className="app-search-row-icon" aria-hidden="true">{navIcons.chat}</span>
+            <span className="app-search-row-copy">
+              <b>Trợ lý giáo viên</b>
+              <small>Soạn câu hỏi nháp · Tóm tắt lớp</small>
+            </span>
+            <span className="app-search-row-arrow" aria-hidden="true">→</span>
+          </button>
+        ) : null}
+        {([
+          { key: "storefront", label: "Mặt tiền", badge: undefined, icon: navIcons.eye },
+          { key: "teachers", label: "Giáo viên", badge: undefined, icon: navIcons.students },
+          { key: "ai-settings", label: "Cài đặt AI", badge: undefined, icon: navIcons.key },
+        ] as { key: TeacherSection; label: string; badge?: string; icon: ReactNode }[]).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={`app-search-row${activeSection === item.key ? " active" : ""}`}
+            aria-current={activeSection === item.key ? "page" : undefined}
+            onClick={() => onNavigate?.(item.key)}
+          >
+            <span className="app-search-row-icon" aria-hidden="true">{item.icon}</span>
+            <span className="app-search-row-copy">
+              <b>{item.label}</b>
+              {item.badge ? (
+                <small>
+                  {typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? (
+                    <MathText>{item.badge}</MathText>
+                  ) : (
+                    item.badge
+                  )}
+                </small>
+              ) : null}
+            </span>
+            <span className="app-search-row-arrow" aria-hidden="true">→</span>
+          </button>
+        ))}
+      </nav>
+    ) : null}
     <div className="muse-pillbar teacher-pillbar teacher-pillbar-3" role="group" aria-label="Thao tác nhanh của giáo viên">
       <button type="button" className={quickKey === "search" ? "active" : ""} aria-pressed={quickKey === "search"} aria-label="Tìm kiếm toàn app" title="Tìm kiếm toàn app" onClick={() => setQuickKey("search")}><span className="teacher-pill-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.8-3.8" /></svg></span><span className="teacher-pill-label">Tìm kiếm</span></button>
       <button type="button" className={quickKey === "history" ? "active" : ""} aria-pressed={quickKey === "history"} aria-label="Lịch sử làm việc" title="Lịch sử làm việc" onClick={() => setQuickKey("history")}><span className="teacher-pill-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6" /><path d="M3.5 12H7M3.5 12l2-2.5" /><path d="M12 7.5V12l3 2" /></svg></span><span className="teacher-pill-label">Lịch sử</span></button>
@@ -6446,7 +6548,11 @@ export function App() {
   // không tải trùng. Chỉ bật khi đang ở phía quản trị (chủ sở hữu, giáo
   // viên ngoài) để người ngoài không gọi thừa.
   const teacherScope = Boolean(workspace.data?.isOwner || workspace.data?.teacher);
+  const [ownerStudioModalOpen, setOwnerStudioModalOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const ownerPendingShowroomCount = useOwnerPendingShowroomOrdersCountV35(Boolean(workspace.data?.isOwner));
   const bankShell = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }), enabled: teacherScope });
+  const siteShell = useQuery({ queryKey: ["site-content"], queryFn: () => siteApi.getSiteContent({}), enabled: Boolean(workspace.data?.isOwner), staleTime: 60_000 });
   const feedbackShell = useQuery({ queryKey: ["admin-student-feedback", "open", "all"], queryFn: () => api.listStudentFeedback({ status: "open", category: "all", limit: 1, offset: 0 }), enabled: teacherScope, staleTime: 60_000 });
   // Đợt 2 (05/12): chỉ bankShell còn đọc .data (huy hiệu khung trái);
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
@@ -6523,8 +6629,9 @@ export function App() {
         }
         return;
       }
-      const fromState = (event.state as { section?: unknown } | null)?.section;
-      if (typeof fromState === "string" && TEACHER_SECTIONS.includes(fromState as TeacherSection)) { pickTeacherSection(fromState as TeacherSection, false); const pathTab = bankTabForPath(window.location.pathname); if (pathTab) setBankTab(pathTab); return; }
+      const stateObj = event.state as { section?: unknown; bankTab?: unknown } | null;
+      const fromState = stateObj?.section;
+      if (typeof fromState === "string" && TEACHER_SECTIONS.includes(fromState as TeacherSection)) { pickTeacherSection(fromState as TeacherSection, false); const savedBt = typeof stateObj?.bankTab === "string" ? (stateObj.bankTab as BankTab) : null; const pathTab = bankTabForPath(window.location.pathname) ?? savedBt; if (pathTab) setBankTab(pathTab); return; }
       if (typeof fromState === "string" && legacyTeacherSection(fromState)) { const mapped = legacyTeacherSection(fromState) as TeacherSection; pickTeacherSection(mapped, false); const legacyTab = legacyBankTab(fromState); if (legacyTab) setBankTab(legacyTab); return; }
       const fromPath = sectionForPath(window.location.pathname);
       if (fromPath) { pickTeacherSection(fromPath, false); const pathTab = bankTabForPath(window.location.pathname); if (pathTab) setBankTab(pathTab); return; }
@@ -6732,7 +6839,7 @@ export function App() {
             if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
           }}
         />
-        {workspace.data?.isOwner ? <OwnerFloatingStudioDockV35 /> : null}
+        
         <SiteFooter />
       </div>
     );
@@ -6756,7 +6863,7 @@ export function App() {
       <div className="app-shell">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <LegalPolicyPageWithOwnerOverrideV36 slug={legalPolicySlug} onNavigate={navigatePublicRoute} FallbackComponent={LegalPolicyPage} />
-        {workspace.data?.isOwner ? <OwnerFloatingStudioDockV35 /> : null}
+        
       </div>
     );
   }
@@ -6888,7 +6995,7 @@ export function App() {
   if (dsatMatch) {
     const examId = Number(dsatMatch[1]);
     if (!studentSession && !studentCode) return <div className="app-shell"><p className="error full">Hãy đăng nhập học sinh trước khi vào phòng thi Digital SAT. <a href="/?auth=login">Đăng nhập</a></p></div>;
-    return <DigitalSatBluebookPlayer examId={examId} examTitle="Digital SAT Math — Bluebook" renderMathHtml={(tex)=>tex.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")} apiCall={async(action,payload)=> (api as any)[action]({...payload, sessionToken: studentSession || undefined, accessCode: studentCode || undefined})} onExit={()=>window.location.assign("/")} />;
+    return <DigitalSatBluebookPlayer examId={examId} examTitle="Digital SAT Math — Bluebook" renderMathHtml={renderMathToHtmlString} apiCall={async(action,payload)=> (api as any)[action]({...payload, sessionToken: studentSession || undefined, accessCode: studentCode || undefined})} onExit={()=>window.location.assign("/")} />;
   }
   const examToken = parseExamLinkToken();
   if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><CasioDrawer /><SiteFooter /></div>;
@@ -6901,7 +7008,7 @@ export function App() {
   const teacherSummary: TeacherSummary = (() => {
     return {
       courses: data.courses.length,
-      bankTotal: bankShell.data?.summary.total ?? 0,
+      bankTotal: (data.isOwner ? siteShell.data?.stats.bankQuestionCount : undefined) ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
       matrices: bankShell.data?.matrices.length ?? 0,
       exams: bankShell.data?.exams.length ?? 0,
       pendingOrders: data.pendingOrders,
@@ -6915,7 +7022,7 @@ export function App() {
   if ((!data.isOwner && !data.teacher) || studentLogin || studentRegister || teacherLogin) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean(data.isOwner || data.teacher)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
   // thêm thanh báo đang xem trước kèm nút thoát.
-  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền — nhấp đúp vào khối chữ để sửa tại chỗ; panel quản trị mặt tiền ở cuối trang.</span><button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={data.isOwner} />{data.isOwner ? <OwnerFloatingStudioDockV35 /> : null}</div>;
+  if (storefrontPreview) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span>Đang xem trước mặt tiền công khai đúng như học sinh nhìn thấy.</span><div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{data.isOwner ? <button type="button" className="primary" onClick={() => setOwnerStudioModalOpen(true)}>🛠️ Quản Trị Toàn Trang</button> : null}<button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={data.isOwner} />{data.isOwner ? <OwnerStudioModalDialogV35 open={ownerStudioModalOpen} onClose={() => setOwnerStudioModalOpen(false)} /> : null}</div>;
   // Luồng chào mừng giáo viên mới: chỉ hiện khi máy chủ báo cần (hồ sơ chưa
   // hoàn tất và chưa có dữ liệu cũ, hoặc giáo viên mở lại chủ động từ menu
   // avatar). Giáo viên đã có khóa học / học sinh như hiện tại không bị bắt
@@ -6963,10 +7070,10 @@ export function App() {
       <button type="button" className={teacherSection === "studio" ? "active" : ""} aria-pressed={teacherSection === "studio"} onClick={() => pickTeacherSection("studio")}>Khóa học</button>
       <button type="button" className={teacherSection === "students" ? "active" : ""} aria-pressed={teacherSection === "students"} onClick={() => pickTeacherSection("students")}>Học sinh</button>
     </nav>}
-    {teacherSection === "studio" && !isTeacher && !selected && !creating ? <AdminSovereignStudioV35 initialTab="courses" /> : null}
     {teacherSection === "students" ? <InsightsView tab={studentTab} onTabChange={setStudentTab} focusStudentId={studentFocusId} focusSignal={studentFocusSignal} isTeacher={isTeacher} />
     : selected ? <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openPreviewCourse(selected.id)} />
     : creating ? <><button className="text-button" onClick={() => setCreating(false)}>← Quay lại</button><CourseForm isTeacher={isTeacher} onDone={(id) => { setCreating(false); openCourseDetail(id); }} /></>
+    : teacherSection === "studio" && !isTeacher ? <AdminSovereignStudioV35 initialTab="courses" onOpenLegacyCourseBuilder={openCourseDetail} />
     : data.courses.length === 0 ? <><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} /><EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} /></>
         : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{typeof course.title === "string" && (course.title.includes("$") || course.title.includes("\\")) ? <MathText>{course.title}</MathText> : course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
   </div>
@@ -7004,13 +7111,13 @@ export function App() {
           {centerContent}
         </main>
         <aside className={`teacher-rail-right${teacherPanelOpen ? " panel-popover-open" : ""}`} aria-label="Panel giáo viên: bao quát công việc và hôm nay">
-          <TeacherRightPanel isTeacher={isTeacher} teacher={data.teacher} onOpenSearchResult={openSearchResult} onClosePanel={() => setTeacherPanelOpen(false)} onCollapseDesktopRail={() => toggleRightRail(true)} onNavigate={(section) => { setTeacherPanelOpen(false); pickTeacherSection(section); }} activeSection={teacherSection} />
+          <TeacherRightPanel isTeacher={isTeacher} teacher={data.teacher} onOpenSearchResult={openSearchResult} onClosePanel={() => setTeacherPanelOpen(false)} onCollapseDesktopRail={() => toggleRightRail(true)} onNavigate={(section) => { setTeacherPanelOpen(false); pickTeacherSection(section); }} activeSection={teacherSection} onOpenOwnerStudio={!isTeacher ? () => setOwnerStudioModalOpen(true) : undefined} onOpenAssistant={!isTeacher ? () => setAssistantOpen(true) : undefined} pendingOrdersCount={Math.max(data.pendingOrders, ownerPendingShowroomCount)} />
         </aside>
       </div>
       {teacherPanelOpen ? <div className="profile-popover-backdrop" aria-hidden="true" onClick={() => setTeacherPanelOpen(false)} /> : null}
     </div>
     <BottomNav tabs={teacherBottomTabs} />
     <CasioDrawer />
-    {isTeacher ? null : <><TeacherAssistant /><OwnerFloatingStudioDockV35 /></>}
+    {isTeacher ? null : <><TeacherAssistant open={assistantOpen} onClose={() => setAssistantOpen(false)} /><OwnerStudioModalDialogV35 open={ownerStudioModalOpen} onClose={() => setOwnerStudioModalOpen(false)} /></>}
   </div>;
 }

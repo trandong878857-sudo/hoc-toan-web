@@ -287,7 +287,7 @@ export function OfflineClassAccessPanel({
               marginBottom: 6,
             }}
           >
-            Cấp Quyền Lớp Học Thêm Thực Tế (0đ · Sạch Sổ Thuế SePay) &amp; Mã Kích Hoạt Lẻ
+            Cấp Quyền Học Viên Lớp Trực Tiếp (Mã Học Nội Bộ)
           </span>
           <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>
             {mode === "admin_hub"

@@ -454,8 +454,26 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
       </div>
 
       {feedbackQuery.isPending ? (
-        <div className="loading">Đang tải danh sách báo lỗi &amp; góp ý…</div>
-      ) : feedbackQuery.error ? (
+            <div role="status" aria-busy="true" aria-label="Đang tải hộp thư góp ý và báo lỗi" style={{ display: "grid", gap: 10 }}>
+              {[0, 1, 2].map((sk) => (
+                <div
+                  key={sk}
+                  style={{
+                    padding: 14,
+                    borderRadius: 14,
+                    border: "1px solid var(--border, rgba(148,163,184,0.28))",
+                    background: "var(--surface, #ffffff)",
+                    display: "grid",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ width: "38%", height: 12, borderRadius: 6, background: "rgba(148,163,184,0.22)" }} />
+                  <div style={{ width: "82%", height: 14, borderRadius: 6, background: "rgba(148,163,184,0.18)" }} />
+                  <div style={{ width: "56%", height: 12, borderRadius: 6, background: "rgba(148,163,184,0.14)" }} />
+                </div>
+              ))}
+            </div>
+          ) : feedbackQuery.error ? (
         <p className="error">{formatActionError(feedbackQuery.error)}</p>
       ) : reports.length === 0 ? (
         <div className="inline-empty">

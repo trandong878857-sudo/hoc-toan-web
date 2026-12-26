@@ -381,7 +381,7 @@ type StudioTab =
   | "library"
   | "orders";
 
-export function AdminSovereignStudioV35({ initialTab = "payment_sepay" }: { initialTab?: StudioTab } = {}) {
+export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLegacyCourseBuilder }: { initialTab?: StudioTab; onOpenLegacyCourseBuilder?: (courseId: number) => void } = {}) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [selectedPackId, setSelectedPackId] = useState<number>(0);
@@ -1056,7 +1056,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay" }: { init
                   <div style={{ fontSize: 12.5, opacity: 0.84 }}>
                     Giá bán: <b>{fmtVnd(c.priceVnd)}</b>
                     {c.listPriceVnd > c.priceVnd ? ` (Gốc: ${fmtVnd(c.listPriceVnd)})` : ""}
-                    {c.duoPriceVnd > 0 ? ` · Đôi bạn: ${fmtVnd(c.duoPriceVnd)}` : ""}
+                    {""}
                     {" · "}
                     {c.productKind === "course_2tier" ? (
                       <b style={{ color: "#059669" }}>{c.lessonCount} bài giảng Phòng học 4 bước</b>
@@ -1095,6 +1095,15 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay" }: { init
                       🎬 Quản lý Bài giảng 4 bước ({c.lessonCount})
                     </button>
                   )}
+                  {onOpenLegacyCourseBuilder ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => onOpenLegacyCourseBuilder(c.id)}
+                    >
+                      📐 Bài học &amp; Mã lớp
+                    </button>
+                  ) : null}
                   <button type="button" className="secondary" onClick={() => setEditingCourse({ ...c })}>
                     ✏️ Sửa thông tin thẻ
                   </button>
@@ -2327,7 +2336,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay" }: { init
               ✏️ Bảng Đổi Bất Kỳ Câu Chữ Nào Trên Toàn Website (Mặt tiền · Bảng giá · Casio · Chân trang · Nút bấm)
             </strong>
             <small style={{ opacity: 0.84 }}>
-              Mẹo nhanh: Ở góc trái dưới màn hình đã có nút nổi <b>✏️ Sửa chữ trực tiếp</b> — thầy bật nút đó rồi nhấp chuột vào bất kỳ chữ nào trên web để sửa tại chỗ, hoặc thêm cặp chữ cũ → chữ mới ngay bên dưới:
+              Thầy có thể khai báo cặp cụm từ gốc → cụm từ hiển thị mới tại bảng cấu hình tập trung bên dưới (đã bỏ nút nổi sửa từng chữ trực tiếp để không che giao diện di động):
             </small>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
               <input
@@ -2820,23 +2829,14 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay" }: { init
   );
 }
 
-// ===== THANH NỔI CHỦ SỞ HỮU Ở MỌI TRANG: QUẢN TRỊ TOÀN TRANG + ✏️ BẤM SỬA CHỮ TRỰC TIẾP TRÊN GIAO DIỆN =====
-export function OwnerFloatingStudioDockV35() {
-  const queryClient = useQueryClient();
-  const uiConfigQuery = useStorefrontUiConfigV35();
-  const [open, setOpen] = useState(false);
-  const [liveEditMode, setLiveEditMode] = useState(false);
-  const [liveEditTarget, setLiveEditTarget] = useState<{ origKey: string; currentVal: string } | null>(null);
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
-  const [savingText, setSavingText] = useState(false);
-
+// ===== HỘP THOẠI QUẢN TRỊ TOÀN TRANG (GẮN TRONG THẺ TEACHERRIGHTPANEL & THANH XEM TRƯỚC — 0 NÚT NỔI ĐÈ ĐÁY MÀN HÌNH) =====
+export function useOwnerPendingShowroomOrdersCountV35(enabled = true): number {
+  const [pendingCount, setPendingCount] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     fetch("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" })
-      .then(async (r) => {
-        if (!r.ok) return null;
-        return (await r.json()) as { pendingCount?: number };
-      })
+      .then(async (r) => (r.ok ? ((await r.json()) as { pendingCount?: number }) : null))
       .then((d) => {
         if (alive && d) setPendingCount(Number(d.pendingCount ?? 0));
       })
@@ -2844,266 +2844,57 @@ export function OwnerFloatingStudioDockV35() {
     return () => {
       alive = false;
     };
-  }, [open]);
+  }, [enabled]);
+  return pendingCount;
+}
 
-  // Chế độ ✏️ Sửa chữ trực tiếp: rê chuột sáng khung, nhấp chuột mở ô đổi chữ ngay tại chỗ!
-  useEffect(() => {
-    if (!liveEditMode || typeof document === "undefined") return;
-
-    const st = document.createElement("style");
-    st.id = "ht-v36-live-edit-cursor";
-    st.textContent = `
-      body *:not([data-ht-admin-no-replace="1"] *):hover {
-        outline: 1.5px dashed rgba(245, 158, 11, 0.75);
-        outline-offset: 2px;
-      }
-    `;
-    document.head.appendChild(st);
-
-    const onClickCapture = (ev: MouseEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest("[data-ht-admin-no-replace='1']")) return;
-      if (target.closest(".katex")) return;
-      const tag = target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "IMG" || tag === "SVG" || tag === "PATH") {
-        return;
-      }
-
-      const origKey = lookupOriginalLeafTextForElementV36(target);
-      if (!origKey || origKey.length < 2 || origKey.length > 360) return;
-
-      ev.preventDefault();
-      ev.stopPropagation();
-      const existingMapped = uiConfigQuery.data?.customTextMap?.[origKey];
-      setLiveEditTarget({
-        origKey,
-        currentVal: existingMapped !== undefined ? existingMapped : origKey,
-      });
-    };
-
-    document.addEventListener("click", onClickCapture, true);
-    return () => {
-      document.removeEventListener("click", onClickCapture, true);
-      st.remove();
-    };
-  }, [liveEditMode, uiConfigQuery.data?.customTextMap]);
-
-  if (pendingCount === null) return null;
-
+export function OwnerStudioModalDialogV35({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  if (!open) return null;
   return (
-    <div data-ht-admin-no-replace="1">
+    <div
+      data-ht-admin-no-replace="1"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quản Trị Toàn Trang"
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1300,
+        background: "rgba(15,23,42,0.68)",
+        backdropFilter: "blur(4px)",
+        padding: "16px 12px",
+        overflowY: "auto",
+        display: "flex",
+        alignItems: "flex-start",
+        justifyContent: "center",
+      }}
+    >
       <div
+        onClick={(e) => e.stopPropagation()}
         style={{
-          position: "fixed",
-          left: 14,
-          bottom: 14,
-          zIndex: 1150,
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 8,
-          alignItems: "center",
+          margin: "auto",
+          width: "min(1120px, 100%)",
+          background: "var(--surface, #ffffff)",
+          color: "var(--text, #0f172a)",
+          borderRadius: 22,
+          padding: 20,
+          boxShadow: "0 25px 65px rgba(15,23,42,0.4)",
         }}
       >
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          style={{
-            border: "1.5px solid #34d399",
-            background: "linear-gradient(135deg, #0f172a, #065f46)",
-            color: "#ffffff",
-            borderRadius: 999,
-            padding: "10px 16px",
-            fontWeight: 900,
-            fontSize: 12.5,
-            boxShadow: "0 10px 28px rgba(15,23,42,0.32)",
-            cursor: "pointer",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <span>🛠️ Quản Trị Toàn Trang</span>
-          {pendingCount > 0 ? (
-            <span
-              style={{
-                background: "#fbbf24",
-                color: "#0f172a",
-                borderRadius: 999,
-                padding: "2px 7px",
-                fontSize: 11,
-                fontWeight: 900,
-              }}
-            >
-              {pendingCount} đơn chờ
-            </span>
-          ) : null}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            const next = !liveEditMode;
-            setLiveEditMode(next);
-            if (next) {
-              toast.info("✏️ Đã bật Sửa chữ trực tiếp: Nhấp vào bất kỳ dòng chữ nào trên trang để đổi ngay!");
-            }
-          }}
-          style={{
-            border: liveEditMode ? "2px solid #fbbf24" : "1.5px solid #93c5fd",
-            background: liveEditMode ? "#d97706" : "#1e3a8a",
-            color: "#ffffff",
-            borderRadius: 999,
-            padding: "10px 15px",
-            fontWeight: 900,
-            fontSize: 12.5,
-            boxShadow: "0 10px 24px rgba(15,23,42,0.28)",
-            cursor: "pointer",
-          }}
-        >
-          {liveEditMode ? "✏️ ĐANG BẬT SỬA CHỮ (Bấm để tắt)" : "✏️ Sửa chữ trực tiếp"}
-        </button>
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+          <button type="button" className="secondary" onClick={onClose}>
+            ✕ Đóng cửa sổ Quản trị
+          </button>
+        </div>
+        <AdminSovereignStudioV35 />
       </div>
-
-      {/* Hộp thoại đổi chữ ngay tại chỗ khi thầy Đông nhấp chuột vào bất kỳ chữ nào trên web */}
-      {liveEditTarget ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setLiveEditTarget(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 1400,
-            background: "rgba(15,23,42,0.55)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: "min(540px, 100%)",
-              background: "#ffffff",
-              color: "#0f172a",
-              borderRadius: 18,
-              padding: 22,
-              boxShadow: "0 25px 60px rgba(15,23,42,0.38)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-            }}
-          >
-            <strong style={{ fontSize: 16.5, color: "#1d4ed8" }}>✏️ Đổi nội dung chữ hiển thị trực tiếp</strong>
-            <div style={{ fontSize: 12.5, color: "#64748b", background: "#f8fafc", padding: "8px 10px", borderRadius: 8 }}>
-              Chữ gốc: <b>{liveEditTarget.origKey}</b>
-            </div>
-            <textarea
-              rows={3}
-              value={liveEditTarget.currentVal}
-              onChange={(e) => setLiveEditTarget({ ...liveEditTarget, currentVal: e.target.value })}
-              style={{ fontSize: 15.5, padding: "10px 12px", background: "#ffffff", color: "#0f172a" }}
-              autoFocus
-            />
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="secondary"
-                style={{ color: "#dc2626", fontSize: 13 }}
-                disabled={savingText}
-                onClick={async () => {
-                  setSavingText(true);
-                  try {
-                    const nextMap = { ...(uiConfigQuery.data?.customTextMap ?? {}) };
-                    delete nextMap[liveEditTarget.origKey];
-                    await cmsFetch("save-ui-config", { customTextMap: nextMap });
-                    await queryClient.invalidateQueries({ queryKey: ["showroom-ui-config-v35"] });
-                    await queryClient.invalidateQueries({ queryKey: ["owner-cms-bootstrap-v35"] });
-                    applyCustomTextMapSafelyToDomV36(nextMap);
-                    toast.success("Đã khôi phục lại chữ gốc!");
-                    setLiveEditTarget(null);
-                  } finally {
-                    setSavingText(false);
-                  }
-                }}
-              >
-                Khôi phục chữ gốc
-              </button>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="secondary" onClick={() => setLiveEditTarget(null)}>
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={savingText}
-                  onClick={async () => {
-                    setSavingText(true);
-                    try {
-                      const nextMap = {
-                        ...(uiConfigQuery.data?.customTextMap ?? {}),
-                        [liveEditTarget.origKey]: liveEditTarget.currentVal,
-                      };
-                      await cmsFetch("save-ui-config", { customTextMap: nextMap });
-                      await queryClient.invalidateQueries({ queryKey: ["showroom-ui-config-v35"] });
-                      await queryClient.invalidateQueries({ queryKey: ["owner-cms-bootstrap-v35"] });
-                      applyCustomTextMapSafelyToDomV36(nextMap);
-                      toast.success("Đã đổi chữ & lưu vĩnh viễn!");
-                      setLiveEditTarget(null);
-                    } finally {
-                      setSavingText(false);
-                    }
-                  }}
-                >
-                  {savingText ? "Đang lưu…" : "✓ Lưu Đổi Chữ Ngay"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {open ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setOpen(false)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 1300,
-            background: "rgba(15,23,42,0.68)",
-            backdropFilter: "blur(4px)",
-            padding: "16px 12px",
-            overflowY: "auto",
-            display: "flex",
-            alignItems: "flex-start",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              margin: "auto",
-              width: "min(1120px, 100%)",
-              background: "var(--surface, #ffffff)",
-              color: "var(--text, #0f172a)",
-              borderRadius: 22,
-              padding: 20,
-              boxShadow: "0 25px 65px rgba(15,23,42,0.4)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
-              <button type="button" className="secondary" onClick={() => setOpen(false)}>
-                ✕ Đóng cửa sổ Quản trị
-              </button>
-            </div>
-            <AdminSovereignStudioV35 />
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

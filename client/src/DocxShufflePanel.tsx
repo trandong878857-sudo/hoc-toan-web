@@ -1409,29 +1409,45 @@ export function DocxShufflePanel() {
               ✓ Đang mở miễn phí toàn hệ thống
             </span>
           ) : (
-            <>
+            statusInfo.isOwner ? (
               <span
                 style={{
                   padding: "7px 13px",
                   borderRadius: 999,
                   fontSize: 13,
                   fontWeight: 800,
-                  background: statusInfo.credits > 0 ? "var(--surface-2)" : "rgba(183, 67, 54, 0.13)",
-                  color: statusInfo.credits > 0 ? "var(--text)" : "var(--danger, #b74336)",
-                  border: "1px solid var(--border)",
+                  background: "rgba(16, 185, 129, 0.14)",
+                  color: "#047857",
+                  border: "1px solid rgba(16, 185, 129, 0.35)",
                 }}
               >
-                🎟 Số dư: {statusInfo.credits} lượt tải
+                🎟 Số dư: Không giới hạn
               </span>
-              <button
-                type="button"
-                className="primary"
-                style={{ padding: "7px 13px", fontSize: 12.5, fontWeight: 700 }}
-                onClick={() => void openPaymentModal()}
-              >
-                + Nạp lượt ({formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} / {statusInfo.packages[0]?.credits ?? 10} lượt)
-              </button>
-            </>
+            ) : (
+              <>
+                <span
+                  style={{
+                    padding: "7px 13px",
+                    borderRadius: 999,
+                    fontSize: 13,
+                    fontWeight: 800,
+                    background: statusInfo.credits > 0 ? "var(--surface-2)" : "rgba(183, 67, 54, 0.13)",
+                    color: statusInfo.credits > 0 ? "var(--text)" : "var(--danger, #b74336)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  🎟 Số dư: {statusInfo.credits} lượt tải
+                </span>
+                <button
+                  type="button"
+                  className="primary"
+                  style={{ padding: "7px 13px", fontSize: 12.5, fontWeight: 700 }}
+                  onClick={() => void openPaymentModal()}
+                >
+                  + Nạp lượt ({formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} / {statusInfo.packages[0]?.credits ?? 10} lượt)
+                </button>
+              </>
+            )
           )}
         </div>
       </header>
