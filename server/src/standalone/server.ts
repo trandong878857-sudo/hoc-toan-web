@@ -1856,7 +1856,7 @@ const server = Bun.serve({
       const injectedHtml = buildSharedFrameOgHtml(baseHtml, ogMeta);
       return new Response(req.method === "HEAD" ? null : injectedHtml, {
         status: 200,
-        headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+        headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", "vary": "Host" },
       });
     }
     if (req.method === "GET" || req.method === "HEAD") {
@@ -1869,7 +1869,7 @@ const server = Bun.serve({
           const injected = injectRouteSeoHtml(baseHtml, seoMeta);
           return new Response(req.method === "HEAD" ? null : injected, {
             status: 200,
-            headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+            headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", "vary": "Host" },
           });
         }
       }
