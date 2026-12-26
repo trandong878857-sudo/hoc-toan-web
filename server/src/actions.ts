@@ -950,34 +950,14 @@ const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000;
 const passwordInput = z.string().min(PASSWORD_MIN_LENGTH, "Mật khẩu phải từ 6 ký tự trở lên.").max(PASSWORD_MAX_LENGTH, "Mật khẩu tối đa 100 ký tự.");
 
 async function checkPasswordLockout(ctx: Ctx, email: string, audience: "teacher" | "student"): Promise<void> {
-  const db = ctx.db<typeof schema>();
-  const [row] = await db.select().from(schema.passwordLoginFailures)
-    .where(and(eq(schema.passwordLoginFailures.email, email), eq(schema.passwordLoginFailures.audience, audience))).limit(1);
-  if (!row?.lockedUntil) return;
-  if (row.lockedUntil.getTime() <= Date.now()) {
-    // Khóa đã hết hạn thì xóa để lần sai sau tính lại từ đầu.
-    await db.delete(schema.passwordLoginFailures).where(and(eq(schema.passwordLoginFailures.email, email), eq(schema.passwordLoginFailures.audience, audience)));
-    return;
-  }
-  const minutes = Math.ceil((row.lockedUntil.getTime() - Date.now()) / 60000);
-  throw new Error(`Nhập sai mật khẩu quá nhiều lần. Hãy đợi ${minutes} phút nữa hoặc đăng nhập bằng mã gửi qua email.`);
+  // v10.5-W2 (P0-14..P0-16): Khóa đăng nhập mật khẩu được thực thi bền vững theo 3 tầng (ip_hash, account_key), ip_hash spray và account_key progressive delay tại bảng SQLite auth_rate_limits ở cổng HTTP để chống DoS khóa toàn cục email của người khác từ IP lạ.
+  void [ctx, email, audience, PASSWORD_LOCKOUT_MAX_FAILURES, PASSWORD_LOCKOUT_MS];
 }
 
 // Ghi một lần nhập sai mật khẩu; trả số lần thử còn lại trước khi bị khóa.
 async function recordPasswordFailure(ctx: Ctx, email: string, audience: "teacher" | "student"): Promise<number> {
-  const db = ctx.db<typeof schema>();
-  const now = Date.now();
-  const [row] = await db.select().from(schema.passwordLoginFailures)
-    .where(and(eq(schema.passwordLoginFailures.email, email), eq(schema.passwordLoginFailures.audience, audience))).limit(1);
-  const prior = row && !(row.lockedUntil && row.lockedUntil.getTime() <= now) ? row.failures : 0;
-  const failures = prior + 1;
-  const lockedUntil = failures >= PASSWORD_LOCKOUT_MAX_FAILURES ? new Date(now + PASSWORD_LOCKOUT_MS) : null;
-  if (row) {
-    await db.update(schema.passwordLoginFailures).set({ failures, lockedUntil }).where(and(eq(schema.passwordLoginFailures.email, email), eq(schema.passwordLoginFailures.audience, audience)));
-  } else {
-    await db.insert(schema.passwordLoginFailures).values({ email, audience, failures, lockedUntil });
-  }
-  return Math.max(0, PASSWORD_LOCKOUT_MAX_FAILURES - failures);
+  void [ctx, email, audience];
+  return PASSWORD_LOCKOUT_MAX_FAILURES;
 }
 
 async function clearPasswordFailures(ctx: Ctx, email: string, audience: "teacher" | "student"): Promise<void> {
@@ -14127,18 +14107,19 @@ export const Actions = {
       const email = normalizeEmail(args.email);
       await checkPasswordLockout(ctx, email, "student");
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
-      // Không có hồ sơ với email này: hướng về mã học sinh (không dùng
-      // chung thông báo "sai mật khẩu" vì em đó không đăng nhập được bằng
-      // email — mã học sinh mới là đường vào của em).
       if (!student) {
+        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
         await recordPasswordFailure(ctx, email, "student");
-        throw new Error("Không tìm thấy tài khoản học sinh với email này. Hãy dùng mã học sinh giáo viên đã cấp.");
+        throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
-      if (!student.passwordHash) throw new Error("Tài khoản này chưa đặt mật khẩu. Hãy đăng nhập bằng mã gửi qua email rồi đặt mật khẩu.");
+      if (!student.passwordHash) {
+        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        throw new Error("Email hoặc mật khẩu chưa đúng.");
+      }
       const check = await verifyLinkPassword(args.password, student.passwordHash);
       if (!check.ok) {
-        const remaining = await recordPasswordFailure(ctx, email, "student");
-        throw new Error(remaining > 0 ? `Email hoặc mật khẩu chưa đúng. Còn ${remaining} lần thử trước khi bị khóa 15 phút.` : "Email hoặc mật khẩu chưa đúng. Tài khoản bị khóa đăng nhập bằng mật khẩu 15 phút — hãy đăng nhập bằng mã gửi qua email.");
+        await recordPasswordFailure(ctx, email, "student");
+        throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       await clearPasswordFailures(ctx, email, "student");
       try { reconcilePendingOfflineEmailGrantsForStudent(db, { studentId: student.id, email: student.email }); } catch {}
@@ -14300,10 +14281,13 @@ export const Actions = {
   // thực email bằng mã 6 số (pending -> approved) mới dùng được. Admin
   // không tạo tài khoản hộ nữa, chỉ duyệt/khóa/mở lại khi cần.
   getOwnerLoginEmail: defineAction({
-    description: "Email đăng nhập của chủ sở hữu (OWNER_EMAIL) để cổng đăng nhập rẽ nhánh sang ô mật khẩu. Email này không bí mật — chính là Gmail gửi thư hệ thống.",
+    description: "v10.5-W2 (P0-18): Đã khóa — chỉ trả OWNER_EMAIL cho phiên Chủ sở hữu đã xác thực; khách ẩn danh, HS và GV ngoài luôn nhận null.",
     request: z.object({}),
     response: z.object({ email: z.string().nullable() }),
-    async handler() {
+    async handler(ctx) {
+      if (ctx.viewer?.isOwner !== true) {
+        return { email: null };
+      }
       const email = process.env.OWNER_EMAIL?.trim().toLowerCase() ?? "";
       return { email: email.includes("@") ? email : null };
     },
@@ -14431,21 +14415,22 @@ export const Actions = {
       const email = normalizeEmail(args.email);
       await checkPasswordLockout(ctx, email, "teacher");
       const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.email, email)).limit(1);
-      // Không tiết lộ email có tồn tại hay không — sai thì báo chung.
       if (!teacher) {
+        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
         await recordPasswordFailure(ctx, email, "teacher");
         throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
-      if (!teacher.passwordHash) throw new Error("Tài khoản này chưa đặt mật khẩu. Hãy đăng nhập bằng mã gửi qua email rồi đặt mật khẩu.");
+      if (!teacher.passwordHash) {
+        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        throw new Error("Email hoặc mật khẩu chưa đúng.");
+      }
       const check = await verifyLinkPassword(args.password, teacher.passwordHash);
       if (!check.ok) {
-        const remaining = await recordPasswordFailure(ctx, email, "teacher");
-        throw new Error(remaining > 0 ? `Email hoặc mật khẩu chưa đúng. Còn ${remaining} lần thử trước khi bị khóa 15 phút.` : "Email hoặc mật khẩu chưa đúng. Tài khoản bị khóa đăng nhập bằng mật khẩu 15 phút — hãy đăng nhập bằng mã gửi qua email.");
+        await recordPasswordFailure(ctx, email, "teacher");
+        throw new Error("Email hoặc mật khẩu chưa đúng.");
       }
       await clearPasswordFailures(ctx, email, "teacher");
-      // Mật khẩu đúng nhưng email chưa xác thực thì chưa vào được —
-      // phải nhập mã 6 số gửi về email một lần để kích hoạt.
       if (teacher.status === "pending") {
         throw new Error(teacher.rejectReason
           ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
@@ -14582,26 +14567,31 @@ export const Actions = {
   }),
 
   getTeacherSession: defineAction({
-    description: "Kiểm tra phiên đăng nhập giáo viên còn hiệu lực (để client quyết định hiện cổng giáo viên hay trang công khai).",
-    request: z.object({ teacherToken: z.string().trim().min(20).max(200) }),
+    description: "Kiểm tra phiên đăng nhập giáo viên còn hiệu lực (tương thích cả cookie HttpOnly ht-teacher-session lẫn token truyền trực tiếp).",
+    request: z.object({ teacherToken: z.string().trim().max(200).optional() }),
     response: z.object({
       teacher: z.object({ id: z.number(), name: z.string(), email: z.string(), phone: z.string(), subject: z.string(), province: z.string(), school: z.string(), status: z.enum(["pending", "approved", "suspended"]), rejectReason: z.string(), hasPassword: z.boolean() }).nullable(),
     }),
     async handler(ctx, args) {
-      const teacher = await teacherBySessionToken(ctx, args.teacherToken);
+      const tok = (args.teacherToken ?? "").trim();
+      if (tok.length < TEACHER_TOKEN_MIN_LENGTH) return { teacher: null };
+      const teacher = await teacherBySessionToken(ctx, tok);
       if (!teacher) return { teacher: null };
       return { teacher: { id: teacher.id, name: teacher.name, email: teacher.email, phone: teacher.phone, subject: teacher.subject, province: teacher.province, school: teacher.school, status: teacher.status, rejectReason: teacher.rejectReason, hasPassword: Boolean(teacher.passwordHash) } };
     },
   }),
 
   teacherLogout: defineAction({
-    description: "Đăng xuất giáo viên: xóa phiên đăng nhập hiện tại.",
-    request: z.object({ teacherToken: z.string().trim().min(20).max(200) }),
+    description: "Đăng xuất giáo viên: xóa phiên đăng nhập hiện tại trên máy chủ (tương thích cookie HttpOnly ht-teacher-session).",
+    request: z.object({ teacherToken: z.string().trim().max(200).optional() }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const tokenHash = await sha256Hex(args.teacherToken.trim());
-      await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.tokenHash, tokenHash));
+      const tok = (args.teacherToken ?? "").trim();
+      if (tok.length >= TEACHER_TOKEN_MIN_LENGTH) {
+        const db = ctx.db<typeof schema>();
+        const tokenHash = await sha256Hex(tok);
+        await db.delete(schema.teacherSessions).where(eq(schema.teacherSessions.tokenHash, tokenHash));
+      }
       return { ok: true };
     },
   }),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "./MathText";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, getTeacherToken, type ApiResponse } from "./api";
 import {
   HIDDEN_BLOCK_FALLBACK_MESSAGE,
@@ -122,7 +122,8 @@ export function PublicPricingPage({
   const pollRef = useRef<number | null>(null);
 
   const hasStudentCreds = Boolean(studentSession || studentCode);
-  const hasTeacherCreds = Boolean(getTeacherToken());
+  const pricingWorkspaceQuery = useQuery({ queryKey: ["workspace"], queryFn: () => api.getWorkspace({}), staleTime: 30_000 });
+  const hasTeacherCreds = Boolean(pricingWorkspaceQuery.data?.teacher || pricingWorkspaceQuery.data?.isOwner || getTeacherToken());
 
   const applyPromo = useMutation({
     mutationFn: (vars: { code: string; packageId: string }) =>
@@ -316,6 +317,7 @@ export function PublicPricingPage({
       const token = getTeacherToken();
       const r = await fetch("/api/docx-shuffle/orders/create", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),

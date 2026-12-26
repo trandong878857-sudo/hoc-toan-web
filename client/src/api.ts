@@ -25,18 +25,19 @@ const TEACHER_TOKEN_KEY = "ht-teacher-token";
 
 export function getTeacherToken(): string | null {
   try {
-    return window.localStorage.getItem(TEACHER_TOKEN_KEY);
+    window.localStorage.removeItem(TEACHER_TOKEN_KEY);
   } catch {
-    return null;
+    // ignore
   }
+  return null;
 }
 
 export function setTeacherToken(token: string | null): void {
+  void token;
   try {
-    if (token) window.localStorage.setItem(TEACHER_TOKEN_KEY, token);
-    else window.localStorage.removeItem(TEACHER_TOKEN_KEY);
+    window.localStorage.removeItem(TEACHER_TOKEN_KEY);
   } catch {
-    // Trình duyệt chặn lưu trữ thì phiên giáo viên chỉ sống trong lần tải này.
+    // Phiên Giáo viên từ v10.5-W2 (P0-19) chỉ giữ qua cookie HttpOnly ht-teacher-session.
   }
 }
 

@@ -324,6 +324,7 @@ export function createActionClient<
   ) =>
     fetchImpl(actionEndpoint, {
       method: "POST",
+      credentials: "same-origin",
       headers: {
         "content-type": "application/json",
         "x-request-id": actionCallId,

@@ -27,7 +27,8 @@ export const OWNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 ngày
 export const MIN_OWNER_PASSWORD_LENGTH = 8;
 
 export function ownerConfigDir(standaloneDir: string): string {
-  return join(standaloneDir, "server", "config");
+  const overrideDir = process.env.OWNER_CONFIG_DIR?.trim();
+  return overrideDir ? overrideDir : join(standaloneDir, "server", "config");
 }
 
 const ownerFile = (dir: string) => join(dir, "owner.json");
@@ -81,9 +82,11 @@ export async function setOwnerPassword(
   }
   const dir = ownerConfigDir(standaloneDir);
   ensureDir(dir);
+  // v10.5-W2 (P0-13): Đồng bộ bcrypt cost=10 với bảng teachers để cân bằng độ trễ KDF chống dò vai trò;
+  // Bun.password.verify vẫn xác thực tương thích ngược 100% mọi hash cost=12 hiện có trên Production.
   const passwordHash = await Bun.password.hash(password, {
     algorithm: "bcrypt",
-    cost: 12,
+    cost: 10,
   });
   writePrivateJson(ownerFile(dir), {
     passwordHash,
@@ -186,7 +189,7 @@ export function clearOwnerAuth(standaloneDir: string): void {
 
 /** Cookie owner có cần Secure không — bật khi chạy sau HTTPS (deploy). */
 export function ownerCookieSecure(): boolean {
-  return process.env.OWNER_COOKIE_SECURE === "1";
+  return process.env.OWNER_COOKIE_SECURE !== "0";
 }
 
 export function ownerSessionCookie(

@@ -266,18 +266,15 @@ function getDeviceFingerprint(): string {
 
 function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
-  const token = (getTeacherToken() ?? "").trim();
-  if (token) headers["x-teacher-token"] = token;
+  void getTeacherToken();
   const fp = getDeviceFingerprint();
   if (fp) headers["x-device-fp"] = fp;
   return headers;
 }
 
 function appendAuthQuery(rawUrl: string): string {
-  const token = (getTeacherToken() ?? "").trim();
-  if (!token) return rawUrl;
-  const sep = rawUrl.includes("?") ? "&" : "?";
-  return `${rawUrl}${sep}teacherToken=${encodeURIComponent(token)}`;
+  void getTeacherToken();
+  return rawUrl;
 }
 
 function buildDocxProxyUrl(jobId: string, mode: "files" | "preview", rawPathOrName: string): string {

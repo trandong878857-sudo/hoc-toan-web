@@ -117,6 +117,31 @@ import {
 } from "../shareFrameService";
 import { isShareFrameType } from "../shareSlug";
 import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
+import {
+  appendCookiesAndHeadersToResponse,
+  buildStaffSessionClearCookie,
+  buildStaffSessionSetCookie,
+  checkPasswordRateLimitPreVerifyW2,
+  clearPasswordFailuresForIpAccountW2,
+  ensureWave2AuthSchema,
+  evaluateRequestCredentialMatrixW2,
+  handleStaffLoginW2,
+  handleStaffLogoutW2,
+  handleStaffRequestCodeW2,
+  handleStaffVerifyCodeW2,
+  jsonWithSetCookies,
+  lookupActiveTeacherSessionSqliteW2,
+  normalizeStaffEmailW2,
+  parseStaffCredentialsFromRequestW2,
+  recordPasswordFailureW2,
+  revokeTeacherSessionByTokenSqliteW2,
+  runWithKdfSemaphore,
+  STAFF_SESSION_TTL_MS,
+  staffCookieSecure,
+  STUDENT_COOKIE_NAME,
+  TEACHER_COOKIE_NAME,
+  UNIFORM_INVALID_CREDENTIALS_MSG,
+} from "./staffAuthW2";
 
 const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", ".."));
 const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
@@ -135,6 +160,8 @@ ensureFeedbackAndSchoolExamsSchema(rt.db);
 ensureVideoFeedSchema(rt.db);
 ensureCommercialShowroomSchema(rt.db);
 ensureV34SchemaAndHygiene(rt.db);
+ensureWave2AuthSchema(rt.sqlite);
+void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure];
 
 const sepayPollerHealth = {
   enabled: process.env.DISABLE_SEPAY_POLLER !== "1",
@@ -232,6 +259,28 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 }
 
 function statusForError(err: unknown): number {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLocaleLowerCase("vi");
+  if (
+    lower.includes("email hoặc mật khẩu chưa đúng") ||
+    lower.includes("mật khẩu hiện tại chưa đúng") ||
+    lower.includes("mã xác thực chưa đúng") ||
+    lower.includes("mã đăng nhập chưa đúng") ||
+    lower.includes("tài khoản này chưa đặt mật khẩu") ||
+    lower.includes("hãy đăng nhập")
+  ) {
+    return 401;
+  }
+  if (
+    lower.includes("tài khoản giáo viên đã bị khóa") ||
+    lower.includes("tài khoản giáo viên chưa được duyệt") ||
+    lower.includes("tài khoản giáo viên chưa xác thực email")
+  ) {
+    return 403;
+  }
+  if (lower.includes("nhập sai mật khẩu quá nhiều lần")) {
+    return 429;
+  }
   return classifyRpcHttpStatusV104(err);
 }
 
@@ -239,11 +288,15 @@ async function handleActions(req: Request): Promise<Response> {
   if (hostSealController.isSealed()) {
     return json({ error: "Máy chủ vừa khởi động lại, đang chờ KMS Unseal vào RAM tmpfs.", code: "SEALED_WAITING_KEYS" }, 503);
   }
+  let reqUrl: URL;
   try {
-    if (new URL(req.url).searchParams.has("ownerToken")) {
+    reqUrl = new URL(req.url);
+    if (reqUrl.searchParams.has("ownerToken")) {
       return json({ error: "Cấm truyền ownerToken trên URL query.", code: "QUERY_TOKEN_FORBIDDEN" }, 400);
     }
-  } catch {}
+  } catch {
+    return json({ error: "invalid request url" }, 400);
+  }
   let body: any;
   try {
     body = await req.json();
@@ -277,27 +330,77 @@ async function handleActions(req: Request): Promise<Response> {
       );
     }
   }
-  if (
-    name === "getOrCreateSelfServiceExamLink" &&
-    rateLimitExceeded(`${clientIp(req)}:${name}`, 40, RATE_LIMIT_WINDOW_MS)
-  ) {
+
+  // v10.5-W2 (P0-22..P0-27): Kiểm tra Ma trận Credential 4 Trạng thái & Chốt RBAC Owner 403 TRƯỚC khi parse schema
+  const credGate = evaluateRequestCredentialMatrixW2({
+    req,
+    url: reqUrl,
+    standaloneDir: STANDALONE_DIR,
+    sqlite: rt.sqlite,
+    routeKind: "actions",
+    actionName: name,
+    bodyTeacherToken: body?.args?.teacherToken,
+  });
+  if (!credGate.allow) {
+    return credGate.response;
+  }
+
+  const ip = clientIp(req);
+  if (name === "getOrCreateSelfServiceExamLink" && rateLimitExceeded(`${ip}:${name}`, 40, RATE_LIMIT_WINDOW_MS)) {
     return json({ error: "Bạn thao tác mở đề thử quá nhanh. Hãy đợi ít phút rồi thử lại." }, 429);
   }
-  if (RATE_LIMITED_ACTIONS.has(name) && rateLimitExceeded(`${clientIp(req)}:${name}`, RATE_LIMIT_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS)) {
+  if (RATE_LIMITED_ACTIONS.has(name) && rateLimitExceeded(`${ip}:${name}`, RATE_LIMIT_MAX_ATTEMPTS, RATE_LIMIT_WINDOW_MS)) {
     return json({ error: "Thử quá nhiều lần. Hãy đợi 10 phút rồi thử lại." }, 429);
   }
-  const parsed = def.request.safeParse(body?.args ?? {});
+
+  // v10.5-W2 (P0-14..P0-16): Khóa đăng nhập mật khẩu bền vững 3 tầng SQLite cho cả loginTeacherWithPassword & loginStudentWithPassword
+  const isPasswordLoginAction = name === "loginTeacherWithPassword" || name === "loginStudentWithPassword";
+  const loginAudienceW2: "staff" | "student" = name === "loginStudentWithPassword" ? "student" : "staff";
+  const normalizedLoginEmail = isPasswordLoginAction ? normalizeStaffEmailW2(body?.args?.email) : "";
+  if (isPasswordLoginAction && normalizedLoginEmail) {
+    const preLock = checkPasswordRateLimitPreVerifyW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail);
+    if (preLock.blocked) {
+      return jsonWithSetCookies(
+        { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec },
+        429,
+        credGate.cleanupSetCookies,
+        { ...credGate.extraResponseHeaders, "retry-after": String(preLock.retryAfterSec) },
+      );
+    }
+    if (preLock.throttleDelayMs > 0) {
+      await Bun.sleep(preLock.throttleDelayMs);
+    }
+  }
+
+  // Bơm phiên Giáo viên từ cookie HttpOnly ht-teacher-session vào args.teacherToken (P0-19)
+  const rawArgs =
+    body?.args && typeof body.args === "object" && !Array.isArray(body.args)
+      ? { ...body.args }
+      : (body?.args ?? {});
+  if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    if (rawArgs.teacherToken === "") {
+      delete rawArgs.teacherToken;
+    }
+    if (!rawArgs.teacherToken && credGate.teacher?.sessionToken) {
+      rawArgs.teacherToken = credGate.teacher.sessionToken;
+    }
+  }
+
+  const parsed = def.request.safeParse(rawArgs);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i: any) => ({
       path: i.path,
       message: i.message,
     }));
-    return json(
+    return jsonWithSetCookies(
       { error: `invalid args: ${JSON.stringify(issues)}`, issues },
       400,
+      credGate.cleanupSetCookies,
+      credGate.extraResponseHeaders,
     );
   }
-  const ctx = makeCtx(rt, ownerViewer(req));
+
+  const ctx = makeCtx(rt, credGate.isOwner ? { kind: "local", isOwner: true } : undefined);
   const started = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -315,13 +418,72 @@ async function handleActions(req: Request): Promise<Response> {
       console.error(`[actions] ${name} response validation failed:`, checked.error.message);
       return json({ error: `response validation failed: ${checked.error.message}` }, 500);
     }
+
+    if (isPasswordLoginAction && normalizedLoginEmail) {
+      clearPasswordFailuresForIpAccountW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail);
+    }
+
+    const outCookies = [...credGate.cleanupSetCookies];
+    const outHeaders: Record<string, string> = { ...credGate.extraResponseHeaders };
+    const secure = staffCookieSecure();
+    let outData: any = checked.data;
+
+    if (name === "teacherLogout") {
+      if (credGate.teacher?.sessionToken) {
+        revokeTeacherSessionByTokenSqliteW2(rt.sqlite, credGate.teacher.sessionToken);
+      }
+      outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
+    } else if (
+      name === "loginTeacherWithPassword" ||
+      name === "verifyTeacherLoginCode" ||
+      (name === "resetPasswordWithCode" && parsed.data?.audience === "teacher")
+    ) {
+      const parsedReqCreds = parseStaffCredentialsFromRequestW2(req, reqUrl);
+      if (parsedReqCreds.ownerToken) {
+        revokeOwnerSession(STANDALONE_DIR, parsedReqCreds.ownerToken);
+      }
+      if (typeof outData?.sessionToken === "string" && outData.sessionToken.length === 64) {
+        const expAt = new Date(Date.now() + STAFF_SESSION_TTL_MS);
+        outCookies.push(buildStaffSessionSetCookie(TEACHER_COOKIE_NAME, outData.sessionToken, expAt, secure));
+        outCookies.push(buildStaffSessionClearCookie("ht-owner-session", secure));
+        outCookies.push(buildStaffSessionClearCookie(STUDENT_COOKIE_NAME, secure));
+        outData = { ...outData, sessionToken: "httponly_cookie_issued" };
+      }
+    } else if (
+      name === "loginStudentWithPassword" ||
+      name === "verifyEmailLoginCode" ||
+      (name === "resetPasswordWithCode" && parsed.data?.audience === "student")
+    ) {
+      // P0-21: Đăng nhập Học sinh cũng thu hồi & xóa sạch cookie phiên Owner / GV trên cùng trình duyệt
+      const parsedReqCreds = parseStaffCredentialsFromRequestW2(req, reqUrl);
+      if (parsedReqCreds.ownerToken) revokeOwnerSession(STANDALONE_DIR, parsedReqCreds.ownerToken);
+      if (parsedReqCreds.teacherToken) revokeTeacherSessionByTokenSqliteW2(rt.sqlite, parsedReqCreds.teacherToken);
+      outCookies.push(buildStaffSessionClearCookie("ht-owner-session", secure));
+      outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure));
+    }
+
     console.log(`[actions] ${name} ok ${Date.now() - started}ms`);
-    return json({ data: checked.data });
+    return jsonWithSetCookies({ data: outData }, 200, outCookies, outHeaders);
   } catch (err) {
     const status = err instanceof Error && err.message.includes("timed out") ? 504 : statusForError(err);
     const message = err instanceof Error ? err.message : String(err);
+    if (isPasswordLoginAction && normalizedLoginEmail && status === 401) {
+      const fail = recordPasswordFailureW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail);
+      if (fail.ipSprayLockedNow) {
+        return jsonWithSetCookies(
+          {
+            error: "Phát hiện quá nhiều lượt đăng nhập thất bại từ địa chỉ mạng này. Hãy thử lại sau 15 phút.",
+            code: "AUTH_IP_SPRAY_LOCKED",
+            retryAfterSec: fail.ipSprayRetryAfterSec,
+          },
+          429,
+          credGate.cleanupSetCookies,
+          { ...credGate.extraResponseHeaders, "retry-after": String(fail.ipSprayRetryAfterSec) },
+        );
+      }
+    }
     console.log(`[actions] ${name} error ${status} ${Date.now() - started}ms: ${message}`);
-    return json({ error: message }, status);
+    return jsonWithSetCookies({ error: message }, status, credGate.cleanupSetCookies, credGate.extraResponseHeaders);
   } finally {
     if (timeout) clearTimeout(timeout);
   }
@@ -346,17 +508,51 @@ async function handleOwnerLogin(req: Request): Promise<Response> {
     return json({ error: "Tài khoản owner chưa đặt mật khẩu — đặt mật khẩu lần đầu ở form bên dưới." }, 401);
   }
   const ip = clientIp(req);
-  if (ownerLoginLocked(ip)) {
-    return json({ error: "Đăng nhập sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại." }, 429);
+  const ownerAcct = normalizeStaffEmailW2(process.env.OWNER_EMAIL) || "owner@local";
+  const preLock = checkPasswordRateLimitPreVerifyW2(rt.sqlite, ip, "staff", ownerAcct);
+  if (preLock.blocked) {
+    return jsonWithSetCookies(
+      { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec },
+      429,
+      [],
+      { "retry-after": String(preLock.retryAfterSec) },
+    );
   }
-  if (!password || !(await verifyOwnerPassword(STANDALONE_DIR, password))) {
-    recordOwnerLoginFailure(ip);
-    return json({ error: "Mật khẩu chưa đúng." }, 401);
+  if (preLock.throttleDelayMs > 0) {
+    await Bun.sleep(preLock.throttleDelayMs);
   }
+  const ok = password.length > 0 && (await runWithKdfSemaphore(() => verifyOwnerPassword(STANDALONE_DIR, password)));
+  if (!ok) {
+    const fail = recordPasswordFailureW2(rt.sqlite, ip, "staff", ownerAcct);
+    if (fail.ipSprayLockedNow) {
+      return jsonWithSetCookies(
+        {
+          error: "Phát hiện quá nhiều lượt đăng nhập thất bại từ địa chỉ mạng này. Hãy thử lại sau 15 phút.",
+          code: "AUTH_IP_SPRAY_LOCKED",
+          retryAfterSec: fail.ipSprayRetryAfterSec,
+        },
+        429,
+        [],
+        { "retry-after": String(fail.ipSprayRetryAfterSec) },
+      );
+    }
+    return json({ error: UNIFORM_INVALID_CREDENTIALS_MSG, code: "INVALID_CREDENTIALS" }, 401);
+  }
+  clearPasswordFailuresForIpAccountW2(rt.sqlite, ip, "staff", ownerAcct);
+  const parsedCreds = parseStaffCredentialsFromRequestW2(req, new URL(req.url));
+  if (parsedCreds.ownerToken) revokeOwnerSession(STANDALONE_DIR, parsedCreds.ownerToken);
+  if (parsedCreds.teacherToken) revokeTeacherSessionByTokenSqliteW2(rt.sqlite, parsedCreds.teacherToken);
   const { token, expiresAt } = createOwnerSession(STANDALONE_DIR);
-  return json({ ok: true }, 200, {
-    "set-cookie": ownerSessionCookie(token, expiresAt, ownerCookieSecure()),
-  });
+  const secure = staffCookieSecure();
+  return jsonWithSetCookies(
+    { ok: true, role: "owner" },
+    200,
+    [
+      buildStaffSessionSetCookie("ht-owner-session", token, expiresAt, secure),
+      buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure),
+      buildStaffSessionClearCookie(STUDENT_COOKIE_NAME, secure),
+    ],
+  );
 }
 
 async function handleOwnerSetup(req: Request): Promise<Response> {
@@ -382,9 +578,10 @@ async function handleOwnerSetup(req: Request): Promise<Response> {
 }
 
 async function handleOwnerLogout(req: Request): Promise<Response> {
-  revokeOwnerSession(STANDALONE_DIR, parseOwnerSessionToken(req.headers.get("cookie")));
-  return json({ ok: true }, 200, {
-    "set-cookie": ownerSessionClearCookie(ownerCookieSecure()),
+  return handleStaffLogoutW2({
+    req,
+    standaloneDir: STANDALONE_DIR,
+    sqlite: rt.sqlite,
   });
 }
 
@@ -507,17 +704,30 @@ async function sha256HexLocal(value: string): Promise<string> {
 }
 
 async function authorizeDocxShuffle(req: Request, url: URL): Promise<ShuffleActor> {
+  const parsed = parseStaffCredentialsFromRequestW2(req, url);
+  if (parsed.malformed) {
+    return { ok: false, status: 400, error: "Thông tin định danh phiên bị méo dạng hoặc sai bảng mã." };
+  }
+  const ownerValid = parsed.ownerToken ? verifyOwnerSession(STANDALONE_DIR, parsed.ownerToken) : false;
+  const activeTeacher = parsed.teacherToken
+    ? lookupActiveTeacherSessionSqliteW2(rt.sqlite, parsed.teacherToken)
+    : null;
+  if (ownerValid && activeTeacher) {
+    return { ok: false, status: 409, error: "Phát hiện đồng thời phiên Chủ sở hữu và phiên Giáo viên." };
+  }
+  if (parsed.teacherToken) {
+    if (!activeTeacher) {
+      return { ok: false, status: 401, error: "Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại." };
+    }
+    return { ok: true, isOwner: false, teacherId: activeTeacher.id, email: activeTeacher.email };
+  }
+  if (ownerValid) {
+    return { ok: true, isOwner: true, teacherId: 0, email: "owner@local" };
+  }
   return authorizeDocxShuffleWithDeps(req, url, {
     findTeacherSessionByToken: async (token) => {
-      const ctx = makeCtx(rt);
-      const db = ctx.db<typeof schema>();
-      const tokenHash = await sha256HexLocal(token);
-      const [session] = await db
-        .select()
-        .from(schema.teacherSessions)
-        .where(eq(schema.teacherSessions.tokenHash, tokenHash))
-        .limit(1);
-      return session ? { teacherId: session.teacherId, expiresAt: session.expiresAt } : null;
+      const t = lookupActiveTeacherSessionSqliteW2(rt.sqlite, token);
+      return t ? { teacherId: t.id, expiresAt: new Date(Date.now() + 60_000) } : null;
     },
     findTeacherById: async (teacherId) => {
       const ctx = makeCtx(rt);
@@ -574,6 +784,27 @@ function consumeTexAiQuota(opts: {
   if (used >= limit) return { allowed: false, limit };
   texAiDailyUsage.set(key, used + 1);
   return { allowed: true, remaining: Math.max(0, limit - (used + 1)) };
+}
+
+async function handleDocxShuffleWithW2Gate(req: Request, url: URL, pathname: string): Promise<Response> {
+  if (req.method === "GET" && pathname === "/api/docx-shuffle/public-config") {
+    return handleDocxShuffle(req, url, pathname);
+  }
+  const routeKind = pathname.startsWith("/api/docx-shuffle/admin/")
+    ? "shuffle_owner_admin"
+    : "shuffle_teacher";
+  const credGate = evaluateRequestCredentialMatrixW2({
+    req,
+    url,
+    standaloneDir: STANDALONE_DIR,
+    sqlite: rt.sqlite,
+    routeKind,
+  });
+  if (!credGate.allow) {
+    return credGate.response;
+  }
+  const resp = await handleDocxShuffle(req, url, pathname);
+  return appendCookiesAndHeadersToResponse(resp, credGate.cleanupSetCookies, credGate.extraResponseHeaders);
 }
 
 async function handleDocxShuffle(req: Request, url: URL, pathname: string): Promise<Response> {
@@ -1693,7 +1924,7 @@ const server = Bun.serve({
       return enhanceCasioProxyHtmlResponse(await handleCasioProxyRequest(req, url, STANDALONE_DIR));
     }
     if (pathname.startsWith("/api/docx-shuffle/")) {
-      return handleDocxShuffle(req, url, pathname);
+      return handleDocxShuffleWithW2Gate(req, url, pathname);
     }
     if (pathname.startsWith("/api/mathtype/")) {
       return handleMathtypeApi(req, url, pathname, async (r, u) => (await authorizeDocxShuffle(r, u)).ok);
@@ -1707,6 +1938,44 @@ const server = Bun.serve({
       void isSepayPgIpnBody;
       void loadSepayWebhookSecret;
       return handleSepayUniversalWebhookV36(req, rt.db, clientIp(req), pathname, rt.sqlite);
+    }
+    if (req.method === "POST" && pathname === "/api/auth/staff-login") {
+      return handleStaffLoginW2({
+        req,
+        ip: clientIp(req),
+        standaloneDir: STANDALONE_DIR,
+        sqlite: rt.sqlite,
+        db: rt.db,
+      });
+    }
+    if (req.method === "POST" && pathname === "/api/auth/staff-request-code") {
+      return handleStaffRequestCodeW2({
+        req,
+        ip: clientIp(req),
+        sqlite: rt.sqlite,
+        dispatchTeacherCodeIfEligible: async (email) => {
+          const ctx = makeCtx(rt);
+          await Actions.requestTeacherLoginCode.handler(ctx, { email });
+        },
+      });
+    }
+    if (req.method === "POST" && pathname === "/api/auth/staff-verify-code") {
+      return handleStaffVerifyCodeW2({
+        req,
+        standaloneDir: STANDALONE_DIR,
+        sqlite: rt.sqlite,
+        verifyTeacherOtpAction: async (email, code) => {
+          const ctx = makeCtx(rt);
+          return Actions.verifyTeacherLoginCode.handler(ctx, { email, code });
+        },
+      });
+    }
+    if (req.method === "POST" && pathname === "/api/auth/staff-logout") {
+      return handleStaffLogoutW2({
+        req,
+        standaloneDir: STANDALONE_DIR,
+        sqlite: rt.sqlite,
+      });
     }
     if (req.method === "POST" && pathname === "/owner/login") {
       return handleOwnerLogin(req);
