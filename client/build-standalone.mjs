@@ -114,22 +114,22 @@ for (const name of await readdir("./client/public")) {
 const assetDir = `${OUTDIR}/assets`;
 const builtAssets = await readdir(assetDir);
 const precacheUrls = [
-  "/",
-  "/index.html",
   ...builtAssets
     .filter((name) => /\.(js|css)$/.test(name))
     .sort()
     .map((name) => `/assets/${name}`),
 ];
-const swVersion = createHash("sha256")
-  .update(JSON.stringify(precacheUrls))
-  .digest("hex")
-  .slice(0, 8);
 const swPath = `${OUTDIR}/sw.js`;
 let sw = await readFile(swPath, "utf8");
 if (!sw.includes("__PRECACHE_URLS__") || !sw.includes("__SW_VERSION__")) {
   throw new Error("sw.js template is missing __PRECACHE_URLS__ / __SW_VERSION__ placeholders");
 }
+const swVersion = createHash("sha256")
+  .update(sw)
+  .update("\0")
+  .update(JSON.stringify(precacheUrls))
+  .digest("hex")
+  .slice(0, 12);
 sw = sw
   .replace('"__SW_VERSION__"', JSON.stringify(swVersion))
   .replace("__PRECACHE_URLS__", JSON.stringify(precacheUrls));

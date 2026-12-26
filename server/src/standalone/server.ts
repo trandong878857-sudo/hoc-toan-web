@@ -1,5 +1,5 @@
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { asc, eq, sql } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions";
@@ -90,7 +90,14 @@ import {
 } from "./owner";
 import type { Viewer } from "./shim";
 import { handleMathtypeApi } from "./mathtypeApi";
-import { staticCacheHeaders } from "./staticCacheHeaders";
+import {
+  ANTI_STALE_HTML_SW_HEADERS,
+  buildStaticPlain404Response,
+  isStaticAssetLikePath,
+  resolveStaticContentType,
+  respondTextWithHeadParity,
+  staticCacheHeaders,
+} from "./staticCacheHeaders";
 import { handleCasioProxyRequest } from "../casioProxy";
 import { enhanceCasioProxyHtmlResponse } from "../casioViewportResponseEnhancer";
 import { ensureCasioSkillsSchema } from "../casioSkillsService";
@@ -383,21 +390,21 @@ async function handleOwnerLogout(req: Request): Promise<Response> {
 
 async function handleMedia(req: Request, pathname: string): Promise<Response> {
   const rawKey = pathname.slice("/media/".length);
-  if (!rawKey) return new Response("not found", { status: 404 });
+  if (!rawKey) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   let key: string;
   try {
     key = decodeURIComponent(rawKey);
   } catch {
-    return new Response("not found", { status: 404 });
+    return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   }
   const url = new URL(req.url);
+  if (url.searchParams.has("ownerToken")) return json({ error: "QUERY_TOKEN_FORBIDDEN" }, 400);
   const resolved = rt.blobs.resolve(key, {
     exp: url.searchParams.get("exp") ?? undefined,
     sig: url.searchParams.get("sig") ?? undefined,
   });
-  if (!resolved) return new Response("not found", { status: 404 });
+  if (!resolved) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   const { path, meta } = resolved;
-  if (url.searchParams.has("ownerToken")) return json({ error: "QUERY_TOKEN_FORBIDDEN" }, 400);
   return serveLocalMp4WithIosByteRange(req, path, meta.contentType, "private, no-store");
 }
 
@@ -410,52 +417,17 @@ async function handleCasioVideo(req: Request, pathname: string): Promise<Respons
   try {
     name = decodeURIComponent(rawName);
   } catch {
-    return new Response("not found", { status: 404 });
+    return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(name) || name.includes("..")) {
-    return new Response("not found", { status: 404 });
+    return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   }
-  const file = Bun.file(join(STANDALONE_DIR, "blobs", "casio-videos", name));
-  if (!(await file.exists())) return new Response("not found", { status: 404 });
-  const size = file.size;
-  const headers: Record<string, string> = {
-    "content-type": "video/mp4",
-    "accept-ranges": "bytes",
-    "cache-control": "private, no-store",
-  };
-  const range = req.headers.get("range");
-  if (range) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-    if (m && (m[1] !== "" || m[2] !== "")) {
-      let start: number;
-      let end: number;
-      if (m[1] === "") {
-        const suffix = Number(m[2]);
-        start = Math.max(0, size - suffix);
-        end = size - 1;
-      } else {
-        start = Number(m[1]);
-        end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-      }
-      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < size) {
-        return new Response(req.method === "HEAD" ? null : file.slice(start, end + 1), {
-          status: 206,
-          headers: {
-            ...headers,
-            "content-length": String(end - start + 1),
-            "content-range": `bytes ${start}-${end}/${size}`,
-          },
-        });
-      }
-      return new Response("range not satisfiable", {
-        status: 416,
-        headers: { ...headers, "content-range": `bytes */${size}` },
-      });
-    }
-  }
-  return new Response(req.method === "HEAD" ? null : file, {
-    headers: { ...headers, "content-length": String(size) },
-  });
+  const primaryVideoPath = join(rt.blobsDir, "casio-videos", name);
+  const fallbackVideoPath = join(STANDALONE_DIR, "blobs", "casio-videos", name);
+  const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath;
+  const file = Bun.file(videoPath);
+  if (!(await file.exists())) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+  return serveLocalMp4WithIosByteRange(req, videoPath, "video/mp4", "private, no-store");
 }
 
 async function handleStatic(req: Request, url: URL, pathname: string): Promise<Response> {
@@ -468,25 +440,40 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
     !resolved.startsWith(distRoot + "/") &&
     resolved !== resolve(CLIENT_DIST, "index.html")
   ) {
-    return buildBranded404ResponseV34(req, pathname);
+    return isStaticAssetLikePath(pathname)
+      ? buildStaticPlain404Response(req, BASE_SECURITY_HEADERS)
+      : buildBranded404ResponseV34(req, pathname);
   }
-  // Chỉ trả tệp tĩnh trực tiếp khi không phải thư mục gốc '/' (để '/' đi qua bộ bơm Canonical SEO bên dưới)
   if (pathname !== "/") {
-    const file = Bun.file(resolved);
-    if (await file.exists()) {
-      const headers: Record<string, string> = { ...BASE_SECURITY_HEADERS, ...staticCacheHeaders(rel) };
-      const contentTypes: Record<string, string> = {
-        ".webmanifest": "application/manifest+json",
-        ".js": "text/javascript; charset=utf-8",
-        ".ico": "image/x-icon",
+    let isRegularFile = false;
+    try {
+      isRegularFile = existsSync(resolved) && statSync(resolved).isFile();
+    } catch {
+      isRegularFile = false;
+    }
+    if (isRegularFile) {
+      const cacheHdrs = staticCacheHeaders(rel);
+      if (rel.toLowerCase().endsWith(".mp4")) {
+        return serveLocalMp4WithIosByteRange(
+          req,
+          resolved,
+          "video/mp4",
+          cacheHdrs["cache-control"] ?? "public, max-age=31536000, immutable",
+        );
+      }
+      const file = Bun.file(resolved);
+      const headers: Record<string, string> = {
+        ...BASE_SECURITY_HEADERS,
+        ...cacheHdrs,
+        "content-type": resolveStaticContentType(rel, file.type),
+        "content-length": String(file.size),
       };
-      const dot = rel.lastIndexOf(".");
-      const ext = dot >= 0 ? rel.slice(dot) : "";
-      if (contentTypes[ext]) headers["content-type"] = contentTypes[ext];
-      return new Response(req.method === "HEAD" ? null : file, { headers });
+      return new Response(req.method === "HEAD" ? null : file, { status: 200, headers });
+    }
+    if (isStaticAssetLikePath(pathname)) {
+      return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
     }
   }
-  // CHỐNG SOFT-404 & CHỐNG XÂM NHẬP: Nếu đường dẫn không nằm trong Whitelist giao diện hợp lệ -> trả HTTP 404 thật!
   if (!isLegitimateSpaRouteV34(pathname)) {
     return buildBranded404ResponseV34(req, pathname);
   }
@@ -494,19 +481,17 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
   if (await index.exists()) {
     const rawHtml = await index.text();
     const seoHtml = injectSeoCanonicalAndMetaIntoIndexHtml(rawHtml, req, url);
-    return new Response(req.method === "HEAD" ? null : seoHtml, {
-      status: 200,
-      headers: {
-        ...BASE_SECURITY_HEADERS,
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-cache, no-store, must-revalidate",
-        "vary": "Host",
-      },
+    return respondTextWithHeadParity(req, seoHtml, 200, {
+      ...BASE_SECURITY_HEADERS,
+      ...ANTI_STALE_HTML_SW_HEADERS,
+      "content-type": "text/html; charset=utf-8",
+      vary: "Host",
     });
   }
-  return new Response("client not built — run `bun run build:client`", {
-    status: 503,
-    headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8" },
+  return respondTextWithHeadParity(req, "client not built — run `bun run build:client`", 503, {
+    ...BASE_SECURITY_HEADERS,
+    ...ANTI_STALE_HTML_SW_HEADERS,
+    "content-type": "text/plain; charset=utf-8",
   });
 }
 
@@ -1454,7 +1439,7 @@ const server = Bun.serve({
     if (req.method === "GET" && pathname === "/api/showroom/ui-config") {
       return json(getStorefrontUiConfigV35(rt.db), 200);
     }
-    if (req.method === "GET" && pathname === "/api/exam-alerts/unsubscribe") {
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/exam-alerts/unsubscribe") {
       const email = url.searchParams.get("email") ?? "";
       const token = url.searchParams.get("token") ?? "";
       const res = unsubscribeExamAlertByToken(rt.db, { email, token });
@@ -1467,9 +1452,10 @@ const server = Bun.serve({
         `<p style="line-height:1.55;font-size:14.5px;color:#334155;">${res.message.replace(/</g, "&lt;")}</p>` +
         `<a href="/" style="display:inline-block;margin-top:10px;padding:10px 18px;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:700;font-size:14px;">Quay về Mặt tiền Học Gì Học Đi</a>` +
         `</div></body></html>`;
-      return new Response(htmlBody, {
-        status: res.ok ? 200 : 400,
-        headers: { "content-type": "text/html; charset=utf-8" },
+      return respondTextWithHeadParity(req, htmlBody, res.ok ? 200 : 400, {
+        ...BASE_SECURITY_HEADERS,
+        ...ANTI_STALE_HTML_SW_HEADERS,
+        "content-type": "text/html; charset=utf-8",
       });
     }
     // V3.4: 3 API Thanh toán SePay + Luồng Stream MP4 Google Drive Có Đệm Ổ Đĩa Chuẩn HTTP 206 Cho Web & iPhone
@@ -1685,8 +1671,12 @@ const server = Bun.serve({
       if (!/^[a-f0-9]{64}$/.test(planHash)) return json({ error: "INVALID_PLAN_HASH" }, 400);
       return json({ rpId: "hocgihocdi.online", alg: -7, challengeB64Url: Buffer.from(planHash, "utf8").toString("base64url") });
     }
-    if (req.method === "GET" && pathname === "/healthz") {
-      return json({ ok: true });
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/healthz") {
+      return respondTextWithHeadParity(req, JSON.stringify({ ok: true }), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      });
     }
     if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
       const complianceCfg = getSiteComplianceConfig(rt.db);
@@ -1759,60 +1749,50 @@ const server = Bun.serve({
           });
         }
       }
-      return new Response("PDF not found", { status: 404 });
+      return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
     }
-    if (req.method === "GET" && pathname === "/.well-known/apple-app-site-association") {
-      return new Response(JSON.stringify(buildAppleAppSiteAssociation(), null, 2), {
-        status: 200,
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": "public, max-age=3600",
-        },
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/.well-known/apple-app-site-association") {
+      return respondTextWithHeadParity(req, JSON.stringify(buildAppleAppSiteAssociation(), null, 2), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "public, max-age=3600",
       });
     }
-    if (req.method === "GET" && pathname === "/.well-known/assetlinks.json") {
-      return new Response(JSON.stringify(buildAndroidAssetLinks(), null, 2), {
-        status: 200,
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": "public, max-age=3600",
-        },
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/.well-known/assetlinks.json") {
+      return respondTextWithHeadParity(req, JSON.stringify(buildAndroidAssetLinks(), null, 2), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "public, max-age=3600",
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/robots.txt") {
       const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
-      return new Response(req.method === "HEAD" ? null : buildRobotsTxt(reqOrigin), {
-        status: 200,
-        headers: {
-          ...BASE_SECURITY_HEADERS,
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "public, max-age=3600",
-        },
+      return respondTextWithHeadParity(req, buildRobotsTxt(reqOrigin), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "public, max-age=3600",
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap.xml") {
       const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const xml = buildSitemapXml(rt.db, reqOrigin);
-      return new Response(req.method === "HEAD" ? null : xml, {
-        status: 200,
-        headers: {
-          ...BASE_SECURITY_HEADERS,
-          "content-type": "application/xml; charset=utf-8",
-          "cache-control": "public, max-age=1800",
-        },
+      return respondTextWithHeadParity(req, xml, 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/xml; charset=utf-8",
+        "cache-control": "public, max-age=1800",
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/og-banner.svg" || pathname === "/og-banner.png")) {
-      return new Response(req.method === "HEAD" ? null : buildOgBannerSvg(), {
-        status: 200,
-        headers: {
-          ...BASE_SECURITY_HEADERS,
-          "content-type": "image/svg+xml; charset=utf-8",
-          "cache-control": "public, max-age=86400",
-        },
+      return respondTextWithHeadParity(req, buildOgBannerSvg(), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "image/svg+xml; charset=utf-8",
+        "cache-control": "public, max-age=86400",
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/s/")) {
+      if (isStaticAssetLikePath(pathname)) {
+        return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      }
       const parts = pathname.slice("/s/".length).split("/").filter(Boolean);
       const rawType = parts[0] ?? "";
       const rawSlug = parts[1] ?? "";
@@ -1820,20 +1800,20 @@ const server = Bun.serve({
       const baseHtml = (await indexFile.exists())
         ? await indexFile.text()
         : "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\" /><title>Học Gì Học Đi</title></head><body></body></html>";
+      const share404Headers: Record<string, string> = {
+        ...BASE_SECURITY_HEADERS,
+        ...ANTI_STALE_HTML_SW_HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        "x-robots-tag": "noindex, nofollow",
+      };
       if (parts.length !== 2 || !isShareFrameType(rawType)) {
-        return new Response(req.method === "HEAD" ? null : baseHtml, {
-          status: 404,
-          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
-        });
+        return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
       let decodedSlug = rawSlug;
       try {
         decodedSlug = decodeURIComponent(rawSlug);
       } catch {
-        return new Response(req.method === "HEAD" ? null : baseHtml, {
-          status: 404,
-          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
-        });
+        return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
       const calcParam = url.searchParams.get("calc");
       const calc = calcParam === "580" || calcParam === "880" ? calcParam : undefined;
@@ -1844,29 +1824,32 @@ const server = Bun.serve({
         { standaloneDir: STANDALONE_DIR },
       );
       if (!ogMeta) {
-        return new Response(req.method === "HEAD" ? null : baseHtml, {
-          status: 404,
-          headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
-        });
+        return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
       const injectedHtml = buildSharedFrameOgHtml(baseHtml, ogMeta);
-      return new Response(req.method === "HEAD" ? null : injectedHtml, {
-        status: 200,
-        headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", "vary": "Host" },
+      return respondTextWithHeadParity(req, injectedHtml, 200, {
+        ...BASE_SECURITY_HEADERS,
+        ...ANTI_STALE_HTML_SW_HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        vary: "Host",
       });
     }
     if (req.method === "GET" || req.method === "HEAD") {
-      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
-      const seoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOrigin);
-      if (seoMeta) {
-        const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
-        if (await indexFile.exists()) {
-          const baseHtml = await indexFile.text();
-          const injected = injectRouteSeoHtml(baseHtml, seoMeta);
-          return new Response(req.method === "HEAD" ? null : injected, {
-            status: 200,
-            headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", "vary": "Host" },
-          });
+      if (!isStaticAssetLikePath(pathname)) {
+        const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+        const seoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOrigin);
+        if (seoMeta) {
+          const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
+          if (await indexFile.exists()) {
+            const baseHtml = await indexFile.text();
+            const injected = injectRouteSeoHtml(baseHtml, seoMeta);
+            return respondTextWithHeadParity(req, injected, 200, {
+              ...BASE_SECURITY_HEADERS,
+              ...ANTI_STALE_HTML_SW_HEADERS,
+              "content-type": "text/html; charset=utf-8",
+              vary: "Host",
+            });
+          }
         }
       }
       return handleStatic(req, url, pathname);

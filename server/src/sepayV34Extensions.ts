@@ -524,12 +524,15 @@ export function injectSeoCanonicalAndMetaIntoIndexHtml(
 
 export function buildBranded404ResponseV34(req: Request, pathname: string): Response {
   if (pathname.startsWith("/api/") || pathname.startsWith("/owner/")) {
-    return new Response(req.method === "HEAD" ? null : JSON.stringify({ error: "Not Found", path: pathname }), {
+    const jsonBody = JSON.stringify({ error: "Not Found", path: pathname });
+    return new Response(req.method === "HEAD" ? null : jsonBody, {
       status: 404,
       headers: {
         ...BASE_SECURITY_HEADERS,
         "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
+        "content-length": String(Buffer.byteLength(jsonBody, "utf8")),
+        "cache-control": "no-cache, no-store, must-revalidate",
+        "cloudflare-cdn-cache-control": "no-store",
         "x-robots-tag": "noindex, nofollow",
       },
     });
@@ -575,7 +578,9 @@ export function buildBranded404ResponseV34(req: Request, pathname: string): Resp
     headers: {
       ...BASE_SECURITY_HEADERS,
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
+      "content-length": String(Buffer.byteLength(html404, "utf8")),
+      "cache-control": "no-cache, no-store, must-revalidate",
+      "cloudflare-cdn-cache-control": "no-store",
       "x-robots-tag": "noindex, nofollow",
     },
   });
@@ -1631,35 +1636,56 @@ export function serveLocalMp4WithIosByteRange(
     "accept-ranges": "bytes",
     "cache-control": cacheControl,
   };
+  const reject416 = (): Response => {
+    const errBody = "range not satisfiable";
+    return new Response(req.method === "HEAD" ? null : errBody, {
+      status: 416,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/plain; charset=utf-8",
+        "accept-ranges": "bytes",
+        "cache-control": "no-store",
+        "content-range": `bytes */${size}`,
+        "content-length": String(Buffer.byteLength(errBody, "utf8")),
+      },
+    });
+  };
+
   const range = req.headers.get("range");
-  if (range) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-    if (m && (m[1] !== "" || m[2] !== "")) {
-      let start: number;
-      let end: number;
-      if (m[1] === "") {
-        const suffix = Number(m[2]);
-        start = Math.max(0, size - suffix);
-        end = size - 1;
-      } else {
-        start = Number(m[1]);
-        end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-      }
-      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < size) {
-        return new Response(req.method === "HEAD" ? null : file.slice(start, end + 1), {
-          status: 206,
-          headers: {
-            ...baseHeaders,
-            "content-length": String(end - start + 1),
-            "content-range": `bytes ${start}-${end}/${size}`,
-          },
-        });
-      }
-      return new Response("range not satisfiable", {
-        status: 416,
-        headers: { ...baseHeaders, "content-range": `bytes */${size}` },
-      });
+  if (range !== null && range.trim() !== "") {
+    const trimmed = range.trim();
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+    if (!m || (m[1] === "" && m[2] === "") || size <= 0) {
+      return reject416();
     }
+    let start: number;
+    let end: number;
+    if (m[1] === "") {
+      const suffix = Number(m[2]);
+      if (!Number.isFinite(suffix) || suffix <= 0) {
+        return reject416();
+      }
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(m[1]);
+      const rawEnd = m[2] === "" ? size - 1 : Number(m[2]);
+      if (!Number.isFinite(start) || !Number.isFinite(rawEnd) || start < 0 || start >= size || start > rawEnd) {
+        return reject416();
+      }
+      end = Math.min(rawEnd, size - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+      return reject416();
+    }
+    return new Response(req.method === "HEAD" ? null : file.slice(start, end + 1), {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "content-length": String(end - start + 1),
+        "content-range": `bytes ${start}-${end}/${size}`,
+      },
+    });
   }
   return new Response(req.method === "HEAD" ? null : file, {
     status: 200,
