@@ -3,7 +3,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { isLegitimateSpaRouteV34 } from "./sepayV34Extensions";
+// @ts-ignore Client TSX is typechecked by client/tsconfig.json; Bun resolves it at test runtime.
 import { renderMathToHtmlString } from "../../client/src/MathText";
+// @ts-ignore Client TSX is typechecked by client/tsconfig.json; Bun resolves it at test runtime.
 import { parseLegalPolicySlug } from "../../client/src/LegalPolicyPages";
 
 const WEB_ROOT = resolve(import.meta.dir, "../..");
