@@ -8,6 +8,184 @@ import { FormulaRowsTable } from "./FormulaHandbook";
 import { MathText } from "./MathText";
 import { ShareFrameButton, type ShareFrameKind } from "./ShareFrameButton";
 import { openStudentPlusModal } from "./StudentPlusModal";
+import { type ParsedSharedFrameRoute as SharedRouteWithCourse } from "./sharedFrameRoute";
+import { toast } from "./Toast";
+
+interface PublicSharedCoursePayload {
+  found: true;
+  id: number;
+  slug: string;
+  canonicalPath: string;
+  title: string;
+  grade: string;
+  description: string;
+  audienceText: string;
+  badgeText: string;
+  productKind: string;
+  targetSegment: string;
+  priceVnd: number;
+  listPriceVnd: number;
+  syllabus: Array<{
+    kind: "exam" | "lesson";
+    position: number;
+    title: string;
+    isFreePreview: boolean;
+    locked: boolean;
+    previewToken: string | null;
+    durationMinutes: number;
+  }>;
+  freePreviewCount: number;
+  totalItemCount: number;
+}
+
+function SharedCoursePreviewView({
+  slug,
+  onNavigate,
+}: {
+  slug: string;
+  onNavigate: (path: string) => void;
+}) {
+  const query = useQuery({
+    queryKey: ["shared-course-preview-w7", slug],
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`/api/public/share-course/${encodeURIComponent(slug)}`, {
+        headers: { "x-requested-with": "XMLHttpRequest" },
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as PublicSharedCoursePayload;
+    },
+  });
+
+  if (query.isPending) {
+    return (
+      <section className="shared-frame-shell">
+        <div className="shared-frame-card">
+          <p className="loading">Đang mở thông tin khóa học chia sẻ…</p>
+        </div>
+      </section>
+    );
+  }
+
+  const course = query.data;
+  if (query.error || !course || !course.found) {
+    return (
+      <section className="shared-frame-shell">
+        <div className="shared-frame-card shared-frame-notfound">
+          <span className="library-chip">Liên kết khóa học</span>
+          <h1>Không tìm thấy khóa học này</h1>
+          <p className="form-note">
+            Khóa học có thể đang ở trạng thái bản nháp, riêng tư hoặc đã lưu trữ.
+          </p>
+          <div className="row-actions" style={{ marginTop: 14 }}>
+            <button type="button" className="primary" onClick={() => onNavigate("/")}>
+              Về trang chủ Học Gì Học Đi
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const copyShareUrl = () => {
+    const url = `${window.location.origin}${course.canonicalPath}`;
+    try {
+      void navigator.clipboard?.writeText(url);
+      toast.success("Đã sao chép link khóa học", url);
+    } catch {
+      toast.info("Link khóa học", url);
+    }
+  };
+
+  return (
+    <section className="shared-frame-shell">
+      <div className="shared-frame-card" style={{ display: "grid", gap: 14 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            <span className="library-chip strong">{course.grade}</span>
+            {course.badgeText ? <span className="library-chip">{course.badgeText}</span> : null}
+            <span className="library-chip">
+              {course.freePreviewCount > 0 ? `${course.freePreviewCount} mục học thử miễn phí` : "Xem trước mục lục"}
+            </span>
+          </div>
+          <button type="button" className="secondary" onClick={copyShareUrl}>
+            🔗 Sao chép link chia sẻ
+          </button>
+        </div>
+
+        <h1 style={{ margin: 0, fontSize: "clamp(1.35rem, 3vw, 1.85rem)", lineHeight: 1.3 }}>{course.title}</h1>
+        {course.audienceText ? <p style={{ margin: 0, fontWeight: 600 }}>🎯 {course.audienceText}</p> : null}
+        {course.description ? <p className="form-note" style={{ margin: 0, lineHeight: 1.6 }}>{course.description}</p> : null}
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", paddingTop: 6 }}>
+          {course.priceVnd > 0 ? (
+            <strong style={{ fontSize: "1.25rem", color: "var(--accent)" }}>
+              {course.priceVnd.toLocaleString("vi-VN")}đ
+            </strong>
+          ) : (
+            <strong style={{ fontSize: "1.15rem", color: "#059669" }}>Miễn phí</strong>
+          )}
+          {course.listPriceVnd > course.priceVnd ? (
+            <span style={{ textDecoration: "line-through", opacity: 0.6 }}>
+              {course.listPriceVnd.toLocaleString("vi-VN")}đ
+            </span>
+          ) : null}
+          <button type="button" className="primary" onClick={() => onNavigate("/?courses=1")}>
+            Xem trên Mặt tiền khóa học →
+          </button>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "grid", gap: 8 }}>
+          <h2 style={{ margin: 0, fontSize: "1.05rem" }}>
+            Nội dung khóa học ({course.totalItemCount} mục)
+          </h2>
+          {course.syllabus.length === 0 ? (
+            <p className="form-note">Mục lục khóa học đang được cập nhật.</p>
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              {course.syllabus.map((item) => (
+                <div
+                  key={`${item.kind}-${item.position}-${item.title}`}
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    border: "1px solid var(--border)",
+                    background: item.isFreePreview ? "color-mix(in srgb, #10b981 8%, var(--surface))" : "var(--surface)",
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <b>
+                      {item.position}. {item.title}
+                    </b>
+                    <div style={{ fontSize: "0.82rem", color: "var(--dim)" }}>
+                      {item.kind === "exam" ? "Đề luyện" : "Bài giảng"} · {item.durationMinutes} phút
+                    </div>
+                  </div>
+                  {item.isFreePreview ? (
+                    item.previewToken ? (
+                      <a className="primary" href={`/thi/${encodeURIComponent(item.previewToken)}`}>
+                        ✨ Học thử miễn phí
+                      </a>
+                    ) : (
+                      <span className="library-chip strong">✨ Mục học thử miễn phí</span>
+                    )
+                  ) : (
+                    <span className="library-chip">🔒 Mở khóa để học</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 const RETURN_TO_STORAGE_KEY = "ht-share-return-to";
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -95,7 +273,31 @@ export function SharedFrameView({
   studentCode,
   onNavigate,
 }: {
-  route: ParsedSharedFrameRoute;
+  route: SharedRouteWithCourse;
+  studentSession?: string;
+  studentCode?: string;
+  onNavigate: (path: string) => void;
+}) {
+  if (route.type === "khoa-hoc") {
+    return <SharedCoursePreviewView slug={route.slug} onNavigate={onNavigate} />;
+  }
+  return (
+    <SharedContentFrameInner
+      route={{ type: route.type as ShareFrameKind, slug: route.slug, calc: route.calc }}
+      studentSession={studentSession}
+      studentCode={studentCode}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+function SharedContentFrameInner({
+  route,
+  studentSession,
+  studentCode,
+  onNavigate,
+}: {
+  route: { type: ShareFrameKind; slug: string; calc?: CasioModel };
   studentSession?: string;
   studentCode?: string;
   onNavigate: (path: string) => void;

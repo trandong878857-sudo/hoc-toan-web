@@ -115,8 +115,10 @@ import {
   buildAndroidAssetLinks,
   buildAppleAppSiteAssociation,
   buildSharedFrameOgHtml,
+  getPublicSharedCoursePreviewDb,
   getPublishedCourseShareOgMeta,
   getSharedFrameOgMeta,
+  isCourseShareFeatureEnabledW7,
 } from "../shareFrameService";
 import { isShareFrameType } from "../shareSlug";
 import { authorizeDocxShuffleWithDeps, type ShuffleActor } from "./shuffleAuth";
@@ -2318,6 +2320,43 @@ const server = Bun.serve({
         ...BASE_SECURITY_HEADERS,
         "content-type": "image/svg+xml; charset=utf-8",
         "cache-control": "public, max-age=86400",
+      });
+    }
+    // W7-3 (R41-067..068 | Yêu cầu A3): API công khai xem trước khóa học (/s/khoa-hoc/:slug).
+    // Giữ chặt chốt bảo mật W3-M5: khóa draft/private/archived -> 404; 0 ghi vào course_enrollments; chỉ mở mục isFreePreview=true.
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/api/public/share-course/")) {
+      const rawSlug = pathname.slice("/api/public/share-course/".length).replace(/\/+$/, "");
+      let decodedSlug = rawSlug;
+      try {
+        decodedSlug = decodeURIComponent(rawSlug);
+      } catch {
+        return json({ found: false, error: "Liên kết khóa học không hợp lệ." }, 404);
+      }
+      if (!isCourseShareFeatureEnabledW7()) {
+        return json({ found: false, error: "Tính năng chia sẻ khóa học đang tắt." }, 404);
+      }
+      const preview = getPublicSharedCoursePreviewDb(rt.db, decodedSlug);
+      if (!preview) {
+        return new Response(
+          req.method === "HEAD" ? null : JSON.stringify({ found: false, error: "Khóa học không tồn tại hoặc chưa mở công khai." }),
+          {
+            status: 404,
+            headers: {
+              ...BASE_SECURITY_HEADERS,
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "x-robots-tag": "noindex, nofollow",
+            },
+          },
+        );
+      }
+      return new Response(req.method === "HEAD" ? null : JSON.stringify(preview), {
+        status: 200,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60",
+        },
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/s/")) {

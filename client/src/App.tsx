@@ -6147,7 +6147,16 @@ const navIcons = {
 };
 // Số đầu tiên trong huy hiệu ("2 việc chờ" → "2") để hiện bong bóng số
 // trên thanh biểu tượng hẹp; huy hiệu đầy đủ vẫn giữ trong tên truy cập.
-const railBadgeCount = (badge?: string): string | null => badge?.match(/\d+(?:[.,]\d{3})*/)?.[0] ?? null;
+// W7-2 (R41-065..066 | A2): Rút gọn huy hiệu số lượng lớn (>= 1.000 -> "26,5k") để không bao giờ đè lên icon Ngân hàng ở thanh điều hướng.
+const railBadgeCount = (badge?: string): string | null => {
+  const raw = badge?.match(/\d+(?:[.,]\d{3})*/)?.[0];
+  if (!raw) return null;
+  const num = Number(raw.replace(/[.,]/g, ""));
+  if (Number.isFinite(num) && num >= 1000) {
+    return `${(num / 1000).toFixed(num >= 10000 ? 1 : 1).replace(/\.0$/, "").replace(".", ",")}k`;
+  }
+  return raw;
+};
 
 // ===== Bottom nav màn hẹp (≤1100px, đợt 1 mục #1) =====
 // Thay thanh nav trái (rộng: nhãn đầy đủ; hẹp cũ: cột icon 58px không

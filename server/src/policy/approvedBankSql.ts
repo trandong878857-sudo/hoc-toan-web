@@ -39,6 +39,33 @@ export function hasBankAuditCountColumn(db: unknown): boolean {
   return false;
 }
 
+const tierColsEnsuredDbs = new WeakSet<object>();
+
+/**
+ * W7-1 (R41-062..064 | Yêu cầu A1): Đảm bảo an toàn dạng expand-only các cột
+ * `tier_code` và `tier_meta_json` trên `bank_questions` (không tạo migration phá hủy).
+ */
+export function ensureBankAuditTierColumnsW7Db(db: unknown): void {
+  if (!db || typeof db !== "object") return;
+  if (tierColsEnsuredDbs.has(db)) return;
+  tierColsEnsuredDbs.add(db);
+  const d = db as { all?: <T>(q: ReturnType<typeof sql>) => T[]; run?: (q: ReturnType<typeof sql>) => unknown };
+  if (typeof d.all !== "function" || typeof d.run !== "function") return;
+  try {
+    const hasTbl = d.all<{ name: string }>(
+      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bank_questions' LIMIT 1`,
+    )[0];
+    if (!hasTbl) return;
+    const cols = new Set((d.all<{ name: string }>(sql`PRAGMA table_info(bank_questions)`) ?? []).map((c) => c.name));
+    if (!cols.has("tier_code")) {
+      try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_code TEXT`); } catch {}
+    }
+    if (!cols.has("tier_meta_json")) {
+      try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_meta_json TEXT`); } catch {}
+    }
+  } catch {}
+}
+
 /**
  * W4-8 (R41-039): Hàm đếm Ngân hàng câu hỏi ĐƠN NGUỒN duy nhất cho toàn hệ thống
  * (Mặt tiền Hero + dải thống kê cuối trang + Sidebar trái + /ngan-hang):

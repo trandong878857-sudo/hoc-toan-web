@@ -407,8 +407,9 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
   const [selectedPackId, setSelectedPackId] = useState<number>(0);
   const [selected2TierId, setSelected2TierId] = useState<number>(0);
 
-  // Tab Khóa học & Gói đề
+  // Tab Khóa học & Gói đề — W7-2 (A2): thu gọn danh sách mặc định, bấm mới bung chi tiết
   const [editingCourse, setEditingCourse] = useState<Partial<CmsCourseItem> | null>(null);
+  const [expandedCourseId, setExpandedCourseId] = useState<number | null>(null);
 
   // Tab Nạp TeX 0% AI + Gắn đề + Sửa câu hỏi + Gắn video
   const [showTexImporter, setShowTexImporter] = useState(false);
@@ -1097,103 +1098,146 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
             </div>
           ) : null}
 
-          <div style={{ display: "grid", gap: 10 }}>
-            {(bootQuery.data?.courses ?? []).map((c) => (
-              <div
-                key={c.id}
-                style={{
-                  padding: 14,
-                  borderRadius: 14,
-                  border: "1px solid rgba(148,163,184,0.32)",
-                  background: "var(--surface, #ffffff)",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 12,
-                }}
-              >
-                <div style={{ flex: "1 1 360px", display: "flex", flexDirection: "column", gap: 4 }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                    <span className={`sr-badge ${c.status === "published" ? "sr-badge-emerald" : "sr-badge-amber"}`}>
-                      {c.status === "published" ? "● ĐANG MỞ BÁN" : "○ BẢN NHÁP"}
-                    </span>
-                    <span className="sr-badge sr-badge-blue">{SHELF_LABELS[c.storefrontShelf] ?? c.storefrontShelf}</span>
-                    <small style={{ opacity: 0.72, fontWeight: 700 }}>
-                      Mã #{c.id} · Vị trí #{c.storefrontOrder}
-                    </small>
-                  </div>
-                  <strong style={{ fontSize: 15.5 }}>{c.title}</strong>
-                  <div style={{ fontSize: 12.5, opacity: 0.84 }}>
-                    Giá bán: <b>{fmtVnd(c.priceVnd)}</b>
-                    {c.listPriceVnd > c.priceVnd ? ` (Gốc: ${fmtVnd(c.listPriceVnd)})` : ""}
-                    {""}
-                    {" · "}
-                    {c.productKind === "course_2tier" ? (
-                      <b style={{ color: "#059669" }}>{c.lessonCount} bài giảng Phòng học 4 bước</b>
-                    ) : (
-                      <b style={{ color: "#1d4ed8" }}>
-                        {c.originalExamCount} đề gốc{c.twinExamCount > 0 ? ` + ${c.twinExamCount} đề đổi số` : ""} đã gắn
-                      </b>
-                    )}
-                    {` · ${c.enrollmentCount} học viên`}
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {c.productKind !== "course_2tier" ? (
-                    <button
-                      type="button"
-                      className="primary"
-                      style={{ background: "#059669" }}
-                      onClick={() => {
-                        setSelectedPackId(c.id);
-                        setTab("slots");
-                      }}
-                    >
-                      🗂️ Quản lý Đề · Câu hỏi &amp; Video ({c.originalExamCount + c.twinExamCount})
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="primary"
-                      style={{ background: "#0d9488" }}
-                      onClick={() => {
-                        setSelected2TierId(c.id);
-                        setTab("lessons");
-                      }}
-                    >
-                      🎬 Quản lý Bài giảng 4 bước ({c.lessonCount})
-                    </button>
-                  )}
-                  {onOpenLegacyCourseBuilder ? (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => onOpenLegacyCourseBuilder(c.id)}
-                    >
-                      📐 Bài học &amp; Mã lớp
-                    </button>
-                  ) : null}
-                  <button type="button" className="secondary" onClick={() => setEditingCourse({ ...c })}>
-                    ✏️ Sửa thông tin thẻ
-                  </button>
+          <div className="admin-courses-compact-list" style={{ display: "grid", gap: 8 }}>
+            {(bootQuery.data?.courses ?? []).map((c) => {
+              const isExpanded = expandedCourseId === c.id;
+              const contentSummary =
+                c.productKind === "course_2tier"
+                  ? `${c.lessonCount} bài học`
+                  : `${c.originalExamCount + c.twinExamCount} đề`;
+              return (
+                <div
+                  key={c.id}
+                  data-course-compact-row={c.id}
+                  style={{
+                    borderRadius: 12,
+                    border: isExpanded ? "1.5px solid #2563eb" : "1px solid rgba(148,163,184,0.32)",
+                    background: "var(--surface, #ffffff)",
+                    overflow: "hidden",
+                  }}
+                >
                   <button
                     type="button"
-                    className="secondary"
-                    style={{ color: "#dc2626" }}
-                    onClick={async () => {
-                      if (!window.confirm(`Xóa hoặc ẩn gói "${c.title}" khỏi Mặt tiền?`)) return;
-                      const res = await cmsFetch<{ message?: string }>("delete-course", { courseId: c.id });
-                      toast.success(res.message || "Đã xóa gói thành công!");
-                      await refreshAll();
+                    aria-expanded={isExpanded}
+                    onClick={() => setExpandedCourseId((prev) => (prev === c.id ? null : c.id))}
+                    style={{
+                      width: "100%",
+                      border: 0,
+                      background: "transparent",
+                      color: "inherit",
+                      padding: "11px 14px",
+                      display: "grid",
+                      gridTemplateColumns: "minmax(0, 1fr) auto",
+                      alignItems: "center",
+                      gap: 10,
+                      textAlign: "left",
+                      cursor: "pointer",
                     }}
                   >
-                    Xóa / Ẩn
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 10px", minWidth: 0 }}>
+                      <span
+                        className={`sr-badge ${c.status === "published" ? "sr-badge-emerald" : "sr-badge-amber"}`}
+                        style={{ flex: "none" }}
+                      >
+                        {c.status === "published" ? "● Mở bán" : "○ Nháp"}
+                      </span>
+                      <strong style={{ fontSize: 14.5, lineHeight: 1.3, overflowWrap: "anywhere" }}>{c.title}</strong>
+                      <span style={{ fontSize: 12, opacity: 0.78, whiteSpace: "nowrap" }}>
+                        {c.grade} · {contentSummary} · <b>{fmtVnd(c.priceVnd)}</b>
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.75, whiteSpace: "nowrap" }}>
+                      {isExpanded ? "Thu gọn ▴" : "Chi tiết ▾"}
+                    </span>
                   </button>
+
+                  {isExpanded ? (
+                    <div
+                      style={{
+                        padding: "10px 14px 14px",
+                        borderTop: "1px solid rgba(148,163,184,0.22)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                        background: "color-mix(in srgb, var(--surface-2, #f8fafc) 55%, var(--surface, #fff))",
+                      }}
+                    >
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 12.5 }}>
+                        <span className="sr-badge sr-badge-blue">{SHELF_LABELS[c.storefrontShelf] ?? c.storefrontShelf}</span>
+                        <span>Mã #{c.id} · Vị trí #{c.storefrontOrder}</span>
+                        <span>
+                          Giá bán: <b>{fmtVnd(c.priceVnd)}</b>
+                          {c.listPriceVnd > c.priceVnd ? ` (Gốc: ${fmtVnd(c.listPriceVnd)})` : ""}
+                        </span>
+                        <span>
+                          {c.productKind === "course_2tier" ? (
+                            <b style={{ color: "#059669" }}>{c.lessonCount} bài giảng Phòng học 4 bước</b>
+                          ) : (
+                            <b style={{ color: "#1d4ed8" }}>
+                              {c.originalExamCount} đề gốc{c.twinExamCount > 0 ? ` + ${c.twinExamCount} đề đổi số` : ""}
+                            </b>
+                          )}
+                        </span>
+                        <span>· {c.enrollmentCount} học viên</span>
+                      </div>
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                        {c.productKind !== "course_2tier" ? (
+                          <button
+                            type="button"
+                            className="primary"
+                            style={{ background: "#059669" }}
+                            onClick={() => {
+                              setSelectedPackId(c.id);
+                              setTab("slots");
+                            }}
+                          >
+                            🗂️ Quản lý Đề · Câu hỏi &amp; Video ({c.originalExamCount + c.twinExamCount})
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="primary"
+                            style={{ background: "#0d9488" }}
+                            onClick={() => {
+                              setSelected2TierId(c.id);
+                              setTab("lessons");
+                            }}
+                          >
+                            🎬 Quản lý Bài giảng 4 bước ({c.lessonCount})
+                          </button>
+                        )}
+                        {onOpenLegacyCourseBuilder ? (
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => onOpenLegacyCourseBuilder(c.id)}
+                          >
+                            📐 Bài học &amp; Mã lớp
+                          </button>
+                        ) : null}
+                        <button type="button" className="secondary" onClick={() => setEditingCourse({ ...c })}>
+                          ✏️ Sửa thông tin thẻ
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{ color: "#dc2626" }}
+                          onClick={async () => {
+                            if (!window.confirm(`Xóa hoặc ẩn gói "${c.title}" khỏi Mặt tiền?`)) return;
+                            const res = await cmsFetch<{ message?: string }>("delete-course", { courseId: c.id });
+                            toast.success(res.message || "Đã xóa gói thành công!");
+                            await refreshAll();
+                          }}
+                        >
+                          Xóa / Ẩn
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}

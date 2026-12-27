@@ -13,6 +13,7 @@ import {
 import {
   approvedBankQuestionWhereSql,
   countCanonicalApprovedBankQuestionsDb,
+  ensureBankAuditTierColumnsW7Db,
   isApprovedBankQuestionRow,
 } from "./policy/approvedBankSql";
 import { normalizeCanonicalProvinceW4 } from "./policy/w4DataHygiene";
@@ -15689,6 +15690,8 @@ export const Actions = {
       visibility: z.enum(["public", "private"]).optional(),
       sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
       hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
+      auditStatus: z.enum(["kt2_pass", "kt1_hold", "unaudited"]).optional(),
+      tierCode: z.string().trim().max(40).optional(),
       sortBy: z.enum(["newest", "draft_first", "grade_lesson", "level"]).default("newest"),
       // Lọc đúng một câu theo ID — báo cáo kiểm tra nhất quán dùng để mở
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
@@ -15697,13 +15700,17 @@ export const Actions = {
       teacherToken: z.string().optional(),
     }),
     response: z.object({
-      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), solutionVideoTitle: z.string().nullable(), solutionVideoUrl: z.string().nullable(), updatedAt: z.string() })),
+      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), auditCount: z.number().nullable().default(null), tierCode: z.string().nullable().default(null), tierMetaJson: z.string().nullable().default(null), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), solutionVideoTitle: z.string().nullable(), solutionVideoUrl: z.string().nullable(), updatedAt: z.string() })),
       // questionTotal = số câu KHỚP bộ lọc (để phân trang/tải thêm); summary
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
       summary: z.object({
         total: z.number(), approved: z.number(), draft: z.number(), studentAskedCount: z.number(),
         canonicalApprovedCount: z.number().default(0),
+        kt2PassCount: z.number().default(0),
+        kt1HoldCount: z.number().default(0),
+        unauditedCount: z.number().default(0),
+        tierCounts: z.array(z.object({ tierCode: z.string(), count: z.number() })).default([]),
         byType: z.array(z.object({ questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), count: z.number() })),
         byLevel: z.array(z.object({ level: z.number(), count: z.number() })),
         groups: z.array(z.object({ grade: z.string(), chapter: z.string(), lesson: z.string(), count: z.number(), approvedCount: z.number(), draftCount: z.number() })),
@@ -15722,6 +15729,7 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
+      ensureBankAuditTierColumnsW7Db(db);
       const registeredClassList = await registeredClasses(ctx, acting.teacherId);
       // Thứ tự id = thứ tự nhập vào danh mục (Bài 1, Bài 2, …) — sắp theo tên
       // dạng chữ sẽ đẩy "Bài 10" lên trước "Bài 2".
@@ -15865,6 +15873,20 @@ export const Actions = {
       if (args.sourceTag) {
         whereConds.push(sql`LOWER(${schema.bankQuestions.tags}) LIKE ${`%${args.sourceTag}%`}`);
       }
+      if (args.auditStatus === "kt2_pass") {
+        whereConds.push(sql`${schema.bankQuestions.auditCount} >= 2`);
+      } else if (args.auditStatus === "kt1_hold") {
+        whereConds.push(sql`${schema.bankQuestions.auditCount} = 1`);
+      } else if (args.auditStatus === "unaudited") {
+        whereConds.push(sql`(${schema.bankQuestions.auditCount} IS NULL OR ${schema.bankQuestions.auditCount} = 0)`);
+      }
+      if (args.tierCode) {
+        if (args.tierCode === "__unassigned__") {
+          whereConds.push(sql`COALESCE(TRIM(tier_code), '') = ''`);
+        } else {
+          whereConds.push(sql`TRIM(COALESCE(tier_code, '')) = ${args.tierCode}`);
+        }
+      }
       const trimmedSearch = args.search.trim();
       if (trimmedSearch.length > 0) {
         const lowerSearch = trimmedSearch.toLocaleLowerCase("vi");
@@ -15948,6 +15970,56 @@ export const Actions = {
 
       const pageIds = pageRows.map((item) => item.id);
       const pageById = new Map(pageRows.map((item) => [item.id, item]));
+      // W7-1 (A1): Đọc giá trị gốc audit_count (KHÔNG suy diễn NULL/0 thành PASS) + tier_code + tier_meta_json
+      const auditTierById = new Map<number, { auditCount: number | null; tierCode: string | null; tierMetaJson: string | null }>();
+      if (pageIds.length > 0) {
+        try {
+          const metaRows = db.all<{ id: number; audit_count: number | null; tier_code: string | null; tier_meta_json: string | null }>(
+            sql`SELECT id, audit_count, tier_code, tier_meta_json FROM bank_questions WHERE id IN (${sql.join(pageIds.map((x) => sql`${x}`), sql`, `)})`,
+          );
+          for (const r of metaRows) {
+            auditTierById.set(Number(r.id), {
+              auditCount: r.audit_count === null || r.audit_count === undefined ? null : Number(r.audit_count),
+              tierCode: r.tier_code && String(r.tier_code).trim() ? String(r.tier_code).trim() : null,
+              tierMetaJson: r.tier_meta_json && String(r.tier_meta_json).trim() ? String(r.tier_meta_json).trim() : null,
+            });
+          }
+        } catch {}
+      }
+      let kt2PassCount = 0;
+      let kt1HoldCount = 0;
+      let unauditedCount = 0;
+      const tierCounts: Array<{ tierCode: string; count: number }> = [];
+      try {
+        const auditAggSql = acting.isOwner
+          ? sql`
+              SELECT
+                SUM(CASE WHEN audit_count >= 2 THEN 1 ELSE 0 END) AS kt2_cnt,
+                SUM(CASE WHEN audit_count = 1 THEN 1 ELSE 0 END) AS kt1_cnt,
+                SUM(CASE WHEN audit_count IS NULL OR audit_count = 0 THEN 1 ELSE 0 END) AS un_cnt
+              FROM bank_questions
+            `
+          : sql`
+              SELECT
+                SUM(CASE WHEN audit_count >= 2 THEN 1 ELSE 0 END) AS kt2_cnt,
+                SUM(CASE WHEN audit_count = 1 THEN 1 ELSE 0 END) AS kt1_cnt,
+                SUM(CASE WHEN audit_count IS NULL OR audit_count = 0 THEN 1 ELSE 0 END) AS un_cnt
+              FROM bank_questions
+              WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility = 'public' AND COALESCE(audit_count, 2) >= 2)
+            `;
+        const aRow = db.all<{ kt2_cnt: number; kt1_cnt: number; un_cnt: number }>(auditAggSql)[0];
+        kt2PassCount = Number(aRow?.kt2_cnt ?? 0);
+        kt1HoldCount = Number(aRow?.kt1_cnt ?? 0);
+        unauditedCount = Number(aRow?.un_cnt ?? 0);
+
+        const tierAggSql = acting.isOwner
+          ? sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions GROUP BY tc ORDER BY cnt DESC LIMIT 20`
+          : sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility = 'public' AND COALESCE(audit_count, 2) >= 2) GROUP BY tc ORDER BY cnt DESC LIMIT 20`;
+        const tRows = db.all<{ tc: string; cnt: number }>(tierAggSql);
+        for (const r of tRows) {
+          tierCounts.push({ tierCode: String(r.tc), count: Number(r.cnt ?? 0) });
+        }
+      } catch {}
 
       // Chỉ giải quyết video map cho đúng <= 50 câu trên trang hiện tại (thay vì 27.637 ID!)
       if (pageIds.length > 0) {
@@ -16036,7 +16108,8 @@ export const Actions = {
         const solutionVideoId = linkedVideo?.id ?? null;
         const solutionVideoTitle = linkedVideo?.title ?? null;
         const solutionVideoUrl = linkedVideo ? (pageVideoUrlByQuestion.get(id) ?? null) : null;
-        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
+        const atMeta = auditTierById.get(id);
+        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
       const groups: { grade: string; chapter: string; lesson: string; count: number; approvedCount: number; draftCount: number }[] = lessonCatalog.map((lesson) => {
         const bucket = countByLesson.get(`${lesson.grade}\u0000${lesson.title}`) ?? { count: 0, approvedCount: 0, draftCount: 0 };
@@ -16072,6 +16145,10 @@ export const Actions = {
           draft: totalInScope - approvedTotal,
           studentAskedCount,
           canonicalApprovedCount: countCanonicalApprovedBankQuestionsDb(db),
+          kt2PassCount,
+          kt1HoldCount,
+          unauditedCount,
+          tierCounts,
           byType: (["multiple_choice", "true_false", "short_answer", "essay"] as const).map((questionType) => ({ questionType, count: byTypeMap.get(questionType) ?? 0 })),
           byLevel: [1, 2, 3, 4].map((level) => ({ level, count: byLevelMap.get(level) ?? 0 })),
           groups,
@@ -16212,6 +16289,9 @@ export const Actions = {
       externalCode: z.string().trim().max(120).nullable().optional(),
       // Nhóm Bài tập nền bấm máy Casio tham chiếu (migration 0072).
       casioSkillCodes: z.array(z.string().trim().max(64)).max(20).optional(),
+      auditCount: z.number().int().min(0).max(9).nullable().optional(),
+      tierCode: z.string().trim().max(40).nullable().optional(),
+      tierMetaJson: z.string().max(4000).nullable().optional(),
       teacherToken: z.string().optional(),
     }),
     // consistencyIssues chỉ BÁO (lỗi hình dạng còn sót + câu trùng lặp),
@@ -16223,6 +16303,22 @@ export const Actions = {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
+      ensureBankAuditTierColumnsW7Db(db);
+      const persistAuditTierW7 = (savedQuestionId: number) => {
+        try {
+          if (acting.isOwner && args.auditCount !== undefined) {
+            db.run(sql`UPDATE bank_questions SET audit_count = ${args.auditCount} WHERE id = ${savedQuestionId}`);
+          }
+          if (args.tierCode !== undefined) {
+            const cleanTier = args.tierCode && args.tierCode.trim() ? args.tierCode.trim() : null;
+            db.run(sql`UPDATE bank_questions SET tier_code = ${cleanTier} WHERE id = ${savedQuestionId}`);
+          }
+          if (args.tierMetaJson !== undefined) {
+            const cleanMeta = args.tierMetaJson && args.tierMetaJson.trim() ? args.tierMetaJson.trim() : null;
+            db.run(sql`UPDATE bank_questions SET tier_meta_json = ${cleanMeta} WHERE id = ${savedQuestionId}`);
+          }
+        } catch {}
+      };
       if (!args.id && args.externalCode) {
         const [existingByCode] = await db.select({ id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId })
           .from(schema.bankQuestions).where(eq(schema.bankQuestions.externalCode, args.externalCode)).limit(1);
@@ -16294,6 +16390,7 @@ export const Actions = {
         assertRowOwnerOrAdmin(previousRow, acting);
         const [previous] = await db.select({ promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
         await db.update(schema.bankQuestions).set(values).where(eq(schema.bankQuestions.id, args.id));
+        persistAuditTierW7(args.id);
         if (previous) await cleanupBankImages(ctx, bankImageUrlsIn([previous.promptTex, previous.optionsJson, previous.answerTex, previous.explanationTex]));
         await logTeacherWork(ctx, "Sửa câu hỏi ngân hàng", `${args.grade} · ${args.lesson}`, acting.teacherId);
         ctx.invalidateQueries();
@@ -16302,6 +16399,7 @@ export const Actions = {
       }
       const [inserted] = await db.insert(schema.bankQuestions).values({ ...values, visibility: args.visibility ?? "public", ownerId: acting.teacherId }).returning({ id: schema.bankQuestions.id });
       if (!inserted) throw new Error("Không thể lưu câu hỏi.");
+      persistAuditTierW7(inserted.id);
       await logTeacherWork(ctx, values.status === "draft" ? "Thêm câu hỏi nháp" : "Thêm câu hỏi đã duyệt", `${args.grade} · ${args.lesson}`, acting.teacherId);
       ctx.invalidateQueries();
       const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, inserted.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));

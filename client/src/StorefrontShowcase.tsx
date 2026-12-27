@@ -12,7 +12,22 @@ import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup } from "./ex
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
 import { useStorefrontUiConfigV35 } from "./storefrontUiConfigV35";
+import { buildCourseSharePath, isCourseShareEnabledClientW7 } from "./sharedFrameRoute";
 import { formatActionError, toast } from "./Toast";
+
+function copyCourseShareLinkW7(courseId: number, title: string) {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://hocgihocdi.online";
+  const url = `${origin}${buildCourseSharePath(courseId, title)}`;
+  try {
+    void navigator.clipboard?.writeText(url);
+    toast.success("Đã sao chép link chia sẻ khóa học", url);
+  } catch {
+    toast.info("Link chia sẻ khóa học", url);
+  }
+}
 
 const StudentQuickActivationCodeBox = lazyWithChunkRecovery(
   () => import("./OfflineClassAccessPanel").then((m) => ({ default: m.StudentQuickActivationCodeBox })),
@@ -1418,6 +1433,17 @@ export function StorefrontShowcase({
                       >
                         Làm thử + Video
                       </button>
+                      {isCourseShareEnabledClientW7() ? (
+                        <button
+                          type="button"
+                          className="sr-btn-outline sr-btn-share-link"
+                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
+                          aria-label={`Chia sẻ khóa học ${pack.title}`}
+                          onClick={() => copyCourseShareLinkW7(pack.id, pack.title)}
+                        >
+                          🔗 Chia sẻ
+                        </button>
+                      ) : null}
                       {pack.enrolledTier ? (
                         <button
                           type="button"
@@ -1678,6 +1704,17 @@ export function StorefrontShowcase({
                       >
                         Học thử miễn phí
                       </button>
+                      {isCourseShareEnabledClientW7() ? (
+                        <button
+                          type="button"
+                          className="sr-btn-outline sr-btn-share-link"
+                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
+                          aria-label={`Chia sẻ khóa học ${course.title}`}
+                          onClick={() => copyCourseShareLinkW7(course.id, course.title)}
+                        >
+                          🔗 Chia sẻ
+                        </button>
+                      ) : null}
                       {isAdvEnrolled ? (
                         <button
                           type="button"

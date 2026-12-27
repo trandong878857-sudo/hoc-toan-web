@@ -704,6 +704,214 @@ export function getPublishedCourseShareOgMeta(
   }
 }
 
+export interface SharedCourseSyllabusItem {
+  kind: "exam" | "lesson";
+  position: number;
+  title: string;
+  isFreePreview: boolean;
+  locked: boolean;
+  previewToken: string | null;
+  durationMinutes: number;
+}
+
+export interface SharedCoursePreviewPayload {
+  found: true;
+  id: number;
+  slug: string;
+  canonicalPath: string;
+  title: string;
+  grade: string;
+  description: string;
+  audienceText: string;
+  badgeText: string;
+  productKind: string;
+  targetSegment: string;
+  priceVnd: number;
+  listPriceVnd: number;
+  syllabus: SharedCourseSyllabusItem[];
+  freePreviewCount: number;
+  totalItemCount: number;
+}
+
+export function isCourseShareFeatureEnabledW7(): boolean {
+  return process.env.FF_COURSE_SHARE_V105 !== "0";
+}
+
+/**
+ * W7-3 (R41-067..068 | Yêu cầu A3): Xem trước công khai khóa học qua /s/khoa-hoc/:slug.
+ * Giữ chặt 100% chốt bảo mật từ W3-M5:
+ * - Khóa học draft / private / archived trả null (-> HTTP 404).
+ * - TUYỆT ĐỐI 0 ghi vào `course_enrollments` (chỉ đọc SELECT thuần túy).
+ * - Khách chưa mua chỉ nhận thông tin giới thiệu + danh sách đề mục và CHỈ nhận token học thử cho mục `isFreePreview = true`.
+ */
+export function getPublicSharedCoursePreviewDb(
+  db: unknown,
+  slug: string,
+): SharedCoursePreviewPayload | null {
+  if (!isCourseShareFeatureEnabledW7()) return null;
+  const cleanSlug = String(slug ?? "").trim();
+  if (!cleanSlug || cleanSlug.length > 120) return null;
+  const d = db as { all?: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[] };
+  if (typeof d?.all !== "function") return null;
+
+  try {
+    const tables = new Set(
+      (d.all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table'`) ?? []).map((t) => String(t.name)),
+    );
+    if (!tables.has("courses")) return null;
+
+    const archivedIds = getArchivedCourseIdsW2Db(db);
+    const idPrefixMatch = /^(\d+)(?:-|$)/.exec(cleanSlug);
+    const parsedId = idPrefixMatch ? Number(idPrefixMatch[1]) : null;
+
+    const rows = parsedId && Number.isInteger(parsedId) && parsedId > 0
+      ? d.all<Record<string, unknown>>(sql`SELECT * FROM courses WHERE id = ${parsedId} LIMIT 1`)
+      : d.all<Record<string, unknown>>(sql`SELECT * FROM courses WHERE status = 'published' ORDER BY id DESC LIMIT 500`);
+
+    let matched: Record<string, unknown> | null = null;
+    if (parsedId && rows[0]) {
+      const c = rows[0];
+      if (String(c.status ?? "") === "published" && !archivedIds.has(Number(c.id))) {
+        matched = c;
+      }
+    } else {
+      const targetNorm = normalizeCourseShareSlug(cleanSlug);
+      if (targetNorm) {
+        for (const c of rows) {
+          if (String(c.status ?? "") !== "published" || archivedIds.has(Number(c.id))) continue;
+          const titleSlug = normalizeCourseShareSlug(String(c.title ?? ""));
+          if (titleSlug === targetNorm || `${Number(c.id)}-${titleSlug}` === targetNorm) {
+            matched = c;
+            break;
+          }
+        }
+      }
+    }
+    if (!matched) return null;
+
+    const courseId = Number(matched.id);
+    const title = String(matched.title ?? "");
+    const canonicalSlug = `${courseId}-${normalizeCourseShareSlug(title) || "khoa-hoc"}`;
+    const syllabus: SharedCourseSyllabusItem[] = [];
+
+    if (tables.has("course_exam_items")) {
+      const examItems = d.all<Record<string, unknown>>(
+        sql`
+          SELECT cei.slot_number, cei.title_override, cei.is_free_preview, cei.duration_minutes,
+                 cei.library_exam_id, cei.generated_exam_id,
+                 le.title AS lib_title, ge.title AS gen_title
+          FROM course_exam_items cei
+          LEFT JOIN library_exams le ON le.id = cei.library_exam_id
+          LEFT JOIN generated_exams ge ON ge.id = cei.generated_exam_id
+          WHERE cei.course_id = ${courseId}
+          ORDER BY cei.slot_number ASC, cei.id ASC
+          LIMIT 60
+        `,
+      );
+
+      // Chỉ tra shareToken công khai cho các mục có is_free_preview = 1
+      const freeTokenByLibId = new Map<number, string>();
+      const freeTokenByGenId = new Map<number, string>();
+      if (tables.has("exam_share_links")) {
+        const freeLibIds = examItems
+          .filter((r) => Number(r.is_free_preview ?? 0) === 1 && Number(r.library_exam_id ?? 0) > 0)
+          .map((r) => Number(r.library_exam_id));
+        const freeGenIds = examItems
+          .filter((r) => Number(r.is_free_preview ?? 0) === 1 && Number(r.generated_exam_id ?? 0) > 0)
+          .map((r) => Number(r.generated_exam_id));
+        if (freeLibIds.length > 0) {
+          const linkRows = d.all<{ library_exam_id: number; token: string }>(
+            sql`SELECT library_exam_id, token FROM exam_share_links WHERE library_exam_id IN (${sql.join(freeLibIds.map((x) => sql`${x}`), sql`, `)}) ORDER BY id DESC`,
+          );
+          for (const lr of linkRows) {
+            if (!freeTokenByLibId.has(Number(lr.library_exam_id))) {
+              freeTokenByLibId.set(Number(lr.library_exam_id), String(lr.token));
+            }
+          }
+        }
+        if (freeGenIds.length > 0) {
+          const linkRows = d.all<{ exam_id: number; token: string }>(
+            sql`SELECT exam_id, token FROM exam_share_links WHERE exam_id IN (${sql.join(freeGenIds.map((x) => sql`${x}`), sql`, `)}) ORDER BY id DESC`,
+          );
+          for (const lr of linkRows) {
+            if (!freeTokenByGenId.has(Number(lr.exam_id))) {
+              freeTokenByGenId.set(Number(lr.exam_id), String(lr.token));
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < examItems.length; i++) {
+        const r = examItems[i]!;
+        const isFree = Number(r.is_free_preview ?? 0) === 1;
+        const libId = Number(r.library_exam_id ?? 0);
+        const genId = Number(r.generated_exam_id ?? 0);
+        const token = isFree
+          ? (libId > 0 ? freeTokenByLibId.get(libId) ?? null : genId > 0 ? freeTokenByGenId.get(genId) ?? null : null)
+          : null;
+        syllabus.push({
+          kind: "exam",
+          position: Number(r.slot_number ?? i + 1),
+          title: String(r.title_override || r.lib_title || r.gen_title || `Đề luyện số ${i + 1}`),
+          isFreePreview: isFree,
+          locked: !isFree,
+          previewToken: token,
+          durationMinutes: Number(r.duration_minutes ?? 90),
+        });
+      }
+    }
+
+    if (syllabus.length === 0 && tables.has("lessons")) {
+      const lCols = new Set((d.all<{ name: string }>(sql`PRAGMA table_info(lessons)`) ?? []).map((c) => c.name));
+      const freeExpr = lCols.has("is_free_preview") ? sql`COALESCE(is_free_preview, 0)` : sql`0`;
+      const lessonRows = d.all<{ id: number; position: number; title: string; duration_minutes: number; is_free_preview: number }>(
+        sql`
+          SELECT id, position, title, COALESCE(duration_minutes, 15) AS duration_minutes,
+                 ${freeExpr} AS is_free_preview
+          FROM lessons
+          WHERE course_id = ${courseId}
+          ORDER BY position ASC, id ASC
+          LIMIT 80
+        `,
+      );
+      for (let i = 0; i < lessonRows.length; i++) {
+        const l = lessonRows[i]!;
+        const isFree = Number(l.is_free_preview ?? 0) === 1;
+        syllabus.push({
+          kind: "lesson",
+          position: Number(l.position ?? i + 1),
+          title: String(l.title ?? `Bài ${i + 1}`),
+          isFreePreview: isFree,
+          locked: !isFree,
+          previewToken: null,
+          durationMinutes: Number(l.duration_minutes ?? 15),
+        });
+      }
+    }
+
+    return {
+      found: true,
+      id: courseId,
+      slug: canonicalSlug,
+      canonicalPath: `/s/khoa-hoc/${canonicalSlug}`,
+      title,
+      grade: String(matched.grade ?? "Lớp 12"),
+      description: String(matched.description ?? ""),
+      audienceText: String(matched.audience_text ?? ""),
+      badgeText: String(matched.badge_text ?? ""),
+      productKind: String(matched.product_kind ?? "exam_pack"),
+      targetSegment: String(matched.target_segment ?? "tn_7plus"),
+      priceVnd: Number(matched.price_vnd ?? 0),
+      listPriceVnd: Number(matched.list_price_vnd ?? 0),
+      syllabus,
+      freePreviewCount: syllabus.filter((s) => s.isFreePreview).length,
+      totalItemCount: syllabus.length,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Tạo metadata OpenGraph Unicode sạch cho GET /s/:loai/:slug (luôn chạy với vai trò guest để không bao giờ lộ đáp án/lời giải). */
 export async function getSharedFrameOgMeta(
   db: any,

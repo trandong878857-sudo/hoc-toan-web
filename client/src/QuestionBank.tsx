@@ -833,6 +833,33 @@ function VideoDetail({ video }: { video: SolutionVideo }) {
   </div>;
 }
 
+// W7-1 (R41-062..064 | Yêu cầu A1): Chuẩn hóa hiển thị Vòng kiểm định (audit_count) & Mã tầng (tier_code).
+// Quy tắc bắt buộc: >= 2 -> xanh "KT2 · PASS"; === 1 -> vàng "KT1 · HOLD"; null/0 -> trung tính "Chưa kiểm" (KHÔNG mặc định PASS).
+type AuditFilterValue = "" | "kt2_pass" | "kt1_hold" | "unaudited";
+
+function formatAuditBadgeW7(auditCount: number | null | undefined): { label: string; tone: "pass" | "hold" | "unaudited" } {
+  if (typeof auditCount === "number" && auditCount >= 2) {
+    return { label: "KT2 · PASS", tone: "pass" };
+  }
+  if (auditCount === 1) {
+    return { label: "KT1 · HOLD", tone: "hold" };
+  }
+  return { label: "Chưa kiểm", tone: "unaudited" };
+}
+
+function formatTierBadgeW7(tierCode: string | null | undefined, tierMetaJson?: string | null): { code: string | null; label: string } {
+  const code = (tierCode ?? "").trim();
+  if (!code) return { code: null, label: "Chưa phân tầng" };
+  let tierName = "";
+  if (tierMetaJson) {
+    try {
+      const parsed = JSON.parse(tierMetaJson) as { name?: string; label?: string; title?: string };
+      tierName = String(parsed?.name ?? parsed?.label ?? parsed?.title ?? "").trim();
+    } catch {}
+  }
+  return { code, label: tierName && tierName !== code ? `${code} · ${tierName}` : code };
+}
+
 function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOpenQuestion }: { initial?: BankQuestion; draftReview?: DraftReview; lessons: BankLesson[]; onDone: () => void; onClose?: () => void; onOpenQuestion?: (question: BankQuestion) => void }) {
   const queryClient = useQueryClient();
   const draft = draftReview?.draft;
@@ -858,6 +885,14 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
   // nội bộ, không đưa vào đề chia sẻ. Bản nháp từ nguồn TeX mẫu v2 lấy
   // theo chữ C/R trong dòng meta %[...] của câu.
   const [visibility, setVisibility] = useState<Visibility>(initial ? questionExt(initial).visibility ?? "public" : draft?.visibility ?? "public");
+  const initialAuditRaw = (initial as { auditCount?: number | null } | undefined)?.auditCount;
+  const [auditCountVal, setAuditCountVal] = useState<string>(
+    initialAuditRaw === undefined || initialAuditRaw === null ? "" : String(initialAuditRaw),
+  );
+  const [tierCodeVal, setTierCodeVal] = useState<string>(
+    ((initial as { tierCode?: string | null } | undefined)?.tierCode ?? ""),
+  );
+  const tierMetaVal = (initial as { tierMetaJson?: string | null } | undefined)?.tierMetaJson ?? "";
   const [casioSkillCodes, setCasioSkillCodes] = useState<string[]>(() => (initial ? questionExt(initial).casioSkillCodes ?? [] : []));
   const casioCatalog = useCasioSkillsCatalog();
   const toggleFormCasioSkill = (code: string) => {
@@ -1013,7 +1048,14 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
             tags,
             status: isExisting && initial ? initial.status : chosenStatus,
           },
-          { visibility, sharedStemTex, casioSkillCodes },
+          {
+            visibility,
+            sharedStemTex,
+            casioSkillCodes,
+            auditCount: auditCountVal === "" ? null : Number(auditCountVal),
+            tierCode: tierCodeVal.trim() || null,
+            tierMetaJson: tierMetaVal.trim() || null,
+          },
         ),
       );
       const targetQuestionId = saved.id ?? initial?.id ?? null;
@@ -1180,6 +1222,25 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
       {/* Nháp chưa hoàn thiện nên chưa có Công khai/Riêng tư: khóa ô chọn,
           duyệt xong Hoàn thiện mới chọn được. */}
       <label><span>Công khai / Riêng tư</span><select value={visibility} disabled={(isExisting && initial ? initial.status : status) !== "approved"} onChange={(e) => setVisibility(e.target.value as Visibility)} aria-label="Loại câu hỏi — công khai hay riêng tư"><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư — chỉ mình bạn thấy</option></select>{(isExisting && initial ? initial.status : status) !== "approved" ? <small>Câu đang Nháp — duyệt xong Hoàn thiện mới chọn Công khai / Riêng tư được.</small> : null}</label>
+      <label>
+        <span>Vòng kiểm định (audit_count)</span>
+        <select value={auditCountVal} onChange={(e) => setAuditCountVal(e.target.value)} aria-label="Vòng kiểm định câu hỏi">
+          <option value="">Chưa kiểm (0 / null)</option>
+          <option value="1">KT1 · HOLD (1 vòng)</option>
+          <option value="2">KT2 · PASS (2 vòng — đạt chuẩn)</option>
+        </select>
+      </label>
+      <label>
+        <span>Mã tầng (tier_code)</span>
+        <input
+          value={tierCodeVal}
+          onChange={(e) => setTierCodeVal(e.target.value)}
+          maxLength={40}
+          placeholder="VD: T1, T2, T3, VDC-9+ (để trống = Chưa phân tầng)"
+          aria-label="Mã tầng câu hỏi"
+        />
+        <small>{formatTierBadgeW7(tierCodeVal, tierMetaVal).label}</small>
+      </label>
     </div>
     {showAddLesson ? <div className="lesson-editor inline-lesson-editor">
       <label><span>Khối / danh mục của bài mới</span><select value={inlineGrade} onChange={(e) => setNewLessonGrade(e.target.value)} aria-label="Khối / danh mục cho bài học mới">{inlineGradeOptions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
@@ -1597,12 +1658,14 @@ function QuestionCard({ question, onEdit, onSetCasioAnchor, onPreviewVideo, casi
   });
   const correctIndex = question.questionType === "multiple_choice" ? mcCorrectIndex(question.answerTex) : null;
   const q = questionExt(question);
+  const auditBadge = formatAuditBadgeW7((question as { auditCount?: number | null }).auditCount);
+  const tierBadge = formatTierBadgeW7((question as { tierCode?: string | null }).tierCode, (question as { tierMetaJson?: string | null }).tierMetaJson);
   const casioCodes = q.casioSkillCodes ?? [];
   const casioTooltip = casioCodes.map((c) => casioTitleByCode?.get(c) ?? c).join(" · ");
   const attempts = q.attempts ?? 0;
   const selected = Boolean(bulk && scopeKey && bulk.isSelected(question.id, scopeKey));
   const otherScope = Boolean(bulk && scopeKey && bulk.allFilterScope && bulk.allFilterScope !== scopeKey);
-  return <article className={selected ? "bulk-card-selected" : undefined}><header><div className="bulk-card-head">{bulk && scopeKey ? <label className="bulk-check" title={otherScope ? "Đang chọn tất cả theo bộ lọc ở danh sách khác — bấm Bỏ chọn trên thanh công cụ trước" : `Chọn câu #${question.id}`}><input type="checkbox" className="bulk-check-input" checked={selected} disabled={otherScope} onChange={() => bulk.toggle(question, shown ?? [question], scopeKey)} aria-label={`Chọn câu #${question.id} để thao tác hàng loạt`} /></label> : null}<div className="question-badges"><span>{typeLabels[question.questionType]}</span><span>{levelLabel(question.level)}</span><span>{question.grade}</span>{question.status === "draft" ? <span className="draft-badge">Nháp</span> : <span>{visibilityLabel(q.visibility)}</span>}{casioCodes.length > 0 ? <span className="bank-casio-badge" title={`Cách bấm máy: ${casioTooltip}`}>🧮 Casio ({casioCodes.length})</span> : null}{q.hasSolutionVideo ? (onPreviewVideo && q.solutionVideoUrl ? <button type="button" className="bank-mini-badge media is-clickable" title={q.solutionVideoTitle || "Xem nhanh video bài giải"} onClick={() => onPreviewVideo(question)}>🎬 Có video bài giải</button> : <span>🎬 Có video bài giải</span>) : null}{q.consistencyIssue ? <span className="draft-badge" title={q.consistencyIssue}>Cần xem lại</span> : null}{q.difficultyFlag === "too_easy" ? <span className="draft-badge">Quá dễ</span> : q.difficultyFlag === "too_hard" ? <span className="draft-badge">Quá khó — xem lại</span> : null}</div></div><div className="question-actions">{question.status === "draft" ? <button className="primary" onClick={() => approve.mutate(question)} disabled={approve.isPending}>{approve.isPending ? "Đang duyệt…" : "Duyệt"}</button> : null}{onSetCasioAnchor ? <><button type="button" className="secondary" title="Dùng câu này làm Bài tập nền bấm máy SGK và nhờ AI soạn sẵn cách bấm 580 & 880" onClick={() => onSetCasioAnchor(question, true)}>🤖 AI soạn cách bấm</button><button type="button" className="secondary" title="Dùng câu này làm Bài tập nền bấm máy SGK (tự soạn tay)" onClick={() => onSetCasioAnchor(question, false)}>🧮 Đặt làm bài nền</button></> : null}<button className="secondary" onClick={onEdit}>Sửa</button>{deleteId === question.id ? <><button className="danger" onClick={() => remove.mutate(question.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(question.id)}>Xóa</button>}</div></header><b className="question-lesson">{question.lesson}</b><SharedStemBlock stem={question.sharedStemTex ?? ""} label="Đề chung" /><MathText>{question.promptTex}</MathText>{question.questionType === "multiple_choice" && question.options.length ? <McAnswerRows options={question.options} correctIndex={correctIndex} /> : null}{question.questionType === "true_false" && question.options.length ? <TfAnswerRows options={question.options} answerTex={question.answerTex} /> : null}{question.questionType === "essay" ? <div className="bank-answer"><b>Đáp án</b><span>Tự luận — không chấm tự động, giáo viên đối chiếu theo hướng dẫn giải.</span></div> : question.questionType === "short_answer" ? <div className="bank-answer"><b>Đáp án đúng — hiện trong 4 ô như phiếu trả lời ngắn của Bộ</b><ShortAnswerBoxes value={question.answerTex} ariaLabel="Đáp án đúng của câu trả lời ngắn" /></div> : question.questionType === "multiple_choice" ? <div className="bank-answer"><b>Đáp án đúng</b><span className="answer-line"><strong className="answer-letter">{correctIndex !== null ? (OPTION_LETTERS[correctIndex] ?? "?") : "?"}</strong><MathText>{correctIndex !== null ? (question.options[correctIndex] ?? "") : (question.answerTex || "—")}</MathText></span></div> : null}{question.explanationTex ? <div className="bank-explanation"><b>{question.questionType === "essay" ? "Hướng dẫn giải" : "Lời giải"}</b><MathText>{question.explanationTex}</MathText></div> : null}{approve.error ? <p className="error">Không duyệt nhanh được câu này: {String(approve.error)} Hãy mở “Sửa” để kiểm tra lại đáp án theo đúng dạng câu hỏi.</p> : null}<footer>{question.tags ? <small>{question.tags}</small> : <small>Không có thẻ tìm kiếm</small>}{attempts > 0 ? <small>Đã làm {attempts} lượt{q.correctRate !== null && q.correctRate !== undefined ? ` · đúng ${Math.round(q.correctRate * 100)}%` : ""}</small> : null}</footer></article>;
+  return <article className={selected ? "bulk-card-selected" : undefined}><header><div className="bulk-card-head">{bulk && scopeKey ? <label className="bulk-check" title={otherScope ? "Đang chọn tất cả theo bộ lọc ở danh sách khác — bấm Bỏ chọn trên thanh công cụ trước" : `Chọn câu #${question.id}`}><input type="checkbox" className="bulk-check-input" checked={selected} disabled={otherScope} onChange={() => bulk.toggle(question, shown ?? [question], scopeKey)} aria-label={`Chọn câu #${question.id} để thao tác hàng loạt`} /></label> : null}<div className="question-badges"><span>{typeLabels[question.questionType]}</span><span>{levelLabel(question.level)}</span><span>{question.grade}</span><span className={`bank-audit-pill tone-${auditBadge.tone}`}>{auditBadge.label}</span><span className={`bank-tier-pill${tierBadge.code ? " has-tier" : ""}`}>{tierBadge.label}</span>{question.status === "draft" ? <span className="draft-badge">Nháp</span> : <span>{visibilityLabel(q.visibility)}</span>}{casioCodes.length > 0 ? <span className="bank-casio-badge" title={`Cách bấm máy: ${casioTooltip}`}>🧮 Casio ({casioCodes.length})</span> : null}{q.hasSolutionVideo ? (onPreviewVideo && q.solutionVideoUrl ? <button type="button" className="bank-mini-badge media is-clickable" title={q.solutionVideoTitle || "Xem nhanh video bài giải"} onClick={() => onPreviewVideo(question)}>🎬 Có video bài giải</button> : <span>🎬 Có video bài giải</span>) : null}{q.consistencyIssue ? <span className="draft-badge" title={q.consistencyIssue}>Cần xem lại</span> : null}{q.difficultyFlag === "too_easy" ? <span className="draft-badge">Quá dễ</span> : q.difficultyFlag === "too_hard" ? <span className="draft-badge">Quá khó — xem lại</span> : null}</div></div><div className="question-actions">{question.status === "draft" ? <button className="primary" onClick={() => approve.mutate(question)} disabled={approve.isPending}>{approve.isPending ? "Đang duyệt…" : "Duyệt"}</button> : null}{onSetCasioAnchor ? <><button type="button" className="secondary" title="Dùng câu này làm Bài tập nền bấm máy SGK và nhờ AI soạn sẵn cách bấm 580 & 880" onClick={() => onSetCasioAnchor(question, true)}>🤖 AI soạn cách bấm</button><button type="button" className="secondary" title="Dùng câu này làm Bài tập nền bấm máy SGK (tự soạn tay)" onClick={() => onSetCasioAnchor(question, false)}>🧮 Đặt làm bài nền</button></> : null}<button className="secondary" onClick={onEdit}>Sửa</button>{deleteId === question.id ? <><button className="danger" onClick={() => remove.mutate(question.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(question.id)}>Xóa</button>}</div></header><b className="question-lesson">{question.lesson}</b><SharedStemBlock stem={question.sharedStemTex ?? ""} label="Đề chung" /><MathText>{question.promptTex}</MathText>{question.questionType === "multiple_choice" && question.options.length ? <McAnswerRows options={question.options} correctIndex={correctIndex} /> : null}{question.questionType === "true_false" && question.options.length ? <TfAnswerRows options={question.options} answerTex={question.answerTex} /> : null}{question.questionType === "essay" ? <div className="bank-answer"><b>Đáp án</b><span>Tự luận — không chấm tự động, giáo viên đối chiếu theo hướng dẫn giải.</span></div> : question.questionType === "short_answer" ? <div className="bank-answer"><b>Đáp án đúng — hiện trong 4 ô như phiếu trả lời ngắn của Bộ</b><ShortAnswerBoxes value={question.answerTex} ariaLabel="Đáp án đúng của câu trả lời ngắn" /></div> : question.questionType === "multiple_choice" ? <div className="bank-answer"><b>Đáp án đúng</b><span className="answer-line"><strong className="answer-letter">{correctIndex !== null ? (OPTION_LETTERS[correctIndex] ?? "?") : "?"}</strong><MathText>{correctIndex !== null ? (question.options[correctIndex] ?? "") : (question.answerTex || "—")}</MathText></span></div> : null}{question.explanationTex ? <div className="bank-explanation"><b>{question.questionType === "essay" ? "Hướng dẫn giải" : "Lời giải"}</b><MathText>{question.explanationTex}</MathText></div> : null}{approve.error ? <p className="error">Không duyệt nhanh được câu này: {String(approve.error)} Hãy mở “Sửa” để kiểm tra lại đáp án theo đúng dạng câu hỏi.</p> : null}<footer>{question.tags ? <small>{question.tags}</small> : <small>Không có thẻ tìm kiếm</small>}{attempts > 0 ? <small>Đã làm {attempts} lượt{q.correctRate !== null && q.correctRate !== undefined ? ` · đúng ${Math.round(q.correctRate * 100)}%` : ""}</small> : null}</footer></article>;
 }
 
 // Câu hỏi của MỘT bài học khi mở nút bài trong cây: tải theo đợt 30 câu,
@@ -1701,6 +1764,8 @@ function BankQuestionFlatRow({
   const hasSolution = question.explanationTex.trim().length > 0;
   const correctIndex = question.questionType === "multiple_choice" ? mcCorrectIndex(question.answerTex) : null;
   const attempts = q.attempts ?? 0;
+  const auditBadge = formatAuditBadgeW7((question as { auditCount?: number | null }).auditCount);
+  const tierBadge = formatTierBadgeW7((question as { tierCode?: string | null }).tierCode, (question as { tierMetaJson?: string | null }).tierMetaJson);
 
   return (
     <Fragment>
@@ -1770,6 +1835,12 @@ function BankQuestionFlatRow({
                 {q.visibility === "private" ? "🔒 Riêng tư" : "🌐 Công khai"}
               </span>
             ) : null}
+            <span className={`bank-audit-pill tone-${auditBadge.tone}`} title="Vòng kiểm định chất lượng (audit_count)">
+              {auditBadge.label}
+            </span>
+            <span className={`bank-tier-pill${tierBadge.code ? " has-tier" : ""}`} title="Mã tầng phân loại (tier_code)">
+              {tierBadge.label}
+            </span>
             <span
               className={`bank-sol-indicator${hasSolution ? " has-sol" : ""}`}
               title={hasSolution ? "Đã có lời giải / hướng dẫn chấm" : "Chưa có lời giải chi tiết"}
@@ -1842,6 +1913,8 @@ function BankQuestionFlatRow({
                   <b>#{question.id}</b>
                   <span>{question.grade} · {question.lesson}</span>
                   <span>{typeLabels[question.questionType]} · {levelLabel(question.level)}</span>
+                  <span className={`bank-audit-pill tone-${auditBadge.tone}`}>{auditBadge.label}</span>
+                  <span className={`bank-tier-pill${tierBadge.code ? " has-tier" : ""}`}>{tierBadge.label}</span>
                   {q.hasSolutionVideo ? (
                     <button
                       type="button"
@@ -2260,6 +2333,9 @@ function QuestionLibrary({
     <div className="question-summary" aria-label="Quy mô ngân hàng câu hỏi">
       <div><span>Đã duyệt chuẩn (KT2)</span><strong>{(summary.canonicalApprovedCount ?? summary.approved).toLocaleString("vi-VN")}</strong></div>
       <div><span>Tổng số câu</span><strong>{summary.total.toLocaleString("vi-VN")}</strong></div>
+      <div><span>KT2 · PASS</span><strong>{(summary.kt2PassCount ?? 0).toLocaleString("vi-VN")}</strong></div>
+      <div><span>KT1 · HOLD</span><strong>{(summary.kt1HoldCount ?? 0).toLocaleString("vi-VN")}</strong></div>
+      <div><span>Chưa kiểm</span><strong>{(summary.unauditedCount ?? 0).toLocaleString("vi-VN")}</strong></div>
       {summary.byType.map((item) => <div key={item.questionType}><span>{typeLabels[item.questionType]}</span><strong>{item.count.toLocaleString("vi-VN")}</strong></div>)}
       {summary.byLevel.map((item) => <div key={item.level}><span>{levelLabel(item.level)}</span><strong>{item.count.toLocaleString("vi-VN")}</strong></div>)}
     </div>
@@ -5987,6 +6063,8 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | "">("");
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | Visibility>("all");
   const [videoFilter, setVideoFilter] = useState<"all" | "with" | "without">("all");
+  const [auditStatusFilter, setAuditStatusFilter] = useState<AuditFilterValue>("");
+  const [tierFilter, setTierFilter] = useState<string>("");
   const [studentAskedOnly, setStudentAskedOnly] = useState(false);
   const [bankViewMode, setBankViewMode] = useState<BankViewMode>(() => {
     try {
@@ -6032,12 +6110,12 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     staleTime: 60_000,
   });
   const lessonFilterTitle = lessonFilter.split("\u0000")[1] ?? "";
-  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || lessonFilter || statusFilter || visibilityFilter !== "all" || videoFilter !== "all" || studentAskedOnly);
+  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || lessonFilter || statusFilter || visibilityFilter !== "all" || videoFilter !== "all" || auditStatusFilter || tierFilter || studentAskedOnly);
   useEffect(() => {
     setBankPage(1);
-  }, [search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, studentAskedOnly, bankSortBy, bankPageSize]);
+  }, [search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPageSize]);
   const tablePage = useQuery({
-    queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
+    queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
     queryFn: () => api.listQuestionBank({
       search,
       questionType: questionType || undefined,
@@ -6047,6 +6125,8 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
       status: statusFilter || undefined,
       visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
       hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
+      auditStatus: auditStatusFilter || undefined,
+      tierCode: tierFilter || undefined,
       sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
       sortBy: bankSortBy,
       limit: bankPageSize,
@@ -6056,7 +6136,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     placeholderData: (prev) => prev,
   });
   const results = useInfiniteQuery({
-    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, studentAskedOnly],
+    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly],
     queryFn: ({ pageParam }) => api.listQuestionBank({
       search,
       questionType: questionType || undefined,
@@ -6066,6 +6146,8 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
       status: statusFilter || undefined,
       visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
       hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
+      auditStatus: auditStatusFilter || undefined,
+      tierCode: tierFilter || undefined,
       sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
       limit: PAGE_SIZE,
       offset: pageParam,
@@ -6087,7 +6169,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const data = bank.data;
   const draftCount = data.summary.draft;
   const studentAskedCount = data.summary.studentAskedCount ?? 0;
-  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); setVideoFilter("all"); setStudentAskedOnly(false); };
+  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); setVideoFilter("all"); setAuditStatusFilter(""); setTierFilter(""); setStudentAskedOnly(false); };
   const resultQuestions = results.data?.pages.flatMap((page) => page.questions) ?? [];
   const bulkFilter: BulkFilter | null = filtersActive ? {
     ...(search.trim() ? { search: search.trim() } : {}),
@@ -6113,6 +6195,20 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     <select aria-label="Lọc trạng thái" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as QuestionStatus | "")}><option value="">Tất cả trạng thái</option><option value="approved">Hoàn thiện</option><option value="draft">Nháp</option></select>
     <select aria-label="Lọc theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả loại</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select>
     <select aria-label="Lọc theo video bài giải" value={videoFilter} onChange={(e) => setVideoFilter(e.target.value as "all" | "with" | "without")}><option value="all">Tất cả video</option><option value="with">🎬 Có video giải</option><option value="without">Chưa có video giải</option></select>
+    <select aria-label="Lọc theo vòng kiểm định" value={auditStatusFilter} onChange={(e) => setAuditStatusFilter(e.target.value as AuditFilterValue)}>
+      <option value="">Tất cả vòng kiểm</option>
+      <option value="kt2_pass">KT2 · PASS ({(data.summary.kt2PassCount ?? 0).toLocaleString("vi-VN")})</option>
+      <option value="kt1_hold">KT1 · HOLD ({(data.summary.kt1HoldCount ?? 0).toLocaleString("vi-VN")})</option>
+      <option value="unaudited">Chưa kiểm ({(data.summary.unauditedCount ?? 0).toLocaleString("vi-VN")})</option>
+    </select>
+    <select aria-label="Lọc theo mã tầng" value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}>
+      <option value="">Tất cả tầng</option>
+      {(data.summary.tierCounts ?? []).map((t) => (
+        <option key={t.tierCode} value={t.tierCode}>
+          {t.tierCode === "__unassigned__" ? "Chưa phân tầng" : t.tierCode} ({t.count.toLocaleString("vi-VN")})
+        </option>
+      ))}
+    </select>
     <button
       type="button"
       className={`bank-source-chip${studentAskedOnly ? " active" : ""}`}
