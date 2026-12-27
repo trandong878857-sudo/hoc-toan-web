@@ -1,63 +1,43 @@
-import { LessonStudyPlayer } from "./LessonStudyPlayer"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, runActionWithTimeout, SafeAreaTopScrim } from "./standalone/client-shim";
-import { Bar, BarChart, CartesianGrid, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { initChunkRecoveryLifecycle, lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { api, getTeacherToken, setTeacherToken, type ApiResponse } from "./api";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
-import { QuestionBank, type BankTab } from "./QuestionBank";
-import { HeatMap } from "./HeatMap";
-import { MasteryChallenge } from "./MasteryChallenge";
-import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
-import { BillingAdminCenter } from "./BillingAdminCenter";
+import type { BankTab } from "./QuestionBank";
 import {
+  LEGAL_POLICY_LINKS,
   LegalFooter,
   PersonalDataConsentCheckbox,
   REVIEW_BLOCK_FALLBACK_MESSAGE,
   usePublicComplianceConfig,
+  type LegalPolicySlug,
 } from "./LegalFooter";
-import { PublicPricingPage } from "./PublicPricingPage";
-import { LegalPolicyPage, parseLegalPolicySlug } from "./LegalPolicyPages";
 import { StudentPlusModal, openStudentPlusModal, studentPlusBadgeLabel, useStudentPlusStatus } from "./StudentPlusModal";
 import { CasioDrawer, CasioOpenButton, useCasioEnabled } from "./CasioDrawer";
-import { CasioPracticeLab } from "./CasioPracticeLab";
-import { StorefrontCasioShowcase } from "./StorefrontCasioShowcase";
 import {
   consumeShareReturnTo,
   parseSharedFrameRoute,
   saveShareReturnTo,
-  SharedFrameView,
-} from "./SharedFrameView";
-import { PublicLibraryShowcase } from "./PublicLibraryShowcase";
-import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
-import { StudentCommitmentGate, StudentExamDateModal } from "./StudentCommitmentGate";
-import { CourseCommercialWorkspacePanel, StorefrontShowcase } from "./StorefrontShowcase";
-import { AdminSovereignStudioV35, LegalPolicyPageWithOwnerOverrideV36, OwnerStudioModalDialogV35, useOwnerPendingShowroomOrdersCountV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
-import { DedicatedOrderCheckoutPageV36, parseDedicatedCheckoutRouteV36 } from "./CheckoutSepayV34";
-import { OfflineClassAccessPanel } from "./OfflineClassAccessPanel";
-import { CourseExamPackLinkerPanel } from "./CourseExamPackLinkerPanel";
-import { TeacherScoresDashboard } from "./TeacherScoresDashboard";
+} from "./sharedFrameRoute";
+import {
+  LegalPolicyPageWithOwnerOverrideV36,
+  useOwnerPendingShowroomOrdersCountV35,
+  useStorefrontUiConfigV35,
+} from "./storefrontUiConfigV35";
 import "./uxRound2Overrides.css";
 import "./casioHeaderOffsetSync";
 import "./casioAndScrollbarFix.css";
-import { AdminFeedbackPanel, StudentFeedbackButton } from "./StudentFeedbackModal";
-import { StudentVideoFeed } from "./StudentVideoFeed";
 import { getNearestSchoolExamTerm } from "./examDates";
-import { StudentClassroomTab, StudentReviewTab, StudentTodayTab } from "./StudentThreeTabs";
 import {
   clearPendingQuickAskDraft,
-  QuickAskTab,
   readPendingQuickAskDraft,
   type QuickAskDraftContext,
-} from "./QuickAskTab";
-import { PaperScanPanel } from "./PaperScanPanel";
+} from "./quickAskDraft";
 import { RegisterStepper, StudentIntakeStep2 } from "./StudentIntake";
-import { PublicExamPage, parseExamLinkToken } from "./ExamLink";
-import { DigitalSatBluebookPlayer } from "./DigitalSatBluebookPlayer";
-import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./ExamLibrary";
+import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./schoolCatalogUi";
 import { FloatingBackButton } from "./FloatingBack";
-import ExamCountdown from "./ExamCountdown";
 import {
   DEFAULT_DYNAMIC_EXAM_CARDS,
   EditableSiteBlock,
@@ -73,7 +53,6 @@ import {
   type SiteBlockKey,
   type SiteNewsAdminItem,
 } from "./SiteBlocks";
-import LibraryStats from "./LibraryStats";
 import LearningTree, { courseGradeCode } from "./LearningTree";
 import { resolveBuyPanelState } from "./buyFlow";
 import { isNativeApp } from "./nativeApp";
@@ -81,15 +60,228 @@ import { QrCodeImage } from "./QrCode";
 import { registerStudentPushToken } from "./pushNotifications";
 import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_MESSAGE } from "./videoUpload";
 import { BASIC_CLASS_PRESETS, bankGradeForClass, ClassSelect, isExamPrepClass, mergeClassOptions, OTHER_CLASS_VALUE } from "./ClassSelect";
-import { DocxShufflePanel } from "./DocxShufflePanel";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { MathText, renderMathToHtmlString, stripDuplicateOptionLabel } from "./MathText";
 import { ColorThemePicker } from "./ColorTheme";
 import { syncAccountTheme, ThemeToggle } from "./ThemeToggle";
 import { formatActionError, toast } from "./Toast";
-import trangNguyenChao from "./avatars/trang-nguyen-chao.gif";
-import trangNguyenCho from "./avatars/trang-nguyen-cho.gif";
-import trangNguyenLamViec from "./avatars/trang-nguyen-lam-viec.gif";
+import trangNguyenChao from "./avatars/trang-nguyen-chao.webp";
+import trangNguyenCho from "./avatars/trang-nguyen-cho.webp";
+import trangNguyenLamViec from "./avatars/trang-nguyen-lam-viec.webp";
+
+// W6-1 & W6-2 (R41-050..054): Tách động các phân hệ nặng qua lazyWithChunkRecovery
+initChunkRecoveryLifecycle();
+
+function parseLegalPolicySlug(pathname: string): LegalPolicySlug | null {
+  const clean = pathname.replace(/\/+$/, "");
+  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") {
+    return "bao-mat-du-lieu";
+  }
+  const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean);
+  if (!match) return null;
+  const candidate = match[1]?.toLowerCase() ?? "";
+  if (candidate === "bao-ve-du-lieu-ca-nhan" || candidate === "bao-mat-du-lieu") {
+    return "bao-mat-du-lieu";
+  }
+  const hit = LEGAL_POLICY_LINKS.find((item) => item.slug === candidate);
+  return hit ? hit.slug : null;
+}
+
+function parseDedicatedCheckoutRouteV36(pathname: string): string | null {
+  const clean = (pathname || "").replace(/\/+$/, "");
+  const m = /^\/thanh-toan\/([A-Za-z0-9_-]{3,40})$/i.exec(clean);
+  return m?.[1] ? m[1].toUpperCase() : null;
+}
+
+function parseExamLinkToken(): string {
+  try {
+    const match = window.location.pathname.match(/^\/thi\/([A-Za-z0-9_-]+)\/?$/);
+    return match?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const PublicExamPage = lazyWithChunkRecovery(
+  () => import("./ExamLink").then((m) => ({ default: m.PublicExamPage })),
+  "Phòng thi trực tuyến",
+);
+const StorefrontShowcase = lazyWithChunkRecovery(
+  () => import("./StorefrontShowcase").then((m) => ({ default: m.StorefrontShowcase })),
+  "Mặt tiền khóa học",
+);
+const CourseCommercialWorkspacePanel = lazyWithChunkRecovery(
+  () => import("./StorefrontShowcase").then((m) => ({ default: m.CourseCommercialWorkspacePanel })),
+  "Quản lý thương mại khóa học",
+);
+const StudentTodayTab = lazyWithChunkRecovery(
+  () => import("./StudentThreeTabs").then((m) => ({ default: m.StudentTodayTab })),
+  "Hôm nay",
+);
+const StudentClassroomTab = lazyWithChunkRecovery(
+  () => import("./StudentThreeTabs").then((m) => ({ default: m.StudentClassroomTab })),
+  "Trên lớp",
+);
+const StudentReviewTab = lazyWithChunkRecovery(
+  () => import("./StudentThreeTabs").then((m) => ({ default: m.StudentReviewTab })),
+  "Ôn tập",
+);
+const QuickAskTab = lazyWithChunkRecovery(
+  () => import("./QuickAskTab").then((m) => ({ default: m.QuickAskTab })),
+  "Hỏi liền",
+);
+const SharedFrameView = lazyWithChunkRecovery(
+  () => import("./SharedFrameView").then((m) => ({ default: m.SharedFrameView })),
+  "Khung nội dung chia sẻ",
+);
+const StorefrontCasioShowcase = lazyWithChunkRecovery(
+  () => import("./StorefrontCasioShowcase").then((m) => ({ default: m.StorefrontCasioShowcase })),
+  "Trình diễn bấm máy",
+);
+const MasteryChallenge = lazyWithChunkRecovery(
+  () => import("./MasteryChallenge").then((m) => ({ default: m.MasteryChallenge })),
+  "Thử thách làm chủ",
+);
+const AdaptiveWrongHelp = lazyWithChunkRecovery(
+  () => import("./AdaptiveWrongHelp").then((m) => ({ default: m.AdaptiveWrongHelp })),
+  "Phân tích lỗi sai",
+);
+const SolutionStepTutor = lazyWithChunkRecovery(
+  () => import("./SolutionStepTutor").then((m) => ({ default: m.SolutionStepTutor })),
+  "Trợ giảng hỏi sâu",
+);
+const VideoStepTutorTrigger = lazyWithChunkRecovery(
+  () => import("./SolutionStepTutor").then((m) => ({ default: m.VideoStepTutorTrigger })),
+  "Hỏi sâu video",
+);
+const StudentCommitmentGate = lazyWithChunkRecovery(
+  () => import("./StudentCommitmentGate").then((m) => ({ default: m.StudentCommitmentGate })),
+  "Cam kết mục tiêu học tập",
+);
+const StudentExamDateModal = lazyWithChunkRecovery(
+  () => import("./StudentCommitmentGate").then((m) => ({ default: m.StudentExamDateModal })),
+  "Cập nhật ngày thi",
+);
+const HeatMap = lazyWithChunkRecovery(
+  () => import("./HeatMap").then((m) => ({ default: m.HeatMap })),
+  "Bản đồ kiến thức",
+);
+const ExamCountdown = lazyWithChunkRecovery(
+  () => import("./ExamCountdown"),
+  "Đếm ngược kỳ thi",
+);
+const LibraryStats = lazyWithChunkRecovery(
+  () => import("./LibraryStats"),
+  "Thống kê kho đề",
+);
+const StudentFeedbackButton = lazyWithChunkRecovery(
+  () => import("./StudentFeedbackModal").then((m) => ({ default: m.StudentFeedbackButton })),
+  "Báo lỗi & góp ý",
+);
+
+const QuestionBank = lazyWithChunkRecovery(
+  () => import("./QuestionBank").then((m) => ({ default: m.QuestionBank })),
+  "Ngân hàng câu hỏi & Đề thi",
+);
+const BillingAdminCenter = lazyWithChunkRecovery(
+  () => import("./BillingAdminCenter").then((m) => ({ default: m.BillingAdminCenter })),
+  "Quản trị Thu phí",
+);
+const AdminSovereignStudioV35 = lazyWithChunkRecovery(
+  () => import("./AdminSovereignStudioV35").then((m) => ({ default: m.AdminSovereignStudioV35 })),
+  "Quản Trị Toàn Trang",
+);
+const OwnerStudioModalDialogV35 = lazyWithChunkRecovery(
+  () => import("./AdminSovereignStudioV35").then((m) => ({ default: m.OwnerStudioModalDialogV35 })),
+  "Cửa sổ Quản trị",
+);
+const DocxShufflePanel = lazyWithChunkRecovery(
+  () => import("./DocxShufflePanel").then((m) => ({ default: m.DocxShufflePanel })),
+  "Trộn đề Word & LaTeX",
+);
+const DigitalSatBluebookPlayer = lazyWithChunkRecovery(
+  () => import("./DigitalSatBluebookPlayer").then((m) => ({ default: m.DigitalSatBluebookPlayer })),
+  "Phòng thi Digital SAT",
+);
+const TeacherScoresDashboard = lazyWithChunkRecovery(
+  () => import("./TeacherScoresDashboard").then((m) => ({ default: m.TeacherScoresDashboard })),
+  "Bảng điểm học sinh",
+);
+const PublicPricingPage = lazyWithChunkRecovery(
+  () => import("./PublicPricingPage").then((m) => ({ default: m.PublicPricingPage })),
+  "Bảng giá dịch vụ",
+);
+const LegalPolicyPage = lazyWithChunkRecovery(
+  () => import("./LegalPolicyPages").then((m) => ({ default: m.LegalPolicyPage })),
+  "Chính sách pháp lý",
+);
+const CasioPracticeLab = lazyWithChunkRecovery(
+  () => import("./CasioPracticeLab").then((m) => ({ default: m.CasioPracticeLab })),
+  "Phòng bấm máy",
+);
+const PublicLibraryShowcase = lazyWithChunkRecovery(
+  () => import("./PublicLibraryShowcase").then((m) => ({ default: m.PublicLibraryShowcase })),
+  "Thư viện đề thi chuẩn",
+);
+const LessonStudyPlayer = lazyWithChunkRecovery(
+  () => import("./LessonStudyPlayer").then((m) => ({ default: m.LessonStudyPlayer })),
+  "Phòng học 4 bước",
+);
+const StudentVideoFeed = lazyWithChunkRecovery(
+  () => import("./StudentVideoFeed").then((m) => ({ default: m.StudentVideoFeed })),
+  "Kho video ngắn",
+);
+const PaperScanPanel = lazyWithChunkRecovery(
+  () => import("./PaperScanPanel").then((m) => ({ default: m.PaperScanPanel })),
+  "Chấm bài qua ảnh",
+);
+const DedicatedOrderCheckoutPageV36 = lazyWithChunkRecovery(
+  () => import("./CheckoutSepayV34").then((m) => ({ default: m.DedicatedOrderCheckoutPageV36 })),
+  "Trang thanh toán",
+);
+const OfflineClassAccessPanel = lazyWithChunkRecovery(
+  () => import("./OfflineClassAccessPanel").then((m) => ({ default: m.OfflineClassAccessPanel })),
+  "Cấp quyền lớp học thêm",
+);
+const CourseExamPackLinkerPanel = lazyWithChunkRecovery(
+  () => import("./CourseExamPackLinkerPanel").then((m) => ({ default: m.CourseExamPackLinkerPanel })),
+  "Gắn gói đề khóa học",
+);
+const AdminFeedbackPanel = lazyWithChunkRecovery(
+  () => import("./StudentFeedbackModal").then((m) => ({ default: m.AdminFeedbackPanel })),
+  "Quản lý góp ý",
+);
+const WeakTopicChartLazy = lazyWithChunkRecovery(
+  () => import("./AnalyticsCharts").then((m) => ({ default: m.WeakTopicChartInner })),
+  "Biểu đồ chủ đề yếu",
+);
+const StudentRadarLazy = lazyWithChunkRecovery(
+  () => import("./AnalyticsCharts").then((m) => ({ default: m.StudentRadarInner })),
+  "Biểu đồ năng lực",
+);
+
+function LazySlot({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="loading">Đang tải…</div>}>{children}</Suspense>;
+}
+
+// W6-5 (R41-058): Điều hướng SPA tức thì cho các liên kết nội bộ Mặt tiền, giữ nguyên Ctrl/Cmd+Click mở tab mới.
+function navigateSpaPath(nextPath: string): void {
+  try {
+    window.history.pushState({}, "", nextPath);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+    if (root) root.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
+  } catch {
+    window.location.assign(nextPath);
+  }
+}
+
+function handleSpaAnchorClick(e: ReactMouseEvent<HTMLAnchorElement>, path: string): void {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  e.preventDefault();
+  navigateSpaPath(path);
+}
 
 type Workspace = ApiResponse<typeof api, "getWorkspace">;
 type CourseSummary = Workspace["courses"][number];
@@ -496,29 +688,23 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
   const chooseAuth = (intent: AuthIntent) => {
     setAuthMenuOpen(false);
     if (onLogin) { onLogin(intent); return; }
-    window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login");
+    navigateSpaPath(intent === "register" ? "/?auth=register" : "/?auth=login");
   };
   const goHome = () => {
     if (onHome) { onHome(); return; }
-    window.location.assign("/");
+    navigateSpaPath("/");
   };
   const goCourses = () => {
     if (onCourses) { onCourses(); return; }
-    window.location.assign("/?courses=1");
+    navigateSpaPath("/?courses=1");
   };
   const goLibrary = () => {
     if (onLibrary?.()) return;
-    window.location.assign("/?library=1");
+    navigateSpaPath("/?library=1");
   };
   const goCasioLab = () => {
     if (onCasioLab) { onCasioLab(); return; }
-    try {
-      window.history.pushState({}, "", "/luyen-bam-may");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-      window.scrollTo({ top: 0 });
-    } catch {
-      window.location.assign("/luyen-bam-may");
-    }
+    navigateSpaPath("/luyen-bam-may");
   };
   const showNav = (key: SiteBlockKey) => editable || siteBlockInfo(blocks, key).visible;
   const goShuffle = () => {
@@ -605,7 +791,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
           </button>
         ) : null}
         {!hideSalesUi && showNav("navPricing") ? (
-          <a className="public-nav-link" href="/bang-gia">
+          <a className="public-nav-link" href="/bang-gia" onClick={(e) => handleSpaAnchorClick(e, "/bang-gia")}>
             <EditableSiteBlock blockKey="navPricing" blocks={blocks} editable={editable} as="span" multiline={false} />
           </a>
         ) : null}
@@ -2287,9 +2473,7 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
 }
 
 function WeakTopicChart({ topics }: { topics: StudentDashboardData["weakTopics"] }) {
-  const data = topics.map((item) => ({ topic: item.topic, wrong: item.wrong, rate: Math.round((item.wrong / item.total) * 100) }));
-  if (!data.length) return <div className="chart-empty"><b>Chưa phát hiện nội dung yếu.</b><span>Làm bài có gắn nội dung kiến thức để hệ thống phân tích lỗi sai.</span></div>;
-  return <div className="chart-wrap" role="img" aria-label="Biểu đồ số câu sai theo nội dung kiến thức"><ResponsiveContainer width="100%" height={Math.max(190, data.length * 52)}><BarChart data={data} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 8 }} accessibilityLayer><CartesianGrid stroke="var(--border)" horizontal={false} /><XAxis type="number" domain={[0, "dataMax"]} allowDecimals={false} stroke="var(--dim)" /><YAxis type="category" dataKey="topic" width={118} tick={{ fontSize: 11, fill: "var(--dim)" }} stroke="var(--dim)" /><Tooltip contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8 }} formatter={(value, _name, entry) => [`${String(value)} câu (${String(entry.payload.rate)}%)`, "Sai"]} /><Bar dataKey="wrong" fill="var(--accent)" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div>;
+  return <LazySlot><WeakTopicChartLazy topics={topics} /></LazySlot>;
 }
 
 // Thẻ gắn cho học sinh học tệ / cần chăm sóc: tiêu chí do máy chủ tính từ
@@ -2299,58 +2483,8 @@ function CareTag() {
   return <span className="care-tag" title="Điểm trung bình dưới 5 hoặc có từ 3 chủ đề yếu trở lên — nên được giáo viên quan tâm thêm">Cần chăm sóc</span>;
 }
 
-// Ngưỡng xếp loại chung cho biểu đồ radar (đề xuất, giáo viên có thể yêu
-// cầu đổi thang sau): từ 80% TỐT · 65–79% KHÁ · 50–64% TRUNG BÌNH ·
-// dưới 50% CẦN CỐ GẮNG.
-function overallClassification(percent: number | null): string {
-  if (percent === null) return "CHƯA ĐỦ DỮ LIỆU";
-  if (percent >= 80) return "TỐT";
-  if (percent >= 65) return "KHÁ";
-  if (percent >= 50) return "TRUNG BÌNH";
-  return "CẦN CỐ GẮNG";
-}
-
-// Biểu đồ radar tiến bộ của một học sinh (kiểu sơ đồ người dùng gửi: vùng
-// tô màu, nhãn quanh trục, dòng xếp loại chung bên dưới). Hai chế độ trục:
-// theo bài học của năm học (bài quá nhiều thì máy chủ đã gom theo chương)
-// và theo 4 mức độ Nhận biết / Thông hiểu / Vận dụng / Vận dụng cao. Trục
-// chưa có dữ liệu vẽ ở mức 0 và ghi rõ "Chưa có dữ liệu" ở danh sách trục
-// bên dưới — không bịa số.
 function StudentRadar({ student }: { student: InsightStudent }) {
-  const [mode, setMode] = useState<"lessons" | "levels">("lessons");
-  const source = mode === "lessons" ? student.radarLessons.axes : student.radarLevels.axes;
-  const data = source.map((axis) => ({
-    label: axis.label.length > 26 ? `${axis.label.slice(0, 26)}…` : axis.label,
-    chart: axis.percent ?? 0,
-    percent: axis.percent,
-  }));
-  const classification = overallClassification(student.overallPercent);
-  // Mục 13: mẫu số cho tỉ lệ chung — tổng đúng/tổng câu của các trục
-  // đang hiển thị ở chế độ này (theo bài hoặc theo mức).
-  const radarTotals = source.reduce((sum, axis) => ({ correct: sum.correct + (axis.correct ?? 0), total: sum.total + (axis.total ?? 0) }), { correct: 0, total: 0 });
-  return <div className="student-radar">
-    <div className="radar-mode-toggle" role="group" aria-label="Chế độ biểu đồ radar tiến bộ">
-      <button type="button" className={mode === "lessons" ? "active" : ""} aria-pressed={mode === "lessons"} onClick={() => setMode("lessons")}>Theo bài học</button>
-      <button type="button" className={mode === "levels" ? "active" : ""} aria-pressed={mode === "levels"} onClick={() => setMode("levels")}>Theo 4 mức độ</button>
-    </div>
-    {mode === "lessons" && student.radarLessons.groupedByChapter ? <p className="gate-note">Số bài học của năm học nhiều nên biểu đồ đang gom các bài theo chương cho dễ đọc.</p> : null}
-    {source.length >= 3 ? <div className="chart-wrap" role="img" aria-label={`Biểu đồ radar tiến bộ ${mode === "lessons" ? "theo bài học" : "theo 4 mức độ"} của ${student.name}`}>
-      <ResponsiveContainer width="100%" height={330}>
-        <RadarChart data={data} outerRadius="66%" margin={{ top: 18, right: 34, bottom: 18, left: 34 }}>
-          <PolarGrid stroke="var(--border)" />
-          <PolarAngleAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--dim)" }} />
-          <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
-          <Tooltip contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8 }} formatter={(_value, _name, entry) => {
-            const percent = (entry as { payload?: { percent?: number | null } }).payload?.percent;
-            return [percent === null || percent === undefined ? "Chưa có dữ liệu" : `${percent}% làm đúng`, "Tỉ lệ làm đúng"];
-          }} />
-          <Radar name="Tỉ lệ làm đúng" dataKey="chart" stroke="var(--accent)" fill="var(--accent)" fillOpacity={0.32} strokeWidth={2} />
-        </RadarChart>
-      </ResponsiveContainer>
-    </div> : <div className="chart-empty"><b>Chưa đủ dữ liệu để vẽ radar.</b><span>Khi học sinh có điểm kiểm tra hoặc bài làm ở ít nhất 3 bài / nội dung, biểu đồ radar sẽ hiện tại đây.</span></div>}
-    {source.length ? <ul className="radar-axis-list">{source.map((axis) => <li key={axis.label}><span>{axis.label}</span><b>{axis.percent === null ? "Chưa có dữ liệu" : `${axis.percent}% · đúng ${axis.correct}/${axis.total}`}</b></li>)}</ul> : null}
-    <p className="radar-verdict">Xếp loại kết quả đánh giá CHUNG: <strong>{classification}</strong>{student.overallPercent !== null ? <span> · Tỉ lệ làm đúng chung: {student.overallPercent}% (đúng {radarTotals.correct}/{radarTotals.total} câu)</span> : <span> · Chưa có điểm hay bài làm nào để xếp loại</span>}</p>
-  </div>;
+  return <LazySlot><StudentRadarLazy student={student} /></LazySlot>;
 }
 
 function AnalysisReport({ analysis, onOpen }: { analysis: PhotoAnalysis; onOpen?: (courseId: number, lessonId: number) => void }) {
@@ -3539,7 +3673,7 @@ function useTrangNguyenPhase(): TrangNguyenPhase {
 
 function TrangNguyenAvatar({ size = 34 }: { size?: number }) {
   const phase = useTrangNguyenPhase();
-  return <img className="trang-nguyen-avatar" src={trangNguyenGif(phase)} alt="" width={size} height={size} style={{ width: size, height: size }} draggable={false} />;
+  return <img className="trang-nguyen-avatar" src={trangNguyenGif(phase)} alt="" width={size} height={size} loading="lazy" decoding="async" style={{ width: size, height: size }} draggable={false} />;
 }
 
 function isScrollbarPress(event: PointerEvent): boolean {
@@ -5077,7 +5211,7 @@ function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }
   const visible = ownerPreview ? courses : courses.filter((course) => course.status === "published" && (course.lessonCount > 0 || enrolledIds?.has(course.id)) && (!hideSalesUi || course.priceVnd === 0 || enrolledIds?.has(course.id)));
   // App native (Capacitor) hoặc chế độ HIDDEN: ẩn giá và đường dẫn mua khóa học trả phí.
   const native = isNativeApp() || hideSalesUi;
-  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{!hideSalesUi && course.priceVnd > 0 && !opened ? " · Mở khóa tự động qua VietQR" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi">Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
+  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{!hideSalesUi && course.priceVnd > 0 && !opened ? " · Mở khóa tự động qua VietQR" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={(e) => handleSpaAnchorClick(e, "/chinh-sach/hoan-tien-huy-goi")}>Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
 }
 
 // ===== Mặt tiền công khai =====
@@ -5166,7 +5300,7 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
       <ol className="storefront-steps">
         {stepKeys.map(([titleKey, textKey]) => <li key={titleKey}><EditableSiteBlock blockKey={titleKey} blocks={blocks} editable={editable} as="span" className="storefront-step-title" /><EditableSiteBlock blockKey={textKey} blocks={blocks} editable={editable} as="span" className="storefront-step-text" /></li>)}
       </ol>
-      <p className="gate-note"><a href="/chinh-sach/hoan-tien-huy-goi"><EditableSiteBlock blockKey="refundLinkText" blocks={blocks} editable={editable} as="span" /></a></p>
+      <p className="gate-note"><a href="/chinh-sach/hoan-tien-huy-goi" onClick={(e) => handleSpaAnchorClick(e, "/chinh-sach/hoan-tien-huy-goi")}><EditableSiteBlock blockKey="refundLinkText" blocks={blocks} editable={editable} as="span" /></a></p>
     </SiteSection>}
     <SiteSection sectionKey="teacherRegisterSection" label="Giáo viên tự đăng ký — dịch vụ cơ bản" blocks={blocks} editable={editable} className="storefront-how" ariaLabel="Giáo viên tự đăng ký dịch vụ cơ bản">
       <EditableSiteBlock blockKey="teacherRegisterTitle" blocks={blocks} editable={editable} as="h2" multiline={false} />
@@ -5665,6 +5799,35 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     initialNextAsk ? "ask" : initialLibrary ? "review" : undefined,
   );
   const [portalNonce, setPortalNonce] = useState(0);
+  // W6-5 (R41-058): Đồng bộ trạng thái view Mặt tiền tức thì khi điều hướng SPA bằng history.pushState
+  useEffect(() => {
+    const syncFromUrl = () => {
+      try {
+        const path = window.location.pathname.replace(/\/+$/, "") || "/";
+        if (path !== "/") return;
+        const p = new URLSearchParams(window.location.search);
+        const h = window.location.hash.replace(/^#\/?/, "");
+        if (p.get("auth") === "register") {
+          setPortalAudience("student"); setPortalIntent("register"); setView("portal"); return;
+        }
+        if (p.get("auth") === "login") {
+          setPortalAudience("student"); setPortalIntent("login"); setView("portal"); return;
+        }
+        if (p.get("library") !== null || h === "thu-vien-de-thi") {
+          setView(studentLoggedIn && !forceStorefront ? "portal" : "library");
+          if (studentLoggedIn && !forceStorefront) setPortalSection("review");
+          return;
+        }
+        if (p.get("courses") !== null || h === "khoa-hoc") {
+          setView("courses");
+          return;
+        }
+        setView("home");
+      } catch {}
+    };
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, [studentLoggedIn, forceStorefront]);
   const openPortal = (intent: AuthIntent) => { setPortalAudience("student"); setPortalIntent(intent); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); };
   // Khách chưa đăng nhập bấm "Thư viện" hoặc "Vào thư viện đề thi →" -> xem & làm thử đề chuẩn công khai ngay ngoài Mặt tiền!
   const openLibraryShowcaseOrPortal = () => {
@@ -6705,7 +6868,11 @@ export function App() {
   const navigatePublicRoute = (nextPath: string) => {
     try {
       window.history.pushState({}, "", nextPath);
-      setPublicRoutePath(nextPath);
+      const parsed = new URL(nextPath, window.location.origin);
+      setPublicRoutePath(parsed.pathname);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+      if (root) root.scrollTo({ top: 0 });
       window.scrollTo({ top: 0 });
     } catch {
       window.location.assign(nextPath);
@@ -6992,22 +7159,24 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <PublicHeader
           onHome={() => navigatePublicRoute("/")}
-          onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
           onLibrary={() => {
-            window.location.assign("/?library=1");
+            navigatePublicRoute("/?library=1");
             return true;
           }}
           onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
         />
-        <DedicatedOrderCheckoutPageV36
-          orderCode={dedicatedCheckoutCodeV36}
-          onNavigate={navigatePublicRoute}
-          onUnlockedSession={(tok, cid) => {
-            if (tok) onStudentSession(tok);
-            navigatePublicRoute("/");
-            if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
-          }}
-        />
+        <LazySlot>
+          <DedicatedOrderCheckoutPageV36
+            orderCode={dedicatedCheckoutCodeV36}
+            onNavigate={navigatePublicRoute}
+            onUnlockedSession={(tok, cid) => {
+              if (tok) onStudentSession(tok);
+              navigatePublicRoute("/");
+              if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
+            }}
+          />
+        </LazySlot>
         
         <SiteFooter />
       </div>
@@ -7043,17 +7212,18 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <PublicHeader
           onHome={() => navigatePublicRoute("/")}
-          onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
           onLibrary={() => {
-            window.location.assign("/?library=1");
+            navigatePublicRoute("/?library=1");
             return true;
           }}
           onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
         />
         <div className="page-wrap">
-          <CasioPracticeLab
-            onBackHome={() => navigatePublicRoute("/")}
-            onOpenLibrary={() => window.location.assign("/?library=1")}
+          <LazySlot>
+            <CasioPracticeLab
+              onBackHome={() => navigatePublicRoute("/")}
+              onOpenLibrary={() => navigatePublicRoute("/?library=1")}
             editable={Boolean(workspace.data?.isOwner)}
             isOwner={Boolean(workspace.data?.isOwner)}
             studentSession={studentSession || undefined}
@@ -7070,6 +7240,7 @@ export function App() {
               navigatePublicRoute("/ngan-hang");
             } : undefined}
           />
+          </LazySlot>
         </div>
         <CasioDrawer />
         <StudentPlusModal sessionToken={studentSession || undefined} accessCode={studentCode || undefined} />
@@ -7089,10 +7260,10 @@ export function App() {
           onHome={() => navigatePublicRoute("/")}
           onLogin={(intent) => {
             saveShareReturnTo(window.location.pathname + window.location.search);
-            window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login");
+            navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login");
           }}
           onLibrary={() => {
-            window.location.assign("/?library=1");
+            navigatePublicRoute("/?library=1");
             return true;
           }}
           onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
@@ -7184,7 +7355,7 @@ export function App() {
       openFeedbackCount: feedbackShell.data?.openCount ?? 0,
     };
   })();
-  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onLogin={(intent) => window.location.assign(intent === "register" ? "/?auth=register" : "/?auth=login")} onLibrary={() => { if (studentCode || studentSession) { window.location.assign("/hoc/thu-vien"); return true; } window.location.assign("/?library=1"); return true; }} onCasioLab={() => navigatePublicRoute("/luyen-bam-may")} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><CasioDrawer /><SiteFooter /></div>;
+  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><CasioDrawer /><SiteFooter /></div>;
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).

@@ -7,7 +7,7 @@ import {
   SchoolCombobox,
   catalogSchoolNames,
   schoolOptionsFor,
-} from "./ExamLibrary";
+} from "./schoolCatalogUi";
 import {
   formatBlueprintActionLabel,
   getNearestSchoolExamTerm,

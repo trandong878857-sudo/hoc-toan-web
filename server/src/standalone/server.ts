@@ -788,7 +788,8 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
     }
     if (isRegularFile) {
       const cacheHdrs = staticCacheHeaders(rel);
-      if (rel.toLowerCase().endsWith(".mp4")) {
+      const lowerRel = rel.toLowerCase();
+      if (lowerRel.endsWith(".mp4")) {
         return serveLocalMp4WithIosByteRange(
           req,
           resolved,
@@ -796,14 +797,44 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
           cacheHdrs["cache-control"] ?? "public, max-age=31536000, immutable",
         );
       }
-      const file = Bun.file(resolved);
+      // W6-3 (R41-055..056): Đàm phán Accept-Encoding (br > gzip > raw) cho tài nguyên tĩnh đã nén sẵn,
+      // gắn Vary: Accept-Encoding và ETag hậu tố phân biệt (-br, -gz, -raw). Không nén chồng video/ảnh.
+      const stRaw = statSync(resolved);
+      const baseEtagCore = `${stRaw.size.toString(36)}-${Math.floor(stRaw.mtimeMs).toString(36)}`;
+      const skipPrecompressed =
+        /\.(?:mp4|webm|png|jpe?g|webp|gif|ico|br|gz)$/i.test(lowerRel);
+      const acceptEnc = (req.headers.get("accept-encoding") ?? "").toLowerCase();
+      let servePath = resolved;
+      let chosenEncoding: "br" | "gzip" | "raw" = "raw";
+      if (!skipPrecompressed) {
+        if (/\bbr\b/.test(acceptEnc) && existsSync(`${resolved}.br`)) {
+          servePath = `${resolved}.br`;
+          chosenEncoding = "br";
+        } else if (/\bgzip\b/.test(acceptEnc) && existsSync(`${resolved}.gz`)) {
+          servePath = `${resolved}.gz`;
+          chosenEncoding = "gzip";
+        }
+      }
+      const etagSuffix = chosenEncoding === "br" ? "br" : chosenEncoding === "gzip" ? "gz" : "raw";
+      const etag = `W/"${baseEtagCore}-${etagSuffix}"`;
+      const rawFile = Bun.file(resolved);
+      const serveFile = servePath === resolved ? rawFile : Bun.file(servePath);
       const headers: Record<string, string> = {
         ...BASE_SECURITY_HEADERS,
         ...cacheHdrs,
-        "content-type": resolveStaticContentType(rel, file.type),
-        "content-length": String(file.size),
+        "content-type": resolveStaticContentType(rel, rawFile.type),
+        etag,
+        vary: "Accept-Encoding",
       };
-      return new Response(req.method === "HEAD" ? null : file, { status: 200, headers });
+      if (chosenEncoding !== "raw") {
+        headers["content-encoding"] = chosenEncoding;
+      }
+      const inm = (req.headers.get("if-none-match") ?? "").trim();
+      if (inm && inm.split(",").map((v) => v.trim()).includes(etag)) {
+        return new Response(null, { status: 304, headers });
+      }
+      headers["content-length"] = String(serveFile.size);
+      return new Response(req.method === "HEAD" ? null : serveFile, { status: 200, headers });
     }
     if (isStaticAssetLikePath(pathname)) {
       return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);

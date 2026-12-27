@@ -18,7 +18,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ExamAttemptQuestion, type ExamAttemptResult, type ExamAttemptResultItem, type ExamAttemptSubmitResult } from "./api";
 import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { SharedStemBlock, stemGroupsByIndex, stemGroupStarts } from "./SharedStem";
-import { ShortAnswerBoxes } from "./QuestionBank";
+import { ShortAnswerBoxes } from "./ShortAnswerBoxes";
 import { formatActionError, toast } from "./Toast";
 import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp";
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";

@@ -1,18 +1,96 @@
-// Build client cho bản standalone — sao chép SDK buildClient() nhưng chạy
-// trực tiếp bằng Bun.build (không cần HATCH_SPACES_BUILD_DRIVER, không qua
-// artifact builder). platformVersion = 28 (giống Space gốc) để hành vi lỗi
-// của client giữ dạng cũ (READABLE_FAILURES = false).
-// Không có pdfjs assets (app không dùng pdfjs).
-import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+// Build client cho bản standalone — chạy trực tiếp bằng Bun.build với:
+// - W6-1 (R41-050..052): Code-splitting ESM (`splitting: true`), tách chunk có hash
+// - W6-3 (R41-055..056): Nén sẵn `.br` (Brotli) và `.gz` (Gzip) cho tài nguyên tĩnh văn bản/font
+// - W6-6 (R41-059..061): Giữ chunk thế hệ N-1 trong 24h (`manifest_n_minus_1.json`) + cờ `--purge-tainted-chunks`
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
+import { basename, extname, join } from "node:path";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import tailwindPlugin from "bun-plugin-tailwind";
 
 const ENTRY = "./client/index.html";
 const OUTDIR = "./client/dist";
+const MANIFEST_N_MINUS_1 = `${OUTDIR}/manifest_n_minus_1.json`;
+const N_MINUS_1_TTL_MS = 24 * 60 * 60 * 1000;
+const PURGE_TAINTED = process.argv.includes("--purge-tainted-chunks");
+
+const COMPRESSIBLE_EXTS = new Set([
+  ".js",
+  ".mjs",
+  ".css",
+  ".svg",
+  ".json",
+  ".webmanifest",
+  ".ttf",
+  ".otf",
+  ".woff",
+  ".woff2",
+  ".xml",
+  ".txt",
+]);
+
+const NEVER_COMPRESS_EXTS = new Set([
+  ".mp4",
+  ".webm",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".ico",
+  ".br",
+  ".gz",
+]);
 
 if (typeof Bun === "undefined" || typeof Bun.build !== "function") {
   throw new Error("build-standalone.mjs must run under Bun");
+}
+
+const nowMs = Date.now();
+const buildId = createHash("sha256")
+  .update(`${nowMs}:${process.pid}:${Math.random()}`)
+  .digest("hex")
+  .slice(0, 12);
+
+// W6-6: Lưu tạm các chunk thế hệ N-1 còn hạn 24h trước khi làm sạch OUTDIR (trừ khi truyền --purge-tainted-chunks)
+const retainedFiles = new Map();
+
+if (!PURGE_TAINTED) {
+  let prevManifestChunks = new Map();
+  try {
+    const rawManifest = await readFile(MANIFEST_N_MINUS_1, "utf8");
+    const parsed = JSON.parse(rawManifest);
+    if (Array.isArray(parsed?.chunks)) {
+      for (const item of parsed.chunks) {
+        if (typeof item?.file === "string" && typeof item?.expiresAt === "number" && item.expiresAt > nowMs) {
+          prevManifestChunks.set(item.file, item.expiresAt);
+        }
+      }
+    }
+  } catch {
+    // Chưa có manifest trước đó
+  }
+
+  try {
+    const prevAssets = await readdir(`${OUTDIR}/assets`);
+    for (const file of prevAssets) {
+      if (!/\.(?:js|css|br|gz)$/i.test(file)) continue;
+      // Chỉ giữ chunk/tệp có hash (dạng name-xxxxxxxx.ext)
+      const baseWithoutComp = file.replace(/\.(?:br|gz)$/i, "");
+      if (!/-[A-Za-z0-9_-]{6,}\.(?:js|css)$/i.test(baseWithoutComp)) continue;
+      const existingExpiry = prevManifestChunks.get(file) ?? prevManifestChunks.get(baseWithoutComp);
+      // Nếu file thuộc build liền trước chưa có trong manifest -> đặt hạn mới 24h;
+      // nếu từng có trong manifest -> giữ nguyên expiresAt để tự dọn sau đúng 24h.
+      const expiresAt = existingExpiry ?? nowMs + N_MINUS_1_TTL_MS;
+      if (expiresAt <= nowMs) continue;
+      try {
+        const bytes = await readFile(`${OUTDIR}/assets/${file}`);
+        retainedFiles.set(file, { bytes, expiresAt });
+      } catch {}
+    }
+  } catch {
+    // Chưa có thư mục assets cũ
+  }
 }
 
 await rm(OUTDIR, { force: true, recursive: true });
@@ -20,14 +98,17 @@ await rm(OUTDIR, { force: true, recursive: true });
 const result = await Bun.build({
   entrypoints: [ENTRY],
   outdir: OUTDIR,
+  format: "esm",
+  splitting: true,
   minify: true,
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
     __HATCH_SPACE_PLATFORM_VERSION__: JSON.stringify(28),
+    __APP_BUILD_ID__: JSON.stringify(buildId),
   },
   naming: {
     asset: "assets/[name]-[hash].[ext]",
-    chunk: "assets/[name]-[hash].[ext]",
+    chunk: "assets/chunk-[name]-[hash].[ext]",
     entry: "[name].[ext]",
   },
   plugins: [tailwindPlugin],
@@ -40,37 +121,33 @@ if (!result.success) {
   throw new Error("build-standalone failed; see logged diagnostics");
 }
 
-// Bun ghi asset import thành `./<name>-<hash>.<ext>` nhưng file nằm trong
-// `assets/` — thêm tiền tố `/assets/` cho các URL asset trần (root-absolute,
-// không dùng `./assets/` vì ở URL sâu như /thi/<token> nó sẽ resolve thành
-// /thi/assets/... và SPA fallback trả index.html thay vì file thật).
-const assetFiles = result.outputs
-  .filter((output) => output.kind === "asset")
+// Chuẩn hóa đường dẫn asset/chunk sang root-absolute `/assets/...` trong HTML/CSS/JS
+// để mọi route sâu (`/thi/<token>`, `/s/khoa-hoc/...`) không resolve sai thành `/thi/assets/...`.
+const emittedAssetBasenames = result.outputs
+  .filter((output) => output.kind === "asset" || output.kind === "chunk")
   .map((output) => basename(output.path));
+
 for (const output of result.outputs) {
   if (!/\.(js|css|html)$/.test(output.path)) continue;
   let text = await output.text();
   let changed = false;
-  // Bun tự ghi `./assets/<name>` trong HTML cho cả entry JS/CSS (kind
-  // "entry-point", không nằm trong danh sách asset) — đổi sang tuyệt đối.
   if (text.includes("./assets/")) {
     text = text.split("./assets/").join("/assets/");
     changed = true;
   }
-  for (const name of assetFiles) {
-    const bare = `./${name}`;
-    if (text.includes(bare)) {
-      text = text.split(bare).join(`/assets/${name}`);
-      changed = true;
+  if (output.path.endsWith(".html") || output.path.endsWith(".css")) {
+    for (const name of emittedAssetBasenames) {
+      const bare = `./${name}`;
+      if (text.includes(bare)) {
+        text = text.split(bare).join(`/assets/${name}`);
+        changed = true;
+      }
     }
   }
   if (changed) await Bun.write(output.path, text);
 }
 
-// KaTeX: đừng để CSS của nó vào bundle — pipeline CSS của Bun nhúng toàn
-// bộ font base64 vào file CSS (1,6MB), lần đầu mở trang trên 4G tải rất
-// chậm. Xuất CSS + fonts ra file riêng để trình duyệt tải riêng (chỉ tải
-// định dạng nó dùng) và cache, rồi chèn <link> vào HTML đã build.
+// KaTeX CSS & fonts riêng để tải song song và cache độc lập
 await cp("./node_modules/katex/dist/katex.min.css", `${OUTDIR}/katex/katex.min.css`);
 await cp("./node_modules/katex/dist/fonts", `${OUTDIR}/katex/fonts`, { recursive: true });
 const htmlPath = `${OUTDIR}/index.html`;
@@ -80,9 +157,7 @@ if (!html.includes("katex/katex.min.css")) {
   await writeFile(htmlPath, html);
 }
 
-// PWA: chèn các thẻ link/meta vào HTML đã build (không viết trong
-// client/index.html vì Bun.build coi link file local là asset và cố
-// bundle/hash — manifest, icon và sw.js cần URL ổn định ở gốc).
+// PWA links & meta
 html = await readFile(htmlPath, "utf8");
 if (!html.includes("manifest.webmanifest")) {
   html = html.replace(
@@ -100,25 +175,18 @@ if (!html.includes("manifest.webmanifest")) {
   await writeFile(htmlPath, html);
 }
 
-// PWA: copy nguyên vẹn file gốc trong client/public/ (manifest, service
-// worker, icon) vào dist — giữ nguyên tên file, KHÔNG qua Bun.build (đặc
-// biệt sw.js phải ở URL ổn định /sw.js, không hash, thì scope mới là /).
+// Copy nguyên vẹn client/public/ vào dist
 for (const name of await readdir("./client/public")) {
   await cp(`./client/public/${name}`, `${OUTDIR}/${name}`);
 }
 
-// Chèn danh sách precache + version vào dist/sw.js thay placeholder.
-// Precache = app shell ("/", "/index.html") + JS/CSS của bản build này.
-// Version = 8 ký tự hash của danh sách precache (tên asset đã chứa hash
-// nội dung nên đổi code là đổi version, bản mới lan ra sau 1 lần tải lại).
 const assetDir = `${OUTDIR}/assets`;
-const builtAssets = await readdir(assetDir);
-const precacheUrls = [
-  ...builtAssets
-    .filter((name) => /\.(js|css)$/.test(name))
-    .sort()
-    .map((name) => `/assets/${name}`),
-];
+await mkdir(assetDir, { recursive: true });
+const currentAssets = new Set(await readdir(assetDir));
+
+// Precache cho sw.js chỉ lấy entry & CSS hiện hành (không nhét toàn bộ lazy chunks hay N-1)
+const entryScriptsInHtml = [...html.matchAll(/["'](\/assets\/[^"']+\.(?:js|css))["']/g)].map((m) => m[1]);
+const precacheUrls = [...new Set(entryScriptsInHtml)].sort();
 const swPath = `${OUTDIR}/sw.js`;
 let sw = await readFile(swPath, "utf8");
 if (!sw.includes("__PRECACHE_URLS__") || !sw.includes("__SW_VERSION__")) {
@@ -128,6 +196,8 @@ const swVersion = createHash("sha256")
   .update(sw)
   .update("\0")
   .update(JSON.stringify(precacheUrls))
+  .update("\0")
+  .update(buildId)
   .digest("hex")
   .slice(0, 12);
 sw = sw
@@ -135,6 +205,83 @@ sw = sw
   .replace("__PRECACHE_URLS__", JSON.stringify(precacheUrls));
 await writeFile(swPath, sw);
 
+// W6-6: Phục hồi các chunk thế hệ N-1 còn hạn 24h không trùng tên với bản mới + ghi manifest_n_minus_1.json
+const manifestChunks = [];
+if (!PURGE_TAINTED) {
+  for (const [file, info] of retainedFiles.entries()) {
+    if (currentAssets.has(file)) continue;
+    await writeFile(`${assetDir}/${file}`, info.bytes);
+    if (!file.endsWith(".br") && !file.endsWith(".gz")) {
+      manifestChunks.push({ file, expiresAt: info.expiresAt });
+    }
+  }
+}
+await writeFile(
+  MANIFEST_N_MINUS_1,
+  JSON.stringify(
+    {
+      buildId,
+      generatedAt: nowMs,
+      retentionHours: 24,
+      purged: PURGE_TAINTED,
+      chunks: manifestChunks.sort((a, b) => a.file.localeCompare(b.file)),
+    },
+    null,
+    2,
+  ),
+);
+
+// W6-3 (R41-055..056): Nén sẵn `.br` (Brotli) và `.gz` (Gzip) cho tài nguyên tĩnh văn bản & font
+// TUYỆT ĐỐI không nén chồng `.mp4` hay ảnh đã nén (`.png`, `.jpg`, `.webp`, `.gif`).
+let compressedCount = 0;
+async function precompressDir(dirPath) {
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  for (const ent of entries) {
+    const fullPath = join(dirPath, ent.name);
+    if (ent.isDirectory()) {
+      await precompressDir(fullPath);
+      continue;
+    }
+    if (!ent.isFile()) continue;
+    const ext = extname(ent.name).toLowerCase();
+    if (NEVER_COMPRESS_EXTS.has(ext) || !COMPRESSIBLE_EXTS.has(ext)) continue;
+    const raw = await readFile(fullPath);
+    if (raw.length < 256) continue;
+    const brBytes = brotliCompressSync(raw, {
+      params: {
+        [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+      },
+    });
+    if (brBytes.length < raw.length) {
+      await writeFile(`${fullPath}.br`, brBytes);
+    }
+    const gzBytes = gzipSync(raw, { level: 9 });
+    if (gzBytes.length < raw.length) {
+      await writeFile(`${fullPath}.gz`, gzBytes);
+    }
+    compressedCount += 1;
+  }
+}
+await precompressDir(OUTDIR);
+
+// In báo cáo dung lượng entry JS ban đầu (raw & Brotli) để kiểm soát ngân sách W6-1
+let initialJsRaw = 0;
+let initialJsBr = 0;
+for (const urlPath of precacheUrls) {
+  if (!urlPath.endsWith(".js")) continue;
+  const diskPath = `${OUTDIR}${urlPath}`;
+  try {
+    initialJsRaw += (await stat(diskPath)).size;
+  } catch {}
+  try {
+    initialJsBr += (await stat(`${diskPath}.br`)).size;
+  } catch {
+    try {
+      initialJsBr += (await stat(diskPath)).size;
+    } catch {}
+  }
+}
+
 console.log(
-  `build-standalone ok: ${result.outputs.length} outputs -> ${OUTDIR}`,
+  `build-standalone ok: ${result.outputs.length} outputs, ${compressedCount} precompressed (.br/.gz), ${manifestChunks.length} N-1 retained, entryJS=${(initialJsRaw / 1024).toFixed(1)} KiB raw / ${(initialJsBr / 1024).toFixed(1)} KiB br -> ${OUTDIR}`,
 );

@@ -1,13 +1,12 @@
-import { Fragment, useMemo, type ReactNode } from "react";
-import { TikzFigure } from "./TikzFigure";
+import { Fragment, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { findTabularBlocks, parseTabularBlock, stripLayoutCommands, type TexTable, type TexTableCell } from "./texTable";
 import katex from "katex";
-import { mathjax } from "mathjax-full/js/mathjax.js";
-import { TeX } from "mathjax-full/js/input/tex.js";
-import { SVG } from "mathjax-full/js/output/svg.js";
-import { liteAdaptor } from "mathjax-full/js/adaptors/liteAdaptor.js";
-import { RegisterHTMLHandler } from "mathjax-full/js/handlers/html.js";
-import { AllPackages } from "mathjax-full/js/input/tex/AllPackages.js";
+
+const TikzFigure = lazyWithChunkRecovery(
+  () => import("./TikzFigure").then((m) => ({ default: m.TikzFigure })),
+  "Hình vẽ TikZ",
+);
 
 interface MathSegment {
   kind: "text" | "math" | "image" | "tikz" | "table";
@@ -17,12 +16,23 @@ interface MathSegment {
   table?: TexTable;
 }
 
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const mathJaxDocument = mathjax.document("", {
-  InputJax: new TeX({ packages: AllPackages }),
-  OutputJax: new SVG({ fontCache: "local" }),
-});
+// W6-1 (R41-050..052): KaTeX là đường dựng mặc định; mathjax-full (~2,15 MB) chỉ import() động khi KaTeX thất bại.
+type MathJaxRenderer = (value: string, display: boolean) => string;
+let cachedMathJaxRenderer: MathJaxRenderer | null = null;
+let mathJaxLoadPromise: Promise<MathJaxRenderer | null> | null = null;
+
+function loadMathJaxFallback(): Promise<MathJaxRenderer | null> {
+  if (cachedMathJaxRenderer) return Promise.resolve(cachedMathJaxRenderer);
+  if (!mathJaxLoadPromise) {
+    mathJaxLoadPromise = import("./mathjaxFallback")
+      .then((mod) => {
+        cachedMathJaxRenderer = mod.renderWithMathJaxFallback;
+        return cachedMathJaxRenderer;
+      })
+      .catch(() => null);
+  }
+  return mathJaxLoadPromise;
+}
 
 const VI_DIACRITIC_RE = /[\u00C0-\u024F\u1E00-\u1EFF]/;
 const MATH_FUNC_WORDS = new Set([
@@ -521,9 +531,13 @@ function parseTeXInline(value: string): MathSegment[] {
   return segments.length ? segments : [{ kind: "text", value: cleanStrayTeXSpacingInText(value), display: false }];
 }
 
-function renderWithMathJax(value: string, display: boolean) {
-  const node = mathJaxDocument.convert(value, { display });
-  return adaptor.outerHTML(node);
+function renderWithLoadedMathJax(value: string, display: boolean): string | null {
+  if (!cachedMathJaxRenderer) return null;
+  try {
+    return cachedMathJaxRenderer(value, display);
+  } catch {
+    return null;
+  }
 }
 
 function sanitizeMathForKatex(raw: string): string {
@@ -554,11 +568,14 @@ function sanitizeMathForKatex(raw: string): string {
 }
 
 function RenderedFormula({ value, display }: { value: string; display: boolean }) {
+  const [mjxFallbackHtml, setMjxFallbackHtml] = useState<string | null>(null);
+  const cleaned = useMemo(() => sanitizeMathForKatex(value), [value]);
+
   const rendered = useMemo(() => {
-    const cleaned = sanitizeMathForKatex(value);
     try {
       return {
         engine: "katex",
+        needsMathJax: false,
         html: katex.renderToString(cleaned, {
           displayMode: display,
           throwOnError: true,
@@ -568,19 +585,14 @@ function RenderedFormula({ value, display }: { value: string; display: boolean }
         }),
       } as const;
     } catch {
-      try {
-        const mjxHtml = renderWithMathJax(cleaned, display);
-        // Nếu MathJax cũng trả merror (SVG rect nền đen che chữ), KHÔNG dùng MathJax
-        // mà chuyển sang KaTeX chế độ throwOnError=false để vẽ mượt mọi phần hợp lệ.
-        if (!mjxHtml.includes('data-mml-node="merror"')) {
-          return { engine: "mathjax", html: mjxHtml } as const;
-        }
-      } catch {
-        // rơi xuống KaTeX tolerant bên dưới
+      const syncMjx = renderWithLoadedMathJax(cleaned, display);
+      if (syncMjx && !syncMjx.includes('data-mml-node="merror"')) {
+        return { engine: "mathjax", needsMathJax: false, html: syncMjx } as const;
       }
       try {
         return {
           engine: "katex",
+          needsMathJax: cachedMathJaxRenderer === null,
           html: katex.renderToString(cleaned, {
             displayMode: display,
             throwOnError: false,
@@ -591,11 +603,32 @@ function RenderedFormula({ value, display }: { value: string; display: boolean }
           }),
         } as const;
       } catch {
-        return { engine: "plain", html: "" } as const;
+        return { engine: "plain", needsMathJax: cachedMathJaxRenderer === null, html: "" } as const;
       }
     }
-  }, [display, value]);
+  }, [cleaned, display]);
 
+  useEffect(() => {
+    setMjxFallbackHtml(null);
+    if (!rendered.needsMathJax) return;
+    let alive = true;
+    void loadMathJaxFallback().then((renderFn) => {
+      if (!alive || !renderFn) return;
+      try {
+        const mjxHtml = renderFn(cleaned, display);
+        if (mjxHtml && !mjxHtml.includes('data-mml-node="merror"')) {
+          setMjxFallbackHtml(mjxHtml);
+        }
+      } catch {}
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cleaned, display, rendered.needsMathJax]);
+
+  if (mjxFallbackHtml) {
+    return <span className={`math-formula ${display ? "display" : "inline"}`} data-math-engine="mathjax" dangerouslySetInnerHTML={{ __html: mjxFallbackHtml }} />;
+  }
   if (rendered.engine === "plain") return <code className="tex-unrendered">{value}</code>;
   return <span className={`math-formula ${display ? "display" : "inline"}`} data-math-engine={rendered.engine} dangerouslySetInnerHTML={{ __html: rendered.html }} />;
 }
@@ -697,7 +730,9 @@ export function MathText({
         segment.kind === "math" ? (
           <RenderedFormula key={`${index}-${segment.value}`} value={segment.value} display={segment.display} />
         ) : segment.kind === "tikz" ? (
-          <TikzFigure key={`${index}-tikz`} code={segment.value} renderLabel={(label) => <MathText>{label}</MathText>} />
+          <Suspense key={`${index}-tikz`} fallback={null}>
+            <TikzFigure code={segment.value} renderLabel={(label) => <MathText>{label}</MathText>} />
+          </Suspense>
         ) : segment.kind === "table" && segment.table ? (
           <TexTableView key={`${index}-table`} table={segment.table} />
         ) : segment.kind === "image" ? (
@@ -820,12 +855,13 @@ function renderFormulaToHtmlString(value: string, display: boolean): string {
     });
     return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="katex">${html}</span>`;
   } catch {
-    try {
-      const mjxHtml = renderWithMathJax(cleaned, display);
-      if (!mjxHtml.includes('data-mml-node="merror"')) {
-        return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="mathjax">${mjxHtml}</span>`;
-      }
-    } catch {}
+    const mjxHtml = renderWithLoadedMathJax(cleaned, display);
+    if (mjxHtml && !mjxHtml.includes('data-mml-node="merror"')) {
+      return `<span class="math-formula ${display ? "display" : "inline"}" data-math-engine="mathjax">${mjxHtml}</span>`;
+    }
+    if (!cachedMathJaxRenderer) {
+      void loadMathJaxFallback();
+    }
     try {
       const html = katex.renderToString(cleaned, {
         displayMode: display,

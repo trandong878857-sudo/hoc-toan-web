@@ -1,6 +1,6 @@
 import { spaceQueryClient } from "./standalone/client-shim";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { PageScrollbar } from "./PageScrollbar";
@@ -65,7 +65,9 @@ createRoot(rootEl).render(
               Thanh cuộn mặc định bị ẩn (CSS) vì trên điện thoại nó tự ẩn
               và không kéo được. */}
           <PageScrollbar />
-          <App />
+          <Suspense fallback={<div className="loading full">Đang tải…</div>}>
+            <App />
+          </Suspense>
         </ToastProvider>
       </div>
     </QueryClientProvider>

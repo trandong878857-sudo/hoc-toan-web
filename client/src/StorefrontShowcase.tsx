@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { StudentQuickActivationCodeBox } from "./OfflineClassAccessPanel";
+import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import {
   PersonalDataConsentCheckbox,
   REVIEW_BLOCK_FALLBACK_MESSAGE,
@@ -11,9 +11,21 @@ import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup } from "./examTypeTaxonomy";
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
-import { ShowroomQuickCheckoutModalV34 } from "./CheckoutSepayV34";
-import { AdminSovereignStudioV35, useStorefrontUiConfigV35 } from "./AdminSovereignStudioV35";
+import { useStorefrontUiConfigV35 } from "./storefrontUiConfigV35";
 import { formatActionError, toast } from "./Toast";
+
+const StudentQuickActivationCodeBox = lazyWithChunkRecovery(
+  () => import("./OfflineClassAccessPanel").then((m) => ({ default: m.StudentQuickActivationCodeBox })),
+  "Kích hoạt mã lớp học thêm",
+);
+const ShowroomQuickCheckoutModalV34 = lazyWithChunkRecovery(
+  () => import("./CheckoutSepayV34").then((m) => ({ default: m.ShowroomQuickCheckoutModalV34 })),
+  "Cổng thanh toán VietQR",
+);
+const AdminSovereignStudioV35 = lazyWithChunkRecovery(
+  () => import("./AdminSovereignStudioV35").then((m) => ({ default: m.AdminSovereignStudioV35 })),
+  "Quản Trị Toàn Trang",
+);
 
 const fmtVndPlain = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
 

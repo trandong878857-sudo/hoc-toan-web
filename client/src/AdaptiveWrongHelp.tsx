@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { MathText } from "./MathText";
-import { openQuickAskWithContext } from "./QuickAskTab";
+import { openQuickAskWithContext } from "./quickAskDraft";
 import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
 import { openStudentPlusModal } from "./StudentPlusModal";
 

@@ -1,6 +1,7 @@
 /* UX_R2_REVIEW_OTHER_SCHOOLS_HINT */
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import {
   api,
   type ApiResponse,
@@ -11,7 +12,10 @@ import {
 import { MathText } from "./MathText";
 import { FormulaRowsTable } from "./FormulaHandbook";
 import { formulaTierMeta, PreExamFormulaGate } from "./PreExamFormulaGate";
-import { SolutionVideoCenterPlayer } from "./QuestionBank";
+const SolutionVideoCenterPlayer = lazyWithChunkRecovery(
+  () => import("./QuestionBank").then((m) => ({ default: m.SolutionVideoCenterPlayer })),
+  "Trình phát video bài giải",
+);
 import { SolutionStepTutor } from "./SolutionStepTutor";
 import { BlueprintCaptureModal, StudentExamDateModal } from "./StudentCommitmentGate";
 import { StudentFeedbackButton } from "./StudentFeedbackModal";

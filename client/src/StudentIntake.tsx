@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { formatActionError, toast } from "./Toast";
-import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames } from "./ExamLibrary";
+import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames } from "./schoolCatalogUi";
 
 // Khảo sát năng lực đầu vào Step 2 (Alpha 14/12/2026): điểm gần nhất +
 // mảng mạnh/yếu theo lớp. Danh mục mảng lấy từ server

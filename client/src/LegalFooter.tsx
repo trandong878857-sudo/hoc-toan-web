@@ -149,11 +149,23 @@ export function LegalFooter({
     !showBctCustom && cfg?.bctVerified && isValidBctProfileUrl(cfg?.bctProfileUrl ?? ""),
   );
 
+  // W6-5 (R41-058): Điều hướng nội bộ Mặt tiền qua SPA history.pushState (giữ nguyên Ctrl/Cmd+Click mở tab mới).
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
-    if (!onNavigate) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    onNavigate(path);
+    if (onNavigate) {
+      onNavigate(path);
+      return;
+    }
+    try {
+      window.history.pushState({}, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+      if (root) root.scrollTo({ top: 0 });
+      window.scrollTo({ top: 0 });
+    } catch {
+      window.location.assign(path);
+    }
   };
 
   return (

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { MathText } from "./MathText";
-import { openQuickAskWithContext } from "./QuickAskTab";
+import { openQuickAskWithContext } from "./quickAskDraft";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { formatActionError } from "./Toast";
 
