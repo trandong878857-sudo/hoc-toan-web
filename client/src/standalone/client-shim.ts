@@ -311,6 +311,70 @@ function failedActionError(
   );
 }
 
+// W5-5 (R41-045): Cho phép truyền AbortSignal (timeout 15s) vào lời gọi action kế tiếp
+// mà không làm thay đổi chữ ký của `api.<action>(args)` trên toàn bộ client.
+let pendingActionAbortSignal: AbortSignal | undefined;
+
+export function runActionWithTimeout<T>(
+  invoke: () => Promise<T>,
+  timeoutMs = 15_000,
+  timeoutMessage = "Máy chủ phản hồi quá 15 giây. Vui lòng bấm Thử lại.",
+): Promise<T> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timedOut = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timerId = setTimeout(() => {
+      timedOut = true;
+      try {
+        controller?.abort();
+      } catch {}
+      reject(
+        new SpaceActionError(
+          timeoutMessage,
+          408,
+          undefined,
+          false,
+          "REQUEST_TIMEOUT",
+          [],
+          `action timed out after ${timeoutMs}ms`,
+        ),
+      );
+    }, timeoutMs);
+  });
+
+  let callPromise: Promise<T>;
+  const prevSignal = pendingActionAbortSignal;
+  pendingActionAbortSignal = controller?.signal;
+  try {
+    callPromise = invoke();
+  } finally {
+    pendingActionAbortSignal = prevSignal;
+  }
+
+  return Promise.race([callPromise, timeoutPromise]).then(
+    (value) => {
+      if (timerId !== null) clearTimeout(timerId);
+      return value;
+    },
+    (error) => {
+      if (timerId !== null) clearTimeout(timerId);
+      if (timedOut) {
+        throw new SpaceActionError(
+          timeoutMessage,
+          408,
+          undefined,
+          false,
+          "REQUEST_TIMEOUT",
+          [],
+          `action timed out after ${timeoutMs}ms`,
+        );
+      }
+      throw error;
+    },
+  );
+}
+
 export function createActionClient<
   A extends Record<string, ClientActionShape>,
 >(options: ClientOptions = {}): ActionClient<A> {
@@ -321,10 +385,12 @@ export function createActionClient<
     args: unknown,
     actionEndpoint: string,
     actionCallId: string,
+    signal?: AbortSignal,
   ) =>
     fetchImpl(actionEndpoint, {
       method: "POST",
       credentials: "same-origin",
+      signal,
       headers: {
         "content-type": "application/json",
         "x-request-id": actionCallId,
@@ -351,9 +417,9 @@ export function createActionClient<
       if (name === "then" || name === "catch" || name === "finally") {
         return undefined;
       }
-      const invokeAction = async (args: unknown) => {
+      const invokeAction = async (args: unknown, signal?: AbortSignal) => {
         const actionCallId = createActionCallId();
-        const response = await callAction(name, args, endpoint, actionCallId);
+        const response = await callAction(name, args, endpoint, actionCallId, signal);
         if (!response.ok) {
           const body = await readActionErrorBody(response);
           throw failedActionError(name, "failed", response, body);
@@ -362,10 +428,23 @@ export function createActionClient<
       };
       // Lỗi mạng / lỗi không xác định được kết quả: ở platform < 29 thì
       // ném lại lỗi gốc (không bọc SpaceActionError).
-      return (args: unknown) =>
-        invokeAction(args).catch((error: unknown) => {
+      return (args: unknown) => {
+        const capturedSignal = pendingActionAbortSignal;
+        pendingActionAbortSignal = undefined;
+        return invokeAction(args, capturedSignal).catch((error: unknown) => {
           if (error instanceof SpaceActionError) {
             throw error;
+          }
+          if (capturedSignal?.aborted) {
+            throw new SpaceActionError(
+              "Máy chủ phản hồi quá 15 giây. Vui lòng bấm Thử lại.",
+              408,
+              undefined,
+              false,
+              "REQUEST_TIMEOUT",
+              [],
+              String(error),
+            );
           }
           throw new SpaceActionError(
             "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.",
@@ -377,6 +456,7 @@ export function createActionClient<
             String(error),
           );
         });
+      };
     },
   });
 }

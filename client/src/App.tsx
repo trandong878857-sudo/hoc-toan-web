@@ -2,7 +2,7 @@ import { LessonStudyPlayer } from "./LessonStudyPlayer"; // HOCGIHOCDI_LESSON_PL
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fileToBase64, SafeAreaTopScrim } from "./standalone/client-shim";
+import { fileToBase64, runActionWithTimeout, SafeAreaTopScrim } from "./standalone/client-shim";
 import { Bar, BarChart, CartesianGrid, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, getTeacherToken, setTeacherToken, type ApiResponse } from "./api";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
@@ -4241,7 +4241,17 @@ function TrashIcon() {
 
 function AiSettingsView() {
   const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: ["gemini-settings"], queryFn: () => api.getGeminiSettings({}) });
+  // W5-5 (R41-045): Gắn timeout 15 giây + nút Thử lại chống treo "Đang tải..." ở Cài đặt AI
+  const settings = useQuery({
+    queryKey: ["gemini-settings"],
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.getGeminiSettings({}),
+        15_000,
+        "Tải Cài đặt AI quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
+  });
   const [label, setLabel] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [deleteKeyId, setDeleteKeyId] = useState<number | null>(null);
@@ -4514,6 +4524,13 @@ function AiSettingsView() {
   const data = settings.data;
   return <section className="ai-settings">
     <header className="studio-heading"><div><span>Chỉ bạn thấy mục này · học sinh không truy cập được</span><h1>Cài đặt AI</h1><p>Trợ lý giáo viên và <b>Cách 1 (Nhập từ nguồn)</b> gọi theo thứ tự: <b>1) Gemini Web (Pro)</b> qua cầu nối → <b>2) Gemini API</b> → <b>3) Groq</b> → <b>4) FreeLLMAPI</b> → <b>5) OpenRouter</b> (chỉ model “:free”). Đường nào lỗi, hết lượt (429) hoặc chưa có key thì tự rơi xuống đường sau; chưa cấu hình cầu nối thì bắt đầu thẳng từ Gemini API.</p><p>App <b>xoay vòng các key đang bật</b> của mỗi hãng: gặp 429 thì tự chuyển sang key kế tiếp. PDF nhiều trang: mỗi trang một lượt gọi, ráp lại theo thứ tự. Cách 2 tách thuần code, không gọi API nên không dùng key nào.</p></div></header>
+    {settings.isError ? (
+      <div className="inline-empty" role="alert" style={{ borderColor: "rgba(220,38,38,0.35)", marginBottom: 14 }}>
+        <b>Không tải được Cài đặt AI</b>
+        <span>{String(settings.error)}</span>
+        <button type="button" className="secondary" onClick={() => void settings.refetch()}>Thử lại</button>
+      </div>
+    ) : null}
 
     <div className="data-panel ai-panel">
       <div className="panel-head"><h3>Bật/tắt từng hãng AI</h3><span>Tắt hãng nào thì lượt gọi bỏ qua hãng đó, qua hãng kế tiếp đang bật</span></div>
@@ -4526,7 +4543,7 @@ function AiSettingsView() {
             <span className="ai-provider-order" aria-hidden="true">{provider.order}</span>
             <div className="ai-provider-main">
               <b>{provider.label}</b>
-              <p>{!isLoaded ? "Đang đồng bộ trạng thái thực tế từ máy chủ…" : enabled ? provider.note : next ? `Đang tắt — bỏ qua, chuyển tới ${next.order}) ${next.label}` : "Đang tắt — phía sau không còn hãng nào đang bật"}</p>
+              <p>{!isLoaded ? (settings.isError ? "Chưa tải được trạng thái — bấm Thử lại phía trên." : "Đang đồng bộ trạng thái thực tế từ máy chủ…") : enabled ? provider.note : next ? `Đang tắt — bỏ qua, chuyển tới ${next.order}) ${next.label}` : "Đang tắt — phía sau không còn hãng nào đang bật"}</p>
             </div>
             <button
               type="button"
@@ -4538,7 +4555,7 @@ function AiSettingsView() {
               onClick={() => toggleProvider.mutate({ provider: provider.key, enabled: !enabled })}
             >
               <span className="ai-switch-track" aria-hidden="true"><span className="ai-switch-thumb" /></span>
-              <span>{!isLoaded ? "Đang tải…" : enabled ? "Đang bật" : "Đang tắt"}</span>
+              <span>{!isLoaded ? (settings.isError ? "Lỗi tải" : "Đang tải…") : enabled ? "Đang bật" : "Đang tắt"}</span>
             </button>
           </div>;
         })}
@@ -4649,7 +4666,7 @@ function AiSettingsView() {
         })}
       </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
-        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
+        : settings.isError ? <div className="inline-empty" role="alert"><b>Không tải được cài đặt AI</b><span>{String(settings.error)}</span><button type="button" className="secondary" onClick={() => void settings.refetch()}>Thử lại</button></div>
         : !data?.keys.length ? <div className="inline-empty"><b>Chưa có API key nào.</b><span>Thêm ít nhất một key để Trợ lý giáo viên và Cách 1 (Nhập từ nguồn) hoạt động. Trong lúc chưa có key, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
         : <div className="ai-key-list">{data.keys.map((key) => {
           const meta = geminiStatusMeta[key.status];
@@ -4721,7 +4738,7 @@ function AiSettingsView() {
         })}
       </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
-        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
+        : settings.isError ? <div className="inline-empty" role="alert"><b>Không tải được cài đặt AI</b><span>{String(settings.error)}</span><button type="button" className="secondary" onClick={() => void settings.refetch()}>Thử lại</button></div>
         : !data?.groqKeys.length ? <div className="inline-empty"><b>Chưa có API key Groq nào.</b><span>Thêm một key Groq để app có đường dự phòng khi Gemini quá tải hoặc hết lượt — và để chạy ngay bằng Groq trong lúc bạn chưa có key Gemini. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
         : <div className="ai-key-list">{data.groqKeys.map((key) => {
           const meta = geminiStatusMeta[key.status];
@@ -4808,7 +4825,7 @@ function AiSettingsView() {
         })}
       </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
-        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
+        : settings.isError ? <div className="inline-empty" role="alert"><b>Không tải được cài đặt AI</b><span>{String(settings.error)}</span><button type="button" className="secondary" onClick={() => void settings.refetch()}>Thử lại</button></div>
         : !data?.freellmapiKeys.length ? <div className="inline-empty"><b>Chưa có key thống nhất FreeLLMAPI nào.</b><span>Thêm một key thống nhất để app còn dùng được router gom key miễn phí của nhiều hãng. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường và chuỗi AI vẫn rơi xuống OpenRouter như cũ.</span></div>
         : <div className="ai-key-list">{data.freellmapiKeys.map((key) => {
           const meta = geminiStatusMeta[key.status];
@@ -4886,7 +4903,7 @@ function AiSettingsView() {
         })}
       </details> : null}
       {settings.isPending ? <div className="loading">Đang tải danh sách key…</div>
-        : settings.isError ? <p className="error">Không tải được cài đặt AI: {String(settings.error)}</p>
+        : settings.isError ? <div className="inline-empty" role="alert"><b>Không tải được cài đặt AI</b><span>{String(settings.error)}</span><button type="button" className="secondary" onClick={() => void settings.refetch()}>Thử lại</button></div>
         : !data?.openrouterKeys.length ? <div className="inline-empty"><b>Chưa có API key OpenRouter nào.</b><span>Thêm một key OpenRouter để app còn một đường dự phòng cuối khi cả Gemini lẫn Groq đều quá tải hoặc hết lượt. Trong lúc chưa có key nào, các tính năng thuần code (Cách 2, đếm số liệu, sinh đề…) vẫn chạy bình thường.</span></div>
         : <div className="ai-key-list">{data.openrouterKeys.map((key) => {
           const meta = geminiStatusMeta[key.status];

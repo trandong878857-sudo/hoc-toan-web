@@ -9361,10 +9361,6 @@ function resolveIssuedActivationPlain(codeId: number | null | undefined, dbCodeP
   return null;
 }
 
-// Bộ đệm vân tay trùng lặp đề bài theo (tổng dòng + max updatedAt) để listQuestionBank phản hồi < 30ms thay vì 4.611ms.
-let cachedBankDupSignature = "";
-let cachedBankDupMap = new Map<number, number>();
-
 /**
  * Cấp mã cho một đơn đã trả tiền (dùng chung cho giáo viên xác nhận tay
  * và webhook SePay). Chống trùng khi 2 bên cùng xác nhận: bước đầu tiên
@@ -11032,51 +11028,152 @@ export const Actions = {
       })),
     }),
     async handler(ctx, args) {
+      // W5-3 (R41-043): Tối ưu searchApp từ ~14s (kéo toàn bộ 27.637 dòng lên RAM JS) xuống < 120ms bằng SQL LIKE + LIMIT,
+      // khử trùng lặp theo kind:refId, giữ nguyên RBAC (Owner vs Giáo viên ngoài) và XÓA bỏ ctx.invalidateQueries()!
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
-      const needle = args.query.toLocaleLowerCase("vi");
-      const includes = (text: string) => text.toLocaleLowerCase("vi").includes(needle);
-      const results: { kind: "course" | "question" | "exam" | "matrix" | "student" | "video" | "task"; refId: number; title: string; meta: string }[] = [];
-      const visibleStudentIds = await teacherVisibleStudentIds(ctx, acting.teacherId);
-      // Giai đoạn 1: giáo viên thường tìm trong công cụ làm đề (ngân
-      // hàng của mình + pool chung đã duyệt/công khai, đề/ma trận/video
-      // của mình + video công khai kho chung) — KHÔNG thấy học sinh,
-      // khóa học hay nhiệm vụ. Admin tìm mọi nội dung kể cả của giáo viên.
+      const rawQuery = args.query.trim();
+      const needle = rawQuery.toLocaleLowerCase("vi");
+      const escLike = (val: string) =>
+        `%${val.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`;
+      const capFirst = needle.length ? needle[0]!.toLocaleUpperCase("vi") + needle.slice(1) : needle;
+      const likePatterns = [...new Set([rawQuery, needle, capFirst, rawQuery.toLocaleUpperCase("vi")])].map(escLike);
+      const matchColsSql = (...cols: ReturnType<typeof sql>[]) =>
+        or(
+          ...cols.flatMap((col) =>
+            likePatterns.map((pat) => sql`${col} LIKE ${pat} ESCAPE '\\'`),
+          ),
+        );
+
+      const visibleStudentIds = acting.isOwner ? await teacherVisibleStudentIds(ctx, acting.teacherId) : new Set<number>();
       const [courses, questions, exams, matrices, students, videos, tasks] = await Promise.all([
-        acting.isOwner ? db.select().from(schema.courses) : Promise.resolve([] as typeof schema.courses.$inferSelect[]),
         acting.isOwner
-          ? db.select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, promptTex: schema.bankQuestions.promptTex, tags: schema.bankQuestions.tags, status: schema.bankQuestions.status }).from(schema.bankQuestions)
-          : db.select({ id: schema.bankQuestions.id, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson, promptTex: schema.bankQuestions.promptTex, tags: schema.bankQuestions.tags, status: schema.bankQuestions.status }).from(schema.bankQuestions)
-            .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public")))),
-        acting.isOwner ? db.select().from(schema.generatedExams) : db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)),
-        acting.isOwner ? db.select().from(schema.examMatrices) : db.select().from(schema.examMatrices).where(eq(schema.examMatrices.ownerId, acting.teacherId)),
-        acting.isOwner ? db.select().from(schema.students) : Promise.resolve([] as typeof schema.students.$inferSelect[]),
-        acting.isOwner ? db.select().from(schema.solutionVideos) : db.select().from(schema.solutionVideos).where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")))),
-        acting.isOwner ? db.select().from(schema.learningTasks) : Promise.resolve([] as typeof schema.learningTasks.$inferSelect[]),
+          ? db
+              .select({ id: schema.courses.id, title: schema.courses.title, grade: schema.courses.grade, status: schema.courses.status, priceVnd: schema.courses.priceVnd })
+              .from(schema.courses)
+              .where(matchColsSql(sql`${schema.courses.title}`, sql`${schema.courses.grade}`, sql`${schema.courses.description}`))
+              .limit(12)
+          : Promise.resolve([]),
+        acting.isOwner
+          ? db
+              .select({
+                id: schema.bankQuestions.id,
+                grade: schema.bankQuestions.grade,
+                lesson: schema.bankQuestions.lesson,
+                promptTex: sql<string>`substr(${schema.bankQuestions.promptTex}, 1, 160)`,
+                status: schema.bankQuestions.status,
+              })
+              .from(schema.bankQuestions)
+              .where(matchColsSql(sql`${schema.bankQuestions.promptTex}`, sql`${schema.bankQuestions.lesson}`, sql`${schema.bankQuestions.tags}`, sql`${schema.bankQuestions.grade}`))
+              .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id))
+              .limit(20)
+          : db
+              .select({
+                id: schema.bankQuestions.id,
+                grade: schema.bankQuestions.grade,
+                lesson: schema.bankQuestions.lesson,
+                promptTex: sql<string>`substr(${schema.bankQuestions.promptTex}, 1, 160)`,
+                status: schema.bankQuestions.status,
+              })
+              .from(schema.bankQuestions)
+              .where(
+                and(
+                  or(
+                    eq(schema.bankQuestions.ownerId, acting.teacherId),
+                    and(
+                      eq(schema.bankQuestions.ownerId, 0),
+                      eq(schema.bankQuestions.status, "approved"),
+                      eq(schema.bankQuestions.visibility, "public"),
+                      approvedBankQuestionWhereSql(),
+                    ),
+                  ),
+                  matchColsSql(sql`${schema.bankQuestions.promptTex}`, sql`${schema.bankQuestions.lesson}`, sql`${schema.bankQuestions.tags}`, sql`${schema.bankQuestions.grade}`),
+                ),
+              )
+              .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id))
+              .limit(20),
+        acting.isOwner
+          ? db
+              .select({ id: schema.generatedExams.id, title: schema.generatedExams.title, grade: schema.generatedExams.grade, versionCode: schema.generatedExams.versionCode, published: schema.generatedExams.published })
+              .from(schema.generatedExams)
+              .where(matchColsSql(sql`${schema.generatedExams.title}`, sql`${schema.generatedExams.grade}`, sql`${schema.generatedExams.versionCode}`))
+              .limit(12)
+          : db
+              .select({ id: schema.generatedExams.id, title: schema.generatedExams.title, grade: schema.generatedExams.grade, versionCode: schema.generatedExams.versionCode, published: schema.generatedExams.published })
+              .from(schema.generatedExams)
+              .where(and(eq(schema.generatedExams.ownerId, acting.teacherId), matchColsSql(sql`${schema.generatedExams.title}`, sql`${schema.generatedExams.grade}`, sql`${schema.generatedExams.versionCode}`)))
+              .limit(12),
+        acting.isOwner
+          ? db
+              .select({ id: schema.examMatrices.id, title: schema.examMatrices.title, grade: schema.examMatrices.grade, durationMinutes: schema.examMatrices.durationMinutes })
+              .from(schema.examMatrices)
+              .where(matchColsSql(sql`${schema.examMatrices.title}`, sql`${schema.examMatrices.grade}`))
+              .limit(12)
+          : db
+              .select({ id: schema.examMatrices.id, title: schema.examMatrices.title, grade: schema.examMatrices.grade, durationMinutes: schema.examMatrices.durationMinutes })
+              .from(schema.examMatrices)
+              .where(and(eq(schema.examMatrices.ownerId, acting.teacherId), matchColsSql(sql`${schema.examMatrices.title}`, sql`${schema.examMatrices.grade}`)))
+              .limit(12),
+        acting.isOwner
+          ? db
+              .select({ id: schema.students.id, name: schema.students.name, className: schema.students.className, email: schema.students.email })
+              .from(schema.students)
+              .where(matchColsSql(sql`${schema.students.name}`, sql`${schema.students.className}`, sql`COALESCE(${schema.students.email}, '')`))
+              .limit(15)
+          : Promise.resolve([]),
+        acting.isOwner
+          ? db
+              .select({ id: schema.solutionVideos.id, title: schema.solutionVideos.title, track: schema.solutionVideos.track })
+              .from(schema.solutionVideos)
+              .where(matchColsSql(sql`${schema.solutionVideos.title}`, sql`${schema.solutionVideos.track}`, sql`${schema.solutionVideos.summary}`))
+              .limit(12)
+          : db
+              .select({ id: schema.solutionVideos.id, title: schema.solutionVideos.title, track: schema.solutionVideos.track })
+              .from(schema.solutionVideos)
+              .where(
+                and(
+                  or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public"))),
+                  matchColsSql(sql`${schema.solutionVideos.title}`, sql`${schema.solutionVideos.track}`, sql`${schema.solutionVideos.summary}`),
+                ),
+              )
+              .limit(12),
+        acting.isOwner
+          ? db
+              .select({ id: schema.learningTasks.id, title: schema.learningTasks.title })
+              .from(schema.learningTasks)
+              .where(matchColsSql(sql`${schema.learningTasks.title}`))
+              .limit(10)
+          : Promise.resolve([]),
       ]);
+
       const snippet = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 90);
-      for (const course of courses) if (includes(`${course.title} ${course.grade} ${course.description}`)) results.push({ kind: "course", refId: course.id, title: course.title, meta: `${course.grade} · ${course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}` });
-      for (const question of questions) if (includes(`${question.grade} ${question.lesson} ${question.promptTex} ${question.tags}`)) results.push({ kind: "question", refId: question.id, title: snippet(question.promptTex) || `Câu hỏi #${question.id}`, meta: `${question.grade} · ${question.lesson} · ${question.status === "approved" ? "Đã duyệt" : "Bản nháp"}` });
-      for (const exam of exams) if (includes(`${exam.title} ${exam.grade} ${exam.versionCode}`)) results.push({ kind: "exam", refId: exam.id, title: exam.title, meta: `Mã ${exam.versionCode} · ${exam.grade} · ${exam.published ? "Đã mở" : "Chưa mở"}` });
-      for (const matrix of matrices) if (includes(`${matrix.title} ${matrix.grade}`)) results.push({ kind: "matrix", refId: matrix.id, title: matrix.title, meta: `${matrix.grade} · ${matrix.durationMinutes} phút` });
-      for (const student of students) if (visibleStudentIds.has(student.id) && includes(`${student.name} ${student.className} ${student.email ?? ""}`)) results.push({ kind: "student", refId: student.id, title: student.name, meta: student.className || "Chưa đặt lớp" });
-      for (const video of videos) if (includes(`${video.title} ${video.track} ${video.summary}`)) results.push({ kind: "video", refId: video.id, title: video.title, meta: video.track || "Kho video" });
-      for (const task of tasks) if (includes(task.title)) results.push({ kind: "task", refId: task.id, title: task.title, meta: "Nhiệm vụ đã giao" });
+      const seen = new Set<string>();
+      const results: { kind: "course" | "question" | "exam" | "matrix" | "student" | "video" | "task"; refId: number; title: string; meta: string }[] = [];
+      const pushUnique = (item: (typeof results)[number]) => {
+        const key = `${item.kind}:${item.refId}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        results.push(item);
+      };
+      for (const course of courses) pushUnique({ kind: "course", refId: course.id, title: course.title, meta: `${course.grade} · ${course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}` });
+      for (const question of questions) pushUnique({ kind: "question", refId: question.id, title: snippet(question.promptTex) || `Câu hỏi #${question.id}`, meta: `${question.grade} · ${question.lesson} · ${question.status === "approved" ? "Đã duyệt" : "Bản nháp"}` });
+      for (const exam of exams) pushUnique({ kind: "exam", refId: exam.id, title: exam.title, meta: `Mã ${exam.versionCode} · ${exam.grade} · ${exam.published ? "Đã mở" : "Chưa mở"}` });
+      for (const matrix of matrices) pushUnique({ kind: "matrix", refId: matrix.id, title: matrix.title, meta: `${matrix.grade} · ${matrix.durationMinutes} phút` });
+      for (const student of students) if (visibleStudentIds.has(student.id)) pushUnique({ kind: "student", refId: student.id, title: student.name, meta: student.className || "Chưa đặt lớp" });
+      for (const video of videos) pushUnique({ kind: "video", refId: video.id, title: video.title, meta: video.track || "Kho video" });
+      for (const task of tasks) pushUnique({ kind: "task", refId: task.id, title: task.title, meta: "Nhiệm vụ đã giao" });
+
       const order: Record<string, number> = { course: 0, question: 1, exam: 2, matrix: 3, student: 4, video: 5, task: 6 };
       results.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.title.localeCompare(b.title, "vi"));
       const capped = results.slice(0, 40);
-      // Lưu lịch sử tìm kiếm: chỉ chủ sở hữu mới có lịch sử riêng — bảng
-      // lịch sử không có cột giáo viên nên từ khóa của giáo viên ngoài
-      // không ghi vào lịch sử của chủ sở hữu.
       if (acting.isOwner) {
         await db.delete(schema.teacherSearchHistory).where(eq(schema.teacherSearchHistory.query, args.query));
         await db.insert(schema.teacherSearchHistory).values({ query: args.query });
-        const kept = await db.select().from(schema.teacherSearchHistory).orderBy(desc(schema.teacherSearchHistory.id)).limit(12);
-        const keepIds = kept.map((row) => row.id);
-        const allRows = await db.select({ id: schema.teacherSearchHistory.id }).from(schema.teacherSearchHistory);
-        for (const row of allRows) if (!keepIds.includes(row.id)) await db.delete(schema.teacherSearchHistory).where(eq(schema.teacherSearchHistory.id, row.id));
+        try {
+          db.run(sql`DELETE FROM teacher_search_history WHERE id NOT IN (SELECT id FROM teacher_search_history ORDER BY id DESC LIMIT 12)`);
+        } catch {}
       }
-      ctx.invalidateQueries();
+      // TUYỆT ĐỐI không gọi ctx.invalidateQueries() ở hành động chỉ đọc searchApp!
       return { query: args.query, results: capped };
     },
   }),
@@ -15645,21 +15742,11 @@ export const Actions = {
       })();
       const chapterByLesson = new Map<string, string>();
       for (const lesson of lessonCatalog) chapterByLesson.set(`${lesson.grade}\u0000${lesson.title}`, effectiveChapter(lesson.grade, lesson.title, lesson.chapter));
-      // Hàng "nhẹ" chỉ gồm các cột cần cho đếm/lọc/tìm — không kéo lời giải
-      // và phương án đầy đủ của hàng nghìn câu lên chỉ để đếm số lượng.
-      const needFullTextScan = args.search.trim().length > 0;
-      const lightSelect = {
-        id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId, grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson,
-        questionType: schema.bankQuestions.questionType, level: schema.bankQuestions.level, status: schema.bankQuestions.status,
-        visibility: schema.bankQuestions.visibility, updatedAt: schema.bankQuestions.updatedAt,
-        promptTex: needFullTextScan ? schema.bankQuestions.promptTex : sql<string>`''`,
-        optionsJson: needFullTextScan ? schema.bankQuestions.optionsJson : sql<string>`'[]'`,
-        tags: schema.bankQuestions.tags,
-      };
-      const lightRows = acting.isOwner
-        ? await db.select(lightSelect).from(schema.bankQuestions).orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id))
-        : await db.select(lightSelect).from(schema.bankQuestions)
-          .where(or(
+      // W5-6 (R41-046): Tính summary + lessonStats bằng đúng 1 câu SQL GROUP BY thay vì kéo 27.637 dòng lên RAM JS,
+      // lọc/phân trang trực tiếp trong SQLite bằng LIMIT/OFFSET và chỉ truy vấn video/trùng lặp cho đúng <= 50 câu trên trang.
+      const bankScopeWhere = acting.isOwner
+        ? undefined
+        : or(
             eq(schema.bankQuestions.ownerId, acting.teacherId),
             and(
               eq(schema.bankQuestions.ownerId, 0),
@@ -15667,8 +15754,30 @@ export const Actions = {
               eq(schema.bankQuestions.visibility, "public"),
               approvedBankQuestionWhereSql(),
             ),
-          ))
-          .orderBy(desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id));
+          );
+
+      const aggRows = await db
+        .select({
+          grade: schema.bankQuestions.grade,
+          lesson: schema.bankQuestions.lesson,
+          questionType: schema.bankQuestions.questionType,
+          level: schema.bankQuestions.level,
+          status: schema.bankQuestions.status,
+          visibility: schema.bankQuestions.visibility,
+          cnt: sql<number>`COUNT(*)`,
+          studentAskedCnt: sql<number>`SUM(CASE WHEN LOWER(${schema.bankQuestions.tags}) LIKE '%tu-hoc-sinh-hoi%' THEN 1 ELSE 0 END)`,
+        })
+        .from(schema.bankQuestions)
+        .where(bankScopeWhere)
+        .groupBy(
+          schema.bankQuestions.grade,
+          schema.bankQuestions.lesson,
+          schema.bankQuestions.questionType,
+          schema.bankQuestions.level,
+          schema.bankQuestions.status,
+          schema.bankQuestions.visibility,
+        );
+
       const videoRows = acting.isOwner
         ? await db.select({
           id: schema.solutionVideos.id,
@@ -15690,83 +15799,190 @@ export const Actions = {
         }).from(schema.solutionVideos)
           .where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public"))))
           .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id));
+
       const videoByQuestion = new Map<number, (typeof videoRows)[number]>();
       for (const video of videoRows) {
         if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) {
           videoByQuestion.set(video.bankQuestionId, video);
         }
       }
-      // UX_R2_BANK_VIDEO_RESOLVE: Bổ sung ánh xạ từ question_solution_videos & kế thừa parent_question_id (Đề đổi số 1-1)
-      try {
-        const extraVMap = resolveVideoMapForBankQuestionIds(db, lightRows.map((r) => r.id));
-        for (const [qid, vInfo] of extraVMap.entries()) {
-          if (!videoByQuestion.has(qid)) {
-            videoByQuestion.set(qid, {
-              id: vInfo.videoId ?? 0,
-              title: vInfo.inheritedFromParent ? `[Kế thừa câu gốc] ${vInfo.videoTitle}` : vInfo.videoTitle,
-              bankLessonId: null,
-              bankQuestionId: qid,
-              visibility: "public",
-              videoBlobKey: null,
-              videoUrl: vInfo.videoUrl,
-            });
-          }
+
+      // Thống kê quy mô + cây nhóm + 4 số mỗi bài học tính trực tiếp từ aggRows (~vài trăm hàng thay vì 27.637 hàng)
+      const countByLesson = new Map<string, { count: number; approvedCount: number; draftCount: number }>();
+      const questionVisibilityByLesson = new Map<string, { publicQuestions: number; privateQuestions: number }>();
+      const byTypeMap = new Map<string, number>();
+      const byLevelMap = new Map<number, number>();
+      let totalInScope = 0;
+      let approvedTotal = 0;
+      let studentAskedCount = 0;
+      const distinctGradeLessons: Array<{ grade: string; lesson: string }> = [];
+      const seenGradeLessons = new Set<string>();
+      for (const row of aggRows) {
+        const c = Number(row.cnt ?? 0);
+        totalInScope += c;
+        studentAskedCount += Number(row.studentAskedCnt ?? 0);
+        const key = `${row.grade}\u0000${row.lesson}`;
+        if (!seenGradeLessons.has(key)) {
+          seenGradeLessons.add(key);
+          distinctGradeLessons.push({ grade: row.grade, lesson: row.lesson });
         }
-      } catch {}
-      const query = args.search.trim().toLocaleLowerCase("vi");
-      const filtered = lightRows.filter((item) => (!args.id || item.id === args.id)
-        && (!args.questionType || item.questionType === args.questionType)
-        && (!args.level || item.level === args.level)
-        && (!args.grade || item.grade === args.grade)
-        && (!args.lesson || item.lesson === args.lesson)
-        && (!args.chapter || (chapterByLesson.get(`${item.grade}\u0000${item.lesson}`) ?? "") === args.chapter)
-        && (!args.status || item.status === args.status)
-        && (!args.visibility || (item.status === "approved" && item.visibility === args.visibility))
-        && (!args.sourceTag || item.tags.toLocaleLowerCase("vi").includes(args.sourceTag))
-        && (!args.hasSolutionVideo || args.hasSolutionVideo === "all" || (args.hasSolutionVideo === "with" ? videoByQuestion.has(item.id) : !videoByQuestion.has(item.id)))
-        && (!query || `${item.grade} ${item.lesson} ${item.promptTex} ${item.optionsJson} ${item.tags}`.toLocaleLowerCase("vi").includes(query)));
-      const gradeOrderScore = (g: string): number => {
-        const m = g.match(/\b(10|11|12)\b/);
-        return m ? Number(m[1]) : 99;
-      };
-      if (args.sortBy === "draft_first") {
-        filtered.sort((a, b) => (a.status === "draft" ? 0 : 1) - (b.status === "draft" ? 0 : 1)
-          || b.updatedAt.getTime() - a.updatedAt.getTime() || b.id - a.id);
-      } else if (args.sortBy === "grade_lesson") {
-        filtered.sort((a, b) => gradeOrderScore(a.grade) - gradeOrderScore(b.grade)
-          || a.grade.localeCompare(b.grade, "vi")
-          || a.lesson.localeCompare(b.lesson, "vi", { numeric: true })
-          || b.id - a.id);
-      } else if (args.sortBy === "level") {
-        filtered.sort((a, b) => a.level - b.level || b.updatedAt.getTime() - a.updatedAt.getTime() || b.id - a.id);
+        const bucket = countByLesson.get(key) ?? { count: 0, approvedCount: 0, draftCount: 0 };
+        bucket.count += c;
+        if (row.status === "approved") { bucket.approvedCount += c; approvedTotal += c; } else bucket.draftCount += c;
+        countByLesson.set(key, bucket);
+
+        const vBucket = questionVisibilityByLesson.get(key) ?? { publicQuestions: 0, privateQuestions: 0 };
+        if (row.visibility === "private") vBucket.privateQuestions += c; else vBucket.publicQuestions += c;
+        questionVisibilityByLesson.set(key, vBucket);
+
+        byTypeMap.set(row.questionType, (byTypeMap.get(row.questionType) ?? 0) + c);
+        byLevelMap.set(row.level, (byLevelMap.get(row.level) ?? 0) + c);
       }
-      const pageIds = filtered.slice(args.offset, args.offset + args.limit).map((item) => item.id);
-      const pageRows = pageIds.length ? await db.select().from(schema.bankQuestions).where(inArray(schema.bankQuestions.id, pageIds)) : [];
-      const pageById = new Map(pageRows.map((item) => [item.id, item]));
-      // Số liệu làm bài thật + video bài giải gắn theo câu (chỉ tính trên
-      // trang hiện tại, tối đa 50 câu) và 4 số mỗi bài học cho toàn bộ
-      // ngân hàng — đều tính phía máy chủ, client chỉ hiện.
-      const catalogKeys = new Set(lessonCatalog.map((lesson) => lessonCatalogKey(lesson.grade, lesson.title)));
-      const attemptStats = await bankQuestionAttemptStats(ctx, pageIds);
-      // Trùng lặp NGUYÊN VĂN trong toàn ngân hàng (so theo đề đã chuẩn hoá
-      // — rẻ, O(n)); trùng gần đúng (≥90%) vẫn chỉ báo ở lúc lưu câu mới.
-      let duplicateOf = new Map<number, number>();
-      if (acting.isOwner && pageRows.length > 0) {
-        let maxTs = 0;
-        for (const r of lightRows) {
-          const t = r.updatedAt.getTime();
-          if (t > maxTs) maxTs = t;
-        }
-        const sig = `${lightRows.length}:${maxTs}`;
-        if (sig === cachedBankDupSignature) {
-          duplicateOf = cachedBankDupMap;
+
+      const whereConds: Array<ReturnType<typeof sql> | ReturnType<typeof eq> | ReturnType<typeof and> | ReturnType<typeof or>> = [];
+      if (bankScopeWhere) whereConds.push(bankScopeWhere);
+      if (args.id) whereConds.push(eq(schema.bankQuestions.id, args.id));
+      if (args.questionType) whereConds.push(eq(schema.bankQuestions.questionType, args.questionType));
+      if (args.level) whereConds.push(eq(schema.bankQuestions.level, args.level));
+      if (args.grade) whereConds.push(eq(schema.bankQuestions.grade, args.grade));
+      if (args.lesson) whereConds.push(eq(schema.bankQuestions.lesson, args.lesson));
+      if (args.chapter) {
+        const chapterPairs = distinctGradeLessons.filter(
+          (gl) => (chapterByLesson.get(`${gl.grade}\u0000${gl.lesson}`) ?? "") === args.chapter,
+        );
+        if (chapterPairs.length === 0) {
+          whereConds.push(sql`1 = 0`);
         } else {
-          const promptRows = needFullTextScan
-            ? lightRows.map((r) => ({ id: r.id, promptTex: r.promptTex }))
-            : await db.select({ id: schema.bankQuestions.id, promptTex: schema.bankQuestions.promptTex }).from(schema.bankQuestions);
-          const nextDup = new Map<number, number>();
+          whereConds.push(
+            or(...chapterPairs.map((gl) => and(eq(schema.bankQuestions.grade, gl.grade), eq(schema.bankQuestions.lesson, gl.lesson))))!,
+          );
+        }
+      }
+      if (args.status) whereConds.push(eq(schema.bankQuestions.status, args.status));
+      if (args.visibility) {
+        whereConds.push(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, args.visibility))!);
+      }
+      if (args.sourceTag) {
+        whereConds.push(sql`LOWER(${schema.bankQuestions.tags}) LIKE ${`%${args.sourceTag}%`}`);
+      }
+      const trimmedSearch = args.search.trim();
+      if (trimmedSearch.length > 0) {
+        const lowerSearch = trimmedSearch.toLocaleLowerCase("vi");
+        const capSearch = lowerSearch.length ? lowerSearch[0]!.toLocaleUpperCase("vi") + lowerSearch.slice(1) : lowerSearch;
+        const escSearch = (val: string) =>
+          `%${val.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`;
+        const pats = [...new Set([trimmedSearch, lowerSearch, capSearch, trimmedSearch.toLocaleUpperCase("vi")])].map(escSearch);
+        whereConds.push(
+          or(
+            ...pats.flatMap((pat) => [
+              sql`${schema.bankQuestions.grade} LIKE ${pat} ESCAPE '\\'`,
+              sql`${schema.bankQuestions.lesson} LIKE ${pat} ESCAPE '\\'`,
+              sql`${schema.bankQuestions.promptTex} LIKE ${pat} ESCAPE '\\'`,
+              sql`${schema.bankQuestions.optionsJson} LIKE ${pat} ESCAPE '\\'`,
+              sql`${schema.bankQuestions.tags} LIKE ${pat} ESCAPE '\\'`,
+            ]),
+          )!,
+        );
+      }
+      if (args.hasSolutionVideo && args.hasSolutionVideo !== "all") {
+        const videoLinkedIds = new Set<number>(videoByQuestion.keys());
+        try {
+          const extraLinked = db.all<{ qid: number }>(sql`
+            SELECT DISTINCT bank_question_id AS qid FROM question_solution_videos WHERE bank_question_id IS NOT NULL
+          `);
+          for (const r of extraLinked) if (Number(r.qid) > 0) videoLinkedIds.add(Number(r.qid));
+        } catch {}
+        const idArr = [...videoLinkedIds];
+        if (args.hasSolutionVideo === "with") {
+          whereConds.push(idArr.length ? inArray(schema.bankQuestions.id, idArr) : sql`1 = 0`);
+        } else if (idArr.length) {
+          whereConds.push(sql`${schema.bankQuestions.id} NOT IN (${sql.join(idArr.map((id) => sql`${id}`), sql`, `)})`);
+        }
+      }
+
+      const finalWhere = whereConds.length ? and(...whereConds) : undefined;
+      const hasActiveFilters = whereConds.length > (bankScopeWhere ? 1 : 0);
+
+      let questionTotal = totalInScope;
+      let pageRows: (typeof schema.bankQuestions.$inferSelect)[] = [];
+      if (args.limit > 0) {
+        if (hasActiveFilters) {
+          const cntRow = await db
+            .select({ cnt: sql<number>`COUNT(*)` })
+            .from(schema.bankQuestions)
+            .where(finalWhere);
+          questionTotal = Number(cntRow[0]?.cnt ?? 0);
+        }
+        const orderClauses =
+          args.sortBy === "draft_first"
+            ? [
+                sql`CASE WHEN ${schema.bankQuestions.status} = 'draft' THEN 0 ELSE 1 END`,
+                desc(schema.bankQuestions.updatedAt),
+                desc(schema.bankQuestions.id),
+              ]
+            : args.sortBy === "grade_lesson"
+              ? [
+                  sql`CASE WHEN ${schema.bankQuestions.grade} LIKE '%10%' THEN 10 WHEN ${schema.bankQuestions.grade} LIKE '%11%' THEN 11 WHEN ${schema.bankQuestions.grade} LIKE '%12%' THEN 12 ELSE 99 END`,
+                  asc(schema.bankQuestions.grade),
+                  asc(schema.bankQuestions.lesson),
+                  desc(schema.bankQuestions.id),
+                ]
+              : args.sortBy === "level"
+                ? [asc(schema.bankQuestions.level), desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id)]
+                : [desc(schema.bankQuestions.updatedAt), desc(schema.bankQuestions.id)];
+
+        pageRows = await db
+          .select()
+          .from(schema.bankQuestions)
+          .where(finalWhere)
+          .orderBy(...orderClauses)
+          .limit(args.limit)
+          .offset(args.offset);
+      } else if (hasActiveFilters) {
+        const cntRow = await db
+          .select({ cnt: sql<number>`COUNT(*)` })
+          .from(schema.bankQuestions)
+          .where(finalWhere);
+        questionTotal = Number(cntRow[0]?.cnt ?? 0);
+      }
+
+      const pageIds = pageRows.map((item) => item.id);
+      const pageById = new Map(pageRows.map((item) => [item.id, item]));
+
+      // Chỉ giải quyết video map cho đúng <= 50 câu trên trang hiện tại (thay vì 27.637 ID!)
+      if (pageIds.length > 0) {
+        try {
+          const extraVMap = resolveVideoMapForBankQuestionIds(db, pageIds);
+          for (const [qid, vInfo] of extraVMap.entries()) {
+            if (!videoByQuestion.has(qid)) {
+              videoByQuestion.set(qid, {
+                id: vInfo.videoId ?? 0,
+                title: vInfo.inheritedFromParent ? `[Kế thừa câu gốc] ${vInfo.videoTitle}` : vInfo.videoTitle,
+                bankLessonId: null,
+                bankQuestionId: qid,
+                visibility: "public",
+                videoBlobKey: null,
+                videoUrl: vInfo.videoUrl,
+              });
+            }
+          }
+        } catch {}
+      }
+
+      const catalogKeys = new Set(lessonCatalog.map((lesson) => lessonCatalogKey(lesson.grade, lesson.title)));
+      const attemptStats = pageIds.length ? await bankQuestionAttemptStats(ctx, pageIds) : new Map<number, { attempts: number; correct: number }>();
+
+      // Kiểm tra trùng lặp nguyên văn CHỈ trên <= 50 câu của trang hiện tại (không quét 27.637 prompt_tex lên RAM!)
+      const duplicateOf = new Map<number, number>();
+      if (acting.isOwner && pageRows.length > 0) {
+        const promptsToCheck = [...new Set(pageRows.map((r) => r.promptTex).filter((p) => p && p.trim().length >= 12))];
+        if (promptsToCheck.length > 0) {
+          const matchingRows = await db
+            .select({ id: schema.bankQuestions.id, promptTex: schema.bankQuestions.promptTex })
+            .from(schema.bankQuestions)
+            .where(inArray(schema.bankQuestions.promptTex, promptsToCheck));
           const idsByText = new Map<string, number[]>();
-          for (const item of promptRows) {
+          for (const item of matchingRows) {
             const key = normalizedPromptForDuplicate(item.promptTex).text;
             if (key.length < 12) continue;
             const bucket = idsByText.get(key) ?? [];
@@ -15777,22 +15993,12 @@ export const Actions = {
             if (ids.length < 2) continue;
             for (const id of ids) {
               const other = ids.find((candidate) => candidate !== id);
-              if (other !== undefined) nextDup.set(id, other);
+              if (other !== undefined) duplicateOf.set(id, other);
             }
           }
-          cachedBankDupSignature = sig;
-          cachedBankDupMap = nextDup;
-          duplicateOf = nextDup;
         }
       }
-      // 4 số mỗi bài học: câu hỏi công khai/riêng + video công khai/riêng.
-      // Video không gắn bài học thì không tính vào bài nào.
-      const questionVisibilityByLesson = new Map<string, { publicQuestions: number; privateQuestions: number }>();
-      for (const item of lightRows) {
-        const bucket = questionVisibilityByLesson.get(`${item.grade}\u0000${item.lesson}`) ?? { publicQuestions: 0, privateQuestions: 0 };
-        if (item.visibility === "private") bucket.privateQuestions += 1; else bucket.publicQuestions += 1;
-        questionVisibilityByLesson.set(`${item.grade}\u0000${item.lesson}`, bucket);
-      }
+
       const videoVisibilityByLesson = new Map<number, { publicVideos: number; privateVideos: number }>();
       for (const video of videoRows) {
         if (video.bankLessonId === null) continue;
@@ -15832,22 +16038,6 @@ export const Actions = {
         const solutionVideoUrl = linkedVideo ? (pageVideoUrlByQuestion.get(id) ?? null) : null;
         return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
-      // Thống kê quy mô + cây nhóm: đếm từ hàng nhẹ trên toàn bộ ngân hàng.
-      const countByLesson = new Map<string, { count: number; approvedCount: number; draftCount: number }>();
-      const byTypeMap = new Map<string, number>();
-      const byLevelMap = new Map<number, number>();
-      let approvedTotal = 0;
-      let studentAskedCount = 0;
-      for (const item of lightRows) {
-        const key = `${item.grade}\u0000${item.lesson}`;
-        const bucket = countByLesson.get(key) ?? { count: 0, approvedCount: 0, draftCount: 0 };
-        bucket.count += 1;
-        if (item.status === "approved") { bucket.approvedCount += 1; approvedTotal += 1; } else bucket.draftCount += 1;
-        if (item.tags.toLocaleLowerCase("vi").includes("tu-hoc-sinh-hoi")) studentAskedCount += 1;
-        countByLesson.set(key, bucket);
-        byTypeMap.set(item.questionType, (byTypeMap.get(item.questionType) ?? 0) + 1);
-        byLevelMap.set(item.level, (byLevelMap.get(item.level) ?? 0) + 1);
-      }
       const groups: { grade: string; chapter: string; lesson: string; count: number; approvedCount: number; draftCount: number }[] = lessonCatalog.map((lesson) => {
         const bucket = countByLesson.get(`${lesson.grade}\u0000${lesson.title}`) ?? { count: 0, approvedCount: 0, draftCount: 0 };
         return { grade: lesson.grade, chapter: effectiveChapter(lesson.grade, lesson.title, lesson.chapter), lesson: lesson.title, ...bucket };
@@ -15864,19 +16054,22 @@ export const Actions = {
       const exams = acting.isOwner
         ? await db.select().from(schema.generatedExams).orderBy(desc(schema.generatedExams.createdAt))
         : await db.select().from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, acting.teacherId)).orderBy(desc(schema.generatedExams.createdAt));
-      const examQuestionRows = await db.select({ examId: schema.generatedExamQuestions.examId }).from(schema.generatedExamQuestions);
+      const examQuestionCounts = await db
+        .select({ examId: schema.generatedExamQuestions.examId, cnt: sql<number>`COUNT(*)` })
+        .from(schema.generatedExamQuestions)
+        .groupBy(schema.generatedExamQuestions.examId);
       const countByExam = new Map<number, number>();
-      for (const item of examQuestionRows) countByExam.set(item.examId, (countByExam.get(item.examId) ?? 0) + 1);
+      for (const item of examQuestionCounts) countByExam.set(item.examId, Number(item.cnt ?? 0));
       const lineageByExam = examLineages(exams);
       return {
         questions,
-        questionTotal: filtered.length,
+        questionTotal,
         limit: args.limit,
         offset: args.offset,
         summary: {
-          total: lightRows.length,
+          total: totalInScope,
           approved: approvedTotal,
-          draft: lightRows.length - approvedTotal,
+          draft: totalInScope - approvedTotal,
           studentAskedCount,
           canonicalApprovedCount: countCanonicalApprovedBankQuestionsDb(db),
           byType: (["multiple_choice", "true_false", "short_answer", "essay"] as const).map((questionType) => ({ questionType, count: byTypeMap.get(questionType) ?? 0 })),

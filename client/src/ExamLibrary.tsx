@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fileToBase64 } from "./standalone/client-shim";
+import { fileToBase64, runActionWithTimeout } from "./standalone/client-shim";
+import { useVirtualWindow } from "./useVirtualWindow";
 import { api, type ApiResponse } from "./api";
 import { CasioOpenButton } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
@@ -1553,7 +1554,13 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   });
   const list = useQuery({
     queryKey: ["exam-library", mode, accessCode, sessionToken, province, school, schoolYear, examType, search, includePastTerms, lengthFilter, pageLimit, gradeFilter, sortBy],
-    queryFn: () => api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms: mode === "teacher" ? true : includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined, limit: mode === "student" ? pageLimit : undefined , gradeFilter: gradeFilter || undefined, sortBy }),
+    queryFn: () =>
+      runActionWithTimeout(
+        () =>
+          api.listExamLibrary({ ...creds, province: province || undefined, school: school || undefined, schoolYear: schoolYear || undefined, examType: examType || undefined, search: search || undefined, includePastTerms: mode === "teacher" ? true : includePastTerms, currentTerm: currentTermCode(), lengthFilter: lengthFilter || undefined, limit: mode === "student" ? pageLimit : undefined , gradeFilter: gradeFilter || undefined, sortBy }),
+        15_000,
+        "Tải thư viện đề thi quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
     retry: false,
   });
   // Học sinh đã lưu trường: lần đầu thư viện tải xong thì mặc định lọc
@@ -1625,6 +1632,45 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   }, [list.data, mode, statusFilter, visibilityFilter]);
   const visibleExams = groupedExams.flatMap((group) => group.exams);
   const visibleExamCount = visibleExams.length;
+  // W5-7 (R41-047): Ảo hóa danh sách đề giáo viên (FF_VIRTUAL_LIST_V105=1 mặc định),
+  // giữ nguyên 100% logic chọn hàng loạt kiểu Gmail (selectedExamIds / selectAllFiltered).
+  type VirtualTeacherEntry =
+    | { kind: "group-head"; key: string; examType: string; count: number }
+    | { kind: "exam-row"; key: string; exam: ExamSummary }
+    | { kind: "grid-row"; key: string; exams: ExamSummary[] };
+  const [gridColsGuess, setGridColsGuess] = useState(3);
+  const teacherVirtualEntries = useMemo<VirtualTeacherEntry[]>(() => {
+    if (mode !== "teacher") return [];
+    const out: VirtualTeacherEntry[] = [];
+    const cols = Math.max(1, gridColsGuess);
+    for (const group of groupedExams) {
+      out.push({ kind: "group-head", key: `head:${group.examType}`, examType: group.examType, count: group.exams.length });
+      if (libraryViewMode === "row") {
+        for (const exam of group.exams) {
+          out.push({ kind: "exam-row", key: `exam:${exam.id}`, exam });
+        }
+      } else {
+        for (let i = 0; i < group.exams.length; i += cols) {
+          const slice = group.exams.slice(i, i + cols);
+          out.push({ kind: "grid-row", key: `grid:${group.examType}:${slice[0]?.id ?? i}`, exams: slice });
+        }
+      }
+    }
+    return out;
+  }, [mode, groupedExams, libraryViewMode, gridColsGuess]);
+  const teacherVirtual = useVirtualWindow({
+    rowCount: teacherVirtualEntries.length,
+    estimateRowHeight: libraryViewMode === "row" ? 88 : 228,
+    overscan: 4,
+    maxMountedRows: libraryViewMode === "row" ? 30 : 12,
+    enabled: mode === "teacher",
+  });
+  useEffect(() => {
+    const w = teacherVirtual.containerWidth;
+    const nextCols = w < 640 ? 1 : w < 1020 ? 2 : 3;
+    setGridColsGuess((prev) => (prev === nextCols ? prev : nextCols));
+  }, [teacherVirtual.containerWidth]);
+  const visibleTeacherEntries = teacherVirtualEntries.slice(teacherVirtual.startRow, teacherVirtual.endRow);
   const selectableExams = visibleExams.filter(examSelectable);
   const selectionCount = selectAllFiltered ? visibleExamCount : selectedExamIds.size;
   const allPageSelected = selectableExams.length > 0 && selectableExams.every((exam) => selectedExamIds.has(exam.id));
@@ -1836,7 +1882,13 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
     </div>
     {!list.isPending && !list.error && libraryEmpty ? <p className="form-note library-empty-hint">Thư viện hiện chưa có đề nào — các ô Tỉnh / Trường ở trên vẫn chọn được bình thường, danh sách đề sẽ hiện ở đây ngay khi có đề đầu tiên{mode === "teacher" ? " được nhập và duyệt" : ""}.</p> : null}
     {list.isPending ? <div className="loading">Đang tải thư viện đề thi…</div>
-      : list.error ? <p className="error">{String(list.error)}</p>
+      : list.error ? (
+        <div className="inline-empty" role="alert" style={{ borderColor: "rgba(220,38,38,0.35)" }}>
+          <b>Không tải được thư viện đề thi</b>
+          <span>{String(list.error)}</span>
+          <button type="button" className="secondary" onClick={() => void list.refetch()}>Thử lại</button>
+        </div>
+      )
       : !data || !data.exams.length || (mode === "teacher" && (statusFilter || visibilityFilter) && !visibleExamCount) ? (libraryEmpty && !statusFilter && !visibilityFilter
         ? <div className="chart-empty"><b>Thư viện chưa có đề nào.</b><span>{mode === "teacher"
           ? canImport
@@ -2009,111 +2061,126 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
           </div> : null}
         </div> : null}
       {bundleShareItems ? <BundleShareModal items={bundleShareItems} onClose={() => setBundleShareItems(null)} /> : null}
-      <div className="library-groups">
-        {groupedExams.map((group) => <section className="library-group" key={group.examType} aria-label={`Đề loại ${group.examType}`}>
-          <h3 className="library-group-head">{group.examType} ({group.exams.length})</h3>
-          {libraryViewMode === "row" ? (
-            <div className="lib-teacher-rows" role="list">
-              {group.exams.map((exam: ExamSummary) => {
-                const checked = selectAllFiltered || selectedExamIds.has(exam.id);
-                const estMinutes = exam.questionCount <= 10 ? 20 : exam.questionCount <= 16 ? 45 : exam.questionCount <= 22 ? 60 : 90;
-                const sourceLabel = [exam.school, exam.province].filter(Boolean).join(" · ") || (exam.isFork ? "Bản sao nhận chia sẻ" : "Kho chung");
-                const isAssigning = assignExamId === exam.id;
-                return (
-                  <Fragment key={exam.id}>
-                    <div className={`lib-teacher-row${checked ? " is-selected" : ""}`} role="listitem">
-                      <div className="lib-row-check">
-                        {examSelectable(exam) ? (
-                          <input
-                            type="checkbox"
-                            className="bulk-check-input"
-                            aria-label={`Chọn đề ${exam.title}`}
-                            checked={checked}
-                            onChange={(e) => toggleExamSelected(exam, e.target.checked)}
-                          />
-                        ) : null}
-                      </div>
-                      <button type="button" className="lib-row-title-col" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-                        <span className="lib-row-title">{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</span>
-                        <span className="lib-row-sub">
-                          <span className="library-chip strong">{exam.examType}</span>
-                          {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
-                          <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} />
-                          {exam.isFork ? <span className="library-chip">Bản sao</span> : null}
-                          {exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}
-                        </span>
-                      </button>
-                      <div className="lib-row-meta-col">
-                        <b>{exam.grade ? `Khối ${exam.grade}` : "Chung"}</b>
-                        <small>{exam.questionCount} câu · ~{estMinutes} phút</small>
-                      </div>
-                      <div className="lib-row-source-col" title={sourceLabel}>
-                        <span>{sourceLabel}</span>
-                        <small>{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm` : "Chưa có lượt làm"}</small>
-                      </div>
-                      <div className="lib-row-actions-col">
-                        {data?.isOwner && exam.status === "published" && examVisibilityOf(exam) === "pending_public" ? (
-                          <>
-                            <button
-                              type="button"
-                              className="primary exam-btn-sm"
-                              disabled={bulkMutation.isPending}
-                              onClick={() => bulkMutation.mutate({ action: "public", ids: [exam.id] })}
-                            >
-                              ✓ Duyệt Công khai
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary exam-btn-sm"
-                              disabled={bulkMutation.isPending}
-                              onClick={() => bulkMutation.mutate({ action: "private", ids: [exam.id] })}
-                            >
-                              Từ chối (Về Riêng tư)
-                            </button>
-                          </>
-                        ) : null}
-                        <button type="button" className="secondary exam-btn-sm" onClick={() => openDetail(exam.id)}>Xem đề</button>
+      <div
+        ref={teacherVirtual.containerRef}
+        className="library-groups"
+        role="list"
+        aria-setsize={visibleExamCount}
+        data-virtualized={teacherVirtual.virtualized ? "1" : "0"}
+      >
+        {teacherVirtual.topSpacerPx > 0 ? <div aria-hidden="true" style={{ height: teacherVirtual.topSpacerPx }} /> : null}
+        {visibleTeacherEntries.map((entry) => {
+          if (entry.kind === "group-head") {
+            return (
+              <h3 key={entry.key} className="library-group-head" style={{ marginTop: 8 }}>
+                {entry.examType} ({entry.count})
+              </h3>
+            );
+          }
+          if (entry.kind === "exam-row") {
+            const exam = entry.exam;
+            const checked = selectAllFiltered || selectedExamIds.has(exam.id);
+            const estMinutes = exam.questionCount <= 10 ? 20 : exam.questionCount <= 16 ? 45 : exam.questionCount <= 22 ? 60 : 90;
+            const sourceLabel = [exam.school, exam.province].filter(Boolean).join(" · ") || (exam.isFork ? "Bản sao nhận chia sẻ" : "Kho chung");
+            const isAssigning = assignExamId === exam.id;
+            return (
+              <Fragment key={entry.key}>
+                <div className={`lib-teacher-row${checked ? " is-selected" : ""}`} role="listitem" data-exam-id={exam.id}>
+                  <div className="lib-row-check">
+                    {examSelectable(exam) ? (
+                      <input
+                        type="checkbox"
+                        className="bulk-check-input"
+                        aria-label={`Chọn đề ${exam.title}`}
+                        checked={checked}
+                        onChange={(e) => toggleExamSelected(exam, e.target.checked)}
+                      />
+                    ) : null}
+                  </div>
+                  <button type="button" className="lib-row-title-col" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
+                    <span className="lib-row-title">{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</span>
+                    <span className="lib-row-sub">
+                      <span className="library-chip strong">{exam.examType}</span>
+                      {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
+                      <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} />
+                      {exam.isFork ? <span className="library-chip">Bản sao</span> : null}
+                      {exam.lessonSummary ? <small>{exam.lessonSummary}</small> : null}
+                    </span>
+                  </button>
+                  <div className="lib-row-meta-col">
+                    <b>{exam.grade ? `Khối ${exam.grade}` : "Chung"}</b>
+                    <small>{exam.questionCount} câu · ~{estMinutes} phút</small>
+                  </div>
+                  <div className="lib-row-source-col" title={sourceLabel}>
+                    <span>{sourceLabel}</span>
+                    <small>{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm` : "Chưa có lượt làm"}</small>
+                  </div>
+                  <div className="lib-row-actions-col">
+                    {data?.isOwner && exam.status === "published" && examVisibilityOf(exam) === "pending_public" ? (
+                      <>
                         <button
                           type="button"
-                          className={isAssigning ? "primary exam-btn-sm" : "secondary exam-btn-sm"}
-                          aria-expanded={isAssigning}
-                          onClick={() => setAssignExamId((cur) => (cur === exam.id ? null : exam.id))}
+                          className="primary exam-btn-sm"
+                          disabled={bulkMutation.isPending}
+                          onClick={() => bulkMutation.mutate({ action: "public", ids: [exam.id] })}
                         >
-                          Giao bài
+                          ✓ Duyệt Công khai
                         </button>
                         <button
                           type="button"
                           className="secondary exam-btn-sm"
-                          onClick={() => setBundleShareItems([{ kind: "library", id: exam.id, title: exam.title }])}
+                          disabled={bulkMutation.isPending}
+                          onClick={() => bulkMutation.mutate({ action: "private", ids: [exam.id] })}
                         >
-                          Chia sẻ
+                          Từ chối (Về Riêng tư)
                         </button>
-                      </div>
-                    </div>
-                    {isAssigning ? (
-                      <div className="lib-row-inline-panel">
-                        <ExamShareLinksPanel source={{ kind: "library", exam: { id: exam.id, title: exam.title, status: exam.status } }} />
-                      </div>
+                      </>
                     ) : null}
-                  </Fragment>
-                );
-              })}
+                    <button type="button" className="secondary exam-btn-sm" onClick={() => openDetail(exam.id)}>Xem đề</button>
+                    <button
+                      type="button"
+                      className={isAssigning ? "primary exam-btn-sm" : "secondary exam-btn-sm"}
+                      aria-expanded={isAssigning}
+                      onClick={() => setAssignExamId((cur) => (cur === exam.id ? null : exam.id))}
+                    >
+                      Giao bài
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary exam-btn-sm"
+                      onClick={() => setBundleShareItems([{ kind: "library", id: exam.id, title: exam.title }])}
+                    >
+                      Chia sẻ
+                    </button>
+                  </div>
+                </div>
+                {isAssigning ? (
+                  <div className="lib-row-inline-panel">
+                    <ExamShareLinksPanel source={{ kind: "library", exam: { id: exam.id, title: exam.title, status: exam.status } }} />
+                  </div>
+                ) : null}
+              </Fragment>
+            );
+          }
+          return (
+            <div key={entry.key} className="library-grid" style={{ marginBottom: 12 }}>
+              {entry.exams.map((exam: ExamSummary) => (
+                <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} role="listitem" data-exam-id={exam.id} key={exam.id}>
+                  {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
+                  <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
+                    <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
+                    <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b>
+                    {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
+                    {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
+                    <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>
+                    <span className="library-card-meta">{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm${exam.averageScore !== null ? ` · điểm trung bình ${exam.averageScore.toFixed(2).replace(".", ",")}/10` : ""}` : "Chưa có lượt làm"}</span>
+                  </button>
+                </div>
+              ))}
             </div>
-          ) : (
-            <div className="library-grid">
-              {group.exams.map((exam: ExamSummary) => <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} key={exam.id}>
-                {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
-                <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-                <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
-                <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b>
-                {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
-                {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}
-                <span className="library-card-meta">{exam.questionCount} câu hỏi · {exam.subjects?.length ? exam.subjects.join(", ") : "Môn Toán"}</span>
-                <span className="library-card-meta">{exam.totalAttemptCount ? `${exam.totalAttemptCount} lượt làm${exam.averageScore !== null ? ` · điểm trung bình ${exam.averageScore.toFixed(2).replace(".", ",")}/10` : ""}` : "Chưa có lượt làm"}</span>
-                </button></div>)}
-            </div>
-          )}
-        </section>)}
+          );
+        })}
+        {teacherVirtual.bottomSpacerPx > 0 ? <div aria-hidden="true" style={{ height: teacherVirtual.bottomSpacerPx }} /> : null}
       </div></>}
   </section>;
 }

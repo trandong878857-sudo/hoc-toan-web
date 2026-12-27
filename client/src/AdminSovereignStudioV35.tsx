@@ -132,17 +132,35 @@ const POLICY_PAGE_CATALOG_V36: Array<{ slug: string; label: string }> = [
 ];
 
 async function cmsFetch<T = unknown>(path: string, body?: Record<string, unknown>): Promise<T> {
-  const r = await fetch(`/api/docx-shuffle/admin/cms/${path}`, {
-    method: body ? "POST" : "GET",
-    credentials: "include",
-    headers: body
-      ? { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }
-      : { "x-requested-with": "XMLHttpRequest" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const j = (await r.json().catch(() => ({}))) as T & { error?: string };
-  if (!r.ok) throw new Error((j as { error?: string }).error || `Lỗi HTTP ${r.status}`);
-  return j;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    try {
+      controller?.abort();
+    } catch {}
+  }, 15_000);
+  try {
+    const r = await fetch(`/api/docx-shuffle/admin/cms/${path}`, {
+      method: body ? "POST" : "GET",
+      credentials: "include",
+      signal: controller?.signal,
+      headers: body
+        ? { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }
+        : { "x-requested-with": "XMLHttpRequest" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (!r.ok) throw new Error((j as { error?: string }).error || `Lỗi HTTP ${r.status}`);
+    return j;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error("Tải dữ liệu quản trị quá 15 giây. Vui lòng bấm Thử lại.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
 }
 
 // Bộ nhớ WeakMap bảo toàn 100% cây React DOM — chỉ thay đổi giá trị chuỗi của nút Text lá, không bao giờ thêm/xóa Node!
@@ -479,6 +497,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
 
   const bootQuery = useQuery({
     queryKey: ["owner-cms-bootstrap-v35"],
+    retry: false,
     queryFn: () =>
       cmsFetch<{
         courses: CmsCourseItem[];
@@ -793,8 +812,58 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       {/* ==================== TAB 1: ĐÈN LED SEPAY · TRANG /thanh-toan & GMAIL ==================== */}
       {tab === "payment_sepay" ? <AdminSepayAndEmailControlCenterV36 /> : null}
 
+      {/* W5-2 (R41-042): Trạng thái tải / lỗi rõ ràng cho các Tab 2..8, tuyệt đối không trắng trơn */}
+      {tab !== "payment_sepay" && bootQuery.isPending ? (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: 24,
+            borderRadius: 16,
+            border: "1px solid rgba(148,163,184,0.35)",
+            background: "var(--surface, #ffffff)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 10,
+            textAlign: "center",
+          }}
+        >
+          <strong style={{ fontSize: 15 }}>Đang tải dữ liệu quản trị…</strong>
+          <span style={{ fontSize: 13, color: "var(--dim, #64748b)" }}>
+            Hệ thống đang đồng bộ danh sách khóa học, gói combo, thư viện đề và cấu hình mặt tiền.
+          </span>
+        </div>
+      ) : null}
+
+      {tab !== "payment_sepay" && bootQuery.isError ? (
+        <div
+          role="alert"
+          style={{
+            padding: 22,
+            borderRadius: 16,
+            border: "1.5px solid rgba(220,38,38,0.4)",
+            background: "rgba(254,242,242,0.85)",
+            color: "#991b1b",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <strong style={{ fontSize: 15 }}>Chưa tải được dữ liệu quản trị</strong>
+          <span style={{ fontSize: 13.5 }}>
+            {bootQuery.error instanceof Error ? bootQuery.error.message : String(bootQuery.error || "Lỗi kết nối máy chủ.")}
+          </span>
+          <div>
+            <button type="button" className="primary" onClick={() => void bootQuery.refetch()}>
+              Thử lại
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {/* ==================== TAB 2: KHÓA HỌC & GÓI LUYỆN ĐỀ ==================== */}
-      {tab === "courses" ? (
+      {tab === "courses" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {editingCourse ? (
             <div
@@ -1130,7 +1199,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 3: GẮN ĐỀ, NẠP TEX 0% AI, SỬA CÂU HỎI & DÁN VIDEO ==================== */}
-      {tab === "slots" ? (
+      {tab === "slots" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{
@@ -1774,7 +1843,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 4: BÀI GIẢNG PHÒNG HỌC 4 BƯỚC (SGK & SBT 10-11-12) ==================== */}
-      {tab === "lessons" ? (
+      {tab === "lessons" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13.5 }}>
@@ -1973,7 +2042,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 5: GÓI COMBO LỘ TRÌNH ==================== */}
-      {tab === "bundles" ? (
+      {tab === "bundles" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h4 style={{ margin: 0 }}>Danh sách các Gói Combo Lộ Trình Tiết Kiệm</h4>
@@ -2213,7 +2282,27 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 6: SỬA CHỮ TOÀN WEB · 5 TRANG CHÍNH SÁCH & CÔNG TẮC RÚT AI ==================== */}
-      {tab === "storefront_text" && uiDraft ? (
+      {tab === "storefront_text" && !bootQuery.isPending && !bootQuery.isError && !uiDraft ? (
+        <div
+          role="status"
+          style={{
+            padding: 20,
+            borderRadius: 14,
+            border: "1px solid rgba(148,163,184,0.35)",
+            background: "var(--surface, #fff)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <span>Đang chuẩn bị dữ liệu cấu hình mặt tiền…</span>
+          <button type="button" className="secondary" onClick={() => void bootQuery.refetch()}>
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+      {tab === "storefront_text" && !bootQuery.isPending && !bootQuery.isError && uiDraft ? (
         <div
           style={{
             padding: 16,
@@ -2475,7 +2564,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 7: DỌN TÊN & ẨN/HIỆN KHO ĐỀ THƯ VIỆN CÔNG KHAI ==================== */}
-      {tab === "library" ? (
+      {tab === "library" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
             <input
@@ -2559,7 +2648,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 8: CẤP QUYỀN HỌC VIÊN · ĐƠN HÀNG · VOUCHER & PHỄU ==================== */}
-      {tab === "orders" ? (
+      {tab === "orders" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{

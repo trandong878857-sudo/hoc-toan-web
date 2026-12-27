@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fileToBase64 } from "./standalone/client-shim";
+import { fileToBase64, runActionWithTimeout } from "./standalone/client-shim";
+import { useVirtualWindow } from "./useVirtualWindow";
 import { api, type ApiResponse } from "./api";
 import { CasioOpenButton } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
@@ -5234,11 +5235,22 @@ type VideoCategoryFilter = "all" | "casio" | "solution" | "lesson";
 
 function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[]; isTeacher?: boolean }) {
   const queryClient = useQueryClient();
-  const videos = useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}) });
+  // W5-5 (R41-045): Timeout 15s + nút Thử lại chống treo "Đang tải kho video..."
+  const videos = useQuery({
+    queryKey: ["solution-videos"],
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.listSolutionVideos({}),
+        15_000,
+        "Tải kho video quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
+  });
   const [editing, setEditing] = useState<SolutionVideo | "new" | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<VideoCategoryFilter>("all");
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | Visibility>("all");
+  const [videoGridCols, setVideoGridCols] = useState(3);
 
   const solList = videos.data?.videos ?? [];
   const casioList = videos.data?.casioVideos ?? [];
@@ -5248,28 +5260,97 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
   const totalCardCount = videos.data?.totalCardCount ?? (solList.length + courseLessonList.length + casioCardCount);
   const totalClipCount = videos.data?.totalClipCount ?? videos.data?.totalVideoCount ?? (solList.length + courseLessonList.length + casioClipCount);
 
-  const visibleSolVideos = solList.filter((video) => {
-    if (visibilityFilter !== "all" && (videoExt(video).visibility ?? "public") !== visibilityFilter) return false;
-    if (categoryFilter === "solution") return video.kind === "solution";
-    if (categoryFilter === "lesson") return video.kind === "lesson" || video.kind === "exam_prep" || video.kind === "vact";
-    if (categoryFilter === "casio") return false;
-    return true;
-  });
+  const visibleSolVideos = useMemo(
+    () =>
+      solList.filter((video) => {
+        if (visibilityFilter !== "all" && (videoExt(video).visibility ?? "public") !== visibilityFilter) return false;
+        if (categoryFilter === "solution") return video.kind === "solution";
+        if (categoryFilter === "lesson") return video.kind === "lesson" || video.kind === "exam_prep" || video.kind === "vact";
+        if (categoryFilter === "casio") return false;
+        return true;
+      }),
+    [solList, visibilityFilter, categoryFilter],
+  );
   const showCasio = categoryFilter === "all" || categoryFilter === "casio";
   const showCourseLessons = categoryFilter === "all" || categoryFilter === "lesson";
   const solutionOnlyCount = solList.filter((v) => v.kind === "solution").length;
   const lessonOnlyCount = solList.filter((v) => v.kind !== "solution").length + courseLessonList.length;
 
+  // W5-8 (R41-048..049): Phẳng hóa toàn bộ thẻ theo thứ tự tất định có khóa duy nhất,
+  // ảo hóa theo hàng lưới để số thẻ DOM mount cùng lúc <= 40, gắn aria-setsize đúng tổng thẻ đang lọc.
+  type VirtualVideoCardEntry =
+    | { kind: "casio"; cardKey: string; globalIndex: number; item: NonNullable<typeof videos.data>["casioVideos"][number] }
+    | { kind: "course-lesson"; cardKey: string; globalIndex: number; item: NonNullable<typeof videos.data>["courseLessonVideos"][number] }
+    | { kind: "solution"; cardKey: string; globalIndex: number; groupLabel: string; item: SolutionVideo };
+
+  const allVisibleVideoCards = useMemo<VirtualVideoCardEntry[]>(() => {
+    const out: VirtualVideoCardEntry[] = [];
+    const seen = new Set<string>();
+    if (showCasio) {
+      for (const item of casioList) {
+        const cardKey = `casio:${item.code}`;
+        if (seen.has(cardKey)) continue;
+        seen.add(cardKey);
+        out.push({ kind: "casio", cardKey, globalIndex: out.length, item });
+      }
+    }
+    if (showCourseLessons) {
+      for (const item of courseLessonList) {
+        const cardKey = `course-lesson:${item.id}`;
+        if (seen.has(cardKey)) continue;
+        seen.add(cardKey);
+        out.push({ kind: "course-lesson", cardKey, globalIndex: out.length, item });
+      }
+    }
+    const groups = new Map<string, SolutionVideo[]>();
+    for (const video of visibleSolVideos) {
+      const key = videoGroupKey(video);
+      const bucket = groups.get(key) ?? [];
+      bucket.push(video);
+      groups.set(key, bucket);
+    }
+    for (const [groupLabel, items] of groups.entries()) {
+      for (const item of items) {
+        const cardKey = `sol-video:${item.id}`;
+        if (seen.has(cardKey)) continue;
+        seen.add(cardKey);
+        out.push({ kind: "solution", cardKey, globalIndex: out.length, groupLabel, item });
+      }
+    }
+    return out;
+  }, [showCasio, casioList, showCourseLessons, courseLessonList, visibleSolVideos]);
+
+  const filteredCardTotal = allVisibleVideoCards.length;
+  const cols = Math.max(1, videoGridCols);
+  const videoGridRows = useMemo(() => {
+    const rows: VirtualVideoCardEntry[][] = [];
+    for (let i = 0; i < allVisibleVideoCards.length; i += cols) {
+      rows.push(allVisibleVideoCards.slice(i, i + cols));
+    }
+    return rows;
+  }, [allVisibleVideoCards, cols]);
+
+  // Luôn giữ số thẻ DOM mount <= 36 (<= 40 yêu cầu W5-8) dù lưới 1, 2 hay 3 cột.
+  const maxMountedRows = Math.max(4, Math.floor(36 / cols));
+  const videoVirtual = useVirtualWindow({
+    rowCount: videoGridRows.length,
+    estimateRowHeight: 420,
+    overscan: 2,
+    maxMountedRows,
+    enabled: true,
+  });
+
+  useEffect(() => {
+    const w = videoVirtual.containerWidth;
+    const nextCols = w < 680 ? 1 : w < 1100 ? 2 : 3;
+    setVideoGridCols((prev) => (prev === nextCols ? prev : nextCols));
+  }, [videoVirtual.containerWidth]);
+
+  const visibleVideoRows = videoGridRows.slice(videoVirtual.startRow, videoVirtual.endRow);
+
   const remove = useMutation({ mutationFn: (id: number) => api.deleteSolutionVideo({ id }), onSuccess: async () => { setDeleteId(null); await queryClient.invalidateQueries({ queryKey: ["solution-videos"] }); toast.success("Đã xóa video", "Video đã được gỡ khỏi kho video."); }, onError: (error) => toast.fromError(error, "Không xóa được video") });
   if (editing) return <SolutionVideoForm initial={editing === "new" ? undefined : editing} lessons={lessons} isTeacher={isTeacher} onDone={() => setEditing(null)} />;
-  const groups = new Map<string, SolutionVideo[]>();
-  for (const video of visibleSolVideos) {
-    const key = videoGroupKey(video);
-    const bucket = groups.get(key) ?? [];
-    bucket.push(video);
-    groups.set(key, bucket);
-  }
-  const hasAnyVisible = (showCasio && casioList.length > 0) || (showCourseLessons && courseLessonList.length > 0) || groups.size > 0;
+  const hasAnyVisible = filteredCardTotal > 0;
   return <section className="video-manager">
     <header className="bank-section-head">
       <div>
@@ -5298,48 +5379,119 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
     {categoryFilter === "solution" || categoryFilter === "lesson" ? (
       <div className="bank-filters"><label><span>Phạm vi</span><select aria-label="Lọc video theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả phạm vi</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select></label></div>
     ) : null}
-    {videos.isPending ? <div className="loading">Đang tải kho video…</div> : videos.error ? <p className="error">{String(videos.error)}</p> : hasAnyVisible ? (
-      <div className="video-groups">
-        {showCasio && casioList.length > 0 ? (
-          <section>
-            <header>
-              <h3>🧮 Chuyên đề bấm máy 2 đời máy (fx-580VN X &amp; fx-880BTG)</h3>
-              <span>{casioCardCount} thẻ đôi ({casioClipCount} tệp 580/880)</span>
-            </header>
-            <div className="casio-twin-video-grid">
-              {casioList.map((item) => (
-                <CasioTwinVideoCard key={item.code} item={item} />
-              ))}
+    {videos.isPending ? <div className="loading">Đang tải kho video…</div> : videos.error ? (
+      <div className="inline-empty" role="alert" style={{ borderColor: "rgba(220,38,38,0.35)" }}>
+        <b>Không tải được kho video</b>
+        <span>{String(videos.error)}</span>
+        <button type="button" className="secondary" onClick={() => void videos.refetch()}>Thử lại</button>
+      </div>
+    ) : hasAnyVisible ? (
+      <div
+        ref={videoVirtual.containerRef}
+        className="video-groups"
+        role="list"
+        aria-setsize={filteredCardTotal}
+        data-virtual-video-grid={videoVirtual.virtualized ? "1" : "0"}
+        data-total-cards={filteredCardTotal}
+      >
+        {videoVirtual.topSpacerPx > 0 ? <div aria-hidden="true" style={{ height: videoVirtual.topSpacerPx }} /> : null}
+        {visibleVideoRows.map((rowEntries, localIdx) => {
+          const absRowIndex = videoVirtual.startRow + localIdx;
+          return (
+            <div
+              key={`vrow-${absRowIndex}-${rowEntries[0]?.cardKey ?? localIdx}`}
+              className="video-card-list"
+              style={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                gap: 14,
+                marginBottom: 14,
+              }}
+            >
+              {rowEntries.map((entry) => {
+                if (entry.kind === "casio") {
+                  return (
+                    <div
+                      key={entry.cardKey}
+                      role="listitem"
+                      aria-posinset={entry.globalIndex + 1}
+                      data-video-card-key={entry.cardKey}
+                    >
+                      <CasioTwinVideoCard item={entry.item} />
+                    </div>
+                  );
+                }
+                if (entry.kind === "course-lesson") {
+                  const lv = entry.item;
+                  return (
+                    <article
+                      key={entry.cardKey}
+                      role="listitem"
+                      aria-posinset={entry.globalIndex + 1}
+                      data-video-card-key={entry.cardKey}
+                    >
+                      <div className="video-card-head">
+                        <b>{typeof lv.title === "string" && (lv.title.includes("$") || lv.title.includes("\\")) ? <MathText>{lv.title}</MathText> : lv.title}</b>
+                      </div>
+                      <div className="question-badges">
+                        <span>📘 Bài giảng khóa học</span>
+                        <span>{lv.grade}</span>
+                        <span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span>
+                      </div>
+                      <div className="video-shell">
+                        <EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} />
+                      </div>
+                      <PlayerSourceNote src={lv.url} />
+                      {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
+                    </article>
+                  );
+                }
+                const video = entry.item;
+                return (
+                  <article
+                    key={entry.cardKey}
+                    role="listitem"
+                    aria-posinset={entry.globalIndex + 1}
+                    data-video-card-key={entry.cardKey}
+                  >
+                    <div className="video-card-head">
+                      <b>{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</b>
+                      <div className="question-actions">
+                        <button className="secondary" onClick={() => setEditing(video)}>Sửa</button>
+                        {deleteId === video.id ? (
+                          <>
+                            <button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button>
+                            <button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button>
+                          </>
+                        ) : (
+                          <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="question-badges">
+                      <span>{entry.groupLabel}</span>
+                      <span>{visibilityLabel(videoExt(video).visibility)}</span>
+                      {videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}
+                    </div>
+                    {video.url ? (
+                      <>
+                        <div className="video-shell">
+                          <EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} />
+                        </div>
+                        <PlayerSourceNote src={video.url} />
+                      </>
+                    ) : (
+                      <p className="form-note">Video chưa có nguồn phát.</p>
+                    )}
+                    <p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p>
+                    <VideoDetail video={video} />
+                  </article>
+                );
+              })}
             </div>
-          </section>
-        ) : null}
-        {showCourseLessons && courseLessonList.length > 0 ? (
-          <section>
-            <header>
-              <h3>📘 Video bài giảng trong Khóa học</h3>
-              <span>{courseLessonList.length} video</span>
-            </header>
-            <div className="video-card-list">
-              {courseLessonList.map((lv) => (
-                <article key={`course-lesson-${lv.id}`}>
-                  <div className="video-card-head">
-                    <b>{typeof lv.title === "string" && (lv.title.includes("$") || lv.title.includes("\\")) ? <MathText>{lv.title}</MathText> : lv.title}</b>
-                  </div>
-                  <div className="question-badges">
-                    <span>{lv.grade}</span>
-                    <span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span>
-                  </div>
-                  <div className="video-shell">
-                    <EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} />
-                  </div>
-                  <PlayerSourceNote src={lv.url} />
-                  {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
-                </article>
-              ))}
-            </div>
-          </section>
-        ) : null}
-        {Array.from(groups, ([group, items]) => <section key={group}><header><h3>{group}</h3><span>{items.length} video</span></header><div className="video-card-list">{items.map((video) => <article key={video.id}><div className="video-card-head"><b>{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</b><div className="question-actions"><button className="secondary" onClick={() => setEditing(video)}>Sửa</button>{deleteId === video.id ? <><button className="danger" onClick={() => remove.mutate(video.id)}>Xóa thật</button><button className="text-button" onClick={() => setDeleteId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteId(video.id)}>Xóa</button>}</div></div><div className="question-badges"><span>{visibilityLabel(videoExt(video).visibility)}</span>{videoExt(video).bankQuestionId ? <span>Gắn câu #{videoExt(video).bankQuestionId}</span> : null}</div>{video.url ? <><div className="video-shell"><EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} /></div><PlayerSourceNote src={video.url} /></> : <p className="form-note">Video chưa có nguồn phát.</p>}<p className="like-count-line"><span aria-hidden="true">♥</span> {video.likeCount} lượt thả tim từ học sinh</p><VideoDetail video={video} /></article>)}</div></section>)}
+          );
+        })}
+        {videoVirtual.bottomSpacerPx > 0 ? <div aria-hidden="true" style={{ height: videoVirtual.bottomSpacerPx }} /> : null}
       </div>
     ) : <div className="inline-empty"><b>Chưa có video nào trong mục này.</b><span>Hãy đổi bộ lọc phía trên hoặc bấm “+ Thêm video” để tải video bài giải / bài học mới.</span></div>}
     {remove.error ? <p className="error">{String(remove.error)}</p> : null}
@@ -5361,7 +5513,16 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
 // thả tim/lưu và "đã xem xong" nằm ngay tại trang xem video khung giữa.
 export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, completedIds, selectedVideoId, onSelectVideo, watchingVideo = false, onBackToNetwork, showEmpty = false, onGoLibrary }: { accessCode?: string; sessionToken?: string; watchedIds?: Set<number>; completedIds?: Set<number>; selectedVideoId?: number | null; onSelectVideo?: (videoId: number | null) => void; watchingVideo?: boolean; onBackToNetwork?: () => void; showEmpty?: boolean; onGoLibrary?: () => void } = {}) {
   const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}) });
+  const list = useQuery({
+    queryKey: ["solution-videos"],
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.listSolutionVideos({}),
+        15_000,
+        "Tải kho video quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
+  });
   const loggedIn = Boolean(accessCode || sessionToken);
   const marks = useQuery({ queryKey: ["my-video-marks", accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getMyVideoMarks({ accessCode, sessionToken }), enabled: loggedIn });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -5509,7 +5670,16 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
 // (onBack) để quay về sơ đồ mạng lưới. KHÔNG còn trình phát ở khung phải.
 export function SolutionVideoCenterPlayer({ videoId, accessCode, sessionToken, watchedIds, completedIds, groupLabel, onBack }: { videoId: number; accessCode?: string; sessionToken?: string; watchedIds?: Set<number>; completedIds?: Set<number>; groupLabel?: string; onBack?: () => void }) {
   const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}) });
+  const list = useQuery({
+    queryKey: ["solution-videos"],
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.listSolutionVideos({}),
+        15_000,
+        "Tải kho video quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
+  });
   const loggedIn = Boolean(accessCode || sessionToken);
   const marks = useQuery({ queryKey: ["my-video-marks", accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getMyVideoMarks({ accessCode, sessionToken }), enabled: loggedIn });
   const [likeOverride, setLikeOverride] = useState<{ videoId: number; count: number } | null>(null);
@@ -5845,7 +6015,16 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const [review, setReview] = useState<MultiReview | null>(null);
   // Truy vấn danh mục: chỉ lấy bài học, ma trận, đề và THỐNG KÊ — không lấy
   // câu hỏi nào (limit 0). Câu hỏi được tải riêng theo trang ở dưới.
-  const bank = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }) });
+  const bank = useQuery({
+    queryKey: ["question-bank"],
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }),
+        15_000,
+        "Tải ngân hàng câu hỏi quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
+  });
   const casioVideosQuery = useQuery({
     queryKey: ["solution-videos", "for-casio-skills"],
     queryFn: () => api.listSolutionVideos({}),
@@ -5896,7 +6075,15 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     enabled: tab === "questions" && bankViewMode === "tree" && filtersActive,
   });
   if (bank.isPending) return <div className="loading">Đang mở thư viện…</div>;
-  if (!bank.data || bank.error) return <p className="error">{String(bank.error)}</p>;
+  if (!bank.data || bank.error) {
+    return (
+      <div className="inline-empty" role="alert" style={{ borderColor: "rgba(220,38,38,0.35)" }}>
+        <b>Không tải được Ngân hàng câu hỏi</b>
+        <span>{String(bank.error || "Đã xảy ra lỗi tải dữ liệu.")}</span>
+        <button type="button" className="secondary" onClick={() => void bank.refetch()}>Thử lại</button>
+      </div>
+    );
+  }
   const data = bank.data;
   const draftCount = data.summary.draft;
   const studentAskedCount = data.summary.studentAskedCount ?? 0;
