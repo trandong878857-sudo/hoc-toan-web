@@ -338,12 +338,21 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
   const defaultModel: CasioModel = item.video580Url ? "580" : "880";
   const [model, setModel] = useState<CasioModel>(defaultModel);
   const [showDetail, setShowDetail] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const activeUrl = model === "580" ? (item.video580Url || item.video880Url) : (item.video880Url || item.video580Url);
+  const effectiveUrl = activeUrl && retryNonce > 0 ? `${activeUrl}${activeUrl.includes("?") ? "&" : "?"}r=${retryNonce}` : activeUrl;
   const activeSteps = model === "580" ? (item.steps580Tex || item.steps880Tex) : (item.steps880Tex || item.steps580Tex);
   const activeKeys = model === "580" ? (item.keys580.length ? item.keys580 : item.keys880) : (item.keys880.length ? item.keys880 : item.keys580);
   const yt = activeUrl ? youtubeEmbedUrl(activeUrl) : null;
   const clipCount = (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0);
+
+  const switchModel = (next: CasioModel) => {
+    setModel(next);
+    setMediaError(false);
+    setRetryNonce(0);
+  };
 
   return (
     <article className="casio-twin-video-card">
@@ -361,7 +370,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
             className={model === "580" ? "active" : ""}
             disabled={!item.video580Url}
             title={item.video580Url ? "Xem bản fx-580VN X" : "Chưa có video bản fx-580VN X"}
-            onClick={() => setModel("580")}
+            onClick={() => switchModel("580")}
           >
             fx-580VN X
           </button>
@@ -372,7 +381,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
             className={model === "880" ? "active" : ""}
             disabled={!item.video880Url}
             title={item.video880Url ? "Xem bản fx-880BTG" : "Chưa có video bản fx-880BTG"}
-            onClick={() => setModel("880")}
+            onClick={() => switchModel("880")}
           >
             fx-880BTG
           </button>
@@ -393,14 +402,25 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
               allowFullScreen
             />
           ) : (
-            <video
-              key={`${item.code}-${model}`}
-              src={activeUrl}
-              controls
-              playsInline
-              preload="metadata"
-              className="casio-lab-video"
-            />
+            <>
+              <video
+                key={`${item.code}-${model}-${retryNonce}`}
+                src={effectiveUrl ?? undefined}
+                controls
+                playsInline
+                preload="metadata"
+                className="casio-lab-video"
+                onLoadedMetadata={() => setMediaError(false)}
+                onCanPlay={() => setMediaError(false)}
+                onError={() => setMediaError(true)}
+              />
+              {mediaError ? (
+                <div className="form-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+                  <span>Chưa tải được clip {model === "580" ? "fx-580VN X" : "fx-880BTG"}.</span>
+                  <button type="button" className="secondary" onClick={() => { setMediaError(false); setRetryNonce((n) => n + 1); }}>Thử tải lại</button>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       ) : null}

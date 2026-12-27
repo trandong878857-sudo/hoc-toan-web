@@ -2708,6 +2708,8 @@ export function AdminRevenueAndOrdersCard() {
         totalPaidRevenueVnd: number;
         paidCount: number;
         pendingCount: number;
+        testOrderCount?: number;
+        testOrdersRevenueVnd?: number;
         invoicePendingCount: number;
         sepayApiTokenConfigured: boolean;
         sepayEInvoiceConfigured: boolean;
@@ -2719,6 +2721,7 @@ export function AdminRevenueAndOrdersCard() {
           learnerEmail: string;
           amountVnd: number;
           status: string;
+          isTestOrder?: boolean;
           productTitle: string;
           createdAt: number;
           invoiceRequest: {
@@ -2772,15 +2775,15 @@ export function AdminRevenueAndOrdersCard() {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))", gap: 10, marginBottom: 14 }}>
         <div style={{ padding: 12, borderRadius: 12, background: "var(--surface, #fff)", border: "1px solid rgba(148,163,184,0.28)" }}>
-          <small style={{ opacity: 0.72 }}>Doanh thu hôm nay</small>
+          <small style={{ opacity: 0.72 }}>Doanh thu thực thu hôm nay</small>
           <div style={{ fontSize: 19, fontWeight: 900, color: "#059669" }}>{fmtVnd(d.todayRevenueVnd)}</div>
         </div>
         <div style={{ padding: 12, borderRadius: 12, background: "var(--surface, #fff)", border: "1px solid rgba(148,163,184,0.28)" }}>
-          <small style={{ opacity: 0.72 }}>Doanh thu 30 ngày</small>
+          <small style={{ opacity: 0.72 }}>Doanh thu thực thu 30 ngày</small>
           <div style={{ fontSize: 19, fontWeight: 900, color: "#2563eb" }}>{fmtVnd(d.last30dRevenueVnd)}</div>
         </div>
         <div style={{ padding: 12, borderRadius: 12, background: "var(--surface, #fff)", border: "1px solid rgba(148,163,184,0.28)" }}>
-          <small style={{ opacity: 0.72 }}>Đơn đã thanh toán</small>
+          <small style={{ opacity: 0.72 }}>Đơn thật đã thanh toán</small>
           <div style={{ fontSize: 19, fontWeight: 900 }}>{d.paidCount} đơn</div>
         </div>
         <div style={{ padding: 12, borderRadius: 12, background: "var(--surface, #fff)", border: "1px solid rgba(148,163,184,0.28)" }}>
@@ -2790,6 +2793,11 @@ export function AdminRevenueAndOrdersCard() {
           </div>
         </div>
       </div>
+      {(d.testOrderCount ?? 0) > 0 ? (
+        <div style={{ marginBottom: 12, fontSize: 12, opacity: 0.82 }}>
+          🧪 Đã tách riêng <b>{d.testOrderCount} đơn thử nghiệm</b> ({fmtVnd(d.testOrdersRevenueVnd ?? 0)}) khỏi KPI Doanh thu thực thu để đối soát sạch.
+        </div>
+      ) : null}
 
       {d.orders.length > 0 ? (
         <div style={{ overflowX: "auto", maxHeight: 360, overflowY: "auto" }}>
@@ -2810,6 +2818,9 @@ export function AdminRevenueAndOrdersCard() {
                     <a href={`/thanh-toan/${o.orderCode}`} target="_blank" rel="noreferrer" style={{ color: "#1d4ed8" }}>
                       {o.orderCode} ↗
                     </a>
+                    {o.isTestOrder ? (
+                      <span className="sr-badge sr-badge-amber" style={{ marginLeft: 6, fontSize: 10.5 }}>🧪 Đơn test</span>
+                    ) : null}
                     {o.invoiceRequest ? (
                       <div style={{ fontSize: 11, color: "#d97706", fontWeight: 700 }}>
                         🧾 Cần xuất HĐ: {o.invoiceRequest.buyerName}

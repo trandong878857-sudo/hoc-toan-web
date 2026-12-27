@@ -644,6 +644,14 @@ function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: stri
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
   const [resolution, setResolution] = useState("");
+  const [mediaError, setMediaError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const effectiveSrc = retryNonce > 0 ? `${src}${src.includes("?") ? "&" : "?"}r=${retryNonce}` : src;
+  useEffect(() => {
+    setMediaError(false);
+    setDuration(0);
+    setCurrent(0);
+  }, [src]);
   const toggle = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -653,7 +661,8 @@ function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: stri
   const onLoaded = () => {
     const video = videoRef.current;
     if (!video) return;
-    setDuration(video.duration || 0);
+    setMediaError(false);
+    if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
     if (video.videoWidth > 0 && video.videoHeight > 0) {
       const quality = video.videoWidth >= 1920 || video.videoHeight >= 1080 ? "Full HD" : video.videoWidth >= 1280 || video.videoHeight >= 720 ? "HD" : "SD";
       setResolution(`${video.videoWidth}×${video.videoHeight} · ${quality}`);
@@ -680,7 +689,13 @@ function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: stri
     if (wrap?.requestFullscreen) void wrap.requestFullscreen().catch(() => undefined);
   };
   return <div className="direct-player" ref={wrapRef}>
-    <video ref={videoRef} src={src} preload="metadata" playsInline onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded}>Trình duyệt không hỗ trợ video.</video>
+    <video ref={videoRef} key={effectiveSrc} src={effectiveSrc} preload="metadata" playsInline onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && Number.isFinite(video.duration) && video.duration > 0 && duration === 0) setDuration(video.duration); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded} onDurationChange={onLoaded} onCanPlay={onLoaded} onError={() => setMediaError(true)}>Trình duyệt không hỗ trợ video.</video>
+    {mediaError ? (
+      <div className="form-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px" }}>
+        <span>Chưa tải được nguồn video này.</span>
+        <button type="button" className="secondary" onClick={() => { setMediaError(false); setRetryNonce((n) => n + 1); }}>Thử tải lại</button>
+      </div>
+    ) : null}
     <div className="player-controls">
       <button type="button" className="player-btn" aria-label={playing ? `Tạm dừng video ${title}` : `Phát video ${title}`} onClick={toggle}>{playing ? "❚❚" : "▶"}</button>
       <input type="range" className="player-seek" min={0} max={Math.max(duration, 0)} step={0.1} value={Math.min(current, duration || 0)} onChange={(e) => seek(Number(e.target.value))} aria-label={`Kéo tua video ${title}`} />
@@ -2242,9 +2257,10 @@ function QuestionLibrary({
       </div>
     </div></div> : null}
     <div className="question-summary" aria-label="Quy mô ngân hàng câu hỏi">
-      <div><span>Tổng số câu</span><strong>{summary.total}</strong></div>
-      {summary.byType.map((item) => <div key={item.questionType}><span>{typeLabels[item.questionType]}</span><strong>{item.count}</strong></div>)}
-      {summary.byLevel.map((item) => <div key={item.level}><span>{levelLabel(item.level)}</span><strong>{item.count}</strong></div>)}
+      <div><span>Đã duyệt chuẩn (KT2)</span><strong>{(summary.canonicalApprovedCount ?? summary.approved).toLocaleString("vi-VN")}</strong></div>
+      <div><span>Tổng số câu</span><strong>{summary.total.toLocaleString("vi-VN")}</strong></div>
+      {summary.byType.map((item) => <div key={item.questionType}><span>{typeLabels[item.questionType]}</span><strong>{item.count.toLocaleString("vi-VN")}</strong></div>)}
+      {summary.byLevel.map((item) => <div key={item.level}><span>{levelLabel(item.level)}</span><strong>{item.count.toLocaleString("vi-VN")}</strong></div>)}
     </div>
 
     {viewMode === "table" ? (
@@ -3715,8 +3731,9 @@ function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: B
     setPage(1);
   }, [search, gradeFilter]);
 
+  // W4-7 (R41-038): Khóa cứng đủ 3 khối lớp 10, 11, 12 ở ô lọc /ma-tran ngay cả khi khối đó có 0 ma trận
   const gradeChoices = useMemo(
-    () => [...new Set(data.matrices.map((m) => m.grade).filter(Boolean))].sort((a, b) => gradeRank(a) - gradeRank(b) || a.localeCompare(b, "vi")),
+    () => [...new Set(["Lớp 10", "Lớp 11", "Lớp 12", ...data.matrices.map((m) => m.grade).filter(Boolean)])].sort((a, b) => gradeRank(a) - gradeRank(b) || a.localeCompare(b, "vi")),
     [data.matrices],
   );
 
@@ -3757,37 +3774,35 @@ function Matrices({ data, openNewNonce = 0, focusFirstCardNonce = 0 }: { data: B
         <button className="primary" onClick={() => setEditing("new")}>+ Tạo ma trận</button>
       </header>
 
-      {data.matrices.length > 0 ? (
-        <div className="matrix-toolbar">
-          <div className="matrix-toolbar-filters">
-            <input
-              type="search"
-              aria-label="Tìm nhanh ma trận đề"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm nhanh theo tên ma trận hoặc bài học…"
-            />
-            <select
-              aria-label="Lọc ma trận theo khối lớp"
-              value={gradeFilter}
-              onChange={(e) => setGradeFilter(e.target.value)}
-            >
-              <option value="">Tất cả khối</option>
-              {gradeChoices.map((g) => <option key={g} value={g}>{g}</option>)}
-            </select>
-            {hasFilter ? (
-              <button type="button" className="secondary" onClick={() => { setSearch(""); setGradeFilter(""); }}>
-                Xóa lọc
-              </button>
-            ) : null}
-          </div>
-          <span className="matrix-toolbar-count">
-            {filtered.length > 0
-              ? `Hiện ${pageStart + 1}–${Math.min(filtered.length, pageStart + pageItems.length)} / ${filtered.length} ma trận`
-              : "0 ma trận khớp bộ lọc"}
-          </span>
+      <div className="matrix-toolbar">
+        <div className="matrix-toolbar-filters">
+          <input
+            type="search"
+            aria-label="Tìm nhanh ma trận đề"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Tìm nhanh theo tên ma trận hoặc bài học…"
+          />
+          <select
+            aria-label="Lọc ma trận theo khối lớp"
+            value={gradeFilter}
+            onChange={(e) => setGradeFilter(e.target.value)}
+          >
+            <option value="">Tất cả khối</option>
+            {gradeChoices.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+          {hasFilter ? (
+            <button type="button" className="secondary" onClick={() => { setSearch(""); setGradeFilter(""); }}>
+              Xóa lọc
+            </button>
+          ) : null}
         </div>
-      ) : null}
+        <span className="matrix-toolbar-count">
+          {filtered.length > 0
+            ? `Hiện ${pageStart + 1}–${Math.min(filtered.length, pageStart + pageItems.length)} / ${filtered.length} ma trận`
+            : "0 ma trận khớp bộ lọc"}
+        </span>
+      </div>
 
       {!data.matrices.length ? (
         <div className="inline-empty">
@@ -5228,8 +5243,10 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
   const solList = videos.data?.videos ?? [];
   const casioList = videos.data?.casioVideos ?? [];
   const courseLessonList = videos.data?.courseLessonVideos ?? [];
+  const casioCardCount = videos.data?.casioCardCount ?? casioList.length;
   const casioClipCount = videos.data?.casioClipCount ?? casioList.reduce((sum, item) => sum + (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0), 0);
-  const totalVideoCount = videos.data?.totalVideoCount ?? (solList.length + courseLessonList.length + casioClipCount);
+  const totalCardCount = videos.data?.totalCardCount ?? (solList.length + courseLessonList.length + casioCardCount);
+  const totalClipCount = videos.data?.totalClipCount ?? videos.data?.totalVideoCount ?? (solList.length + courseLessonList.length + casioClipCount);
 
   const visibleSolVideos = solList.filter((video) => {
     if (visibilityFilter !== "all" && (videoExt(video).visibility ?? "public") !== visibilityFilter) return false;
@@ -5257,20 +5274,19 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
     <header className="bank-section-head">
       <div>
         <span>
-          {totalVideoCount} video
-          {casioClipCount > 0 ? ` · ${casioClipCount} video bấm máy Casio (${casioList.length} cặp 580/880)` : ""}
+          {totalCardCount} thẻ ({totalClipCount} tệp video)
+          {casioCardCount > 0 ? ` · ${casioCardCount} thẻ đôi (${casioClipCount} tệp 580/880)` : ""}
           {courseLessonList.length > 0 ? ` · ${courseLessonList.length} video bài giảng khóa học` : ""}
         </span>
-        <h2>Thư viện Video Toán</h2>
       </div>
       <button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button>
     </header>
     <VideoManagerViewToggleBar /><div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
       <button type="button" role="tab" aria-selected={categoryFilter === "all"} className={categoryFilter === "all" ? "active" : ""} onClick={() => setCategoryFilter("all")}>
-        Tất cả video ({totalVideoCount})
+        Tất cả · {totalCardCount} thẻ ({totalClipCount} tệp video)
       </button>
       <button type="button" role="tab" aria-selected={categoryFilter === "casio"} className={categoryFilter === "casio" ? "active" : ""} onClick={() => setCategoryFilter("casio")}>
-        🧮 Bấm máy Casio 580 &amp; 880 ({casioClipCount})
+        🧮 Bấm máy Casio · {casioCardCount} thẻ đôi ({casioClipCount} tệp 580/880)
       </button>
       <button type="button" role="tab" aria-selected={categoryFilter === "solution"} className={categoryFilter === "solution" ? "active" : ""} onClick={() => setCategoryFilter("solution")}>
         📝 Video bài giải câu hỏi ({solutionOnlyCount})
@@ -5288,7 +5304,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
           <section>
             <header>
               <h3>🧮 Chuyên đề bấm máy 2 đời máy (fx-580VN X &amp; fx-880BTG)</h3>
-              <span>{casioList.length} chuyên đề · {casioClipCount} video</span>
+              <span>{casioCardCount} thẻ đôi ({casioClipCount} tệp 580/880)</span>
             </header>
             <div className="casio-twin-video-grid">
               {casioList.map((item) => (
@@ -5360,8 +5376,11 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
   const videos = list.data?.videos ?? [];
   const casioVideos = list.data?.casioVideos ?? [];
   const courseLessonVideos = list.data?.courseLessonVideos ?? [];
+  const casioCardCount = list.data?.casioCardCount ?? casioVideos.length;
   const casioClipCount = list.data?.casioClipCount ?? casioVideos.reduce((sum, item) => sum + (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0), 0);
-  const totalVideoCount = list.data?.totalVideoCount ?? (videos.length + courseLessonVideos.length + casioClipCount);
+  const totalCardCount = list.data?.totalCardCount ?? (videos.length + courseLessonVideos.length + casioCardCount);
+  const totalClipCount = list.data?.totalClipCount ?? list.data?.totalVideoCount ?? (videos.length + courseLessonVideos.length + casioClipCount);
+  const totalVideoCount = totalClipCount;
   const markOf = (videoId: number) => marks.data?.marks.find((item) => item.videoId === videoId);
   const savedCount = videos.filter((video) => markOf(video.id)?.saved).length;
   const visibleVideos = videos.filter((video) => {
@@ -5408,13 +5427,13 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
   const solutionOnlyCount = videos.filter((v) => v.kind === "solution").length;
   const lessonOnlyCount = videos.filter((v) => v.kind !== "solution").length + courseLessonVideos.length;
   return <section className="solution-videos">
-    <header><span>Kho video ({totalVideoCount} video)</span><h2>Video bấm máy Casio, bài giải &amp; bài học</h2></header>
+    <header><span>Kho video ({totalCardCount} thẻ · {totalClipCount} tệp video)</span><h2>Video bấm máy Casio, bài giải &amp; bài học</h2></header>
     <div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
       <button type="button" role="tab" aria-selected={studentCat === "all"} className={studentCat === "all" ? "active" : ""} onClick={() => setStudentCat("all")}>
-        Tất cả ({totalVideoCount})
+        Tất cả · {totalCardCount} thẻ ({totalClipCount} tệp video)
       </button>
       <button type="button" role="tab" aria-selected={studentCat === "casio"} className={studentCat === "casio" ? "active" : ""} onClick={() => setStudentCat("casio")}>
-        🧮 Bấm máy Casio 580 &amp; 880 ({casioClipCount})
+        🧮 Bấm máy Casio · {casioCardCount} thẻ đôi ({casioClipCount} tệp 580/880)
       </button>
       <button type="button" role="tab" aria-selected={studentCat === "solution"} className={studentCat === "solution" ? "active" : ""} onClick={() => setStudentCat("solution")}>
         📝 Bài giải câu hỏi ({solutionOnlyCount})

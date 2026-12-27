@@ -147,12 +147,23 @@ export function rankVideoCandidate(
 export function countUnifiedPublicVideosDb(db: unknown): {
   publicSolutionVideos: number;
   publishedCourseLessonVideos: number;
+  casioCardCount: number;
+  casioTwinBothCount: number;
   casioClips: number;
+  totalPublicVideoCards: number;
   totalPublicVideos: number;
 } {
   const runner = db as { all?: <T>(q: ReturnType<typeof sql>) => T[] };
   if (typeof runner?.all !== "function") {
-    return { publicSolutionVideos: 0, publishedCourseLessonVideos: 0, casioClips: 0, totalPublicVideos: 0 };
+    return {
+      publicSolutionVideos: 0,
+      publishedCourseLessonVideos: 0,
+      casioCardCount: 0,
+      casioTwinBothCount: 0,
+      casioClips: 0,
+      totalPublicVideoCards: 0,
+      totalPublicVideos: 0,
+    };
   }
   const allFn = runner.all.bind(runner);
   const hasTbl = (name: string) => {
@@ -218,6 +229,8 @@ export function countUnifiedPublicVideosDb(db: unknown): {
     }
   }
 
+  let casioCardCount = 0;
+  let casioTwinBothCount = 0;
   let casioCnt = 0;
   if (hasTbl("casio_skills")) {
     const cCols = tableCols("casio_skills");
@@ -242,15 +255,22 @@ export function countUnifiedPublicVideosDb(db: unknown): {
       const directUrl = String(r.video_url ?? "").trim();
       const linkedValid = r.video_id !== null && r.video_id !== undefined && validSolIds.has(Number(r.video_id));
       if (!has580 && (directUrl.length > 0 || linkedValid)) has580 = true;
+      if (has580 || has880) casioCardCount += 1;
+      if (has580 && has880) casioTwinBothCount += 1;
       if (has580) casioCnt += 1;
       if (has880) casioCnt += 1;
     }
   }
 
+  const totalPublicVideoCards = solCnt + lessonCnt + casioCardCount;
+  const totalPublicVideos = solCnt + lessonCnt + casioCnt;
   return {
     publicSolutionVideos: solCnt,
     publishedCourseLessonVideos: lessonCnt,
+    casioCardCount,
+    casioTwinBothCount,
     casioClips: casioCnt,
-    totalPublicVideos: solCnt + lessonCnt + casioCnt,
+    totalPublicVideoCards,
+    totalPublicVideos,
   };
 }

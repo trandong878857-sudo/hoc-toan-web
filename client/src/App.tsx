@@ -7160,7 +7160,7 @@ export function App() {
   const teacherSummary: TeacherSummary = (() => {
     return {
       courses: data.courses.length,
-      bankTotal: (data.isOwner ? siteShell.data?.stats.bankQuestionCount : undefined) ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
+      bankTotal: (data.isOwner ? siteShell.data?.stats.bankQuestionCount : undefined) ?? bankShell.data?.summary.canonicalApprovedCount ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
       matrices: bankShell.data?.matrices.length ?? 0,
       exams: bankShell.data?.exams.length ?? 0,
       pendingOrders: data.pendingOrders,

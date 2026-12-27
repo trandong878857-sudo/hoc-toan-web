@@ -29,6 +29,7 @@ import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
 import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
 import { auditAndRemediatePostExposureW1Db, resolveSafeCanonicalOriginV104 } from "../policy/approvedBankSql";
 import { classifyRpcHttpStatusV104, remediateWave2DataDb } from "../policy/w2DataAndCatalog";
+import { repairW4ExamTitlesAndProvincesDb, resolveCasioMp4OnDiskW4 } from "../policy/w4DataHygiene";
 
 export const hostSealController = new TmpfsHostSealController(process.env.HGHD_BOOT_SEALED === "1");
 import {
@@ -198,6 +199,17 @@ if (process.env.HGHD_SKIP_BOOT_W2_REMEDIATION !== "1") {
     w2BootRemediationSummary = remediateWave2DataDb(rt.sqlite as any);
   } catch (err) {
     console.error("[v10.4-w2] Lỗi chạy chuẩn hóa dữ liệu W2 lúc khởi động:", err);
+  }
+}
+
+if (process.env.HGHD_SKIP_BOOT_W4_HYGIENE !== "1") {
+  try {
+    const w4Res = repairW4ExamTitlesAndProvincesDb(rt.sqlite);
+    if (w4Res.renamedExams > 0 || w4Res.normalizedProvinces > 0) {
+      console.log(`[v10.5-w4] Đã chuẩn hóa dữ liệu gốc: ${w4Res.renamedExams} tiêu đề đề thi, ${w4Res.normalizedProvinces} tỉnh/thành.`);
+    }
+  } catch (err) {
+    console.error("[v10.5-w4] Lỗi chạy chuẩn hóa dữ liệu W4 lúc khởi động:", err);
   }
 }
 
@@ -719,14 +731,16 @@ async function handleCasioVideo(req: Request, pathname: string): Promise<Respons
   } catch {
     return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   }
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/.test(name) || name.includes("..")) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/i.test(name) || name.includes("..")) {
     return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
   }
-  const primaryVideoPath = join(rt.blobsDir, "casio-videos", name);
-  const fallbackVideoPath = join(STANDALONE_DIR, "blobs", "casio-videos", name);
-  const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath;
-  const file = Bun.file(videoPath);
-  if (!(await file.exists())) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+  const videoPath = resolveCasioMp4OnDiskW4(name, [
+    join(rt.blobsDir, "casio-videos"),
+    join(STANDALONE_DIR, "blobs", "casio-videos"),
+    "/srv/hoc-toan/blobs/casio-videos",
+    join(process.cwd(), "blobs", "casio-videos"),
+  ]);
+  if (!videoPath) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
 
   const url = new URL(req.url);
   const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });

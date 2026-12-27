@@ -10,7 +10,12 @@ import {
   revokeOfflineCourseGrantAdmin,
   upsertEnrollmentForGrantOrCode,
 } from "./offlineClassGrantService";
-import { approvedBankQuestionWhereSql, isApprovedBankQuestionRow } from "./policy/approvedBankSql";
+import {
+  approvedBankQuestionWhereSql,
+  countCanonicalApprovedBankQuestionsDb,
+  isApprovedBankQuestionRow,
+} from "./policy/approvedBankSql";
+import { normalizeCanonicalProvinceW4 } from "./policy/w4DataHygiene";
 import {
   getArchivedCourseIdsW2Db,
   loadSynthesizedCourseLessonsWhenLegacyEmptyDb,
@@ -10590,9 +10595,15 @@ const normalizeVideoStreamUrlV37 = (rawUrl: string | null | undefined): string |
   if (!s) return null;
   const dm =
     /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,60})/.exec(s) ||
-    /[?&]id=([A-Za-z0-9_-]{20,60})/.exec(s);
-  if (dm && s.includes("drive.google.com")) {
+    /(?:drive\.google\.com|drive\.usercontent\.google\.com)\/[^\s]*?[?&]id=([A-Za-z0-9_-]{20,60})/.exec(s);
+  if (dm) {
     return `/api/media/drive-mp4/${dm[1]}`;
+  }
+  if (/^(?:blobs\/)?casio-videos\/[A-Za-z0-9._-]+\.mp4$/i.test(s)) {
+    return `/casio-videos/${s.split("/").pop()}`;
+  }
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/i.test(s)) {
+    return `/casio-videos/${s}`;
   }
   return s;
 };
@@ -15595,6 +15606,7 @@ export const Actions = {
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
       summary: z.object({
         total: z.number(), approved: z.number(), draft: z.number(), studentAskedCount: z.number(),
+        canonicalApprovedCount: z.number().default(0),
         byType: z.array(z.object({ questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), count: z.number() })),
         byLevel: z.array(z.object({ level: z.number(), count: z.number() })),
         groups: z.array(z.object({ grade: z.string(), chapter: z.string(), lesson: z.string(), count: z.number(), approvedCount: z.number(), draftCount: z.number() })),
@@ -15866,6 +15878,7 @@ export const Actions = {
           approved: approvedTotal,
           draft: lightRows.length - approvedTotal,
           studentAskedCount,
+          canonicalApprovedCount: countCanonicalApprovedBankQuestionsDb(db),
           byType: (["multiple_choice", "true_false", "short_answer", "essay"] as const).map((questionType) => ({ questionType, count: byTypeMap.get(questionType) ?? 0 })),
           byLevel: [1, 2, 3, 4].map((level) => ({ level, count: byLevelMap.get(level) ?? 0 })),
           groups,
@@ -18386,12 +18399,16 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       // Giá trị gợi ý cho bộ lọc lấy từ CHÍNH các đề đang hiển thị được —
       // không nạp sẵn danh sách trường/tỉnh nào: thư viện rỗng thì gợi ý
       // cũng rỗng, giáo viên gõ tay khi nhập đề đầu tiên.
-      const provinces = [...new Set(visible.map((row) => row.province).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+      // W4-6 (R41-037): Quy chuẩn tỉnh/thành (gộp TP. Hồ Chí Minh / Thành phố Hồ Chí Minh về 1 dòng duy nhất)
+      const provinces = [...new Set(visible.map((row) => normalizeCanonicalProvinceW4(row.province)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
       const schoolSeen = new Set<string>();
       const schools: { province: string; school: string }[] = [];
       for (const row of visible) {
         const key = `${row.province}\u0000${row.school}`;
-        if (row.school && !schoolSeen.has(key)) { schoolSeen.add(key); schools.push({ province: row.province, school: row.school }); }
+        const canonProv = normalizeCanonicalProvinceW4(row.province);
+        const normKey = `${canonProv}|${row.school}`;
+        void key;
+        if (row.school && !schoolSeen.has(normKey)) { schoolSeen.add(normKey); schools.push({ province: canonProv, school: row.school }); }
       }
       schools.sort((a, b) => a.school.localeCompare(b.school, "vi"));
       const schoolYears = [...new Set(visible.map((row) => normalizeSchoolYearKey(row.schoolYear)).filter(Boolean))].sort((a, b) => b.localeCompare(a, "vi"));
@@ -18419,14 +18436,14 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           }))
         /* UX_R2_STRICT_LIBRARY_FILTER */
         && matchesStrictLibraryFilter({
-          rowProvince: row.province,
+          rowProvince: normalizeCanonicalProvinceW4(row.province),
           rowSchool: row.school,
           rowSchoolYear: row.schoolYear,
           rowExamType: row.examType,
           rowTitle: row.title,
           rowGrade: sc?.grade || gradeByExam.get(row.id) || null,
           inferredTerm: row.inferredTerm,
-          filterProvince: args.province,
+          filterProvince: args.province ? normalizeCanonicalProvinceW4(args.province) : args.province,
           filterSchool: args.school,
           filterSchoolYear: args.schoolYear,
           filterExamType: args.examType,
@@ -19570,7 +19587,11 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         updatedAt: z.string(),
       })).default([]),
       totalVideoCount: z.number().default(0),
+      totalCardCount: z.number().default(0),
+      totalClipCount: z.number().default(0),
+      casioCardCount: z.number().default(0),
       casioClipCount: z.number().default(0),
+      casioTwinBothCount: z.number().default(0),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -19753,8 +19774,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const v880Raw = typeof calcObj.fx880btg?.videoUrl === "string" ? calcObj.fx880btg.videoUrl.trim() : "";
         const directRowVideoUrl = row.videoUrl?.trim() ?? "";
         const fallbackVideoUrl = directRowVideoUrl || (row.videoId !== null ? (linkedVideoUrlById.get(row.videoId) ?? "") : "");
-        const rawVideo580Url = v580Raw || fallbackVideoUrl || null;
-        const rawVideo880Url = v880Raw || null;
+        const rawVideo580Url = normalizeVideoStreamUrlV37(v580Raw || fallbackVideoUrl || null);
+        const rawVideo880Url = normalizeVideoStreamUrlV37(v880Raw || null);
         if (!rawVideo580Url && !rawVideo880Url) continue;
 
         const rowCode = (row.code || row.skillCode || `casio-${row.id}`).trim();
@@ -19813,12 +19834,30 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         });
       }
 
+      // W4-3 (R41-034): Công thức đếm kép chuẩn xác:
+      // totalCardCount = single videos + casioCardCount; totalClipCount = single videos + casioClipCount;
+      // thỏa totalClipCount - totalCardCount === casioTwinBothCount.
+      const singleVideoCount = videos.length + courseLessonVideos.length;
+      const casioCardCount = casioVideos.length;
+      const casioTwinBothCount = casioVideos.filter((c) => Boolean(c.video580Url && c.video880Url)).length;
+      const totalCardCount = singleVideoCount + casioCardCount;
+      const totalClipCount = singleVideoCount + casioClipCount;
       const unifiedVideoTotals = countUnifiedPublicVideosDb(db);
       const totalVideoCount =
         !isOwnerViewer && !actingTeacher
           ? unifiedVideoTotals.totalPublicVideos
-          : videos.length + courseLessonVideos.length + casioClipCount;
-      return { videos, casioVideos, courseLessonVideos, totalVideoCount, casioClipCount };
+          : totalClipCount;
+      return {
+        videos,
+        casioVideos,
+        courseLessonVideos,
+        totalVideoCount,
+        totalCardCount,
+        totalClipCount,
+        casioCardCount,
+        casioClipCount,
+        casioTwinBothCount,
+      };
     },
   }),
 
@@ -21306,8 +21345,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           if (slot.total > 0 && slot.explained === slot.total) fullyExplainedExamCount += 1;
         }
       }
-      const [bank] = await db.select({ c: count() }).from(schema.bankQuestions).where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"), approvedBankQuestionWhereSql()));
-      return { examCount: exams.length, questionCount, bankQuestionCount: bank?.c ?? 0, fullyExplainedExamCount, explainedQuestionCount, byType };
+      const bankQuestionCount = countCanonicalApprovedBankQuestionsDb(db);
+      return { examCount: exams.length, questionCount, bankQuestionCount, fullyExplainedExamCount, explainedQuestionCount, byType };
     },
   }),
 
@@ -21365,8 +21404,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const [libraryQuestions] = await db.select({ c: count() }).from(schema.libraryExamQuestions)
         .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
         .where(isApprovedPublicLibraryExamCond());
-      const [bankQuestions] = await db.select({ c: count() }).from(schema.bankQuestions)
-        .where(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"), approvedBankQuestionWhereSql()));
+      const bankQuestionCount = countCanonicalApprovedBankQuestionsDb(db);
       const [publishedCourses] = await db.select({ c: count() }).from(schema.courses)
         .where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0)));
       // HS-03: Bộ đếm video công khai đơn nguồn (solution_videos + published course lessons + Casio clips)
@@ -21377,7 +21415,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         stats: {
           examCount: publishedExams.length,
           questionCount: libraryQuestions?.c ?? 0,
-          bankQuestionCount: bankQuestions?.c ?? 0,
+          bankQuestionCount,
           videoCount: countUnifiedPublicVideosDb(db).totalPublicVideos,
           courseCount: publishedCourses?.c ?? 0,
           graduationExamCount: publishedExams.filter((exam) => canonicalExamTypeGroup(exam.title, exam.examType, exam.inferredTerm) === "THPT").length,

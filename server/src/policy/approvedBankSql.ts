@@ -40,6 +40,35 @@ export function hasBankAuditCountColumn(db: unknown): boolean {
 }
 
 /**
+ * W4-8 (R41-039): Hàm đếm Ngân hàng câu hỏi ĐƠN NGUỒN duy nhất cho toàn hệ thống
+ * (Mặt tiền Hero + dải thống kê cuối trang + Sidebar trái + /ngan-hang):
+ * 1 truy vấn SQL trực tiếp trên `bank_questions`, không JOIN nhân dòng,
+ * chỉ đếm câu công khai đã duyệt sạch vòng 2 (`status = 'approved'`, `visibility = 'public'`,
+ * `COALESCE(audit_count, 2) >= 2`, `owner_id = 0`), không cộng lẫn câu nháp / lưu trữ / HOLD.
+ */
+export function countCanonicalApprovedBankQuestionsDb(db: unknown): number {
+  const d = db as { all?: <T>(q: ReturnType<typeof sql>) => T[] };
+  if (typeof d?.all !== "function") return 0;
+  try {
+    const hasTbl = d.all<{ name: string }>(
+      sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bank_questions' LIMIT 1`,
+    )[0];
+    if (!hasTbl) return 0;
+    const cols = new Set((d.all<{ name: string }>(sql`PRAGMA table_info(bank_questions)`) ?? []).map((c) => c.name));
+    const preds: string[] = [];
+    if (cols.has("owner_id")) preds.push("COALESCE(owner_id, 0) = 0");
+    if (cols.has("status")) preds.push("status = 'approved'");
+    if (cols.has("visibility")) preds.push("visibility = 'public'");
+    if (cols.has("audit_count")) preds.push("COALESCE(audit_count, 2) >= 2");
+    const whereClause = preds.length ? `WHERE ${preds.join(" AND ")}` : "";
+    const row = d.all<{ c: number }>(sql.raw(`SELECT COUNT(*) AS c FROM bank_questions ${whereClause}`))[0];
+    return Number(row?.c ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Khóa cứng Canonical Origin chống Host Header Injection & Cache Poisoning (GV-07 / INC-04).
  * Tuyệt đối không tin cậy `X-Forwarded-Host` hoặc `Host` ngoài danh sách trắng.
  */

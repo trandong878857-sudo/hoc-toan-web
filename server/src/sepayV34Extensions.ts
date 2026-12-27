@@ -17,7 +17,7 @@ import {
   resolveCanonicalCourseContentCountsDb,
   syncOwnerBankConfigUnifiedDb,
 } from "./policy/w2DataAndCatalog";
-import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import { createTransport } from "nodemailer";
@@ -41,6 +41,7 @@ import {
   tryFulfillSepayStudentPlusOrder,
 } from "./studentPlusService";
 import { normalizeCasioAccessTier } from "./casioSkillsService";
+import { resolveCasioMp4OnDiskW4 } from "./policy/w4DataHygiene";
 import { recordAuthAuditLog, type MediaViewerW3 } from "./standalone/securityW3";
 
 type AnySqlDb = {
@@ -847,6 +848,13 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
     void recoverPendingOrdersFromForensicLogsV38(db);
   } catch {}
 
+  // W4-9 (R41-040): Expand-only cờ is_test_order trên bảng orders để tách đơn thử nghiệm khỏi KPI doanh thu thực thu
+  try {
+    if (tableExists(db, "orders") && !hasColumnSafeV34(db, "orders", "is_test_order")) {
+      dbRun(db, sql`ALTER TABLE orders ADD COLUMN is_test_order INTEGER NOT NULL DEFAULT 0`);
+    }
+  } catch {}
+
   // ===== V3.7: TỐI ƯU HÓA TẢI CAO SQLITE (WAL + 64MB CACHE + COMPOSITE B-TREE INDEXES) =====
   try {
     dbRun(db, sql`PRAGMA journal_mode = WAL`);
@@ -1521,6 +1529,19 @@ function resolveDriveCacheDir(standaloneDir: string): string {
   return "/tmp";
 }
 
+function isValidMediaHeaderBufferW4(buf: Buffer): boolean {
+  if (buf.length < 1024) return false;
+  const headText = buf.subarray(0, 128).toString("utf8").toLowerCase();
+  if (headText.includes("<!doctype html") || headText.includes("<html") || headText.includes("<head>")) {
+    return false;
+  }
+  // MP4/MOV: 'ftyp' thường ở byte 4..7 (hoặc trong 32 byte đầu); WebM/MKV: 0x1A 0x45 0xDF 0xA3
+  const headLatin = buf.subarray(0, 32).toString("latin1");
+  if (headLatin.includes("ftyp") || headLatin.includes("moov") || headLatin.includes("mdat")) return true;
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+  return false;
+}
+
 export async function ensureGoogleDriveMp4CachedOnDisk(
   standaloneDir: string,
   driveFileId: string,
@@ -1530,8 +1551,17 @@ export async function ensureGoogleDriveMp4CachedOnDisk(
   const destPath = join(cacheDir, `${driveFileId}.mp4`);
 
   try {
-    if (existsSync(destPath) && statSync(destPath).size >= 50_000) {
-      return destPath;
+    if (existsSync(destPath)) {
+      const sz = statSync(destPath).size;
+      if (sz >= 50_000) {
+        // W4-2 (R41-033): Kiểm tra tệp cache không bị rỗng/HTML rác gây trình phát kẹt 0:00
+        const probe = readFileSync(destPath).subarray(0, 1024);
+        if (isValidMediaHeaderBufferW4(probe)) {
+          return destPath;
+        }
+      }
+      // Tự dọn tệp cache lỗi/0-byte để tải lại sạch
+      try { unlinkSync(destPath); } catch {}
     }
   } catch {}
 
@@ -1555,9 +1585,7 @@ export async function ensureGoogleDriveMp4CachedOnDisk(
         if (!res.ok) continue;
         const ab = await res.arrayBuffer();
         const buf = Buffer.from(ab);
-        if (buf.length < 50_000) continue;
-        const headText = buf.subarray(0, 96).toString("utf8").toLowerCase();
-        if (headText.includes("<!doctype html") || headText.includes("<html")) {
+        if (buf.length < 50_000 || !isValidMediaHeaderBufferW4(buf)) {
           continue;
         }
         const tmpPath = `${destPath}.part.${process.pid}.${Date.now()}.tmp`;
@@ -1966,24 +1994,34 @@ export async function resolveAndStreamSolutionVideoV34(opts: {
   const { req, standaloneDir, rtBlobs, blobKey, videoUrl } = opts;
 
   const tryDiskCandidates = (rawRel: string): string | null => {
-    const clean = rawRel.replace(/^\/+/, "").replace(/\.\./g, "");
+    const clean = rawRel.replace(/^\/+/, "").replace(/^blobs\//, "").replace(/\.\./g, "");
     if (!clean) return null;
-    const roots = [standaloneDir, "/srv/hoc-toan", "/app"];
+    const roots = [standaloneDir, "/srv/hoc-toan", "/app", process.cwd()];
+    const baseName = clean.split("/").pop() ?? clean;
     for (const r of roots) {
       const candidates = [
         resolve(r, clean),
         resolve(r, "blobs", clean),
         resolve(r, "blobs", "data", clean),
         resolve(r, "blobs", "lesson-videos", clean.replace(/^lesson-videos\//, "")),
+        resolve(r, "blobs", "lesson-videos", baseName),
         resolve(r, "blobs", "solution-videos", clean),
+        resolve(r, "blobs", "solution-videos", baseName),
         resolve(r, "blobs", "casio-videos", clean.replace(/^casio-videos\//, "")),
         resolve(r, "data", "blobs", clean),
       ];
       for (const c of candidates) {
         try {
-          if (existsSync(c) && statSync(c).isFile()) return c;
+          if (existsSync(c) && statSync(c).isFile() && statSync(c).size > 0) return c;
         } catch {}
       }
+    }
+    if (/\.mp4$/i.test(baseName)) {
+      const casioHit = resolveCasioMp4OnDiskW4(
+        baseName,
+        roots.map((r) => resolve(r, "blobs", "casio-videos")),
+      );
+      if (casioHit) return casioHit;
     }
     return null;
   };
@@ -3431,6 +3469,35 @@ export async function saveInvoiceRequestAndMaybeCreateSepayEInvoice(
   return { saved: true, einvoiceStatus: "pending", trackingCode: "", trackingUrl: "" };
 }
 
+export function isTestOrderRowW4(row: {
+  is_test_order?: number | null;
+  order_code?: string | null;
+  learner_name?: string | null;
+  learner_email?: string | null;
+  course_title?: string | null;
+  bundle_title?: string | null;
+}): boolean {
+  if (Number(row.is_test_order ?? 0) === 1) return true;
+  const name = String(row.learner_name ?? "").toLowerCase();
+  const email = String(row.learner_email ?? "").toLowerCase();
+  const code = String(row.order_code ?? "").toLowerCase();
+  const title = `${row.course_title ?? ""} ${row.bundle_title ?? ""}`.toLowerCase();
+  if (
+    name.includes("kiểm tra sepay") ||
+    name.includes("kiem tra sepay") ||
+    name.includes("test sepay") ||
+    title.includes("kiểm tra sepay") ||
+    title.includes("kiem tra sepay") ||
+    email.endsWith("@synthetic.invalid") ||
+    email.startsWith("test-sepay") ||
+    code.startsWith("test") ||
+    code.startsWith("httest")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function getShowroomOrdersAdminSummary(db: unknown) {
   ensureV34SchemaAndHygiene(db);
   const payCfg = getPaymentAndCheckoutConfigV36(db);
@@ -3442,6 +3509,8 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
       totalPaidRevenueVnd: 0,
       paidCount: 0,
       pendingCount: 0,
+      testOrderCount: 0,
+      testOrdersRevenueVnd: 0,
       invoicePendingCount: 0,
       sepayApiTokenConfigured: Boolean(payCfg.sepayApiToken),
       sepayEInvoiceConfigured: Boolean(payCfg.einvoiceToken),
@@ -3453,31 +3522,79 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
   const vnOffset = 7 * 3600_000;
   const startOfTodayVnMs = Math.floor((now + vnOffset) / 86_400_000) * 86_400_000 - vnOffset;
   const thirtyDaysAgoMs = now - 30 * 86_400_000;
+  const hasIsTestCol = hasColumnSafeV34(db, "orders", "is_test_order");
+  const hasClaimedPaidCol = hasColumnSafeV34(db, "orders", "claimed_paid_at");
+  const hasBundleCol = hasColumnSafeV34(db, "orders", "bundle_id");
+  const hasBundlesTbl = tableExists(db, "product_bundles");
+  const hasCoursesTbl = tableExists(db, "courses");
 
-  const stats = dbAll<{
-    today_rev: number;
-    d30_rev: number;
-    all_rev: number;
-    paid_cnt: number;
-    pending_cnt: number;
+  // W4-9 (R41-040): Tính KPI doanh thu thực thu (loại sạch đơn test khỏi tổng 30 ngày / hôm nay / tổng thu)
+  const allOrderMetrics = dbAll<{
+    amount_vnd: number;
+    status: string;
+    updated_at: number;
+    is_test_order?: number;
+    claimed_paid_at?: number | null;
+    order_code?: string;
+    learner_name?: string;
+    learner_email?: string;
+    course_title?: string | null;
+    bundle_title?: string | null;
   }>(
     db,
-    sql`
+    sql.raw(`
       SELECT
-        COALESCE(SUM(CASE WHEN status = 'paid' AND updated_at >= ${startOfTodayVnMs} THEN amount_vnd ELSE 0 END), 0) AS today_rev,
-        COALESCE(SUM(CASE WHEN status = 'paid' AND updated_at >= ${thirtyDaysAgoMs} THEN amount_vnd ELSE 0 END), 0) AS d30_rev,
-        COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_vnd ELSE 0 END), 0) AS all_rev,
-        COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) AS paid_cnt,
-        COALESCE(SUM(CASE WHEN status != 'paid' AND claimed_paid_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS pending_cnt
-      FROM orders
-    `,
-  )[0];
+        o.amount_vnd,
+        o.status,
+        o.updated_at,
+        ${hasIsTestCol ? "COALESCE(o.is_test_order, 0)" : "0"} AS is_test_order,
+        ${hasClaimedPaidCol ? "o.claimed_paid_at" : "NULL"} AS claimed_paid_at,
+        o.order_code,
+        o.learner_name,
+        o.learner_email,
+        ${hasCoursesTbl ? "c.title" : "NULL"} AS course_title,
+        ${hasBundlesTbl && hasBundleCol ? "pb.title" : "NULL"} AS bundle_title
+      FROM orders o
+      ${hasCoursesTbl ? "LEFT JOIN courses c ON c.id = o.course_id" : ""}
+      ${hasBundlesTbl && hasBundleCol ? "LEFT JOIN product_bundles pb ON pb.id = o.bundle_id" : ""}
+    `),
+  );
 
-  const invPending =
-    dbAll<{ cnt: number }>(
-      db,
-      sql`SELECT COUNT(*) AS cnt FROM order_invoice_requests WHERE einvoice_status = 'pending'`,
-    )[0]?.cnt ?? 0;
+  let todayRev = 0;
+  let d30Rev = 0;
+  let allRev = 0;
+  let paidCnt = 0;
+  let pendingCnt = 0;
+  let testOrderCount = 0;
+  let testOrdersRevenueVnd = 0;
+  for (const r of allOrderMetrics) {
+    const isTest = isTestOrderRowW4(r);
+    const amt = Number(r.amount_vnd ?? 0);
+    const upd = Number(r.updated_at ?? 0);
+    const updMs = upd > 0 && upd < 1e11 ? upd * 1000 : upd;
+    if (isTest) {
+      if (r.status === "paid") {
+        testOrderCount += 1;
+        testOrdersRevenueVnd += amt;
+      }
+      continue;
+    }
+    if (r.status === "paid") {
+      paidCnt += 1;
+      allRev += amt;
+      if (updMs >= thirtyDaysAgoMs) d30Rev += amt;
+      if (updMs >= startOfTodayVnMs) todayRev += amt;
+    } else if (r.claimed_paid_at !== null && r.claimed_paid_at !== undefined) {
+      pendingCnt += 1;
+    }
+  }
+
+  const invPending = tableExists(db, "order_invoice_requests")
+    ? (dbAll<{ cnt: number }>(
+        db,
+        sql`SELECT COUNT(*) AS cnt FROM order_invoice_requests WHERE einvoice_status = 'pending'`,
+      )[0]?.cnt ?? 0)
+    : 0;
 
   const rows = dbAll<{
     id: number;
@@ -3488,6 +3605,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     status: string;
     course_id: number;
     bundle_id: number | null;
+    is_test_order: number;
     created_at: number;
     updated_at: number;
     course_title: string | null;
@@ -3499,7 +3617,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     inv_status: string | null;
   }>(
     db,
-    sql`
+    sql.raw(`
       SELECT
         o.id,
         o.order_code,
@@ -3508,31 +3626,34 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
         o.amount_vnd,
         o.status,
         o.course_id,
-        o.bundle_id,
+        ${hasBundleCol ? "o.bundle_id" : "NULL"} AS bundle_id,
+        ${hasIsTestCol ? "COALESCE(o.is_test_order, 0)" : "0"} AS is_test_order,
         o.created_at,
         o.updated_at,
-        c.title AS course_title,
-        pb.title AS bundle_title,
-        ir.buyer_name AS inv_buyer_name,
-        ir.tax_code AS inv_tax_code,
-        ir.address AS inv_address,
-        ir.receiver_email AS inv_email,
-        ir.einvoice_status AS inv_status
+        ${hasCoursesTbl ? "c.title" : "NULL"} AS course_title,
+        ${hasBundlesTbl && hasBundleCol ? "pb.title" : "NULL"} AS bundle_title,
+        ${tableExists(db, "order_invoice_requests") ? "ir.buyer_name" : "NULL"} AS inv_buyer_name,
+        ${tableExists(db, "order_invoice_requests") ? "ir.tax_code" : "NULL"} AS inv_tax_code,
+        ${tableExists(db, "order_invoice_requests") ? "ir.address" : "NULL"} AS inv_address,
+        ${tableExists(db, "order_invoice_requests") ? "ir.receiver_email" : "NULL"} AS inv_email,
+        ${tableExists(db, "order_invoice_requests") ? "ir.einvoice_status" : "NULL"} AS inv_status
       FROM orders o
-      LEFT JOIN courses c ON c.id = o.course_id
-      LEFT JOIN product_bundles pb ON pb.id = o.bundle_id
-      LEFT JOIN order_invoice_requests ir ON ir.order_code = o.order_code
+      ${hasCoursesTbl ? "LEFT JOIN courses c ON c.id = o.course_id" : ""}
+      ${hasBundlesTbl && hasBundleCol ? "LEFT JOIN product_bundles pb ON pb.id = o.bundle_id" : ""}
+      ${tableExists(db, "order_invoice_requests") ? "LEFT JOIN order_invoice_requests ir ON ir.order_code = o.order_code" : ""}
       ORDER BY o.id DESC
       LIMIT 80
-    `,
+    `),
   );
 
   return {
-    todayRevenueVnd: Number(stats?.today_rev ?? 0),
-    last30dRevenueVnd: Number(stats?.d30_rev ?? 0),
-    totalPaidRevenueVnd: Number(stats?.all_rev ?? 0),
-    paidCount: Number(stats?.paid_cnt ?? 0),
-    pendingCount: Number(stats?.pending_cnt ?? 0),
+    todayRevenueVnd: todayRev,
+    last30dRevenueVnd: d30Rev,
+    totalPaidRevenueVnd: allRev,
+    paidCount: paidCnt,
+    pendingCount: pendingCnt,
+    testOrderCount,
+    testOrdersRevenueVnd,
     invoicePendingCount: Number(invPending),
     sepayApiTokenConfigured: Boolean(payCfg.sepayApiToken),
     sepayEInvoiceConfigured: Boolean(payCfg.einvoiceToken),
@@ -3544,6 +3665,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
       learnerEmail: r.learner_email,
       amountVnd: r.amount_vnd,
       status: r.status,
+      isTestOrder: isTestOrderRowW4(r),
       productTitle: r.bundle_title || r.course_title || `Khóa học #${r.course_id}`,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
