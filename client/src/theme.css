@@ -1548,8 +1548,17 @@ button.answer-row:hover { border-color: var(--success); }
    Lề phải 64px để nút "Thoát xem trước" không chui dưới nút chuyển sáng/tối
    nổi (.global-theme-bar: fixed, góc phải trên, chiếm 50px tính từ mép phải
    viewport, z-index 45 cao hơn thanh này) — nút thoát luôn thấy và bấm được. */
-.storefront-preview-bar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 64px 10px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: .9rem; font-weight: 600; }
-.storefront-preview-bar .secondary { flex-shrink: 0; }
+.storefront-preview-bar { position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; width: 100%; max-width: 100%; box-sizing: border-box; padding: 10px 64px 10px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: .88rem; font-weight: 600; }
+.storefront-preview-bar-text { min-width: 0; flex: 1 1 220px; line-height: 1.35; }
+.storefront-preview-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.storefront-preview-bar .secondary,
+.storefront-preview-bar .primary { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 640px) {
+  .storefront-preview-bar { padding: 8px 56px 8px 12px; font-size: .82rem; gap: 6px; }
+  .storefront-preview-bar-actions { width: 100%; }
+  .storefront-preview-bar .secondary,
+  .storefront-preview-bar .primary { padding: 6px 10px; font-size: .78rem; }
+}
 .activation-panel { margin: 18px 0; }
 .activation-create { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .activation-create .field { min-width: 140px; }
@@ -11587,4 +11596,142 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   flex: 0 0 auto !important;
   white-space: nowrap;
   padding-inline: 10px !important;
+}
+
+/* ===== W8-1: Cảnh báo CapsLock / dấu tiếng Việt dưới ô mật khẩu (không khóa submit) ===== */
+.password-input-warnings {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+}
+.password-warn-line {
+  display: block;
+  color: #b45309;
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+:root[data-theme="dark"] .password-warn-line {
+  color: #fbbf24;
+}
+
+/* ===== W8-2: Khay quản lý Ẩn/Hiện khối Mặt tiền riêng cho Owner ===== */
+.owner-blocks-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 23, 42, 0.48);
+  display: flex;
+  justify-content: flex-end;
+}
+.owner-blocks-drawer {
+  width: min(460px, 100vw);
+  height: 100%;
+  background: var(--surface);
+  color: var(--text);
+  border-left: 1px solid var(--border);
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 16px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.owner-blocks-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.owner-blocks-drawer-head h3 {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+}
+.owner-blocks-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.1);
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  font-size: 0.85rem;
+}
+.owner-blocks-drawer-list {
+  display: grid;
+  gap: 8px;
+}
+.owner-blocks-drawer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+.owner-blocks-drawer-row.is-hidden {
+  opacity: 0.85;
+  border-style: dashed;
+}
+.owner-blocks-drawer-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 190px;
+}
+.owner-blocks-drawer-info b {
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+.owner-blocks-state-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.owner-blocks-state-pill.is-on {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+.owner-blocks-state-pill.is-off {
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--dim);
+}
+.owner-blocks-confirm-box {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+/* ===== W8-4: Viền xanh active chuẩn xác cho cột phải Admin & chú thích nút disabled ===== */
+.teacher-panel-admin .app-search-row.active {
+  border-color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface)) !important;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.teacher-panel-admin .app-search-row.active .app-search-row-icon {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.w8-disabled-hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 0.78rem;
+  line-height: 1.4;
 }

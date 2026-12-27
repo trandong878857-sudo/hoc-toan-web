@@ -253,12 +253,15 @@ export function StudentTodayTab({
         </div>
       </section>
 
-      {/* BƯỚC 1: Khởi động 5 công thức hôm nay (90 giây) */}
+      {/* BƯỚC 1: Khởi động công thức hôm nay (90 giây) — W8-5: đồng bộ 1-1 tiêu đề, nút xem trước và danh sách */}
+      {(() => {
+        const step1FormulaCount = hub.step1Formulas.length;
+        return (
       <section className="data-panel today-step-card">
         <div className="today-step-head">
           <div>
             <span className="today-step-kicker">BƯỚC 1 · 90 GIÂY</span>
-            <h2>⚡ Khởi động {Math.max(1, hub.step1Formulas.length)} công thức hôm nay</h2>
+            <h2>⚡ Khởi động {Math.max(1, step1FormulaCount)} công thức hôm nay</h2>
           </div>
           {formulaDoneToday && !formulaGateOpen ? (
             <span className="today-done-pill">✓ Đã thuộc công thức hôm nay</span>
@@ -312,20 +315,20 @@ export function StudentTodayTab({
               >
                 ⚡ Bắt đầu khảo 90 giây →
               </button>
-              {hub.step1Formulas.length > 0 ? (
+              {step1FormulaCount > 0 ? (
                 <button
                   type="button"
                   className="text-button"
                   aria-expanded={formulaPreviewExpanded}
                   onClick={() => setFormulaPreviewExpanded((v) => !v)}
                 >
-                  {formulaPreviewExpanded ? "Ẩn danh sách công thức ▴" : `Xem trước ${Math.min(5, hub.step1Formulas.length)} công thức ▾`}
+                  {formulaPreviewExpanded ? "Ẩn danh sách công thức ▴" : `Xem trước ${step1FormulaCount} công thức ▾`}
                 </button>
               ) : null}
             </div>
             {formulaPreviewExpanded ? (
               <div className="today-formula-preview-row" style={{ marginTop: 8 }}>
-                {hub.step1Formulas.slice(0, 5).map((f) => {
+                {hub.step1Formulas.map((f) => {
                   const tm = formulaTierMeta(f.tier);
                   return (
                     <span key={f.slug} className="today-formula-chip">
@@ -339,6 +342,8 @@ export function StudentTodayTab({
           </>
         )}
       </section>
+        );
+      })()}
 
       {/* BƯỚC 2: Bài luyện trúng đích */}
       <section className="data-panel today-step-card">

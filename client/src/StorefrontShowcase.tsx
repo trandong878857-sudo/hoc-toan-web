@@ -262,6 +262,7 @@ export function StorefrontShowcase({
   const compliance = usePublicComplianceConfig();
   const uiCfg = useStorefrontUiConfigV35().data;
   const commerceMode = compliance.data?.commerceMode ?? "review";
+  const isReviewMode = commerceMode === "review";
   const native = isNativeApp();
   const [compassGrade, setCompassGrade] = useState<CompassGrade>("all");
   const [filter, setFilter] = useState<TargetFilter>("all");
@@ -1254,7 +1255,7 @@ export function StorefrontShowcase({
                       })
                     }
                   >
-                    Mở vé {fmtVndPlain(data.tripwireCard.priceVnd)} · QR
+                    {isReviewMode ? "Học thử miễn phí" : `Mở vé ${fmtVndPlain(data.tripwireCard.priceVnd)} · QR`}
                   </button>
                 )}
               </div>
@@ -1474,7 +1475,7 @@ export function StorefrontShowcase({
                             })
                           }
                         >
-                          Mở trọn bộ · QR
+                          {isReviewMode ? "Xem bài mẫu miễn phí" : "Mở trọn bộ · QR"}
                         </button>
                       )}
                     </div>
@@ -1745,7 +1746,7 @@ export function StorefrontShowcase({
                             })
                           }
                         >
-                          Chuyển gói Nâng cao
+                          {isReviewMode ? "Xem lộ trình miễn phí" : "Chuyển gói Nâng cao"}
                         </button>
                       ) : (
                         <button
@@ -1769,7 +1770,11 @@ export function StorefrontShowcase({
                             })
                           }
                         >
-                          {selectedTier === "advanced" ? "Mở gói Nâng cao" : "Mở gói Cơ bản"}
+                          {isReviewMode
+                            ? "Học thử miễn phí"
+                            : selectedTier === "advanced"
+                              ? "Mở gói Nâng cao"
+                              : "Mở gói Cơ bản"}
                         </button>
                       )}
                     </div>
@@ -1883,7 +1888,7 @@ export function StorefrontShowcase({
                         })
                       }
                     >
-                      Mở trọn gói Combo · Quét VietQR
+                      {isReviewMode ? "Xem bài mẫu Combo miễn phí" : "Mở trọn gói Combo · Quét VietQR"}
                     </button>
                   </div>
                 </article>
@@ -2013,6 +2018,7 @@ export function StorefrontShowcase({
           courseId={previewState.courseId}
           previewTarget={previewState.previewTarget}
           titleOverride={previewState.titleOverride}
+          isReviewMode={isReviewMode}
           onClose={() => setPreviewState(null)}
           onUnlockNow={(cId, title, priceVnd) => {
             const pTarget = previewState.previewTarget;
@@ -2208,12 +2214,14 @@ export function InstantPreviewDrawer({
   courseId,
   previewTarget,
   titleOverride,
+  isReviewMode = false,
   onClose,
   onUnlockNow,
 }: {
   courseId: number;
   previewTarget?: TripwireTargetKey;
   titleOverride?: string;
+  isReviewMode?: boolean;
   onClose: () => void;
   onUnlockNow: (courseId: number, title: string, priceVnd: number) => void;
 }) {
@@ -2465,7 +2473,7 @@ export function InstantPreviewDrawer({
               className="sr-btn-primary"
               onClick={() => onUnlockNow(data.courseId, displayTitle, 199_000)}
             >
-              Mở trọn gói này · Quét VietQR
+              {isReviewMode ? "Xem hướng dẫn học thử miễn phí" : "Mở trọn gói này · Quét VietQR"}
             </button>
           ) : null}
         </div>

@@ -24,6 +24,18 @@ function formatScore10(overallPercent: number | null): string {
   return `${(overallPercent / 10).toFixed(2).replace(".", ",")}/10`;
 }
 
+/**
+ * W8-6 (R41-079): Học sinh có 0 bài kiểm tra và 0 lượt luyện đã nộp tuyệt đối không bị gán điểm khảo sát đầu vào làm Điểm TB.
+ */
+export function getSubmittedAveragePercentW8(s: {
+  scores: readonly unknown[];
+  attempts: readonly unknown[];
+  overallPercent: number | null;
+}): number | null {
+  if (s.scores.length === 0 && s.attempts.length === 0) return null;
+  return s.overallPercent;
+}
+
 function formatDateShort(iso: string | null | undefined): string {
   if (!iso) return "Chưa ghi nhận";
   const ts = Date.parse(iso);
@@ -64,9 +76,9 @@ export function TeacherScoresDashboard() {
   }, [students]);
 
   const kpis = useMemo(() => {
-    const scored = students.filter((s) => s.overallPercent !== null);
+    const scored = students.filter((s) => getSubmittedAveragePercentW8(s) !== null);
     const avgPercent = scored.length
-      ? scored.reduce((acc, s) => acc + (s.overallPercent ?? 0), 0) / scored.length
+      ? scored.reduce((acc, s) => acc + (getSubmittedAveragePercentW8(s) ?? 0), 0) / scored.length
       : null;
     const totalAttempts = students.reduce((acc, s) => acc + s.attempts.length + s.scores.length, 0);
     const completedVideos = students.reduce(
@@ -89,7 +101,10 @@ export function TeacherScoresDashboard() {
       const cls = s.className || "Chưa xếp lớp";
       if (classFilter && cls !== classFilter) return false;
       if (careFilter === "care" && !s.careNeeded) return false;
-      if (careFilter === "good" && (s.overallPercent === null || s.overallPercent < 70)) return false;
+      if (careFilter === "good") {
+        const subAvg = getSubmittedAveragePercentW8(s);
+        if (subAvg === null || subAvg < 70) return false;
+      }
       if (q) {
         const hay = `${s.name} ${s.email ?? ""} ${s.className} ${s.schoolName} ${s.province} ${s.grade}`.toLocaleLowerCase("vi");
         if (!hay.includes(q)) return false;
@@ -98,9 +113,11 @@ export function TeacherScoresDashboard() {
     });
 
     list.sort((a, b) => {
+      const aPct = getSubmittedAveragePercentW8(a);
+      const bPct = getSubmittedAveragePercentW8(b);
       switch (sortBy) {
         case "score_asc":
-          return (a.overallPercent ?? 999) - (b.overallPercent ?? 999) || a.name.localeCompare(b.name, "vi");
+          return (aPct ?? 999) - (bPct ?? 999) || a.name.localeCompare(b.name, "vi");
         case "attempts_desc":
           return (
             b.attempts.length + b.scores.length - (a.attempts.length + a.scores.length) ||
@@ -116,7 +133,7 @@ export function TeacherScoresDashboard() {
           return a.name.localeCompare(b.name, "vi");
         case "score_desc":
         default:
-          return (b.overallPercent ?? -1) - (a.overallPercent ?? -1) || a.name.localeCompare(b.name, "vi");
+          return (bPct ?? -1) - (aPct ?? -1) || a.name.localeCompare(b.name, "vi");
       }
     });
     return list;
@@ -271,9 +288,14 @@ export function TeacherScoresDashboard() {
                   </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <strong style={{ fontSize: "1.3rem", color: "#059669" }}>
-                    {formatScore10(selectedStudent.overallPercent)}
-                  </strong>
+                  {(() => {
+                    const selAvg = getSubmittedAveragePercentW8(selectedStudent);
+                    return (
+                      <strong style={{ fontSize: "1.3rem", color: selAvg === null ? "var(--dim)" : "#059669" }}>
+                        {formatScore10(selAvg)}
+                      </strong>
+                    );
+                  })()}
                   <button type="button" className="secondary" onClick={() => setSelectedStudentId(null)}>
                     Đóng chi tiết ×
                   </button>
@@ -393,14 +415,21 @@ export function TeacherScoresDashboard() {
                           <span className="bank-lesson-chip">{s.className || "Chưa xếp lớp"}</span>
                         </td>
                         <td>
-                          <strong style={{ color: s.careNeeded ? "#d97706" : "#059669" }}>
-                            {formatScore10(s.overallPercent)}
-                          </strong>
-                          {s.latestMathScore !== null ? (
-                            <small style={{ display: "block", color: "var(--dim)" }}>
-                              Điểm trường gần nhất: {s.latestMathScore}
-                            </small>
-                          ) : null}
+                          {(() => {
+                            const submittedAvg = getSubmittedAveragePercentW8(s);
+                            return (
+                              <>
+                                <strong style={{ color: submittedAvg === null ? "var(--dim)" : s.careNeeded ? "#d97706" : "#059669" }}>
+                                  {formatScore10(submittedAvg)}
+                                </strong>
+                                {s.latestMathScore !== null ? (
+                                  <small style={{ display: "block", color: "var(--dim)" }}>
+                                    Tự khai đầu vào: {s.latestMathScore}
+                                  </small>
+                                ) : null}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td>
                           <span>
@@ -462,15 +491,20 @@ export function TeacherScoresDashboard() {
                             .join(" · ")}
                         </small>
                       </div>
-                      <strong
-                        style={{
-                          fontSize: "1.05rem",
-                          color: s.careNeeded ? "#d97706" : "#059669",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {formatScore10(s.overallPercent)}
-                      </strong>
+                      {(() => {
+                        const submittedAvg = getSubmittedAveragePercentW8(s);
+                        return (
+                          <strong
+                            style={{
+                              fontSize: "1.05rem",
+                              color: submittedAvg === null ? "var(--dim)" : s.careNeeded ? "#d97706" : "#059669",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {formatScore10(submittedAvg)}
+                          </strong>
+                        );
+                      })()}
                     </div>
 
                     <div className="scores-metric-pills">

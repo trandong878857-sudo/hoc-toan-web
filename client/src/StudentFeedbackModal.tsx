@@ -324,12 +324,23 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
 
   const reports = feedbackQuery.data?.reports ?? [];
   const openCount = feedbackQuery.data?.openCount ?? 0;
+  // W8-8 (R41-082): Chỉ hiện "Đã xử lý gọn" khi đã tải xong VÀ không còn góp ý open/reviewing nào chưa đóng.
+  const unresolvedCount = Math.max(
+    openCount,
+    statusFilter === "all" ? reports.filter((r) => r.status !== "resolved").length : 0,
+  );
 
   return (
     <section className="admin-feedback-view">
       <header className="studio-heading">
         <div>
-          <span>{openCount > 0 ? `${openCount} mục đang chờ xử lý` : "Đã xử lý gọn"}</span>
+          <span data-feedback-status-summary="true">
+            {feedbackQuery.isPending
+              ? "Đang tải trạng thái góp ý…"
+              : unresolvedCount > 0
+                ? `${unresolvedCount} góp ý chờ xử lý`
+                : "Đã xử lý gọn"}
+          </span>
           <h1>📩 Góp ý, Báo lỗi &amp; Bình luận Video</h1>
           <p>
             Theo dõi báo lỗi câu hỏi/công thức/video và trả lời trực tiếp câu hỏi của học sinh ngay dưới các video bài học.
@@ -344,7 +355,7 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
           aria-pressed={adminTab === "reports"}
           onClick={() => setAdminTab("reports")}
         >
-          🚩 Báo lỗi &amp; Góp ý{openCount > 0 ? ` (${openCount})` : ""}
+          🚩 Báo lỗi &amp; Góp ý{unresolvedCount > 0 ? ` (${unresolvedCount})` : ""}
         </button>
         <button
           type="button"

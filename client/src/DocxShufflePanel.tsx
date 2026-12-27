@@ -1365,9 +1365,26 @@ export function DocxShufflePanel() {
           </p>
         </div>
 
-        {/* Thanh Ví lượt & Quyền Admin */}
+        {/* Thanh Ví lượt & Quyền Admin — W8-7: không chớp 0 LƯỢT TẢI trong lúc đang đồng bộ */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          {statusInfo.isOwner ? (
+          {statusInfo.checking ? (
+            <span
+              role="status"
+              aria-busy="true"
+              data-wallet-skeleton="true"
+              style={{
+                padding: "6px 12px",
+                borderRadius: 999,
+                fontSize: 12.5,
+                fontWeight: 700,
+                background: "var(--surface-2)",
+                color: "var(--dim)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              ⏳ Đang đồng bộ số dư lượt tải…
+            </span>
+          ) : statusInfo.isOwner ? (
             <>
               <span
                 style={{
@@ -1801,7 +1818,8 @@ export function DocxShufflePanel() {
         </button>
       </nav>
 
-      {/* HỘP CHUYỂN ĐỔI NHANH WORD EQUATION / TEX -> MATHTYPE EQUATION.DSMT4 */}
+      {/* HỘP CHUYỂN ĐỔI NHANH WORD EQUATION / TEX -> MATHTYPE EQUATION.DSMT4 — W8-7: ẩn khi ở tab Đề LaTeX (.tex) */}
+      {sourceMode === "docx" ? (
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -1877,6 +1895,7 @@ export function DocxShufflePanel() {
           ) : null}
         </div>
       </div>
+      ) : null}
 
       {/* BƯỚC 1: TẢI ĐỀ & TIỀN XỬ LÝ */}
       <div style={CARD_STYLE}>

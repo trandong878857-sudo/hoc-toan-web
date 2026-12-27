@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { EXAM_COUNTDOWN_ENTRIES } from "./examDates";
@@ -647,5 +647,185 @@ export function SiteSection({
       ) : null}
       {children}
     </section>
+  );
+}
+
+/**
+ * W8-2 (R41-071..072): Danh sách các khối công khai trên Mặt tiền nằm trong khay quản lý Ẩn/Hiện riêng của Owner.
+ */
+export const OWNER_STOREFRONT_VISIBILITY_KEYS: SiteBlockKey[] = [
+  "heroSection",
+  "featuresSection",
+  "examSection",
+  "newsSection",
+  "librarySection",
+  "howSection",
+  "teacherRegisterSection",
+  "navLogin",
+  "navLibrary",
+  "navCasio",
+  "navCourses",
+  "navShuffle",
+  "navPricing",
+];
+
+/**
+ * W8-2 (R41-071..072): Khay quản lý Ẩn/Hiện khối Mặt tiền riêng cho Owner.
+ * - Yêu cầu xác nhận rõ trước khi ẩn bất kỳ khối công khai nào đang hiển thị.
+ * - Ngay sau khi ẩn, hiện thanh "Hoàn tác" (Undo) để khôi phục 1 chạm.
+ * - Hỗ trợ phím Escape để đóng và trả focus về nút vừa mở.
+ */
+export function OwnerSiteBlocksVisibilityDrawer({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const siteQuery = useSiteContent();
+  const blocks = siteQuery.data?.blocks;
+  const [confirmHideKey, setConfirmHideKey] = useState<SiteBlockKey | null>(null);
+  const [lastHidden, setLastHidden] = useState<{ key: SiteBlockKey; value: string; label: string } | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }
+    setConfirmHideKey(null);
+    if (openerRef.current && document.contains(openerRef.current)) {
+      openerRef.current.focus();
+      openerRef.current = null;
+    }
+    return undefined;
+  }, [open, onClose]);
+
+  const toggleBlock = useMutation({
+    mutationFn: (args: { key: SiteBlockKey; value: string; visible: boolean }) => siteApi.saveSiteBlock(args),
+    onSuccess: async (_res, vars) => {
+      await queryClient.invalidateQueries({ queryKey: ["site-content"] });
+      setConfirmHideKey(null);
+      if (!vars.visible) {
+        setLastHidden({ key: vars.key, value: vars.value, label: SITE_BLOCK_LABELS[vars.key] });
+        toast.info("Đã ẩn khối Mặt tiền", `${SITE_BLOCK_LABELS[vars.key]} đã ẩn với khách — bấm Hoàn tác nếu cần bật lại ngay.`);
+      } else {
+        setLastHidden((prev) => (prev?.key === vars.key ? null : prev));
+        toast.success("Đã hiện lại khối Mặt tiền", SITE_BLOCK_LABELS[vars.key]);
+      }
+    },
+    onError: (err) => toast.fromError(err, "Không đổi được trạng thái khối Mặt tiền"),
+  });
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="owner-blocks-drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Khay quản lý Ẩn/Hiện khối Mặt tiền"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside className="owner-blocks-drawer" onClick={(e) => e.stopPropagation()}>
+        <header className="owner-blocks-drawer-head">
+          <div>
+            <h3>👁️ Ẩn/Hiện khối Mặt tiền</h3>
+            <p className="form-note">Bật hoặc ẩn từng mục/menu công khai. Ẩn khối đang hiển thị sẽ yêu cầu xác nhận để tránh bấm nhầm.</p>
+          </div>
+          <button type="button" className="secondary" onClick={onClose} aria-label="Đóng khay quản lý khối Mặt tiền">
+            Đóng ×
+          </button>
+        </header>
+
+        {lastHidden ? (
+          <div className="owner-blocks-undo-bar" role="status" aria-live="polite">
+            <span>
+              Đã ẩn <b>{lastHidden.label}</b> khỏi Mặt tiền công khai.
+            </span>
+            <button
+              type="button"
+              className="primary"
+              disabled={toggleBlock.isPending}
+              onClick={() =>
+                toggleBlock.mutate({
+                  key: lastHidden.key,
+                  value: lastHidden.value,
+                  visible: true,
+                })
+              }
+            >
+              ↺ Hoàn tác
+            </button>
+          </div>
+        ) : null}
+
+        <div className="owner-blocks-drawer-list">
+          {OWNER_STOREFRONT_VISIBILITY_KEYS.map((key) => {
+            const info = siteBlockInfo(blocks, key);
+            const label = SITE_BLOCK_LABELS[key];
+            const isConfirming = confirmHideKey === key;
+            return (
+              <div key={key} className={`owner-blocks-drawer-row${info.visible ? "" : " is-hidden"}`}>
+                <div className="owner-blocks-drawer-info">
+                  <b>{label}</b>
+                  <span className={`owner-blocks-state-pill ${info.visible ? "is-on" : "is-off"}`}>
+                    {info.visible ? "Đang hiện công khai" : "Đang ẩn với khách"}
+                  </span>
+                </div>
+                {isConfirming ? (
+                  <div className="owner-blocks-confirm-box" role="alertdialog" aria-label={`Xác nhận ẩn ${label}`}>
+                    <span>Xác nhận ẩn khối công khai “{label}” khỏi Mặt tiền?</span>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={toggleBlock.isPending}
+                        onClick={() => toggleBlock.mutate({ key, value: info.value, visible: false })}
+                      >
+                        {toggleBlock.isPending ? "Đang ẩn…" : "Xác nhận ẩn"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={toggleBlock.isPending}
+                        onClick={() => setConfirmHideKey(null)}
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={info.visible ? "secondary" : "primary"}
+                    disabled={toggleBlock.isPending}
+                    onClick={() => {
+                      if (info.visible) {
+                        setConfirmHideKey(key);
+                      } else {
+                        toggleBlock.mutate({ key, value: info.value, visible: true });
+                      }
+                    }}
+                  >
+                    {info.visible ? "Ẩn khối này" : "Hiện lại"}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+    </div>
   );
 }

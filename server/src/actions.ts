@@ -31379,7 +31379,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const [openRow] = await db
         .select({ c: count() })
         .from(schema.studentFeedbackReports)
-        .where(eq(schema.studentFeedbackReports.status, "open"));
+        .where(ne(schema.studentFeedbackReports.status, "resolved"));
       const openCount = openRow?.c ?? 0;
 
       const conds = [];
