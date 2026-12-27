@@ -38,6 +38,7 @@ import {
 import { RegisterStepper, StudentIntakeStep2 } from "./StudentIntake";
 import { ProvinceSelect, SchoolCombobox, schoolOptionsFor, catalogSchoolNames, DEFAULT_PROVINCE } from "./schoolCatalogUi";
 import { FloatingBackButton } from "./FloatingBack";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 import {
   DEFAULT_DYNAMIC_EXAM_CARDS,
   EditableSiteBlock,
@@ -671,25 +672,102 @@ if (typeof document !== "undefined" && !document.getElementById("ht-v38-clean-pu
   document.head.appendChild(st);
 }
 
-function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasioLab, editable = false }: { onLogin?: (intent: AuthIntent) => void; onHome?: () => void; onLibrary?: () => boolean; onCourses?: () => void; onShuffle?: () => void; onCasioLab?: () => void; editable?: boolean }) {
+function PublicHeader({
+  onLogin,
+  onHome,
+  onLibrary,
+  onCourses,
+  onShuffle,
+  onCasioLab,
+  editable = false,
+  studentSession,
+  studentCode,
+  onGoStudentPortal,
+  onStudentLogout,
+}: {
+  onLogin?: (intent: AuthIntent) => void;
+  onHome?: () => void;
+  onLibrary?: () => boolean;
+  onCourses?: () => void;
+  onShuffle?: () => void;
+  onCasioLab?: () => void;
+  editable?: boolean;
+  studentSession?: string;
+  studentCode?: string;
+  onGoStudentPortal?: () => void;
+  onStudentLogout?: () => void;
+}) {
   const site = useSiteContent();
   const compliance = usePublicComplianceConfig();
   const headerWorkspace = useQuery({ queryKey: ["workspace"], queryFn: () => api.getWorkspace({}), staleTime: 30_000 });
   const hasActiveStaffSession = Boolean(headerWorkspace.data?.isOwner || headerWorkspace.data?.teacher);
+  const storedStudentSession =
+    studentSession !== undefined
+      ? studentSession
+      : (() => {
+          try {
+            return window.localStorage.getItem("ht-student-session") ?? "";
+          } catch {
+            return "";
+          }
+        })();
+  const storedStudentCode =
+    studentCode !== undefined
+      ? studentCode
+      : (() => {
+          try {
+            return window.localStorage.getItem("ht-student-code") ?? "";
+          } catch {
+            return "";
+          }
+        })();
+  const hasActiveStudentSession = !editable && !hasActiveStaffSession && Boolean(storedStudentSession || storedStudentCode);
+  const headerStudentProfile = useQuery({
+    queryKey: ["public-header-student-profile", storedStudentSession, storedStudentCode],
+    queryFn: () =>
+      storedStudentSession
+        ? api.getStudentDashboardBySession({ sessionToken: storedStudentSession })
+        : api.getStudentDashboard({ accessCode: storedStudentCode }),
+    enabled: hasActiveStudentSession,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const showStudentSessionBar = hasActiveStudentSession && !headerStudentProfile.isError;
+  const studentDisplayName = headerStudentProfile.data?.student?.name?.trim() || "Học sinh";
   const casioVisible = useCasioEnabled();
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const hideSalesUi = commerceMode === "hidden";
   const blocks = site.data?.blocks;
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
   const authMenuRef = useRef<HTMLDivElement>(null);
+  useEscapeDismiss(authMenuOpen, () => setAuthMenuOpen(false));
   useEffect(() => {
     if (!authMenuOpen) return;
     const onPointerDown = (event: PointerEvent) => { if (!authMenuRef.current?.contains(event.target as Node)) setAuthMenuOpen(false); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setAuthMenuOpen(false); };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); };
+    return () => { document.removeEventListener("pointerdown", onPointerDown); };
   }, [authMenuOpen]);
+  const goStudentPortal = () => {
+    if (onGoStudentPortal) {
+      onGoStudentPortal();
+      return;
+    }
+    navigateSpaPath("/hoc/hom-nay");
+  };
+  const doStudentLogout = () => {
+    if (onStudentLogout) {
+      onStudentLogout();
+      return;
+    }
+    if (storedStudentSession) {
+      void api.studentLogout({ sessionToken: storedStudentSession }).catch(() => undefined);
+    }
+    try {
+      window.localStorage.removeItem("ht-student-session");
+      window.localStorage.removeItem("ht-student-code");
+    } catch { /* ignore */ }
+    window.location.assign("/");
+  };
   const chooseAuth = (intent: AuthIntent) => {
     setAuthMenuOpen(false);
     if (onLogin) { onLogin(intent); return; }
@@ -747,7 +825,30 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
           </span>
         </button>
         <div className="ph-right-actions-v38">
-          {showNav("navLogin") ? (
+          {showStudentSessionBar ? (
+            <div className="ph-student-session-bar" role="region" aria-label="Phiên học sinh đang đăng nhập">
+              <span className="ph-student-avatar" aria-hidden="true">
+                {studentDisplayName.charAt(0).toLocaleUpperCase("vi") || "H"}
+              </span>
+              <span className="ph-student-name" title={studentDisplayName}>
+                {studentDisplayName}
+              </span>
+              <button
+                type="button"
+                className="primary public-login-button ph-student-portal-btn"
+                onClick={goStudentPortal}
+              >
+                🎯 Góc học tập
+              </button>
+              <button
+                type="button"
+                className="secondary ph-student-logout-btn"
+                onClick={doStudentLogout}
+              >
+                Đăng xuất
+              </button>
+            </div>
+          ) : showNav("navLogin") ? (
             <div className="public-auth-menu" ref={authMenuRef}>
               <button
                 type="button"
@@ -4065,7 +4166,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
     onCancel={() => { const token = pendingStudentSession; setPendingStudentSession(null); if (!token) return; toast.success("Đăng nhập thành công", "Chào em — chúc em học tốt."); onSession(token); void api.logStudentLogin({ sessionToken: token, method: "email_code", device: collectDeviceInfo() }).catch(() => undefined); }}
     busy={setStudentPasswordAfterCode.isPending}
-  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><RegisterStepper current={1} /><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><PersonalDataConsentCheckbox id="student-free-reg-consent" checked={regConsent} onChange={setRegConsent} />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || !regConsent || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" /><small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
+  /> : intakeSession ? <StudentIntakeStep2 sessionToken={intakeSession} grade={regGrade} province={regProvince} schoolName={regSchool} onDone={() => { const token = intakeSession; setIntakeSession(null); if (token) onSession(token); }} /> : mode === "forgot" ? <PasswordResetForm audience="student" initialEmail={email.trim()} onDone={(token) => { onSession(token); void api.logStudentLogin({ sessionToken: token, method: "password", device: collectDeviceInfo() }).catch(() => undefined); }} onCancel={() => setMode("password")} /> : <>{authIntent === "register" ? <form onSubmit={(event) => { event.preventDefault(); registerFree.mutate(); }}><RegisterStepper current={1} /><p className="gate-note">Đăng ký tài khoản miễn phí — không cần mua khóa học, không cần mã lớp.</p><Field required label="Họ tên của em"><input value={regName} onChange={(e) => setRegName(e.target.value)} required minLength={2} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></Field><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Từ 6 ký tự trở lên" autoComplete="new-password" showNote /><Field required label="Lớp đang học"><div className="profile-choice-group" role="radiogroup" aria-label="Lớp đang học">{(["10", "11", "12"] as const).map((value) => <label key={value}><input type="radio" name="register-grade" value={value} checked={regGrade === value} onChange={() => setRegGrade(value)} /> Lớp {value}</label>)}</div></Field><Field label="Tỉnh / Thành phố"><input value={regProvince} onChange={(e) => setRegProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" /></Field><Field label="Trường đang học"><input value={regSchool} onChange={(e) => setRegSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" /></Field><PersonalDataConsentCheckbox id="student-free-reg-consent" checked={regConsent} onChange={setRegConsent} />{registerFree.error ? <p className="error">{formatActionError(registerFree.error)}</p> : null}<button className="primary" disabled={registerFree.isPending || !regConsent || regName.trim().length < 2 || !email.trim() || password.length < 6}>{registerFree.isPending ? "Đang tạo tài khoản…" : "Tạo tài khoản & tiếp tục"}</button><div className="row-actions auth-switch-row"><button type="button" className="text-button" onClick={() => { setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Đã có tài khoản? Đăng nhập</button></div></form> : mode === "password" ? <form onSubmit={(event) => { event.preventDefault(); loginStudentPassword.mutate(); }}><Field required label="Email đăng nhập" hint="Email đã dùng khi đăng ký tài khoản."><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><PasswordField label="Mật khẩu" value={password} onChange={setPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" />{loginStudentPassword.error ? <p className="error">{formatActionError(loginStudentPassword.error)}</p> : null}<button className="primary" disabled={loginStudentPassword.isPending || !email.trim() || !password}>{loginStudentPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setMode("email"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { setMode("code"); scrollGateTop(); }}>Đăng nhập bằng mã học sinh</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : mode === "email" ? (!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><Field required label="Email đăng nhập"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field><small className="gate-note">Hệ thống gửi mã 6 số về email này — dùng khi tài khoản chưa đặt mật khẩu. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{formatActionError(requestCode.error)}</p> : null}<button className="primary" disabled={requestCode.isPending || !email.trim()}>{requestCode.isPending ? "Đang gửi mã…" : "Gửi mã đăng nhập qua email"}</button><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng mật khẩu</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy bấm gửi lại mã — mã vẫn dùng được trong 20 phút.</small>}{verify.error ? <p className="error">{formatActionError(verify.error)}</p> : null}{resendCode.error ? <p className="error">{formatActionError(resendCode.error)}</p> : null}<button className="primary" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>) : <form onSubmit={(event) => { event.preventDefault(); login.mutate(); }}><Field required label="Mã học sinh"><input value={draftCode} onChange={(e) => setDraftCode(e.target.value)} required minLength={4} autoCapitalize="characters" autoComplete="off" placeholder="Nhập mã giáo viên đã cấp" /></Field><small className="gate-note">Mã học sinh do giáo viên cấp khi tạo hồ sơ hoặc nhập danh sách lớp — hỏi giáo viên nếu bạn chưa có. Đây là cách dự phòng khi bạn chưa có email trong hồ sơ.</small>{login.error ? <p className="error">{formatActionError(login.error)}</p> : null}<button className="primary" disabled={login.isPending}>{login.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks /><div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setMode("password"); scrollGateTop(); }}>Đăng nhập bằng email</button><button type="button" className="text-button" onClick={() => { setAuthIntent("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div></form>}</>}</div></section>;
   const dashboard = sessionToken ? sessionDashboard : codeDashboard;
   if (dashboard.isPending) return <div className="loading full">Đang mở hồ sơ học tập…</div>;
   if (dashboard.error || !dashboard.data) return <section className="student-gate"><div><h1>Không mở được hồ sơ</h1><p>{formatActionError(dashboard.error)}</p><button className="secondary" onClick={onLogout}>Đăng nhập lại</button></div></section>;
@@ -5082,9 +5183,8 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     <div className="row-actions"><button type="button" className="secondary" disabled={teacherCooldown > 0 || resendTeacherCode.isPending} onClick={() => resendTeacherCode.mutate()}>{teacherCooldown > 0 ? `Gửi lại mã (${teacherCooldown}s)` : resendTeacherCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setTeacherSentTo(""); setTeacherOtp(""); setTeacherDelivery(null); }}>Dùng email khác</button></div>
   </form>}</>;
   return <form onSubmit={submitPassword}>
-    <Field required label="Email đăng nhập"><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
+    <Field required label="Email đăng nhập" hint="Email đã dùng khi đăng ký tài khoản."><input type="email" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: email@gmail.com" /></Field>
     <PasswordField label="Mật khẩu" value={teacherPassword} onChange={setTeacherPassword} placeholder="Nhập mật khẩu" autoComplete="current-password" />
-    <small className="gate-note">Email đã dùng khi đăng ký tài khoản.</small>
     {loginStaffPassword.error ? <p className="error">{formatActionError(loginStaffPassword.error)}</p> : null}
     <button className="primary" disabled={loginStaffPassword.isPending || !teacherEmail.trim() || !teacherPassword}>{loginStaffPassword.isPending ? "Đang kiểm tra…" : "Đăng nhập"}</button><TermsLinks />
     <div className="row-actions auth-secondary-actions"><button type="button" className="text-button" onClick={() => { setView("forgot"); scrollGateTop(); }}>Quên mật khẩu?</button><button type="button" className="text-button" onClick={() => { setView("code"); scrollGateTop(); }}>Đăng nhập bằng mã email</button><button type="button" className="text-button" onClick={() => { onIntentChange?.("register"); scrollGateTop(); }}>Chưa có tài khoản? Đăng ký</button></div>
@@ -5228,7 +5328,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }, [visitorHasActiveStaff]);
   if (view === "casio-lab") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
       <div className="page-wrap visitor-library-view">
         <CasioPracticeLab
           onBackHome={() => setView("home")}
@@ -5244,13 +5344,12 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
           } : undefined}
         />
       </div>
-      <CasioDrawer />
       <SiteFooter editable={ownerPreview} />
     </>;
   }
   if (view === "library") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
       <div className="page-wrap visitor-library-view">
         <PublicLibraryShowcase onBackHome={() => setView("home")} onLogin={openPortal} onOpenCasioLab={openCasioLab} editable={ownerPreview} />
       </div>
@@ -5260,7 +5359,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   if (view === "courses") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
       <div className="page-wrap visitor-courses-view">
         <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
         <CourseInfoBlock editable={ownerPreview} />
@@ -5282,9 +5381,9 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   }
   if (view === "portal") {
     return <>
-      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} />
+      <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
       <div className="page-wrap visitor-portal-view">
-        <FloatingBackButton onClick={() => setView("home")}>← Về trang chính</FloatingBackButton>
+        <FloatingBackButton onClick={() => setView("home")}>← Quay lại trang chủ</FloatingBackButton>
         <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />
       </div>
       <CasioDrawer />
@@ -5292,7 +5391,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     </>;
   }
   return <>
-    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} />
+    <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
     <div className="page-wrap"><Storefront courses={courses} onOpen={onOpen} onLogin={openPortal} onLibrary={openLibraryShowcaseOrPortal} onCasioLab={openCasioLab} editable={ownerPreview} accessCode={studentCode || undefined} sessionToken={sessionToken || undefined} onClaimedSession={(tok, cId) => { onSession(tok); onOpen(cId); }} /></div>
     <CasioDrawer />
     <SiteFooter editable={ownerPreview} />
@@ -5384,6 +5483,7 @@ function TeacherAssistant({ open, onClose }: { open: boolean; onClose: () => voi
   const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [lastFailed, setLastFailed] = useState("");
+  useEscapeDismiss(open, onClose);
   const history = useQuery({ queryKey: ["teacher-chat"], queryFn: () => api.listTeacherChat({}), enabled: open });
   const send = useMutation({
     mutationFn: (payload: { message: string; confirmedStudentId?: number }) => api.teacherChat(payload),
@@ -5513,12 +5613,7 @@ const railBadgeCount = (badge?: string): string | null => {
 type BottomNavItem = { key: string; label: string; icon: ReactNode; badge?: string; active: boolean; onSelect: () => void };
 function BottomNav({ tabs, more }: { tabs: BottomNavItem[]; more?: { label: string; icon: ReactNode; items: BottomNavItem[]; active: boolean } }) {
   const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setMoreOpen(false); };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [moreOpen]);
+  useEscapeDismiss(moreOpen, () => setMoreOpen(false));
   return <>
     {more && moreOpen ? <div className="bottom-nav-backdrop" aria-hidden="true" onClick={() => setMoreOpen(false)} /> : null}
     {more && moreOpen ? <div className="bottom-nav-sheet" role="menu" aria-label={more.label}>
@@ -6390,12 +6485,7 @@ export function App() {
     // UX Round 2 (Mục 10): Giữ nguyên sidebar bên phải trên laptop khi tạo/sửa ma trận đề
     void onMatrixFormToggle;
   }, []);
-  useEffect(() => {
-    if (!teacherPanelOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setTeacherPanelOpen(false); };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [teacherPanelOpen]);
+  useEscapeDismiss(teacherPanelOpen, () => setTeacherPanelOpen(false));
   // Cột trái giáo viên chỉ còn tab cấp 1: bấm tab mẹ chỉ đổi khung giữa
   // sang đúng mục đó (kèm hàng tab phụ trong khung giữa nếu mục có khung
   // nhìn con); cột trái không xổ xuống, không panel bay, không mục riêng
@@ -6571,6 +6661,10 @@ export function App() {
             return true;
           }}
           onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+          studentSession={studentSession}
+          studentCode={studentCode}
+          onGoStudentPortal={() => navigatePublicRoute("/hoc/hom-nay")}
+          onStudentLogout={onStudentLogout}
         />
         <div className="page-wrap">
           <LazySlot>
@@ -6595,7 +6689,6 @@ export function App() {
           />
           </LazySlot>
         </div>
-        <CasioDrawer />
         <StudentPlusModal sessionToken={studentSession || undefined} accessCode={studentCode || undefined} />
         <SiteFooter />
       </div>

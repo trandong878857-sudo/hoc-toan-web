@@ -3,6 +3,7 @@ import { usePublicComplianceConfig } from "./LegalFooter";
 import { ShareFrameButton } from "./ShareFrameButton";
 import { CasioDrawerVideoModal } from "./StudentCasioHub";
 import { toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 export type CasioModel = "580" | "880";
 export type CasioViewPreset = "fit" | "scroll-100" | "scroll-115";
@@ -859,10 +860,17 @@ export function CasioDrawer() {
     setIsResizing(true);
   };
 
+  const isOpen = drawerState === "open";
+  const closeDrawerForEscape = useCallback(() => {
+    setIframeFocused(false);
+    setDrawerState("closed");
+  }, []);
+  // W9-1 (R41-084..087): Nhấn Escape đóng ngăn kéo Casio đang mở trên cùng và trả focus về nút vừa bấm mở.
+  useEscapeDismiss(enabled && isOpen && !videoModalOpen, closeDrawerForEscape);
+
   if (!enabled) return null;
 
   const hasMountedAny = mountedModels["580"] || mountedModels["880"];
-  const isOpen = drawerState === "open";
   const isMinimized = drawerState === "minimized";
   const isInteracting = isDragging || isResizing;
 

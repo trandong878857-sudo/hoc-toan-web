@@ -12,6 +12,7 @@ import {
 import { OtpSixDigitsInput } from "./OtpSixDigitsInput";
 import { QrCodeImage } from "./QrCode";
 import { formatActionError, toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 type GuestOrMemberPlusCheckout = ApiResponse<typeof api, "createGuestOrMemberPlusOrder">;
 
@@ -354,6 +355,7 @@ export function PublicPricingPage({
     setVerifyOtp("");
     setVerifyPassword("");
   };
+  useEscapeDismiss(selectedPlan !== null, closeModal);
 
   const openOrderModal = (plan: SelectedPlan) => {
     setSelectedPlan(plan);
@@ -540,8 +542,10 @@ export function PublicPricingPage({
                           {pkg.badge ? <span className="pricing-badge">{typeof pkg.badge === "string" && (pkg.badge.includes("$") || pkg.badge.includes("\\")) ? <MathText>{pkg.badge}</MathText> : pkg.badge}</span> : null}
                           <h3>{pkg.label}</h3>
                           <div className="pricing-amount">
-                            {vnd.format(pkg.amountVnd)}
-                            <span> / {pkg.days} ngày (~{perDay.toLocaleString("vi-VN")}đ/ngày)</span>
+                            <span>{vnd.format(pkg.amountVnd)}</span>
+                            <small className="pricing-unit-sub">
+                              / {pkg.days} ngày (~{perDay.toLocaleString("vi-VN")}đ/ngày)
+                            </small>
                           </div>
                         </div>
                         <p className="pricing-card-desc">
@@ -607,8 +611,10 @@ export function PublicPricingPage({
                           <span className="pricing-badge pricing-badge-teacher">Công cụ Giáo viên</span>
                           <h3>{pkg.label}</h3>
                           <div className="pricing-amount">
-                            {vnd.format(pkg.amountVnd)}
-                            <span> / {pkg.credits} lượt tải (~{perCredit.toLocaleString("vi-VN")}đ/lượt)</span>
+                            <span>{vnd.format(pkg.amountVnd)}</span>
+                            <small className="pricing-unit-sub">
+                              / {pkg.credits} lượt tải (~{perCredit.toLocaleString("vi-VN")}đ/lượt)
+                            </small>
                           </div>
                         </div>
                         <p className="pricing-card-desc">

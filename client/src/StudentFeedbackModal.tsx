@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { SCHOOL_EXAM_TERM_LABELS, type SchoolExamTermKind } from "./examDates";
 import { formatActionError, toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 export type FeedbackCategory =
   | "wrong_answer"
@@ -93,14 +94,7 @@ export function StudentFeedbackButton({
   const creds = readStoredStudentCreds(accessCode, sessionToken);
   const loggedIn = Boolean(creds.sessionToken || creds.accessCode);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  useEscapeDismiss(open, () => setOpen(false));
 
   const submitMut = useMutation({
     mutationFn: () =>

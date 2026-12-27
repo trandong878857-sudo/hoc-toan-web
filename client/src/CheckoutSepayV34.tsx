@@ -8,6 +8,7 @@ import {
 } from "./LegalFooter";
 import { QrCodeImage } from "./QrCode";
 import { toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")} đ`;
 const BUYER_EMAIL_CACHE_KEY = "ht-showroom-buyer-email";
@@ -1175,6 +1176,7 @@ export function ShowroomQuickCheckoutModalV34({
   onEmailEntered?: (email: string) => void;
   onUnlocked: (claimedSessionToken: string | null, courseId: number) => void;
 }) {
+  useEscapeDismiss(true, onClose);
   const compliance = usePublicComplianceConfig();
   const loggedIn = Boolean(accessCode || sessionToken);
   const [isDuo, setIsDuo] = useState(false);

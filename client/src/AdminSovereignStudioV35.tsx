@@ -7,6 +7,7 @@ import {
   type CheckoutUiClientV36,
 } from "./CheckoutSepayV34";
 import { toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
 
@@ -2990,6 +2991,7 @@ export function OwnerStudioModalDialogV35({
   open: boolean;
   onClose: () => void;
 }) {
+  useEscapeDismiss(open, onClose);
   if (!open) return null;
   return (
     <div

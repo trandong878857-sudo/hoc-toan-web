@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import {
-  openCasioDrawer,
-  sendCasioHighlight,
   setActiveCasioShareContext,
   useCasioEnabled,
   type CasioModel,
@@ -271,6 +269,8 @@ export function CasioPracticeLab({
     setPreferredCasioModel(next);
   }, []);
   const [viewMode, setViewMode] = useState<"fit" | "scroll">("fit");
+  // W9-2 (R41-089): Công tắc "Tự bấm thực hành" cho phép học sinh bấm tự do trên máy ảo 580/880 ngoài kịch bản bước.
+  const [freePracticeMode, setFreePracticeMode] = useState<boolean>(false);
   const [activeCardId, setActiveCardId] = useState<string>("");
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [videoOpenIds, setVideoOpenIds] = useState<Record<string, boolean>>({});
@@ -278,6 +278,7 @@ export function CasioPracticeLab({
   // lại bằng dải phím của đời mới (calculators[activeModel].keys).
   const [guidedCardId, setGuidedCardId] = useState<string>("");
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const prevModelRef = useRef<CasioModel>(model);
   const pendingReplayRef = useRef<{ cardId: string; model: CasioModel } | null>(null);
 
@@ -316,19 +317,16 @@ export function CasioPracticeLab({
   );
 
   // Chuyển tab 580 <-> 880: dải phím/steps/video tự đổi theo
-  // calculators[activeModel]; nếu đã hướng dẫn một bài thì phát highlight
-  // lại trên đời máy mới (máy nhúng nạp lại xong ở onLoad, hoặc hẹn giờ dự phòng).
+  // calculators[activeModel]; nếu đã hướng dẫn một bài (và không ở chế độ Tự bấm thực hành)
+  // thì phát highlight lại trên đời máy mới.
   useEffect(() => {
     if (prevModelRef.current === model) return;
     prevModelRef.current = model;
+    if (freePracticeMode) return;
     const card = cards.find((c) => c.id === guidedCardId);
     if (!card) return;
     const keys = resolveCardKeys(card, model);
     if (keys.length === 0) return;
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      sendCasioHighlight(keys, { model, label: card.title });
-      return;
-    }
     pendingReplayRef.current = { cardId: card.id, model };
     const t = window.setTimeout(() => {
       if (pendingReplayRef.current?.model === model) {
@@ -337,21 +335,31 @@ export function CasioPracticeLab({
       }
     }, 900);
     return () => window.clearTimeout(t);
-  }, [model, cards, guidedCardId, sendHighlightToEmbedded]);
+  }, [model, cards, guidedCardId, freePracticeMode, sendHighlightToEmbedded]);
+
+  const handleToggleFreePractice = () => {
+    setFreePracticeMode((prev) => {
+      const next = !prev;
+      if (next) {
+        postToEmbedded({ bitex: "highlight", id: Date.now(), keys: [] });
+        toast.info(
+          "Đã bật Tự bấm thực hành",
+          `Em có thể bấm tự do trên máy ảo ${model === "880" ? "fx-880BTG" : "fx-580VN X"} ngoài kịch bản từng bước.`,
+        );
+      }
+      return next;
+    });
+  };
 
   const handleGuideCard = (card: PracticeDrillCard) => {
+    setFreePracticeMode(false);
     setActiveCardId(card.id);
     setGuidedCardId(card.id);
     setActiveCasioShareContext({ slug: card.id, title: card.title });
     const activeKeys = resolveCardKeys(card, model);
-    // Nếu màn hình hẹp (< 1024px), mở luôn ngăn kéo CasioDrawer để bấm trực tiếp; trên desktop highlight ngay máy nhúng cạnh bên
+    // W9-2 (R41-088): Không mở CasioDrawer thứ 2 trên /luyen-bam-may; cuộn mượt tới máy ảo nhúng sẵn trên trang và phát đèn dẫn phím.
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      if (activeKeys.length > 0) {
-        sendCasioHighlight(activeKeys, { model, label: card.title });
-      } else {
-        openCasioDrawer({ model });
-      }
-      return;
+      stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
     sendHighlightToEmbedded(activeKeys);
   };
@@ -408,14 +416,6 @@ export function CasioPracticeLab({
               ⚙ Quản lý danh sách bài nền
             </button>
           ) : null}
-          <button
-            type="button"
-            className="secondary"
-            title="Mở máy tính cầm tay ngay trên màn hình (Phím tắt: Alt+C)"
-            onClick={() => openCasioDrawer({ model })}
-          >
-            🧮 Mở máy tính
-          </button>
           <button type="button" className="primary" onClick={onOpenLibrary}>
             <EditableSiteBlock blockKey="casioLabLibraryBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
           </button>
@@ -567,12 +567,10 @@ export function CasioPracticeLab({
                         <b>⚠️ Cảnh báo giới hạn của phép bấm dò:</b>{" "}
                         <MathText>{stripCasioDisclaimerPrefix(card.disclaimerTex || card.disclaimerShort || "")}</MathText>
                       </div>
-                    ) : card.certaintyLevel === "exact" ? (
-                      <p className="casio-lab-exact">✓ Phép tính chính xác chuẩn SGK</p>
                     ) : null}
                     {card.tip ? (
                       <div className="casio-lab-tip">
-                        💡 <MathText>{card.tip}</MathText>
+                        💡 <MathText>{card.tip.replace(/\s*✓\s*Phép tính chính xác chuẩn SGK\.?\s*/gi, " ").trim()}</MathText>
                       </div>
                     ) : null}
                     {revealed && card.expectedTex ? (
@@ -657,7 +655,7 @@ export function CasioPracticeLab({
         </div>
 
         {/* Cột phải (sticky trên Desktop): Máy tính Casio đôi chạy song song trực tiếp */}
-        <aside className="casio-lab-stage" aria-label="Máy tính Casio thực hành trực tiếp">
+        <aside ref={stageRef} className="casio-lab-stage" aria-label="Máy tính Casio thực hành trực tiếp">
           <div className="casio-lab-stage-bar">
             <div className="casio-model-tabs" role="tablist" aria-label="Chọn đời máy Casio thực hành">
               <button
@@ -692,6 +690,16 @@ export function CasioPracticeLab({
             <div className="casio-lab-stage-tools">
               <button
                 type="button"
+                className={`casio-view-chip${freePracticeMode ? " active" : ""}`}
+                aria-pressed={freePracticeMode}
+                data-free-practice-toggle="true"
+                onClick={handleToggleFreePractice}
+                title="Tắt đèn dẫn phím kịch bản để tự bấm thực hành tự do trên máy ảo fx-580VN X & fx-880BTG"
+              >
+                🎹 Tự bấm thực hành
+              </button>
+              <button
+                type="button"
                 className={`casio-view-chip${viewMode === "fit" ? " active" : ""}`}
                 onClick={() => setViewMode("fit")}
                 title="Thu gọn trọn thân máy trong khung nhìn"
@@ -709,7 +717,12 @@ export function CasioPracticeLab({
             </div>
           </div>
 
-          {activeCard ? (
+          {freePracticeMode ? (
+            <div className="casio-lab-stage-now is-free-practice" role="status">
+              <span>Chế độ tự do:</span>{" "}
+              <b>Tự bấm thực hành trên {model === "880" ? "fx-880BTG" : "fx-580VN X"} (không khóa theo kịch bản)</b>
+            </div>
+          ) : activeCard ? (
             <div className="casio-lab-stage-now">
               <span>Đang luyện:</span> <b><MathText>{activeCard.title}</MathText></b>
               {activeStage ? (

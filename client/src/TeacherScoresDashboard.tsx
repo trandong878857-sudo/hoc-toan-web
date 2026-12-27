@@ -376,8 +376,8 @@ export function TeacherScoresDashboard() {
               <span>Hãy thử đổi lớp hoặc xóa từ khóa tìm kiếm phía trên.</span>
             </div>
           ) : viewMode === "row" ? (
-            <div className="bank-flat-table-wrap">
-              <table className="bank-flat-table">
+            <div className="scores-flat-table-wrap">
+              <table className="scores-flat-table">
                 <thead>
                   <tr>
                     <th>Học sinh · Trường &amp; Khối</th>
@@ -397,14 +397,14 @@ export function TeacherScoresDashboard() {
                     return (
                       <tr
                         key={s.id}
-                        className="bank-flat-row"
+                        className="scores-flat-row"
                         onClick={() => setSelectedStudentId(selectedStudentId === s.id ? null : s.id)}
                         style={{ cursor: "pointer" }}
                       >
-                        <td>
+                        <td className="scores-email-cell">
                           <div style={{ display: "grid", gap: 2 }}>
                             <strong>{s.name}</strong>
-                            <small style={{ color: "var(--dim)" }}>
+                            <small className="scores-student-sub" style={{ color: "var(--dim)" }}>
                               {[s.grade ? `Khối ${s.grade}` : "", s.schoolName, s.province]
                                 .filter(Boolean)
                                 .join(" · ") || s.email || "Chưa cập nhật trường"}

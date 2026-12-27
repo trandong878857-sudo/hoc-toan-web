@@ -14,6 +14,7 @@ import { QrCodeImage } from "./QrCode";
 import { useStorefrontUiConfigV35 } from "./storefrontUiConfigV35";
 import { buildCourseSharePath, isCourseShareEnabledClientW7 } from "./sharedFrameRoute";
 import { formatActionError, toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 function copyCourseShareLinkW7(courseId: number, title: string) {
   const origin =
@@ -121,8 +122,8 @@ const COMPASS_GOALS: Array<{ id: TargetFilter; label: string; pillLabel: string 
   { id: "all", label: "Xem toàn bộ các kệ", pillLabel: "Tất cả kệ hàng" },
   { id: "sgk", label: "🏫 Điểm cao Giữa kỳ & Học kỳ trên lớp", pillLabel: "🏫 Học kỳ & SGK 10–11–12" },
   { id: "tn_7plus", label: "🎓 Kho Đề Trường & Sở 2026–2027", pillLabel: "🎓 Tốt nghiệp THPT 2027" },
-  { id: "vact_20", label: "🧭 V-ACT ĐHQG TP.HCM (20 Đề)", pillLabel: "🧭 V-ACT ĐHQG (20 Đề)" },
-  { id: "hsca_10_10", label: "🏛️ Toán Chuyên Biệt H-SCA ĐHSP", pillLabel: "🏛️ H-SCA ĐHSP (20 đề)" },
+  { id: "vact_20", label: "🧭 V-ACT ĐHQG TP.HCM (20 đề)", pillLabel: "🧭 V-ACT ĐHQG (20 đề)" },
+  { id: "hsca_10_10", label: "🏛️ Toán Chuyên Biệt H-SCA ĐHSP (20 đề)", pillLabel: "🏛️ H-SCA ĐHSP (20 đề)" },
   { id: "sat_math", label: "🌎 Digital SAT Math Quốc tế 750+", pillLabel: "🌎 Digital SAT Math" },
 ];
 
@@ -276,6 +277,7 @@ export function StorefrontShowcase({
   } | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<CheckoutTarget | null>(null);
   const [reviewNoticeOpen, setReviewNoticeOpen] = useState(false);
+  useEscapeDismiss(reviewNoticeOpen, () => setReviewNoticeOpen(false));
   // V3.2: commerceMode review khóa MỌI nút mua/QR trên trang chủ qua một cổng chung.
   const openCheckout = (target: CheckoutTarget) => {
     if (commerceMode === "review") {
@@ -800,10 +802,13 @@ export function StorefrontShowcase({
         .sr-grid-4 { display: grid; grid-template-columns: 1fr; gap: 18px; }
         @media (min-width: 900px) { .sr-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .sr-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(292px, 1fr)); gap: 20px; }
-        .sr-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+        .sr-grid-2 { display: grid; grid-template-columns: 1fr; gap: 20px; }
+        @media (min-width: 780px) { .sr-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .sr-grid-free { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
 
         .sr-card { position: relative; background: var(--surface, var(--panel, #ffffff)); border: 1px solid var(--border, rgba(148,163,184,0.28)); border-radius: 24px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 15px; box-shadow: 0 10px 28px rgba(15,23,42,0.04); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease; }
+        .sr-card > :last-child { margin-top: auto; }
+        .sr-nowrap-token { white-space: nowrap; }
         .sr-card:hover { transform: translateY(-4px); box-shadow: 0 16px 38px rgba(15,23,42,0.09); }
         .sr-card.is-hot { border: 2px solid #059669; box-shadow: 0 16px 38px rgba(5,150,105,0.13); }
         .sr-card.is-grade-match { border: 2px solid #2563eb; box-shadow: 0 16px 38px rgba(37,99,235,0.14); }
@@ -927,17 +932,32 @@ export function StorefrontShowcase({
             >
               {uiCfg?.heroBadge?.trim() || "TOÁN LỚP 10 · 11 · 12 & LUYỆN ĐỀ TỐT NGHIỆP · ĐẠI HỌC 2027"}
             </span>
-            <h2
-              style={{
-                margin: 0,
-                fontSize: "clamp(24px, 3.2vw, 36px)",
-                fontWeight: 900,
-                lineHeight: 1.18,
-                letterSpacing: "-0.02em",
-              }}
-            >
-              {uiCfg?.heroTitle?.trim() || "Học chắc từng bài trên lớp. Luyện sát đề mới nhất kỳ thi em chọn."}
-            </h2>
+            {ownerPreview ? (
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: "clamp(24px, 3.2vw, 36px)",
+                  fontWeight: 900,
+                  lineHeight: 1.18,
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                {uiCfg?.heroTitle?.trim() || "Học chắc từng bài trên lớp. Luyện sát đề mới nhất kỳ thi em chọn."}
+              </h2>
+            ) : (
+              <h1
+                className="sr-hero-main-h1"
+                style={{
+                  margin: 0,
+                  fontSize: "clamp(24px, 3.2vw, 36px)",
+                  fontWeight: 900,
+                  lineHeight: 1.18,
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                {uiCfg?.heroTitle?.trim() || "Học chắc từng bài trên lớp. Luyện sát đề mới nhất kỳ thi em chọn."}
+              </h1>
+            )}
             <p style={{ margin: 0, fontSize: 14.5, opacity: 0.84, lineHeight: 1.58 }}>
               {uiCfg?.heroSubtitle?.trim() ||
                 "Học bài bản Toán 10, 11, 12 để đạt điểm cao trên trường, hoặc luyện trực tiếp Đề thi thử Tốt nghiệp các Trường & Sở năm học 2026–2027 (cập nhật liên tục suốt mùa thi), 20 Đề Đánh giá năng lực ĐHQG TP.HCM (V-ACT), Đề Toán ĐH Sư phạm TP.HCM (H-SCA) và Digital SAT Math. Câu dễ có lời giải ngắn đọc hiểu ngay; câu hay gài bẫy có video thầy giảng từng bước."}
@@ -1143,7 +1163,7 @@ export function StorefrontShowcase({
                 </span>
               ) : null}
             </div>
-            <span style={{ fontSize: 12, color: "#bfdbfe", fontWeight: 700 }}>
+            <span style={{ fontSize: 12, color: "#e2e8f0", fontWeight: 700 }}>
               Bấm chọn 1 trong 5 mục tiêu dưới đây trước khi mở vé:
             </span>
           </div>
@@ -1183,7 +1203,7 @@ export function StorefrontShowcase({
               <h2 style={{ margin: 0, fontSize: "clamp(18px, 2.2vw, 23px)", fontWeight: 900, lineHeight: 1.3 }}>
                 {typeof curTwMeta.title === "string" && (curTwMeta.title.includes("$") || curTwMeta.title.includes("\\")) ? <MathText>{curTwMeta.title}</MathText> : curTwMeta.title}
               </h2>
-              <p style={{ margin: 0, fontSize: 13.5, opacity: 0.92, lineHeight: 1.55, maxWidth: 740 }}>
+              <p style={{ margin: 0, fontSize: 13.5, color: "#e2e8f0", lineHeight: 1.55, maxWidth: 740 }}>
                 {curTwMeta.desc}
               </p>
             </div>
@@ -1191,7 +1211,7 @@ export function StorefrontShowcase({
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
               <div style={{ textAlign: "right" }}>
                 {data.tripwireCard.listPriceVnd > data.tripwireCard.priceVnd ? (
-                  <div style={{ fontSize: 12, textDecoration: "line-through", opacity: 0.72 }}>
+                  <div style={{ fontSize: 12, textDecoration: "line-through", color: "#cbd5e1" }}>
                     Giá mở lẻ: {fmtVndPlain(data.tripwireCard.listPriceVnd)}
                   </div>
                 ) : null}
@@ -1324,7 +1344,17 @@ export function StorefrontShowcase({
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.68 }}>{pack.grade}</div>
                     <h3 style={{ margin: 0, fontSize: 17.5, fontWeight: 900, lineHeight: 1.32 }}>
-                      {typeof pack.title === "string" && (pack.title.includes("$") || pack.title.includes("\\")) ? <MathText>{pack.title}</MathText> : pack.title}
+                      {typeof pack.title === "string" && (pack.title.includes("$") || pack.title.includes("\\")) ? (
+                        <MathText>{pack.title}</MathText>
+                      ) : pack.title.includes("(H-SCA 2027)") ? (
+                        <>
+                          {pack.title.split("(H-SCA 2027)")[0]}
+                          <span className="sr-nowrap-token">(H-SCA 2027)</span>
+                          {pack.title.split("(H-SCA 2027)").slice(1).join("(H-SCA 2027)")}
+                        </>
+                      ) : (
+                        pack.title
+                      )}
                     </h3>
 
                     <div className={`sr-audience-box${isVact20 ? " is-emerald" : ""}`}>
@@ -2240,6 +2270,7 @@ export function InstantPreviewDrawer({
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [graded, setGraded] = useState(false);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  useEscapeDismiss(true, onClose);
 
   const data = preview.data as
     | {

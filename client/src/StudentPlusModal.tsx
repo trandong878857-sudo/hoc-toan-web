@@ -15,6 +15,7 @@ import {
   usePublicComplianceConfig,
 } from "./LegalFooter";
 import { formatActionError, toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 const OPEN_EVENT = "ht-open-student-plus";
 
@@ -116,6 +117,8 @@ export function StudentPlusModal({
   const [promoErr, setPromoErr] = useState("");
   const [checkingSepay, setCheckingSepay] = useState(false);
   const pollRef = useRef<number | null>(null);
+
+  useEscapeDismiss(open, () => setOpen(false));
 
   const compliance = usePublicComplianceConfig();
   const statusQuery = useStudentPlusStatus({ sessionToken, accessCode, enabled: Boolean(sessionToken || accessCode) });

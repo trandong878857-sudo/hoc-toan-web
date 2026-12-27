@@ -340,7 +340,15 @@ export default function ExamCountdown({
                 </div>
 
                 <h3 className="ec-card-name">
-                  {entry.name}
+                  {entry.name.includes("(H-SCA 2027)") ? (
+                    <>
+                      {entry.name.split("(H-SCA 2027)")[0]}
+                      <span style={{ whiteSpace: "nowrap" }}>(H-SCA 2027)</span>
+                      {entry.name.split("(H-SCA 2027)").slice(1).join("(H-SCA 2027)")}
+                    </>
+                  ) : (
+                    entry.name
+                  )}
                   {editable && !entry.visible ? (
                     <small className="exam-card-hidden-badge"> (đang ẩn)</small>
                   ) : null}
@@ -417,12 +425,12 @@ export default function ExamCountdown({
           <h3 style={{ margin: 0, fontSize: "clamp(18px, 2.2vw, 23px)", fontWeight: 900, lineHeight: 1.28 }}>
             Nhận Email Nhắc Mở Cổng Đăng Ký V-ACT, H-SCA, SAT &amp; Tốt Nghiệp THPT 2027
           </h3>
-          <p style={{ margin: 0, fontSize: 13.5, opacity: 0.9, lineHeight: 1.55 }}>
+          <p style={{ margin: 0, fontSize: 13.5, color: "#e2e8f0", lineHeight: 1.55 }}>
             Chọn các kỳ thi em dự định tham gia — hệ thống tự động gửi email nhắc <b>trước 3 ngày mở cổng</b>, <b>sáng ngày mở cổng</b>, <b>48 giờ trước khi khóa cổng đóng lệ phí</b> (và báo ngay trong ngày ĐHSP TP.HCM công bố lịch H-SCA chính thức!):
           </p>
 
           <div>
-            <div style={{ fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em", color: "#bfdbfe", marginBottom: 8 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em", color: "#cbd5e1", marginBottom: 8 }}>
               1. Chọn các kỳ thi muốn nhận chuông nhắc ({selectedTracks.length}/4 đã chọn):
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -443,7 +451,7 @@ export default function ExamCountdown({
             </div>
           </div>
 
-          <div style={{ padding: "11px 14px", borderRadius: 14, background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.16)", fontSize: 12.5, lineHeight: 1.48 }}>
+          <div style={{ padding: "11px 14px", borderRadius: 14, background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)", color: "#e2e8f0", fontSize: 12.5, lineHeight: 1.48 }}>
             <b style={{ color: "#fde047" }}>🎁 Gửi kèm ngay trong email xác nhận:</b> Bảng tổng hợp lịch đăng ký + link cổng chính thống 2027 theo kỳ thi em chọn &amp; quyền trải nghiệm 5 câu chốt điểm miễn phí.
           </div>
         </div>

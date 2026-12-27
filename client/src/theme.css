@@ -1152,7 +1152,7 @@ button.lineage-badge:hover { border-color: var(--accent); text-decoration: under
 .watch-done { color: var(--success); font-weight: 800; }
 
 /* Pop-up thông báo (toast) — hiện góc trên phải, tự biến mất, đóng tay được */
-.toast-viewport { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; left: 12px; z-index: 200; display: grid; gap: 10px; pointer-events: none; }
+.toast-viewport { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; left: 12px; z-index: 2500; display: grid; gap: 10px; pointer-events: none; }
 @media (min-width: 700px) { .toast-viewport { left: auto; width: 384px; top: 18px; right: 18px; } }
 .toast-card { position: relative; overflow: hidden; pointer-events: auto; display: flex; gap: 12px; align-items: flex-start; padding: 14px 14px 17px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 18px 44px color-mix(in srgb, var(--text) 24%, transparent), 0 4px 12px color-mix(in srgb, var(--text) 12%, transparent); }
 .toast-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-weight: 900; font-size: 1rem; line-height: 1; }
@@ -1302,11 +1302,11 @@ button.answer-row:hover { border-color: var(--success); }
   .bank-filters.wide { grid-template-columns: repeat(4, minmax(150px, 1fr)); }
   .bank-filters.wide > input { grid-column: span 2; }
 }
-.question-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
-@media (min-width: 700px) { .question-summary { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
-.question-summary > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); display: grid; gap: 1px; }
-.question-summary span { color: var(--dim); font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
-.question-summary strong { font-size: 1.35rem; color: var(--success); line-height: 1.1; }
+.question-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px; margin-bottom: 16px; }
+@media (min-width: 700px) { .question-summary { grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); } }
+.question-summary > div { min-width: 0; padding: 10px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); display: grid; gap: 2px; overflow: hidden; }
+.question-summary span { color: var(--dim); font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; overflow-wrap: anywhere; }
+.question-summary strong { font-size: clamp(0.96rem, 1.3vw, 1.26rem); color: var(--success); line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .consistency-panel { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); padding: 14px; margin-bottom: 16px; display: grid; gap: 12px; }
 .consistency-head { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-start; justify-content: space-between; }
 .consistency-head > div { display: grid; gap: 4px; max-width: 72ch; }
@@ -1796,15 +1796,15 @@ button.answer-row:hover { border-color: var(--success); }
   .teacher-layout.teacher-layout--wide { grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
   .teacher-layout.teacher-layout--wide .teacher-rail-right { display: none; }
   .teacher-nav { grid-template-columns: 1fr; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; }
-  .teacher-rail-right { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; }
+  .teacher-rail-right { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding-right: 2px; padding-top: 40px; }
   .teacher-rail-collapse-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     width: 100%;
-    padding: 6px 10px;
-    margin: -10px 0 2px;
+    padding: 7px 10px;
+    margin: 0 0 6px;
     border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface-2);
@@ -3409,8 +3409,8 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 /* Menu Đăng nhập/Đăng ký sổ xuống + cổng đối xứng (Alpha 13/12). */
 .public-auth-menu { position: relative; flex: 0 1 auto; min-width: 0; }
 .public-login-button { display: inline-flex; align-items: center; gap: 5px; }
-.public-auth-dropdown { position: absolute; top: calc(100% + 8px); left: 0; z-index: 80; min-width: 168px; padding: 6px; display: grid; gap: 2px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
-.public-auth-dropdown button { border: 0; background: transparent; color: var(--text); text-align: left; padding: 11px 12px; border-radius: 8px; font-weight: 750; cursor: pointer; }
+.public-auth-dropdown { position: absolute; top: calc(100% + 8px); right: 0; left: auto; z-index: 80; min-width: 224px; padding: 6px; display: grid; gap: 2px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
+.public-auth-dropdown button { border: 0; background: transparent; color: var(--text); text-align: left; padding: 11px 12px; border-radius: 8px; font-weight: 750; cursor: pointer; white-space: nowrap; }
 .public-auth-dropdown button:hover, .public-auth-dropdown button:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
 .gate-title { margin: 0 0 14px; font-size: 1.45rem; line-height: 1.2; }
 .auth-audience-tabs { margin-bottom: 16px; }
@@ -8020,12 +8020,15 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
 }
 .pricing-badge {
   display: inline-block;
-  font-size: 0.74rem;
+  max-width: 100%;
+  font-size: 0.72rem;
   font-weight: 800;
   padding: 3px 9px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   color: var(--accent);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .pricing-badge-free {
   background: color-mix(in srgb, #10b981 14%, var(--surface));
@@ -8035,14 +8038,36 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   color: #6ee7b7;
 }
 .pricing-amount {
-  font-size: 1.48rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: 1.42rem;
   font-weight: 850;
   color: var(--accent);
+  line-height: 1.25;
 }
 .pricing-amount span {
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--dim);
+}
+.pricing-amount > span:first-child {
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+.pricing-unit-sub {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--dim);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.pricing-card-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 .pricing-card-desc {
   margin: 0;
@@ -11734,4 +11759,189 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   color: var(--dim);
   font-size: 0.78rem;
   line-height: 1.4;
+}
+
+/* ===== W9-2: Phòng bấm máy Casio — chống dính chip, mở rộng tiêu đề & dịch pill thu gọn ===== */
+.casio-lab-stage-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.casio-view-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.casio-view-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.casio-view-chip.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.casio-lab-stage-now {
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.casio-lab-stage-now b {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+}
+.casio-lab-stage-now.is-free-practice {
+  background: color-mix(in srgb, #10b981 10%, var(--surface));
+  color: var(--text);
+}
+/* Dịch chip thu gọn fx-580VN X sang góc phải đáy để không bao giờ đè lên nút Hướng dẫn bấm máy ở cột trái */
+.casio-minimized-pill {
+  left: auto !important;
+  right: 16px !important;
+  bottom: 72px !important;
+  z-index: 95;
+}
+@media (min-width: 1024px) {
+  .casio-minimized-pill {
+    right: 20px !important;
+    bottom: 20px !important;
+  }
+}
+
+/* ===== W9-3: Bảng Điểm số 8-9 cột tách class riêng chống đè chữ ===== */
+.scores-flat-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.scores-flat-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.scores-flat-table th,
+.scores-flat-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.scores-flat-table th {
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--dim);
+  background: var(--surface-2);
+}
+.scores-flat-row:hover {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+.scores-email-cell {
+  max-width: 240px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.scores-student-sub {
+  display: block;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ===== W9-4: Header Mặt tiền hiển thị phiên Học sinh đang đăng nhập ===== */
+.ph-student-session-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
+}
+.ph-student-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.82rem;
+  font-weight: 850;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ph-student-name {
+  font-size: 0.86rem;
+  font-weight: 750;
+  color: var(--text);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-student-portal-btn,
+.ph-student-logout-btn {
+  padding: 6px 10px !important;
+  min-height: 34px !important;
+  font-size: 0.8rem !important;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .ph-student-name { max-width: 96px; font-size: 0.78rem; }
+  .ph-student-logout-btn { padding: 5px 8px !important; font-size: 0.74rem !important; }
+}
+
+/* ===== W9-5: Nút Quay lại thư viện ở /thi/..., nới rộng select/input & đa khổ 1440/390/360/zoom 200% ===== */
+.exam-link-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.exam-link-brand-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.exam-back-library-btn {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.bank-filters.wide select,
+.bank-filters.wide input[type="search"],
+.bank-filters.wide input:not([type]) {
+  min-width: 168px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 640px) {
+  .bank-filters.wide select,
+  .bank-filters.wide input {
+    min-width: 0;
+    width: 100%;
+  }
+  .public-auth-dropdown {
+    min-width: 212px;
+    max-width: calc(100vw - 24px);
+  }
 }

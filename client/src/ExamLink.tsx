@@ -1029,7 +1029,28 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
 
   // ===== Các màn hình theo trạng thái =====
   const shell = (children: ReactNode) => <div className="exam-link"><div className="exam-link-inner">{children}</div></div>;
-  const brand = <header className="exam-link-brand"><span className="public-logo" aria-hidden="true">∑</span><span>Học Gì Học Đi</span><b>Thi trực tuyến</b></header>;
+  const handleBackToLibrary = () => {
+    if (attempt && !result) {
+      if (!window.confirm("Em đang làm bài dở — đáp án đã tự lưu, em có muốn quay lại Thư viện đề thi không?")) return;
+    }
+    window.location.assign("/?library=1");
+  };
+  const brand = (
+    <header className="exam-link-brand">
+      <div className="exam-link-brand-id">
+        <span className="public-logo" aria-hidden="true">∑</span>
+        <span>Học Gì Học Đi</span>
+        <b>Thi trực tuyến</b>
+      </div>
+      <button
+        type="button"
+        className="secondary exam-back-library-btn"
+        onClick={handleBackToLibrary}
+      >
+        ← Quay lại thư viện
+      </button>
+    </header>
+  );
 
   if (info.isPending || teacherIdentity.isPending || studentInfoPending) return shell(<>{brand}<div className="loading">Đang mở đề thi…</div></>);
   if (info.error || !info.data?.found) return shell(<>{brand}<section className="exam-link-card"><h1>Link thi không đúng</h1><p>Link thi này không tồn tại hoặc đã bị gỡ. Hãy kiểm tra lại link giáo viên đã gửi, hoặc liên hệ giáo viên để nhận link mới.</p></section></>);

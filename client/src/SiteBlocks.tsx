@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { EXAM_COUNTDOWN_ENTRIES } from "./examDates";
 import { formatActionError, toast } from "./Toast";
+import { useEscapeDismiss } from "./useEscapeDismiss";
 
 export type SiteBlockKey =
   | "heroSection"
@@ -687,27 +688,11 @@ export function OwnerSiteBlocksVisibilityDrawer({
   const blocks = siteQuery.data?.blocks;
   const [confirmHideKey, setConfirmHideKey] = useState<SiteBlockKey | null>(null);
   const [lastHidden, setLastHidden] = useState<{ key: SiteBlockKey; value: string; label: string } | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
 
+  useEscapeDismiss(open, onClose);
   useEffect(() => {
-    if (open) {
-      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-      };
-      window.addEventListener("keydown", onKeyDown);
-      return () => window.removeEventListener("keydown", onKeyDown);
-    }
-    setConfirmHideKey(null);
-    if (openerRef.current && document.contains(openerRef.current)) {
-      openerRef.current.focus();
-      openerRef.current = null;
-    }
-    return undefined;
-  }, [open, onClose]);
+    if (!open) setConfirmHideKey(null);
+  }, [open]);
 
   const toggleBlock = useMutation({
     mutationFn: (args: { key: SiteBlockKey; value: string; visible: boolean }) => siteApi.saveSiteBlock(args),
