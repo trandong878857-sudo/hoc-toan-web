@@ -70,6 +70,7 @@ export interface BlobClient {
   delete(key: string): Promise<void>;
   head(key: string): Promise<BlobMetadata | null>;
   list(prefix?: string): Promise<BlobMetadata[]>;
+  signPathQuery?(key: string, expiresInSeconds?: number): string;
 }
 
 export interface InferenceClient {

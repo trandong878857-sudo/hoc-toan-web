@@ -275,21 +275,15 @@ export function rewriteCasioIndexHtml(
   html.ht-mode-scroll .key {
     touch-action: pan-y !important;
   }
-  /* Đệm nhận chạm vô hình mở rộng lên vùng nhãn SHIFT/ALPHA ngay trên mỗi phím mà không đổi giao diện 1px nào */
+  /* K4-1: Giữ vùng nhận chạm khớp chính xác hình học từng phím .key — không dùng ::after âm làm chồng lấn sang phím bên cạnh */
   .calculator .key,
   .device .key {
     -webkit-tap-highlight-color: transparent !important;
   }
   .calculator .key::after,
   .device .key::after {
-    content: "";
-    position: absolute;
-    top: -38%;
-    bottom: -14%;
-    left: -9%;
-    right: -9%;
-    background: transparent;
-    pointer-events: auto;
+    content: none !important;
+    pointer-events: none !important;
   }
 </style>
 <script id="ht-casio-patch-script">
@@ -438,6 +432,13 @@ export function rewriteCasioIndexHtml(
 
   var dispatchingFitResize = false;
 
+  function getReadyViewportWidth() {
+    var docW = (document.documentElement && document.documentElement.clientWidth) || 0;
+    var bodyW = (document.body && document.body.clientWidth) || 0;
+    var winW = window.innerWidth || 0;
+    return Math.max(docW, bodyW, winW);
+  }
+
   function applyViewMode(mode, zoom) {
     currentMode = mode === 'scroll' ? 'scroll' : 'fit';
     var z = typeof zoom === 'number' && Number.isFinite(zoom) ? Math.max(0.75, Math.min(1.5, zoom)) : 1;
@@ -446,6 +447,13 @@ export function rewriteCasioIndexHtml(
     document.documentElement.style.setProperty('--hg-zoom', String(z));
     document.documentElement.classList.toggle('ht-mode-fit', currentMode === 'fit');
     document.documentElement.classList.toggle('ht-mode-scroll', currentMode === 'scroll');
+
+    // Chống lỗi 0px ResizeObserver: chỉ tính toán khung thân máy khi container đã đạt clientWidth >= 240px
+    var readyW = getReadyViewportWidth();
+    if (readyW < 240) {
+      updateMiniBarVisibility();
+      return;
+    }
 
     var stageEl = document.querySelector('#device-stage');
     if (stageEl) {
@@ -472,12 +480,14 @@ export function rewriteCasioIndexHtml(
         : function (fn) { return setTimeout(fn, 16); };
       scheduleRaf(function () {
         if (currentMode !== 'fit') return;
+        if (getReadyViewportWidth() < 240) return;
         var target = getFitEl();
         if (!target) return;
+        target.style.transformOrigin = 'top center';
         var rect = target.getBoundingClientRect();
-        var vw = Math.max(180, window.innerWidth - 6);
+        var vw = Math.max(232, getReadyViewportWidth() - 6);
         var vh = Math.max(240, window.innerHeight - 6);
-        if (rect.width > 0 && rect.height > vh) {
+        if (rect.width > 0 && rect.height > 0 && (rect.height > vh || rect.width > vw)) {
           var s = Math.min(vw / rect.width, vh / rect.height, 1);
           if (s < 0.995) {
             target.style.transform = 'scale(' + s.toFixed(4) + ')';
@@ -491,19 +501,31 @@ export function rewriteCasioIndexHtml(
 
   window.addEventListener('resize', function () {
     if (dispatchingFitResize) return;
+    if (getReadyViewportWidth() < 240) return;
     if (currentMode === 'fit') applyViewMode('fit', 1);
   });
 
-  // --- 3b) Xử lý cảm ứng V2: chống nhảy 2 số Android WebView & đón vùng nhãn SHIFT/ALPHA cho phím hàm nhỏ ---
+  // --- 3b) Xử lý cảm ứng V3 (K4): khóa top-center, kích hoạt phím + rung Haptics ngay tại pointerdown (khử dội 35ms) ---
   (function installHtCasioTouchFixV2() {
     if (window.__htCasioTouchFixV2) return;
     window.__htCasioTouchFixV2 = true;
 
     var activePointers = new Set();
-    var press = null; // { id, key, startX, startY, scrolled }
+    var press = null; // { id, key, startX, startY, scrolled, firedOnDown }
     var lastTouchAt = -1e9;
     var lastSyntheticDispatchAt = -1e9;
     var lastSyntheticKey = null;
+    var dispatchingProxyClick = false;
+    var DEBOUNCE_MS = 35;
+
+    function notifyRnHaptic(keyEl) {
+      try {
+        if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+          var label = (keyEl && (keyEl.getAttribute('data-key') || keyEl.id || keyEl.textContent || '')).trim().slice(0, 24);
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CASIO_KEY', key: label }));
+        }
+      } catch (err) {}
+    }
 
     function getKeypadEl() {
       return document.getElementById('keypad') || document.querySelector('.keypad');
@@ -596,7 +618,8 @@ export function rewriteCasioIndexHtml(
 
     window.addEventListener('pointerdown', function (e) {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-      lastTouchAt = performance.now();
+      var now = performance.now();
+      lastTouchAt = now;
       activePointers.add(e.pointerId);
       if (activePointers.size > 1) {
         clearPress();
@@ -605,17 +628,36 @@ export function rewriteCasioIndexHtml(
       var key = resolveKeypadKey(e.clientX, e.clientY, e.target);
       if (!key) return;
 
-      if (!isScrollMode()) {
+      var scrollMode = isScrollMode();
+      if (!scrollMode) {
         e.preventDefault();
       }
       e.stopImmediatePropagation();
+
+      var firedOnDown = false;
+      if (!scrollMode) {
+        if (now - lastSyntheticDispatchAt < DEBOUNCE_MS) {
+          return;
+        }
+        lastSyntheticDispatchAt = now;
+        lastSyntheticKey = key;
+        firedOnDown = true;
+        notifyRnHaptic(key);
+        dispatchingProxyClick = true;
+        try {
+          key.click();
+        } finally {
+          dispatchingProxyClick = false;
+        }
+      }
 
       press = {
         id: e.pointerId,
         key: key,
         startX: e.clientX,
         startY: e.clientY,
-        scrolled: false
+        scrolled: false,
+        firedOnDown: firedOnDown
       };
       key.classList.add('touch-pressed');
     }, { capture: true, passive: false });
@@ -646,16 +688,22 @@ export function rewriteCasioIndexHtml(
 
       if (!press || press.id !== e.pointerId) return;
       var p = press;
-      var accept = !p.scrolled && !isDialogOpen() && staysWithinSlop(p, e.clientX, e.clientY);
+      var accept = !p.firedOnDown && !p.scrolled && !isDialogOpen() && staysWithinSlop(p, e.clientX, e.clientY);
       clearPress();
 
       e.preventDefault();
       e.stopImmediatePropagation();
 
-      if (accept) {
+      if (accept && (now - lastSyntheticDispatchAt) >= DEBOUNCE_MS) {
         lastSyntheticDispatchAt = now;
         lastSyntheticKey = p.key;
-        p.key.click(); // e.isTrusted === false -> chạy đúng 1 lần qua toàn bộ pipeline phím / SHIFT / ALPHA / đèn dẫn phím
+        notifyRnHaptic(p.key);
+        dispatchingProxyClick = true;
+        try {
+          p.key.click(); // e.isTrusted === false -> chạy đúng 1 lần qua toàn bộ pipeline phím / SHIFT / ALPHA / đèn dẫn phím
+        } finally {
+          dispatchingProxyClick = false;
+        }
       }
     }, { capture: true, passive: false });
 
@@ -686,6 +734,7 @@ export function rewriteCasioIndexHtml(
 
     // Chặn tuyệt đối click gốc thừa của Android WebView (e.isTrusted === true) theo đồng hồ đơn nhất performance.now()
     window.addEventListener('click', function (e) {
+      if (dispatchingProxyClick) return;
       var now = performance.now();
       var key = (e.target && e.target.closest ? e.target.closest('.key') : null) || resolveKeypadKey(e.clientX, e.clientY, e.target);
       if (!key) return;
@@ -697,7 +746,7 @@ export function rewriteCasioIndexHtml(
           e.stopImmediatePropagation();
           return;
         }
-      } else if (key === lastSyntheticKey && (now - lastSyntheticDispatchAt) > 1 && (now - lastSyntheticDispatchAt) < 35) {
+      } else if (key === lastSyntheticKey && (now - lastSyntheticDispatchAt) < DEBOUNCE_MS) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -721,12 +770,40 @@ export function rewriteCasioIndexHtml(
   window.addEventListener('blur', function () { notifyFocus(false); });
   document.addEventListener('pointerdown', function () { notifyFocus(true); }, true);
 
+  function scheduleApplyViewMode(mode, zoom) {
+    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (fn) { return setTimeout(fn, 16); };
+    raf(function () {
+      applyViewMode(mode, zoom);
+    });
+  }
+
+  if (typeof ResizeObserver === 'function' && document.documentElement) {
+    try {
+      var roReady = false;
+      var ro = new ResizeObserver(function () {
+        if (dispatchingFitResize) return;
+        var w = getReadyViewportWidth();
+        if (w < 240) {
+          roReady = false;
+          return;
+        }
+        if (!roReady || currentMode === 'fit') {
+          roReady = true;
+          scheduleApplyViewMode(currentMode, currentZoom);
+        }
+      });
+      ro.observe(document.documentElement);
+    } catch (e) {}
+  }
+
   window.addEventListener('message', function (ev) {
     if (ev.source !== window.parent) return;
     var d = ev.data;
     if (!d || typeof d !== 'object') return;
-    if (d.hocgihocdi === 'setViewMode') {
-      applyViewMode(d.mode === 'scroll' ? 'scroll' : 'fit', typeof d.zoom === 'number' ? d.zoom : 1);
+    if (d.hocgihocdi === 'setViewMode' || d.hocgihocdi === 'forceResize') {
+      var nextMode = d.mode === 'scroll' ? 'scroll' : (d.mode === 'fit' ? 'fit' : currentMode);
+      var nextZoom = typeof d.zoom === 'number' ? d.zoom : currentZoom;
+      scheduleApplyViewMode(nextMode, nextZoom);
     } else if (d.hocgihocdi === 'blurSelf') {
       try {
         if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -736,19 +813,19 @@ export function rewriteCasioIndexHtml(
       } catch (e) {}
       notifyFocus(false);
     } else if (d.bitex === 'ht-view') {
-      if (d.mode === 'fit') applyViewMode('fit', 1);
-      else if (d.mode === '115') applyViewMode('scroll', 1.15);
-      else applyViewMode('scroll', 1);
+      if (d.mode === 'fit') scheduleApplyViewMode('fit', 1);
+      else if (d.mode === '115') scheduleApplyViewMode('scroll', 1.15);
+      else scheduleApplyViewMode('scroll', 1);
     }
   });
 
-  // Mặc định ban đầu: chế độ Fit vừa khít khung
+  // Mặc định ban đầu: chế độ Fit vừa khít khung (chỉ chạy khi clientWidth >= 240)
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
-      setTimeout(function () { applyViewMode(currentMode, currentZoom); }, 80);
+      setTimeout(function () { scheduleApplyViewMode(currentMode, currentZoom); }, 80);
     });
   } else {
-    setTimeout(function () { applyViewMode(currentMode, currentZoom); }, 80);
+    setTimeout(function () { scheduleApplyViewMode(currentMode, currentZoom); }, 80);
   }
 })();
 </script>`;

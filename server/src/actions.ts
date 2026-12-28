@@ -10701,13 +10701,32 @@ const normalizeVideoStreamUrlV37 = (rawUrl: string | null | undefined): string |
   if (dm) {
     return `/api/media/drive-mp4/${dm[1]}`;
   }
-  if (/^(?:blobs\/)?casio-videos\/[A-Za-z0-9._-]+\.mp4$/i.test(s)) {
-    return `/casio-videos/${s.split("/").pop()}`;
+  if (/^\/?(?:blobs\/)?casio-videos\/[A-Za-z0-9._-]+\.mp4(?:\?.*)?$/i.test(s)) {
+    const [pathPart, queryPart] = s.split("?");
+    const baseName = pathPart!.split("/").pop();
+    return baseName ? `/casio-videos/${baseName}${queryPart ? `?${queryPart}` : ""}` : s;
   }
   if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/i.test(s)) {
     return `/casio-videos/${s}`;
   }
   return s;
+};
+
+const signCasioStreamUrlForViewer = (
+  blobs: { signPathQuery?: (key: string, expiresInSeconds?: number) => string } | undefined,
+  rawUrl: string | null | undefined,
+  accessTier: CasioAccessTier | string,
+): string | null => {
+  const normalized = normalizeVideoStreamUrlV37(rawUrl);
+  if (!normalized) return null;
+  if (accessTier === "storefront") return normalized;
+  if (!normalized.startsWith("/casio-videos/") || normalized.includes("sig=")) return normalized;
+  if (typeof blobs?.signPathQuery !== "function") return normalized;
+  const [pathPart, existingQuery] = normalized.split("?");
+  const fileName = pathPart?.slice("/casio-videos/".length) ?? "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/i.test(fileName)) return normalized;
+  const sigQuery = blobs.signPathQuery(`casio-videos/${fileName}`, 7200);
+  return `${pathPart}?${existingQuery ? `${existingQuery}&` : ""}${sigQuery}`;
 };
 
 const safeIsoDateV37 = (rawVal: unknown): string => {
@@ -20182,7 +20201,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         }).from(schema.solutionVideos).where(inArray(schema.solutionVideos.id, linkedSolVideoIds));
         for (const v of linkedRows) {
           const url = v.videoBlobKey
-            ? await ctx.blobs.getUrl(v.videoBlobKey, { public: true }).catch(() => v.videoUrl?.trim() ?? "")
+            ? await ctx.blobs.getUrl(v.videoBlobKey, { expiresInSeconds: 7200 }).catch(() => v.videoUrl?.trim() ?? "")
             : (v.videoUrl?.trim() ?? "");
           if (url) linkedVideoUrlById.set(v.id, url);
         }
@@ -20232,8 +20251,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           unlockedCodesToday: unlockedCasioToday,
         });
 
-        const video580Url = access.locked ? null : rawVideo580Url;
-        const video880Url = access.locked ? null : rawVideo880Url;
+        const video580Url = access.locked ? null : signCasioStreamUrlForViewer(ctx.blobs, rawVideo580Url, accessTier);
+        const video880Url = access.locked ? null : signCasioStreamUrlForViewer(ctx.blobs, rawVideo880Url, accessTier);
         if (video580Url) casioClipCount += 1;
         if (video880Url) casioClipCount += 1;
         const steps580Tex = access.locked
@@ -30289,7 +30308,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           let resolvedUrl = v.videoUrl?.trim() || null;
           if (!resolvedUrl && v.videoBlobKey) {
             try {
-              resolvedUrl = await ctx.blobs.getUrl(v.videoBlobKey, { public: true });
+              resolvedUrl = await ctx.blobs.getUrl(v.videoBlobKey, { expiresInSeconds: 7200 });
             } catch {
               resolvedUrl = null;
             }
@@ -30357,6 +30376,28 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             chapterTitle: row.chapterTitle,
             topic: row.topic,
           });
+          const signedVideoUrl = access.locked
+            ? null
+            : signCasioStreamUrlForViewer(ctx.blobs, video?.url ?? (row.videoUrl || null), accessTier);
+          let normalizedCalculatorsJson = "{}";
+          if (!access.locked && row.calculatorsJson) {
+            try {
+              const parsed = JSON.parse(row.calculatorsJson) as Record<string, { videoUrl?: unknown } | null>;
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                for (const calcKey of ["fx580vnx", "fx880btg"] as const) {
+                  const entry = parsed[calcKey];
+                  if (entry && typeof entry === "object" && typeof entry.videoUrl === "string" && entry.videoUrl.trim()) {
+                    entry.videoUrl = signCasioStreamUrlForViewer(ctx.blobs, entry.videoUrl, accessTier) ?? entry.videoUrl;
+                  }
+                }
+                normalizedCalculatorsJson = JSON.stringify(parsed);
+              } else {
+                normalizedCalculatorsJson = row.calculatorsJson;
+              }
+            } catch {
+              normalizedCalculatorsJson = row.calculatorsJson;
+            }
+          }
           return {
             id: row.id,
             code: row.code,
@@ -30373,7 +30414,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             tipTex: access.locked ? "" : row.tipTex,
             videoId: access.locked ? null : (row.videoId ?? null),
             videoTitle: access.locked ? null : (video?.title ?? null),
-            videoUrl: access.locked ? null : (video?.url ?? (row.videoUrl || null)),
+            videoUrl: signedVideoUrl,
             showOnStorefront: accessTier === "storefront",
             accessTier,
             chapterNumber: inferredChapter,
@@ -30392,7 +30433,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             durationSec: row.durationSec, sampleQuestionExternalCode: row.sampleQuestionExternalCode,
             sampleBankQuestionId: row.sampleBankQuestionId, isActive: row.isActive,
             storefrontFeatured: accessTier === "storefront",
-            calculatorsJson: access.locked ? "{}" : row.calculatorsJson,
+            calculatorsJson: normalizedCalculatorsJson,
             samplePromptTex: row.sampleBankQuestionId !== null ? (sampleById.get(row.sampleBankQuestionId)?.promptTex ?? "") : "",
             sampleOptions: row.sampleBankQuestionId !== null && sampleById.get(row.sampleBankQuestionId) ? safeStringArray(sampleById.get(row.sampleBankQuestionId)!.optionsJson) : [],
             sampleQuestionType: row.sampleBankQuestionId !== null ? (sampleById.get(row.sampleBankQuestionId)?.questionType ?? "") : "",
@@ -31275,7 +31316,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
 
-      return resolveSharedFrame(
+      const frame = await resolveSharedFrame(
         db,
         viewerRole,
         {
@@ -31289,6 +31330,16 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           unlockedCasioCodes,
         },
       );
+      if (frame.found && frame.unlocked) {
+        const tierKey = frame.tier === "public" ? "storefront" : frame.tier;
+        if (frame.videoUrl580) {
+          frame.videoUrl580 = signCasioStreamUrlForViewer(ctx.blobs, frame.videoUrl580, tierKey) ?? frame.videoUrl580;
+        }
+        if (frame.videoUrl880) {
+          frame.videoUrl880 = signCasioStreamUrlForViewer(ctx.blobs, frame.videoUrl880, tierKey) ?? frame.videoUrl880;
+        }
+      }
+      return frame;
     },
   }),
 
@@ -32056,7 +32107,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           for (const v of vRows) {
             let u = v.videoUrl?.trim() || null;
             if (!u && v.videoBlobKey) {
-              try { u = await ctx.blobs.getUrl(v.videoBlobKey, { public: true }); } catch { u = null; }
+              try { u = await ctx.blobs.getUrl(v.videoBlobKey, { expiresInSeconds: 7200 }); } catch { u = null; }
             }
             linkedVidMap.set(v.id, u);
           }
@@ -32098,9 +32149,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           }
           const linkedUrl = row.videoId ? (linkedVidMap.get(row.videoId) ?? null) : null;
           const fallbackUrl = row.videoUrl?.trim() || linkedUrl || null;
-          const raw580Url = calcs.fx580vnx?.videoUrl?.trim() || fallbackUrl;
-          const raw880Url = calcs.fx880btg?.videoUrl?.trim() || fallbackUrl;
+          const raw580Url = normalizeVideoStreamUrlV37(calcs.fx580vnx?.videoUrl?.trim() || fallbackUrl);
+          const raw880Url = normalizeVideoStreamUrlV37(calcs.fx880btg?.videoUrl?.trim() || fallbackUrl);
           if (!raw580Url && !raw880Url) continue;
+          const signed580Url = access.locked ? null : signCasioStreamUrlForViewer(ctx.blobs, raw580Url, accessTier);
+          const signed880Url = access.locked ? null : signCasioStreamUrlForViewer(ctx.blobs, raw880Url, accessTier);
 
           const key = `casio_skill:${row.id}`;
           const mark = myMarkMap.get(key);
@@ -32142,9 +32195,9 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               subtitle: subtitleParts.join(" · "),
               grade: inferredGradeNum > 0 ? String(inferredGradeNum) : "",
               reasonTag: ranked.reasonTag,
-              videoUrl: access.locked ? null : (raw580Url || raw880Url),
-              video580Url: access.locked ? null : raw580Url,
-              video880Url: access.locked ? null : raw880Url,
+              videoUrl: signed580Url || signed880Url,
+              video580Url: signed580Url,
+              video880Url: signed880Url,
               steps580Tex,
               steps880Tex,
               keys580,
@@ -32362,18 +32415,21 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const sliced = candidates.slice(args.cursor, args.cursor + args.limit);
       const nextCursor = args.cursor + sliced.length < totalCount ? args.cursor + sliced.length : null;
 
-      // Resolve __BLOB__: URL cho đúng các item trên trang hiện tại
+      // Resolve __BLOB__: URL cho đúng các item trên trang hiện tại (ký URL hết hạn 7200s cho blob riêng tư để không bị 403 đen hình)
       const items = await Promise.all(
         sliced.map(async ({ item }) => {
           if (item.videoUrl?.startsWith("__BLOB__:")) {
             const blobKey = item.videoUrl.slice("__BLOB__:".length);
             let resolved: string | null = null;
             try {
-              resolved = await ctx.blobs.getUrl(blobKey, { public: true });
+              resolved = await ctx.blobs.getUrl(blobKey, { expiresInSeconds: 7200 });
             } catch {
               resolved = null;
             }
-            return { ...item, videoUrl: resolved };
+            return { ...item, videoUrl: normalizeVideoStreamUrlV37(resolved) ?? resolved };
+          }
+          if (item.videoUrl && item.category === "lesson") {
+            return { ...item, videoUrl: normalizeVideoStreamUrlV37(item.videoUrl) ?? item.videoUrl };
           }
           return item;
         }),

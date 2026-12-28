@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { normalizeFormulaSummaryTex } from "./AdaptiveWrongHelp";
@@ -322,6 +322,10 @@ export function QuickAskTab({
   const apiAudioMimeRef = useRef<"audio/webm" | "audio/mp4" | "audio/ogg">("audio/webm");
 
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const [mobileViewportH, setMobileViewportH] = useState<number | null>(null);
+  const [mobileViewportTop, setMobileViewportTop] = useState<number>(0);
+  const [mobileKbOpen, setMobileKbOpen] = useState<boolean>(false);
 
   // Giữ khung cuộn gốc [data-generated-space-root] không bao giờ bị đẩy quá giới hạn
   // tạo khoảng trống xanh nhạt trên iOS Safari khi bàn phím ảo bật/tắt.
@@ -334,6 +338,48 @@ export function QuickAskTab({
       root.scrollTop = maxTop;
     }
   };
+
+  const scrollFeedToBottom = useCallback(() => {
+    window.setTimeout(() => {
+      const feed = feedRef.current;
+      if (feed) {
+        feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+      }
+      clampOuterScrollRoot();
+    }, 80);
+  }, []);
+
+  // K4-2: Lắng nghe visualViewport trên mobile web để ghim khung chat & co vùng tin nhắn nằm trọn phía trên bàn phím ảo
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (window.innerWidth > 768) {
+        setMobileViewportH(null);
+        setMobileViewportTop(0);
+        setMobileKbOpen(false);
+        return;
+      }
+      const h = Math.round(vv.height);
+      const top = Math.max(0, Math.round(vv.offsetTop || 0));
+      const kbLikelyOpen = window.innerHeight - vv.height > 90;
+      setMobileViewportH(h > 200 ? h : null);
+      setMobileViewportTop(kbLikelyOpen ? top : 0);
+      setMobileKbOpen(kbLikelyOpen);
+      if (kbLikelyOpen) {
+        const feed = feedRef.current;
+        if (feed) {
+          feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+        }
+      }
+    };
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    return () => {
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
+    };
+  }, []);
 
   useEffect(() => {
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
@@ -550,8 +596,19 @@ export function QuickAskTab({
   const isFreeExhausted = quota?.reason === "NEED_PLUS_UPGRADE";
   const isPlusCap = quota?.reason === "PLUS_DAILY_CAP";
 
+  const shellStyle = mobileViewportH
+    ? ({
+        ["--qa-vvh" as string]: `${mobileViewportH}px`,
+        ["--qa-vv-top" as string]: `${mobileViewportTop}px`,
+      } as CSSProperties)
+    : undefined;
+
   return (
-    <section className="quick-ask-shell" aria-label="Hỏi liền — Gia sư Toán AI">
+    <section
+      className={`quick-ask-shell${mobileKbOpen ? " is-kb-open" : ""}`}
+      style={shellStyle}
+      aria-label="Hỏi liền — Gia sư Toán AI"
+    >
       <header className="quick-ask-header">
         <div className="quick-ask-title-block">
           <div className="quick-ask-title-row">
@@ -729,7 +786,7 @@ export function QuickAskTab({
       </div>
 
       {/* Thanh soạn thảo 3 đầu vào: Chữ · Ảnh (bắt buộc cắt 1 câu) · Ghi âm ≤ 30s */}
-      <div className="quick-ask-composer"><div className="quick-ask-mode-strip" role="tablist" aria-label="Chọn mục đích hỏi để AI trả lời chuẩn xác nhất">{QUICK_ASK_MODE_CHIPS.map((chip) => (<button key={chip.key} type="button" role="tab" aria-selected={askMode === chip.key} className={`quick-ask-mode-chip${askMode === chip.key ? " active" : ""}`} onClick={() => setAskMode(chip.key)}>{chip.label}</button>))}</div>
+      <div ref={composerRef} className="quick-ask-composer"><div className="quick-ask-mode-strip" role="tablist" aria-label="Chọn mục đích hỏi để AI trả lời chuẩn xác nhất">{QUICK_ASK_MODE_CHIPS.map((chip) => (<button key={chip.key} type="button" role="tab" aria-selected={askMode === chip.key} className={`quick-ask-mode-chip${askMode === chip.key ? " active" : ""}`} onClick={() => setAskMode(chip.key)}>{chip.label}</button>))}</div>
         {contextMeta?.label ? (
           <div className="quick-ask-context-chip">
             <span>📎 Ngữ cảnh: {contextMeta.label}</span>
@@ -804,6 +861,12 @@ export function QuickAskTab({
             value={text}
             disabled={askMutation.isPending || isLocked}
             onChange={(e) => setText(e.target.value)}
+            onFocus={() => {
+              scrollFeedToBottom();
+              window.setTimeout(() => {
+                composerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              }, 120);
+            }}
             onBlur={() => window.setTimeout(clampOuterScrollRoot, 120)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

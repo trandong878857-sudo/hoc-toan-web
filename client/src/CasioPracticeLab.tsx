@@ -55,6 +55,33 @@ export function stripCasioDisclaimerPrefix(raw: string): string {
     .trim();
 }
 
+/** Chuẩn hóa hộp mẹo màu vàng theo đúng đời máy đang chọn (580 vs 880) và xóa câu lặp SGK. */
+export function formatCasioTipForModel(rawTip: string, model: CasioModel): string {
+  const cleaned = String(rawTip ?? "")
+    .replace(/\s*✓\s*Phép tính chính xác chuẩn SGK\.?\s*/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  if (model !== "880") return cleaned;
+  return cleaned
+    .replace(/ALPHA\s*(?:\+|→)\s*(?:\)|X\b)/gi, "phím biến x (riêng trên fx-880BTG)")
+    .replace(/ALPHA\s*(?:\+|→)\s*(?:CALC|=)/gi, "SHIFT + ( (dấu =)")
+    .replace(/SHIFT\s*(?:\+|→)\s*CALC/gi, "HOME → Equation → Solver")
+    .replace(/SHIFT\s+SOLVE/gi, "HOME → Equation → Solver")
+    .replace(/SHIFT\s*(?:\+|→)\s*MENU/gi, "SETTINGS")
+    .replace(/MENU\s*(?:→|\+)?\s*9\b/gi, "HOME → Equation")
+    .replace(/MENU\s*(?:→|\+)?\s*8\b/gi, "HOME → Table")
+    .replace(/MENU\s*(?:→|\+)?\s*6\b/gi, "HOME → Statistics")
+    .replace(/MENU\s*(?:→|\+)?\s*5\b/gi, "HOME → Vector")
+    .replace(/MENU\s*(?:→|\+)?\s*4\b/gi, "HOME → Matrix")
+    .replace(/MENU\s*(?:→|\+)?\s*2\b/gi, "HOME → Complex")
+    .replace(/MENU\s*(?:→|\+)?\s*1\b/gi, "HOME → Calculate")
+    .replace(/MENU\s*(?:→|\+)?\s*A\b/g, "HOME → Inequality")
+    .replace(/S\s*(?:⇔|<=>|↔)\s*D/gi, "FORMAT")
+    .replace(/\bOPTN\b/g, "TOOLS")
+    .replace(/\bSTO\b/g, "VARIABLE");
+}
+
 function resolveCardKeys(card: PracticeDrillCard, model: CasioModel): string[] {
   const { calculator } = resolveActiveCalculator(card.calculators, model);
   return calculator?.keys ?? [];
@@ -294,16 +321,49 @@ export function CasioPracticeLab({
     }
   }, []);
 
+  const syncEmbeddedViewport = useCallback(
+    (nextViewMode: "fit" | "scroll") => {
+      const fire = () => {
+        try {
+          window.dispatchEvent(new Event("resize"));
+        } catch {
+          // ignore
+        }
+        postToEmbedded({
+          hocgihocdi: "setViewMode",
+          mode: nextViewMode,
+          zoom: 1,
+          forceResize: true,
+        });
+      };
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(fire);
+      } else {
+        fire();
+      }
+      window.setTimeout(() => {
+        postToEmbedded({
+          hocgihocdi: "setViewMode",
+          mode: nextViewMode,
+          zoom: 1,
+          forceResize: true,
+        });
+      }, 180);
+      window.setTimeout(() => {
+        postToEmbedded({
+          hocgihocdi: "setViewMode",
+          mode: nextViewMode,
+          zoom: 1,
+          forceResize: true,
+        });
+      }, 450);
+    },
+    [postToEmbedded],
+  );
+
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      postToEmbedded({
-        hocgihocdi: "setViewMode",
-        mode: viewMode,
-        zoom: viewMode === "scroll" ? 1 : 1,
-      });
-    }, 180);
-    return () => window.clearTimeout(t);
-  }, [model, viewMode, postToEmbedded]);
+    syncEmbeddedViewport(viewMode);
+  }, [model, viewMode, syncEmbeddedViewport]);
 
   const sendHighlightToEmbedded = useCallback(
     (keys: string[]) => {
@@ -460,6 +520,7 @@ export function CasioPracticeLab({
               card.calculators[model === "580" ? "fx880btg" : "fx580vnx"];
             const stepsTex = calculator?.stepsTex || otherCalculator?.stepsTex || "";
             const videoUrl = calculator?.videoUrl ?? null;
+            const formattedTip = formatCasioTipForModel(card.tip, model);
             const tierBadge =
               card.accessTier === "plus"
                 ? { label: card.unlockedToday ? "🎁 Đã mở hôm nay" : "⚡ Học Tốt Plus", cls: "casio-tier-plus" }
@@ -568,9 +629,10 @@ export function CasioPracticeLab({
                         <MathText>{stripCasioDisclaimerPrefix(card.disclaimerTex || card.disclaimerShort || "")}</MathText>
                       </div>
                     ) : null}
-                    {card.tip ? (
-                      <div className="casio-lab-tip">
-                        💡 <MathText>{card.tip.replace(/\s*✓\s*Phép tính chính xác chuẩn SGK\.?\s*/gi, " ").trim()}</MathText>
+                    {formattedTip ? (
+                      <div className="casio-lab-tip" data-casio-tip-model={model}>
+                        <b>💡 Mẹo {model === "880" ? "fx-880BTG" : "fx-580VN X"}:</b>{" "}
+                        <MathText>{formattedTip}</MathText>
                       </div>
                     ) : null}
                     {revealed && card.expectedTex ? (
@@ -592,13 +654,10 @@ export function CasioPracticeLab({
                               allowFullScreen
                             />
                           ) : (
-                            <video
+                            <CasioLabInlineVideo
                               key={`${card.id}-${activeModel}`}
                               src={videoUrl}
-                              controls
-                              playsInline
-                              preload="metadata"
-                              className="casio-lab-video"
+                              title={card.videoTitle ?? card.title}
                             />
                           )}
                         </div>
@@ -682,7 +741,7 @@ export function CasioPracticeLab({
                 aria-selected={false}
                 aria-disabled="true"
                 disabled
-                title="Vinacal 680EX Plus — sắp có"
+                title="Đang hoàn thiện bộ giả lập Vinacal 680EX Plus"
               >
                 Vinacal · Sắp có
               </button>
@@ -696,7 +755,8 @@ export function CasioPracticeLab({
                 onClick={handleToggleFreePractice}
                 title="Tắt đèn dẫn phím kịch bản để tự bấm thực hành tự do trên máy ảo fx-580VN X & fx-880BTG"
               >
-                🎹 Tự bấm thực hành
+                <span aria-hidden="true">🎹</span>
+                <span>Tự bấm thực hành</span>
               </button>
               <button
                 type="button"
@@ -704,7 +764,7 @@ export function CasioPracticeLab({
                 onClick={() => setViewMode("fit")}
                 title="Thu gọn trọn thân máy trong khung nhìn"
               >
-                Trọn máy
+                <span>Trọn máy</span>
               </button>
               <button
                 type="button"
@@ -712,9 +772,12 @@ export function CasioPracticeLab({
                 onClick={() => setViewMode("scroll")}
                 title="Phóng to phím rõ nét, lăn chuột cuộn dọc thân máy"
               >
-                Phóng to
+                <span>Phóng to</span>
               </button>
             </div>
+            <small className="casio-vinacal-note">
+              Vinacal 680EX Plus đang khóa tạm để hoàn thiện giả lập — hiện hỗ trợ đầy đủ fx-580VN X &amp; fx-880BTG.
+            </small>
           </div>
 
           {freePracticeMode ? (
@@ -724,7 +787,14 @@ export function CasioPracticeLab({
             </div>
           ) : activeCard ? (
             <div className="casio-lab-stage-now">
-              <span>Đang luyện:</span> <b><MathText>{activeCard.title}</MathText></b>
+              <div className="casio-lab-stage-title-row">
+                <span>Đang luyện:</span> <b><MathText>{activeCard.title}</MathText></b>
+              </div>
+              {activeCard.promptTex ? (
+                <div className="casio-lab-stage-prompt" data-pinned-prompt="true">
+                  <b>Đề bài đang bấm:</b> <MathText>{activeCard.promptTex}</MathText>
+                </div>
+              ) : null}
               {activeStage ? (
                 <CasioKeyStrip
                   keys={activeStage.calculator?.keys ?? []}
@@ -742,11 +812,7 @@ export function CasioPracticeLab({
               title={`Máy tính Casio fx-${model === "580" ? "580VN X" : "880BTG"} trực tiếp`}
               className="casio-lab-iframe"
               onLoad={() => {
-                postToEmbedded({
-                  hocgihocdi: "setViewMode",
-                  mode: viewMode,
-                  zoom: 1,
-                });
+                syncEmbeddedViewport(viewMode);
                 const pending = pendingReplayRef.current;
                 if (pending && pending.model === model) {
                   pendingReplayRef.current = null;
@@ -762,5 +828,105 @@ export function CasioPracticeLab({
         </aside>
       </div>
     </section>
+  );
+}
+
+const CASIO_VIDEO_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+function CasioLabInlineVideo({ src, title }: { src: string; title: string }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [speed, setSpeed] = useState<number>(1);
+  const [retryCount, setRetryCount] = useState<number>(0);
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
+
+  const effectiveSrc = useMemo(() => {
+    if (retryCount === 0) return src;
+    const sep = src.includes("?") ? "&" : "?";
+    return `${src}${sep}_retry=${retryCount}`;
+  }, [src, retryCount]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = speed;
+  }, [speed, retryCount]);
+
+  const handleFullscreen = () => {
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const wrap = wrapRef.current;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (wrap && typeof wrap.requestFullscreen === "function") {
+      void wrap.requestFullscreen().catch(() => {
+        if (vid && typeof vid.requestFullscreen === "function") {
+          void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+        } else {
+          vid?.webkitEnterFullscreen?.();
+        }
+      });
+    } else if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+    } else {
+      vid?.webkitEnterFullscreen?.();
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="casio-lab-video-shell">
+      {loadFailed ? (
+        <div className="video-error-box" role="alert">
+          <b>Không tải được video mẫu lúc này</b>
+          <span>Kiểm tra kết nối mạng rồi bấm thử tải lại.</span>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setLoadFailed(false);
+              setRetryCount((n) => n + 1);
+            }}
+          >
+            ↻ Tải lại video
+          </button>
+        </div>
+      ) : (
+        <video
+          key={effectiveSrc}
+          ref={videoRef}
+          src={effectiveSrc}
+          aria-label={title}
+          controls
+          playsInline
+          preload="metadata"
+          className="casio-lab-video"
+          onLoadedMetadata={() => {
+            setLoadFailed(false);
+            if (videoRef.current) videoRef.current.playbackRate = speed;
+          }}
+          onError={() => setLoadFailed(true)}
+        />
+      )}
+      <div className="casio-lab-video-controls">
+        <div className="video-speed-group" role="group" aria-label="Tốc độ phát video">
+          {CASIO_VIDEO_SPEEDS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`video-speed-chip${speed === r ? " active" : ""}`}
+              onClick={() => setSpeed(r)}
+            >
+              {r}×
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="secondary video-fullscreen-btn"
+          onClick={handleFullscreen}
+        >
+          ⛶ Toàn màn hình
+        </button>
+      </div>
+    </div>
   );
 }

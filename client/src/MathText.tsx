@@ -205,7 +205,15 @@ function readMathTokenForward(value: string, pos: number): number {
     return -1;
   }
 
-  // Toán tử & dấu ngoặc toán
+  // Toán tử & dấu ngoặc toán (KHÔNG nuốt cặp ** của Markdown in đậm!)
+  if (ch === "*" && (value[pos + 1] === "*" || (pos > 0 && value[pos - 1] === "*"))) {
+    return -1;
+  }
+  // Dấu phẩy đạo hàm (y', f'(x), y'') chỉ hợp lệ khi liền sau biến/ngoặc đóng/dấu phẩy trước đó
+  if (ch === "'") {
+    if (pos > 0 && /[A-Za-z0-9)']/.test(value[pos - 1]!)) return pos + 1;
+    return -1;
+  }
   if (/[=+\-*/<>()[\]|!]/.test(ch)) {
     return pos + 1;
   }
@@ -331,9 +339,12 @@ function splitNakedMath(value: string): MathSegment[] {
 
     // Thử đọc 1 chuỗi toán liên tiếp bắt đầu tại cursor
     const firstEnd = readMathTokenForward(value, cursor);
-    // Chỉ bắt đầu span tại biên từ (tránh cắt giữa chữ tiếng Việt như "biểu" hay "điều")
+    // Dấu "\" lệnh TeX (như \text{...}, \vec{...}, \to, \overrightarrow{...}) luôn hợp lệ kể cả đứng sát chữ trước;
+    // các ký tự thường chỉ bắt đầu span tại biên từ (tránh cắt giữa chữ tiếng Việt như "biểu" hay "điều").
     const prevChar = cursor > 0 ? value[cursor - 1]! : " ";
-    const atWordBoundary = cursor === 0 || !/[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]/.test(prevChar);
+    const startsWithBackslash = value[cursor] === "\\";
+    const atWordBoundary =
+      startsWithBackslash || cursor === 0 || !/[A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]/.test(prevChar);
     if (firstEnd > cursor && atWordBoundary) {
       let end = firstEnd;
       while (end < n) {
@@ -521,7 +532,21 @@ function parseTeXInline(value: string): MathSegment[] {
 
     if (!opening) { cursor += 1; continue; }
     const closeAt = findClosing(value, cursor + opening.length, closing);
-    if (closeAt < 0) { cursor += opening.length; continue; }
+    if (closeAt < 0) {
+      if (
+        opening === "$" &&
+        /^\\(?:text|vec|overrightarrow|to|Rightarrow|Leftrightarrow|dfrac|frac|sqrt|int|lim|sum|overline)\b/.test(
+          value.slice(cursor + 1).trimStart(),
+        )
+      ) {
+        flushText(cursor);
+        cursor += 1;
+        textStart = cursor;
+        continue;
+      }
+      cursor += opening.length;
+      continue;
+    }
     flushText(cursor);
     segments.push({ kind: "math", value: value.slice(cursor + opening.length, closeAt), display });
     cursor = closeAt + closing.length;
@@ -709,6 +734,118 @@ function TexTableView({ table }: { table: TexTable }) {
   );
 }
 
+type MathRenderAtom =
+  | { kind: "bold_delim" }
+  | { kind: "newline" }
+  | { kind: "text"; value: string }
+  | { kind: "inline_math"; value: string }
+  | { kind: "block"; segment: MathSegment };
+
+function renderBlockSegment(segment: MathSegment, key: string): ReactNode {
+  if (segment.kind === "math") {
+    return <RenderedFormula key={key} value={segment.value} display={segment.display} />;
+  }
+  if (segment.kind === "tikz") {
+    return (
+      <Suspense key={key} fallback={null}>
+        <TikzFigure code={segment.value} renderLabel={(label) => <MathText>{label}</MathText>} />
+      </Suspense>
+    );
+  }
+  if (segment.kind === "table" && segment.table) {
+    return <TexTableView key={key} table={segment.table} />;
+  }
+  if (segment.kind === "image") {
+    return (
+      <span key={key} className="tex-image">
+        <img src={segment.value} alt={segment.alt ?? ""} loading="lazy" />
+      </span>
+    );
+  }
+  return <InlineText key={key} value={segment.value} />;
+}
+
+/**
+ * K4-3: Ghép cặp in đậm Markdown **...** xuyên qua các đoạn công thức toán nội dòng (như **Bước 2: Tính đạo hàm y'**
+ * hoặc **Bước 2: Tính đạo hàm $y'$**), không bao giờ để gãy thẻ <strong> hay lộ dấu ** thô.
+ */
+function renderMathSegmentsWithBold(segments: MathSegment[]): ReactNode[] {
+  const atoms: MathRenderAtom[] = [];
+  for (const seg of segments) {
+    if (seg.kind === "text") {
+      const normalized = seg.value.replace(/\\textbf\{([^{}]*)\}/g, "**$1**");
+      const lines = normalized.split("\n");
+      lines.forEach((line, lineIdx) => {
+        if (lineIdx > 0) atoms.push({ kind: "newline" });
+        if (!line) return;
+        let pos = 0;
+        while (pos < line.length) {
+          const hit = line.indexOf("**", pos);
+          if (hit < 0) {
+            atoms.push({ kind: "text", value: line.slice(pos) });
+            break;
+          }
+          if (hit > pos) {
+            atoms.push({ kind: "text", value: line.slice(pos, hit) });
+          }
+          atoms.push({ kind: "bold_delim" });
+          pos = hit + 2;
+        }
+      });
+    } else if (seg.kind === "math" && !seg.display) {
+      atoms.push({ kind: "inline_math", value: seg.value });
+    } else {
+      atoms.push({ kind: "block", segment: seg });
+    }
+  }
+
+  const out: ReactNode[] = [];
+  let keySeq = 0;
+  let i = 0;
+  while (i < atoms.length) {
+    const atom = atoms[i]!;
+    if (atom.kind === "bold_delim") {
+      let closeIdx = -1;
+      for (let j = i + 1; j < atoms.length; j++) {
+        const probe = atoms[j]!;
+        if (probe.kind === "newline" || probe.kind === "block") break;
+        if (probe.kind === "bold_delim") {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx > i + 1) {
+        const innerNodes: ReactNode[] = [];
+        for (let k = i + 1; k < closeIdx; k++) {
+          const inner = atoms[k]!;
+          if (inner.kind === "inline_math") {
+            innerNodes.push(<RenderedFormula key={`bm-${keySeq++}`} value={inner.value} display={false} />);
+          } else if (inner.kind === "text") {
+            innerNodes.push(<InlineText key={`bt-${keySeq++}`} value={inner.value} />);
+          }
+        }
+        out.push(<strong key={`b-${keySeq++}`}>{innerNodes}</strong>);
+        i = closeIdx + 1;
+        continue;
+      }
+      out.push(<Fragment key={`rawb-${keySeq++}`}>**</Fragment>);
+      i += 1;
+      continue;
+    }
+    if (atom.kind === "newline") {
+      out.push(<Fragment key={`nl-${keySeq++}`}>{"\n"}</Fragment>);
+    } else if (atom.kind === "inline_math") {
+      out.push(<RenderedFormula key={`im-${keySeq++}`} value={atom.value} display={false} />);
+    } else if (atom.kind === "text") {
+      out.push(<InlineText key={`tx-${keySeq++}`} value={atom.value} />);
+    } else {
+      out.push(renderBlockSegment(atom.segment, `blk-${keySeq++}`));
+    }
+    i += 1;
+  }
+  return out;
+}
+
 export function MathText({
   children,
   text,
@@ -724,25 +861,10 @@ export function MathText({
 }) {
   const source = normalizeLatexListEnvironmentsV34(text ?? children ?? "");
   const segments = useMemo(() => splitTikzBlocks(source, allowTables), [source, allowTables]);
+  const renderedNodes = useMemo(() => renderMathSegmentsWithBold(segments), [segments]);
   return (
     <span className={`tex-content${inline ? " is-inline" : ""} ${className}`.trim()}>
-      {segments.map((segment, index) =>
-        segment.kind === "math" ? (
-          <RenderedFormula key={`${index}-${segment.value}`} value={segment.value} display={segment.display} />
-        ) : segment.kind === "tikz" ? (
-          <Suspense key={`${index}-tikz`} fallback={null}>
-            <TikzFigure code={segment.value} renderLabel={(label) => <MathText>{label}</MathText>} />
-          </Suspense>
-        ) : segment.kind === "table" && segment.table ? (
-          <TexTableView key={`${index}-table`} table={segment.table} />
-        ) : segment.kind === "image" ? (
-          <span key={`${index}-${segment.value}`} className="tex-image">
-            <img src={segment.value} alt={segment.alt ?? ""} loading="lazy" />
-          </span>
-        ) : (
-          <InlineText key={`${index}-${segment.value}`} value={segment.value} />
-        ),
-      )}
+      {renderedNodes}
     </span>
   );
 }

@@ -90,7 +90,11 @@ export function resolveCasioMp4OnDiskW4(rawName: string, candidateDirs: string[]
       .replace(/^_+|_+$/g, "");
 
   const targetNorm = normalizeStem(cleanName);
-  const targetModel = /880/.test(targetNorm) ? "880" : /580/.test(targetNorm) ? "580" : "";
+  const targetModel = /880/.test(targetNorm)
+    ? "880"
+    : /580/.test(targetNorm) || /(?:^|_)calc$/.test(targetNorm)
+      ? "580"
+      : "";
   const targetCodePrefixMatch = /^([a-z]+_[a-z]+_\d+_\d+)/.exec(targetNorm);
   const targetCodePrefix = targetCodePrefixMatch?.[1] ?? "";
 
@@ -110,11 +114,13 @@ export function resolveCasioMp4OnDiskW4(rawName: string, candidateDirs: string[]
     const normHit = entries.find((f) => normalizeStem(f) === targetNorm);
     if (normHit && isNonEmptyFile(join(dir, normHit))) return join(dir, normHit);
 
-    // 2c) Khớp theo mã bài chuẩn (ví dụ bm_kntt_10_01 + model 580/880)
+    // 2c) Khớp theo mã bài chuẩn (ví dụ bm_kntt_10_01 / bm_short_12_18 + model 580/880)
     if (targetCodePrefix && targetModel) {
       const prefixHit = entries.find((f) => {
         const nf = normalizeStem(f);
-        return nf.startsWith(targetCodePrefix) && nf.includes(targetModel);
+        if (!nf.startsWith(targetCodePrefix)) return false;
+        if (targetModel === "880") return nf.includes("880");
+        return nf.includes("580") || /(?:^|_)calc$/.test(nf);
       });
       if (prefixHit && isNonEmptyFile(join(dir, prefixHit))) return join(dir, prefixHit);
     }

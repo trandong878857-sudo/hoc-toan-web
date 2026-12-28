@@ -296,6 +296,29 @@ function VideoSlideCard({
     }
   }, [isActive, pausedByUser, muted, activeUrl]);
 
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [videoError, setVideoError] = useState<boolean>(false);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
+  const mediaSlotRef = useRef<HTMLDivElement | null>(null);
+  const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+  const effectiveVideoUrl = useMemo(() => {
+    if (!activeUrl) return null;
+    if (retryNonce === 0) return activeUrl;
+    const sep = activeUrl.includes("?") ? "&" : "?";
+    return `${activeUrl}${sep}_r=${retryNonce}`;
+  }, [activeUrl, retryNonce]);
+
+  useEffect(() => {
+    setVideoError(false);
+    setRetryNonce(0);
+  }, [activeUrl]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el) el.playbackRate = playbackRate;
+  }, [playbackRate, effectiveVideoUrl]);
+
   // Đánh dấu đã xem sau 2.5s ở clip đang active (1 lần duy nhất)
   useEffect(() => {
     if (!isActive || item.locked || markedWatchedRef.current) return;
@@ -318,6 +341,34 @@ function VideoSlideCard({
     }
   };
 
+  const handleCycleSpeed = () => {
+    const idx = SPEED_STEPS.indexOf(playbackRate as (typeof SPEED_STEPS)[number]);
+    const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length] ?? 1;
+    setPlaybackRate(next);
+  };
+
+  const handleFullscreen = () => {
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const slot = mediaSlotRef.current;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => {
+        if (slot && typeof slot.requestFullscreen === "function") {
+          void slot.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+        } else {
+          vid.webkitEnterFullscreen?.();
+        }
+      });
+    } else if (vid?.webkitEnterFullscreen) {
+      vid.webkitEnterFullscreen();
+    } else if (slot && typeof slot.requestFullscreen === "function") {
+      void slot.requestFullscreen().catch(() => undefined);
+    }
+  };
+
   const handleCopyLessonShare = async () => {
     const fullUrl = `${window.location.origin}${item.sharePath}`;
     try {
@@ -335,72 +386,156 @@ function VideoSlideCard({
   return (
     <article className="video-feed-slide" data-slide-key={item.key}>
       <div className="video-feed-stage">
-        {item.locked ? (
-          <div className="video-feed-locked-stage">
-            <span className="video-feed-reason-pill">⚡ Chuyên đề Thực chiến Plus</span>
-            <h3><MathText>{item.title}</MathText></h3>
-            <p>{typeof item.subtitle === "string" && (item.subtitle.includes("$") || item.subtitle.includes("\\")) ? <MathText>{item.subtitle}</MathText> : item.subtitle}</p>
-            <div className="video-feed-locked-actions">
-              {remainingFreeUnlocksToday > 0 && item.slug ? (
+        {/* K4-4: Khung phát video tách riêng phía trên — cụm nút điều khiển nằm hẳn ở khay đáy nên KHÔNG ĐÈ lên hộp quy tắc trong video */}
+        <div ref={mediaSlotRef} className="video-feed-media-slot">
+          {item.locked ? (
+            <div className="video-feed-locked-stage">
+              <span className="video-feed-reason-pill">⚡ Chuyên đề Thực chiến Plus</span>
+              <h3><MathText>{item.title}</MathText></h3>
+              <p>{typeof item.subtitle === "string" && (item.subtitle.includes("$") || item.subtitle.includes("\\")) ? <MathText>{item.subtitle}</MathText> : item.subtitle}</p>
+              <div className="video-feed-locked-actions">
+                {remainingFreeUnlocksToday > 0 && item.slug ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={Boolean(unlockingCode)}
+                    onClick={() => onUnlockToday(item.slug)}
+                  >
+                    {unlockingCode === item.slug
+                      ? "Đang mở…"
+                      : `🎁 Mở miễn phí hôm nay (còn ${remainingFreeUnlocksToday})`}
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="primary"
-                  disabled={Boolean(unlockingCode)}
-                  onClick={() => onUnlockToday(item.slug)}
+                  className={remainingFreeUnlocksToday > 0 ? "secondary" : "primary"}
+                  onClick={() =>
+                    openStudentPlusModal(
+                      "Nâng cấp Học Tốt Plus để xem không giới hạn toàn bộ video hướng dẫn 2 đời máy 580 & 880.",
+                    )
+                  }
                 >
-                  {unlockingCode === item.slug
-                    ? "Đang mở…"
-                    : `🎁 Mở miễn phí hôm nay (còn ${remainingFreeUnlocksToday})`}
+                  ⚡ Mở trọn kho với Học Tốt Plus
                 </button>
-              ) : null}
+              </div>
+            </div>
+          ) : !shouldMountMedia || !effectiveVideoUrl ? (
+            <div className="video-feed-placeholder">
+              <span aria-hidden="true">🎬</span>
+              <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
+            </div>
+          ) : ytUrl ? (
+            <iframe
+              key={`${item.key}-${preferredModel}-${isActive ? "on" : "off"}`}
+              src={ytUrl}
+              title={item.title}
+              className="video-feed-iframe"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          ) : videoError ? (
+            <div className="video-feed-error-stage" role="alert">
+              <b>Không tải được video lúc này</b>
+              <span>Đường truyền mạng có thể đang gián đoạn. Bấm thử tải lại nhé!</span>
               <button
                 type="button"
-                className={remainingFreeUnlocksToday > 0 ? "secondary" : "primary"}
-                onClick={() =>
-                  openStudentPlusModal(
-                    "Nâng cấp Học Tốt Plus để xem không giới hạn toàn bộ video hướng dẫn 2 đời máy 580 & 880.",
-                  )
-                }
+                className="primary"
+                onClick={() => {
+                  setVideoError(false);
+                  setRetryNonce((n) => n + 1);
+                }}
               >
-                ⚡ Mở trọn kho với Học Tốt Plus
+                ↻ Tải lại video
               </button>
             </div>
-          </div>
-        ) : !shouldMountMedia || !activeUrl ? (
-          <div className="video-feed-placeholder">
-            <span aria-hidden="true">🎬</span>
-            <b>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</b>
-          </div>
-        ) : ytUrl ? (
-          <iframe
-            key={`${item.key}-${preferredModel}-${isActive ? "on" : "off"}`}
-            src={ytUrl}
-            title={item.title}
-            className="video-feed-iframe"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        ) : (
-          <div className="video-feed-video-wrap" onClick={handleTapStage}>
-            <video
-              ref={videoRef}
-              key={`${item.key}-${activeUrl}`}
-              src={activeUrl}
-              className="video-feed-video"
-              playsInline
-              loop
-              muted={muted}
-              preload={preloadMode}
-              controls={false}
-            />
-            {pausedByUser ? (
-              <div className="video-feed-play-indicator" aria-hidden="true">▶</div>
-            ) : null}
-          </div>
-        )}
+          ) : (
+            <div className="video-feed-video-wrap" onClick={handleTapStage}>
+              <video
+                ref={videoRef}
+                key={`${item.key}-${effectiveVideoUrl}`}
+                src={effectiveVideoUrl}
+                className="video-feed-video"
+                playsInline
+                loop
+                muted={muted}
+                preload={preloadMode}
+                controls={false}
+                onLoadedMetadata={() => {
+                  setVideoError(false);
+                  if (videoRef.current) videoRef.current.playbackRate = playbackRate;
+                }}
+                onError={() => setVideoError(true)}
+              />
+              {pausedByUser ? (
+                <div className="video-feed-play-indicator" aria-hidden="true">▶</div>
+              ) : null}
+            </div>
+          )}
 
-        {/* Phủ nhẹ mép dưới trái: thông tin tối giản + đổi nhanh 580/880 */}
-        <div className="video-feed-bottom-overlay">
+          {/* Cột tương tác dọc bên phải trong khu media: 4 nút chuẩn (Tim · Lưu · Bình luận · Chia sẻ) */}
+          <div className="video-feed-right-rail" aria-label="Tương tác video">
+            <button
+              type="button"
+              className={`video-rail-btn${item.liked ? " is-liked" : ""}`}
+              aria-pressed={item.liked}
+              aria-label="Thả tim video"
+              onClick={() => onToggleLike(item)}
+            >
+              <span className="video-rail-icon" aria-hidden="true">{item.liked ? "❤️" : "🤍"}</span>
+              <span className="video-rail-count">{item.likeCount}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`video-rail-btn${item.saved ? " is-saved" : ""}`}
+              aria-pressed={item.saved}
+              aria-label="Lưu video xem lại"
+              onClick={() => onToggleSave(item)}
+            >
+              <span className="video-rail-icon" aria-hidden="true">{item.saved ? "🔖" : "📑"}</span>
+              <span className="video-rail-count">{item.saved ? "Đã lưu" : "Lưu"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="video-rail-btn"
+              aria-label="Mở bình luận và hỏi đáp"
+              onClick={() => onOpenComments(item)}
+            >
+              <span className="video-rail-icon" aria-hidden="true">💬</span>
+              <span className="video-rail-count">{item.commentCount}</span>
+            </button>
+
+            {item.targetKind === "casio_skill" && item.slug ? (
+              <div className="video-rail-share-wrap">
+                <ShareFrameButton
+                  type="casio"
+                  slug={item.slug}
+                  calc={preferredModel}
+                  title={item.title}
+                  subtitle={item.subtitle}
+                  stemTex={item.promptTex}
+                  compact
+                  label="↗"
+                />
+                <span className="video-rail-count">Chia sẻ</span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="video-rail-btn"
+                aria-label="Chia sẻ video"
+                onClick={() => void handleCopyLessonShare()}
+              >
+                <span className="video-rail-icon" aria-hidden="true">↗</span>
+                <span className="video-rail-count">Chia sẻ</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Khay điều khiển đáy tách rời khỏi vùng hiển thị video: không bao giờ che hộp công thức / quy tắc trong video */}
+        <div className="video-feed-bottom-dock" data-video-controls-dock="true">
           <div className="video-feed-chips-row">
             <span className="video-feed-reason-pill">{item.reasonTag}</span>
             {item.category === "calculator" && !item.locked ? (
@@ -429,14 +564,34 @@ function VideoSlideCard({
               </>
             ) : null}
             {!item.locked && activeUrl && !ytUrl ? (
-              <button
-                type="button"
-                className="video-feed-model-chip"
-                onClick={onToggleMute}
-                aria-label={muted ? "Bật âm thanh" : "Tắt âm thanh"}
-              >
-                {muted ? "🔇 Bật tiếng" : "🔊 Tiếng"}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="video-feed-model-chip"
+                  onClick={onToggleMute}
+                  aria-label={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+                >
+                  {muted ? "🔇 Bật tiếng" : "🔊 Tiếng"}
+                </button>
+                <button
+                  type="button"
+                  className="video-feed-model-chip"
+                  onClick={handleCycleSpeed}
+                  aria-label="Đổi tốc độ phát video"
+                  title="Bấm để đổi tốc độ phát (0.75× · 1× · 1.25× · 1.5× · 2×)"
+                >
+                  ⏩ {playbackRate}×
+                </button>
+                <button
+                  type="button"
+                  className="video-feed-model-chip"
+                  onClick={handleFullscreen}
+                  aria-label="Xem toàn màn hình"
+                  title="Xem toàn màn hình"
+                >
+                  ⛶ Toàn màn hình
+                </button>
+              </>
             ) : null}
           </div>
 
@@ -452,67 +607,6 @@ function VideoSlideCard({
               Xem đề &amp; tóm tắt ▾
             </button>
           ) : null}
-        </div>
-
-        {/* Cột tương tác dọc bên phải: 4 nút chuẩn (Tim · Lưu · Bình luận · Chia sẻ) */}
-        <div className="video-feed-right-rail" aria-label="Tương tác video">
-          <button
-            type="button"
-            className={`video-rail-btn${item.liked ? " is-liked" : ""}`}
-            aria-pressed={item.liked}
-            aria-label="Thả tim video"
-            onClick={() => onToggleLike(item)}
-          >
-            <span className="video-rail-icon" aria-hidden="true">{item.liked ? "❤️" : "🤍"}</span>
-            <span className="video-rail-count">{item.likeCount}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`video-rail-btn${item.saved ? " is-saved" : ""}`}
-            aria-pressed={item.saved}
-            aria-label="Lưu video xem lại"
-            onClick={() => onToggleSave(item)}
-          >
-            <span className="video-rail-icon" aria-hidden="true">{item.saved ? "🔖" : "📑"}</span>
-            <span className="video-rail-count">{item.saved ? "Đã lưu" : "Lưu"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="video-rail-btn"
-            aria-label="Mở bình luận và hỏi đáp"
-            onClick={() => onOpenComments(item)}
-          >
-            <span className="video-rail-icon" aria-hidden="true">💬</span>
-            <span className="video-rail-count">{item.commentCount}</span>
-          </button>
-
-          {item.targetKind === "casio_skill" && item.slug ? (
-            <div className="video-rail-share-wrap">
-              <ShareFrameButton
-                type="casio"
-                slug={item.slug}
-                calc={preferredModel}
-                title={item.title}
-                subtitle={item.subtitle}
-                stemTex={item.promptTex}
-                compact
-                label="↗"
-              />
-              <span className="video-rail-count">Chia sẻ</span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="video-rail-btn"
-              aria-label="Chia sẻ video"
-              onClick={() => void handleCopyLessonShare()}
-            >
-              <span className="video-rail-icon" aria-hidden="true">↗</span>
-              <span className="video-rail-count">Chia sẻ</span>
-            </button>
-          )}
         </div>
       </div>
     </article>

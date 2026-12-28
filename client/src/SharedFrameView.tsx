@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { openCasioDrawer, sendCasioHighlight, setActiveCasioShareContext, type CasioModel } from "./CasioDrawer";
@@ -589,13 +589,10 @@ function SharedContentFrameInner({
 
                 {currentVideoUrl ? (
                   <div className="shared-frame-video-wrap">
-                    <video
+                    <SharedFrameCasioVideo
                       key={`${data.slug}-${activeCalc}`}
                       src={currentVideoUrl}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="casio-lab-video"
+                      title={data.title}
                     />
                   </div>
                 ) : null}
@@ -674,5 +671,105 @@ function SharedContentFrameInner({
         )}
       </article>
     </section>
+  );
+}
+
+const SHARED_VIDEO_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+function SharedFrameCasioVideo({ src, title }: { src: string; title: string }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [speed, setSpeed] = useState<number>(1);
+  const [retryCount, setRetryCount] = useState<number>(0);
+  const [failed, setFailed] = useState<boolean>(false);
+
+  const effectiveSrc = useMemo(() => {
+    if (retryCount === 0) return src;
+    const sep = src.includes("?") ? "&" : "?";
+    return `${src}${sep}_retry=${retryCount}`;
+  }, [src, retryCount]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = speed;
+  }, [speed, retryCount]);
+
+  const handleFullscreen = () => {
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const wrap = wrapRef.current;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (wrap && typeof wrap.requestFullscreen === "function") {
+      void wrap.requestFullscreen().catch(() => {
+        if (vid && typeof vid.requestFullscreen === "function") {
+          void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+        } else {
+          vid?.webkitEnterFullscreen?.();
+        }
+      });
+    } else if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+    } else {
+      vid?.webkitEnterFullscreen?.();
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="casio-lab-video-shell">
+      {failed ? (
+        <div className="video-error-box" role="alert">
+          <b>Không tải được video mẫu lúc này</b>
+          <span>Kiểm tra kết nối mạng rồi bấm thử tải lại.</span>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setFailed(false);
+              setRetryCount((n) => n + 1);
+            }}
+          >
+            ↻ Tải lại video
+          </button>
+        </div>
+      ) : (
+        <video
+          key={effectiveSrc}
+          ref={videoRef}
+          src={effectiveSrc}
+          aria-label={title}
+          controls
+          playsInline
+          preload="metadata"
+          className="casio-lab-video"
+          onLoadedMetadata={() => {
+            setFailed(false);
+            if (videoRef.current) videoRef.current.playbackRate = speed;
+          }}
+          onError={() => setFailed(true)}
+        />
+      )}
+      <div className="casio-lab-video-controls">
+        <div className="video-speed-group" role="group" aria-label="Tốc độ phát video">
+          {SHARED_VIDEO_SPEEDS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`video-speed-chip${speed === r ? " active" : ""}`}
+              onClick={() => setSpeed(r)}
+            >
+              {r}×
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="secondary video-fullscreen-btn"
+          onClick={handleFullscreen}
+        >
+          ⛶ Toàn màn hình
+        </button>
+      </div>
+    </div>
   );
 }

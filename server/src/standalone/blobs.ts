@@ -186,6 +186,11 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient {
 
     verifySignature,
 
+    signPathQuery(key: string, expiresInSeconds = 7200): string {
+      const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+      return `exp=${exp}&sig=${sign(key, exp)}`;
+    },
+
     close() {
       db.close();
     },

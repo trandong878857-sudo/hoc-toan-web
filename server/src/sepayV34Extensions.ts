@@ -1949,6 +1949,16 @@ export function serveLocalMp4WithIosByteRange(
 ): Response {
   const file = Bun.file(filePath);
   const size = file.size;
+  if (!Number.isFinite(size) || size <= 0) {
+    return new Response(req.method === "HEAD" ? null : "not found", {
+      status: 404,
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  }
   const baseHeaders: Record<string, string> = {
     ...BASE_SECURITY_HEADERS,
     "content-type": contentType || "video/mp4",

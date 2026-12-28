@@ -64,16 +64,13 @@
   right: 26px !important;
 }
 
-/* Khi mở ngăn kéo Casio bên phải (Exam / Thư viện), thu vùng cuộn để thanh cuộn nằm ngay sát mép trái ngăn kéo Casio, không bị đè khuất */
+/* K4-1: CasioDrawer chạy dạng khung nổi (floating/overlay dock) nên KHÔNG co bóp cột đề thi ở giữa */
 @media (min-width: 1024px) {
   body.ht-casio-docked {
     padding-right: 0 !important;
   }
   body.ht-casio-docked [data-generated-space-root] {
-    right: var(--casio-drawer-width, 390px) !important;
-  }
-  body.ht-casio-docked .page-scroll-top {
-    right: calc(var(--casio-drawer-width, 390px) + 26px) !important;
+    right: 0 !important;
   }
 }
 
@@ -96,7 +93,7 @@
     top: var(--casio-sticky-top, 70px) !important;
     height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important;
     max-height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important;
-    min-height: 380px !important;
+    min-height: 440px !important;
     display: flex !important;
     flex-direction: column !important;
     overflow: hidden !important;
@@ -104,19 +101,19 @@
 
   .casio-lab-stage-bar {
     flex-shrink: 0 !important;
-    padding: 6px 10px !important;
-    gap: 6px !important;
+    padding: 8px 10px !important;
+    gap: 8px !important;
   }
 
-  /* Gọn phần tiêu đề & chuỗi phím dẫn để không chiếm mất 150px chiều cao thân máy */
+  /* K4-1: Nới thanh "Đang luyện..." + thẻ Đề bài đang bấm ghim trên dải phím, không cắt dọc */
   .casio-lab-stage-now {
     flex-shrink: 0 !important;
-    max-height: 70px !important;
+    max-height: 220px !important;
     overflow-y: auto !important;
     scrollbar-width: thin !important;
-    padding: 5px 10px !important;
-    font-size: 0.78rem !important;
-    line-height: 1.35 !important;
+    padding: 8px 12px !important;
+    font-size: 0.82rem !important;
+    line-height: 1.44 !important;
   }
 
   .casio-lab-stage-now::-webkit-scrollbar {

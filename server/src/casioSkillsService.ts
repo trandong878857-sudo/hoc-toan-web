@@ -103,9 +103,45 @@ export function extractCasioPreviewStepTex(stepsTex: string | null | undefined):
   // Cắt gọn tại mốc "Bước 2" nếu cùng trên 1 dòng
   const step2Idx = firstLine.search(/(?:[.;]\s*|\s+)Bước\s*2\b/i);
   const clipped = step2Idx > 0 ? firstLine.slice(0, step2Idx).trim() : firstLine;
-  // Giữ phần định hướng ban đầu gọn dưới 220 ký tự, không lộ cả chuỗi phím cuối
+  // Giữ phần định hướng ban đầu gọn dưới 220 ký tự, không cắt ngang giữa $...$ hoặc \command{...}
   if (clipped.length <= 220) return clipped;
-  return `${clipped.slice(0, 219).trimEnd()}…`;
+  let cut = 219;
+  // Nếu cắt rơi vào giữa chuỗi lệnh TeX hoặc nhóm ngoặc/công thức $...$, lùi về trước công thức đang mở
+  let inDollar = false;
+  let lastDollarStart = -1;
+  let braceDepth = 0;
+  let lastBraceStart = -1;
+  for (let i = 0; i < cut; i++) {
+    const ch = clipped[i];
+    const escaped = i > 0 && clipped[i - 1] === "\\";
+    if (ch === "$" && !escaped) {
+      if (!inDollar) {
+        inDollar = true;
+        lastDollarStart = i;
+      } else {
+        inDollar = false;
+      }
+    } else if (ch === "{" && !escaped) {
+      if (braceDepth === 0) lastBraceStart = i;
+      braceDepth += 1;
+    } else if (ch === "}" && !escaped && braceDepth > 0) {
+      braceDepth -= 1;
+    }
+  }
+  if (inDollar && lastDollarStart > 40) {
+    cut = lastDollarStart;
+  } else if (braceDepth > 0 && lastBraceStart > 40) {
+    // Lùi về trước dấu \ mở lệnh TeX chứa ngoặc đang mở (vd \overrightarrow{...})
+    let back = lastBraceStart - 1;
+    while (back > 0 && /[A-Za-z]/.test(clipped[back]!)) back -= 1;
+    cut = clipped[back] === "\\" && back > 30 ? back : lastBraceStart;
+  }
+  // Không cắt dở tên lệnh \cmd ở cuối
+  const danglingCmd = /\\[A-Za-z]*$/.exec(clipped.slice(0, cut));
+  if (danglingCmd && cut - danglingCmd[0].length > 30) {
+    cut -= danglingCmd[0].length;
+  }
+  return `${clipped.slice(0, cut).trimEnd()}…`;
 }
 
 export function normalizeCasioAccessTier(
