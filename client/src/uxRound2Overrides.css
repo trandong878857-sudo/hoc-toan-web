@@ -162,10 +162,17 @@
   grid-row: 1 / span 3 !important;
   width: 188px !important;
   max-width: 188px !important;
-  aspect-ratio: 16 / 9;
   margin: 0 !important;
   border-radius: 9px;
+}
+.video-manager.is-row-view .video-card-list > article .video-shell {
+  aspect-ratio: 16 / 9;
   overflow: hidden;
+}
+.video-manager.is-row-view .casio-twin-video-player .casio-lab-video {
+  width: 188px;
+  aspect-ratio: 16 / 9;
+  margin: 0;
 }
 .video-manager.is-row-view .casio-twin-video-head,
 .video-manager.is-row-view .video-card-list > article .video-card-head {

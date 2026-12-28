@@ -340,6 +340,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
   const [showDetail, setShowDetail] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const activeUrl = model === "580" ? (item.video580Url || item.video880Url) : (item.video880Url || item.video580Url);
   const effectiveUrl = activeUrl && retryNonce > 0 ? `${activeUrl}${activeUrl.includes("?") ? "&" : "?"}r=${retryNonce}` : activeUrl;
@@ -352,6 +353,19 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
     setModel(next);
     setMediaError(false);
     setRetryNonce(0);
+  };
+
+  const handleFullscreen = () => {
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+    } else {
+      vid?.webkitEnterFullscreen?.();
+    }
   };
 
   return (
@@ -398,12 +412,13 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
               src={yt}
               title={`${item.title} (${model === "580" ? "fx-580VN X" : "fx-880BTG"})`}
               className="casio-lab-video"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
               allowFullScreen
             />
           ) : (
             <>
               <video
+                ref={videoRef}
                 key={`${item.code}-${model}-${retryNonce}`}
                 src={effectiveUrl ?? undefined}
                 controls
@@ -414,6 +429,14 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
                 onCanPlay={() => setMediaError(false)}
                 onError={() => setMediaError(true)}
               />
+              <button
+                type="button"
+                className="secondary video-fullscreen-btn"
+                onClick={handleFullscreen}
+                aria-label={`Xem toàn màn hình video ${item.title}`}
+              >
+                ⛶ Toàn màn hình
+              </button>
               {mediaError ? (
                 <div className="form-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
                   <span>Chưa tải được clip {model === "580" ? "fx-580VN X" : "fx-880BTG"}.</span>
@@ -597,6 +620,20 @@ export function CasioSkillReferenceStrip({
   // phát highlight lại bằng dải phím của đời mới (calculators[activeModel]).
   const guidedCodeRef = useRef<string | null>(null);
   const prevModelRef = useRef<CasioModel>(model);
+  const modalVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const requestModalFullscreen = () => {
+    const vid = modalVideoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+    } else {
+      vid?.webkitEnterFullscreen?.();
+    }
+  };
 
   const matchedSkills = useMemo(() => {
     const all = catalog.data?.skills ?? [];
@@ -801,18 +838,29 @@ export function CasioSkillReferenceStrip({
                             src={yt}
                             title={activeSkill.videoTitle ?? activeSkill.title}
                             className="casio-lab-video"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                             allowFullScreen
                           />
                         ) : (
-                          <video
-                            key={`${activeSkill.code}-${activeModel}`}
-                            src={activeVideoUrl}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="casio-lab-video"
-                          />
+                          <div className="casio-twin-video-player">
+                            <video
+                              ref={modalVideoRef}
+                              key={`${activeSkill.code}-${activeModel}`}
+                              src={activeVideoUrl}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="casio-lab-video"
+                            />
+                            <button
+                              type="button"
+                              className="secondary video-fullscreen-btn"
+                              onClick={requestModalFullscreen}
+                              aria-label={`Xem toàn màn hình video ${activeSkill.videoTitle ?? activeSkill.title}`}
+                            >
+                              ⛶ Toàn màn hình
+                            </button>
+                          </div>
                         )}
                       </div>
                     );

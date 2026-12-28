@@ -471,70 +471,9 @@ function VideoSlideCard({
               ) : null}
             </div>
           )}
-
-          {/* Cột tương tác dọc bên phải trong khu media: 4 nút chuẩn (Tim · Lưu · Bình luận · Chia sẻ) */}
-          <div className="video-feed-right-rail" aria-label="Tương tác video">
-            <button
-              type="button"
-              className={`video-rail-btn${item.liked ? " is-liked" : ""}`}
-              aria-pressed={item.liked}
-              aria-label="Thả tim video"
-              onClick={() => onToggleLike(item)}
-            >
-              <span className="video-rail-icon" aria-hidden="true">{item.liked ? "❤️" : "🤍"}</span>
-              <span className="video-rail-count">{item.likeCount}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`video-rail-btn${item.saved ? " is-saved" : ""}`}
-              aria-pressed={item.saved}
-              aria-label="Lưu video xem lại"
-              onClick={() => onToggleSave(item)}
-            >
-              <span className="video-rail-icon" aria-hidden="true">{item.saved ? "🔖" : "📑"}</span>
-              <span className="video-rail-count">{item.saved ? "Đã lưu" : "Lưu"}</span>
-            </button>
-
-            <button
-              type="button"
-              className="video-rail-btn"
-              aria-label="Mở bình luận và hỏi đáp"
-              onClick={() => onOpenComments(item)}
-            >
-              <span className="video-rail-icon" aria-hidden="true">💬</span>
-              <span className="video-rail-count">{item.commentCount}</span>
-            </button>
-
-            {item.targetKind === "casio_skill" && item.slug ? (
-              <div className="video-rail-share-wrap">
-                <ShareFrameButton
-                  type="casio"
-                  slug={item.slug}
-                  calc={preferredModel}
-                  title={item.title}
-                  subtitle={item.subtitle}
-                  stemTex={item.promptTex}
-                  compact
-                  label="↗"
-                />
-                <span className="video-rail-count">Chia sẻ</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="video-rail-btn"
-                aria-label="Chia sẻ video"
-                onClick={() => void handleCopyLessonShare()}
-              >
-                <span className="video-rail-icon" aria-hidden="true">↗</span>
-                <span className="video-rail-count">Chia sẻ</span>
-              </button>
-            )}
-          </div>
         </div>
 
-        {/* Khay điều khiển đáy tách rời khỏi vùng hiển thị video: không bao giờ che hộp công thức / quy tắc trong video */}
+        {/* Khay điều khiển đáy tách rời khỏi vùng hiển thị video: không bao giờ che hộp công thức / góc video */}
         <div className="video-feed-bottom-dock" data-video-controls-dock="true">
           <div className="video-feed-chips-row">
             <span className="video-feed-reason-pill">{item.reasonTag}</span>
@@ -584,7 +523,7 @@ function VideoSlideCard({
                 </button>
                 <button
                   type="button"
-                  className="video-feed-model-chip"
+                  className="video-feed-model-chip video-fullscreen-btn"
                   onClick={handleFullscreen}
                   aria-label="Xem toàn màn hình"
                   title="Xem toàn màn hình"
@@ -598,15 +537,75 @@ function VideoSlideCard({
           <h2 className="video-feed-title">{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</h2>
           {item.subtitle ? <p className="video-feed-subtitle">{typeof item.subtitle === "string" && (item.subtitle.includes("$") || item.subtitle.includes("\\")) ? <MathText>{item.subtitle}</MathText> : item.subtitle}</p> : null}
 
-          {(item.promptTex || item.steps580Tex || item.steps880Tex || item.tipTex) ? (
+          <div className="video-feed-actions-bar" aria-label="Tương tác video">
             <button
               type="button"
-              className="video-feed-detail-chip"
-              onClick={() => onOpenDetail(item)}
+              className={`video-dock-action-btn${item.liked ? " is-liked" : ""}`}
+              aria-pressed={item.liked}
+              aria-label="Thả tim video"
+              onClick={() => onToggleLike(item)}
             >
-              Xem đề &amp; tóm tắt ▾
+              <span aria-hidden="true">{item.liked ? "❤️" : "🤍"}</span>
+              <span>{item.likeCount}</span>
             </button>
-          ) : null}
+
+            <button
+              type="button"
+              className={`video-dock-action-btn${item.saved ? " is-saved" : ""}`}
+              aria-pressed={item.saved}
+              aria-label="Lưu video xem lại"
+              onClick={() => onToggleSave(item)}
+            >
+              <span aria-hidden="true">{item.saved ? "🔖" : "📑"}</span>
+              <span>{item.saved ? "Đã lưu" : "Lưu"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="video-dock-action-btn"
+              aria-label="Mở bình luận và hỏi đáp"
+              onClick={() => onOpenComments(item)}
+            >
+              <span aria-hidden="true">💬</span>
+              <span>{item.commentCount}</span>
+            </button>
+
+            {item.targetKind === "casio_skill" && item.slug ? (
+              <div className="video-dock-share-wrap">
+                <ShareFrameButton
+                  type="casio"
+                  slug={item.slug}
+                  calc={preferredModel}
+                  title={item.title}
+                  subtitle={item.subtitle}
+                  stemTex={item.promptTex}
+                  compact
+                  label="↗ Chia sẻ"
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="video-dock-action-btn"
+                aria-label="Chia sẻ video"
+                onClick={() => void handleCopyLessonShare()}
+              >
+                <span aria-hidden="true">↗</span>
+                <span>Chia sẻ</span>
+              </button>
+            )}
+
+            {(item.promptTex || item.steps580Tex || item.steps880Tex || item.tipTex) ? (
+              <button
+                type="button"
+                className="video-feed-detail-chip"
+                style={{ marginLeft: "auto" }}
+                onClick={() => onOpenDetail(item)}
+              >
+                Xem đề &amp; tóm tắt ▾
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     </article>

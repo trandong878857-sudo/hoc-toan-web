@@ -857,18 +857,18 @@ function CasioLabInlineVideo({ src, title }: { src: string; title: string }) {
       void document.exitFullscreen?.().catch(() => undefined);
       return;
     }
-    if (wrap && typeof wrap.requestFullscreen === "function") {
-      void wrap.requestFullscreen().catch(() => {
-        if (vid && typeof vid.requestFullscreen === "function") {
-          void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
-        } else {
-          vid?.webkitEnterFullscreen?.();
+    if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => {
+        if (typeof vid.webkitEnterFullscreen === "function") {
+          vid.webkitEnterFullscreen();
+        } else if (wrap && typeof wrap.requestFullscreen === "function") {
+          void wrap.requestFullscreen().catch(() => undefined);
         }
       });
-    } else if (vid && typeof vid.requestFullscreen === "function") {
-      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
-    } else {
-      vid?.webkitEnterFullscreen?.();
+    } else if (vid?.webkitEnterFullscreen) {
+      vid.webkitEnterFullscreen();
+    } else if (wrap && typeof wrap.requestFullscreen === "function") {
+      void wrap.requestFullscreen().catch(() => undefined);
     }
   };
 

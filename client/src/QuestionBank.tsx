@@ -692,18 +692,18 @@ function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: stri
       void document.exitFullscreen?.().catch(() => undefined);
       return;
     }
-    if (wrap && typeof wrap.requestFullscreen === "function") {
-      void wrap.requestFullscreen().catch(() => {
-        if (video && typeof video.requestFullscreen === "function") {
-          void video.requestFullscreen().catch(() => video.webkitEnterFullscreen?.());
-        } else {
-          video?.webkitEnterFullscreen?.();
+    if (video && typeof video.requestFullscreen === "function") {
+      void video.requestFullscreen().catch(() => {
+        if (typeof video.webkitEnterFullscreen === "function") {
+          video.webkitEnterFullscreen();
+        } else if (wrap && typeof wrap.requestFullscreen === "function") {
+          void wrap.requestFullscreen().catch(() => undefined);
         }
       });
-    } else if (video && typeof video.requestFullscreen === "function") {
-      void video.requestFullscreen().catch(() => video.webkitEnterFullscreen?.());
-    } else {
-      video?.webkitEnterFullscreen?.();
+    } else if (video?.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+    } else if (wrap && typeof wrap.requestFullscreen === "function") {
+      void wrap.requestFullscreen().catch(() => undefined);
     }
   };
   return <div className="direct-player" ref={wrapRef}>

@@ -1747,12 +1747,29 @@ function PublicRegistrationForm({ token }: { token: string }) {
 // quyền chủ sở hữu (dữ liệu tạo nhầm vào tài khoản chủ). Cả hai chỗ đăng
 // nhập giáo viên thành công (đăng ký + đăng nhập OTP) đều gọi hàm này
 // TRƯỚC khi setTeacherToken; lỗi dọn phiên thì vẫn tiếp tục đăng nhập.
+function makeClientRequestId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch { /* fallback below */ }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function makeStaffAuthHeaders(): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    "x-requested-with": "XMLHttpRequest",
+    "x-request-id": makeClientRequestId(),
+  };
+}
+
 async function clearOwnerSession(): Promise<void> {
   try {
     await fetch("/api/auth/staff-logout", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+      headers: makeStaffAuthHeaders(),
       body: "{}",
     });
   } catch {
@@ -1815,14 +1832,29 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
       const res = await fetch("/api/auth/staff-verify-code", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+        headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: sentTo, code: otp }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; teacher?: { name: string } };
       if (!res.ok) throw new Error(data?.error || "Mã xác thực chưa đúng hoặc đã hết hạn.");
       return data;
     },
-    onSuccess: async (result) => { setTeacherToken(null); toast.success(`Chào ${result.teacher?.name ?? "Thầy/Cô"}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt."); let postRedirect: string | null = null; try { postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch {} window.location.href = postRedirect || "/"; },
+    onSuccess: async (result) => {
+      setTeacherToken(null);
+      try {
+        window.localStorage.removeItem("ht-student-session");
+        window.localStorage.removeItem("ht-student-code");
+        window.localStorage.setItem("ht-teacher-section", "matrices");
+      } catch { /* ignore */ }
+      try { window.dispatchEvent(new Event("ht-student-session-cleared")); } catch { /* ignore */ }
+      toast.success(`Chào ${result.teacher?.name ?? "Thầy/Cô"}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt.");
+      let postRedirect: string | null = null;
+      try {
+        postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect");
+        if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect");
+      } catch { /* ignore */ }
+      window.location.replace(postRedirect || "/ma-tran");
+    },
     onError: (error) => toast.fromError(error, "Không đăng nhập được"),
   });
   return <>
@@ -4131,7 +4163,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onError: (err) => toast.fromError(err, "Chưa đổi được chế độ học"),
   });
   useEffect(() => {
-    if (audience === "teacher" || !dashboardQuery.data || sectionSettled) return;
+    if (audience === "teacher" || initialAudience === "teacher" || !dashboardQuery.data || sectionSettled) return;
     const ent = dashboardQuery.data.profile.entitlements;
     const fromPath = studentSectionForPath(window.location.pathname);
     const defaultTab: StudentSection = ent?.showTodayTab === false ? "review" : "today";
@@ -4149,9 +4181,9 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     }
     if (studentSectionForPath(window.location.pathname) !== next) syncStudentSectionUrl(next, false);
     setSectionSettled(true);
-  }, [audience, dashboardQuery.data, sectionSettled, section, initialSection]);
+  }, [audience, initialAudience, dashboardQuery.data, sectionSettled, section, initialSection]);
   useEffect(() => {
-    if (audience === "teacher") return;
+    if (audience === "teacher" || initialAudience === "teacher") return;
     try { window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, ""); } catch { /* giữ trong phiên */ }
     const onPopState = (event: PopStateEvent) => {
       const fromState = normalizeStudentSection((event.state as { studentSection?: unknown } | null)?.studentSection);
@@ -4163,7 +4195,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audience]);
+  }, [audience, initialAudience]);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const PENDING_EXAM_TOKEN_KEY = "ht-pending-exam-token";
   const [pendingExamToken, setPendingExamToken] = useState<string | null>(() => {
@@ -4182,18 +4214,18 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     }
   };
   useEffect(() => {
-    if (!dashboardQuery.data || !pendingExamToken) return;
+    if (audience === "teacher" || initialAudience === "teacher" || !dashboardQuery.data || !pendingExamToken) return;
     if (dashboardQuery.data.profile.commitmentCompleted || dashboardQuery.data.profile.profileCompleted) {
       const token = pendingExamToken;
       clearPendingExamToken();
       window.location.assign(`/thi/${token}`);
     }
-  }, [dashboardQuery.data, pendingExamToken]);
+  }, [audience, initialAudience, dashboardQuery.data, pendingExamToken]);
   const [reviewVideoId, setReviewVideoId] = useState<number | null>(null);
   const [quickAskDraft, setQuickAskDraft] = useState<QuickAskDraftContext | null>(null);
   // Chỉ nạp và xóa nháp Hỏi liền SAU KHI học sinh đã đăng nhập (tránh làm mất câu hỏi khi khách vãng lai đi qua bước Đăng nhập / Đăng ký).
   useEffect(() => {
-    if (!accessCode && !sessionToken) return;
+    if ((!accessCode && !sessionToken) || audience === "teacher" || initialAudience === "teacher") return;
     const pending = readPendingQuickAskDraft();
     if (!pending) return;
     clearPendingQuickAskDraft();
@@ -4201,7 +4233,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     setReviewVideoId(null);
     pickSection("ask");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessCode, sessionToken]);
+  }, [accessCode, sessionToken, audience, initialAudience]);
   useEffect(() => {
     const onOpenQuickAsk = (ev: Event) => {
       const detail = (ev as CustomEvent<QuickAskDraftContext>).detail;
@@ -4300,7 +4332,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onSuccess: () => { toast.success("Đã xóa tài khoản", "Tài khoản và dữ liệu của em đã được xóa."); onLogout(); },
     onError: (error) => toast.fromError(error, "Không xóa được tài khoản"),
   });
-  if ((!accessCode && !sessionToken) || audience === "teacher") return <section className="student-gate gate-no-copy">{invitedJoinCode && audience === "student" ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}<div className="gate-panel"><h1 className="gate-title">{authIntent === "register" ? "Đăng ký tài khoản" : "Đăng nhập"}</h1><div className="status-chips auth-audience-tabs" role="group" aria-label={authIntent === "register" ? "Đăng ký học sinh hoặc giáo viên" : "Đăng nhập học sinh hoặc giáo viên"}><button type="button" className={audience === "student" ? "active" : ""} onClick={() => { setAudience("student"); scrollGateTop(); }}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => { setAudience("teacher"); scrollGateTop(); }}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm intent={authIntent} onIntentChange={(intent) => { setAuthIntent(intent); scrollGateTop(); }} /> : pendingStudentSession ? <PasswordSetForm
+  if ((!accessCode && !sessionToken) || audience === "teacher") return <section className="student-gate gate-no-copy">{invitedJoinCode && audience === "student" ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}<div className="gate-panel"><h1 className="gate-title">{authIntent === "register" ? "Đăng ký tài khoản" : "Đăng nhập"}</h1><div className="status-chips auth-audience-tabs" role="group" aria-label={authIntent === "register" ? "Đăng ký học sinh hoặc giáo viên" : "Đăng nhập học sinh hoặc giáo viên"}><button type="button" className={audience === "student" ? "active" : ""} onClick={() => { setAudience("student"); setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => { setAudience("teacher"); setAuthIntent("login"); scrollGateTop(); }}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm intent={authIntent} onIntentChange={(intent) => { setAuthIntent(intent); scrollGateTop(); }} /> : pendingStudentSession ? <PasswordSetForm
     title="Đặt mật khẩu để lần sau đăng nhập nhanh hơn — không cần mở Gmail lấy mã nữa."
     submitLabel="Đặt mật khẩu & vào hồ sơ"
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
@@ -5164,6 +5196,14 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     setTeacherOtp("");
     setTeacherPassword("");
     setPendingTeacherSession(null);
+    try {
+      window.localStorage.removeItem("ht-student-session");
+      window.localStorage.removeItem("ht-student-code");
+      window.localStorage.setItem("ht-teacher-section", "matrices");
+    } catch { /* ignore */ }
+    try {
+      window.dispatchEvent(new Event("ht-student-session-cleared"));
+    } catch { /* ignore */ }
     await queryClient.invalidateQueries();
     if (role === "owner") {
       toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở.");
@@ -5175,13 +5215,12 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
           : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản.",
       );
     }
+    let postRedirect: string | null = null;
     try {
-      const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect");
-      if (postRedirect) {
-        window.sessionStorage.removeItem("ht-post-auth-redirect");
-        window.location.href = postRedirect;
-      }
-    } catch {}
+      postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect");
+      if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect");
+    } catch { /* ignore */ }
+    window.location.replace(postRedirect || "/ma-tran");
   };
 
   const loginStaffPassword = useMutation({
@@ -5189,7 +5228,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
       const res = await fetch("/api/auth/staff-login", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+        headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: teacherEmail.trim(), password: teacherPassword }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -5227,7 +5266,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     const res = await fetch("/api/auth/staff-request-code", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+      headers: makeStaffAuthHeaders(),
       body: JSON.stringify({ email: targetEmail.trim() }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -5272,7 +5311,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
       const res = await fetch("/api/auth/staff-verify-code", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+        headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: teacherSentTo, code: teacherOtp }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -5524,7 +5563,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
       <SiteFooter editable={ownerPreview} />
     </>;
   }
-  if (studentLoggedIn && !forceStorefront && !initialTeacherLogin && !(view === "portal" && portalAudience === "teacher")) {
+  if (studentLoggedIn && !forceStorefront && !initialTeacherLogin && portalAudience !== "teacher") {
     return <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />;
   }
   if (view === "portal") {
@@ -6163,7 +6202,7 @@ function TeacherRightPanel({
   const teacherProfile = useQuery({ queryKey: ["teacher-profile"], queryFn: () => api.getTeacherProfile({}), enabled: isTeacher });
   const teacherLogout = useMutation({
     mutationFn: async () => {
-      await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: "{}" });
+      await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" });
       return { ok: true };
     },
     onSuccess: () => { setTeacherToken(null); window.location.assign("/"); },
@@ -6287,7 +6326,7 @@ function TeacherRightPanel({
       {/* Đăng xuất owner thì dọn HẾT cache (không chỉ workspace): các
           query ngân hàng / học sinh / mã kích hoạt đang giữ dữ liệu phạm
           vi chủ sở hữu — để lại là bộ đếm hiện số cũ sau khi đổi tài khoản. */}
-      <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: "{}" }); } catch { /* vẫn thoát khỏi trang quản trị */ } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
+      <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" }); } catch { /* vẫn thoát khỏi trang quản trị */ } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
     </div>
     {isTeacher && accountOpen ? <section className="teacher-panel-result account-section" aria-label="Tài khoản giáo viên">
       <h3 className="settings-section-title">Tài khoản</h3>
@@ -6675,7 +6714,7 @@ export function App() {
   // Xem trước mặt tiền: chỉ là trạng thái hiển thị phía giáo viên — dựng
   // lại đúng VisitorHome của người ngoài, không đổi dữ liệu hay phiên.
   const storefrontPreview = teacherSection === "storefront";
-  const setStorefrontPreview = (show: boolean) => pickTeacherSection(show ? "storefront" : "matrices");
+  const setStorefrontPreview = (show: boolean, pushUrl = true) => pickTeacherSection(show ? "storefront" : "matrices", pushUrl);
   const [creating, setCreating] = useState(false);
   // AUD-40: F5 tải lại vẫn mở lại đúng trang chi tiết nhờ history.state
   // còn nguyên sau khi tải lại (đọc lúc khởi tạo state).
@@ -6694,14 +6733,23 @@ export function App() {
       else window.localStorage.removeItem("ht-student-code");
     } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
     if (code) {
+      setStorefrontPreview(false, false);
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
       const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath);
       else {
+        let redirected = false;
         try {
           const raw = window.sessionStorage.getItem("ht-pending-checkout");
           const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null;
-          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) navigatePublicRoute(parsed.returnTo);
+          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
+            navigatePublicRoute(parsed.returnTo);
+            redirected = true;
+          }
         } catch { /* ignore */ }
+        if (!redirected && !learnerCourseId && studentSectionForPath(window.location.pathname) === null) {
+          navigatePublicRoute("/hoc/hom-nay");
+        }
       }
     }
   };
@@ -6712,14 +6760,23 @@ export function App() {
       else window.localStorage.removeItem("ht-student-session");
     } catch { /* Trình duyệt chặn lưu trữ thì chỉ giữ trong phiên. */ }
     if (token) {
+      setStorefrontPreview(false, false);
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
       const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath);
       else {
+        let redirected = false;
         try {
           const raw = window.sessionStorage.getItem("ht-pending-checkout");
           const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null;
-          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) navigatePublicRoute(parsed.returnTo);
+          if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
+            navigatePublicRoute(parsed.returnTo);
+            redirected = true;
+          }
         } catch { /* ignore */ }
+        if (!redirected && !learnerCourseId && studentSectionForPath(window.location.pathname) === null) {
+          navigatePublicRoute("/hoc/hom-nay");
+        }
       }
     }
   };
@@ -6732,9 +6789,12 @@ export function App() {
   useEffect(() => {
     const onCleared = () => {
       setStudentSession("");
+      setStudentCode("");
+      setStorefrontPreview(false, false);
     };
     window.addEventListener("ht-student-session-cleared", onCleared);
     return () => window.removeEventListener("ht-student-session-cleared", onCleared);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Giao diện sáng/tối theo tài khoản (Alpha 13/12): khách mặc định
   // sáng; đã đăng nhập thì áp lựa chọn đã lưu của đúng HS/GV/admin đó;
@@ -6994,11 +7054,12 @@ export function App() {
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
   const activeStaffGoingShuffle = Boolean((data.isOwner || data.teacher) && cleanPublicRoute === "/tron-de" && !teacherRegister);
-  const isStudentRoute = typeof window !== "undefined" && studentSectionForPath(window.location.pathname) !== null;
+  const isOnHocPath = typeof window !== "undefined" && (window.location.pathname === "/hoc" || window.location.pathname.startsWith("/hoc/"));
+  const isStudentRoute = typeof window !== "undefined" && (isOnHocPath || studentSectionForPath(window.location.pathname) !== null);
   if ((!data.isOwner && !data.teacher) || isStudentRoute || studentLogin || studentRegister || (teacherLogin && !activeStaffGoingShuffle)) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean((data.isOwner || data.teacher) && !isStudentRoute && !studentLogin && !studentRegister)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
-  // thêm thanh báo đang xem trước kèm nút thoát (không rò viền sửa chữ).
-  if (storefrontPreview && !activeStaffGoingShuffle) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span className="storefront-preview-bar-text">Đang xem trước mặt tiền công khai đúng như học sinh nhìn thấy.</span><div className="storefront-preview-bar-actions">{data.isOwner ? <><button type="button" className="secondary" onClick={() => setOwnerBlocksDrawerOpen(true)}>👁️ Ẩn/Hiện khối</button><button type="button" className="primary" onClick={() => setOwnerStudioModalOpen(true)}>🛠️ Quản Trị Toàn Trang</button></> : null}<button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={false} />{data.isOwner ? <><OwnerSiteBlocksVisibilityDrawer open={ownerBlocksDrawerOpen} onClose={() => setOwnerBlocksDrawerOpen(false)} /><OwnerStudioModalDialogV35 open={ownerStudioModalOpen} onClose={() => setOwnerStudioModalOpen(false)} /></> : null}</div>;
+  // thêm thanh báo đang xem trước kèm nút thoát (không rò viền sửa chữ và tuyệt đối không hiện trên /hoc*).
+  if (storefrontPreview && !activeStaffGoingShuffle && !isOnHocPath) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span className="storefront-preview-bar-text">Đang xem trước mặt tiền công khai đúng như học sinh nhìn thấy.</span><div className="storefront-preview-bar-actions">{data.isOwner ? <><button type="button" className="secondary" onClick={() => setOwnerBlocksDrawerOpen(true)}>👁️ Ẩn/Hiện khối</button><button type="button" className="primary" onClick={() => setOwnerStudioModalOpen(true)}>🛠️ Quản Trị Toàn Trang</button></> : null}<button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={false} />{data.isOwner ? <><OwnerSiteBlocksVisibilityDrawer open={ownerBlocksDrawerOpen} onClose={() => setOwnerBlocksDrawerOpen(false)} /><OwnerStudioModalDialogV35 open={ownerStudioModalOpen} onClose={() => setOwnerStudioModalOpen(false)} /></> : null}</div>;
   // Luồng chào mừng giáo viên mới: chỉ hiện khi máy chủ báo cần (hồ sơ chưa
   // hoàn tất và chưa có dữ liệu cũ, hoặc giáo viên mở lại chủ động từ menu
   // avatar). Giáo viên đã có khóa học / học sinh như hiện tại không bị bắt

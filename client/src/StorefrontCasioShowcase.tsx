@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
 import {
   buildCasioCalculators,
@@ -165,6 +165,20 @@ export function StorefrontCasioShowcase({
   const skillsQuery = useCasioSkillsCatalog({ storefrontOnly: false, enabled: casioVisible });
   const [model, setModel] = useState<CasioModel>("580");
   const [previewSpecId, setPreviewSpecId] = useState<string | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const requestPreviewFullscreen = () => {
+    const vid = previewVideoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    if (vid && typeof vid.requestFullscreen === "function") {
+      void vid.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+    } else {
+      vid?.webkitEnterFullscreen?.();
+    }
+  };
 
   const resolvedItems = useMemo(() => {
     const allSkills = skillsQuery.data?.skills ?? [];
@@ -399,18 +413,29 @@ export function StorefrontCasioShowcase({
                         src={yt}
                         title={activePreview.spec.title}
                         className="casio-lab-video"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                         allowFullScreen
                       />
                     ) : (
-                      <video
-                        key={`${activePreview.spec.id}-${model}`}
-                        src={activePreview.activeVideoUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="casio-lab-video"
-                      />
+                      <>
+                        <video
+                          ref={previewVideoRef}
+                          key={`${activePreview.spec.id}-${model}`}
+                          src={activePreview.activeVideoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="casio-lab-video"
+                        />
+                        <button
+                          type="button"
+                          className="secondary video-fullscreen-btn"
+                          onClick={requestPreviewFullscreen}
+                          aria-label={`Xem toàn màn hình video ${activePreview.spec.title}`}
+                        >
+                          ⛶ Toàn màn hình
+                        </button>
+                      </>
                     )}
                   </div>
                 );

@@ -6,15 +6,22 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID = "ht-casio-fit-v2-fix";
 export const CASIO_K4_VIEWPORT_TOUCH_PATCH_ID = "ht-casio-k4-viewport-touch-fix";
 
 export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID}">
-  /* Chế độ Trọn máy (ht-mode-fit): tự động co kích thước layout theo min(chiều rộng, chiều cao thực * tỷ lệ vỏ máy)
-     để hiển thị trọn vẹn 100% từ màn hình LCD tới hàng phím đáy (1 2 3 + - và 0 . x10^x Ans =) mà không bị cắt lẹm! */
+  /* Chế độ Trọn máy (ht-mode-fit): GIỮ NGUYÊN width thiết kế gốc (375px cho 580, 506px cho 880)
+     để không bao giờ bóp vỡ lưới phím bên trong, sau đó co đều bằng transform: scale(s) từ top center (KHÔNG dùng CSS zoom). */
   html.ht-mode-fit,
   html.ht-mode-fit body {
+    width: 100% !important;
+    max-width: 100% !important;
     height: 100% !important;
     max-height: 100% !important;
     overflow: hidden !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+  html.ht-mode-fit body {
+    display: flex !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
   }
   html.ht-mode-fit .app-shell,
   html.ht-mode-fit main.app-shell,
@@ -26,7 +33,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
     height: 100% !important;
     min-height: 0 !important;
     max-height: 100% !important;
-    padding: 4px 6px !important;
+    padding: 4px 4px !important;
     box-sizing: border-box !important;
     display: flex !important;
     align-items: flex-start !important;
@@ -35,20 +42,24 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
     transform-origin: top center !important;
   }
   html.ht-mode-fit .calculator {
-    width: min(100%, 400px, calc((100vh - 12px) * 375 / 760)) !important;
+    width: 375px !important;
+    min-width: 375px !important;
+    max-width: none !important;
     height: auto !important;
-    max-height: calc(100vh - 12px) !important;
-    aspect-ratio: 375 / 760 !important;
+    max-height: none !important;
+    flex-shrink: 0 !important;
     transform-origin: top center !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
   }
   html.ht-mode-fit .device {
-    width: min(100%, 380px, calc((100vh - 12px) * 506 / 1059)) !important;
+    width: 506px !important;
+    min-width: 506px !important;
+    max-width: none !important;
     height: auto !important;
-    max-height: calc(100vh - 12px) !important;
-    aspect-ratio: 506 / 1059 !important;
+    max-height: none !important;
+    flex-shrink: 0 !important;
     transform-origin: top center !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
   }
   .calculator,
   .device,
@@ -57,6 +68,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
   .device-stage {
     transform-origin: top center !important;
   }
+  /* Vô hiệu hóa hoàn toàn ::after cũ nếu bản HTML đệm cũ từng chứa padding âm đè phím kế bên */
   .calculator .key::after,
   .device .key::after {
     content: none !important;
@@ -99,7 +111,8 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
   window.__htCasioK4ViewportTouchFix = true;
 
   var MIN_READY_WIDTH = 240;
-  var DEBOUNCE_MS = 35;
+  var DUP_CLICK_MS = 45;
+  var GAP_RADIUS_PX = 5;
   var dispatchingResize = false;
   var lastViewportReady = false;
   var lastViewMode = 'fit';
@@ -107,13 +120,14 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
 
   function getContainerWidth() {
     var docW = (document.documentElement && document.documentElement.clientWidth) || 0;
-    var bodyW = (document.body && document.body.clientWidth) || 0;
     var winW = window.innerWidth || 0;
-    return Math.max(docW, bodyW, winW);
+    if (docW > 0 && winW > 0) return Math.min(docW, winW);
+    return docW || winW || 0;
   }
 
   function getCalculatorRoot() {
     return (
+      document.querySelector('.calculator[role="region"]') ||
       document.querySelector('.calculator') ||
       document.querySelector('#device') ||
       document.querySelector('.device') ||
@@ -148,16 +162,19 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
     if (target) {
       target.style.transformOrigin = 'top center';
       if (lastViewMode === 'fit') {
-        target.style.transform = '';
-        var rect = target.getBoundingClientRect();
-        var availW = Math.max(MIN_READY_WIDTH - 8, vw - 8);
+        var is880 = target.classList.contains('device') || target.id === 'device';
+        var natW = target.offsetWidth || (is880 ? 506 : 375);
+        var natH = target.offsetHeight || (is880 ? 1059 : 760);
+        var availW = Math.max(220, vw - 8);
         var availH = Math.max(220, (window.innerHeight || document.documentElement.clientHeight || 560) - 8);
-        if (rect.width > 0 && rect.height > 0 && (rect.height > availH || rect.width > availW)) {
-          var s = Math.min(availW / rect.width, availH / rect.height, 1);
-          if (s < 0.995 && s > 0.2) {
+        if (natW > 0 && natH > 0) {
+          var s = Math.min(availW / natW, availH / natH, 1);
+          if (s < 0.999 && s > 0.2) {
             target.style.transform = 'scale(' + s.toFixed(4) + ')';
-            target.style.transformOrigin = 'top center';
+          } else {
+            target.style.transform = '';
           }
+          target.style.transformOrigin = 'top center';
         }
       } else {
         target.style.transform = '';
@@ -181,7 +198,7 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
     });
   }
 
-  // Giám sát kích thước thật qua ResizeObserver: chỉ khởi chạy tính toán khung khi clientWidth >= 240px
+  // Giám sát kích thước thật qua ResizeObserver: chỉ khởi chạy khi clientWidth >= 240px và giữ scale khớp khung
   if (typeof ResizeObserver === 'function' && document.documentElement) {
     try {
       var ro = new ResizeObserver(function () {
@@ -213,68 +230,92 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
     }
   });
 
-  // Kích hoạt phím + rung Haptics ngay tại pointerdown (khử dội 35ms, không chờ click trễ 300ms)
-  var lastKeyFireAt = -1e9;
-  var lastFiredKey = null;
-  var lastPdSuppressUntil = -1e9;
-  var dispatchingOurClick = false;
+  // Để sự kiện chạm gốc đi tự nhiên vào máy 580 và 880 (KHÔNG stopImmediatePropagation ở capture phase):
+  // - Rung Haptics thụ động tại pointerdown khi trúng .key
+  // - Chỉ lọc chống click đúp cùng 1 phím cách nhau < 45ms
+  // - Chỉ khi chạm vào khe vỏ máy trong #keypad (!target.closest('.key')) mới cứu phím gần nhất trong bán kính <= 5px
+  var lastHapticAt = -1e9;
+  var lastClickAt = -1e9;
+  var lastClickKey = null;
+  var gapPress = null;
 
   function notifyHapticKey(keyEl) {
+    var now = performance.now();
+    if (now - lastHapticAt < DUP_CLICK_MS) return;
+    lastHapticAt = now;
     try {
       if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
-        var keyId = (keyEl && (keyEl.getAttribute('data-key') || keyEl.id || keyEl.textContent || '')).trim().slice(0, 24);
+        var keyId = (keyEl && (keyEl.getAttribute('data-key') || keyEl.getAttribute('data-digit') || keyEl.getAttribute('data-action') || keyEl.id || keyEl.textContent || '')).trim().slice(0, 24);
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CASIO_KEY', key: keyId }));
       }
     } catch (e) {}
   }
 
+  function findNearestGapKey(clientX, clientY) {
+    var keypad = document.getElementById('keypad') || document.querySelector('.keypad');
+    if (!keypad) return null;
+    var keys = keypad.querySelectorAll('.key:not(.key-locked)');
+    var bestKey = null;
+    var bestDist = GAP_RADIUS_PX + 0.001;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var r = k.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      // Không bao giờ lấn vào biên trong của bất kỳ phím nào
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        return null;
+      }
+      var dx = Math.max(r.left - clientX, 0, clientX - r.right);
+      var dy = Math.max(r.top - clientY, 0, clientY - r.bottom);
+      var dist = Math.hypot(dx, dy);
+      if (dist <= GAP_RADIUS_PX && dist < bestDist) {
+        bestDist = dist;
+        bestKey = k;
+      }
+    }
+    return bestKey;
+  }
+
   window.addEventListener('pointerdown', function (e) {
     if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-    if (document.documentElement.classList.contains('ht-mode-scroll')) return;
+    var directKey = e.target && e.target.closest ? e.target.closest('.key:not(.key-locked), button[data-key]:not(.key-locked)') : null;
+    if (directKey) {
+      gapPress = null;
+      notifyHapticKey(directKey);
+      return;
+    }
+    var keypad = document.getElementById('keypad') || document.querySelector('.keypad');
+    if (keypad && e.target && keypad.contains(e.target)) {
+      var nearKey = findNearestGapKey(e.clientX, e.clientY);
+      if (nearKey) {
+        gapPress = { id: e.pointerId, key: nearKey, startX: e.clientX, startY: e.clientY };
+        notifyHapticKey(nearKey);
+      }
+    }
+  }, { passive: true });
+
+  window.addEventListener('pointerup', function (e) {
+    if (!gapPress || gapPress.id !== e.pointerId) return;
+    var p = gapPress;
+    gapPress = null;
+    if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) <= 6) {
+      p.key.click();
+    }
+  }, { passive: true });
+
+  window.addEventListener('pointercancel', function () { gapPress = null; }, { passive: true });
+
+  window.addEventListener('click', function (e) {
     var key = e.target && e.target.closest ? e.target.closest('.key:not(.key-locked), button[data-key]:not(.key-locked)') : null;
     if (!key) return;
     var now = performance.now();
-    if (now - lastKeyFireAt < DEBOUNCE_MS) {
+    if (key === lastClickKey && (now - lastClickAt) < DUP_CLICK_MS) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
     }
-    lastKeyFireAt = now;
-    lastFiredKey = key;
-    lastPdSuppressUntil = now + 420;
-    key.classList.add('touch-pressed');
-    setTimeout(function () { key.classList.remove('touch-pressed'); }, 110);
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    notifyHapticKey(key);
-    dispatchingOurClick = true;
-    try {
-      key.click();
-    } finally {
-      dispatchingOurClick = false;
-    }
-  }, { capture: true, passive: false });
-
-  window.addEventListener('pointerup', function (e) {
-    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-    if (performance.now() <= lastPdSuppressUntil && !document.documentElement.classList.contains('ht-mode-scroll')) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-  }, { capture: true, passive: false });
-
-  window.addEventListener('click', function (e) {
-    if (dispatchingOurClick) return;
-    var now = performance.now();
-    if (now <= lastPdSuppressUntil && e.isTrusted) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return;
-    }
-    if (!e.isTrusted && lastFiredKey && (now - lastKeyFireAt) < DEBOUNCE_MS) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
+    lastClickAt = now;
+    lastClickKey = key;
   }, true);
 
   if (document.readyState === 'loading') {
