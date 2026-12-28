@@ -239,6 +239,31 @@ import {
   UNIFORM_OTP_ERROR_MSG,
   verifyOtpCodeHashW3,
 } from "./standalone/securityW3";
+import {
+  bumpOwnerSessionEpochW2,
+  CLI_PAT_RE,
+  DUMMY_BCRYPT_COST10_HASH,
+  getCurrentOwnerSessionEpochW2,
+  PAT_ALLOWED_SCOPES_K1,
+  runWithKdfSemaphore,
+} from "./standalone/staffAuthW2";
+
+let cachedDummyStudentOtpHashK2: string | null = null;
+async function verifyDummyStudentOtpConstantCostK2(email: string, code: string): Promise<void> {
+  if (!cachedDummyStudentOtpHashK2) {
+    cachedDummyStudentOtpHashK2 = await hashOtpCodeArgon2idW3({
+      audience: "student",
+      email: "dummy-constant-cost@invalid.local",
+      code: "000000",
+    });
+  }
+  await verifyOtpCodeHashW3({
+    audience: "student",
+    email,
+    code,
+    storedHash: cachedDummyStudentOtpHashK2,
+  });
+}
 
 const testOtpMemoryOutbox = new Map<string, string>();
 export function getLastTestOtpForEmail(email: string): string | null {
@@ -456,7 +481,12 @@ const tikzRenderInFlight = new Map<string, Promise<string | null>>();
 // này: chúng tự xác thực bằng mã học sinh, mã email một lần, token
 // phiên học sinh, mã kích hoạt hoặc token link đăng ký công khai.
 function requireOwner(ctx: Ctx) {
-  if (ctx.viewer?.isOwner !== true) throw new Error("Chỉ chủ sở hữu mới có thể thực hiện thao tác này.");
+  if (ctx.viewer?.isOwner !== true) {
+    throw Object.assign(new Error("Chỉ chủ sở hữu mới có thể thực hiện thao tác này."), {
+      status: 403,
+      code: "OWNER_REQUIRED",
+    });
+  }
 }
 
 // Giai đoạn 1 (Alpha chốt 13/12/2026, cập nhật cùng ngày): giáo viên
@@ -483,41 +513,63 @@ function requireClassFeatureOwner(ctx: Ctx) {
 // token đã xác thực ở phía máy chủ.
 const TEACHER_TOKEN_MIN_LENGTH = 20;
 
-async function teacherBySessionToken(ctx: Ctx, token: string) {
+type TeacherSessionLookupResult =
+  | { ok: true; teacher: typeof schema.teachers.$inferSelect }
+  | { ok: false; code: "SESSION_EXPIRED" | "SESSION_REVOKED" | "PAT_EXPIRED" | "PAT_REVOKED" | "PAT_EPOCH_REVOKED" | "MALFORMED_CREDENTIAL"; status: 400 | 401 };
+
+async function resolveTeacherSessionDetailed(ctx: Ctx, token: string): Promise<TeacherSessionLookupResult> {
   const db = ctx.db<typeof schema>();
   const raw = getRawSqliteFromDrizzle(db);
   if (raw) { try { ensureContractV99Schema(raw); } catch {} }
-  const tokenHash = await sha256Hex(token);
-  if (token.startsWith("hghd_pat_")) {
+  const trimmed = token.trim();
+  if (trimmed.startsWith("hghd_pat_")) {
+    if (!CLI_PAT_RE.test(trimmed)) {
+      return { ok: false, code: "MALFORMED_CREDENTIAL", status: 400 };
+    }
+    const tokenHash = await sha256Hex(trimmed);
     const nowMs = Date.now();
     const [pat] = await db
       .select()
       .from(schema.cliPersonalTokens)
       .where(eq(schema.cliPersonalTokens.tokenHash, tokenHash))
       .limit(1);
-    if (!pat || pat.principalKind !== "teacher" || pat.revokedAtMs != null || pat.expiresAtMs <= nowMs) {
-      return null;
+    if (!pat || pat.principalKind !== "teacher") {
+      return { ok: false, code: "PAT_REVOKED", status: 401 };
+    }
+    if (pat.revokedAtMs != null) {
+      return { ok: false, code: "PAT_REVOKED", status: 401 };
+    }
+    if (nowMs >= pat.expiresAtMs) {
+      return { ok: false, code: "PAT_EXPIRED", status: 401 };
     }
     const [teacher] = await db
       .select()
       .from(schema.teachers)
       .where(eq(schema.teachers.id, pat.principalId))
       .limit(1);
-    if (!teacher) return null;
-    if ((pat.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) return null;
+    if (!teacher || teacher.status !== "approved" || (pat.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) {
+      return { ok: false, code: "PAT_EPOCH_REVOKED", status: 401 };
+    }
     if (raw) {
       try {
         raw.query("UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?").run(nowMs, pat.id);
       } catch {}
     }
-    return teacher;
+    return { ok: true, teacher };
   }
+  const tokenHash = await sha256Hex(trimmed);
   const [session] = await db.select().from(schema.teacherSessions).where(eq(schema.teacherSessions.tokenHash, tokenHash)).limit(1);
-  if (!session || session.expiresAt.getTime() <= Date.now()) return null;
+  if (!session) return { ok: false, code: "SESSION_REVOKED", status: 401 };
+  if (session.expiresAt.getTime() <= Date.now()) return { ok: false, code: "SESSION_EXPIRED", status: 401 };
   const [teacher] = await db.select().from(schema.teachers).where(eq(schema.teachers.id, session.teacherId)).limit(1);
-  if (!teacher) return null;
-  if ((session.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) return null;
-  return teacher;
+  if (!teacher) return { ok: false, code: "SESSION_REVOKED", status: 401 };
+  if ((session.sessionEpoch ?? 1) !== (teacher.sessionEpoch ?? 1)) return { ok: false, code: "SESSION_REVOKED", status: 401 };
+  return { ok: true, teacher };
+}
+
+async function teacherBySessionToken(ctx: Ctx, token: string) {
+  const res = await resolveTeacherSessionDetailed(ctx, token);
+  return res.ok ? res.teacher : null;
 }
 
 /** Giáo viên theo phiên CHỈ khi đã xác thực email (approved): pending
@@ -533,14 +585,30 @@ async function activeTeacherBySessionToken(ctx: Ctx, token: string) {
 async function resolveActingTeacher(ctx: Ctx, args: { teacherToken?: string }): Promise<{ teacherId: number; isOwner: boolean; teacher?: typeof schema.teachers.$inferSelect }> {
   if (ctx.viewer?.isOwner === true) return { teacherId: 0, isOwner: true };
   const token = args.teacherToken?.trim() ?? "";
-  if (token.length < TEACHER_TOKEN_MIN_LENGTH) throw new Error("Hãy đăng nhập bằng tài khoản giáo viên.");
-  const teacher = await teacherBySessionToken(ctx, token);
-  if (!teacher) throw new Error("Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại.");
-  if (teacher.status === "suspended") throw new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên.");
+  if (token.length < TEACHER_TOKEN_MIN_LENGTH) {
+    throw Object.assign(new Error("Hãy đăng nhập bằng tài khoản giáo viên."), { status: 401, code: "AUTH_REQUIRED" });
+  }
+  const res = await resolveTeacherSessionDetailed(ctx, token);
+  if (!res.ok) {
+    const msg =
+      res.code === "SESSION_EXPIRED" || res.code === "PAT_EXPIRED"
+        ? "Phiên đăng nhập giáo viên đã hết hạn. Hãy đăng nhập lại."
+        : res.code === "MALFORMED_CREDENTIAL"
+          ? "Thông tin xác thực giáo viên sai định dạng."
+          : "Phiên đăng nhập giáo viên đã bị thu hồi. Hãy đăng nhập lại.";
+    throw Object.assign(new Error(msg), { status: res.status, code: res.code });
+  }
+  const teacher = res.teacher;
+  if (teacher.status === "suspended") {
+    throw Object.assign(new Error("Tài khoản giáo viên đã bị khóa. Hãy liên hệ quản trị viên."), { status: 403, code: "ACCOUNT_SUSPENDED" });
+  }
   if (teacher.status === "pending") {
-    throw new Error(teacher.rejectReason
-      ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
-      : "Tài khoản giáo viên chưa xác thực email. Hãy nhập mã 6 số đã gửi về email để kích hoạt tài khoản.");
+    throw Object.assign(
+      new Error(teacher.rejectReason
+        ? `Tài khoản giáo viên chưa được duyệt: ${teacher.rejectReason}`
+        : "Tài khoản giáo viên chưa xác thực email. Hãy nhập mã 6 số đã gửi về email để kích hoạt tài khoản."),
+      { status: 403, code: "ACCOUNT_PENDING_VERIFICATION" },
+    );
   }
   return { teacherId: teacher.id, isOwner: false, teacher };
 }
@@ -617,7 +685,12 @@ function assertRowOwner<T extends { ownerId: number }>(row: T | undefined, teach
 function assertRowOwnerOrAdmin<T extends { ownerId: number }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
   if (!row) throw scopeError();
   if (acting.isOwner || row.ownerId === acting.teacherId) return;
-  if (row.ownerId === 0) throw new Error("Đây là nội dung kho chung của đơn vị vận hành — giáo viên chỉ xem và dùng (tạo link, sao chép câu về ngân hàng của mình), không sửa hoặc xóa trực tiếp được.");
+  if (row.ownerId === 0) {
+    throw Object.assign(
+      new Error("Đây là nội dung kho chung của đơn vị vận hành — giáo viên chỉ xem và dùng (tạo link, sao chép câu về ngân hàng của mình), không sửa hoặc xóa trực tiếp được."),
+      { status: 403, code: "FORBIDDEN_SCOPE" },
+    );
+  }
   throw scopeError();
 }
 
@@ -895,7 +968,10 @@ async function registeredClasses(ctx: Ctx, teacherId = 0): Promise<string[]> {
 }
 
 function scopeError(): Error {
-  return new Error("Không tìm thấy dữ liệu trong phạm vi hiện tại.");
+  return Object.assign(new Error("Không tìm thấy dữ liệu trong phạm vi hiện tại."), {
+    status: 403,
+    code: "FORBIDDEN_SCOPE",
+  });
 }
 
 async function assertCourseScope(ctx: Ctx, courseId: number, teacherId = 0) {
@@ -6329,17 +6405,42 @@ async function studentBySession(ctx: Ctx, sessionToken: string, opts?: { allowPe
   ensurePrecisionSchema(db);
   const tokenHash = await sha256Hex(sessionToken.trim());
   const [session] = await db.select().from(schema.studentSessions).where(eq(schema.studentSessions.tokenHash, tokenHash)).limit(1);
-  if (!session || session.expiresAt.getTime() <= Date.now()) throw new Error("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại bằng email.");
+  if (!session) {
+    throw Object.assign(new Error("Phiên đăng nhập đã bị thu hồi hoặc không hợp lệ. Hãy đăng nhập lại bằng email."), {
+      status: 401,
+      code: "SESSION_REVOKED",
+    });
+  }
+  if (session.expiresAt.getTime() <= Date.now()) {
+    throw Object.assign(new Error("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại bằng email."), {
+      status: 401,
+      code: "SESSION_EXPIRED",
+    });
+  }
   const [student] = await db.select().from(schema.students).where(eq(schema.students.id, session.studentId)).limit(1);
-  if (!student) throw new Error("Không tìm thấy hồ sơ học sinh cho phiên đăng nhập này.");
+  if (!student) {
+    throw Object.assign(new Error("Không tìm thấy hồ sơ học sinh cho phiên đăng nhập này."), {
+      status: 401,
+      code: "SESSION_REVOKED",
+    });
+  }
   if ((session.sessionEpoch ?? 1) !== (student.sessionEpoch ?? 1)) {
-    throw new Error("Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại bằng email.");
+    throw Object.assign(new Error("Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại bằng email."), {
+      status: 401,
+      code: "SESSION_REVOKED",
+    });
   }
   if (student.status === "suspended" || student.status === "shredded") {
-    throw new Error("Tài khoản học sinh đang bị tạm khóa an ninh.");
+    throw Object.assign(new Error("Tài khoản học sinh đang bị tạm khóa an ninh."), {
+      status: 403,
+      code: "ACCOUNT_SUSPENDED",
+    });
   }
   if (student.status === "pending_deletion" && !opts?.allowPendingDeletion) {
-    throw new Error("Tài khoản đang trong cửa sổ chờ xóa 72 giờ — hãy hủy lệnh xóa để tiếp tục học.");
+    throw Object.assign(new Error("Tài khoản đang trong cửa sổ chờ xóa 72 giờ — hãy hủy lệnh xóa để tiếp tục học."), {
+      status: 403,
+      code: "ACCOUNT_PENDING_DELETION",
+    });
   }
   return student;
 }
@@ -14359,12 +14460,38 @@ export const Actions = {
     request: z.object({ email: z.string().trim().email().max(200) }),
     response: z.object({ ok: z.boolean(), expiresAt: z.string(), delivery: z.enum(["queued", "unavailable"]) }),
     async handler(ctx, args) {
+      const startedMs = Date.now();
       const db = ctx.db<typeof schema>();
+      const rawSqlite = getRawSqliteFromDrizzle(db);
       const email = normalizeEmail(args.email);
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
-      if (!student) throw new Error("Email này chưa có trong hồ sơ học sinh. Hãy nhờ giáo viên thêm đúng email của em vào hồ sơ rồi thử lại.");
-      const { expiresAt, delivery } = await createStudentLoginCode(ctx, student);
-      return { ok: true, expiresAt: expiresAt.toISOString(), delivery };
+      let expiresAt = new Date(Date.now() + LOGIN_CODE_TTL_MS);
+      if (student) {
+        try {
+          const created = await createStudentLoginCode(ctx, student);
+          expiresAt = created.expiresAt;
+        } catch {
+          // Chặn phân biệt tài khoản qua lỗi cooldown/hourly nội bộ (giới hạn 429 đã chốt đồng đều ở cổng HTTP theo IP+email)
+          await hashOtpCodeArgon2idW3({ audience: "student", email, code: "000000" });
+        }
+      } else {
+        // Phép băm giả đồng chi phí — tuyệt đối không chèn DB, không gửi email, không lộ trạng thái tồn tại
+        await hashOtpCodeArgon2idW3({ audience: "student", email, code: "000000" });
+        recordAuthAuditLog(rawSqlite, {
+          eventType: "otp_request",
+          actorRole: "student",
+          accountKeyRaw: email,
+          outcome: "ok",
+          detailCode: "OTP_REQUEST_UNIFORM_NOOP",
+        });
+      }
+      // Chuẩn hóa độ trễ phản hồi để không phân biệt email tồn tại hay không tồn tại
+      const minLatencyMs = 80;
+      const elapsedMs = Date.now() - startedMs;
+      if (elapsedMs < minLatencyMs) {
+        await Bun.sleep(minLatencyMs - elapsedMs);
+      }
+      return { ok: true, expiresAt: expiresAt.toISOString(), delivery: "queued" as const };
     },
   }),
 
@@ -14413,8 +14540,11 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const email = normalizeEmail(args.email);
       const rawSqlite = getRawSqliteFromDrizzle(db);
+      const invalidOtpError = () =>
+        Object.assign(new Error(UNIFORM_OTP_ERROR_MSG), { status: 401, code: "INVALID_OTP" });
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
       if (!student) {
+        await verifyDummyStudentOtpConstantCostK2(email, args.code);
         recordAuthAuditLog(rawSqlite, {
           eventType: "otp_verify",
           actorRole: "student",
@@ -14422,12 +14552,13 @@ export const Actions = {
           outcome: "deny",
           detailCode: "ACCOUNT_NOT_FOUND",
         });
-        throw new Error(UNIFORM_OTP_ERROR_MSG);
+        throw invalidOtpError();
       }
       const [row] = await db.select().from(schema.studentLoginCodes)
         .where(eq(schema.studentLoginCodes.studentId, student.id))
         .orderBy(desc(schema.studentLoginCodes.createdAt)).limit(1);
       if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
+        await verifyDummyStudentOtpConstantCostK2(email, args.code);
         recordAuthAuditLog(rawSqlite, {
           eventType: "otp_verify",
           actorRole: "student",
@@ -14435,7 +14566,7 @@ export const Actions = {
           outcome: "deny",
           detailCode: !row || row.usedAt ? "OTP_NOT_ACTIVE" : row.expiresAt.getTime() <= Date.now() ? "OTP_EXPIRED" : "OTP_MAX_ATTEMPTS",
         });
-        throw new Error(UNIFORM_OTP_ERROR_MSG);
+        throw invalidOtpError();
       }
       const valid = await verifyOtpCodeHashW3({
         audience: "student",
@@ -14444,18 +14575,23 @@ export const Actions = {
         storedHash: row.codeHash,
       });
       if (!valid) {
+        const nextAttempts = row.attempts + 1;
         await db
           .update(schema.studentLoginCodes)
-          .set({ attempts: sql`${schema.studentLoginCodes.attempts} + 1` })
+          .set(
+            nextAttempts >= LOGIN_CODE_MAX_ATTEMPTS
+              ? { attempts: sql`${schema.studentLoginCodes.attempts} + 1`, usedAt: new Date() }
+              : { attempts: sql`${schema.studentLoginCodes.attempts} + 1` },
+          )
           .where(eq(schema.studentLoginCodes.id, row.id));
         recordAuthAuditLog(rawSqlite, {
           eventType: "otp_verify",
           actorRole: "student",
           accountKeyRaw: email,
           outcome: "deny",
-          detailCode: "OTP_INVALID_CODE",
+          detailCode: nextAttempts >= LOGIN_CODE_MAX_ATTEMPTS ? "OTP_LOCKED_MAX_ATTEMPTS" : "OTP_INVALID_CODE",
         });
-        throw new Error(UNIFORM_OTP_ERROR_MSG);
+        throw invalidOtpError();
       }
       const consumed = await db
         .update(schema.studentLoginCodes)
@@ -14476,7 +14612,7 @@ export const Actions = {
           outcome: "deny",
           detailCode: "OTP_ALREADY_CONSUMED",
         });
-        throw new Error(UNIFORM_OTP_ERROR_MSG);
+        throw invalidOtpError();
       }
       recordAuthAuditLog(rawSqlite, {
         eventType: "otp_verify",
@@ -14535,10 +14671,13 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rawSqlite = getRawSqliteFromDrizzle(db);
       const email = normalizeEmail(args.email);
+      const invalidCredsError = () =>
+        Object.assign(new Error("Email hoặc mật khẩu chưa đúng."), { status: 401, code: "INVALID_CREDENTIALS" });
       await checkPasswordLockout(ctx, email, "student");
+      // K2 (3.A): TUYỆT ĐỐI chỉ đối chiếu students.password_hash — không bao giờ fallback sang teachers.password_hash hay mật khẩu Owner.
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
       if (!student) {
-        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        await runWithKdfSemaphore(() => Bun.password.verify(args.password, DUMMY_BCRYPT_COST10_HASH));
         await recordPasswordFailure(ctx, email, "student");
         recordAuthAuditLog(rawSqlite, {
           eventType: "login_password",
@@ -14547,10 +14686,10 @@ export const Actions = {
           outcome: "deny",
           detailCode: "INVALID_CREDENTIALS",
         });
-        throw new Error("Email hoặc mật khẩu chưa đúng.");
+        throw invalidCredsError();
       }
       if (!student.passwordHash) {
-        await Bun.password.verify(args.password, "$2b$10$1GSsiE.xgxZPWl8qhaQxr.RFmLFgGaOR7nJQskCmuNXi7I0A9p8tS");
+        await runWithKdfSemaphore(() => Bun.password.verify(args.password, DUMMY_BCRYPT_COST10_HASH));
         recordAuthAuditLog(rawSqlite, {
           eventType: "login_password",
           actorRole: "student",
@@ -14558,9 +14697,10 @@ export const Actions = {
           outcome: "deny",
           detailCode: "NO_PASSWORD_SET",
         });
-        throw new Error("Email hoặc mật khẩu chưa đúng.");
+        throw invalidCredsError();
       }
-      const check = await verifyLinkPassword(args.password, student.passwordHash);
+      const storedStudentHash = student.passwordHash;
+      const check = await runWithKdfSemaphore(() => verifyLinkPassword(args.password, storedStudentHash));
       if (!check.ok) {
         await recordPasswordFailure(ctx, email, "student");
         recordAuthAuditLog(rawSqlite, {
@@ -14570,7 +14710,7 @@ export const Actions = {
           outcome: "deny",
           detailCode: "INVALID_CREDENTIALS",
         });
-        throw new Error("Email hoặc mật khẩu chưa đúng.");
+        throw invalidCredsError();
       }
       await clearPasswordFailures(ctx, email, "student");
       recordAuthAuditLog(rawSqlite, {
@@ -33527,10 +33667,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       }
       const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
       if (acting.isOwner) {
+        const nextEpoch = raw ? bumpOwnerSessionEpochW2(raw, ctx.spaceDir ?? process.cwd()) : Date.now();
         await db.update(schema.cliPersonalTokens)
           .set({ revokedAtMs: Date.now() })
           .where(and(eq(schema.cliPersonalTokens.principalKind, "owner"), eq(schema.cliPersonalTokens.principalId, 0)));
-        return { ok: true, newSessionEpoch: Date.now() };
+        return { ok: true, newSessionEpoch: nextEpoch };
       }
       const nextEpoch = (acting.teacher?.sessionEpoch ?? 1) + 1;
       await db.update(schema.teachers).set({ sessionEpoch: nextEpoch }).where(eq(schema.teachers.id, acting.teacherId));
@@ -33859,18 +34000,27 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   manageCliPat: defineAction({
-    description: "Tạo hoặc thu hồi Personal Access Token (PAT, TTL <= 30 ngày, gắn session_epoch) cho CLI ht.mjs thay thế mật khẩu thường trực.",
+    description: "Tạo hoặc thu hồi Personal Access Token (PAT, TTL <= 30 ngày, gắn session_epoch & phạm vi Default-Deny) cho CLI ht.mjs thay thế mật khẩu thường trực.",
     request: z.object({
       op: z.enum(["create", "revoke", "list"]),
       label: z.string().trim().max(80).default("ht-cli"),
       ttlDays: z.number().int().min(1).max(30).default(14),
+      scopes: z.array(z.enum(PAT_ALLOWED_SCOPES_K1)).min(1).max(3).optional(),
       tokenId: z.number().int().positive().optional(),
       teacherToken: z.string().optional(),
     }),
     response: z.object({
       ok: z.boolean(),
       plainPatOnce: z.string().nullable(),
-      tokens: z.array(z.object({ id: z.number(), label: z.string(), expiresAtMs: z.number(), revoked: z.boolean() })),
+      tokens: z.array(
+        z.object({
+          id: z.number(),
+          label: z.string(),
+          expiresAtMs: z.number(),
+          revoked: z.boolean(),
+          scopes: z.array(z.string()).optional(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
@@ -33880,11 +34030,22 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (raw) ensureContractV99Schema(raw);
       const pKind = acting.isOwner ? ("owner" as const) : ("teacher" as const);
       const pId = acting.isOwner ? 0 : acting.teacherId;
-      const epoch = acting.isOwner ? 1 : (acting.teacher?.sessionEpoch ?? 1);
+      const epoch = acting.isOwner
+        ? (raw ? getCurrentOwnerSessionEpochW2(raw, ctx.spaceDir ?? process.cwd()) : 1)
+        : (acting.teacher?.sessionEpoch ?? 1);
       const nowMs = Date.now();
       let plainPatOnce: string | null = null;
 
       if (args.op === "create") {
+        const scopes: Array<(typeof PAT_ALLOWED_SCOPES_K1)[number]> = args.scopes?.length
+          ? Array.from(new Set(args.scopes))
+          : ["exam:manage", "link:manage"];
+        if (scopes.includes("reminder:send") && !acting.isOwner) {
+          throw Object.assign(
+            new Error("Chỉ chủ sở hữu mới có quyền cấp phạm vi reminder:send cho PAT."),
+            { status: 403, code: "OWNER_REQUIRED" },
+          );
+        }
         const rawBytes = crypto.getRandomValues(new Uint8Array(24));
         plainPatOnce = `hghd_pat_${Buffer.from(rawBytes).toString("base64url")}`;
         const tokenHash = sha256HexSync(plainPatOnce);
@@ -33893,7 +34054,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           principalId: pId,
           label: args.label,
           tokenHash,
-          scopesJson: JSON.stringify(["exam:manage", "link:manage"]),
+          scopesJson: JSON.stringify(scopes),
           sessionEpoch: epoch,
           expiresAtMs: nowMs + args.ttlDays * V99_DAY_MS,
           createdAtMs: nowMs,
@@ -33910,7 +34071,20 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       return {
         ok: true,
         plainPatOnce,
-        tokens: list.map((t) => ({ id: t.id, label: t.label, expiresAtMs: t.expiresAtMs, revoked: Boolean(t.revokedAtMs) })),
+        tokens: list.map((t) => {
+          let parsedScopes: string[] = [];
+          try {
+            const rawScopes = JSON.parse(t.scopesJson);
+            if (Array.isArray(rawScopes)) parsedScopes = rawScopes.filter((s): s is string => typeof s === "string");
+          } catch {}
+          return {
+            id: t.id,
+            label: t.label,
+            expiresAtMs: t.expiresAtMs,
+            revoked: Boolean(t.revokedAtMs) || (t.sessionEpoch ?? 1) !== epoch,
+            scopes: parsedScopes,
+          };
+        }),
       };
     },
   }),

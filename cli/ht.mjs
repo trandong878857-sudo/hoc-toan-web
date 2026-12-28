@@ -5,6 +5,7 @@
 // - Đã gỡ bỏ hoàn toàn HT_OWNER_PASSWORD & cấm truyền --mat-khau trên argv (lộ ps aux / history)
 // - Hỗ trợ Personal Access Token (PAT, chmod 0600, TTL <= 30d, thu hồi qua session_epoch)
 // - Mặc định che PII trên stdout; cấm tuyệt đối tự ký duyệt phiếu Bulk trên CLI
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +15,7 @@ const DEFAULT_BASE = "http://127.0.0.1:3000";
 const PUBLIC_URL = "https://hocgihocdi.online";
 const CREDENTIALS_FILE = join(homedir(), ".config", "ht", "credentials.json");
 const LEGACY_SESSION_FILE = join(homedir(), ".ht-cli-session");
-const COOKIE_NAME = "ht-owner-session";
+const CLI_PAT_RE = /^hghd_pat_[A-Za-z0-9_-]{20,80}$/;
 
 function fail(message, hint) {
   console.error(`Lỗi: ${message}`);
@@ -109,11 +110,18 @@ function clearCredentials() {
 }
 
 function authHeaders() {
+  const envPat = (process.env.HT_PAT || "").trim();
+  if (envPat) {
+    return { authorization: `Bearer ${envPat}` };
+  }
   const cred = loadCredentials();
-  const headers = {};
-  if (cred?.token) headers.cookie = `${COOKIE_NAME}=${cred.token}`;
-  if (cred?.pat) headers.authorization = `Bearer ${cred.pat}`;
-  return headers;
+  if (cred?.pat) {
+    return { authorization: `Bearer ${String(cred.pat).trim()}` };
+  }
+  if (cred?.token) {
+    return { authorization: `Bearer ${String(cred.token).trim()}` };
+  }
+  return {};
 }
 
 // Đã gỡ bỏ hoàn toàn HT_OWNER_PASSWORD theo Hợp đồng v9.9 Điều 5!
@@ -163,6 +171,8 @@ function baseUrl(flags) {
 async function postJson(base, path, body, { withAuth = true } = {}) {
   const headers = {
     "content-type": "application/json",
+    "x-request-id": randomUUID(),
+    "x-hghd-client": "cli",
     ...(withAuth ? authHeaders() : {}),
   };
   const res = await fetch(`${base}${path}`, {
@@ -242,9 +252,9 @@ function readStdinAll() {
 }
 
 async function cmdDangNhap(base, flags) {
-  if (typeof flags["luu-pat"] === "string") {
+  if (flagBool(flags, "luu-pat") || typeof flags["luu-pat"] === "string") {
     const pat = (await readStdinAll()).trim();
-    if (!pat.startsWith("hghd_pat_")) fail("PAT đọc từ stdin không đúng định dạng hghd_pat_*.");
+    if (!CLI_PAT_RE.test(pat)) fail("PAT đọc từ stdin không đúng định dạng hghd_pat_[A-Za-z0-9_-]{20,80}.");
     saveCredentials({ pat });
     console.log("Đã lưu Personal Access Token (PAT) an toàn vào ~/.config/ht/credentials.json (chmod 0600).");
     return;
@@ -290,7 +300,16 @@ async function cmdTokenPat(base, flags, positional) {
   if (sub === "tao") {
     const label = typeof flags.nhan === "string" ? flags.nhan : "ht-cli";
     const ttlDays = flagInt(flags, "so-ngay", 14);
-    const res = await callAction(base, "manageCliPat", { op: "create", label, ttlDays }, flags);
+    const scopes =
+      typeof flags.scopes === "string"
+        ? flags.scopes.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined;
+    const res = await callAction(
+      base,
+      "manageCliPat",
+      { op: "create", label, ttlDays, ...(scopes && scopes.length ? { scopes } : {}) },
+      flags,
+    );
     console.log("Đã cấp PAT mới (chỉ hiển thị 1 lần duy nhất):");
     console.log(res.plainPatOnce);
     return;
@@ -305,7 +324,8 @@ async function cmdTokenPat(base, flags, positional) {
   const res = await callAction(base, "manageCliPat", { op: "list" }, flags);
   console.log(`Danh sách CLI PAT (${(res.tokens || []).length}):`);
   for (const t of res.tokens || []) {
-    console.log(`  #${t.id} · ${t.label} · hết hạn ${new Date(t.expiresAtMs).toISOString()} · ${t.revoked ? "ĐÃ THU HỒI" : "ACTIVE"}`);
+    const scopeText = Array.isArray(t.scopes) && t.scopes.length ? ` · scopes=[${t.scopes.join(",")}]` : "";
+    console.log(`  #${t.id} · ${t.label}${scopeText} · hết hạn ${new Date(t.expiresAtMs).toISOString()} · ${t.revoked ? "ĐÃ THU HỒI" : "ACTIVE"}`);
   }
 }
 
