@@ -1026,7 +1026,9 @@ export interface ParsedRequestCredentialsW2 {
   clearOwnerCookie: boolean;
   clearTeacherCookie: boolean;
   hasStaffCookieHeader: boolean;
+  hasNonEmptyStaffCookie: boolean;
   authorizationPresent: boolean;
+  hasNonEmptyBearer: boolean;
   cookieOwnerToken: string | null;
   cookieTeacherToken: string | null;
   headerOwnerToken: string | null;
@@ -1053,11 +1055,24 @@ export function parseStaffCredentialsFromRequestW2(
   let bearerMalformed = false;
   let bearerMalformedReason: string | undefined;
   let hasStaffCookieHeader = false;
+  let hasNonEmptyStaffCookie = false;
 
   const ownerCookies: string[] = [];
   const teacherCookies: string[] = [];
 
   if (rawCookie !== null) {
+    for (const part of rawCookie.split(";")) {
+      const eqIdx = part.indexOf("=");
+      if (eqIdx < 0) continue;
+      const name = part.slice(0, eqIdx).trim();
+      if (name !== OWNER_COOKIE_NAME && name !== TEACHER_COOKIE_NAME) continue;
+      const val = part.slice(eqIdx + 1).trim();
+      if (val.length > 0) {
+        hasNonEmptyStaffCookie = true;
+        break;
+      }
+    }
+
     if (COOKIE_CTL_RE.test(rawCookie)) {
       hasStaffCookieHeader =
         rawCookie.includes(OWNER_COOKIE_NAME) || rawCookie.includes(TEACHER_COOKIE_NAME);
@@ -1128,9 +1143,12 @@ export function parseStaffCredentialsFromRequestW2(
   let bearerHexToken: string | null = null;
   let hasExplicitLegacyTeacherHeaderOrArg = false;
 
-  const authorizationPresent = authHeader !== null && authHeader.trim().length > 0;
+  const trimmedAuthHeader = authHeader?.trim() ?? "";
+  const authorizationPresent = trimmedAuthHeader.length > 0;
+  const bearerAnyMatch = authorizationPresent ? /^Bearer\s+(.+)$/i.exec(trimmedAuthHeader) : null;
+  const hasNonEmptyBearer = Boolean(bearerAnyMatch && bearerAnyMatch[1]!.trim().length > 0);
   if (authorizationPresent) {
-    const m = /^Bearer\s+(\S+)$/i.exec(authHeader!.trim());
+    const m = /^Bearer\s+(\S+)$/i.exec(trimmedAuthHeader);
     if (!m) {
       bearerMalformed = true;
       bearerMalformedReason = "MALFORMED_AUTHORIZATION_BEARER";
@@ -1211,7 +1229,9 @@ export function parseStaffCredentialsFromRequestW2(
     clearOwnerCookie,
     clearTeacherCookie,
     hasStaffCookieHeader,
+    hasNonEmptyStaffCookie,
     authorizationPresent,
+    hasNonEmptyBearer,
     cookieOwnerToken,
     cookieTeacherToken,
     headerOwnerToken,
@@ -1657,8 +1677,33 @@ export function evaluateRequestCredentialMatrixW2(opts: {
       OWNER_ONLY_ACTIONS_W2.has(opts.actionName));
 
   // =========================================================================
-  // NHÁNH 1 (Section 2.B.1 & 2.B.2): Có Authorization: Bearer <token>
-  // - Cấm hạ cấp ngầm sang Cookie (cookieAuthAllowed = false).
+  // CHẶN XUNG ĐỘT TUYỆT ĐỐI TRƯỚC KHI PHÂN GIẢI PHIÊN:
+  // Áp dụng cho cả /actions lẫn /api/docx-shuffle/* (trừ 2 action dọn phiên
+  // teacherLogout và studentLogout):
+  // - Có Authorization: Bearer <token> khác rỗng (PAT, 64-hex trùng/khác cookie,
+  //   hay chuỗi bất kỳ) VÀ Cookie có ht-owner-session hoặc ht-teacher-session khác rỗng
+  //   -> trả ngay HTTP 409 AMBIGUOUS_CREDENTIALS, TUYỆT ĐỐI không phát Set-Cookie Max-Age=0.
+  // =========================================================================
+  if (!isCleanupExempt && parsed.hasNonEmptyBearer && parsed.hasNonEmptyStaffCookie) {
+    return {
+      allow: false,
+      response: jsonWithSetCookies(
+        {
+          code: "AMBIGUOUS_CREDENTIALS",
+          error: "Không được gửi đồng thời Authorization Bearer và Cookie phiên nhân sự.",
+        },
+        409,
+      ),
+    };
+  }
+
+  // Khi đã có header Authorization -> khóa cứng cookieAuthAllowed = false
+  // (0 fallback sang đọc Cookie trong mọi nhánh, kể cả PUBLIC_READONLY_ACTIONS_W2).
+  const effectiveCookieAuthAllowed = parsed.authorizationPresent ? false : opts.cookieAuthAllowed;
+
+  // =========================================================================
+  // NHÁNH 1 (Section 2.B.1 & 2.B.2): Có header Authorization
+  // - Khóa cứng cookieAuthAllowed = false, 0 fallback sang đọc Cookie ở mọi nhánh.
   // - Kiểm tra định dạng (400), vòng đời/thu hồi/epoch (401), xung đột (409),
   //   phạm vi PAT Default-Deny (403 PAT_SCOPE_DENIED), RBAC Owner (403 OWNER_REQUIRED).
   // =========================================================================
@@ -1693,21 +1738,6 @@ export function evaluateRequestCredentialMatrixW2(opts: {
               code: patRes.code,
             },
             patRes.status,
-          ),
-        };
-      }
-
-      // Section 2.B.1: Bearer hghd_pat_* + bất kỳ cookie staff nào -> 409 AMBIGUOUS_CREDENTIALS
-      if (parsed.hasStaffCookieHeader) {
-        return {
-          allow: false,
-          response: jsonWithSetCookies(
-            {
-              error:
-                "Xung đột chứng chỉ xác thực: không được gửi đồng thời Authorization: Bearer PAT và Cookie phiên nhân sự.",
-              code: "AMBIGUOUS_CREDENTIALS",
-            },
-            409,
           ),
         };
       }
@@ -1794,40 +1824,6 @@ export function evaluateRequestCredentialMatrixW2(opts: {
         };
       }
 
-      // Kiểm xung đột chủ thể giữa Bearer (chủ thể A) và Cookie staff (chủ thể B)
-      if (!isCleanupExempt && parsed.hasStaffCookieHeader) {
-        const cookieOwnerCheck = parsed.cookieOwnerToken
-          ? verifyOwnerSessionDetailedW2(opts.standaloneDir, opts.sqlite, parsed.cookieOwnerToken)
-          : null;
-        const cookieTeacherCheck = parsed.cookieTeacherToken
-          ? lookupTeacherSessionDetailedSqliteW2(opts.sqlite, parsed.cookieTeacherToken)
-          : null;
-        const cookieOwnerValid = Boolean(cookieOwnerCheck?.valid);
-        const cookieTeacherValid = Boolean(cookieTeacherCheck?.ok);
-
-        const principalConflict =
-          (cookieOwnerValid && cookieTeacherValid) ||
-          (bearerIsOwner && cookieTeacherValid) ||
-          (bearerTeacher !== null && cookieOwnerValid) ||
-          (bearerTeacher !== null &&
-            cookieTeacherCheck?.ok &&
-            cookieTeacherCheck.teacher.id !== bearerTeacher.id);
-
-        if (principalConflict) {
-          return {
-            allow: false,
-            response: jsonWithSetCookies(
-              {
-                error:
-                  "Xung đột chứng chỉ xác thực giữa Authorization: Bearer và Cookie của chủ thể khác.",
-                code: "AMBIGUOUS_CREDENTIALS",
-              },
-              409,
-            ),
-          };
-        }
-      }
-
       if (isOwnerOnlyRoute && !bearerIsOwner) {
         return {
           allow: false,
@@ -1849,16 +1845,28 @@ export function evaluateRequestCredentialMatrixW2(opts: {
         extraResponseHeaders: {},
       };
     }
+
+    // Fail-closed: mọi trường hợp Authorization khác đều chặn tại đây, tuyệt đối không rơi về Cookie.
+    return {
+      allow: false,
+      response: jsonWithSetCookies(
+        {
+          error: "Thông tin xác thực Authorization: Bearer sai định dạng.",
+          code: "MALFORMED_CREDENTIAL",
+        },
+        400,
+      ),
+    };
   }
 
   // =========================================================================
-  // NHÁNH 2 (Section 2.B.3): KHÔNG có Authorization: Bearer
+  // NHÁNH 2 (Section 2.B.3): KHÔNG có Authorization
   // - Chỉ cho phép xác thực qua Cookie khi có Origin/Referer hợp lệ khớp allowlist
   //   (hoặc request GET/HEAD an toàn).
   // - Khi vắng cả Origin lẫn Referer trên request ghi: TẮT HOÀN TOÀN quyền từ Cookie!
   // =========================================================================
   const computedCookieAllowed = (() => {
-    if (opts.cookieAuthAllowed !== undefined) return opts.cookieAuthAllowed;
+    if (effectiveCookieAuthAllowed !== undefined) return effectiveCookieAuthAllowed;
     const method = opts.req.method.toUpperCase();
     if (!STATE_CHANGING_METHODS_K1.has(method)) return true;
     const origin = (opts.req.headers.get("origin") ?? "").trim();
@@ -2567,8 +2575,9 @@ export function handleStaffLogoutW2(opts: {
 }): Response {
   const secure = staffCookieSecure();
   const parsed = parseStaffCredentialsFromRequestW2(opts.req, new URL(opts.req.url));
-  const cookieAllowed =
-    opts.cookieAuthAllowed !== undefined
+  const cookieAllowed = parsed.authorizationPresent
+    ? false
+    : opts.cookieAuthAllowed !== undefined
       ? opts.cookieAuthAllowed
       : (() => {
           const origin = (opts.req.headers.get("origin") ?? "").trim();
@@ -2592,10 +2601,12 @@ export function handleStaffLogoutW2(opts: {
 
   let revokedRole: "owner" | "teacher" | "staff" = "staff";
 
-  if (parsed.bearerHexToken) {
-    revokeOwnerSession(opts.standaloneDir, parsed.bearerHexToken);
-    revokeTeacherSessionByTokenSqliteW2(opts.sqlite, parsed.bearerHexToken);
-    revokedRole = "staff";
+  if (parsed.authorizationPresent) {
+    if (parsed.bearerHexToken) {
+      revokeOwnerSession(opts.standaloneDir, parsed.bearerHexToken);
+      revokeTeacherSessionByTokenSqliteW2(opts.sqlite, parsed.bearerHexToken);
+      revokedRole = "staff";
+    }
   } else {
     if (cookieAllowed) {
       const rawCookie = opts.req.headers.get("cookie") ?? "";

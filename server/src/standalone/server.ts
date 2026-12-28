@@ -370,7 +370,8 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
     }
   }
 
-  // Batch 1 (K1/K2): Kiểm tra ưu tiên Bearer vs Cookie, PAT scope Default-Deny, epoch & RBAC Owner TRƯỚC khi parse schema
+  // Batch 1 (K1/K2): Kiểm tra xung đột Bearer + Cookie nhân sự TRƯỚC phân giải phiên, khóa cookieAuthAllowed=false khi có Authorization
+  const hasAuthorizationHeader = (req.headers.get("authorization") ?? "").trim().length > 0;
   const credGate = evaluateRequestCredentialMatrixW2({
     req,
     url: reqUrl,
@@ -379,7 +380,7 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
     routeKind: "actions",
     actionName: name,
     bodyTeacherToken: body?.args?.teacherToken,
-    cookieAuthAllowed: hasValidBrowserOrigin,
+    cookieAuthAllowed: hasAuthorizationHeader ? false : hasValidBrowserOrigin,
   });
   if (!credGate.allow) {
     return credGate.response;
@@ -565,9 +566,11 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
       name === "verifyTeacherLoginCode" ||
       (name === "resetPasswordWithCode" && parsed.data?.audience === "teacher")
     ) {
-      const parsedReqCreds = parseStaffCredentialsFromRequestW2(req, reqUrl);
-      if (parsedReqCreds.ownerToken) {
-        revokeOwnerSession(STANDALONE_DIR, parsedReqCreds.ownerToken);
+      if (!hasAuthorizationHeader && hasValidBrowserOrigin) {
+        const parsedReqCreds = parseStaffCredentialsFromRequestW2(req, reqUrl);
+        if (parsedReqCreds.ownerToken) {
+          revokeOwnerSession(STANDALONE_DIR, parsedReqCreds.ownerToken);
+        }
       }
       if (typeof outData?.sessionToken === "string" && outData.sessionToken.length === 64) {
         const expAt = new Date(Date.now() + STAFF_SESSION_TTL_MS);
@@ -978,13 +981,14 @@ async function authorizeDocxShuffle(
   url: URL,
   hasValidBrowserOrigin = true,
 ): Promise<ShuffleActor> {
+  const hasAuthorizationHeader = (req.headers.get("authorization") ?? "").trim().length > 0;
   const gate = evaluateRequestCredentialMatrixW2({
     req,
     url,
     standaloneDir: STANDALONE_DIR,
     sqlite: rt.sqlite,
     routeKind: "shuffle_teacher",
-    cookieAuthAllowed: hasValidBrowserOrigin,
+    cookieAuthAllowed: hasAuthorizationHeader ? false : hasValidBrowserOrigin,
   });
   if (!gate.allow) {
     let errMsg = "Hãy đăng nhập tài khoản giáo viên để sử dụng tính năng này.";
@@ -1078,7 +1082,7 @@ async function handleDocxShuffleWithW2Gate(
   hasValidBrowserOrigin: boolean,
 ): Promise<Response> {
   if (req.method === "GET" && pathname === "/api/docx-shuffle/public-config") {
-    return handleDocxShuffle(req, url, pathname);
+    return handleDocxShuffle(req, url, pathname, undefined, hasValidBrowserOrigin);
   }
   if (req.method === "GET" && (pathname.startsWith("/api/docx-shuffle/jobs/") || pathname.startsWith("/api/docx-shuffle/tex-jobs/"))) {
     const dlTicket = url.searchParams.get("dlTicket");
@@ -1087,19 +1091,20 @@ async function handleDocxShuffleWithW2Gate(
       if (!ticketActor) {
         return json({ error: "Vé tải tệp đã hết hạn (2 phút). Hãy bấm tải lại." }, 401);
       }
-      return handleDocxShuffle(req, url, pathname, ticketActor);
+      return handleDocxShuffle(req, url, pathname, ticketActor, hasValidBrowserOrigin);
     }
   }
   const routeKind = pathname.startsWith("/api/docx-shuffle/admin/")
     ? "shuffle_owner_admin"
     : "shuffle_teacher";
+  const hasAuthorizationHeader = (req.headers.get("authorization") ?? "").trim().length > 0;
   const credGate = evaluateRequestCredentialMatrixW2({
     req,
     url,
     standaloneDir: STANDALONE_DIR,
     sqlite: rt.sqlite,
     routeKind,
-    cookieAuthAllowed: hasValidBrowserOrigin,
+    cookieAuthAllowed: hasAuthorizationHeader ? false : hasValidBrowserOrigin,
   });
   if (!credGate.allow) {
     return credGate.response;
@@ -1109,11 +1114,17 @@ async function handleDocxShuffleWithW2Gate(
     : credGate.teacher
       ? { ok: true, isOwner: false, teacherId: credGate.teacher.id, email: credGate.teacher.email }
       : undefined;
-  const resp = await handleDocxShuffle(req, url, pathname, resolvedActor);
+  const resp = await handleDocxShuffle(req, url, pathname, resolvedActor, hasValidBrowserOrigin);
   return appendCookiesAndHeadersToResponse(resp, credGate.cleanupSetCookies, credGate.extraResponseHeaders);
 }
 
-async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAuthActor?: ShuffleActor): Promise<Response> {
+async function handleDocxShuffle(
+  req: Request,
+  url: URL,
+  pathname: string,
+  preAuthActor?: ShuffleActor,
+  hasValidBrowserOrigin = true,
+): Promise<Response> {
   const db = makeCtx(rt).db<typeof schema>();
 
   // Endpoint công khai cho banner mặt tiền / form đăng ký giáo viên
@@ -1132,7 +1143,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
     });
   }
 
-  const auth = preAuthActor ?? (await authorizeDocxShuffle(req, url));
+  const auth = preAuthActor ?? (await authorizeDocxShuffle(req, url, hasValidBrowserOrigin));
   if (!auth.ok) return json({ error: auth.error }, auth.status);
 
   const ipHash = (await sha256HexLocal(clientIp(req))).slice(0, 24);
