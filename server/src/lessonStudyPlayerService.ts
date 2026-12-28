@@ -738,6 +738,42 @@ function resolveCourseEnrollmentTier(
     }
   }
 
+  // K3-2 Phương án A: Học sinh có Vé Học & Thi Thử 7 Ngày (39k) còn hạn được mở khóa Ngăn 1 SGK
+  if (!enrolled && auth.studentId && productKind === "course_2tier" && tableExists(db, "course_enrollments")) {
+    try {
+      const enrCols = getTableColumns(db, "course_enrollments");
+      if (courseCols.has("product_kind") && enrCols.has("student_id") && enrCols.has("course_id")) {
+        const tsCol = enrCols.has("basic_enrolled_at")
+          ? "COALESCE(ce.basic_enrolled_at, ce.created_at)"
+          : enrCols.has("created_at")
+          ? "ce.created_at"
+          : "NULL";
+        const twRows = db
+          .prepare(
+            `SELECT ${tsCol} AS enrolled_at
+             FROM course_enrollments ce
+             INNER JOIN courses c ON c.id = ce.course_id
+             WHERE ce.student_id = ? AND c.product_kind = 'tripwire_pack'`
+          )
+          .all(auth.studentId) as Array<{ enrolled_at: number | null }>;
+        const now = Date.now();
+        const sevenDaysMs = 7 * 86_400_000;
+        const hasActivePass = twRows.some((r) => {
+          const rawTs = Number(r.enrolled_at ?? 0);
+          if (!Number.isFinite(rawTs) || rawTs <= 0) return true;
+          const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+          return now - tsMs <= sevenDaysMs;
+        });
+        if (hasActivePass) {
+          enrolled = true;
+          enrolledTier = "basic";
+        }
+      }
+    } catch {
+      // ignore fallback check errors on minimal schemas
+    }
+  }
+
   // Khóa có phí (priceVnd > 0) HOẶC requires_activation = 1 đều bắt buộc đã ghi danh
   const reqActCol = courseCols.has("requires_activation")
     ? Number(courseRow.requires_activation ?? 0) === 1

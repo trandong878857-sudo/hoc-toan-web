@@ -157,6 +157,9 @@ export function LessonStudyPlayer({
   const [room, setRoom] = useState<any | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const requestSeqRef = useRef<number>(0);
+  const loadedKeyRef = useRef<string>("");
+  const desiredStepAfterFetchRef = useRef<1 | 2 | 3 | 4 | null>(null);
 
   // Step 1 video & PDF state
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +197,11 @@ export function LessonStudyPlayer({
   const [twinLoadingForId, setTwinLoadingForId] = useState<number | null>(null);
   const [twinFeedbackMap, setTwinFeedbackMap] = useState<Record<number, any>>({});
 
+  const selectStep = (nextStep: 1 | 2 | 3 | 4) => {
+    desiredStepAfterFetchRef.current = null;
+    setActiveStep(nextStep);
+  };
+
   const MathOut = (tex: string | null | undefined) => {
     const clean = String(tex ?? "");
     if (!clean) return null;
@@ -207,20 +215,26 @@ export function LessonStudyPlayer({
   }, [initialLessonId]);
 
   const fetchRoom = async (opts?: { keepStep?: boolean; targetLessonId?: number; targetTier?: LessonTier }) => {
+    const reqSeq = ++requestSeqRef.current;
+    const reqLessonId = opts?.targetLessonId ?? activeLessonId;
+    const reqTier = opts?.targetTier ?? tier;
     setLoading(true);
     setErrorMsg("");
     try {
       const data = await api.getLessonStudyRoom({
         courseId,
-        lessonId: opts?.targetLessonId ?? activeLessonId,
+        lessonId: reqLessonId,
         bankLessonId: bankLessonId ?? undefined,
-        tier: opts?.targetTier ?? tier,
+        tier: reqTier,
         accessCode,
         sessionToken,
         ownerPreview,
       });
+      if (reqSeq !== requestSeqRef.current) return;
+      const resolvedLid = data?.lessonMeta?.lessonId ? Number(data.lessonMeta.lessonId) : reqLessonId;
+      loadedKeyRef.current = `${courseId}:${resolvedLid ?? ""}:${reqTier}:${accessCode ?? ""}:${sessionToken ?? ""}`;
       setRoom(data);
-      if (data?.lessonMeta?.lessonId) {
+      if (data?.lessonMeta?.lessonId && Number(data.lessonMeta.lessonId) !== activeLessonId) {
         setActiveLessonId(Number(data.lessonMeta.lessonId));
         onActiveLessonChange?.(Number(data.lessonMeta.lessonId));
       }
@@ -240,17 +254,24 @@ export function LessonStudyPlayer({
       // Select first exercise in tray
       const firstEx = data?.step3Exercises?.items?.[0];
       setActiveQuestionId(firstEx ? Number(firstEx.questionId) : null);
-      if (!opts?.keepStep) {
+      if (desiredStepAfterFetchRef.current !== null) {
+        const nextStep = desiredStepAfterFetchRef.current;
+        desiredStepAfterFetchRef.current = null;
+        setActiveStep(nextStep);
+      } else if (!opts?.keepStep) {
         setActiveStep(1);
       }
     } catch (err: any) {
+      if (reqSeq !== requestSeqRef.current) return;
       setErrorMsg(err?.message || "Chưa tải được dữ liệu Phòng học 4 bước.");
     } finally {
-      setLoading(false);
+      if (reqSeq === requestSeqRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    const key = `${courseId}:${activeLessonId ?? ""}:${tier}:${accessCode ?? ""}:${sessionToken ?? ""}`;
+    if (loadedKeyRef.current === key && room) return;
     void fetchRoom({ keepStep: false });
   }, [courseId, activeLessonId, tier, accessCode, sessionToken]);
 
@@ -268,6 +289,34 @@ export function LessonStudyPlayer({
     }
     return groups;
   }, [room?.syllabus]);
+
+  // K3-3: Sườn Chương tóm tắt tự tổng hợp từ dữ liệu bài học hiện có trong chương đang xem
+  const activeChapterOutline = useMemo(() => {
+    if (!groupedSyllabus.length) return null;
+    const activeLid = Number(room?.lessonMeta?.lessonId ?? activeLessonId ?? 0);
+    const activeChapterTitle = String(room?.lessonMeta?.chapterTitle ?? "").trim();
+    const matched =
+      groupedSyllabus.find((g) => g.lessons.some((l: any) => Number(l.lessonId) === activeLid)) ??
+      (activeChapterTitle
+        ? groupedSyllabus.find((g) => g.chapterTitle === activeChapterTitle)
+        : undefined) ??
+      groupedSyllabus[0];
+    if (!matched) return null;
+    const completedCount = matched.lessons.filter((l: any) => Boolean(l.lessonCompleted)).length;
+    const totalExercises = matched.lessons.reduce(
+      (sum: number, l: any) => sum + Number(l.exercisesTotalCount ?? 0),
+      0,
+    );
+    const formulaCount = Number(room?.step1Lecture?.onePageSheet?.keyFormulasTex?.length ?? 0);
+    return {
+      chapterTitle: matched.chapterTitle,
+      lessons: matched.lessons,
+      totalLessons: matched.lessons.length,
+      completedCount,
+      totalExercises,
+      formulaCount,
+    };
+  }, [groupedSyllabus, room?.lessonMeta?.lessonId, room?.lessonMeta?.chapterTitle, room?.step1Lecture?.onePageSheet?.keyFormulasTex, activeLessonId]);
 
   // Active scene detection on video playback
   const sceneTimeline: SceneTimelineItem[] = room?.step1Lecture?.sceneTimeline ?? [];
@@ -961,6 +1010,22 @@ export function LessonStudyPlayer({
     );
   };
 
+  const hasAttemptedExercises = Boolean(
+    (s3?.solvedCount ?? 0) > 0 ||
+      (s3?.items ?? []).some((item: any) => {
+        const st = exFeedbackMap[item.questionId]?.status ?? item.attemptState?.status ?? "unattempted";
+        return st !== "unattempted";
+      }),
+  );
+  const hasAttemptedLesson = Boolean(
+    s1?.videoCompleted ||
+      Number(s1?.maxWatchedPct ?? 0) > 0 ||
+      s2?.attempted ||
+      Boolean(qcResult) ||
+      hasAttemptedExercises ||
+      s4?.lessonCompleted,
+  );
+
   return (
     <div className="lsp-root" aria-label="Phòng học 4 bước chuẩn SGK Kết nối tri thức">
       {/* TOP BAR: 2-TIER SWITCHER + MASTERY PILL */}
@@ -1002,10 +1067,12 @@ export function LessonStudyPlayer({
           <span>
             {s4?.lessonCompleted
               ? `✓ Đã qua bài (${s4.masteryPct}%)`
-              : `Độ vững bài học: ${s4?.masteryPct ?? 0}% (Chuẩn >= 70%)`}
+              : !hasAttemptedLesson
+                ? "Chưa làm bài · Mục tiêu >= 70%"
+                : `Độ vững bài học: ${s4?.masteryPct ?? 0}% (Chuẩn >= 70%)`}
           </span>
           <span className="lsp-mastery-bar" aria-hidden="true">
-            <span style={{ width: `${Math.min(100, s4?.masteryPct ?? 0)}%` }} />
+            <span style={{ width: `${hasAttemptedLesson ? Math.min(100, s4?.masteryPct ?? 0) : 0}%` }} />
           </span>
         </div>
       </div>
@@ -1037,7 +1104,10 @@ export function LessonStudyPlayer({
                       className={`lsp-lesson-item${isActive ? " is-active" : ""}${
                         les.lessonCompleted ? " is-done" : ""
                       }`}
-                      onClick={() => setActiveLessonId(Number(les.lessonId))}
+                      onClick={() => {
+                        desiredStepAfterFetchRef.current = 1;
+                        setActiveLessonId(Number(les.lessonId));
+                      }}
                     >
                       <span className="lsp-lesson-num">
                         {les.lessonCompleted
@@ -1070,6 +1140,59 @@ export function LessonStudyPlayer({
 
         {/* RIGHT 4-STEP STAGE */}
         <div className="lsp-stage">
+          {/* K3-3: Dải Sườn Chương tóm tắt ngay đầu mỗi chương */}
+          {activeChapterOutline ? (
+            <section className="lsp-chapter-outline" aria-label="Sườn Chương tóm tắt">
+              <div className="lsp-chapter-outline-head">
+                <div>
+                  <span className="lsp-chapter-outline-kicker">📋 Sườn Chương tóm tắt</span>
+                  <div style={{ fontWeight: 800, fontSize: "0.95rem", marginTop: 2 }}>
+                    {activeChapterOutline.chapterTitle.includes("$") || activeChapterOutline.chapterTitle.includes("\\")
+                      ? <MathText>{activeChapterOutline.chapterTitle}</MathText>
+                      : activeChapterOutline.chapterTitle}
+                  </div>
+                </div>
+                <div className="lsp-chapter-outline-meta">
+                  <span className="lsp-chapter-outline-chip">
+                    📚 {activeChapterOutline.totalLessons} bài/dạng ({activeChapterOutline.completedCount}/{activeChapterOutline.totalLessons} đạt)
+                  </span>
+                  {activeChapterOutline.formulaCount > 0 ? (
+                    <span className="lsp-chapter-outline-chip">
+                      📐 {activeChapterOutline.formulaCount} công thức cốt lõi
+                    </span>
+                  ) : null}
+                  {activeChapterOutline.totalExercises > 0 ? (
+                    <span className="lsp-chapter-outline-chip">
+                      ✍️ {activeChapterOutline.totalExercises} bài tập tự chấm
+                    </span>
+                  ) : null}
+                  <span className="lsp-chapter-outline-chip">🎯 Mục tiêu: &gt;= 70% mỗi bài</span>
+                </div>
+              </div>
+              {activeChapterOutline.lessons.length > 1 ? (
+                <div className="lsp-chapter-outline-lessons" aria-label="Các bài trong chương">
+                  {activeChapterOutline.lessons.map((les: any) => {
+                    const isCur = Number(les.lessonId) === Number(meta?.lessonId);
+                    return (
+                      <button
+                        key={les.lessonId}
+                        type="button"
+                        className={`lsp-chapter-outline-lesson-btn${isCur ? " is-active" : ""}`}
+                        onClick={() => {
+                          desiredStepAfterFetchRef.current = 1;
+                          setActiveLessonId(Number(les.lessonId));
+                        }}
+                      >
+                        {les.lessonCompleted ? "✓ " : `${String(les.orderIndex).padStart(2, "0")}. `}
+                        {les.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           <div className="lsp-lesson-banner">
             <div className="lsp-breadcrumb">
               <span>{meta?.gradeLabel}</span>
@@ -1084,13 +1207,16 @@ export function LessonStudyPlayer({
           </div>
 
           {/* 4-STEP NAVIGATION BAR */}
-          <nav className="lsp-stepper" aria-label="4 bước học và làm bài tập SGK">
+          <nav className="lsp-stepper" role="tablist" aria-label="4 bước học và làm bài tập SGK">
             <button
               type="button"
+              role="tab"
+              data-step="1"
+              aria-selected={activeStep === 1}
               className={`lsp-step-tab${activeStep === 1 ? " is-active" : ""}${
                 s1?.videoCompleted ? " is-done" : ""
               }`}
-              onClick={() => setActiveStep(1)}
+              onClick={() => selectStep(1)}
             >
               <span className="lsp-step-index">{s1?.videoCompleted ? "✓" : "1"}</span>
               <span className="lsp-step-text">
@@ -1105,28 +1231,38 @@ export function LessonStudyPlayer({
 
             <button
               type="button"
+              role="tab"
+              data-step="2"
+              aria-selected={activeStep === 2}
               className={`lsp-step-tab${activeStep === 2 ? " is-active" : ""}${
                 s2?.passed ? " is-done" : ""
               }`}
-              onClick={() => setActiveStep(2)}
+              onClick={() => selectStep(2)}
             >
               <span className="lsp-step-index">{s2?.passed ? "✓" : "2"}</span>
               <span className="lsp-step-text">
                 <b>Chốt nhanh lý thuyết</b>
                 <small>
-                  {s2?.total > 0 ? `${s2.score}/${s2.total} câu khái niệm` : " Sẵn sàng"}
+                  {s2?.total > 0
+                    ? s2?.attempted || Boolean(qcResult)
+                      ? `${s2.score}/${s2.total} câu đúng`
+                      : `Chưa làm · ${s2.total} câu`
+                    : "Sẵn sàng"}
                 </small>
               </span>
             </button>
 
             <button
               type="button"
+              role="tab"
+              data-step="3"
+              aria-selected={activeStep === 3}
               className={`lsp-step-tab${activeStep === 3 ? " is-active" : ""}${
                 s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7)
                   ? " is-done"
                   : ""
               }`}
-              onClick={() => setActiveStep(3)}
+              onClick={() => selectStep(3)}
             >
               <span className="lsp-step-index">
                 {s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7)
@@ -1136,17 +1272,24 @@ export function LessonStudyPlayer({
               <span className="lsp-step-text">
                 <b>Bài tập {tier === "sbt" ? "SBT" : "SGK"} & Đổi số 1–1</b>
                 <small>
-                  {s3?.solvedCount ?? 0}/{s3?.totalCount ?? 0} bài đã vững
+                  {(s3?.totalCount ?? 0) === 0
+                    ? "Đang cập nhật"
+                    : !hasAttemptedExercises
+                      ? `Chưa làm · ${s3.totalCount} bài`
+                      : `${s3?.solvedCount ?? 0}/${s3?.totalCount ?? 0} bài đã vững`}
                 </small>
               </span>
             </button>
 
             <button
               type="button"
+              role="tab"
+              data-step="4"
+              aria-selected={activeStep === 4}
               className={`lsp-step-tab${activeStep === 4 ? " is-active" : ""}${
                 s4?.lessonCompleted ? " is-done" : ""
               }`}
-              onClick={() => setActiveStep(4)}
+              onClick={() => selectStep(4)}
             >
               <span className="lsp-step-index">{s4?.lessonCompleted ? "✓" : "4"}</span>
               <span className="lsp-step-text">
@@ -1160,7 +1303,7 @@ export function LessonStudyPlayer({
 
           {/* ==================== BƯỚC 1: VIDEO PHÂN CẢNH & PHIẾU PDF 1 TRANG ==================== */}
           {activeStep === 1 && (
-            <section className="lsp-card" aria-label="Bước 1: Video bài giảng phân cảnh và Phiếu PDF 1 trang">
+            <section className="lsp-card" data-step-panel="1" aria-label="Bước 1: Video bài giảng phân cảnh và Phiếu PDF 1 trang">
               <div className="lsp-video-frame" ref={videoContainerRef}>
                 {embedVideo ? (
                   embedVideo.kind === "iframe" ? (
@@ -1315,7 +1458,7 @@ export function LessonStudyPlayer({
                 <button
                   type="button"
                   className="primary"
-                  onClick={() => setActiveStep(s2?.total > 0 ? 2 : 3)}
+                  onClick={() => selectStep(s2?.total > 0 ? 2 : 3)}
                 >
                   Tiếp tục sang Bước {s2?.total > 0 ? "2: Chốt nhanh lý thuyết →" : "3: Làm bài tập SGK →"}
                 </button>
@@ -1325,7 +1468,7 @@ export function LessonStudyPlayer({
 
           {/* ==================== BƯỚC 2: CHỐT NHANH LÝ THUYẾT (2-3 CÂU) ==================== */}
           {activeStep === 2 && (
-            <section className="lsp-card" aria-label="Bước 2: Chốt nhanh lý thuyết">
+            <section className="lsp-card" data-step-panel="2" aria-label="Bước 2: Chốt nhanh lý thuyết">
               <div>
                 <h3 style={{ margin: "0 0 4px" }}>⚡ Chốt Nhanh Lý Thuyết Cốt Lõi (2 phút)</h3>
                 <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--lsp-muted)" }}>
@@ -1410,7 +1553,7 @@ export function LessonStudyPlayer({
               )}
 
               <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
-                <button type="button" className="secondary" onClick={() => setActiveStep(1)}>
+                <button type="button" className="secondary" onClick={() => selectStep(1)}>
                   ← Quay lại Video & Phiếu PDF
                 </button>
                 <div className="lsp-toolbar">
@@ -1430,7 +1573,7 @@ export function LessonStudyPlayer({
                   <button
                     type="button"
                     className={s2?.passed || qcResult?.passed ? "primary" : "secondary"}
-                    onClick={() => setActiveStep(3)}
+                    onClick={() => selectStep(3)}
                   >
                     Sang Bước 3: Làm bài tập SGK →
                   </button>
@@ -1441,7 +1584,7 @@ export function LessonStudyPlayer({
 
           {/* ==================== BƯỚC 3: KHAY BÀI TẬP SGK & ĐỔI SỐ 1-1 ==================== */}
           {activeStep === 3 && (
-            <section className="lsp-card" aria-label="Bước 3: Khay bài tập SGK chấm tự động và đổi số 1-1">
+            <section className="lsp-card" data-step-panel="3" aria-label="Bước 3: Khay bài tập SGK chấm tự động và đổi số 1-1">
               <div className="lsp-ex-filter-row">
                 <div>
                   <h3 style={{ margin: "0 0 3px" }}>
@@ -1645,10 +1788,10 @@ export function LessonStudyPlayer({
               )}
 
               <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
-                <button type="button" className="secondary" onClick={() => setActiveStep(2)}>
+                <button type="button" className="secondary" onClick={() => selectStep(2)}>
                   ← Quay lại Bước 2
                 </button>
-                <button type="button" className="primary" onClick={() => setActiveStep(4)}>
+                <button type="button" className="primary" onClick={() => selectStep(4)}>
                   Xem Tổng kết Độ vững & Qua bài →
                 </button>
               </div>
@@ -1657,7 +1800,7 @@ export function LessonStudyPlayer({
 
           {/* ==================== BƯỚC 4: TỔNG KẾT ĐỘ VỮNG & QUA BÀI ==================== */}
           {activeStep === 4 && (
-            <section className="lsp-card" aria-label="Bước 4: Tổng kết độ vững bài học">
+            <section className="lsp-card" data-step-panel="4" aria-label="Bước 4: Tổng kết độ vững bài học">
               <div
                 className={`lsp-callout ${
                   s4?.lessonCompleted ? "lsp-callout-ok" : "lsp-callout-warn"
@@ -1666,7 +1809,9 @@ export function LessonStudyPlayer({
                 <h3 style={{ margin: "0 0 6px" }}>
                   {s4?.lessonCompleted
                     ? `🎉 Chúc mừng! Em đã đạt chuẩn qua bài (${s4.masteryPct}% >= 70%)`
-                    : `Độ vững hiện tại: ${s4?.masteryPct ?? 0}% — Cần đạt từ 70% để tích xanh qua bài`}
+                    : !hasAttemptedLesson
+                      ? "Chưa làm bài — Hãy hoàn thành các bước trên để đạt chuẩn >= 70% qua bài"
+                      : `Độ vững hiện tại: ${s4?.masteryPct ?? 0}% — Cần đạt từ 70% để tích xanh qua bài`}
                 </h3>
                 <p style={{ margin: 0 }}>
                   {s4?.lessonCompleted
@@ -1687,7 +1832,11 @@ export function LessonStudyPlayer({
                     TRỤ CỘT 1 · VIDEO & PHIẾU 1 TRANG
                   </small>
                   <strong style={{ fontSize: "1.1rem" }}>
-                    {s1?.videoCompleted ? "✓ Đã xem trọn trọng tâm" : `Đã xem ${s1?.maxWatchedPct ?? 0}%`}
+                    {s1?.videoCompleted
+                      ? "✓ Đã xem trọn trọng tâm"
+                      : Number(s1?.maxWatchedPct ?? 0) > 0
+                        ? `Đã xem ${s1.maxWatchedPct}%`
+                        : "Chưa xem video"}
                   </strong>
                   <small>
                     {s1?.onePageSheet?.pdfOpened
@@ -1701,9 +1850,13 @@ export function LessonStudyPlayer({
                     TRỤ CỘT 2 · CHỐT NHANH LÝ THUYẾT
                   </small>
                   <strong style={{ fontSize: "1.1rem" }}>
-                    {s2?.passed
-                      ? `✓ Đạt ${s2.score}/${s2.total} câu`
-                      : `Đang đạt ${s2?.score ?? 0}/${s2?.total ?? 0} câu`}
+                    {(s2?.total ?? 0) === 0
+                      ? "Không có câu chốt bắt buộc"
+                      : s2?.passed
+                        ? `✓ Đạt ${s2.score}/${s2.total} câu`
+                        : s2?.attempted || Boolean(qcResult)
+                          ? `Đang đạt ${s2?.score ?? 0}/${s2?.total ?? 0} câu`
+                          : `Chưa làm bài (${s2.total} câu)`}
                   </strong>
                   <small>Kiểm tra điều kiện áp dụng công thức cốt lõi</small>
                 </div>
@@ -1713,7 +1866,11 @@ export function LessonStudyPlayer({
                     TRỤ CỘT 3 · BÀI TẬP SGK & ĐỔI SỐ 1–1
                   </small>
                   <strong style={{ fontSize: "1.1rem" }}>
-                    {s3?.solvedCount ?? 0}/{s3?.totalCount ?? 0} bài tự giải vững
+                    {(s3?.totalCount ?? 0) === 0
+                      ? "Đang cập nhật bài tập"
+                      : !hasAttemptedExercises
+                        ? `Chưa làm bài (${s3.totalCount} bài)`
+                        : `${s3?.solvedCount ?? 0}/${s3?.totalCount ?? 0} bài tự giải vững`}
                   </strong>
                   <small>
                     {s3?.twinSolvedCount > 0
@@ -1726,7 +1883,7 @@ export function LessonStudyPlayer({
               </div>
 
               <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
-                <button type="button" className="secondary" onClick={() => setActiveStep(3)}>
+                <button type="button" className="secondary" onClick={() => selectStep(3)}>
                   ← Quay lại Khay bài tập SGK
                 </button>
                 <div className="lsp-toolbar">
@@ -1735,6 +1892,7 @@ export function LessonStudyPlayer({
                       type="button"
                       className="secondary"
                       onClick={() => {
+                        desiredStepAfterFetchRef.current = 3;
                         setTier("sbt");
                         setActiveStep(3);
                       }}
@@ -1747,6 +1905,7 @@ export function LessonStudyPlayer({
                       type="button"
                       className="primary"
                       onClick={() => {
+                        desiredStepAfterFetchRef.current = 1;
                         setActiveLessonId(Number(s4.nextLesson.lessonId));
                         setActiveStep(1);
                       }}

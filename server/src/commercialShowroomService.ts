@@ -188,6 +188,7 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
     sql`ALTER TABLE orders ADD COLUMN claim_token_hash TEXT`,
     sql`ALTER TABLE orders ADD COLUMN claimed_session_at INTEGER`,
     sql`ALTER TABLE orders ADD COLUMN buyer_grade TEXT NOT NULL DEFAULT '12'`,
+    sql`ALTER TABLE orders ADD COLUMN tripwire_target TEXT NOT NULL DEFAULT ''`,
     // students
     sql`ALTER TABLE students ADD COLUMN learning_mode TEXT NOT NULL DEFAULT 'roadmap'`,
     // bank_questions & library_exam_questions (dòng dõi Đề Song Sinh đổi số 1-1)
@@ -285,6 +286,13 @@ export function ensureCommercialShowroomSchema(db: unknown): void {
         expires_at INTEGER NOT NULL,
         redeemed_order_code TEXT,
         redeemed_at INTEGER
+      )
+    `,
+    sql`
+      CREATE TABLE IF NOT EXISTS student_tripwire_targets (
+        student_id INTEGER PRIMARY KEY,
+        target_key TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
       )
     `,
     sql`
@@ -2628,7 +2636,415 @@ export function getShowroomInstantPreview(
   };
 }
 
-// ===== 6. Không gian học bên trong Gói Đề 10+10 & Khóa 2 Tầng SGK/SBT (2 câu SBT mở thử/chương) =====
+// ===== 6. Không gian học bên trong Gói Đề 10+10, Vé 7 Ngày 39k (Phương án A) & Khóa 2 Tầng SGK/SBT =====
+export type TripwireTargetKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
+
+export const TRIPWIRE_TARGET_META: Record<
+  TripwireTargetKey,
+  { key: TripwireTargetKey; shortLabel: string; label: string; segments: string[] }
+> = {
+  tn: {
+    key: "tn",
+    shortLabel: "THPT 2027",
+    label: "THPT 2027 · Kho Đề Trường & Sở",
+    segments: ["tn_7plus", "tn_85plus"],
+  },
+  vact: {
+    key: "vact",
+    shortLabel: "V-ACT",
+    label: "V-ACT ĐHQG TP.HCM",
+    segments: ["vact_20", "dgnl_vact_hsca"],
+  },
+  hsca: {
+    key: "hsca",
+    shortLabel: "H-SCA",
+    label: "H-SCA ĐH Sư phạm TP.HCM",
+    segments: ["hsca_10_10", "dgnl_vact_hsca"],
+  },
+  sat: {
+    key: "sat",
+    shortLabel: "Digital SAT",
+    label: "Digital SAT Math",
+    segments: ["sat_math"],
+  },
+  sgk: {
+    key: "sgk",
+    shortLabel: "SGK 10–11–12",
+    label: "SGK 10–11–12 Kết nối tri thức",
+    segments: ["sgk_12", "sgk_11", "sgk_10"],
+  },
+};
+
+export function getCourseCommercialMetaMap(
+  db: unknown,
+  courseIds?: number[],
+): Map<number, { productKind: ProductKind; targetSegment: string }> {
+  const out = new Map<number, { productKind: ProductKind; targetSegment: string }>();
+  if (!tableExists(db, "courses")) return out;
+  try {
+    ensureCommercialShowroomSchema(db);
+    const rows = dbAll<{ id: number; product_kind?: string | null; target_segment?: string | null }>(
+      db,
+      sql`SELECT id, product_kind, target_segment FROM courses`,
+    );
+    const filter = courseIds && courseIds.length > 0 ? new Set(courseIds) : null;
+    for (const r of rows) {
+      const id = Number(r.id);
+      if (filter && !filter.has(id)) continue;
+      const pkRaw = String(r.product_kind ?? "").trim();
+      const productKind: ProductKind =
+        pkRaw === "tripwire_pack" || pkRaw === "exam_pack" || pkRaw === "course_2tier"
+          ? pkRaw
+          : "course_2tier";
+      out.set(id, {
+        productKind,
+        targetSegment: String(r.target_segment ?? "").trim(),
+      });
+    }
+  } catch {
+    // minimal schema fallback
+  }
+  return out;
+}
+
+export function normalizeTripwireTarget(raw: unknown): TripwireTargetKey | null {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (s === "tn" || s === "tn_7plus" || s === "tn_85plus" || s === "thpt" || s === "tot_nghiep") return "tn";
+  if (s === "vact" || s === "vact_20") return "vact";
+  if (s === "hsca" || s === "hsca_10_10") return "hsca";
+  if (s === "sat" || s === "sat_math") return "sat";
+  if (s === "sgk" || s === "sgk_10" || s === "sgk_11" || s === "sgk_12") return "sgk";
+  return null;
+}
+
+function normalizeEpochMs(raw: unknown): number {
+  const n = Number(raw ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e12 ? n * 1000 : n;
+}
+
+function resolveTripwireStudentGrade(db: unknown, studentId: number | null, buyerEmail?: string): "10" | "11" | "12" {
+  if (studentId && studentId > 0) {
+    try {
+      if (tableExists(db, "students")) {
+        const s = dbAll<{ grade?: string | null }>(
+          db,
+          sql`SELECT grade FROM students WHERE id = ${studentId} LIMIT 1`,
+        )[0];
+        const g = String(s?.grade ?? "").trim();
+        if (g === "10" || g === "11" || g === "12") return g;
+      }
+    } catch {}
+  }
+  const cleanEmail = normalizeEmailAddr(buyerEmail ?? "");
+  if (cleanEmail) {
+    try {
+      if (tableExists(db, "orders")) {
+        const o = dbAll<{ buyer_grade?: string | null }>(
+          db,
+          sql`SELECT buyer_grade FROM orders WHERE LOWER(learner_email) = ${cleanEmail} AND buyer_grade IN ('10','11','12') ORDER BY id DESC LIMIT 1`,
+        )[0];
+        const g = String(o?.buyer_grade ?? "").trim();
+        if (g === "10" || g === "11" || g === "12") return g;
+      }
+    } catch {}
+  }
+  return "12";
+}
+
+function resolveTripwireTargetCourse(
+  db: unknown,
+  target: TripwireTargetKey,
+  studentGrade: "10" | "11" | "12",
+): {
+  id: number;
+  title: string;
+  productKind: ProductKind;
+  targetSegment: string;
+} | null {
+  if (!tableExists(db, "courses")) return null;
+  const rows = dbAll<{
+    id: number;
+    title: string;
+    product_kind: string | null;
+    target_segment: string | null;
+    status: string | null;
+  }>(
+    db,
+    sql`SELECT id, title, product_kind, target_segment, status FROM courses WHERE owner_id = 0 ORDER BY id ASC`,
+  );
+  if (rows.length === 0) return null;
+
+  const pickBySegments = (segments: string[], preferredKind?: ProductKind) => {
+    for (const seg of segments) {
+      const exact = rows.find(
+        (r) =>
+          String(r.target_segment ?? "").trim() === seg &&
+          (!preferredKind || String(r.product_kind ?? "") === preferredKind),
+      );
+      if (exact) return exact;
+    }
+    return null;
+  };
+
+  let picked: (typeof rows)[number] | null = null;
+  if (target === "sgk") {
+    const ordered =
+      studentGrade === "10"
+        ? ["sgk_10", "sgk_12", "sgk_11"]
+        : studentGrade === "11"
+        ? ["sgk_11", "sgk_12", "sgk_10"]
+        : ["sgk_12", "sgk_11", "sgk_10"];
+    picked = pickBySegments(ordered, "course_2tier") ?? pickBySegments(ordered);
+    if (!picked) {
+      picked = rows.find((r) => String(r.product_kind ?? "") === "course_2tier") ?? null;
+    }
+  } else {
+    const segs = TRIPWIRE_TARGET_META[target].segments;
+    picked = pickBySegments(segs, "exam_pack") ?? pickBySegments(segs);
+    if (!picked) {
+      picked = rows.find((r) => String(r.product_kind ?? "") === "exam_pack") ?? null;
+    }
+  }
+
+  if (!picked) return null;
+  const pk = String(picked.product_kind ?? "course_2tier");
+  return {
+    id: Number(picked.id),
+    title: String(picked.title ?? ""),
+    productKind: pk === "exam_pack" || pk === "tripwire_pack" ? pk : "course_2tier",
+    targetSegment: String(picked.target_segment ?? ""),
+  };
+}
+
+export function setStudentTripwireTargetPreference(
+  db: unknown,
+  opts: { studentId: number; target: TripwireTargetKey; nowMs?: number },
+): { ok: true; target: TripwireTargetKey } {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const normalized = normalizeTripwireTarget(opts.target) ?? "tn";
+  dbRun(
+    db,
+    sql`
+      INSERT INTO student_tripwire_targets (student_id, target_key, updated_at)
+      VALUES (${opts.studentId}, ${normalized}, ${now})
+      ON CONFLICT(student_id) DO UPDATE SET
+        target_key = excluded.target_key,
+        updated_at = excluded.updated_at
+    `,
+  );
+  // Đồng bộ vào đơn Vé 39k gần nhất theo email của học sinh nếu có
+  try {
+    if (tableExists(db, "orders") && tableExists(db, "courses") && tableExists(db, "students")) {
+      const sRow = dbAll<{ email?: string | null }>(
+        db,
+        sql`SELECT email FROM students WHERE id = ${opts.studentId} LIMIT 1`,
+      )[0];
+      const cleanEmail = normalizeEmailAddr(sRow?.email ?? "");
+      if (cleanEmail) {
+        const latest = dbAll<{ id: number }>(
+          db,
+          sql`
+            SELECT o.id
+            FROM orders o
+            INNER JOIN courses c ON c.id = o.course_id
+            WHERE LOWER(o.learner_email) = ${cleanEmail} AND c.product_kind = 'tripwire_pack'
+            ORDER BY o.id DESC
+            LIMIT 1
+          `,
+        )[0];
+        if (latest?.id) {
+          dbRun(db, sql`UPDATE orders SET tripwire_target = ${normalized} WHERE id = ${latest.id}`);
+        }
+      }
+    }
+  } catch {}
+  return { ok: true, target: normalized };
+}
+
+export interface StudentTripwirePassInfo {
+  active: boolean;
+  target: TripwireTargetKey;
+  targetShortLabel: string;
+  targetLabel: string;
+  expiresAt: number;
+  remainingHours: number;
+  remainingDays: number;
+  walletBalanceVnd: number;
+  walletRedeemed: boolean;
+  linkedCourseId: number | null;
+  linkedCourseTitle: string;
+  linkedProductKind: ProductKind | null;
+  linkedTargetSegment: string;
+  studentGrade: "10" | "11" | "12";
+}
+
+export function resolveStudentActiveTripwirePass(
+  db: unknown,
+  opts: { studentId: number | null; buyerEmail?: string | null; nowMs?: number; isOwnerPreview?: boolean },
+): StudentTripwirePassInfo {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const sevenDaysMs = 7 * 86_400_000;
+
+  let buyerEmail = normalizeEmailAddr(opts.buyerEmail ?? "");
+  if (!buyerEmail && opts.studentId && tableExists(db, "students")) {
+    try {
+      const sRow = dbAll<{ email?: string | null }>(
+        db,
+        sql`SELECT email FROM students WHERE id = ${opts.studentId} LIMIT 1`,
+      )[0];
+      buyerEmail = normalizeEmailAddr(sRow?.email ?? "");
+    } catch {}
+  }
+
+  const studentGrade = resolveTripwireStudentGrade(db, opts.studentId, buyerEmail);
+
+  let selectedTarget: TripwireTargetKey | null = null;
+  if (opts.studentId && tableExists(db, "student_tripwire_targets")) {
+    try {
+      const pref = dbAll<{ target_key: string }>(
+        db,
+        sql`SELECT target_key FROM student_tripwire_targets WHERE student_id = ${opts.studentId} LIMIT 1`,
+      )[0];
+      selectedTarget = normalizeTripwireTarget(pref?.target_key);
+    } catch {}
+  }
+
+  if (!selectedTarget && buyerEmail && tableExists(db, "orders") && tableExists(db, "courses")) {
+    try {
+      const ord = dbAll<{ tripwire_target?: string | null }>(
+        db,
+        sql`
+          SELECT o.tripwire_target
+          FROM orders o
+          INNER JOIN courses c ON c.id = o.course_id
+          WHERE c.product_kind = 'tripwire_pack'
+            AND o.tripwire_target != ''
+            AND LOWER(o.learner_email) = ${buyerEmail}
+          ORDER BY CASE WHEN o.status = 'paid' THEN 0 ELSE 1 END, o.id DESC
+          LIMIT 1
+        `,
+      )[0];
+      selectedTarget = normalizeTripwireTarget(ord?.tripwire_target);
+    } catch {}
+  }
+
+  const target: TripwireTargetKey = selectedTarget ?? (studentGrade === "12" ? "tn" : "sgk");
+
+  // Xác định hạn 7 ngày từ enrollment Vé 39k và Ví 39k trong tripwire_credits
+  let passExpiresAt = 0;
+  if (opts.studentId && tableExists(db, "course_enrollments") && tableExists(db, "courses")) {
+    try {
+      const enrRows = dbAll<{ created_at: number | null; basic_enrolled_at: number | null }>(
+        db,
+        sql`
+          SELECT ce.created_at, ce.basic_enrolled_at
+          FROM course_enrollments ce
+          INNER JOIN courses c ON c.id = ce.course_id
+          WHERE ce.student_id = ${opts.studentId} AND c.product_kind = 'tripwire_pack'
+          ORDER BY ce.id DESC
+          LIMIT 3
+        `,
+      );
+      for (const r of enrRows) {
+        const anchor = normalizeEpochMs(r.basic_enrolled_at) || normalizeEpochMs(r.created_at);
+        if (anchor > 0) {
+          passExpiresAt = Math.max(passExpiresAt, anchor + sevenDaysMs);
+        }
+      }
+    } catch {}
+  }
+
+  const activeCredit = findActiveTripwireCredit(db, {
+    studentId: opts.studentId,
+    buyerEmail: buyerEmail || null,
+    nowMs: now,
+  });
+
+  if (activeCredit && activeCredit.expiresAt > passExpiresAt) {
+    passExpiresAt = activeCredit.expiresAt;
+  }
+
+  // Kiểm tra ví đã dùng chưa (nếu không còn credit chưa dùng nhưng từng có credit đã redeemed)
+  let walletRedeemed = false;
+  if (!activeCredit && (opts.studentId || buyerEmail) && tableExists(db, "tripwire_credits")) {
+    try {
+      const used = dbAll<{ id: number }>(
+        db,
+        sql`
+          SELECT id FROM tripwire_credits
+          WHERE redeemed_order_code IS NOT NULL
+            AND (${opts.studentId ? sql`student_id = ${opts.studentId}` : sql`0 = 1`}
+                 OR (${buyerEmail} != '' AND buyer_email = ${buyerEmail}))
+          LIMIT 1
+        `,
+      )[0];
+      walletRedeemed = Boolean(used);
+    } catch {}
+  }
+
+  if (opts.isOwnerPreview && passExpiresAt <= now) {
+    passExpiresAt = now + sevenDaysMs;
+  }
+
+  const active = Boolean(opts.isOwnerPreview || passExpiresAt > now);
+  const remainingMs = Math.max(0, passExpiresAt - now);
+  const remainingHours = remainingMs > 0 ? Math.max(1, Math.ceil(remainingMs / 3_600_000)) : 0;
+  const remainingDays = remainingHours > 0 ? Math.floor(remainingHours / 24) : 0;
+  const walletBalanceVnd = activeCredit
+    ? activeCredit.creditAmountVnd
+    : active && !walletRedeemed
+    ? 39_000
+    : 0;
+
+  const linked = resolveTripwireTargetCourse(db, target, studentGrade);
+  const meta = TRIPWIRE_TARGET_META[target];
+
+  return {
+    active,
+    target,
+    targetShortLabel: meta.shortLabel,
+    targetLabel: meta.label,
+    expiresAt: passExpiresAt,
+    remainingHours,
+    remainingDays,
+    walletBalanceVnd,
+    walletRedeemed,
+    linkedCourseId: linked?.id ?? null,
+    linkedCourseTitle: linked?.title ?? meta.label,
+    linkedProductKind: linked?.productKind ?? null,
+    linkedTargetSegment: linked?.targetSegment ?? "",
+    studentGrade,
+  };
+}
+
+export function hasActiveTripwireAccessToCourse(
+  db: unknown,
+  studentId: number,
+  targetCourseId: number,
+  nowMs?: number,
+): boolean {
+  if (!studentId || !targetCourseId) return false;
+  const pass = resolveStudentActiveTripwirePass(db, { studentId, nowMs });
+  if (!pass.active) return false;
+  if (pass.linkedCourseId === targetCourseId) return true;
+  if (!tableExists(db, "courses")) return false;
+  try {
+    const row = dbAll<{ product_kind: string | null; target_segment: string | null }>(
+      db,
+      sql`SELECT product_kind, target_segment FROM courses WHERE id = ${targetCourseId} LIMIT 1`,
+    )[0];
+    if (!row) return false;
+    const seg = String(row.target_segment ?? "").trim();
+    if (pass.target === "sgk" && String(row.product_kind ?? "") === "course_2tier") return true;
+    return TRIPWIRE_TARGET_META[pass.target].segments.includes(seg);
+  } catch {
+    return false;
+  }
+}
+
 export function getCourseCommercialWorkspace(
   db: unknown,
   opts: {
@@ -2685,8 +3101,26 @@ export function getCourseCommercialWorkspace(
     }
   }
 
+  // K3-2 Phương án A: Với Vé Học & Thi Thử 7 Ngày (tripwire_pack) đã mở, nạp trực tiếp bộ đề/phòng học mục tiêu
+  let tripwirePass: StudentTripwirePassInfo | null = null;
+  let examSourceCourseId = course.id;
+  let effectiveTargetSegment = course.target_segment ?? "";
+  if (course.product_kind === "tripwire_pack" && enrolled) {
+    tripwirePass = resolveStudentActiveTripwirePass(db, {
+      studentId: opts.studentId,
+      nowMs: now,
+      isOwnerPreview: opts.isOwner,
+    });
+    if (tripwirePass.target !== "sgk" && tripwirePass.linkedCourseId) {
+      examSourceCourseId = tripwirePass.linkedCourseId;
+      effectiveTargetSegment = tripwirePass.linkedTargetSegment || effectiveTargetSegment;
+    } else if (tripwirePass.target === "sgk") {
+      effectiveTargetSegment = tripwirePass.linkedTargetSegment || `sgk_${tripwirePass.studentGrade}`;
+    }
+  }
+
   // Danh sách cặp Đề gốc & Đề đổi số 1-1
-  const rawSlots = dbAll<{
+  let rawSlots = dbAll<{
     id: number;
     slot_number: number;
     variant_role: string;
@@ -2699,8 +3133,25 @@ export function getCourseCommercialWorkspace(
     is_free_preview: number;
   }>(
     db,
-    sql`SELECT * FROM course_exam_items WHERE course_id = ${course.id} ORDER BY slot_number ASC, variant_role DESC`,
+    sql`SELECT * FROM course_exam_items WHERE course_id = ${examSourceCourseId} ORDER BY slot_number ASC, variant_role DESC`,
   );
+  if (rawSlots.length === 0 && examSourceCourseId !== course.id) {
+    rawSlots = dbAll<{
+      id: number;
+      slot_number: number;
+      variant_role: string;
+      title_override: string;
+      generated_exam_id: number | null;
+      library_exam_id: number | null;
+      share_link_id: number | null;
+      duration_minutes: number;
+      exam_flavor: ExamFlavor;
+      is_free_preview: number;
+    }>(
+      db,
+      sql`SELECT * FROM course_exam_items WHERE course_id = ${course.id} ORDER BY slot_number ASC, variant_role DESC`,
+    );
+  }
 
   const slotMap = new Map<
     number,
@@ -2856,9 +3307,10 @@ export function getCourseCommercialWorkspace(
     courseId: course.id,
     title: course.title,
     productKind: course.product_kind,
-    targetSegment: course.target_segment ?? "",
+    targetSegment: effectiveTargetSegment,
     enrolled,
     enrolledTier,
+    tripwirePass,
     upgradeOffer:
       enrolled && enrolledTier === "basic" && course.product_kind === "course_2tier"
         ? {
@@ -3292,7 +3744,7 @@ export function assertStudentCanAccessProtectedShareLink(
     db,
     sql`SELECT id FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${row.required_course_id} LIMIT 1`,
   )[0];
-  if (!enr) {
+  if (!enr && !hasActiveTripwireAccessToCourse(db, opts.studentId, row.required_course_id)) {
     throw new Error("Tài khoản của em chưa mở Gói luyện đề chứa bài thi này. Hãy mở khóa gói trên Mặt tiền để làm trọn bộ nhé.");
   }
 }

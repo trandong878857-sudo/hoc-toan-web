@@ -258,7 +258,11 @@ export default function LearningTree({
     <section className="learning-tree" aria-label="Cây học tập">
       <div className="learning-tree-head">
         <h2>Cây học tập</h2>
-        <p>Đã luyện {progress.practiced}/{progress.total} bài · {progress.withVideo}/{progress.total} bài có video</p>
+        <p>
+          {progress.total > 0
+            ? `Đã luyện ${progress.practiced}/${progress.total} bài${progress.withVideo > 0 ? ` · ${progress.withVideo}/${progress.total} bài có video` : ""}`
+            : "Lộ trình bài học đang được đồng bộ"}
+        </p>
       </div>
       <div className="learning-tree-bar" role="img" aria-label={`Đã luyện ${progress.practiced} trên ${progress.total} bài`}>
         <span style={{ width: `${percent}%` }} />
@@ -287,8 +291,8 @@ export default function LearningTree({
                       <span className="learning-tree-lesson-body">
                         <b>{lessonDisplayTitle(lesson.title)}</b>
                         <small>
-                          {lesson.hasVideo ? "▶ Có video" : "Chưa có video"}
-                          {best && best.total > 0 ? ` · ✓ Đã luyện · đúng ${best.score}/${best.total}` : null}
+                          {lesson.hasVideo ? "▶ Có video" : "Bài học & tự luyện"}
+                          {best && best.total > 0 ? ` · ✓ Đã luyện · đúng ${best.score}/${best.total}` : " · Chưa làm bài"}
                         </small>
                         {isCurrent ? <em className="learning-tree-now">Đang học trên trường</em> : null}
                       </span>

@@ -155,6 +155,7 @@ import {
   createShowroomOrder,
   ensureCommercialShowroomSchema,
   fulfillShowroomOrderSideEffects,
+  getCourseCommercialMetaMap,
   getCourseCommercialWorkspace,
   getExamAlertSubscribersOverviewAdmin,
   getPublicShowroomCatalog,
@@ -165,6 +166,7 @@ import {
   persistClonedNumberSwapExam,
   previewShowroomCheckout,
   resolveBankQuestionSolutionVideos,
+  setStudentTripwireTargetPreference,
   subscribeExamRegistrationAlert as runSubscribeExamRegistrationAlert,
   syncTeacherZeroBankToCompliance,
   type SourceQuestionForSwap,
@@ -10795,6 +10797,8 @@ export const Actions = {
         // Tên giáo viên sở hữu khóa — mặt tiền hiện tên khi khóa không
         // phải của chủ sở hữu; khóa chủ sở hữu để "" (không hiện tên).
         teacherName: z.string(),
+        productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]).optional(),
+        targetSegment: z.string().optional(),
       })),
       pendingOrders: z.number(),
       paymentInstructions: z.string(),
@@ -10816,6 +10820,7 @@ export const Actions = {
             : await db.select().from(schema.courses).where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0))).orderBy(desc(schema.courses.updatedAt));
       const allCourses = allCoursesRaw.filter((c) => !archivedW2.has(c.id));
       const courseIds = allCourses.map((course) => course.id);
+      const commercialMetaByCourseId = getCourseCommercialMetaMap(db, courseIds);
       const lessonRows = courseIds.length
         ? await db.select({ id: schema.lessons.id, courseId: schema.lessons.courseId, videoBlobKey: schema.lessons.videoBlobKey, videoUrl: schema.lessons.videoUrl }).from(schema.lessons).where(inArray(schema.lessons.courseId, courseIds))
         : [];
@@ -10851,6 +10856,7 @@ export const Actions = {
           const lCnt = (lessonCounts.get(course.id) ?? 0) || canon.lessonCount;
           const qCnt = (questionCounts.get(course.id) ?? 0) || canon.questionCount;
           const vCnt = (videoLessonCounts.get(course.id) ?? 0) || canon.videoLessonCount;
+          const cMeta = commercialMetaByCourseId.get(course.id);
           return {
             id: course.id,
             title: course.title,
@@ -10866,6 +10872,8 @@ export const Actions = {
             classCode: isOwner ? course.classCode : null,
             autoApprove: course.autoApprove,
             teacherName: course.ownerId === 0 ? "" : await ownerDisplayName(ctx, course.ownerId),
+            productKind: cMeta?.productKind,
+            targetSegment: cMeta?.targetSegment,
           };
         })),
         pendingOrders: pending.length,
@@ -11495,7 +11503,16 @@ export const Actions = {
     description: "Đọc chi tiết một khóa học kèm bài học, câu hỏi và trạng thái ghi danh của học sinh hiện tại.",
     request: z.object({ id: z.number().int().positive(), teacherToken: z.string().optional(), ...studentCredsInput }),
     response: z.object({
-      course: z.object({ id: z.number(), title: z.string(), grade: z.string(), description: z.string(), priceVnd: z.number(), status: z.enum(["draft", "published"]) }),
+      course: z.object({
+        id: z.number(),
+        title: z.string(),
+        grade: z.string(),
+        description: z.string(),
+        priceVnd: z.number(),
+        status: z.enum(["draft", "published"]),
+        productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]).optional(),
+        targetSegment: z.string().optional(),
+      }),
       locked: z.boolean(),
       enrolled: z.boolean(),
       requiresActivation: z.boolean(),
@@ -11519,6 +11536,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const [course] = await db.select().from(schema.courses).where(eq(schema.courses.id, args.id)).limit(1);
       if (!course || (course.status === "draft" && ctx.viewer?.isOwner !== true && !args.teacherToken)) throw new Error("Không tìm thấy khóa học.");
+      const cMeta = getCourseCommercialMetaMap(db, [course.id]).get(course.id);
       // Khóa của giáo viên ngoài: học sinh vào được khi là thành viên
       // lớp (giáo viên mời / vào từ lúc còn miễn phí) HOẶC đã mở bằng
       // mã kích hoạt. Chưa vào thì khóa BÁN (có giá, đã xuất bản) vẫn
@@ -11608,7 +11626,16 @@ export const Actions = {
         course.ownerId === 0 ? getBankSettingsRow(ctx, 0) : Promise.resolve(null),
       ]);
       return {
-        course: { id: course.id, title: course.title, grade: course.grade, description: course.description, priceVnd: course.priceVnd, status: course.status },
+        course: {
+          id: course.id,
+          title: course.title,
+          grade: course.grade,
+          description: course.description,
+          priceVnd: course.priceVnd,
+          status: course.status,
+          productKind: cMeta?.productKind,
+          targetSegment: cMeta?.targetSegment,
+        },
         locked: access.locked,
         enrolled: access.enrolled,
         requiresActivation,
@@ -33280,6 +33307,29 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         courseId: args.courseId,
         studentId,
         isOwner: Boolean(ctx.viewer?.isOwner),
+      });
+    },
+  }),
+
+  setStudentTripwireTarget: defineAction({
+    description: "Học sinh có Vé Học & Thi Thử 7 Ngày (39k) đổi mục tiêu kỳ thi/SGK (THPT 2027, V-ACT, H-SCA, Digital SAT, SGK 10–11–12).",
+    request: z.object({
+      ...studentCredsInput,
+      target: z.enum(["tn", "vact", "hsca", "sat", "sgk"]),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      target: z.enum(["tn", "vact", "hsca", "sat", "sgk"]),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      if (ctx.viewer?.isOwner && !args.sessionToken && !args.accessCode) {
+        return { ok: true, target: args.target };
+      }
+      const student = await studentByCreds(ctx, args);
+      return setStudentTripwireTargetPreference(db, {
+        studentId: student.id,
+        target: args.target,
       });
     },
   }),

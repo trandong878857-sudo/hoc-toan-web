@@ -2571,7 +2571,27 @@ function CoursePreviewFiveQuestions({ courseId, onUnlockClick }: { courseId: num
   );
 }
 
-function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, initialLessonId }: { courseId: number; onBack: () => void; accessCode?: string; sessionToken?: string; onSession: (token: string) => void; initialLessonId?: number | null }) {
+function LearnerCourse({
+  courseId,
+  onBack,
+  accessCode,
+  sessionToken,
+  onSession,
+  initialLessonId,
+  embeddedInStudentShell = false,
+  onGoReview,
+  onPromoteToStudentShell,
+}: {
+  courseId: number;
+  onBack: () => void;
+  accessCode?: string;
+  sessionToken?: string;
+  onSession: (token: string) => void;
+  initialLessonId?: number | null;
+  embeddedInStudentShell?: boolean;
+  onGoReview?: () => void;
+  onPromoteToStudentShell?: (courseId: number, lessonId?: number | null) => void;
+}) {
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ["course-learner", courseId, accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getCourse({ id: courseId, accessCode, sessionToken }) });
   const [lessonId, setLessonId] = useState<number | null>(initialLessonId ?? null);
@@ -2598,17 +2618,38 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
     setPendingCode("");
     redeem.mutate(code);
   }, [pendingCode, accessCode, sessionToken]);
+  // K3-1: Học sinh đã mở khóa học thì luôn đặt Phòng học bên trong Shell 5 tab Học sinh, không rơi ra PublicHeader.
+  const promotedShellRef = useRef(false);
+  useEffect(() => {
+    if (
+      embeddedInStudentShell ||
+      promotedShellRef.current ||
+      !onPromoteToStudentShell ||
+      !(accessCode || sessionToken) ||
+      !detail.data
+    ) {
+      return;
+    }
+    if (detail.data.enrolled && !detail.data.locked) {
+      promotedShellRef.current = true;
+      onPromoteToStudentShell(courseId, initialLessonId ?? null);
+    }
+  }, [embeddedInStudentShell, onPromoteToStudentShell, accessCode, sessionToken, detail.data, courseId, initialLessonId]);
   if (detail.isPending) return <div className="loading">Đang tải bài học…</div>;
   if (detail.error || !detail.data) return <p className="error">{String(detail.error)}</p>;
   const { course, lessons, locked, enrolled, requiresActivation, paymentInstructions, quizAttempts } = detail.data;
+  const isUnlockedClassroom = Boolean(enrolled && !locked);
+  const isTripwirePack = course.productKind === "tripwire_pack" || /vé học.*7 ngày|gói khởi động/i.test(course.title);
+  const isExamPack = course.productKind === "exam_pack" || /10\+10|2\+2|tổ hợp.*đề/i.test(course.title);
+  const isExamOrTripwire = isTripwirePack || isExamPack;
   const hasAnyVideo = lessons.some((lesson) => lesson.hasVideo);
   const videoLessonCount = lessons.filter((lesson) => lesson.hasVideo).length;
-  const building = lessons.length > 0 && videoLessonCount < lessons.length;
+  const building = !isExamOrTripwire && lessons.length > 0 && videoLessonCount < lessons.length;
   const loggedIn = Boolean(accessCode || sessionToken);
   // App native (Capacitor): ẩn giá + hướng dẫn mua bán (quy tắc store),
   // chỉ giữ ô nhập mã kích hoạt — xem nativeApp.ts. Web giữ nguyên.
   const native = isNativeApp();
-  const treeGrade = courseGradeCode(course.grade, lessons);
+  const treeGrade = isExamOrTripwire ? null : courseGradeCode(course.grade, lessons);
   const openRefundPolicySpa = (event: React.MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     try {
@@ -2619,67 +2660,129 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
       window.location.assign("/chinh-sach/hoan-tien-huy-goi");
     }
   };
-  return <section className="learner-course"><FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton><header className="learner-hero"><div><span>{normalizePublicText(course.grade)}{course.status === "published" && building ? ` · Đang cập nhật — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span><h1>{normalizePublicText(course.title)}</h1><p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p></div><div className="price-panel">{native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>{course.priceVnd > 0 ? <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Xem Chính sách hoàn tiền &amp; hủy gói trước khi mua.</a> : <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Chính sách hoàn tiền &amp; hủy gói</a>}</>}<small>{lessons.length} bài học · {videoLessonCount}/{lessons.length} bài có video</small>{requiresActivation ? <small>{enrolled && !locked ? "Bạn đã mở khóa này" : "Mở bằng mã kích hoạt"}</small> : null}</div></header>
-  {course.status === "published" && building ? (
-    course.priceVnd === 0
-      ? <div className="order-panel"><b>Khóa học tự học miễn phí</b><p>Khóa học tự học miễn phí — video bài giảng đang được cập nhật bổ sung theo tuần ({videoLessonCount}/{lessons.length} bài đã có video).</p></div>
-      : <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div>
-  ) : null}
-  {!native && course.priceVnd > 0 && !detail.data.bankConfigured && !(enrolled && !locked) ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
-  {locked ? <div className="order-panel activation-panel-public">
-    {!native && course.priceVnd > 0 ? <CoursePreviewFiveQuestions courseId={courseId} onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} /> : null}
-    <h2>Mở khóa học bằng mã kích hoạt</h2>
-    {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận tự động qua SePay rồi mở thẳng khóa học. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
-    {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
-    {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
-    {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
-    {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
-  </div> : null}
-  <CourseCommercialWorkspacePanel courseId={courseId} activeLessonId={activeLesson?.id ?? null} accessCode={accessCode} sessionToken={sessionToken} />
-  {treeGrade ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-  {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */}
-      {!locked && !/10\+10|2\+2|gói khởi động|tổ hợp.*đề/i.test(course.title) ? (
-        <>
-          <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
-          <LessonStudyPlayer
-            courseId={courseId}
-            initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
-            accessCode={accessCode}
-            sessionToken={sessionToken}
-            api={api}
-            hideExternalUpgradeCta={native}
-            onActiveLessonChange={(id) => setLessonId(id)}
-            renderMath={(tex) => <MathText>{tex}</MathText>}
-          />
-        </>
-      ) : null}
+  const salesCountLabel = isExamOrTripwire
+    ? isTripwirePack
+      ? "Vé trải nghiệm 7 ngày theo mục tiêu"
+      : "Gói luyện đề thực chiến & lời giải chi tiết"
+    : lessons.length > 0
+      ? videoLessonCount > 0
+        ? `${lessons.length} bài học · ${videoLessonCount}/${lessons.length} bài có video`
+        : `${lessons.length} bài học`
+      : null;
+
+  return <section className={`learner-course${embeddedInStudentShell ? " is-embedded" : ""}${isUnlockedClassroom ? " is-classroom" : ""}`}>
+    {isUnlockedClassroom ? (
+      <header className="learner-classroom-bar" aria-label="Thanh tiêu đề phòng học">
+        <button type="button" className="secondary learner-back-btn" onClick={onBack}>
+          ← Quay lại
+        </button>
+        <div className="learner-classroom-title-wrap">
+          <span className="learner-classroom-grade">
+            {normalizePublicText(course.grade)}
+            {isTripwirePack ? " · Phòng học Vé 7 ngày" : isExamPack ? " · Phòng luyện đề" : " · Phòng học 4 bước"}
+          </span>
+          <h1>{normalizePublicText(course.title)}</h1>
+          {course.description && !isTripwirePack ? <p>{course.description}</p> : null}
+        </div>
+      </header>
+    ) : (
+      <>
+        <FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton>
+        <header className="learner-hero">
+          <div>
+            <span>{normalizePublicText(course.grade)}{course.status === "published" && building && videoLessonCount > 0 ? ` · Đang cập nhật — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span>
+            <h1>{normalizePublicText(course.title)}</h1>
+            <p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p>
+          </div>
+          <div className="price-panel">
+            {native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>{course.priceVnd > 0 ? <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Xem Chính sách hoàn tiền &amp; hủy gói trước khi mua.</a> : <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Chính sách hoàn tiền &amp; hủy gói</a>}</>}
+            {salesCountLabel ? <small>{salesCountLabel}</small> : null}
+            {requiresActivation ? <small>Mở bằng mã kích hoạt</small> : null}
+          </div>
+        </header>
+      </>
+    )}
+    {!isUnlockedClassroom && course.status === "published" && building ? (
+      course.priceVnd === 0
+        ? <div className="order-panel"><b>Khóa học tự học miễn phí</b><p>Khóa học tự học miễn phí — video bài giảng đang được cập nhật bổ sung theo tuần{videoLessonCount > 0 ? ` (${videoLessonCount}/${lessons.length} bài đã có video)` : ""}.</p></div>
+        : <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div>
+    ) : null}
+    {!isUnlockedClassroom && !native && course.priceVnd > 0 && !detail.data.bankConfigured ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
+    {locked ? <div className="order-panel activation-panel-public">
+      {!native && course.priceVnd > 0 ? <CoursePreviewFiveQuestions courseId={courseId} onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} /> : null}
+      <h2>Mở khóa học bằng mã kích hoạt</h2>
+      {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận tự động qua SePay rồi mở thẳng khóa học. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
+      {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
+      {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
+      {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
+      {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
+    </div> : null}
+    <CourseCommercialWorkspacePanel
+      courseId={courseId}
+      activeLessonId={activeLesson?.id ?? null}
+      accessCode={accessCode}
+      sessionToken={sessionToken}
+      onGoReview={onGoReview}
+      renderSgkClassroom={(linkedSgkCourseId) => (
+        <LessonStudyPlayer
+          key={`tw-sgk-${linkedSgkCourseId}`}
+          courseId={linkedSgkCourseId}
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          api={api}
+          hideExternalUpgradeCta={native}
+          renderMath={(tex) => <MathText>{tex}</MathText>}
+        />
+      )}
+    />
+    {treeGrade && !isUnlockedClassroom ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
+    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */}
+    {!locked && !isExamOrTripwire ? (
+      <>
+        <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
+        <LessonStudyPlayer
+          courseId={courseId}
+          initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          api={api}
+          hideExternalUpgradeCta={native}
+          onActiveLessonChange={(id) => setLessonId(id)}
+          renderMath={(tex) => <MathText>{tex}</MathText>}
+        />
+      </>
+    ) : null}
+    {!isExamOrTripwire ? (
       <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
-    {!locked && course.priceVnd > 0 && (accessCode || sessionToken) ? (
-      <div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 0,
-          pointerEvents: "none",
-          overflow: "hidden",
-          opacity: 0.05,
-          zIndex: 2,
-          display: "grid",
-          gridTemplateColumns: "repeat(3, 1fr)",
-          gap: 48,
-          padding: 32,
-          fontSize: 14,
-          fontWeight: 800,
-          transform: "rotate(-18deg)",
-          userSelect: "none",
-        }}
-      >
-        {Array.from({ length: 9 }).map((_, idx) => (
-          <span key={idx}>hocgihocdi.online · {accessCode ? `HS-${accessCode.slice(0, 6)}` : "Học viên chính thức"}</span>
-        ))}
+        {!locked && course.priceVnd > 0 && (accessCode || sessionToken) ? (
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "none",
+              overflow: "hidden",
+              opacity: 0.05,
+              zIndex: 2,
+              display: "grid",
+              gridTemplateColumns: "repeat(3, 1fr)",
+              gap: 48,
+              padding: 32,
+              fontSize: 14,
+              fontWeight: 800,
+              transform: "rotate(-18deg)",
+              userSelect: "none",
+            }}
+          >
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <span key={idx}>hocgihocdi.online · {accessCode ? `HS-${accessCode.slice(0, 6)}` : "Học viên chính thức"}</span>
+            ))}
+          </div>
+        ) : null}
+        <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{typeof lesson.title === "string" && (lesson.title.includes("$") || lesson.title.includes("\\")) ? <MathText>{lesson.title}</MathText> : lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Đang cập nhật bài giảng") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"}${lesson.questions.length > 0 ? ` · ${lesson.questions.length} câu` : ""}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>▶</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{typeof activeLesson.title === "string" && (activeLesson.title.includes("$") || activeLesson.title.includes("\\")) ? <MathText>{activeLesson.title}</MathText> : activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main>
       </div>
     ) : null}
-    <aside className="lesson-nav"><h2>Lộ trình</h2>{lessons.length ? lessons.map((lesson, index) => <button key={lesson.id} className={activeLesson?.id === lesson.id ? "active" : ""} onClick={() => setLessonId(lesson.id)}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{typeof lesson.title === "string" && (lesson.title.includes("$") || lesson.title.includes("\\")) ? <MathText>{lesson.title}</MathText> : lesson.title}</b><small>{locked ? (lesson.hasVideo ? "Có video · Cần mở khóa để xem" : "Chưa có video · Đang chuẩn bị") : `${lesson.durationMinutes ? `${lesson.durationMinutes} phút` : "Bài học"} · ${lesson.questions.length} câu${lesson.hasVideo ? "" : " · Chưa có video"}`}</small></div></button>) : <p>Khóa học đang được biên soạn.</p>}</aside><main className="lesson-stage">{activeLesson ? <><div className="video-shell" ref={lessonVideoRef}>{locked ? <div className="video-empty"><span>🔒</span><b>Khóa học chưa được mở</b><p>Nhập mã kích hoạt ở phía trên để xem video bài học.</p></div> : activeLesson.videoUrl ? <VideoPlayer key={activeLesson.videoUrl} src={activeLesson.videoUrl} title={`Video bài ${activeLesson.title}`} /> : <div className="video-empty"><span>▶</span><b>Video đang được chuẩn bị</b></div>}</div>{!locked && activeLesson.videoUrl && loggedIn ? <VideoStepTutorTrigger videoContainerRef={lessonVideoRef} targetKind="lesson" targetId={activeLesson.id} isLessonVideo accessCode={accessCode} sessionToken={sessionToken} /> : null}<div className="lesson-copy"><span>Bài {lessons.findIndex((item) => item.id === activeLesson.id) + 1} · {course.grade} · {course.title}{activeLesson.durationMinutes ? ` · ${activeLesson.durationMinutes} phút` : ""}</span><h2>{typeof activeLesson.title === "string" && (activeLesson.title.includes("$") || activeLesson.title.includes("\\")) ? <MathText>{activeLesson.title}</MathText> : activeLesson.title}</h2>{activeLesson.summary ? <p><b>Tóm tắt:{" "}</b>{activeLesson.summary}</p> : null}</div>{locked ? null : <Quiz key={activeLesson.id} lesson={activeLesson} accessCode={accessCode} sessionToken={sessionToken} />}</> : <div className="inline-empty"><b>Chưa có nội dung.</b><span>Hãy quay lại sau khi giáo viên thêm bài học.</span></div>}</main></div></section>;
+  </section>;
 }
 
 function WeakTopicChart({ topics }: { topics: StudentDashboardData["weakTopics"] }) {
@@ -4053,7 +4156,7 @@ export function StudentPushSettings({ accessCode, sessionToken }: { accessCode?:
   </div>;
 }
 
-function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen, initialAudience = "student", initialIntent = "login", initialSection }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher"; initialIntent?: AuthIntent; initialSection?: StudentSection }) {
+function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen: _onOpen, initialAudience = "student", initialIntent = "login", initialSection, initialCourseId = null, initialCourseLessonId = null, onClearInitialCourse }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher"; initialIntent?: AuthIntent; initialSection?: StudentSection; initialCourseId?: number | null; initialCourseLessonId?: number | null; onClearInitialCourse?: () => void }) {
   const [authIntent, setAuthIntent] = useState<AuthIntent>(initialIntent);
   const [mode, setMode] = useState<"password" | "email" | "code" | "forgot">("password");
   const [regName, setRegName] = useState("");
@@ -4107,6 +4210,19 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const [deleteStudentAccountOpen, setDeleteStudentAccountOpen] = useState(false);
   const [deleteStudentPassword, setDeleteStudentPassword] = useState("");
   const [profilePanelOpen, setProfilePanelOpen] = useState(false);
+  // K3-1: Phòng học đã mở khóa render ngay trong Shell 5 tab của Học sinh (không văng ra PublicHeader).
+  const [embeddedCourse, setEmbeddedCourse] = useState<{ courseId: number; lessonId?: number | null } | null>(
+    initialCourseId ? { courseId: initialCourseId, lessonId: initialCourseLessonId ?? null } : null,
+  );
+  // K3-3: Tách riêng state mở hộp "Nhập mã vào lớp" khỏi state chế độ học "Lộ trình đầy đủ".
+  const [joinClassPanelOpen, setJoinClassPanelOpen] = useState(false);
+  useEffect(() => {
+    if (initialCourseId) {
+      setEmbeddedCourse({ courseId: initialCourseId, lessonId: initialCourseLessonId ?? null });
+      setSection("classroom");
+      syncStudentSectionUrl("classroom", false);
+    }
+  }, [initialCourseId, initialCourseLessonId]);
   useEffect(() => {
     if (!profilePanelOpen) return;
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setProfilePanelOpen(false); };
@@ -4119,6 +4235,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   }, [sessionToken]);
   // ĐÚNG 3 MỤC RỘNG THOÁNG: Hôm nay (mặc định) · Trên lớp · Ôn tập
   const [section, setSection] = useState<StudentSection>(() => {
+    if (initialCourseId) return "classroom";
     if (initialSection) return initialSection;
     try {
       const fromPath = studentSectionForPath(window.location.pathname);
@@ -4130,8 +4247,24 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   });
   const pickSection = (next: StudentSection, pushUrl = true) => {
     setSection(next);
+    if (next !== "classroom") {
+      setEmbeddedCourse(null);
+      setJoinClassPanelOpen(false);
+      onClearInitialCourse?.();
+    }
     try { window.localStorage.setItem("ht-student-section", next); } catch { /* giữ trong phiên */ }
     if (pushUrl) syncStudentSectionUrl(next);
+  };
+  const openCourseInsideShell = (courseId: number, lessonId?: number) => {
+    setJoinClassPanelOpen(false);
+    setEmbeddedCourse({ courseId, lessonId: lessonId ?? null });
+    setSection("classroom");
+    try { window.localStorage.setItem("ht-student-section", "classroom"); } catch { /* giữ trong phiên */ }
+    syncStudentSectionUrl("classroom");
+  };
+  const closeCourseInsideShell = () => {
+    setEmbeddedCourse(null);
+    onClearInitialCourse?.();
   };
   const [sectionSettled, setSectionSettled] = useState(false);
   const [postCheckoutBanner, setPostCheckoutBanner] = useState<string>(() => {
@@ -4154,7 +4287,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
       await queryClientStudent.invalidateQueries({ queryKey: ["student-dashboard-session"] });
       if (res.learningMode === "exam_only") {
         pickSection("review");
-        toast.success("Đã chuyển sang Chế độ Luyện đề thuần", "Ẩn mục Hôm nay và bỏ các cửa sổ hỏi mục tiêu để em tập trung giải đề.");
+        toast.success("Đã chuyển sang chế độ Chỉ giải đề (ẩn nhắc việc hàng ngày)", "Ẩn mục Hôm nay và bỏ các cửa sổ hỏi mục tiêu để em tập trung giải đề.");
       } else {
         pickSection("today");
         toast.success("Đã chuyển sang Chế độ Lộ trình đầy đủ", "Mở lại mục Hôm nay theo tiến độ học trên trường.");
@@ -4164,6 +4297,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   });
   useEffect(() => {
     if (audience === "teacher" || initialAudience === "teacher" || !dashboardQuery.data || sectionSettled) return;
+    if (initialCourseId || embeddedCourse) {
+      if (section !== "classroom") setSection("classroom");
+      if (studentSectionForPath(window.location.pathname) !== "classroom") syncStudentSectionUrl("classroom", false);
+      setSectionSettled(true);
+      return;
+    }
     const ent = dashboardQuery.data.profile.entitlements;
     const fromPath = studentSectionForPath(window.location.pathname);
     const defaultTab: StudentSection = ent?.showTodayTab === false ? "review" : "today";
@@ -4181,7 +4320,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     }
     if (studentSectionForPath(window.location.pathname) !== next) syncStudentSectionUrl(next, false);
     setSectionSettled(true);
-  }, [audience, initialAudience, dashboardQuery.data, sectionSettled, section, initialSection]);
+  }, [audience, initialAudience, dashboardQuery.data, sectionSettled, section, initialSection, initialCourseId, embeddedCourse]);
   useEffect(() => {
     if (audience === "teacher" || initialAudience === "teacher") return;
     try { window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, ""); } catch { /* giữ trong phiên */ }
@@ -4432,17 +4571,35 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
             sessionToken={sessionToken || undefined}
           />
         ) : section === "classroom" ? (
-          <StudentClassroomTab
-            accessCode={accessCode || undefined}
-            sessionToken={sessionToken || undefined}
-            data={data}
-            missions={missionsInfo}
-            courses={coursesToShow}
-            enrolledIds={enrolledIds}
-            enrolled={enrolled}
-            onOpenCourse={onOpen}
-            onOpenVideo={openVideoInReview}
-          />
+          embeddedCourse ? (
+            <LearnerCourse
+              embeddedInStudentShell
+              courseId={embeddedCourse.courseId}
+              initialLessonId={embeddedCourse.lessonId}
+              accessCode={accessCode || undefined}
+              sessionToken={sessionToken || undefined}
+              onSession={onSession}
+              onBack={closeCourseInsideShell}
+              onGoReview={() => {
+                closeCourseInsideShell();
+                pickSection("review");
+              }}
+            />
+          ) : (
+            <StudentClassroomTab
+              accessCode={accessCode || undefined}
+              sessionToken={sessionToken || undefined}
+              data={data}
+              missions={missionsInfo}
+              courses={coursesToShow}
+              enrolledIds={enrolledIds}
+              enrolled={enrolled}
+              onOpenCourse={openCourseInsideShell}
+              onOpenVideo={openVideoInReview}
+              forceShowAddCode={joinClassPanelOpen}
+              onCloseAddCode={() => setJoinClassPanelOpen(false)}
+            />
+          )
         ) : (
           <StudentReviewTab
             accessCode={accessCode || undefined}
@@ -4486,38 +4643,53 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
               <div><dt>Email</dt><dd>{data.student.email ?? "Đăng nhập bằng mã học sinh"}</dd></div>
               {data.student.className ? <div><dt>Lớp</dt><dd>{data.student.className}</dd></div> : null}
               <div><dt>Mật khẩu</dt><dd>{data.student.hasPassword ? "Đã đặt mật khẩu" : "Chưa đặt mật khẩu"}</dd></div>
-              <div><dt>Chế độ học</dt><dd>{data.profile.learningMode === "exam_only" ? "Luyện đề thuần" : "Lộ trình đầy đủ"}</dd></div>
+              <div><dt>Chế độ học</dt><dd>{data.profile.learningMode === "exam_only" ? "Chỉ giải đề (ẩn nhắc việc hàng ngày)" : "Lộ trình đầy đủ"}</dd></div>
             </dl>
             <div className="settings-section" style={{ marginTop: 8 }}>
               <div className="row-actions" style={{ flexWrap: "wrap", gap: 6 }}>
                 <button
                   type="button"
-                  className={data.profile.learningMode === "exam_only" ? "primary" : "secondary"}
+                  data-student-mode-btn="exam_only"
+                  className={!joinClassPanelOpen && data.profile.learningMode === "exam_only" ? "primary" : "secondary"}
+                  aria-pressed={!joinClassPanelOpen && data.profile.learningMode === "exam_only"}
                   disabled={switchLearningMode.isPending}
-                  onClick={() => switchLearningMode.mutate("exam_only")}
+                  onClick={() => {
+                    setJoinClassPanelOpen(false);
+                    switchLearningMode.mutate("exam_only");
+                  }}
                 >
-                  Luyện đề thuần
+                  Chỉ giải đề (ẩn nhắc việc hàng ngày)
                 </button>
                 <button
                   type="button"
-                  className={data.profile.learningMode !== "exam_only" ? "primary" : "secondary"}
+                  data-student-mode-btn="roadmap"
+                  className={!joinClassPanelOpen && data.profile.learningMode !== "exam_only" ? "primary" : "secondary"}
+                  aria-pressed={!joinClassPanelOpen && data.profile.learningMode !== "exam_only"}
                   disabled={switchLearningMode.isPending}
-                  onClick={() => switchLearningMode.mutate("roadmap")}
+                  onClick={() => {
+                    setJoinClassPanelOpen(false);
+                    switchLearningMode.mutate("roadmap");
+                  }}
                 >
                   Lộ trình đầy đủ
                 </button>
-                {entitlements?.showClassTab === false ? (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => {
+                <button
+                  type="button"
+                  data-student-mode-btn="join_class"
+                  className={joinClassPanelOpen ? "primary" : "secondary"}
+                  aria-pressed={joinClassPanelOpen}
+                  onClick={() => {
+                    const nextOpen = !joinClassPanelOpen;
+                    setJoinClassPanelOpen(nextOpen);
+                    if (nextOpen) {
+                      setEmbeddedCourse(null);
                       setProfilePanelOpen(false);
                       pickSection("classroom");
-                    }}
-                  >
-                    🏫 Nhập mã vào lớp
-                  </button>
-                ) : null}
+                    }
+                  }}
+                >
+                  🏫 Nhập mã vào lớp
+                </button>
               </div>
             </div>
             {sessionToken ? <>
@@ -4803,7 +4975,7 @@ function Catalog({ courses, onOpen, ownerPreview, compact = false, enrolledIds }
   const visible = ownerPreview ? courses : courses.filter((course) => course.status === "published" && (course.lessonCount > 0 || enrolledIds?.has(course.id)) && (!hideSalesUi || course.priceVnd === 0 || enrolledIds?.has(course.id)));
   // App native (Capacitor) hoặc chế độ HIDDEN: ẩn giá và đường dẫn mua khóa học trả phí.
   const native = isNativeApp() || hideSalesUi;
-  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const finishing = course.status === "published" && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{course.lessonCount} bài ({course.videoLessonCount} bài có video) · {course.questionCount} câu hỏi{!hideSalesUi && course.priceVnd > 0 && !opened ? " · Mở khóa tự động qua VietQR" : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={(e) => handleSpaAnchorClick(e, "/chinh-sach/hoan-tien-huy-goi")}>Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
+  return <section id={compact ? undefined : "khoa-hoc"} className={compact ? "catalog compact" : "catalog"}><header className="catalog-head"><span>{compact ? "Kho bài học" : "Khóa học"}</span><h1>{compact ? <>Chọn bài để học tiếp.</> : <>Toán rõ bản chất. Luyện đến khi chắc.</>}</h1><p>Video bài giảng, bài tập chấm ngay và lời giải đi thẳng vào cách nghĩ.</p></header>{visible.length ? <div className="catalog-list">{visible.map((course, index) => { const isExamOrTripwire = course.productKind === "tripwire_pack" || course.productKind === "exam_pack" || /10\+10|2\+2|vé học.*7 ngày|gói khởi động/i.test(course.title); const finishing = !isExamOrTripwire && course.status === "published" && course.videoLessonCount > 0 && course.videoLessonCount < course.lessonCount; const opened = enrolledIds?.has(course.id) ?? false; const lessonMeta = isExamOrTripwire ? (course.productKind === "tripwire_pack" ? "Vé trải nghiệm 7 ngày theo mục tiêu" : "Gói luyện đề thực chiến") : [course.lessonCount > 0 ? `${course.lessonCount} bài${course.videoLessonCount > 0 ? ` (${course.videoLessonCount} bài có video)` : ""}` : "", course.questionCount > 0 ? `${course.questionCount} câu hỏi` : ""].filter(Boolean).join(" · "); return <article className="catalog-course" key={course.id}><button type="button" className="catalog-course-main" onClick={() => onOpen(course.id)}><span className="catalog-index">0{index + 1}</span><div><span>{normalizePublicText(course.grade)}{course.status === "draft" ? " · Bản xem trước" : ""}{finishing ? ` · Đang xây dựng — ${course.videoLessonCount}/${course.lessonCount} bài có video` : ""}{opened ? " · Đã mở khóa" : ""}</span><h2>{normalizePublicText(course.title)}</h2><p>{course.description || "Khóa học có video bài giảng và bài tập tự chấm."}</p><div className="course-meta">{native ? null : <b>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</b>}<span>{lessonMeta}{!hideSalesUi && course.priceVnd > 0 && !opened ? `${lessonMeta ? " · " : ""}Mở khóa tự động qua VietQR` : ""}</span></div></div><i aria-hidden="true">→</i></button>{native ? null : <a className="refund-link catalog-refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={(e) => handleSpaAnchorClick(e, "/chinh-sach/hoan-tien-huy-goi")}>Xem Chính sách hoàn tiền trước khi mua.</a>}</article>; })}</div> : <div className="public-empty"><div aria-hidden="true">x²</div><h2>Khóa học đầu tiên đang được chuẩn bị.</h2><p>Vui lòng quay lại sau.</p></div>}</section>;
 }
 
 // ===== Mặt tiền công khai =====
@@ -5375,7 +5547,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
   </form>;
 }
 
-function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken, onSession, onStudentLogout, forceStorefront = false, initialTeacherLogin = false, initialStudentLogin = false, initialRegister = false, ownerPreview = false }: {
+function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken, onSession, onStudentLogout, forceStorefront = false, initialTeacherLogin = false, initialStudentLogin = false, initialRegister = false, ownerPreview = false, initialCourseId = null, initialCourseLessonId = null, onClearInitialCourse }: {
   courses: CourseSummary[];
   onOpen: (id: number) => void;
   studentCode: string;
@@ -5391,6 +5563,9 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   initialRegister?: boolean;
   // Chủ sở hữu xem trước mặt tiền: sửa khối tại chỗ + panel quản trị.
   ownerPreview?: boolean;
+  initialCourseId?: number | null;
+  initialCourseLessonId?: number | null;
+  onClearInitialCourse?: () => void;
 }) {
   const studentLoggedIn = Boolean(studentCode || sessionToken);
   // Header/trang pháp lý: /?courses=1 (hoặc hash cũ #khoa-hoc) mở trang
@@ -5564,7 +5739,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
     </>;
   }
   if (studentLoggedIn && !forceStorefront && !initialTeacherLogin && portalAudience !== "teacher") {
-    return <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} />;
+    return <StudentPortal key={portalNonce} courses={courses} accessCode={studentCode} onAccessCode={onStudentCode} sessionToken={sessionToken} onSession={onSession} onLogout={onStudentLogout} onOpen={onOpen} initialAudience={portalAudience} initialIntent={portalIntent} initialSection={portalSection} initialCourseId={initialCourseId} initialCourseLessonId={initialCourseLessonId} onClearInitialCourse={onClearInitialCourse} />;
   }
   if (view === "portal") {
     return <>
@@ -6822,7 +6997,16 @@ export function App() {
   // lại" trong app vẫn hoạt động như trước (đi Back thay vì setState).
   const openCourseDetail = (id: number) => { setSelectedId(id); pushHistoryDetail({ kind: "course", id }); };
   const closeCourseDetail = () => { if (selectedId === null || !closeHistoryDetail({ kind: "course", id: selectedId })) setSelectedId(null); };
+  const [studentShellCourse, setStudentShellCourse] = useState<{ courseId: number; lessonId?: number | null } | null>(null);
   const openLearnerCourse = (courseId: number, lessonId?: number) => { setLearnerLessonId(lessonId ?? null); setLearnerCourseId(courseId); pushHistoryDetail({ kind: "learner-course", id: courseId, lessonId: lessonId ?? null }); };
+  const promoteToStudentShell = (courseId: number, lessonId?: number | null) => {
+    setLearnerCourseId(null);
+    setLearnerLessonId(null);
+    setStudentShellCourse({ courseId, lessonId: lessonId ?? null });
+    try {
+      window.history.replaceState({ studentSection: "classroom" }, "", "/hoc/tren-lop");
+    } catch { /* giữ nguyên URL */ }
+  };
   const [previewReturnCourseId, setPreviewReturnCourseId] = useState<number | null>(null);
   const openPreviewCourse = (courseId: number) => { setPreviewReturnCourseId(courseId); openLearnerCourse(courseId); };
   const closeLearnerCourse = () => {
@@ -7049,14 +7233,14 @@ export function App() {
       openFeedbackCount: feedbackShell.data?.openCount ?? 0,
     };
   })();
-  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} /><CasioDrawer /><SiteFooter /></div>;
+  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} onPromoteToStudentShell={previewReturnCourseId === null && (studentCode || studentSession) ? promoteToStudentShell : undefined} /><CasioDrawer /><SiteFooter /></div>;
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
   const activeStaffGoingShuffle = Boolean((data.isOwner || data.teacher) && cleanPublicRoute === "/tron-de" && !teacherRegister);
   const isOnHocPath = typeof window !== "undefined" && (window.location.pathname === "/hoc" || window.location.pathname.startsWith("/hoc/"));
   const isStudentRoute = typeof window !== "undefined" && (isOnHocPath || studentSectionForPath(window.location.pathname) !== null);
-  if ((!data.isOwner && !data.teacher) || isStudentRoute || studentLogin || studentRegister || (teacherLogin && !activeStaffGoingShuffle)) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean((data.isOwner || data.teacher) && !isStudentRoute && !studentLogin && !studentRegister)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} /></div>;
+  if ((!data.isOwner && !data.teacher) || isStudentRoute || studentLogin || studentRegister || (teacherLogin && !activeStaffGoingShuffle)) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean((data.isOwner || data.teacher) && !isStudentRoute && !studentLogin && !studentRegister)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} initialCourseId={studentShellCourse?.courseId ?? null} initialCourseLessonId={studentShellCourse?.lessonId ?? null} onClearInitialCourse={() => setStudentShellCourse(null)} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
   // thêm thanh báo đang xem trước kèm nút thoát (không rò viền sửa chữ và tuyệt đối không hiện trên /hoc*).
   if (storefrontPreview && !activeStaffGoingShuffle && !isOnHocPath) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="storefront-preview-bar" role="region" aria-label="Đang xem trước mặt tiền công khai"><span className="storefront-preview-bar-text">Đang xem trước mặt tiền công khai đúng như học sinh nhìn thấy.</span><div className="storefront-preview-bar-actions">{data.isOwner ? <><button type="button" className="secondary" onClick={() => setOwnerBlocksDrawerOpen(true)}>👁️ Ẩn/Hiện khối</button><button type="button" className="primary" onClick={() => setOwnerStudioModalOpen(true)}>🛠️ Quản Trị Toàn Trang</button></> : null}<button type="button" className="secondary" onClick={() => setStorefrontPreview(false)}>Thoát xem trước</button></div></div><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront ownerPreview={false} />{data.isOwner ? <><OwnerSiteBlocksVisibilityDrawer open={ownerBlocksDrawerOpen} onClose={() => setOwnerBlocksDrawerOpen(false)} /><OwnerStudioModalDialogV35 open={ownerStudioModalOpen} onClose={() => setOwnerStudioModalOpen(false)} /></> : null}</div>;

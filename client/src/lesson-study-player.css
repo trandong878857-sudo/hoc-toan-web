@@ -242,6 +242,74 @@
   min-width: 0;
 }
 
+.lsp-chapter-outline {
+  background: linear-gradient(135deg, var(--lsp-brand-soft), color-mix(in srgb, var(--lsp-surface) 94%, var(--lsp-brand) 6%));
+  border: 1px solid var(--lsp-brand-border);
+  border-radius: 16px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lsp-chapter-outline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lsp-chapter-outline-kicker {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--lsp-brand);
+}
+
+.lsp-chapter-outline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lsp-chapter-outline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--lsp-surface);
+  border: 1px solid var(--lsp-border);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--lsp-text);
+}
+
+.lsp-chapter-outline-lessons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lsp-chapter-outline-lesson-btn {
+  border: 1px solid var(--lsp-border);
+  background: var(--lsp-surface);
+  color: var(--lsp-text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.77rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.lsp-chapter-outline-lesson-btn.is-active {
+  background: var(--lsp-brand);
+  border-color: var(--lsp-brand);
+  color: #ffffff;
+}
+
 .lsp-lesson-banner {
   background: var(--lsp-surface);
   border: 1px solid var(--lsp-border);

@@ -1215,6 +1215,7 @@ export function resolveStudentEntitlements(
           WHERE ce.student_id = ${Math.trunc(student.id)}
         `),
       );
+      let hasActiveEnrolledCourse = false;
       for (const c of enrolledCourses) {
         // Không để khóa/lớp của giáo viên ngoài (owner_id > 0) tự thăng hạng Plus toàn sàn!
         if (Number(c.owner_id ?? 0) > 0) continue;
@@ -1224,15 +1225,20 @@ export function resolveStudentEntitlements(
           const enrolledAt = Number(c.basic_enrolled_at ?? c.created_at ?? 0);
           if (enrolledAt > 0 && nowMs >= enrolledAt && nowMs - enrolledAt <= 7 * DAY_MS) {
             promoteTier("exam_pro");
+            hasActiveEnrolledCourse = true;
           }
         } else if (kind === "exam_pack") {
           promoteTier(pt === "exam_only" ? "exam_only" : "exam_pro");
+          hasActiveEnrolledCourse = true;
         } else if (kind === "course_2tier" || kind === "self_paced_course") {
           promoteTier("self_paced_plus");
+          hasActiveEnrolledCourse = true;
         } else if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") {
           promoteTier(pt);
+          hasActiveEnrolledCourse = true;
         } else {
           promoteTier("class_full");
+          hasActiveEnrolledCourse = true;
         }
         if (c.features_json && c.features_json.trim().startsWith("{")) {
           try {
@@ -1244,6 +1250,9 @@ export function resolveStudentEntitlements(
             // Bỏ qua JSON lỗi
           }
         }
+      }
+      if (hasActiveEnrolledCourse) {
+        featureOverrides.showClassTab = true;
       }
     } catch {
       // Bỏ qua

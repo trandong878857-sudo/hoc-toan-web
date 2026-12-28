@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
@@ -27,6 +27,22 @@ function copyCourseShareLinkW7(courseId: number, title: string) {
     toast.success("Đã sao chép link chia sẻ khóa học", url);
   } catch {
     toast.info("Link chia sẻ khóa học", url);
+  }
+}
+
+function copyBundleShareLinkW7(bundleId: number, title: string, fallbackCourseId?: number) {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://hocgihocdi.online";
+  const url = fallbackCourseId
+    ? `${origin}${buildCourseSharePath(fallbackCourseId, title)}`
+    : `${origin}/?combo=${encodeURIComponent(String(bundleId))}#sr-shelf-combos`;
+  try {
+    void navigator.clipboard?.writeText(url);
+    toast.success("Đã sao chép link chia sẻ gói Combo", url);
+  } catch {
+    toast.info("Link chia sẻ gói Combo", url);
   }
 }
 
@@ -852,8 +868,9 @@ export function StorefrontShowcase({
         .sr-checklist li { display: flex; align-items: flex-start; gap: 8px; }
         .sr-checklist li.is-highlight { background: rgba(37,99,235,0.08); border: 1px solid rgba(37,99,235,0.18); padding: 8px 10px; border-radius: 12px; font-weight: 700; }
 
-        .sr-cta-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
-        @media (max-width: 460px) { .sr-cta-pair { grid-template-columns: 1fr; } }
+        .sr-cta-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 6px; align-items: stretch; }
+        .sr-cta-pair .sr-btn-share-link { white-space: nowrap; }
+        @media (max-width: 400px) { .sr-cta-pair { grid-template-columns: 1fr; } }
         .sr-btn-outline { border: 1px solid var(--border, rgba(148,163,184,0.38)); background: transparent; color: inherit; padding: 10px 12px; border-radius: 13px; font-size: 12.5px; font-weight: 750; cursor: pointer; transition: background 0.15s ease; }
         .sr-btn-outline:hover { background: rgba(148,163,184,0.12); }
         .sr-btn-primary { border: 0; background: #2563eb; color: #ffffff; padding: 10px 14px; border-radius: 13px; font-size: 12.5px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.22); transition: background 0.15s ease; }
@@ -1233,34 +1250,31 @@ export function StorefrontShowcase({
                   </span>
                 </div>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <button
-                  type="button"
-                  className="sr-ghost-white-btn"
-                  onClick={() =>
-                    setPreviewState({
-                      courseId: data.tripwireCard!.id,
-                      previewTarget: curTwMeta.key,
-                      titleOverride: curTwMeta.title,
-                    })
-                  }
-                >
-                  Làm thử câu mẫu
-                </button>
+              <div className="sr-cta-pair" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                 {data.tripwireCard.enrolledTier ? (
                   <button
                     type="button"
+                    data-card-primary-cta="true"
                     className="sr-amber-btn"
                     style={{ background: "#34d399" }}
                     onClick={() => onOpenCourse?.(data.tripwireCard!.id)}
                   >
-                    Vào Vé 7 ngày đã mở
+                    Vào phòng học
                   </button>
                 ) : (
                   <button
                     type="button"
+                    data-card-primary-cta="true"
                     className="sr-amber-btn"
-                    onClick={() =>
+                    onClick={() => {
+                      if (isReviewMode) {
+                        setPreviewState({
+                          courseId: data.tripwireCard!.id,
+                          previewTarget: curTwMeta.key,
+                          titleOverride: curTwMeta.title,
+                        });
+                        return;
+                      }
                       openCheckout({
                         targetKind: "course",
                         targetId: data.tripwireCard!.id,
@@ -1272,12 +1286,24 @@ export function StorefrontShowcase({
                         duoPriceVnd: 0,
                         gradeHint: curTwMeta.gradeHint,
                         tripwireTarget: curTwMeta.key,
-                      })
-                    }
+                      });
+                    }}
                   >
                     {isReviewMode ? "Học thử miễn phí" : `Mở vé ${fmtVndPlain(data.tripwireCard.priceVnd)} · QR`}
                   </button>
                 )}
+                {isCourseShareEnabledClientW7() ? (
+                  <button
+                    type="button"
+                    data-card-share-btn="true"
+                    className="sr-ghost-white-btn sr-btn-share-link"
+                    title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
+                    aria-label={`Chia sẻ khóa học ${curTwMeta.title}`}
+                    onClick={() => copyCourseShareLinkW7(data.tripwireCard!.id, curTwMeta.title)}
+                  >
+                    🔗 Chia sẻ
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>
@@ -1446,48 +1472,34 @@ export function StorefrontShowcase({
                     ) : null}
 
                     <div className="sr-cta-pair">
-                      <button
-                        type="button"
-                        className="sr-btn-outline"
-                        onClick={() =>
-                          setPreviewState({
-                            courseId: pack.id,
-                            previewTarget: isVact20
-                              ? "vact"
-                              : isHsca
-                                ? "hsca"
-                                : pack.targetSegment === "sat_math"
-                                  ? "sat"
-                                  : "tn",
-                          })
-                        }
-                      >
-                        Làm thử + Video
-                      </button>
-                      {isCourseShareEnabledClientW7() ? (
-                        <button
-                          type="button"
-                          className="sr-btn-outline sr-btn-share-link"
-                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
-                          aria-label={`Chia sẻ khóa học ${pack.title}`}
-                          onClick={() => copyCourseShareLinkW7(pack.id, pack.title)}
-                        >
-                          🔗 Chia sẻ
-                        </button>
-                      ) : null}
                       {pack.enrolledTier ? (
                         <button
                           type="button"
+                          data-card-primary-cta="true"
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(pack.id)}
                         >
-                          {isLivingTn ? "Vào Kho Đề Trường & Sở" : isVact20 ? "Vào 20 Đề V-ACT" : "Vào phòng luyện đề"}
+                          Vào phòng học
                         </button>
                       ) : (
                         <button
                           type="button"
+                          data-card-primary-cta="true"
                           className={isVact20 ? "sr-btn-emerald" : "sr-btn-primary"}
-                          onClick={() =>
+                          onClick={() => {
+                            if (isReviewMode) {
+                              setPreviewState({
+                                courseId: pack.id,
+                                previewTarget: isVact20
+                                  ? "vact"
+                                  : isHsca
+                                    ? "hsca"
+                                    : pack.targetSegment === "sat_math"
+                                      ? "sat"
+                                      : "tn",
+                              });
+                              return;
+                            }
                             openCheckout({
                               targetKind: "course",
                               targetId: pack.id,
@@ -1502,12 +1514,24 @@ export function StorefrontShowcase({
                                 : pack.grade.includes("11")
                                   ? "11"
                                   : "12",
-                            })
-                          }
+                            });
+                          }}
                         >
                           {isReviewMode ? "Xem bài mẫu miễn phí" : "Mở trọn bộ · QR"}
                         </button>
                       )}
+                      {isCourseShareEnabledClientW7() ? (
+                        <button
+                          type="button"
+                          data-card-share-btn="true"
+                          className="sr-btn-outline sr-btn-share-link"
+                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
+                          aria-label={`Chia sẻ khóa học ${pack.title}`}
+                          onClick={() => copyCourseShareLinkW7(pack.id, pack.title)}
+                        >
+                          🔗 Chia sẻ
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </article>
@@ -1723,66 +1747,28 @@ export function StorefrontShowcase({
                     ) : null}
 
                     <div className="sr-cta-pair">
-                      <button
-                        type="button"
-                        className="sr-btn-outline"
-                        onClick={() =>
-                          setPreviewState({
-                            courseId: course.id,
-                            previewTarget: "sgk",
-                          })
-                        }
-                      >
-                        Học thử miễn phí
-                      </button>
-                      {isCourseShareEnabledClientW7() ? (
+                      {isAdvEnrolled || isBasicEnrolled ? (
                         <button
                           type="button"
-                          className="sr-btn-outline sr-btn-share-link"
-                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
-                          aria-label={`Chia sẻ khóa học ${course.title}`}
-                          onClick={() => copyCourseShareLinkW7(course.id, course.title)}
-                        >
-                          🔗 Chia sẻ
-                        </button>
-                      ) : null}
-                      {isAdvEnrolled ? (
-                        <button
-                          type="button"
+                          data-card-primary-cta="true"
                           className="sr-btn-emerald"
                           onClick={() => onOpenCourse?.(course.id)}
                         >
-                          Vào khóa học cả năm
-                        </button>
-                      ) : isBasicEnrolled ? (
-                        <button
-                          type="button"
-                          className="sr-btn-emerald"
-                          onClick={() =>
-                            openCheckout({
-                              targetKind: "course",
-                              targetId: course.id,
-                              title: course.title,
-                              tier: "advanced",
-                              orderPurpose: "tier_upgrade",
-                              duoAvailable: false,
-                              basePriceVnd: course.earlyUpgradeDiffVnd,
-                              duoPriceVnd: 0,
-                              gradeHint: course.grade.includes("10")
-                                ? "10"
-                                : course.grade.includes("11")
-                                  ? "11"
-                                  : "12",
-                            })
-                          }
-                        >
-                          {isReviewMode ? "Xem lộ trình miễn phí" : "Chuyển gói Nâng cao"}
+                          Vào phòng học
                         </button>
                       ) : (
                         <button
                           type="button"
+                          data-card-primary-cta="true"
                           className="sr-btn-primary"
-                          onClick={() =>
+                          onClick={() => {
+                            if (isReviewMode) {
+                              setPreviewState({
+                                courseId: course.id,
+                                previewTarget: "sgk",
+                              });
+                              return;
+                            }
                             openCheckout({
                               targetKind: "course",
                               targetId: course.id,
@@ -1797,8 +1783,8 @@ export function StorefrontShowcase({
                                 : course.grade.includes("11")
                                   ? "11"
                                   : "12",
-                            })
-                          }
+                            });
+                          }}
                         >
                           {isReviewMode
                             ? "Học thử miễn phí"
@@ -1807,6 +1793,18 @@ export function StorefrontShowcase({
                               : "Mở gói Cơ bản"}
                         </button>
                       )}
+                      {isCourseShareEnabledClientW7() ? (
+                        <button
+                          type="button"
+                          data-card-share-btn="true"
+                          className="sr-btn-outline sr-btn-share-link"
+                          title="Sao chép link chia sẻ khóa học công khai (/s/khoa-hoc/...)"
+                          aria-label={`Chia sẻ khóa học ${course.title}`}
+                          onClick={() => copyCourseShareLinkW7(course.id, course.title)}
+                        >
+                          🔗 Chia sẻ
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </article>
@@ -1900,26 +1898,48 @@ export function StorefrontShowcase({
                         </div>
                       ) : null}
                     </div>
-                    <button
-                      type="button"
-                      className="sr-btn-primary"
-                      style={{ width: "100%", padding: "12px 16px", fontSize: 13.5 }}
-                      onClick={() =>
-                        openCheckout({
-                          targetKind: "bundle",
-                          targetId: b.id,
-                          title: b.title,
-                          tier: "advanced",
-                          orderPurpose: "bundle_purchase",
-                          duoAvailable: false,
-                          basePriceVnd: b.priceVnd,
-                          duoPriceVnd: 0,
-                          gradeHint: "12",
-                        })
-                      }
-                    >
-                      {isReviewMode ? "Xem bài mẫu Combo miễn phí" : "Mở trọn gói Combo · Quét VietQR"}
-                    </button>
+                    <div className="sr-cta-pair">
+                      <button
+                        type="button"
+                        data-card-primary-cta="true"
+                        className="sr-btn-primary"
+                        style={{ padding: "12px 16px", fontSize: 13.5 }}
+                        onClick={() => {
+                          if (isReviewMode && b.items[0]?.courseId) {
+                            setPreviewState({
+                              courseId: b.items[0].courseId,
+                              titleOverride: b.title,
+                            });
+                            return;
+                          }
+                          openCheckout({
+                            targetKind: "bundle",
+                            targetId: b.id,
+                            title: b.title,
+                            tier: "advanced",
+                            orderPurpose: "bundle_purchase",
+                            duoAvailable: false,
+                            basePriceVnd: b.priceVnd,
+                            duoPriceVnd: 0,
+                            gradeHint: "12",
+                          });
+                        }}
+                      >
+                        {isReviewMode ? "Xem bài mẫu Combo miễn phí" : "Mở trọn gói Combo · Quét VietQR"}
+                      </button>
+                      {isCourseShareEnabledClientW7() ? (
+                        <button
+                          type="button"
+                          data-card-share-btn="true"
+                          className="sr-btn-outline sr-btn-share-link"
+                          title="Sao chép link chia sẻ gói Combo"
+                          aria-label={`Chia sẻ gói Combo ${b.title}`}
+                          onClick={() => copyBundleShareLinkW7(b.id, b.title, b.items[0]?.courseId)}
+                        >
+                          🔗 Chia sẻ
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </article>
               );
@@ -2963,17 +2983,29 @@ export function ShowroomQuickCheckoutModal({
   );
 }
 
-// ===== Không gian học bên trong các gói đề và khóa học cả năm =====
+// ===== Không gian học bên trong các gói đề, Vé 7 ngày 39k (Phương án A) và khóa học cả năm =====
+const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> = [
+  { key: "tn", label: "THPT 2027" },
+  { key: "vact", label: "V-ACT" },
+  { key: "hsca", label: "H-SCA" },
+  { key: "sat", label: "Digital SAT" },
+  { key: "sgk", label: "SGK 10–11–12" },
+];
+
 export function CourseCommercialWorkspacePanel({
   courseId,
   activeLessonId,
   accessCode,
   sessionToken,
+  onGoReview,
+  renderSgkClassroom,
 }: {
   courseId: number;
   activeLessonId?: number | null;
   accessCode?: string;
   sessionToken?: string;
+  onGoReview?: () => void;
+  renderSgkClassroom?: (linkedSgkCourseId: number) => ReactNode;
 }) {
   const native = isNativeApp();
   const [sbtTab, setSbtTab] = useState<"sgk" | "sbt">("sgk");
@@ -2986,6 +3018,17 @@ export function CourseCommercialWorkspacePanel({
     queryFn: () => api.getCourseCommercialDetail({ courseId, accessCode, sessionToken }),
   });
 
+  const switchTripwireTarget = useMutation({
+    mutationFn: (target: TripwireTargetKey) =>
+      api.setStudentTripwireTarget({ target, accessCode, sessionToken }),
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: ["course-commercial-detail", courseId] });
+      const chosen = TRIPWIRE_SWITCH_OPTIONS.find((o) => o.key === res.target)?.label ?? res.target;
+      toast.success("Đã đổi mục tiêu Vé 7 ngày", `Phòng học đang nạp lộ trình ${chosen}.`);
+    },
+    onError: (err) => toast.fromError(err, "Chưa đổi được mục tiêu Vé 7 ngày"),
+  });
+
   const data = wsQuery.data as
     | {
         courseId: number;
@@ -2994,6 +3037,22 @@ export function CourseCommercialWorkspacePanel({
         targetSegment?: string;
         enrolled: boolean;
         enrolledTier: CourseTier | null;
+        tripwirePass?: {
+          active: boolean;
+          target: TripwireTargetKey;
+          targetShortLabel: string;
+          targetLabel: string;
+          expiresAt: number;
+          remainingHours: number;
+          remainingDays: number;
+          walletBalanceVnd: number;
+          walletRedeemed: boolean;
+          linkedCourseId: number | null;
+          linkedCourseTitle: string;
+          linkedProductKind: "tripwire_pack" | "exam_pack" | "course_2tier" | null;
+          linkedTargetSegment: string;
+          studentGrade: "10" | "11" | "12";
+        } | null;
         upgradeOffer: {
           upgradePriceVnd: number;
           isWithinEarlyWindow: boolean;
@@ -3030,12 +3089,90 @@ export function CourseCommercialWorkspacePanel({
 
   if (!data || !data.enrolled) return null;
 
+  const tripwirePass = data.productKind === "tripwire_pack" ? data.tripwirePass ?? null : null;
+  const formatPassValidity = (pass: NonNullable<typeof tripwirePass>) => {
+    if (!pass.active || pass.remainingHours <= 0) return "Đã hết hạn 7 ngày";
+    const days = Math.floor(pass.remainingHours / 24);
+    const hrs = pass.remainingHours % 24;
+    const dateStr = pass.expiresAt
+      ? new Date(pass.expiresAt).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })
+      : "";
+    const remText = days > 0 ? `Còn ${days} ngày${hrs > 0 ? ` ${hrs} giờ` : ""}` : `Còn ${hrs} giờ`;
+    return dateStr ? `${remText} (đến ${dateStr})` : remText;
+  };
+
+  const tripwireStatusBar = tripwirePass ? (
+    <section className="tw-pass-status-bar" aria-label="Trạng thái Vé Học & Thi Thử 7 Ngày">
+      <div className="tw-pass-meta-row">
+        <div className="tw-pass-badges">
+          <span className="tw-pass-pill is-target">🎯 Mục tiêu: {tripwirePass.targetShortLabel}</span>
+          <span className="tw-pass-pill is-time">⏳ Vé 7 ngày: {formatPassValidity(tripwirePass)}</span>
+          <span className="tw-pass-pill is-wallet">
+            {tripwirePass.walletBalanceVnd > 0
+              ? `💰 Ví nâng cấp: ${fmtVndPlain(tripwirePass.walletBalanceVnd)} sẵn sàng khấu trừ`
+              : tripwirePass.walletRedeemed
+              ? "✓ Đã khấu trừ Ví 39.000đ"
+              : "💰 Ví nâng cấp: 0đ"}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="secondary tw-pass-review-btn"
+          onClick={() => {
+            if (onGoReview) onGoReview();
+            else window.location.assign("/hoc/on-tap");
+          }}
+        >
+          📘 Bộ đề &amp; Ôn tập
+        </button>
+      </div>
+      <div className="tw-pass-target-row" role="group" aria-label="Đổi mục tiêu kỳ thi Vé 7 ngày">
+        <span className="tw-pass-target-label">Đổi mục tiêu nếu chọn nhầm:</span>
+        <div className="tw-pass-target-chips">
+          {TRIPWIRE_SWITCH_OPTIONS.map((opt) => {
+            const active = tripwirePass.target === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                className={`tw-pass-target-chip${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                disabled={switchTripwireTarget.isPending}
+                onClick={() => {
+                  if (!active) switchTripwireTarget.mutate(opt.key);
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  ) : null;
+
+  if (tripwirePass && tripwirePass.target === "sgk") {
+    return (
+      <div className="tw-pass-room" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {tripwireStatusBar}
+        {tripwirePass.linkedCourseId && renderSgkClassroom ? (
+          renderSgkClassroom(tripwirePass.linkedCourseId)
+        ) : (
+          <p className="gate-note">
+            Phòng học 4 bước SGK Lớp {tripwirePass.studentGrade} đang được nạp cho tài khoản Vé 7 ngày của em.
+          </p>
+        )}
+      </div>
+    );
+  }
+
   if (data.productKind === "exam_pack" || data.productKind === "tripwire_pack") {
     const isVact20 = data.targetSegment === "vact_20";
 
     if (isVact20) {
       return (
-        <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+        <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+          {tripwireStatusBar}
           <div
             style={{
               background: "rgba(16,185,129,0.09)",
@@ -3103,7 +3240,8 @@ export function CourseCommercialWorkspacePanel({
 
     if (data.targetSegment === "tn_7plus") {
       return (
-        <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+        <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+          {tripwireStatusBar}
           <div
             style={{
               background: "linear-gradient(135deg, rgba(249,115,22,0.13), rgba(220,38,38,0.08))",
@@ -3174,7 +3312,8 @@ export function CourseCommercialWorkspacePanel({
     }
 
     return (
-      <section style={{ margin: "18px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+      <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+        {tripwireStatusBar}
         <div
           style={{
             background: "rgba(37,99,235,0.08)",
@@ -3184,7 +3323,9 @@ export function CourseCommercialWorkspacePanel({
           }}
         >
           <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
-            Phòng luyện đề và đề tương tự đổi số
+            {tripwirePass
+              ? `Phòng luyện mục tiêu ${tripwirePass.targetLabel}`
+              : "Phòng luyện đề và đề tương tự đổi số"}
           </h3>
           <p style={{ margin: 0, fontSize: 13.5, opacity: 0.85 }}>
             Quy trình đạt hiệu quả cao nhất: Làm <b>Đề chuẩn</b> bấm giờ trực tuyến -&gt; Xem video thầy

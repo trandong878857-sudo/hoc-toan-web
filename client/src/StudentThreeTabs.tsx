@@ -261,7 +261,11 @@ export function StudentTodayTab({
         <div className="today-step-head">
           <div>
             <span className="today-step-kicker">BƯỚC 1 · 90 GIÂY</span>
-            <h2>⚡ Khởi động {Math.max(1, step1FormulaCount)} công thức hôm nay</h2>
+            <h2>
+              {step1FormulaCount > 0
+                ? `⚡ Khởi động ${step1FormulaCount} công thức hôm nay`
+                : "⚡ Khởi động công thức hôm nay"}
+            </h2>
           </div>
           {formulaDoneToday && !formulaGateOpen ? (
             <span className="today-done-pill">✓ Đã thuộc công thức hôm nay</span>
@@ -611,6 +615,8 @@ export function StudentClassroomTab({
   enrolled,
   onOpenCourse,
   onOpenVideo,
+  forceShowAddCode = false,
+  onCloseAddCode,
 }: {
   accessCode?: string;
   sessionToken?: string;
@@ -621,6 +627,8 @@ export function StudentClassroomTab({
   enrolled: boolean;
   onOpenCourse: (courseId: number, lessonId?: number) => void;
   onOpenVideo: (videoId: number) => void;
+  forceShowAddCode?: boolean;
+  onCloseAddCode?: () => void;
 }) {
   const queryClient = useQueryClient();
   const creds = {
@@ -644,7 +652,14 @@ export function StudentClassroomTab({
   const pendingClasses = (myClasses.data?.classes ?? []).filter((c) => c.status === "pending");
   const isInClass = enrolled || approvedClasses.length > 0 || enrolledIds.size > 0;
 
-  const [showAddCode, setShowAddCode] = useState(false);
+  const [showAddCode, setShowAddCode] = useState(Boolean(forceShowAddCode));
+  useEffect(() => {
+    if (forceShowAddCode) setShowAddCode(true);
+  }, [forceShowAddCode]);
+  const closeAddCodeBox = () => {
+    setShowAddCode(false);
+    onCloseAddCode?.();
+  };
   const [classCode, setClassCode] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get("join")?.toUpperCase() ?? "";
@@ -675,7 +690,7 @@ export function StudentClassroomTab({
       ]);
       setClassCode("");
       setLookedUp(false);
-      setShowAddCode(false);
+      closeAddCodeBox();
       toast.success(
         res.status === "approved" ? `Đã vào lớp “${res.courseTitle}”` : `Đã gửi yêu cầu vào lớp “${res.courseTitle}”`,
         res.status === "approved"
@@ -700,7 +715,7 @@ export function StudentClassroomTab({
         queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
       ]);
       setActivationCode("");
-      setShowAddCode(false);
+      closeAddCodeBox();
       toast.success("Đã mở khóa học!", `“${res.courseTitle}” đã sẵn sàng trong mục Trên lớp.`);
     },
     onError: (err) => toast.fromError(err, "Mã kích hoạt chưa hợp lệ"),
@@ -716,7 +731,7 @@ export function StudentClassroomTab({
           <span>Nhận mã lớp 6 ký tự từ thầy/cô để xem bài giảng, bài giao và điểm chấm riêng của lớp.</span>
         </div>
         {isInClass ? (
-          <button type="button" className="text-button" onClick={() => setShowAddCode(false)}>
+          <button type="button" className="text-button" onClick={closeAddCodeBox}>
             Đóng
           </button>
         ) : null}
@@ -844,8 +859,12 @@ export function StudentClassroomTab({
         </div>
         <button
           type="button"
-          className="secondary classroom-add-code-btn"
-          onClick={() => setShowAddCode((v) => !v)}
+          className={`${showAddCode ? "primary" : "secondary"} classroom-add-code-btn`}
+          aria-pressed={showAddCode}
+          onClick={() => {
+            if (showAddCode) closeAddCodeBox();
+            else setShowAddCode(true);
+          }}
         >
           + Mã lớp
         </button>
@@ -929,22 +948,33 @@ export function StudentClassroomTab({
       {myCourses.length > 0 ? (
         <section className="data-panel classroom-block">
           <div className="panel-head">
-            <h2>🎬 Bài giảng &amp; chuyên đề của lớp</h2>
-            <span>{myCourses.length} lớp</span>
+            <h2>🎬 Phòng học &amp; chuyên đề đã mở</h2>
+            <span>{myCourses.length} khóa</span>
           </div>
           <div className="classroom-course-grid">
-            {myCourses.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className="classroom-course-card"
-                onClick={() => onOpenCourse(c.id)}
-              >
-                <span className="classroom-course-grade">{c.grade}</span>
-                <b>{typeof c.title === "string" && (c.title.includes("$") || c.title.includes("\\")) ? <MathText>{c.title}</MathText> : c.title}</b>
-                <small>{c.lessonCount} bài giảng →</small>
-              </button>
-            ))}
+            {myCourses.map((c) => {
+              const isTripwire = c.productKind === "tripwire_pack" || /vé học.*7 ngày|gói khởi động/i.test(c.title);
+              const isExam = c.productKind === "exam_pack" || /10\+10|2\+2|tổ hợp.*đề/i.test(c.title);
+              const cardSub = isTripwire
+                ? "Vé 7 ngày theo mục tiêu · Vào phòng học →"
+                : isExam
+                  ? "Phòng luyện đề thực chiến →"
+                  : c.lessonCount > 0
+                    ? `${c.lessonCount} bài học · Vào phòng học →`
+                    : "Vào phòng học →";
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="classroom-course-card"
+                  onClick={() => onOpenCourse(c.id)}
+                >
+                  <span className="classroom-course-grade">{c.grade}</span>
+                  <b>{typeof c.title === "string" && (c.title.includes("$") || c.title.includes("\\")) ? <MathText>{c.title}</MathText> : c.title}</b>
+                  <small>{cardSub}</small>
+                </button>
+              );
+            })}
           </div>
         </section>
       ) : null}
@@ -1512,6 +1542,31 @@ export function StudentReviewTab({
 
                 {isOpen ? (
                   <div className="review-chapter-body">
+                    <div className="review-chapter-outline" aria-label={`Sườn Chương ${ch.chapterNumber}`}>
+                      <div>
+                        <strong>📋 Sườn Chương {ch.chapterNumber} tóm tắt</strong>
+                        <span>
+                          {" · "}
+                          {ch.masteryPercent === null || ch.status === "not_started"
+                            ? "Chưa làm bài · Mục tiêu: Đạt >= 70% độ vững"
+                            : `Độ vững hiện tại ${ch.masteryPercent}% · Mục tiêu >= 70%`}
+                        </span>
+                      </div>
+                      <div className="review-chapter-outline-chips">
+                        {ch.formulas.length > 0 ? (
+                          <span className="review-chapter-outline-chip">📐 {ch.formulas.length} công thức cốt lõi</span>
+                        ) : null}
+                        {ch.videos.length > 0 ? (
+                          <span className="review-chapter-outline-chip">🎬 {ch.videos.length} video</span>
+                        ) : null}
+                        {(ch.casioSkills ?? []).length > 0 ? (
+                          <span className="review-chapter-outline-chip">🖩 {(ch.casioSkills ?? []).length} mẹo Casio</span>
+                        ) : null}
+                        {ch.practiceExams.length > 0 ? (
+                          <span className="review-chapter-outline-chip">✍️ {ch.practiceExams.length} đề luyện</span>
+                        ) : null}
+                      </div>
+                    </div>
                     {/* 1) Công thức chương */}
                     {ch.formulas.length > 0 ? (
                       <div className="review-subblock">
