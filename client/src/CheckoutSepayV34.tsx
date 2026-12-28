@@ -1905,13 +1905,14 @@ export function AdminSepayAndEmailControlCenterV36() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0, maxWidth: "100%" }}>
       {/* BẢNG 3 ĐÈN TÍN HIỆU TRỰC QUAN — NHÌN 1 GIÂY BIẾT NGAY ĐANG CHẠY HAY CHƯA */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(250px, 100%), 1fr))",
           gap: 12,
+          minWidth: 0,
         }}
       >
         {/* ĐÈN 1: WEBHOOK SEPAY */}
@@ -2128,7 +2129,7 @@ export function AdminSepayAndEmailControlCenterV36() {
           🎛️ Tùy Chỉnh Trang Thanh Toán Riêng (/thanh-toan/...) — Bấm 1 Chạm Đổi Ngay
         </strong>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(270px, 100%), 1fr))", gap: 10 }}>
           <label
             style={{
               padding: "11px 14px",
@@ -2217,7 +2218,7 @@ export function AdminSepayAndEmailControlCenterV36() {
           </label>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
           {checkoutDraft.showAccountHolderOnCheckout ? (
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
               <b>Tên Thụ hưởng muốn hiển thị (thay cho tên cá nhân)</b>
@@ -2407,7 +2408,7 @@ export function AdminSepayAndEmailControlCenterV36() {
           📨 Gửi Gmail Biên Lai Tự Động &amp; Mẫu Thư (Không Cần Chạm Vào Máy Chủ)
         </strong>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Địa chỉ Gmail dùng để gửi đi (Gmail SMTP miễn phí)</b>
             <input

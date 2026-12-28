@@ -6,7 +6,56 @@ import { formatActionError, toast } from "./Toast";
 import { ShowroomAdminTab } from "./StorefrontShowcase";
 import { AdminSepayAndEmailControlCenterV36 } from "./CheckoutSepayV34";
 
-type BillingTab = "compliance" | "showroom" | "student_plus" | "promo_codes" | "teacher_shuffle" | "course_orders" | "sepay_logs";
+export const BILLING_ADMIN_TABS = [
+  { id: "compliance", label: "Pháp lý & Công tắc bán hàng", icon: "🛡️" },
+  { id: "student_plus", label: "Học sinh Plus", icon: "" },
+  { id: "promo_codes", label: "Mã giảm giá & Đại sứ GV", icon: "🎟️" },
+  { id: "teacher_shuffle", label: "Trộn đề Giáo viên", icon: "" },
+  { id: "course_orders", label: "Đơn Khóa học", icon: "" },
+  { id: "sepay_logs", label: "Cổng SePay & Nhật ký", icon: "" },
+  { id: "showroom", label: "Showroom 10+10 & Phễu 2K9", icon: "" },
+] as const;
+
+export type BillingTab = (typeof BILLING_ADMIN_TABS)[number]["id"];
+
+function isValidBillingTab(value: string | null): value is BillingTab {
+  return value !== null && BILLING_ADMIN_TABS.some((item) => item.id === value);
+}
+
+const LIVE_COMPLIANCE_PLACEHOLDER_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i;
+
+function isBlankOrPlaceholderValue(raw: string): boolean {
+  const s = raw.trim();
+  return s.length === 0 || LIVE_COMPLIANCE_PLACEHOLDER_RE.test(s);
+}
+
+function getMissingLiveComplianceLabels(fields: {
+  legalName: string;
+  registrationNumber: string;
+  taxCode: string;
+  registeredAddress: string;
+  representativeName: string;
+  contactPhone: string;
+  contactEmail: string;
+  bankBin: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+}): string[] {
+  const missing: string[] = [];
+  if (isBlankOrPlaceholderValue(fields.legalName)) missing.push("Tên đầy đủ trên Giấy chứng nhận ĐKKD");
+  if (isBlankOrPlaceholderValue(fields.registrationNumber)) missing.push("Số Giấy chứng nhận ĐKKD / ĐKDN");
+  if (isBlankOrPlaceholderValue(fields.taxCode)) missing.push("Mã số thuế");
+  if (isBlankOrPlaceholderValue(fields.registeredAddress)) missing.push("Địa chỉ trụ sở theo ĐKKD");
+  if (isBlankOrPlaceholderValue(fields.representativeName)) missing.push("Người đại diện / Chịu trách nhiệm quản lý");
+  if (isBlankOrPlaceholderValue(fields.contactPhone)) missing.push("Điện thoại hỗ trợ & khiếu nại");
+  if (isBlankOrPlaceholderValue(fields.contactEmail)) missing.push("Email hỗ trợ & bảo vệ dữ liệu cá nhân");
+  if (!/^\d{6}$/.test(fields.bankBin.replace(/\D/g, ""))) missing.push("Ngân hàng Napas (Mã BIN)");
+  if (isBlankOrPlaceholderValue(fields.bankName)) missing.push("Tên hiển thị ngân hàng");
+  if (isBlankOrPlaceholderValue(fields.bankAccountNumber)) missing.push("Số tài khoản SePay");
+  if (isBlankOrPlaceholderValue(fields.bankAccountHolder)) missing.push("Chủ tài khoản ngân hàng");
+  return missing;
+}
 
 type ShufflePackageDraft = {
   id: string;
@@ -90,34 +139,18 @@ export function BillingAdminCenter({
       const requested = sessionStorage.getItem("ht-billing-initial-tab");
       if (requested) {
         sessionStorage.removeItem("ht-billing-initial-tab");
-        if (
-          requested === "course_orders" ||
-          requested === "sepay_logs" ||
-          requested === "showroom" ||
-          requested === "student_plus" ||
-          requested === "teacher_shuffle" ||
-          requested === "compliance"
-        ) {
-          return requested;
-        }
+        if (isValidBillingTab(requested)) return requested;
       }
       const qTab = new URLSearchParams(window.location.search).get("billingTab");
-      if (
-        qTab === "course_orders" ||
-        qTab === "sepay_logs" ||
-        qTab === "showroom" ||
-        qTab === "compliance"
-      ) {
-        return qTab;
-      }
+      if (isValidBillingTab(qTab)) return qTab;
     } catch {}
     return "course_orders";
   });
 
   useEffect(() => {
     const onOpenBillingTab = (ev: Event) => {
-      const next = (ev as CustomEvent<BillingTab>).detail;
-      if (next) setTab(next);
+      const next = (ev as CustomEvent<string>).detail;
+      if (isValidBillingTab(next)) setTab(next);
     };
     window.addEventListener("ht-open-billing-tab", onOpenBillingTab);
     return () => window.removeEventListener("ht-open-billing-tab", onOpenBillingTab);
@@ -163,6 +196,37 @@ export function BillingAdminCenter({
   const [forceCasioInReview, setForceCasioInReview] = useState(false);
   const [casioWarmSummary, setCasioWarmSummary] = useState<string>("");
   const [compSyncedAt, setCompSyncedAt] = useState(-1);
+  const [liveMissingFields, setLiveMissingFields] = useState<string[]>([]);
+  const [liveBlockError, setLiveBlockError] = useState<string>("");
+
+  const resolveEffectiveBankBin = () => {
+    const clean = compBankBin.replace(/\D/g, "");
+    if (/^\d{6}$/.test(clean)) return clean;
+    const normName = compBankName.trim().toLowerCase().replace(/\s+/g, "");
+    if (normName) {
+      const matched = (bankSettingsQuery.data?.banks ?? []).find((b) => {
+        const target = b.name.toLowerCase().replace(/\s+/g, "");
+        return normName === target || normName.includes(target) || target.includes(normName);
+      });
+      if (matched?.bin) return matched.bin;
+    }
+    return "";
+  };
+
+  const computeMissingLiveFields = () =>
+    getMissingLiveComplianceLabels({
+      legalName,
+      registrationNumber,
+      taxCode,
+      registeredAddress,
+      representativeName,
+      contactPhone,
+      contactEmail,
+      bankBin: resolveEffectiveBankBin(),
+      bankName: compBankName,
+      bankAccountNumber: compBankAccountNumber,
+      bankAccountHolder: compBankAccountHolder,
+    });
 
   useEffect(() => {
     const c = complianceQuery.data;
@@ -234,6 +298,9 @@ export function BillingAdminCenter({
         bctCustomHtml,
       }),
     onSuccess: async (saved) => {
+      setCommerceMode(saved.commerceMode);
+      setLiveMissingFields([]);
+      setLiveBlockError("");
       setCompSyncedAt(-1);
       await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] });
       await queryClient.invalidateQueries({ queryKey: ["bank-settings"] });
@@ -247,7 +314,15 @@ export function BillingAdminCenter({
             : "Ẩn sạch bán hàng (HIDDEN)";
       toast.success("Đã lưu cấu hình Pháp lý & Bán hàng", `Chế độ hiện tại: ${modeLabel}.`);
     },
-    onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Pháp lý"),
+    onError: (err, override) => {
+      const attemptedMode = override?.commerceMode ?? commerceMode;
+      if (attemptedMode === "live") {
+        const missing = computeMissingLiveFields();
+        setLiveMissingFields(missing);
+        setLiveBlockError(formatActionError(err));
+      }
+      toast.fromError(err, "Chưa lưu được cấu hình Pháp lý");
+    },
   });
 
   // Ghim bài nền Casio ra Mặt tiền /luyen-bam-may (storefront_featured).
@@ -559,69 +634,33 @@ export function BillingAdminCenter({
   return (
     <div className="billing-admin-center">
       <nav className="bank-tabs billing-admin-tabs" role="tablist" aria-label="Trung tâm Quản trị Thu phí">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "compliance"}
-          className={tab === "compliance" ? "active" : ""}
-          onClick={() => setTab("compliance")}
-        >
-          🛡️ Pháp lý &amp; Công tắc bán hàng
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "student_plus"}
-          className={tab === "student_plus" ? "active" : ""}
-          onClick={() => setTab("student_plus")}
-        >
-          Học sinh Plus ({plusOrders.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "promo_codes"}
-          className={tab === "promo_codes" ? "active" : ""}
-          onClick={() => setTab("promo_codes")}
-        >
-          🎟️ Mã giảm giá &amp; Đại sứ GV
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "teacher_shuffle"}
-          className={tab === "teacher_shuffle" ? "active" : ""}
-          onClick={() => setTab("teacher_shuffle")}
-        >
-          Trộn đề Giáo viên ({shuffleOrders.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "course_orders"}
-          className={tab === "course_orders" ? "active" : ""}
-          onClick={() => setTab("course_orders")}
-        >
-          Đơn Khóa học ({courseOrdersCount})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "sepay_logs"}
-          className={tab === "sepay_logs" ? "active" : ""}
-          onClick={() => setTab("sepay_logs")}
-        >
-          Cổng SePay &amp; Nhật ký ({sepayLogs.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "showroom"}
-          className={tab === "showroom" ? "active" : ""}
-          onClick={() => setTab("showroom")}
-        >
-          Showroom 10+10 &amp; Phễu 2K9
-        </button>
+        {BILLING_ADMIN_TABS.map((item) => {
+          const count =
+            item.id === "student_plus"
+              ? plusOrders.length
+              : item.id === "teacher_shuffle"
+                ? shuffleOrders.length
+                : item.id === "course_orders"
+                  ? courseOrdersCount
+                  : item.id === "sepay_logs"
+                    ? sepayLogs.length
+                    : null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              data-billing-tab={item.id}
+              aria-selected={tab === item.id}
+              className={tab === item.id ? "active" : ""}
+              onClick={() => setTab(item.id)}
+            >
+              {item.icon ? `${item.icon} ` : ""}
+              {item.label}
+              {count !== null ? ` (${count})` : ""}
+            </button>
+          );
+        })}
       </nav>
       {tab === "showroom" ? (
         <div className="data-panel billing-card">
@@ -680,7 +719,23 @@ export function BillingAdminCenter({
                       className={`compliance-mode-card${active ? " active" : ""}`}
                       data-mode={item.mode}
                       onClick={() => {
-                        setCommerceMode(item.mode);
+                        if (item.mode === "live") {
+                          const missing = computeMissingLiveFields();
+                          if (missing.length > 0) {
+                            // Giữ nguyên chế độ cũ, hiện ngay khung cảnh báo đỏ bên dưới nút và vẫn gọi Backend trả 422 đồng bộ.
+                            setLiveMissingFields(missing);
+                            setLiveBlockError(
+                              `Chưa thể bật chế độ LIVE vì còn thiếu ở Mục 3: ${missing.join(", ")}.`,
+                            );
+                          } else {
+                            setLiveMissingFields([]);
+                            setLiveBlockError("");
+                          }
+                          saveCompliance.mutate({ commerceMode: "live" });
+                          return;
+                        }
+                        setLiveMissingFields([]);
+                        setLiveBlockError("");
                         saveCompliance.mutate({ commerceMode: item.mode });
                       }}
                     >
@@ -690,6 +745,24 @@ export function BillingAdminCenter({
                   );
                 })}
               </div>
+
+              {liveMissingFields.length > 0 || liveBlockError ? (
+                <div className="compliance-live-error-box" role="alert" data-live-missing-alert="true">
+                  <strong>⚠️ Chưa thể chuyển sang chế độ LIVE (Mở thu tiền thật)</strong>
+                  <p>
+                    {liveMissingFields.length > 0
+                      ? 'Vui lòng điền đầy đủ (không bỏ trống và không còn chữ giữ chỗ "Đang cập nhật") các mục ở Mục 3 bên dưới:'
+                      : liveBlockError}
+                  </p>
+                  {liveMissingFields.length > 0 ? (
+                    <ul>
+                      {liveMissingFields.map((label) => (
+                        <li key={label}>{label}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="compliance-preview-links">
                 <span>Kiểm tra nhanh trang công khai:</span>

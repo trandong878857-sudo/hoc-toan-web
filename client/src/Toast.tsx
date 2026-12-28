@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { MathText } from "./MathText";
 
 // Hệ thống thông báo pop-up (toast) dùng chung toàn app.
@@ -224,12 +225,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const close = (id: number) => setItems((current) => current.filter((item) => item.id !== id));
 
+  const viewport = (
+    <div className="toast-viewport" style={{ zIndex: 9999 }} aria-live="polite" aria-label="Thông báo">
+      {items.map((item) => <ToastCard key={item.id} item={item} onClose={close} />)}
+    </div>
+  );
+
   return (
     <>
       {children}
-      <div className="toast-viewport" aria-live="polite" aria-label="Thông báo">
-        {items.map((item) => <ToastCard key={item.id} item={item} onClose={close} />)}
-      </div>
+      {typeof document !== "undefined" ? createPortal(viewport, document.body) : viewport}
     </>
   );
 }

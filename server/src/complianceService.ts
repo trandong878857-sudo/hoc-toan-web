@@ -361,32 +361,105 @@ export function getComplianceIfInitialized(db: unknown): SiteComplianceConfig | 
 
 const PLACEHOLDER_IDENTITY_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i;
 
+export const COMPLIANCE_LIVE_REQUIRED_FIELDS: ReadonlyArray<{
+  key:
+    | "legalName"
+    | "registrationNumber"
+    | "taxCode"
+    | "registeredAddress"
+    | "representativeName"
+    | "contactPhone"
+    | "contactEmail"
+    | "bankBin"
+    | "bankName"
+    | "bankAccountNumber"
+    | "bankAccountHolder";
+  label: string;
+}> = [
+  { key: "legalName", label: "Tên đầy đủ trên Giấy chứng nhận ĐKKD" },
+  { key: "registrationNumber", label: "Số Giấy chứng nhận ĐKKD / ĐKDN" },
+  { key: "taxCode", label: "Mã số thuế" },
+  { key: "registeredAddress", label: "Địa chỉ trụ sở theo ĐKKD" },
+  { key: "representativeName", label: "Người đại diện / Chịu trách nhiệm quản lý" },
+  { key: "contactPhone", label: "Điện thoại hỗ trợ & khiếu nại" },
+  { key: "contactEmail", label: "Email hỗ trợ & bảo vệ dữ liệu cá nhân" },
+  { key: "bankBin", label: "Ngân hàng Napas (Mã BIN)" },
+  { key: "bankName", label: "Tên hiển thị ngân hàng" },
+  { key: "bankAccountNumber", label: "Số tài khoản SePay" },
+  { key: "bankAccountHolder", label: "Chủ tài khoản ngân hàng" },
+];
+
+function isBlankOrPlaceholderComplianceValue(value: unknown): boolean {
+  const s = String(value ?? "").trim();
+  if (s.length === 0) return true;
+  return PLACEHOLDER_IDENTITY_RE.test(s);
+}
+
+export function findMissingLiveComplianceFields(
+  cfg: Pick<
+    SiteComplianceConfig,
+    | "legalName"
+    | "registrationNumber"
+    | "taxCode"
+    | "registeredAddress"
+    | "representativeName"
+    | "contactPhone"
+    | "contactEmail"
+    | "bankBin"
+    | "bankName"
+    | "bankAccountNumber"
+    | "bankAccountHolder"
+  >,
+): Array<{ field: string; label: string }> {
+  const missing: Array<{ field: string; label: string }> = [];
+  for (const item of COMPLIANCE_LIVE_REQUIRED_FIELDS) {
+    if (item.key === "bankBin") {
+      const cleanBin = String(cfg.bankBin ?? "").replace(/\D/g, "");
+      if (!/^\d{6}$/.test(cleanBin)) {
+        missing.push({ field: item.key, label: item.label });
+      }
+      continue;
+    }
+    if (isBlankOrPlaceholderComplianceValue(cfg[item.key])) {
+      missing.push({ field: item.key, label: item.label });
+    }
+  }
+  return missing;
+}
+
+export class ComplianceLiveValidationError extends Error {
+  readonly status = 422;
+  readonly code = "COMPLIANCE_LIVE_FIELDS_MISSING";
+  readonly missingFields: Array<{ field: string; label: string }>;
+
+  constructor(missingFields: Array<{ field: string; label: string }>) {
+    const labels = missingFields.map((m) => m.label).join(", ");
+    super(
+      `Chưa thể bật chế độ LIVE (Mở thu tiền thật) vì còn thiếu hoặc còn chữ giữ chỗ ở Mục 3: ${labels}.`,
+    );
+    this.name = "ComplianceLiveValidationError";
+    this.missingFields = missingFields;
+  }
+}
+
 export function hasExplicitIdentityPlaceholder(cfg: SiteComplianceConfig): boolean {
   const fields = [
     cfg.legalName,
     cfg.registrationNumber,
     cfg.taxCode,
     cfg.registeredAddress,
+    cfg.representativeName,
     cfg.contactPhone,
     cfg.contactEmail,
+    cfg.bankName,
+    cfg.bankAccountNumber,
     cfg.bankAccountHolder,
   ];
   return fields.some((v) => PLACEHOLDER_IDENTITY_RE.test(String(v ?? "")));
 }
 
 export function isPhase1SellerIdentityIncomplete(cfg: SiteComplianceConfig): boolean {
-  if (hasExplicitIdentityPlaceholder(cfg)) return true;
-  const required = [
-    cfg.legalName,
-    cfg.registrationNumber,
-    cfg.taxCode,
-    cfg.registeredAddress,
-    cfg.contactPhone,
-    cfg.contactEmail,
-    cfg.bankAccountNumber,
-    cfg.bankAccountHolder,
-  ];
-  return required.some((v) => String(v ?? "").trim().length < 2);
+  return findMissingLiveComplianceFields(cfg).length > 0;
 }
 
 function isProductionLiveComplianceDb(db: unknown): boolean {
@@ -417,7 +490,8 @@ export function getSiteComplianceConfig(db: unknown): SiteComplianceConfig {
 
 export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfigPatch): SiteComplianceConfig {
   ensureComplianceSchema(db);
-  const current = getSiteComplianceConfig(db);
+  const rawCurrentRow = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0];
+  const current = rowToConfig(rawCurrentRow);
   const d = db as AnyDrizzleDb;
 
   const nextCommerceMode =
@@ -467,6 +541,28 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
     patch.bankAccountNumber !== undefined ? cleanText(patch.bankAccountNumber, 60) : current.bankAccountNumber;
   const nextBankAccountHolder =
     patch.bankAccountHolder !== undefined ? cleanText(patch.bankAccountHolder, 160) : current.bankAccountHolder;
+
+  // K6-1: Chiều sang HIDDEN / REVIEW luôn cho phép ngay không điều kiện.
+  // Chiều sang LIVE bắt buộc kiểm tra đủ 11 trường Pháp nhân + tài khoản SePay (không rỗng / không giữ chỗ);
+  // thiếu bất kỳ trường nào -> trả HTTP 422 và KHÔNG ghi đè chế độ hiện tại.
+  if (nextCommerceMode === "live") {
+    const missingForLive = findMissingLiveComplianceFields({
+      legalName: nextLegalName,
+      registrationNumber: nextRegNum,
+      taxCode: nextTaxCode,
+      registeredAddress: nextRegisteredAddress,
+      representativeName: nextRepName,
+      contactPhone: nextPhone,
+      contactEmail: nextEmail,
+      bankBin: nextBankBin,
+      bankName: nextBankName,
+      bankAccountNumber: nextBankAccountNumber,
+      bankAccountHolder: nextBankAccountHolder,
+    });
+    if (missingForLive.length > 0) {
+      throw new ComplianceLiveValidationError(missingForLive);
+    }
+  }
 
   const rawProfileUrl =
     patch.bctProfileUrl !== undefined ? cleanText(patch.bctProfileUrl, 500) : current.bctProfileUrl;

@@ -318,22 +318,23 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
 
   const reports = feedbackQuery.data?.reports ?? [];
   const openCount = feedbackQuery.data?.openCount ?? 0;
-  // W8-8 (R41-082): Chỉ hiện "Đã xử lý gọn" khi đã tải xong VÀ không còn góp ý open/reviewing nào chưa đóng.
-  const unresolvedCount = Math.max(
-    openCount,
-    statusFilter === "all" ? reports.filter((r) => r.status !== "resolved").length : 0,
-  );
+  // K6-3: Huy hiệu đầu trang đọc đúng số lượng mục đang mở (open / reviewing);
+  // không bao giờ hiển thị "Đã xử lý gọn" khi đang tải, bị lỗi, hoặc còn mục chưa đóng.
+  const unresolvedInView = reports.filter((r) => r.status !== "resolved").length;
+  const unresolvedCount = Math.max(openCount, unresolvedInView);
 
   return (
     <section className="admin-feedback-view">
       <header className="studio-heading">
         <div>
-          <span data-feedback-status-summary="true">
+          <span data-feedback-status-summary="true" data-unresolved-count={unresolvedCount}>
             {feedbackQuery.isPending
               ? "Đang tải trạng thái góp ý…"
-              : unresolvedCount > 0
-                ? `${unresolvedCount} góp ý chờ xử lý`
-                : "Đã xử lý gọn"}
+              : feedbackQuery.error
+                ? "Không tải được trạng thái góp ý"
+                : unresolvedCount > 0
+                  ? `${unresolvedCount} góp ý chờ xử lý`
+                  : "Đã xử lý gọn"}
           </span>
           <h1>📩 Góp ý, Báo lỗi &amp; Bình luận Video</h1>
           <p>

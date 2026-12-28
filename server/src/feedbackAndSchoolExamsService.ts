@@ -143,3 +143,134 @@ export function findMatchingSchoolExamSchedule(
     null
   );
 }
+
+export interface FeedbackActorScope {
+  isOwner: boolean;
+  teacherId: number;
+}
+
+/**
+ * K6-3: Điều kiện SQL lọc phạm vi `student_feedback_reports` cho Giáo viên ngoài
+ * (`isOwner === false && teacherId > 0`):
+ *  - Học sinh thuộc lớp học / khóa học do giáo viên đó quản lý (`class_memberships` approved
+ *    hoặc `course_enrollments` vào khóa `courses.owner_id = teacherId`, hoặc `students.owner_id = teacherId`), HOẶC
+ *  - Góp ý gắn trực tiếp vào câu hỏi ngân hàng / câu đề thư viện / video có `owner_id = teacherId`.
+ * Chủ sở hữu (`isOwner === true`) trả `null` (toàn quyền).
+ */
+export function buildTeacherFeedbackScopeSql(
+  actor: FeedbackActorScope,
+  tableAlias = "student_feedback_reports",
+): string | null {
+  if (actor.isOwner) return null;
+  const tid = Math.trunc(Number(actor.teacherId));
+  if (!Number.isFinite(tid) || tid <= 0) {
+    return "1 = 0";
+  }
+  const a = tableAlias;
+  return `(
+    EXISTS (
+      SELECT 1 FROM class_memberships cm
+      INNER JOIN courses c ON c.id = cm.course_id
+      WHERE cm.student_id = ${a}.student_id
+        AND cm.status = 'approved'
+        AND c.owner_id = ${tid}
+    )
+    OR EXISTS (
+      SELECT 1 FROM course_enrollments ce
+      INNER JOIN courses c ON c.id = ce.course_id
+      WHERE ce.student_id = ${a}.student_id
+        AND c.owner_id = ${tid}
+    )
+    OR EXISTS (
+      SELECT 1 FROM students s_own
+      WHERE s_own.id = ${a}.student_id
+        AND s_own.owner_id = ${tid}
+    )
+    OR (${a}.target_kind = 'bank_question' AND ${a}.target_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM bank_questions bq WHERE bq.id = ${a}.target_id AND bq.owner_id = ${tid}
+    ))
+    OR (${a}.target_kind = 'library_question' AND ${a}.target_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM library_exam_questions leq
+      INNER JOIN library_exams le ON le.id = leq.exam_id
+      WHERE leq.id = ${a}.target_id AND le.owner_id = ${tid}
+    ))
+    OR (${a}.target_kind = 'solution_video' AND ${a}.target_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM solution_videos sv WHERE sv.id = ${a}.target_id AND sv.owner_id = ${tid}
+    ))
+  )`;
+}
+
+export function canActorAccessFeedbackReportSql(
+  db: FeedbackSqliteDb,
+  actor: FeedbackActorScope,
+  reportId: number,
+): { exists: boolean; allowed: boolean } {
+  ensureFeedbackAndSchoolExamsSchema(db);
+  const rid = Math.trunc(Number(reportId));
+  if (!Number.isFinite(rid) || rid <= 0) return { exists: false, allowed: false };
+  const existsRows = db.all<{ id: number }>(
+    sql.raw(`SELECT id FROM student_feedback_reports WHERE id = ${rid} LIMIT 1`),
+  );
+  if (existsRows.length === 0) return { exists: false, allowed: false };
+  if (actor.isOwner) return { exists: true, allowed: true };
+  const scopeSql = buildTeacherFeedbackScopeSql(actor, "student_feedback_reports");
+  if (!scopeSql) return { exists: true, allowed: true };
+  const allowedRows = db.all<{ id: number }>(
+    sql.raw(`SELECT id FROM student_feedback_reports WHERE id = ${rid} AND ${scopeSql} LIMIT 1`),
+  );
+  return { exists: true, allowed: allowedRows.length > 0 };
+}
+
+export function buildTeacherVideoCommentScopeSql(
+  actor: FeedbackActorScope,
+  tableAlias = "video_comments",
+): string | null {
+  if (actor.isOwner) return null;
+  const tid = Math.trunc(Number(actor.teacherId));
+  if (!Number.isFinite(tid) || tid <= 0) {
+    return "1 = 0";
+  }
+  const a = tableAlias;
+  return `(
+    (${a}.author_role = 'teacher' AND ${a}.author_id = ${tid})
+    OR (${a}.target_kind = 'solution_video' AND EXISTS (
+      SELECT 1 FROM solution_videos sv WHERE sv.id = ${a}.target_id AND sv.owner_id = ${tid}
+    ))
+    OR (${a}.author_role = 'student' AND (
+      EXISTS (
+        SELECT 1 FROM class_memberships cm
+        INNER JOIN courses c ON c.id = cm.course_id
+        WHERE cm.student_id = ${a}.author_id
+          AND cm.status = 'approved'
+          AND c.owner_id = ${tid}
+      )
+      OR EXISTS (
+        SELECT 1 FROM course_enrollments ce
+        INNER JOIN courses c ON c.id = ce.course_id
+        WHERE ce.student_id = ${a}.author_id
+          AND c.owner_id = ${tid}
+      )
+      OR EXISTS (
+        SELECT 1 FROM students s_own
+        WHERE s_own.id = ${a}.author_id
+          AND s_own.owner_id = ${tid}
+      )
+    ))
+  )`;
+}
+
+export function canActorManageVideoCommentSql(
+  db: FeedbackSqliteDb,
+  actor: FeedbackActorScope,
+  commentId: number,
+): boolean {
+  if (actor.isOwner) return true;
+  const cid = Math.trunc(Number(commentId));
+  if (!Number.isFinite(cid) || cid <= 0) return false;
+  const scopeSql = buildTeacherVideoCommentScopeSql(actor, "video_comments");
+  if (!scopeSql) return true;
+  const rows = db.all<{ id: number }>(
+    sql.raw(`SELECT id FROM video_comments WHERE id = ${cid} AND ${scopeSql} LIMIT 1`),
+  );
+  return rows.length > 0;
+}

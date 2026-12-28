@@ -122,9 +122,14 @@ if (!result.success) {
 }
 
 // Chuẩn hóa đường dẫn asset/chunk sang root-absolute `/assets/...` trong HTML/CSS/JS
-// để mọi route sâu (`/thi/<token>`, `/s/khoa-hoc/...`) không resolve sai thành `/thi/assets/...`.
+// để mọi route sâu (`/thi/<token>`, `/s/khoa-hoc/...`, `/gop-y`, `/hoc/on-tap`)
+// không resolve sai thành `/hoc/trang-nguyen-*.webp` hoặc ghép đúp `/assets/assets/...`.
 const emittedAssetBasenames = result.outputs
   .filter((output) => output.kind === "asset" || output.kind === "chunk")
+  .map((output) => basename(output.path));
+const STATIC_MEDIA_ASSET_RE = /\.(?:webp|png|jpe?g|gif|svg|ico|avif|woff2?|ttf|otf)$/i;
+const emittedStaticAssetBasenames = result.outputs
+  .filter((output) => output.kind === "asset" && STATIC_MEDIA_ASSET_RE.test(output.path))
   .map((output) => basename(output.path));
 
 for (const output of result.outputs) {
@@ -143,6 +148,23 @@ for (const output of result.outputs) {
         changed = true;
       }
     }
+  } else if (output.path.endsWith(".js")) {
+    // K6-4: Ảnh/tài nguyên tĩnh import trong chunk JS (`var x="./trang-nguyen-chao-xxx.webp"`)
+    // cần đường dẫn tuyệt đối `/assets/<name>` để tải được ở mọi đường dẫn con; chỉ khớp
+    // chính xác chuỗi có ngoặc kép/đơn của file ảnh/font tĩnh để tránh ghép đúp `/assets/assets/...`.
+    for (const name of emittedStaticAssetBasenames) {
+      for (const quote of ['"', "'"]) {
+        const quoted = `${quote}./${name}${quote}`;
+        if (text.includes(quoted)) {
+          text = text.split(quoted).join(`${quote}/assets/${name}${quote}`);
+          changed = true;
+        }
+      }
+    }
+  }
+  if (text.includes("/assets/assets/")) {
+    text = text.replace(/\/assets(?:\/assets)+\//g, "/assets/");
+    changed = true;
   }
   if (changed) await Bun.write(output.path, text);
 }

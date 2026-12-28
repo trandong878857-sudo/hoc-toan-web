@@ -843,9 +843,7 @@ function PublicHeader({
         <div className="ph-right-actions-v38">
           {showStudentSessionBar ? (
             <div className="ph-student-session-bar" role="region" aria-label="Phiên học sinh đang đăng nhập">
-              <span className="ph-student-avatar" aria-hidden="true">
-                {studentDisplayName.charAt(0).toLocaleUpperCase("vi") || "H"}
-              </span>
+              <UserAvatar name={studentDisplayName} fallbackInitials="HS" size={26} className="ph-student-avatar" decorative />
               <span className="ph-student-name" title={studentDisplayName}>
                 {studentDisplayName}
               </span>
@@ -3857,9 +3855,117 @@ function useTrangNguyenPhase(): TrangNguyenPhase {
   return useSyncExternalStore(trangNguyenSubscribe, trangNguyenGetPhase);
 }
 
-function TrangNguyenAvatar({ size = 34 }: { size?: number }) {
+export function getAvatarInitials(name?: string | null, fallback = "GV"): string {
+  const cleaned = String(name ?? "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return fallback;
+  const parts = cleaned.split(" ").filter(Boolean);
+  if (parts.length >= 2) {
+    const first = Array.from(parts[0] ?? "")[0] ?? "";
+    const last = Array.from(parts[parts.length - 1] ?? "")[0] ?? "";
+    const initials = `${first}${last}`.toLocaleUpperCase("vi");
+    return initials || fallback;
+  }
+  const chars = Array.from(parts[0] ?? "").slice(0, 2).join("").toLocaleUpperCase("vi");
+  return chars || fallback;
+}
+
+export function UserAvatar({
+  src,
+  name,
+  fallbackInitials = "GV",
+  size = 40,
+  className = "",
+  imgClassName = "",
+  alt = "",
+  preset,
+  decorative = false,
+}: {
+  src?: string | null;
+  name?: string | null;
+  fallbackInitials?: string;
+  size?: number;
+  className?: string;
+  imgClassName?: string;
+  alt?: string;
+  preset?: string;
+  decorative?: boolean;
+}) {
+  const trimmedSrc = typeof src === "string" ? src.trim() : "";
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (trimmedSrc && img && img.complete && img.naturalWidth === 0) {
+      setFailedSrc(trimmedSrc);
+    }
+  }, [trimmedSrc]);
+
+  const showFallback = !trimmedSrc || failedSrc === trimmedSrc;
+  const initials = getAvatarInitials(name, fallbackInitials);
+  const presetClass = preset && preset !== "mascot" ? ` preset-${preset}` : "";
+
+  if (showFallback) {
+    return (
+      <span
+        className={`user-avatar-fallback${presetClass}${className ? ` ${className}` : ""}`}
+        data-avatar-fallback="initials"
+        style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.38)) }}
+        aria-hidden={decorative ? true : undefined}
+        role={decorative ? undefined : "img"}
+        aria-label={decorative ? undefined : (alt || (name ? `Avatar của ${name}` : "Avatar người dùng"))}
+      >
+        {initials}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      ref={imgRef}
+      className={imgClassName || className || "user-avatar-img"}
+      src={trimmedSrc}
+      alt={decorative ? "" : alt}
+      aria-hidden={decorative ? true : undefined}
+      width={size}
+      height={size}
+      loading="eager"
+      decoding="async"
+      draggable={false}
+      style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", display: "block" }}
+      onError={() => setFailedSrc(trimmedSrc)}
+      onLoad={(event) => {
+        if (event.currentTarget.naturalWidth === 0) {
+          setFailedSrc(trimmedSrc);
+        }
+      }}
+    />
+  );
+}
+
+function TrangNguyenAvatar({
+  size = 34,
+  name,
+  fallbackInitials = "GV",
+  preset,
+}: {
+  size?: number;
+  name?: string | null;
+  fallbackInitials?: string;
+  preset?: string;
+}) {
   const phase = useTrangNguyenPhase();
-  return <img className="trang-nguyen-avatar" src={trangNguyenGif(phase)} alt="" width={size} height={size} loading="lazy" decoding="async" style={{ width: size, height: size }} draggable={false} />;
+  return (
+    <UserAvatar
+      src={trangNguyenGif(phase)}
+      name={name}
+      fallbackInitials={fallbackInitials}
+      size={size}
+      preset={preset}
+      imgClassName="trang-nguyen-avatar"
+      decorative
+    />
+  );
 }
 
 function isScrollbarPress(event: PointerEvent): boolean {
@@ -4247,7 +4353,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const recentScoresRail = [...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).slice(0, 5);
 
   return <div className="student-shell">
-    <div className="narrow-avatar-bar"><button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label={`Mở panel hồ sơ của ${data.student.name}`} onClick={() => { if (!profileFormOpen) setProfilePanelOpen(true); }}><span className="student-avatar-halo" aria-hidden="true" /><TrangNguyenAvatar size={48} /></button></div>
+    <div className="narrow-avatar-bar"><button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label={`Mở panel hồ sơ của ${data.student.name}`} onClick={() => { if (!profileFormOpen) setProfilePanelOpen(true); }}><span className="student-avatar-halo" aria-hidden="true" /><TrangNguyenAvatar size={48} name={data.student.name} fallbackInitials="HS" /></button></div>
     <div className="student-layout">
       <nav className="student-nav student-nav-three" aria-label="5 mục học tập chính">
         {navItems.map((item) => {
@@ -4320,9 +4426,9 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         <section className="muse-panel" aria-label="Hồ sơ và công cụ học tập">
           <button type="button" className="profile-panel-close" aria-label="Đóng panel hồ sơ" onClick={() => setProfilePanelOpen(false)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg></button>
           <div className="muse-profile">
-            <TrangNguyenAvatar size={92} />
+            <TrangNguyenAvatar size={92} name={data.student.name} fallbackInitials="HS" />
             <b className="muse-profile-name">{data.student.name}</b>
-            <span className="muse-profile-status"><i aria-hidden="true" />{data.profile.grade ? `Toán ${data.profile.grade}` : "Đã kết nối"}{data.profile.schoolName ? ` · ${data.profile.schoolName}` : ""}</span>
+            <span className="muse-profile-status" title={`${data.profile.grade ? `Toán ${data.profile.grade}` : "Đã kết nối"}${data.profile.schoolName ? ` · ${data.profile.schoolName}` : ""}`}><i aria-hidden="true" /><span className="muse-profile-status-text">{data.profile.grade ? `Toán ${data.profile.grade}` : "Đã kết nối"}{data.profile.schoolName ? ` · ${data.profile.schoolName}` : ""}</span></span>
             {plusBadge.kind === "plus" ? (
               <span className="student-plus-pill">{plusBadge.text}</span>
             ) : plusBadge.kind === "upgrade" ? (
@@ -5748,12 +5854,39 @@ const teacherAvatarPresets: { id: "mascot" | "mint" | "sun" | "ocean" | "rose"; 
   { id: "rose", label: "Hồng đào" },
 ];
 
-function TeacherAvatarGraphic({ kind, preset, url, size = 68 }: { kind: string; preset: string; url: string | null; size?: number }) {
-  if (kind === "upload" && url) return <img className="teacher-avatar-img" src={url} alt="" width={size} height={size} style={{ width: size, height: size }} />;
-  return <span className={`teacher-avatar-preset preset-${preset}`} style={{ width: size, height: size }} aria-hidden="true"><TrangNguyenAvatar size={Math.round(size * 0.82)} /></span>;
+function TeacherAvatarGraphic({
+  kind,
+  preset,
+  url,
+  name = "Giáo viên",
+  size = 68,
+}: {
+  kind: string;
+  preset: string;
+  url: string | null;
+  name?: string | null;
+  size?: number;
+}) {
+  if (kind === "upload" && url) {
+    return (
+      <UserAvatar
+        src={url}
+        name={name}
+        fallbackInitials="GV"
+        preset={preset}
+        size={size}
+        imgClassName="teacher-avatar-img"
+      />
+    );
+  }
+  return (
+    <span className={`teacher-avatar-preset preset-${preset}`} style={{ width: size, height: size }} aria-hidden="true">
+      <TrangNguyenAvatar size={Math.round(size * 0.82)} name={name} fallbackInitials="GV" preset={preset} />
+    </span>
+  );
 }
 
-function TeacherAvatarMenu() {
+function TeacherAvatarMenu({ displayName = "Giáo viên" }: { displayName?: string | null }) {
   const queryClient = useQueryClient();
   const profile = useQuery({ queryKey: ["teacher-profile"], queryFn: () => api.getTeacherProfile({}) });
   const [open, setOpen] = useState(false);
@@ -5834,19 +5967,19 @@ function TeacherAvatarMenu() {
       {/* Avatar trong panel chỉ để HIỂN THỊ (đúng panel mẫu Muse): bấm
           vào avatar KHÔNG mở menu Đổi avatar — đổi avatar chỉ mở từ huy
           hiệu bút chì bên dưới. */}
-      <span className="student-avatar-button large teacher-avatar-button teacher-avatar-display" role="img" aria-label="Avatar giáo viên">
+      <span className="student-avatar-button large teacher-avatar-button teacher-avatar-display" role="img" aria-label={`Avatar ${displayName || "giáo viên"}`}>
         <span className="student-avatar-halo" aria-hidden="true" />
-        <TeacherAvatarGraphic kind={kind} preset={preset} url={url} size={92} />
+        <TeacherAvatarGraphic kind={kind} preset={preset} url={url} name={displayName} size={92} />
       </span>
       <button type="button" ref={badgeRef} className="teacher-avatar-edit-badge" aria-label="Đổi avatar" title="Đổi avatar" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
       </button>
     </span>
     {open ? createPortal(<div ref={dropdownRef} className="student-avatar-dropdown teacher-avatar-dropdown teacher-avatar-dropdown-portal" role="menu" aria-label="Menu tài khoản giáo viên — đổi avatar" style={menuBox ? { top: menuBox.top, left: menuBox.left, width: menuBox.width } : { top: 0, left: 0, width: 320, visibility: "hidden" }}>
-      <div className="student-avatar-id"><TeacherAvatarGraphic kind={kind} preset={preset} url={url} size={40} /><div><b>Giáo viên</b><small>Quản trị · phạm vi thật — avatar lưu riêng theo phạm vi</small></div></div>
+      <div className="student-avatar-id"><TeacherAvatarGraphic kind={kind} preset={preset} url={url} name={displayName} size={40} /><div><b>{displayName || "Giáo viên"}</b><small>Quản trị · phạm vi thật — avatar lưu riêng theo phạm vi</small></div></div>
       <p className="teacher-avatar-menu-title" role="presentation">Đổi avatar</p>
       <div className="teacher-avatar-presets" role="group" aria-label="Chọn avatar có sẵn">
-        {teacherAvatarPresets.map((item) => <button key={item.id} type="button" role="menuitemradio" aria-checked={kind !== "upload" && preset === item.id} aria-label={`Chọn avatar ${item.label}`} className={`teacher-avatar-preset-choice${kind !== "upload" && preset === item.id ? " active" : ""}`} disabled={setPreset.isPending} onClick={() => setPreset.mutate(item.id)}><TeacherAvatarGraphic kind="preset" preset={item.id} url={null} size={40} /><span>{item.label}</span></button>)}
+        {teacherAvatarPresets.map((item) => <button key={item.id} type="button" role="menuitemradio" aria-checked={kind !== "upload" && preset === item.id} aria-label={`Chọn avatar ${item.label}`} className={`teacher-avatar-preset-choice${kind !== "upload" && preset === item.id ? " active" : ""}`} disabled={setPreset.isPending} onClick={() => setPreset.mutate(item.id)}><TeacherAvatarGraphic kind="preset" preset={item.id} url={null} name={displayName} size={40} /><span>{item.label}</span></button>)}
       </div>
       <label className="teacher-avatar-upload">
         <span>{upload.isPending ? "Đang tải ảnh lên…" : "Tải ảnh avatar lên"}</span>
@@ -5863,14 +5996,14 @@ function TeacherAvatarMenu() {
 // ghim khi cuộn, ngay dưới mép trên của trang). Bấm nút này CHỈ mở panel hồ sơ
 // giáo viên dạng lồi ra — KHÔNG mở thẳng menu Đổi avatar; đổi avatar chỉ
 // từ huy hiệu bút chì trên avatar trong panel (TeacherAvatarMenu).
-function TeacherAvatarLaunchButton({ onOpen }: { onOpen: () => void }) {
+function TeacherAvatarLaunchButton({ onOpen, displayName = "Giáo viên" }: { onOpen: () => void; displayName?: string | null }) {
   const profile = useQuery({ queryKey: ["teacher-profile"], queryFn: () => api.getTeacherProfile({}) });
   const kind = profile.data?.avatarKind ?? "mascot";
   const preset = profile.data?.avatarPreset ?? "mascot";
   const url = profile.data?.avatarUrl ?? null;
   return <button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label="Mở panel hồ sơ giáo viên" onClick={onOpen}>
     <span className="student-avatar-halo" aria-hidden="true" />
-    <TeacherAvatarGraphic kind={kind} preset={preset} url={url} size={44} />
+    <TeacherAvatarGraphic kind={kind} preset={preset} url={url} name={displayName} size={44} />
   </button>;
 }
 
@@ -6027,6 +6160,7 @@ function TeacherRightPanel({
   const [searchInput, setSearchInput] = useState("");
   const workLog = useQuery({ queryKey: ["teacher-work-log", historyLimit], queryFn: () => api.listTeacherWorkLog({ limit: historyLimit }), enabled: quickKey === "history" });
   const searchHistory = useQuery({ queryKey: ["teacher-search-history"], queryFn: () => api.listTeacherSearchHistory({}), enabled: !isTeacher });
+  const teacherProfile = useQuery({ queryKey: ["teacher-profile"], queryFn: () => api.getTeacherProfile({}), enabled: isTeacher });
   const teacherLogout = useMutation({
     mutationFn: async () => {
       await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: "{}" });
@@ -6141,15 +6275,15 @@ function TeacherRightPanel({
     ) : null}
     {onClosePanel ? <button type="button" className="profile-panel-close" aria-label="Đóng panel hồ sơ" onClick={onClosePanel}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" /></svg></button> : null}
     <div className="muse-profile">
-      {isTeacher ? <><TeacherAvatarGraphic kind="mascot" preset="mint" url={null} size={68} />
+      {isTeacher ? <><TeacherAvatarGraphic kind={teacherProfile.data?.avatarKind ?? "mascot"} preset={teacherProfile.data?.avatarPreset ?? "mint"} url={teacherProfile.data?.avatarUrl ?? null} name={teacher?.name ?? "Giáo viên"} size={68} />
       <b className="muse-profile-name">{teacher?.name ?? "Giáo viên"}</b>
-      <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · {teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</span>
+      <span className="muse-profile-status" title={`Đã kết nối · ${teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}`}><i aria-hidden="true" /><span className="muse-profile-status-text">Đã kết nối · {teacher?.status === "suspended" ? "Đã khóa" : "Giáo viên · dịch vụ cơ bản"}</span></span>
       <div className="profile-action-row">
         <button type="button" className="text-button muted" onClick={() => { setProfileForm({ name: teacher?.name ?? "", email: teacher?.email ?? "", phone: teacher?.phone ?? "", subject: teacher?.subject ?? "", province: teacher?.province ?? "", school: teacher?.school ?? "" }); setProfileOpen((value) => !value); }}>Hồ sơ</button>
         <button type="button" className="text-button muted" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>Tài khoản</button>
-      </div></> : <><TeacherAvatarMenu />
+      </div></> : <><TeacherAvatarMenu displayName="Giáo viên" />
       <b className="muse-profile-name">Giáo viên</b>
-      <span className="muse-profile-status"><i aria-hidden="true" />Đã kết nối · Quản trị</span>
+      <span className="muse-profile-status" title="Đã kết nối · Quản trị"><i aria-hidden="true" /><span className="muse-profile-status-text">Đã kết nối · Quản trị</span></span>
       {/* Đăng xuất owner thì dọn HẾT cache (không chỉ workspace): các
           query ngân hàng / học sinh / mã kích hoạt đang giữ dữ liệu phạm
           vi chủ sở hữu — để lại là bộ đếm hiện số cũ sau khi đổi tài khoản. */}
@@ -6254,16 +6388,21 @@ function TeacherRightPanel({
           </button>
         ) : null}
         {([
-          { key: "storefront", label: "Mặt tiền", badge: undefined, icon: navIcons.eye },
-          { key: "teachers", label: "Giáo viên", badge: undefined, icon: navIcons.students },
-          { key: "ai-settings", label: "Cài đặt AI", badge: undefined, icon: navIcons.key },
-        ] as { key: TeacherSection; label: string; badge?: string; icon: ReactNode }[]).map((item) => {
-          const isCurrent = activeSection === item.key;
+          { key: "storefront", label: "Mặt tiền", path: "/", badge: undefined, icon: navIcons.eye },
+          { key: "teachers", label: "Giáo viên", path: "/giao-vien", badge: undefined, icon: navIcons.students },
+          { key: "ai-settings", label: "Cài đặt AI", path: "/cai-dat-ai", badge: undefined, icon: navIcons.key },
+        ] as { key: TeacherSection; label: string; path: string; badge?: string; icon: ReactNode }[]).map((item) => {
+          const currentPathSection = typeof window !== "undefined" ? sectionForPath(window.location.pathname) : null;
+          const resolvedSection = activeSection ?? currentPathSection ?? undefined;
+          const isCurrent =
+            resolvedSection === item.key &&
+            (item.key === "storefront" || !currentPathSection || currentPathSection === item.key);
           return (
           <button
             key={item.key}
             type="button"
             data-admin-nav-key={item.key}
+            data-admin-nav-path={item.path}
             className={`app-search-row${isCurrent ? " active" : ""}`}
             aria-current={isCurrent ? "page" : undefined}
             aria-pressed={isCurrent}
@@ -6379,7 +6518,7 @@ export function App() {
   const ownerPendingShowroomCount = useOwnerPendingShowroomOrdersCountV35(Boolean(workspace.data?.isOwner));
   const bankShell = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }), enabled: teacherScope });
   const siteShell = useQuery({ queryKey: ["site-content"], queryFn: () => siteApi.getSiteContent({}), enabled: Boolean(workspace.data?.isOwner), staleTime: 60_000 });
-  const feedbackShell = useQuery({ queryKey: ["admin-student-feedback", "open", "all"], queryFn: () => api.listStudentFeedback({ status: "open", category: "all", limit: 1, offset: 0 }), enabled: teacherScope, staleTime: 60_000 });
+  const feedbackShell = useQuery({ queryKey: ["admin-student-feedback", "shell-count"], queryFn: () => api.listStudentFeedback({ status: "open", category: "all", limit: 1, offset: 0 }), enabled: teacherScope, staleTime: 60_000 });
   // Đợt 2 (05/12): chỉ bankShell còn đọc .data (huy hiệu khung trái);
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
   // query key với màn con nên mở tab ra là có dữ liệu ngay, không tải
@@ -6925,7 +7064,7 @@ export function App() {
     : null;
   return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" />
     <div className="teacher-shell">
-      <div className="narrow-avatar-bar"><TeacherAvatarLaunchButton onOpen={() => setTeacherPanelOpen(true)} /></div>
+      <div className="narrow-avatar-bar"><TeacherAvatarLaunchButton displayName={data.teacher?.name ?? "Giáo viên"} onOpen={() => setTeacherPanelOpen(true)} /></div>
       <div className={`teacher-layout${rightRailCollapsed ? " teacher-layout--wide" : ""}`}>
         <nav className="teacher-nav" aria-label="Các mảng quản trị">
           {navItems.map((item) => { const itemActive = teacherSection === item.key || (item.key === "bank-questions" && (teacherSection === "bank-lessons" || teacherSection === "bank-questions")) || (item.key === "studio" && teacherSection === "students"); return <div className="student-nav-group teacher-nav-group" key={`${item.key}-${item.label}`}>

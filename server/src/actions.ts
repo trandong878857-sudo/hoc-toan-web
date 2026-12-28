@@ -106,6 +106,10 @@ import {
   type CasioViewerRole,
 } from "./casioSkillsService";
 import {
+  buildTeacherFeedbackScopeSql,
+  buildTeacherVideoCommentScopeSql,
+  canActorAccessFeedbackReportSql,
+  canActorManageVideoCommentSql,
   ensureFeedbackAndSchoolExamsSchema,
   findMatchingSchoolExamSchedule,
   listSchoolExamSchedulesRaw,
@@ -967,8 +971,8 @@ async function registeredClasses(ctx: Ctx, teacherId = 0): Promise<string[]> {
   return out;
 }
 
-function scopeError(): Error {
-  return Object.assign(new Error("Không tìm thấy dữ liệu trong phạm vi hiện tại."), {
+function scopeError(message = "Không tìm thấy dữ liệu trong phạm vi hiện tại."): Error {
+  return Object.assign(new Error(message), {
     status: 403,
     code: "FORBIDDEN_SCOPE",
   });
@@ -10861,14 +10865,22 @@ export const Actions = {
     response: z.object({ avatarKind: z.string(), avatarPreset: z.string(), avatarUrl: z.string().nullable() }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
+      const safeAvatarUrl = async (blobKey: string | null | undefined): Promise<string | null> => {
+        if (!blobKey) return null;
+        try {
+          return await ctx.blobs.getUrl(blobKey, { public: true });
+        } catch {
+          return null;
+        }
+      };
       if (!acting.isOwner) {
         const state = await getTeacherAvatarState(ctx, acting.teacherId);
-        const avatarUrl = state.avatarKind === "upload" && state.avatarBlobKey ? await ctx.blobs.getUrl(state.avatarBlobKey, { public: true }) : null;
+        const avatarUrl = state.avatarKind === "upload" ? await safeAvatarUrl(state.avatarBlobKey) : null;
         return { avatarKind: state.avatarKind, avatarPreset: state.avatarPreset, avatarUrl };
       }
       const row = await getTeacherProfileRow(ctx);
       if (!row) return { avatarKind: "mascot", avatarPreset: "mascot", avatarUrl: null };
-      const avatarUrl = row.avatarKind === "upload" && row.avatarBlobKey ? await ctx.blobs.getUrl(row.avatarBlobKey, { public: true }) : null;
+      const avatarUrl = row.avatarKind === "upload" ? await safeAvatarUrl(row.avatarBlobKey) : null;
       return { avatarKind: row.avatarKind, avatarPreset: row.avatarPreset, avatarUrl };
     },
   }),
@@ -31510,19 +31522,28 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       })),
     }),
     async handler(ctx, args) {
-      await resolveActingTeacher(ctx, args);
+      const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
 
       const safeLimit = clampPaginationLimitG2(args.limit);
       const normCat = normalizeFeedbackCategoryFilterV104(args.category);
+      // K6-3: Khóa phân quyền SQL theo chủ thể (Owner = toàn bộ; GV ngoài = chỉ học sinh lớp mình quản lý hoặc đề/bài của chính mình)
+      const teacherScopeSql = buildTeacherFeedbackScopeSql(acting, "student_feedback_reports");
+      const teacherScopeCond = teacherScopeSql ? sql.raw(teacherScopeSql) : undefined;
+
+      const openConds = [ne(schema.studentFeedbackReports.status, "resolved")];
+      if (teacherScopeCond) openConds.push(teacherScopeCond);
       const [openRow] = await db
         .select({ c: count() })
         .from(schema.studentFeedbackReports)
-        .where(ne(schema.studentFeedbackReports.status, "resolved"));
+        .where(and(...openConds));
       const openCount = openRow?.c ?? 0;
 
       const conds = [];
+      if (teacherScopeCond) {
+        conds.push(teacherScopeCond);
+      }
       if (args.status !== "all") {
         conds.push(eq(schema.studentFeedbackReports.status, args.status));
       }
@@ -31708,9 +31729,21 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       resolvedAt: z.number().nullable(),
     }),
     async handler(ctx, args) {
-      await resolveActingTeacher(ctx, args);
+      const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
-      ensureFeedbackAndSchoolExamsSchema(db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0]);
+      const fbDb = db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0];
+      ensureFeedbackAndSchoolExamsSchema(fbDb);
+      // K6-3: Kiểm tra quyền thật trên SQL trước khi cập nhật — GV ngoài sửa góp ý ngoài lớp / tài nguyên mình -> 403
+      const access = canActorAccessFeedbackReportSql(fbDb, acting, args.id);
+      if (!acting.isOwner && !access.allowed) {
+        throw scopeError("Bạn không có quyền cập nhật góp ý ngoài phạm vi lớp học hoặc tài nguyên của mình.");
+      }
+      if (!access.exists) {
+        const err = new Error("Không tìm thấy báo lỗi / góp ý cần cập nhật.") as Error & { status?: number; code?: string };
+        err.status = 404;
+        err.code = "NOT_FOUND";
+        throw err;
+      }
       const resolvedAt = args.status === "resolved" ? Date.now() : null;
       await db
         .update(schema.studentFeedbackReports)
@@ -32536,10 +32569,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         throw new Error("Chỉ Giáo viên hoặc Quản trị viên mới xem được tổng hợp bình luận video.");
       }
 
+      const fbDb = db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0];
+      const teacherCommentScopeSql =
+        args.recentForAdmin && viewerRole === "teacher"
+          ? buildTeacherVideoCommentScopeSql({ isOwner: false, teacherId: viewerId }, "video_comments")
+          : null;
+
       const rows = args.recentForAdmin
         ? await db
             .select()
             .from(schema.videoComments)
+            .where(teacherCommentScopeSql ? sql.raw(teacherCommentScopeSql) : undefined)
             .orderBy(desc(schema.videoComments.createdAt), desc(schema.videoComments.id))
         : args.targetKind && args.targetId
           ? await db
@@ -32596,7 +32636,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           createdAt: r.createdAt,
           canDelete:
             viewerRole === "admin" ||
-            viewerRole === "teacher" ||
+            (viewerRole === "teacher" &&
+              (args.recentForAdmin || canActorManageVideoCommentSql(fbDb, { isOwner: false, teacherId: viewerId }, r.id))) ||
             (viewerRole === "student" && r.authorRole === "student" && r.authorId === viewerId),
         })),
       };
@@ -32692,7 +32733,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
   }),
 
   deleteVideoComment: defineAction({
-    description: "Xóa bình luận video (Admin/Giáo viên xóa được mọi bình luận; Học sinh xóa được bình luận của chính mình).",
+    description: "Xóa bình luận video (Admin xóa được mọi bình luận; Giáo viên xóa được bình luận thuộc lớp/video mình; Học sinh xóa được bình luận của chính mình).",
     request: z.object({
       ...studentCredsInput,
       teacherToken: z.string().optional(),
@@ -32702,6 +32743,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       ensureVideoFeedSchema(db as unknown as Parameters<typeof ensureVideoFeedSchema>[0]);
+      const fbDb = db as unknown as Parameters<typeof ensureFeedbackAndSchoolExamsSchema>[0];
 
       const [existing] = await db
         .select()
@@ -32711,11 +32753,19 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       if (!existing) return { ok: true as const };
 
       let allowed = false;
+      let staffDenied = false;
       try {
-        await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
-        allowed = true;
+        const acting = await resolveActingTeacher(ctx, { teacherToken: args.teacherToken });
+        if (acting.isOwner || canActorManageVideoCommentSql(fbDb, acting, args.commentId)) {
+          allowed = true;
+        } else {
+          staffDenied = true;
+        }
       } catch {
         // Kiểm tra chủ bình luận học sinh
+      }
+      if (staffDenied) {
+        throw scopeError("Bạn không có quyền xóa bình luận ngoài phạm vi lớp học hoặc video của mình.");
       }
       if (!allowed) {
         const student = await studentByCreds(ctx, args);
@@ -32724,7 +32774,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         }
       }
       if (!allowed) {
-        throw new Error("Không có quyền xóa bình luận này.");
+        throw scopeError("Không có quyền xóa bình luận này.");
       }
 
       await db.delete(schema.videoComments).where(eq(schema.videoComments.id, args.commentId));
