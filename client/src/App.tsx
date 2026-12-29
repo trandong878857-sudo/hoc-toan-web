@@ -5914,6 +5914,8 @@ function TeacherAssistant({ open, onClose }: { open: boolean; onClose: () => voi
 type TeacherSummary = {
   courses: number;
   bankTotal: number;
+  videoCardCount?: number;
+  videoClipCount?: number;
   matrices: number; exams: number; pendingOrders: number;
   openFeedbackCount?: number;
 };
@@ -6011,7 +6013,7 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
     { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
   { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
     { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
-    { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", icon: navIcons.video },
+    { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", badge: s.videoCardCount ? `${s.videoCardCount} thẻ (${s.videoClipCount ?? s.videoCardCount} tệp)` : undefined, icon: navIcons.video },
     { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal.toLocaleString("vi-VN")} câu` : undefined, icon: navIcons.questions },
     { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
     { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
@@ -6731,7 +6733,7 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const ownerPendingShowroomCount = useOwnerPendingShowroomOrdersCountV35(Boolean(workspace.data?.isOwner));
   const bankShell = useQuery({ queryKey: ["question-bank"], queryFn: () => api.listQuestionBank({ search: "", limit: 0, offset: 0 }), enabled: teacherScope });
-  const siteShell = useQuery({ queryKey: ["site-content"], queryFn: () => siteApi.getSiteContent({}), enabled: Boolean(workspace.data?.isOwner), staleTime: 60_000 });
+  const siteShell = useQuery({ queryKey: ["site-content"], queryFn: () => siteApi.getSiteContent({}), enabled: teacherScope, staleTime: 60_000 });
   const feedbackShell = useQuery({ queryKey: ["admin-student-feedback", "shell-count"], queryFn: () => api.listStudentFeedback({ status: "open", category: "all", limit: 1, offset: 0 }), enabled: teacherScope, staleTime: 60_000 });
   // Đợt 2 (05/12): chỉ bankShell còn đọc .data (huy hiệu khung trái);
   // 2 query dưới chỉ để làm ấm cache cho tab Học sinh / Kho video (cùng
@@ -7224,9 +7226,12 @@ export function App() {
   // Tổng hợp bao quát cho 3 khung giáo viên từ đúng các nguồn dữ liệu thật
   // (workspace, ngân hàng đề, hồ sơ học sinh, kho video) — không số liệu giả.
   const teacherSummary: TeacherSummary = (() => {
+    const canonical = siteShell.data?.stats;
     return {
       courses: data.courses.length,
-      bankTotal: (data.isOwner ? siteShell.data?.stats.bankQuestionCount : undefined) ?? bankShell.data?.summary.canonicalApprovedCount ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
+      bankTotal: canonical?.bankQuestionCount ?? bankShell.data?.summary.canonicalApprovedCount ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
+      videoCardCount: canonical?.videoCardCount ?? canonical?.videoCount ?? 0,
+      videoClipCount: canonical?.videoClipCount ?? canonical?.videoCount ?? 0,
       matrices: bankShell.data?.matrices.length ?? 0,
       exams: bankShell.data?.exams.length ?? 0,
       pendingOrders: data.pendingOrders,

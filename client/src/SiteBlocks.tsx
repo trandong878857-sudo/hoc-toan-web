@@ -101,6 +101,14 @@ export type SiteStats = {
   questionCount: number;
   bankQuestionCount: number;
   videoCount: number;
+  videoCardCount?: number;
+  videoClipCount?: number;
+  casioCardCount?: number;
+  casioClipCount?: number;
+  casioTwinBothCount?: number;
+  kt2PassCount?: number;
+  kt1HoldCount?: number;
+  unauditedCount?: number;
   courseCount: number;
   graduationExamCount: number;
   vactExamCount: number;
@@ -324,8 +332,8 @@ export const SITE_BLOCK_DEFAULTS: Record<SiteBlockKey, string> = {
   heroTag: "Nền tảng Toán THPT thích ứng · Lớp 10–11–12 & V-ACT",
   heroTitle: "Luyện đề Toán THPT chuẩn trường & ĐGNL — AI sửa lỗi sai, tích hợp Casio 580/880.",
   heroIntro:
-    "Kho 24.000+ câu hỏi & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.",
-  feature1Title: "Luyện đề thích ứng 24.000+ câu",
+    "Kho câu hỏi chuẩn hóa & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.",
+  feature1Title: "Luyện đề thích ứng kho câu chuẩn hóa",
   feature1Text:
     "Đề thật các trường THPT, thi thử Tốt nghiệp & V-ACT đã qua kiểm duyệt — chấm điểm tự động, lọc đúng khối lớp và chỉ rõ lỗ hổng kiến thức.",
   feature2Title: "Gia sư AI Hỏi liền & Casio 580/880",

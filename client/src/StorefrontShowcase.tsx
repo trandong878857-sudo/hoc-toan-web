@@ -12,6 +12,7 @@ import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup } from "./ex
 import { isNativeApp } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
 import { useStorefrontUiConfigV35 } from "./storefrontUiConfigV35";
+import { useSiteContent } from "./SiteBlocks";
 import { buildCourseSharePath, isCourseShareEnabledClientW7 } from "./sharedFrameRoute";
 import { formatActionError, toast } from "./Toast";
 import { useEscapeDismiss } from "./useEscapeDismiss";
@@ -278,6 +279,8 @@ export function StorefrontShowcase({
 }) {
   const compliance = usePublicComplianceConfig();
   const uiCfg = useStorefrontUiConfigV35().data;
+  const siteContent = useSiteContent();
+  const canonicalStats = siteContent.data?.stats;
   const commerceMode = compliance.data?.commerceMode ?? "review";
   const isReviewMode = commerceMode === "review";
   const native = isNativeApp();
@@ -980,23 +983,47 @@ export function StorefrontShowcase({
                 "Học bài bản Toán 10, 11, 12 để đạt điểm cao trên trường, hoặc luyện trực tiếp Đề thi thử Tốt nghiệp các Trường & Sở năm học 2026–2027 (cập nhật liên tục suốt mùa thi), 20 Đề Đánh giá năng lực ĐHQG TP.HCM (V-ACT), Đề Toán ĐH Sư phạm TP.HCM (H-SCA) và Digital SAT Math. Câu dễ có lời giải ngắn đọc hiểu ngay; câu hay gài bẫy có video thầy giảng từng bước."}
             </p>
 
-            {/* 4 Con số thật đã kiểm chứng trên hệ thống (đồng bộ trực tiếp với CMS Preview) */}
-            <div className="sr-stat-strip">
-              <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#059669" }}>{uiCfg?.stat1Num?.trim() || "130 Bài học"}</div>
-                <div className="sr-stat-lbl">{uiCfg?.stat1Label?.trim() || "Đủ bài học Toán 10, 11, 12"}</div>
+            {/* 4 Con số thật đã kiểm chứng trên hệ thống (đồng bộ 1 nguồn getCanonicalPlatformCounts) */}
+            <div className="sr-stat-strip" data-canonical-hero-stats="true">
+              <div className="sr-stat-box" data-canonical-stat="bank">
+                <div className="sr-stat-num" style={{ color: "#059669" }}>
+                  {canonicalStats
+                    ? `${canonicalStats.bankQuestionCount.toLocaleString("vi-VN")} câu hỏi`
+                    : siteContent.isPending
+                      ? "Đang đồng bộ…"
+                      : (uiCfg?.stat1Num?.trim() || "Ngân hàng chuẩn hóa")}
+                </div>
+                <div className="sr-stat-lbl">{uiCfg?.stat1Label?.trim() || "Ngân hàng câu hỏi Toán 10–11–12"}</div>
               </div>
-              <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#2563eb" }}>{uiCfg?.stat2Num?.trim() || "Đề 2026–27"}</div>
-                <div className="sr-stat-lbl">{uiCfg?.stat2Label?.trim() || "Trường & Sở thêm liên tục"}</div>
+              <div className="sr-stat-box" data-canonical-stat="exam">
+                <div className="sr-stat-num" style={{ color: "#2563eb" }}>
+                  {canonicalStats
+                    ? `${canonicalStats.examCount.toLocaleString("vi-VN")} đề thi`
+                    : siteContent.isPending
+                      ? "Đang đồng bộ…"
+                      : (uiCfg?.stat2Num?.trim() || "Đề 2026–27")}
+                </div>
+                <div className="sr-stat-lbl">{uiCfg?.stat2Label?.trim() || "Trường, Sở, TN THPT & V-ACT"}</div>
               </div>
-              <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#4f46e5" }}>{uiCfg?.stat3Num?.trim() || "134 Video"}</div>
-                <div className="sr-stat-lbl">{uiCfg?.stat3Label?.trim() || "Giải kỹ 20 đề ĐHQG TP.HCM"}</div>
+              <div className="sr-stat-box" data-canonical-stat="video">
+                <div className="sr-stat-num" style={{ color: "#4f46e5" }}>
+                  {canonicalStats
+                    ? `${(canonicalStats.videoCardCount ?? canonicalStats.videoCount).toLocaleString("vi-VN")} thẻ (${(canonicalStats.videoClipCount ?? canonicalStats.videoCount).toLocaleString("vi-VN")} tệp)`
+                    : siteContent.isPending
+                      ? "Đang đồng bộ…"
+                      : (uiCfg?.stat3Num?.trim() || "Video bài giải")}
+                </div>
+                <div className="sr-stat-lbl">{uiCfg?.stat3Label?.trim() || "Video bài giảng & bài giải"}</div>
               </div>
-              <div className="sr-stat-box">
-                <div className="sr-stat-num" style={{ color: "#7c3aed" }}>{uiCfg?.stat4Num?.trim() || "46 Mẹo Casio"}</div>
-                <div className="sr-stat-lbl">{uiCfg?.stat4Label?.trim() || "Mẹo bấm máy Casio 580 & 880"}</div>
+              <div className="sr-stat-box" data-canonical-stat="casio">
+                <div className="sr-stat-num" style={{ color: "#7c3aed" }}>
+                  {canonicalStats
+                    ? `${(canonicalStats.casioCardCount ?? 0).toLocaleString("vi-VN")} thẻ đôi (${(canonicalStats.casioClipCount ?? 0).toLocaleString("vi-VN")} tệp)`
+                    : siteContent.isPending
+                      ? "Đang đồng bộ…"
+                      : (uiCfg?.stat4Num?.trim() || "Casio 580 & 880")}
+                </div>
+                <div className="sr-stat-lbl">{uiCfg?.stat4Label?.trim() || "Bấm máy Casio 580 & 880"}</div>
               </div>
             </div>
             <div

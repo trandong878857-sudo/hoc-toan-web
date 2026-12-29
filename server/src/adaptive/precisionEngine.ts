@@ -555,6 +555,7 @@ export function resolveExamGradeAndScope(opts: {
   knowledgeCodes?: string[];
   prompts?: string[];
 }): ResolvedExamGradeScope {
+  const titleFold = stripDiacriticsLower(opts.title);
   const header = stripDiacriticsLower(`${opts.examType} ${opts.title}`);
   const isVact = isVactExamContent(opts.title, opts.examType);
   const termFromContent = inferExamTermFromContent(opts.title, opts.examType);
@@ -586,6 +587,31 @@ export function resolveExamGradeAndScope(opts: {
     }
   }
 
+  // K5-3: Nếu tiêu đề ghi rõ Toán 10 / Toán 11 (và không nhắc 12 / V-ACT / TN THPT trong tiêu đề),
+  // đồng bộ badge khối theo đúng nguồn tiêu đề/grade — tránh lỗi đề Toán 11 mang nhầm badge Toán 12
+  // do exam_type cũ hoặc 1 câu liên kết lạc khối, đồng thời giữ maxGrade cho tường lửa học sinh.
+  const explicit11InTitle = EXPLICIT_GRADE11_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE10_RE.test(titleFold);
+  const explicit10InTitle = EXPLICIT_GRADE10_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE11_RE.test(titleFold);
+  const isTitleComprehensive12 = isVactExamContent(opts.title, "") || COMPREHENSIVE_GRADE12_RE.test(titleFold);
+  if (!isTitleComprehensive12 && explicit11InTitle) {
+    return {
+      grade: "11",
+      maxGrade: maxGradeCode("11", highestItemGrade),
+      isVact: false,
+      isComprehensive: isComprehensiveTitle,
+      term: term === "THPT" ? (termFromContent || "") : term,
+    };
+  }
+  if (!isTitleComprehensive12 && explicit10InTitle) {
+    return {
+      grade: "10",
+      maxGrade: maxGradeCode("10", highestItemGrade),
+      isVact: false,
+      isComprehensive: isComprehensiveTitle,
+      term: term === "THPT" ? (termFromContent || "") : term,
+    };
+  }
+
   // Bước 1: Khóa cứng từ tiêu đề / loại kỳ thi TRƯỚC KHI đếm bankGrades
   if (isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) {
     return {
@@ -608,7 +634,7 @@ export function resolveExamGradeAndScope(opts: {
     };
   }
 
-  // Bước 3: Kiểm tra tiêu đề chỉ rõ Lớp 11 hoặc Lớp 10
+  // Bước 3: Kiểm tra tiêu đề / loại kỳ thi chỉ rõ Lớp 11 hoặc Lớp 10
   const explicit11 = EXPLICIT_GRADE11_RE.test(header);
   const explicit10 = EXPLICIT_GRADE10_RE.test(header);
   let resolvedGrade: GradeCode | "" = "";

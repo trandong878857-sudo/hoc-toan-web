@@ -20,7 +20,7 @@ function readInitialViewMode(): ScoresViewMode {
 }
 
 function formatScore10(overallPercent: number | null): string {
-  if (overallPercent === null || !Number.isFinite(overallPercent)) return "Chưa có điểm";
+  if (overallPercent === null || !Number.isFinite(overallPercent)) return "Chưa có dữ liệu";
   return `${(overallPercent / 10).toFixed(2).replace(".", ",")}/10`;
 }
 
@@ -380,14 +380,15 @@ export function TeacherScoresDashboard() {
               <table className="scores-flat-table">
                 <thead>
                   <tr>
-                    <th>Học sinh · Trường &amp; Khối</th>
-                    <th>Lớp</th>
-                    <th>Điểm TB tổng hợp</th>
-                    <th>Điểm KT · Lượt luyện</th>
-                    <th>Video · Nhiệm vụ</th>
-                    <th>Chủ đề cần củng cố</th>
-                    <th>Hoạt động gần nhất</th>
-                    <th>Hồ sơ</th>
+                    <th className="scores-col-student">Học sinh · Trường &amp; Khối</th>
+                    <th className="scores-col-email">Email</th>
+                    <th className="scores-col-class">Lớp</th>
+                    <th className="scores-col-avg">Điểm TB tổng hợp</th>
+                    <th className="scores-col-attempts">Điểm KT · Lượt luyện</th>
+                    <th className="scores-col-progress">Video · Nhiệm vụ</th>
+                    <th className="scores-col-weak">Chủ đề cần củng cố</th>
+                    <th className="scores-col-activity">Hoạt động gần nhất</th>
+                    <th className="scores-col-action">Hồ sơ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -401,20 +402,27 @@ export function TeacherScoresDashboard() {
                         onClick={() => setSelectedStudentId(selectedStudentId === s.id ? null : s.id)}
                         style={{ cursor: "pointer" }}
                       >
-                        <td className="scores-email-cell">
+                        <td className="scores-col-student">
                           <div style={{ display: "grid", gap: 2 }}>
                             <strong>{s.name}</strong>
                             <small className="scores-student-sub" style={{ color: "var(--dim)" }}>
                               {[s.grade ? `Khối ${s.grade}` : "", s.schoolName, s.province]
                                 .filter(Boolean)
-                                .join(" · ") || s.email || "Chưa cập nhật trường"}
+                                .join(" · ") || "Chưa cập nhật trường"}
                             </small>
                           </div>
                         </td>
-                        <td>
+                        <td className="scores-col-email scores-email-cell">
+                          {s.email ? (
+                            <span>{s.email}</span>
+                          ) : (
+                            <small style={{ color: "var(--dim)" }}>Chưa có email</small>
+                          )}
+                        </td>
+                        <td className="scores-col-class">
                           <span className="bank-lesson-chip">{s.className || "Chưa xếp lớp"}</span>
                         </td>
-                        <td>
+                        <td className="scores-col-avg">
                           {(() => {
                             const submittedAvg = getSubmittedAveragePercentW8(s);
                             return (
@@ -431,17 +439,17 @@ export function TeacherScoresDashboard() {
                             );
                           })()}
                         </td>
-                        <td>
+                        <td className="scores-col-attempts">
                           <span>
                             <b>{s.scores.length}</b> bài KT · <b>{s.attempts.length}</b> lượt luyện
                           </span>
                         </td>
-                        <td>
+                        <td className="scores-col-progress">
                           <span>
                             🎬 {completedVids}/{s.videoProgress.length} · ✅ {doneTasks}/{s.tasks.length}
                           </span>
                         </td>
-                        <td>
+                        <td className="scores-col-weak">
                           {s.weakTopics.length > 0 ? (
                             <span title={s.weakTopics.map((w) => w.topic).join(", ")}>
                               {s.weakTopics[0]?.topic}
@@ -451,10 +459,10 @@ export function TeacherScoresDashboard() {
                             <small style={{ color: "var(--dim)" }}>Ổn định</small>
                           )}
                         </td>
-                        <td>
+                        <td className="scores-col-activity">
                           <small>{formatDateShort(s.lastLoginAt)}</small>
                         </td>
-                        <td>
+                        <td className="scores-col-action">
                           <button
                             type="button"
                             className="secondary bank-row-btn"

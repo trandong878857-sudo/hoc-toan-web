@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { signSolutionVideoStreamUrl } from "./commercialShowroomService";
+import { scoreTrueFalseMoet } from "./policy/moetScoring";
 
 export interface SqliteStatementLike {
   get: (...params: any[]) => any;
@@ -2209,11 +2210,10 @@ export function createLessonStudyPlayerActions(
             };
           });
           correct = rightCount === stmtCount;
-          // Chuẩn thang điểm bậc thang THPT 2025: 1 ý 10%, 2 ý 25%, 3 ý 50%, 4 ý 100%
-          const thptScale = [0, 0.1, 0.25, 0.5, 1.0];
+          // Chuẩn thang điểm bậc thang Bộ GD (1 ý: 0,1đ · 2 ý: 0,25đ · 3 ý: 0,5đ · 4 ý: 1,0đ)
           partialRatio =
             stmtCount === 4
-              ? (thptScale[Math.min(4, rightCount)] ?? 0)
+              ? scoreTrueFalseMoet(rightCount).ratio
               : rightCount / stmtCount;
           if (!correct) {
             const wrongLabels = statementResults

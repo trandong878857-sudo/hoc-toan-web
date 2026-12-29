@@ -202,9 +202,8 @@
 
 /* MỤC 09: Cột "Video giải" trực quan ngay trên bảng Ngân hàng câu hỏi */
 .bank-flat-table .bank-col-video {
-  width: 118px;
-  min-width: 108px;
-  white-space: nowrap;
+  width: 116px;
+  min-width: 112px;
 }
 .bank-video-cell-pill {
   display: inline-flex;

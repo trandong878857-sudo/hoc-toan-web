@@ -17,6 +17,10 @@ import {
   isApprovedBankQuestionRow,
 } from "./policy/approvedBankSql";
 import { normalizeCanonicalProvinceW4 } from "./policy/w4DataHygiene";
+import { getCanonicalPlatformCounts, replaceLegacyHardcodedBankCountText } from "./policy/canonicalCounts";
+import { gradeTrueFalseStatementsMoet } from "./policy/moetScoring";
+import { inferChuyenDeChapterKntt } from "./policy/dot5DataHygiene";
+import { validateQuestionTikz } from "./tikzValidator";
 import {
   getArchivedCourseIdsW2Db,
   loadSynthesizedCourseLessonsWhenLegacyEmptyDb,
@@ -4083,10 +4087,13 @@ function lessonNumberOf(title: string): number | null {
 }
 
 // Chương hiệu lực của một bài: ưu tiên chương giáo viên đã nhập; trống thì
-// suy theo số bài đối với ba khối SGK Kết nối tri thức; còn lại để trống.
+// nhận diện Chuyên đề SGK KNTT trước (tránh Bài 1 Chuyên đề rơi nhầm Chương I),
+// sau đó suy theo số bài đối với ba khối SGK Kết nối tri thức; còn lại để trống.
 function effectiveChapter(grade: string, title: string, storedChapter: string): string {
   const stored = storedChapter.trim();
   if (stored) return stored;
+  const chuyenDe = inferChuyenDeChapterKntt(grade, title);
+  if (chuyenDe) return chuyenDe;
   const number = lessonNumberOf(title);
   if (number === null) return "";
   const ranges = CHAPTER_LAST_LESSON[grade.trim()];
@@ -7339,8 +7346,7 @@ function parseAttemptOptionOrders(json: string): Map<number, number[]> {
 }
 
 // Điểm từng câu theo thang Bộ GD (đơn vị: phần trăm điểm — 25 = 0,25).
-// Đúng/Sai tính theo số ý đúng: 1 ý 10, 2 ý 25, 3 ý 50, 4 ý 100.
-const TRUE_FALSE_POINTS_HUNDREDTHS = [0, 10, 25, 50, 100];
+// Đúng/Sai tính theo số ý đúng qua MOET_TRUE_FALSE_POINTS_HUNDREDTHS: 1 ý 10, 2 ý 25, 3 ý 50, 4 ý 100.
 function maxPointsHundredthsFor(questionType: string): number {
   if (questionType === "multiple_choice") return 25;
   if (questionType === "true_false") return 100;
@@ -7365,19 +7371,15 @@ function gradeShareRow(row: ExamRowFull, order: number[], value: string): ShareA
         displayAnswer = order.length
           ? [0, 1, 2, 3].map((displayIndex) => pattern[order[displayIndex] ?? displayIndex] ?? "").join("")
           : pattern;
-        const picks = value.split(",").map((item) => item.trim().toLocaleUpperCase("vi"));
-        // Đếm số ý đúng theo thang Bộ GD: ý bỏ trống tính 0, các ý còn
-        // lại vẫn tính (không mất trắng cả câu khi thiếu 1 ý). `correct`
-        // giữ nguyên nghĩa cũ (đúng-trọn cả 4 ý) để phân tích chỗ yếu
-        // và hiển thị đúng/sai từng câu không đổi.
-        const originalPicks = [0, 1, 2, 3].map((originalIndex) => {
-          const displayIndex = order.length ? order.indexOf(originalIndex) : originalIndex;
-          return picks[displayIndex] ?? "";
+        // K5-4: Chấm lũy tiến chuẩn Bộ GD (1 ý: 0,1đ · 2 ý: 0,25đ · 3 ý: 0,5đ · 4 ý: 1,0đ)
+        const gradedTf = gradeTrueFalseStatementsMoet({
+          pattern,
+          studentValue: value,
+          optionOrder: order,
         });
-        const correctItems = originalPicks.filter((pick, index) => pick === pattern[index]).length;
-        pointsHundredths = TRUE_FALSE_POINTS_HUNDREDTHS[correctItems] ?? 0;
-        maxPointsHundredths = 100;
-        correct = picks.length === 4 && originalPicks.every((pick, index) => pick === pattern[index]);
+        pointsHundredths = gradedTf.pointsHundredths;
+        maxPointsHundredths = gradedTf.maxPointsHundredths;
+        correct = gradedTf.allCorrect;
       }
       displayExplanation = remapTrueFalseExplanation(displayExplanation, order);
     } else if (row.questionType === "multiple_choice") {
@@ -9640,8 +9642,8 @@ const SITE_CONTENT_DEFAULTS: Array<{ key: string; value: string; visible: boolea
   { key: "navPricing", value: "Bảng giá", visible: true },
   { key: "heroTag", value: "Nền tảng Toán THPT thích ứng · Lớp 10–11–12 & V-ACT", visible: true },
   { key: "heroTitle", value: "Luyện đề Toán THPT chuẩn trường & ĐGNL — AI sửa lỗi sai, tích hợp Casio 580/880.", visible: true },
-  { key: "heroIntro", value: "Kho 24.000+ câu hỏi & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.", visible: true },
-  { key: "feature1Title", value: "Luyện đề thích ứng 24.000+ câu", visible: true },
+  { key: "heroIntro", value: "Kho câu hỏi chuẩn KT2 & đề thật các trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền (chụp ảnh/giọng nói), Máy tính Casio ảo ngay trong phòng thi và lộ trình 90 giây mỗi ngày.", visible: true },
+  { key: "feature1Title", value: "Luyện đề thích ứng kho câu hỏi chuẩn KT2", visible: true },
   { key: "feature1Text", value: "Đề thật các trường THPT, thi thử Tốt nghiệp & V-ACT đã qua kiểm duyệt — chấm điểm tự động, lọc đúng khối lớp và chỉ rõ lỗ hổng kiến thức.", visible: true },
   { key: "feature2Title", value: "Gia sư AI Hỏi liền & Casio 580/880", visible: true },
   { key: "feature2Text", value: "Chụp ảnh bài tập hoặc hỏi bằng giọng nói để AI giảng chậm từng bước; bấm máy tính Casio fx-580VN X & fx-880BTG ngay trên cùng màn hình.", visible: true },
@@ -10053,13 +10055,33 @@ async function bulkUpdateBankQuestionsImpl(
   const allowed = rows.filter((row) => acting.isOwner || row.ownerId === acting.teacherId);
   let toChange: Row[] = [];
   if (args.action === "approve") {
-    // Cùng cổng hình dạng như duyệt từng câu qua saveBankQuestion: câu
-    // nháp chưa đủ phương án/đáp án hoặc công thức hỏng thì bỏ qua.
-    toChange = allowed.filter((row) => row.status === "draft" && gateBankShape({
-      grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level,
-      promptTex: row.promptTex, options: safeStringArray(row.optionsJson),
-      answerTex: row.answerTex, explanationTex: row.explanationTex,
-    }).ok);
+    // Cùng cổng hình dạng như duyệt từng câu qua saveBankQuestion + cổng TikZ Validator (K5-4):
+    // câu nháp chưa đủ phương án/đáp án, công thức hỏng hoặc có khối TikZ lỗi thì bỏ qua và giữ needs_review.
+    toChange = allowed.filter((row) => {
+      if (row.status !== "draft") return false;
+      const opts = safeStringArray(row.optionsJson);
+      if (!gateBankShape({
+        grade: row.grade, lesson: row.lesson, questionType: row.questionType, level: row.level,
+        promptTex: row.promptTex, options: opts,
+        answerTex: row.answerTex, explanationTex: row.explanationTex,
+      }).ok) {
+        return false;
+      }
+      const tikzRes = validateQuestionTikz({
+        promptTex: row.promptTex,
+        sharedStemTex: (row as { sharedStemTex?: string | null }).sharedStemTex ?? "",
+        options: opts,
+        explanationTex: row.explanationTex,
+      });
+      if (tikzRes.status === "needs_review") {
+        try {
+          const nextTags = /\bneeds_review\b/i.test(row.tags) ? row.tags : (row.tags.trim() ? `${row.tags.trim()}, needs_review` : "needs_review");
+          db.run(sql`UPDATE bank_questions SET audit_count = 1, tags = ${nextTags} WHERE id = ${row.id}`);
+        } catch {}
+        return false;
+      }
+      return true;
+    });
   } else if (args.action === "public" || args.action === "private") {
     // Chỉ câu hoàn thiện (đã duyệt) mới đổi công khai/riêng tư; nháp skipped.
     toChange = allowed.filter((row) => row.status === "approved" && row.visibility !== args.action);
@@ -16051,17 +16073,55 @@ export const Actions = {
       if (args.questionType) whereConds.push(eq(schema.bankQuestions.questionType, args.questionType));
       if (args.level) whereConds.push(eq(schema.bankQuestions.level, args.level));
       if (args.grade) whereConds.push(eq(schema.bankQuestions.grade, args.grade));
-      if (args.lesson) whereConds.push(eq(schema.bankQuestions.lesson, args.lesson));
+      const hasLessonIdCol = (() => {
+        try {
+          return db.all<{ name: string }>(sql`PRAGMA table_info(bank_questions)`).some((c) => c.name === "lesson_id");
+        } catch {
+          return false;
+        }
+      })();
+      if (args.lesson) {
+        const matchedLessonIds = lessonCatalog
+          .filter((l) => l.title === args.lesson && (!args.grade || l.grade === args.grade))
+          .map((l) => l.id);
+        if (hasLessonIdCol && matchedLessonIds.length > 0) {
+          whereConds.push(
+            or(
+              eq(schema.bankQuestions.lesson, args.lesson),
+              sql`lesson_id IN (${sql.join(matchedLessonIds.map((id) => sql`${id}`), sql`, `)})`,
+            )!,
+          );
+        } else {
+          whereConds.push(eq(schema.bankQuestions.lesson, args.lesson));
+        }
+      }
       if (args.chapter) {
-        const chapterPairs = distinctGradeLessons.filter(
-          (gl) => (chapterByLesson.get(`${gl.grade}\u0000${gl.lesson}`) ?? "") === args.chapter,
+        const targetChapterFold = foldText(args.chapter);
+        const chapterLessons = lessonCatalog.filter(
+          (l) =>
+            (!args.grade || l.grade === args.grade) &&
+            foldText(effectiveChapter(l.grade, l.title, l.chapter)) === targetChapterFold,
         );
-        if (chapterPairs.length === 0) {
+        const chapterPairs = distinctGradeLessons.filter(
+          (gl) =>
+            foldText(chapterByLesson.get(`${gl.grade}\u0000${gl.lesson}`) ?? effectiveChapter(gl.grade, gl.lesson, "")) === targetChapterFold,
+        );
+        const chapterConds: Array<ReturnType<typeof sql> | ReturnType<typeof and>> = [];
+        for (const gl of chapterPairs) {
+          chapterConds.push(and(eq(schema.bankQuestions.grade, gl.grade), eq(schema.bankQuestions.lesson, gl.lesson))!);
+        }
+        for (const cl of chapterLessons) {
+          chapterConds.push(and(eq(schema.bankQuestions.grade, cl.grade), eq(schema.bankQuestions.lesson, cl.title))!);
+        }
+        if (hasLessonIdCol && chapterLessons.length > 0) {
+          chapterConds.push(
+            sql`lesson_id IN (${sql.join(chapterLessons.map((l) => sql`${l.id}`), sql`, `)})`,
+          );
+        }
+        if (chapterConds.length === 0) {
           whereConds.push(sql`1 = 0`);
         } else {
-          whereConds.push(
-            or(...chapterPairs.map((gl) => and(eq(schema.bankQuestions.grade, gl.grade), eq(schema.bankQuestions.lesson, gl.lesson))))!,
-          );
+          whereConds.push(or(...chapterConds)!);
         }
       }
       if (args.status) whereConds.push(eq(schema.bankQuestions.status, args.status));
@@ -16297,8 +16357,17 @@ export const Actions = {
         if (!item) return [];
         const shape: BankShape = { grade: item.grade, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: item.promptTex, options: safeStringArray(item.optionsJson), answerTex: item.answerTex, explanationTex: item.explanationTex };
         const shapeIssue = validateBankQuestion(shape, catalogKeys)[0];
+        const tikzCheck = validateQuestionTikz({
+          promptTex: item.promptTex,
+          sharedStemTex: item.sharedStemTex ?? "",
+          options: shape.options,
+          explanationTex: item.explanationTex,
+        });
+        const tikzIssueDetail = tikzCheck.status === "needs_review"
+          ? `[TikZ needs_review] ${tikzCheck.issues[0]?.detail ?? "Hình TikZ bị lỗi hoặc không dựng được SVG."}`
+          : null;
         const otherDuplicateId = duplicateOf.get(id);
-        const consistencyIssue = shapeIssue?.detail ?? (otherDuplicateId !== undefined ? `Nội dung đề trùng với câu #${otherDuplicateId} — hãy kiểm tra và xóa hoặc gộp một trong hai câu.` : null);
+        const consistencyIssue = shapeIssue?.detail ?? tikzIssueDetail ?? (otherDuplicateId !== undefined ? `Nội dung đề trùng với câu #${otherDuplicateId} — hãy kiểm tra và xóa hoặc gộp một trong hai câu.` : null);
         const stat = attemptStats.get(id) ?? { attempts: 0, correct: 0 };
         const correctRate = stat.attempts > 0 ? Math.round((stat.correct / stat.attempts) * 10000) / 10000 : null;
         const difficultyFlag: "too_easy" | "too_hard" | null = stat.attempts >= 10 && correctRate !== null ? (correctRate > 0.95 ? "too_easy" : correctRate < 0.2 ? "too_hard" : null) : null;
@@ -16496,27 +16565,16 @@ export const Actions = {
     // không tự sửa/xóa — luồng nhập bản nháp (MultiDraftReview) gọi
     // chính action này cho từng câu nên cũng nhận được danh sách này để
     // hiện ngay lúc nhập.
-    response: z.object({ id: z.number(), consistencyIssues: z.array(consistencyIssueResponseSchema) }),
+    response: z.object({
+      id: z.number(),
+      consistencyIssues: z.array(consistencyIssueResponseSchema),
+      tikzStatus: z.enum(["no_tikz", "pass", "needs_review"]).optional(),
+    }),
     async handler(ctx, args) {
       const acting = await resolveActingTeacher(ctx, args);
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
       ensureBankAuditTierColumnsW7Db(db);
-      const persistAuditTierW7 = (savedQuestionId: number) => {
-        try {
-          if (acting.isOwner && args.auditCount !== undefined) {
-            db.run(sql`UPDATE bank_questions SET audit_count = ${args.auditCount} WHERE id = ${savedQuestionId}`);
-          }
-          if (args.tierCode !== undefined) {
-            const cleanTier = args.tierCode && args.tierCode.trim() ? args.tierCode.trim() : null;
-            db.run(sql`UPDATE bank_questions SET tier_code = ${cleanTier} WHERE id = ${savedQuestionId}`);
-          }
-          if (args.tierMetaJson !== undefined) {
-            const cleanMeta = args.tierMetaJson && args.tierMetaJson.trim() ? args.tierMetaJson.trim() : null;
-            db.run(sql`UPDATE bank_questions SET tier_meta_json = ${cleanMeta} WHERE id = ${savedQuestionId}`);
-          }
-        } catch {}
-      };
       if (!args.id && args.externalCode) {
         const [existingByCode] = await db.select({ id: schema.bankQuestions.id, ownerId: schema.bankQuestions.ownerId })
           .from(schema.bankQuestions).where(eq(schema.bankQuestions.externalCode, args.externalCode)).limit(1);
@@ -16570,8 +16628,49 @@ export const Actions = {
       storedAnswer = cleanedSave.answerTex;
       const saveIssues = validateBankQuestion(cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`])).filter((issue) => !issue.fixable);
       if (saveIssues.length) throw new Error(saveIssues[0]?.detail ?? "Câu hỏi chưa đủ hình dạng chuẩn.");
+
+      // K5-4: Kiểm định TikZ nghiêm ngặt — câu có khối TikZ lỗi KHÔNG được cấp PASS (KT2):
+      // bắt buộc hạ xuống audit_count = 1 (HOLD) và gắn thẻ needs_review.
+      const tikzAudit = validateQuestionTikz({
+        promptTex: cleanedSave.promptTex,
+        sharedStemTex: args.sharedStemTex ?? "",
+        options: storedOptions,
+        explanationTex: cleanedSave.explanationTex,
+      });
+      const tikzNeedsReview = tikzAudit.status === "needs_review";
+      const effectiveTags = tikzNeedsReview
+        ? (/\bneeds_review\b/i.test(args.tags) ? args.tags : (args.tags.trim() ? `${args.tags.trim()}, needs_review` : "needs_review"))
+        : args.tags;
+
+      const persistAuditTierW7 = (savedQuestionId: number) => {
+        try {
+          if (tikzNeedsReview) {
+            db.run(sql`UPDATE bank_questions SET audit_count = 1 WHERE id = ${savedQuestionId}`);
+          } else if (acting.isOwner && args.auditCount !== undefined) {
+            db.run(sql`UPDATE bank_questions SET audit_count = ${args.auditCount} WHERE id = ${savedQuestionId}`);
+          }
+          if (args.tierCode !== undefined) {
+            const cleanTier = args.tierCode && args.tierCode.trim() ? args.tierCode.trim() : null;
+            db.run(sql`UPDATE bank_questions SET tier_code = ${cleanTier} WHERE id = ${savedQuestionId}`);
+          }
+          if (args.tierMetaJson !== undefined) {
+            const cleanMeta = args.tierMetaJson && args.tierMetaJson.trim() ? args.tierMetaJson.trim() : null;
+            db.run(sql`UPDATE bank_questions SET tier_meta_json = ${cleanMeta} WHERE id = ${savedQuestionId}`);
+          }
+          // K5-3: Đồng bộ khóa lesson_id nếu cột đã tồn tại trên bảng bank_questions
+          const cols = db.all<{ name: string }>(sql`PRAGMA table_info(bank_questions)`);
+          if (cols.some((c) => c.name === "lesson_id")) {
+            db.run(sql`UPDATE bank_questions SET lesson_id = ${catalogLesson.id} WHERE id = ${savedQuestionId}`);
+          }
+        } catch {}
+      };
+      const appendTikzIssues = (savedId: number, issues: ConsistencyIssueResponse[]): ConsistencyIssueResponse[] =>
+        tikzNeedsReview
+          ? [...issues, ...tikzAudit.issues.map((i) => ({ id: savedId, detail: `[needs_review · ${i.code}] ${i.detail}` }))]
+          : issues;
+
       const status = args.status ?? (args.id ? undefined : "approved");
-      const values = { grade: args.grade, lesson: args.lesson, questionType: args.questionType, level: args.level, promptTex: cleanedSave.promptTex, optionsJson: JSON.stringify(storedOptions), answerTex: storedAnswer, explanationTex: cleanedSave.explanationTex, tags: args.tags, updatedAt: new Date(), ...(status ? { status } : {}), ...(args.visibility ? { visibility: args.visibility } : {}), ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}), ...(args.hasCasioGuide !== undefined ? { hasCasioGuide: args.hasCasioGuide } : {}), ...(args.casioSkillCode !== undefined ? { casioSkillCode: args.casioSkillCode } : {}), ...(args.storefrontFeatured !== undefined ? { storefrontFeatured: args.storefrontFeatured } : {}), ...(args.certaintyLevel !== undefined ? { certaintyLevel: args.certaintyLevel } : {}), ...(args.disclaimerShort !== undefined ? { disclaimerShort: args.disclaimerShort } : {}), ...(args.disclaimerTex !== undefined ? { disclaimerTex: args.disclaimerTex } : {}), ...(args.externalCode !== undefined ? { externalCode: args.externalCode } : {}), ...(args.casioSkillCodes !== undefined ? { casioSkillCodes: serializeCasioSkillCodes(args.casioSkillCodes) } : {}) };
+      const values = { grade: args.grade, lesson: args.lesson, questionType: args.questionType, level: args.level, promptTex: cleanedSave.promptTex, optionsJson: JSON.stringify(storedOptions), answerTex: storedAnswer, explanationTex: cleanedSave.explanationTex, tags: effectiveTags, updatedAt: new Date(), ...(status ? { status } : {}), ...(args.visibility ? { visibility: args.visibility } : {}), ...(args.sharedStemTex !== undefined ? { sharedStemTex: args.sharedStemTex } : {}), ...(args.hasCasioGuide !== undefined ? { hasCasioGuide: args.hasCasioGuide } : {}), ...(args.casioSkillCode !== undefined ? { casioSkillCode: args.casioSkillCode } : {}), ...(args.storefrontFeatured !== undefined ? { storefrontFeatured: args.storefrontFeatured } : {}), ...(args.certaintyLevel !== undefined ? { certaintyLevel: args.certaintyLevel } : {}), ...(args.disclaimerShort !== undefined ? { disclaimerShort: args.disclaimerShort } : {}), ...(args.disclaimerTex !== undefined ? { disclaimerTex: args.disclaimerTex } : {}), ...(args.externalCode !== undefined ? { externalCode: args.externalCode } : {}), ...(args.casioSkillCodes !== undefined ? { casioSkillCodes: serializeCasioSkillCodes(args.casioSkillCodes) } : {}) };
       if (args.id) {
         const [previousRow] = await db.select({ ownerId: schema.bankQuestions.ownerId, status: schema.bankQuestions.status, visibility: schema.bankQuestions.visibility }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
         // Copy-on-write: giáo viên sửa câu kho chung (đã duyệt + công
@@ -16580,10 +16679,11 @@ export const Actions = {
           assertBankQuestionReadable(previousRow, acting);
           const [copy] = await db.insert(schema.bankQuestions).values({ ...values, status: status ?? "approved", visibility: args.visibility ?? "private", ownerId: acting.teacherId }).returning({ id: schema.bankQuestions.id });
           if (!copy) throw new Error("Không thể sao chép câu hỏi kho chung.");
+          persistAuditTierW7(copy.id);
           await logTeacherWork(ctx, "Sao chép câu kho chung về ngân hàng của mình", `${args.grade} · ${args.lesson}`, acting.teacherId);
           ctx.invalidateQueries();
-          const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, copy.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
-          return { id: copy.id, consistencyIssues };
+          const consistencyIssues = appendTikzIssues(copy.id, await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, copy.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`])));
+          return { id: copy.id, consistencyIssues, tikzStatus: tikzAudit.status };
         }
         assertRowOwnerOrAdmin(previousRow, acting);
         const [previous] = await db.select({ promptTex: schema.bankQuestions.promptTex, optionsJson: schema.bankQuestions.optionsJson, answerTex: schema.bankQuestions.answerTex, explanationTex: schema.bankQuestions.explanationTex }).from(schema.bankQuestions).where(eq(schema.bankQuestions.id, args.id)).limit(1);
@@ -16592,16 +16692,16 @@ export const Actions = {
         if (previous) await cleanupBankImages(ctx, bankImageUrlsIn([previous.promptTex, previous.optionsJson, previous.answerTex, previous.explanationTex]));
         await logTeacherWork(ctx, "Sửa câu hỏi ngân hàng", `${args.grade} · ${args.lesson}`, acting.teacherId);
         ctx.invalidateQueries();
-        const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, args.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
-        return { id: args.id, consistencyIssues };
+        const consistencyIssues = appendTikzIssues(args.id, await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, args.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`])));
+        return { id: args.id, consistencyIssues, tikzStatus: tikzAudit.status };
       }
       const [inserted] = await db.insert(schema.bankQuestions).values({ ...values, visibility: args.visibility ?? "public", ownerId: acting.teacherId }).returning({ id: schema.bankQuestions.id });
       if (!inserted) throw new Error("Không thể lưu câu hỏi.");
       persistAuditTierW7(inserted.id);
       await logTeacherWork(ctx, values.status === "draft" ? "Thêm câu hỏi nháp" : "Thêm câu hỏi đã duyệt", `${args.grade} · ${args.lesson}`, acting.teacherId);
       ctx.invalidateQueries();
-      const consistencyIssues = await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, inserted.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`]));
-      return { id: inserted.id, consistencyIssues };
+      const consistencyIssues = appendTikzIssues(inserted.id, await reportConsistencyIssuesForBankQuestion(ctx, acting.teacherId, inserted.id, cleanedSave, new Set([`${args.grade}\u0000${args.lesson}`])));
+      return { id: inserted.id, consistencyIssues, tikzStatus: tikzAudit.status };
     },
   }),
 
@@ -17518,17 +17618,15 @@ export const Actions = {
               displayAnswer = order.length
                 ? [0, 1, 2, 3].map((displayIndex) => pattern[order[displayIndex] ?? displayIndex] ?? "").join("")
                 : pattern;
-              const picks = value.split(",").map((item) => item.trim().toLocaleUpperCase("vi"));
-              // Đếm số ý đúng theo thang Bộ GD (ý bỏ trống tính 0, các
-              // ý còn lại vẫn tính); `correct` giữ nghĩa đúng-trọn 4 ý.
-              const originalPicks = [0, 1, 2, 3].map((originalIndex) => {
-                const displayIndex = order.length ? order.indexOf(originalIndex) : originalIndex;
-                return picks[displayIndex] ?? "";
+              // K5-4: Chấm lũy tiến chuẩn Bộ GD (1 ý: 0,1đ · 2 ý: 0,25đ · 3 ý: 0,5đ · 4 ý: 1,0đ)
+              const gradedTf = gradeTrueFalseStatementsMoet({
+                pattern,
+                studentValue: value,
+                optionOrder: order,
               });
-              const correctItems = originalPicks.filter((pick, index) => pick === pattern[index]).length;
-              pointsHundredths = TRUE_FALSE_POINTS_HUNDREDTHS[correctItems] ?? 0;
-              maxPointsHundredths = 100;
-              correct = picks.length === 4 && originalPicks.every((pick, index) => pick === pattern[index]);
+              pointsHundredths = gradedTf.pointsHundredths;
+              maxPointsHundredths = gradedTf.maxPointsHundredths;
+              correct = gradedTf.allCorrect;
             }
             displayExplanation = remapTrueFalseExplanation(displayExplanation, order);
           } else if (row.questionType === "multiple_choice") {
@@ -21811,31 +21909,15 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       ensureLibraryVisibilitySchema(db);
-      const exams = await db.select({ id: schema.libraryExams.id, examType: schema.libraryExams.examType }).from(schema.libraryExams).where(isApprovedPublicLibraryExamCond());
-      const byTypeMap = new Map<string, number>();
-      for (const exam of exams) byTypeMap.set(exam.examType, (byTypeMap.get(exam.examType) ?? 0) + 1);
-      const byType = [...byTypeMap.entries()].map(([examType, examCount]) => ({ examType, examCount })).sort((a, b) => b.examCount - a.examCount);
-      const examIds = exams.map((exam) => exam.id);
-      let questionCount = 0;
-      let explainedQuestionCount = 0;
-      let fullyExplainedExamCount = 0;
-      if (examIds.length) {
-        const questions = await db.select({ examId: schema.libraryExamQuestions.examId, explanationTex: schema.libraryExamQuestions.explanationTex }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, examIds));
-        const perExam = new Map<number, { total: number; explained: number }>();
-        for (const question of questions) {
-          const slot = perExam.get(question.examId) ?? { total: 0, explained: 0 };
-          slot.total += 1;
-          if (question.explanationTex.trim() !== "") slot.explained += 1;
-          perExam.set(question.examId, slot);
-        }
-        questionCount = questions.length;
-        for (const slot of perExam.values()) {
-          explainedQuestionCount += slot.explained;
-          if (slot.total > 0 && slot.explained === slot.total) fullyExplainedExamCount += 1;
-        }
-      }
-      const bankQuestionCount = countCanonicalApprovedBankQuestionsDb(db);
-      return { examCount: exams.length, questionCount, bankQuestionCount, fullyExplainedExamCount, explainedQuestionCount, byType };
+      const canonical = getCanonicalPlatformCounts(db);
+      return {
+        examCount: canonical.examCount,
+        questionCount: canonical.examQuestionCount,
+        bankQuestionCount: canonical.bankQuestionCount,
+        fullyExplainedExamCount: canonical.fullyExplainedExamCount,
+        explainedQuestionCount: canonical.explainedQuestionCount,
+        byType: canonical.examsByType,
+      };
     },
   }),
 
@@ -21853,18 +21935,35 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         examCount: z.number(), questionCount: z.number(), bankQuestionCount: z.number(),
         videoCount: z.number(), courseCount: z.number(),
         graduationExamCount: z.number(), vactExamCount: z.number(), hscaExamCount: z.number(),
+        videoCardCount: z.number().optional(),
+        videoClipCount: z.number().optional(),
+        casioCardCount: z.number().optional(),
+        casioClipCount: z.number().optional(),
+        casioTwinBothCount: z.number().optional(),
+        kt2PassCount: z.number().optional(),
+        kt1HoldCount: z.number().optional(),
+        unauditedCount: z.number().optional(),
       }),
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const isOwnerViewer = ctx.viewer?.isOwner === true;
+      ensureLibraryVisibilitySchema(db);
+      ensureCasioSkillsSchema(db);
+      const canonical = getCanonicalPlatformCounts(db);
+
       const blockRows = await db.select().from(schema.siteContent);
       const blockByKey = new Map(blockRows.map((row) => [row.key, row]));
       // Khách không nhận giá trị khối đang ẩn (visible=false) và không
-      // nhận key lạ ngoài 8 khối mặt tiền; admin vẫn nhận đủ để sửa.
+      // nhận key lạ ngoài các khối mặt tiền; admin vẫn nhận đủ để sửa.
       const blocks = SITE_CONTENT_DEFAULTS.map((fallback) => {
         const row = blockByKey.get(fallback.key);
-        const block = row ? { key: row.key, value: row.value, visible: row.visible } : { ...fallback };
+        const rawBlock = row ? { key: row.key, value: row.value, visible: row.visible } : { ...fallback };
+        const cleanVal =
+          rawBlock.key === "heroIntro" || rawBlock.key === "feature1Title"
+            ? replaceLegacyHardcodedBankCountText(rawBlock.value, canonical.bankQuestionCount)
+            : rawBlock.value;
+        const block = { ...rawBlock, value: cleanVal };
         return isOwnerViewer || block.visible ? block : { ...block, value: "" };
       });
       if (isOwnerViewer) {
@@ -21883,33 +21982,26 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         .orderBy(desc(schema.siteNews.publishedAt), desc(schema.siteNews.id));
       // Tin công khai bắt buộc có nguồn + link nguồn http(s).
       const newsRows = newsRowsAll.filter((row) => row.source.trim() && /^https?:\/\//i.test(row.sourceUrl.trim()));
-      // Số liệu tự đếm thật, đúng phần khách xem được: đề thư viện đã
-      // xuất bản + câu của các đề đó, câu ngân hàng đã duyệt + công
-      // khai, khóa đã xuất bản, video bài học trong khóa đã xuất bản
-      // cộng video chữa bài công khai (cả hai đều phải có file/link).
-      ensureLibraryVisibilitySchema(db);
-      const publishedExams = await db.select({ title: schema.libraryExams.title, examType: schema.libraryExams.examType, inferredTerm: schema.libraryExams.inferredTerm })
-        .from(schema.libraryExams).where(isApprovedPublicLibraryExamCond());
-      const [libraryQuestions] = await db.select({ c: count() }).from(schema.libraryExamQuestions)
-        .innerJoin(schema.libraryExams, eq(schema.libraryExamQuestions.examId, schema.libraryExams.id))
-        .where(isApprovedPublicLibraryExamCond());
-      const bankQuestionCount = countCanonicalApprovedBankQuestionsDb(db);
-      const [publishedCourses] = await db.select({ c: count() }).from(schema.courses)
-        .where(and(eq(schema.courses.status, "published"), eq(schema.courses.ownerId, 0)));
-      // HS-03: Bộ đếm video công khai đơn nguồn (solution_videos + published course lessons + Casio clips)
-      ensureCasioSkillsSchema(db);
       return {
         blocks,
         news: newsRows.map(siteNewsOut),
         stats: {
-          examCount: publishedExams.length,
-          questionCount: libraryQuestions?.c ?? 0,
-          bankQuestionCount,
-          videoCount: countUnifiedPublicVideosDb(db).totalPublicVideos,
-          courseCount: publishedCourses?.c ?? 0,
-          graduationExamCount: publishedExams.filter((exam) => canonicalExamTypeGroup(exam.title, exam.examType, exam.inferredTerm) === "THPT").length,
-          vactExamCount: publishedExams.filter((exam) => canonicalExamTypeGroup(exam.title, exam.examType, exam.inferredTerm) === "VACT").length,
-          hscaExamCount: publishedExams.filter((exam) => canonicalExamTypeGroup(exam.title, exam.examType, exam.inferredTerm) === "HSCA").length,
+          examCount: canonical.examCount,
+          questionCount: canonical.examQuestionCount,
+          bankQuestionCount: canonical.bankQuestionCount,
+          videoCount: canonical.videoCount,
+          courseCount: canonical.courseCount,
+          graduationExamCount: canonical.graduationExamCount,
+          vactExamCount: canonical.vactExamCount,
+          hscaExamCount: canonical.hscaExamCount,
+          videoCardCount: canonical.videoCardCount,
+          videoClipCount: canonical.videoClipCount,
+          casioCardCount: canonical.casioCardCount,
+          casioClipCount: canonical.casioClipCount,
+          casioTwinBothCount: canonical.casioTwinBothCount,
+          kt2PassCount: canonical.bankKt2PassCount,
+          kt1HoldCount: canonical.bankKt1HoldCount,
+          unauditedCount: canonical.bankUnauditedCount,
         },
       };
     },

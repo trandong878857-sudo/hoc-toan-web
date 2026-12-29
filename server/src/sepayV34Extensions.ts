@@ -16,6 +16,7 @@ import {
   getArchivedCourseIdsW2Db,
   syncOwnerBankConfigUnifiedDb,
 } from "./policy/w2DataAndCatalog";
+import { getCanonicalPlatformCounts } from "./policy/canonicalCounts";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
@@ -145,14 +146,14 @@ export const DEFAULT_STOREFRONT_UI_CONFIG_V35: StorefrontUiConfigV35 = {
   heroTitle: "Học đúng bài đang yếu trên lớp. Luyện đúng cấu trúc kỳ thi em chọn.",
   heroSubtitle:
     "Từ Phòng học 4 bước SGK & SBT Toán 10–11–12 giữ điểm cao trên trường, tới các bộ đề tách bạch rõ từng kỳ thi Tốt nghiệp THPT, Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM, 10+10 Đề H-SCA ĐHSP và Digital SAT Math. Câu dễ đọc lời giải chữ trong 5 giây; câu gài bẫy có video thầy gỡ từng bước.",
-  stat1Num: "130 Video",
+  stat1Num: "",
   stat1Label: "Bài giảng SGK & CĐHT 10–12",
-  stat2Num: "134 Video",
-  stat2Label: "Giải sâu 20 Đề V-ACT thật",
-  stat3Num: "27.595+",
-  stat3Label: "Câu hỏi chuẩn TeX & Đổi số",
-  stat4Num: "46 Video",
-  stat4Label: "Bấm máy Casio 580 & 880",
+  stat2Num: "",
+  stat2Label: "Đề thi & giải sâu V-ACT/THPT",
+  stat3Num: "",
+  stat3Label: "Câu hỏi chuẩn KT2 & Đổi số",
+  stat4Num: "",
+  stat4Label: "Video bài giảng & Casio 580/880",
   examShelfTitle: "Chọn Đúng Bộ Đề Kỳ Thi Em Tham Gia — Bấm Giờ Như Thi Thật & Xem Video Câu Gài Bẫy",
   examShelfDesc:
     "Tách riêng rõ ràng từng mục tiêu kỳ thi để em không bao giờ mua nhầm. Hỗ trợ cả mua cá nhân hoặc Đôi bạn cùng bàn (cấp 2 tài khoản email độc lập).",
@@ -1017,6 +1018,30 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
 
 export function getStorefrontUiConfigV35(db: unknown): StorefrontUiConfigV35 {
   ensureV34SchemaAndHygiene(db);
+  const canonical = getCanonicalPlatformCounts(db);
+  const resolveHeroStat = (raw: string | undefined, legacyRe: RegExp, fallback: string): string => {
+    const clean = String(raw ?? "").trim();
+    if (!clean || legacyRe.test(clean)) return fallback;
+    return clean;
+  };
+  const liveStat1 = canonical.sgkLessonVideoCount > 0 ? `${canonical.sgkLessonVideoCount.toLocaleString("vi-VN")} Video` : "Bài học 10–12";
+  const liveStat2 = canonical.examCount > 0 ? `${canonical.examCount.toLocaleString("vi-VN")} Đề thi` : "Đề 2026–27";
+  const liveStat3 = canonical.bankQuestionCount > 0 ? `${canonical.bankQuestionCount.toLocaleString("vi-VN")} câu` : "Kho câu hỏi KT2";
+  const liveStat4 =
+    canonical.videoClipCount > 0
+      ? `${canonical.videoClipCount.toLocaleString("vi-VN")} Video`
+      : canonical.casioClipCount > 0
+        ? `${canonical.casioClipCount.toLocaleString("vi-VN")} Video`
+        : "Casio 580 & 880";
+
+  const applyCanonicalHeroStats = (cfg: StorefrontUiConfigV35): StorefrontUiConfigV35 => ({
+    ...cfg,
+    stat1Num: resolveHeroStat(cfg.stat1Num, /^130\s*Video$/i, liveStat1),
+    stat2Num: resolveHeroStat(cfg.stat2Num, /^134\s*Video$/i, liveStat2),
+    stat3Num: resolveHeroStat(cfg.stat3Num, /^(?:24\.?000|27\.?595)\+?(?:\s*câu)?$/i, liveStat3),
+    stat4Num: resolveHeroStat(cfg.stat4Num, /^46\s*Video$/i, liveStat4),
+  });
+
   try {
     const row = dbAll<{ config_json: string }>(
       db,
@@ -1024,7 +1049,7 @@ export function getStorefrontUiConfigV35(db: unknown): StorefrontUiConfigV35 {
     )[0];
     if (row?.config_json) {
       const parsed = JSON.parse(row.config_json) as Partial<StorefrontUiConfigV35>;
-      return {
+      return applyCanonicalHeroStats({
         ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
         ...parsed,
         checkoutUi: {
@@ -1039,15 +1064,15 @@ export function getStorefrontUiConfigV35(db: unknown): StorefrontUiConfigV35 {
           parsed.policyOverrides && typeof parsed.policyOverrides === "object"
             ? parsed.policyOverrides
             : {},
-      };
+      });
     }
   } catch {}
-  return {
+  return applyCanonicalHeroStats({
     ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
     checkoutUi: { ...DEFAULT_CHECKOUT_UI_SETTINGS_V36 },
     customTextMap: {},
     policyOverrides: {},
-  };
+  });
 }
 
 export function saveStorefrontUiConfigV35(
@@ -3527,9 +3552,17 @@ export function isTestOrderRowW4(row: {
     name.includes("kiểm tra sepay") ||
     name.includes("kiem tra sepay") ||
     name.includes("test sepay") ||
+    name.includes("đơn test") ||
+    name.includes("don test") ||
+    name.includes("nháp test") ||
+    name.includes("nhap test") ||
+    name.includes("test order") ||
     title.includes("kiểm tra sepay") ||
     title.includes("kiem tra sepay") ||
+    title.includes("đơn test") ||
     email.endsWith("@synthetic.invalid") ||
+    email.endsWith(".test") ||
+    email.includes("+test@") ||
     email.startsWith("test-sepay") ||
     code.startsWith("test") ||
     code.startsWith("httest")

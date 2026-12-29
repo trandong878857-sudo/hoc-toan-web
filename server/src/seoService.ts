@@ -202,7 +202,7 @@ export function buildOgBannerSvg(): string {
   <text x="120" y="170" fill="#86efac" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700">HOCGIHOCDI.ONLINE · TOÁN THPT &amp; ĐGNL V-ACT</text>
   <text x="120" y="270" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="64" font-weight="800">Học Gì Học Đi</text>
   <text x="120" y="346" fill="#e2f7ec" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="600">Luyện đề Toán 10–11–12, Giải thích lỗi sai AI &amp; Casio 580/880</text>
-  <text x="120" y="430" fill="#bbf7d0" font-family="Segoe UI, Arial, sans-serif" font-size="26">Kho 24.000+ câu hỏi chuẩn SGK · Làm thử đề thật · Trộn đề Word MathType &amp; LaTeX</text>
+  <text x="120" y="430" fill="#bbf7d0" font-family="Segoe UI, Arial, sans-serif" font-size="26">Kho câu hỏi chuẩn KT2 bám sát SGK · Làm thử đề thật · Trộn đề Word MathType &amp; LaTeX</text>
   <rect x="120" y="472" width="330" height="52" rx="26" fill="#22c55e" />
   <text x="285" y="506" text-anchor="middle" fill="#052e16" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">Vào luyện ngay hôm nay →</text>
 </svg>`;
@@ -281,7 +281,7 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
     return {
       title: "Học Gì Học Đi — Luyện đề Toán THPT 10–11–12, V-ACT & Casio 580/880",
       description:
-        "Nền tảng tự học Toán THPT thích ứng: kho 24.000+ câu hỏi & đề thi trường/V-ACT chuẩn kiểm duyệt, Gia sư AI Hỏi liền và Máy tính Casio fx-580VN X / fx-880BTG ngay trong phòng thi.",
+        "Nền tảng tự học Toán THPT thích ứng: kho câu hỏi chuẩn KT2 & đề thi trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền và Máy tính Casio fx-580VN X / fx-880BTG ngay trong phòng thi.",
       canonicalUrl: `${base}/`,
       imageUrl,
       jsonLd: baseAppJsonLd,
