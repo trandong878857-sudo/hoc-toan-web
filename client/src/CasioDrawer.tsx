@@ -425,12 +425,12 @@ export function CasioDrawer() {
     return () => window.removeEventListener(SHARE_CTX_EVENT, sync);
   }, []);
   const [floatPos, setFloatPos] = useState<{ x: number; y: number }>(() => {
-    if (typeof window === "undefined") return { x: 860, y: 64 };
-    return { x: Math.max(16, window.innerWidth - 396 - 20), y: 64 };
+    if (typeof window === "undefined") return { x: 824, y: 64 };
+    return { x: Math.max(16, window.innerWidth - 432 - 20), y: 64 };
   });
   const [floatSize, setFloatSize] = useState<{ w: number; h: number }>(() => {
-    if (typeof window === "undefined") return { w: 396, h: 660 };
-    return { w: 396, h: Math.min(680, Math.max(500, window.innerHeight - 88)) };
+    if (typeof window === "undefined") return { w: 432, h: 660 };
+    return { w: 432, h: Math.min(680, Math.max(500, window.innerHeight - 88)) };
   });
 
   // Cờ chống kẹt chuột trên iframe khi kéo di chuyển hoặc kéo giãn kích thước

@@ -991,9 +991,9 @@ export function StorefrontShowcase({
                     ? `${canonicalStats.bankQuestionCount.toLocaleString("vi-VN")} câu hỏi`
                     : siteContent.isPending
                       ? "Đang đồng bộ…"
-                      : (uiCfg?.stat1Num?.trim() || "Ngân hàng chuẩn hóa")}
+                      : "Ngân hàng chuẩn hóa"}
                 </div>
-                <div className="sr-stat-lbl">{uiCfg?.stat1Label?.trim() || "Ngân hàng câu hỏi Toán 10–11–12"}</div>
+                <div className="sr-stat-lbl">Ngân hàng câu hỏi Toán 10–11–12</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="exam">
                 <div className="sr-stat-num" style={{ color: "#2563eb" }}>
@@ -1001,9 +1001,9 @@ export function StorefrontShowcase({
                     ? `${canonicalStats.examCount.toLocaleString("vi-VN")} đề thi`
                     : siteContent.isPending
                       ? "Đang đồng bộ…"
-                      : (uiCfg?.stat2Num?.trim() || "Đề 2026–27")}
+                      : "Đề 2026–27"}
                 </div>
-                <div className="sr-stat-lbl">{uiCfg?.stat2Label?.trim() || "Trường, Sở, TN THPT & V-ACT"}</div>
+                <div className="sr-stat-lbl">Đề thi Trường, Sở, TN THPT &amp; V-ACT</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="video">
                 <div className="sr-stat-num" style={{ color: "#4f46e5" }}>
@@ -1011,9 +1011,9 @@ export function StorefrontShowcase({
                     ? `${(canonicalStats.videoCardCount ?? canonicalStats.videoCount).toLocaleString("vi-VN")} thẻ (${(canonicalStats.videoClipCount ?? canonicalStats.videoCount).toLocaleString("vi-VN")} tệp)`
                     : siteContent.isPending
                       ? "Đang đồng bộ…"
-                      : (uiCfg?.stat3Num?.trim() || "Video bài giải")}
+                      : "Video bài giải"}
                 </div>
-                <div className="sr-stat-lbl">{uiCfg?.stat3Label?.trim() || "Video bài giảng & bài giải"}</div>
+                <div className="sr-stat-lbl">Video bài giảng &amp; bài giải chi tiết</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="casio">
                 <div className="sr-stat-num" style={{ color: "#7c3aed" }}>
@@ -1021,9 +1021,9 @@ export function StorefrontShowcase({
                     ? `${(canonicalStats.casioCardCount ?? 0).toLocaleString("vi-VN")} thẻ đôi (${(canonicalStats.casioClipCount ?? 0).toLocaleString("vi-VN")} tệp)`
                     : siteContent.isPending
                       ? "Đang đồng bộ…"
-                      : (uiCfg?.stat4Num?.trim() || "Casio 580 & 880")}
+                      : "Casio 580 & 880"}
                 </div>
-                <div className="sr-stat-lbl">{uiCfg?.stat4Label?.trim() || "Bấm máy Casio 580 & 880"}</div>
+                <div className="sr-stat-lbl">Bấm máy Casio 580 &amp; 880 song song</div>
               </div>
             </div>
             <div
