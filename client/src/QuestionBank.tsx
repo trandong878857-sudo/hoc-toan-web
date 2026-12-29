@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, runActionWithTimeout } from "./standalone/client-shim";
 import { api, type ApiResponse } from "./api";
 import { CasioOpenButton } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
+import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { MathText } from "./MathText";
 import { ShareFrameButton } from "./ShareFrameButton";
 import { SharedStemBlock, stemGroupStarts } from "./SharedStem";
@@ -14,8 +15,11 @@ import { BASIC_CLASS_PRESETS, ClassSelect, mergeClassOptions, OTHER_CLASS_VALUE 
 import { formatActionError, toast } from "./Toast";
 import { BundleShareModal, ExamShareCodePanel, ExamShareLinksPanel, fmtShareScore, type BundleShareItem } from "./ExamSharePanels";
 import { lessonsForExamPeriod, nextMilestone, type GradeCode } from "./schoolYear";
-import { ExamLibrary } from "./ExamLibrary";
-import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp"; // Đợt 2 (05/12): tab "Thư viện đề" gộp vào mục Ngân hàng — ExamLibrary ở file riêng nên không tạo vòng import tròn (panel chia sẻ đã tách sang ./ExamSharePanels)
+const ExamLibrary = lazyWithChunkRecovery(
+  () => import("./ExamLibrary").then((m) => ({ default: m.ExamLibrary })),
+  "Thư viện đề thi",
+);
+import { AdaptiveWrongHelp } from "./AdaptiveWrongHelp"; // Đợt 2 (05/12): tab "Thư viện đề" gộp vào mục Ngân hàng — tách lazy ExamLibrary (K7-4)
 import { SolutionStepTutor, VideoStepTutorTrigger } from "./SolutionStepTutor";
 import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import {
@@ -6263,44 +6267,60 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   }, [search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPageSize]);
   const tablePage = useQuery({
     queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
-    queryFn: () => api.listQuestionBank({
-      search,
-      questionType: questionType || undefined,
-      level: level || undefined,
-      grade: gradeFilter || undefined,
-      chapter: chapterFilter || undefined,
-      lesson: lessonFilterTitle || undefined,
-      status: statusFilter || undefined,
-      visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
-      hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
-      auditStatus: auditStatusFilter || undefined,
-      tierCode: tierFilter || undefined,
-      sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
-      sortBy: bankSortBy,
-      limit: bankPageSize,
-      offset: (bankPage - 1) * bankPageSize,
-    }),
+    retry: false,
+    queryFn: () =>
+      runActionWithTimeout(
+        () =>
+          api.listQuestionBank({
+            search,
+            questionType: questionType || undefined,
+            level: level || undefined,
+            grade: gradeFilter || undefined,
+            chapter: chapterFilter || undefined,
+            lesson: lessonFilterTitle || undefined,
+            status: statusFilter || undefined,
+            visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
+            hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
+            auditStatus: auditStatusFilter || undefined,
+            tierCode: tierFilter || undefined,
+            sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
+            sortBy: bankSortBy,
+            limit: bankPageSize,
+            offset: (bankPage - 1) * bankPageSize,
+            pageOnly: true,
+          }),
+        15_000,
+        "Tải danh sách câu hỏi quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
     enabled: tab === "questions" && bankViewMode === "table",
     placeholderData: (prev) => prev,
   });
   const results = useInfiniteQuery({
     queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly],
-    queryFn: ({ pageParam }) => api.listQuestionBank({
-      search,
-      questionType: questionType || undefined,
-      level: level || undefined,
-      grade: gradeFilter || undefined,
-      chapter: chapterFilter || undefined,
-      lesson: lessonFilterTitle || undefined,
-      status: statusFilter || undefined,
-      visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
-      hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
-      auditStatus: auditStatusFilter || undefined,
-      tierCode: tierFilter || undefined,
-      sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
-      limit: PAGE_SIZE,
-      offset: pageParam,
-    }),
+    retry: false,
+    queryFn: ({ pageParam }) =>
+      runActionWithTimeout(
+        () =>
+          api.listQuestionBank({
+            search,
+            questionType: questionType || undefined,
+            level: level || undefined,
+            grade: gradeFilter || undefined,
+            chapter: chapterFilter || undefined,
+            lesson: lessonFilterTitle || undefined,
+            status: statusFilter || undefined,
+            visibility: visibilityFilter !== "all" ? visibilityFilter : undefined,
+            hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
+            auditStatus: auditStatusFilter || undefined,
+            tierCode: tierFilter || undefined,
+            sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
+            limit: PAGE_SIZE,
+            offset: pageParam,
+            pageOnly: true,
+          }),
+        15_000,
+        "Tải thêm câu hỏi quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.offset + last.questions.length < last.questionTotal ? last.offset + last.questions.length : undefined),
     enabled: tab === "questions" && bankViewMode === "tree" && filtersActive,
@@ -6411,7 +6431,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
       💬 Từ HS hỏi{studentAskedCount > 0 ? ` (${studentAskedCount})` : ""}
     </button>
     {filtersActive ? <button type="button" className="secondary" onClick={clearFilters}>Xóa bộ lọc</button> : null}
-  </div></> : null}{tab === "casio-skills" ? <CasioSkillsManagerPanel prefillQuestion={prefillCasioQuestion} onClearPrefill={() => setPrefillCasioQuestion(null)} videos={(casioVideosQuery.data?.items ?? []).map((v) => ({ id: v.id, title: v.title }))} /> : tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} viewMode={bankViewMode} onViewModeChange={pickBankViewMode} tableData={{ questions: tablePage.data?.questions ?? [], total: tablePage.data?.questionTotal ?? 0, page: bankPage, pageSize: bankPageSize, sortBy: bankSortBy, isLoading: tablePage.isPending && !tablePage.data, isFetching: tablePage.isFetching, error: tablePage.error ? String(tablePage.error) : undefined, onPageChange: (p) => { setBankPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }, onPageSizeChange: (sz) => { setBankPageSize(sz); try { window.localStorage.setItem("ht-bank-page-size", String(sz)); } catch { /* ignore */ } }, onSortChange: (s) => setBankSortBy(s) }} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} onSetCasioAnchor={(question, autoAiDraft) => { setPrefillCasioQuestion({ id: question.id, grade: question.grade, lesson: question.lesson, promptTex: question.promptTex, answerTex: question.answerTex, explanationTex: question.explanationTex, autoAiDraft }); setTab("casio-skills"); }} results={filtersActive ? { questions: resultQuestions, total: results.data?.pages[0]?.questionTotal ?? 0, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, isLoading: results.isPending && !results.data, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
+  </div></> : null}{tab === "casio-skills" ? <CasioSkillsManagerPanel prefillQuestion={prefillCasioQuestion} onClearPrefill={() => setPrefillCasioQuestion(null)} videos={(casioVideosQuery.data?.items ?? []).map((v) => ({ id: v.id, title: v.title }))} /> : tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} viewMode={bankViewMode} onViewModeChange={pickBankViewMode} tableData={{ questions: tablePage.data?.questions ?? [], total: tablePage.data?.questionTotal ?? 0, page: bankPage, pageSize: bankPageSize, sortBy: bankSortBy, isLoading: tablePage.isPending && !tablePage.data, isFetching: tablePage.isFetching, error: tablePage.error ? String(tablePage.error) : undefined, onPageChange: (p) => { setBankPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }, onPageSizeChange: (sz) => { setBankPageSize(sz); try { window.localStorage.setItem("ht-bank-page-size", String(sz)); } catch { /* ignore */ } }, onSortChange: (s) => setBankSortBy(s) }} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} onSetCasioAnchor={(question, autoAiDraft) => { setPrefillCasioQuestion({ id: question.id, grade: question.grade, lesson: question.lesson, promptTex: question.promptTex, answerTex: question.answerTex, explanationTex: question.explanationTex, autoAiDraft }); setTab("casio-skills"); }} results={filtersActive ? { questions: resultQuestions, total: results.data?.pages[0]?.questionTotal ?? 0, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, isLoading: results.isPending && !results.data, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <Suspense fallback={<div className="loading">Đang tải thư viện đề thi…</div>}><ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /></Suspense> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
 }
 
 export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamResult, showEmpty = false, hideList = false, profileCompleted, onRequireProfile, requestOpenExamId = null }: { accessCode?: string; sessionToken?: string; onOpenExam?: (examId: number | null) => void; onExamResult?: (info: { examTitle: string; score: number; total: number; wrongLessons: string[] }) => void; showEmpty?: boolean; hideList?: boolean; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; requestOpenExamId?: number | null } = {}) {

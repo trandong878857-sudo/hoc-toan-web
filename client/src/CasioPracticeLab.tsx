@@ -47,13 +47,8 @@ interface PracticeDrillCard {
   disclaimerTex?: string;
 }
 
-/** Cắt bỏ tiền tố cảnh báo lặp có sẵn trong DB cũ trước khi gắn nhãn đỏ của thẻ bấm máy. */
-export function stripCasioDisclaimerPrefix(raw: string): string {
-  return String(raw ?? "")
-    .trim()
-    .replace(/^Cảnh\s+báo\s+giới\s+hạn\s*(?:\\?&|và)\s*miễn\s+trừ\s+sư\s+phạm\s*:\s*/i, "")
-    .trim();
-}
+import { stripCasioDisclaimerPrefix } from "./casioTextUtils";
+export { stripCasioDisclaimerPrefix };
 
 /** Chuẩn hóa hộp mẹo màu vàng theo đúng đời máy đang chọn (580 vs 880) và xóa câu lặp SGK. */
 export function formatCasioTipForModel(rawTip: string, model: CasioModel): string {

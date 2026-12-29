@@ -96,7 +96,43 @@ export function replaceLegacyHardcodedBankCountText(text: string, bankQuestionCo
 /**
  * Hàm đếm thống kê chuẩn duy nhất cho toàn nền tảng Học Gì Học Đi.
  */
+
+const CANONICAL_COUNTS_TTL_MS = 15_000;
+const canonicalCountsCache = new WeakMap<
+  object,
+  { stamp: string; expiresAt: number; value: CanonicalPlatformCounts }
+>();
+
+export function getSqliteMutationStamp(db: unknown): string | null {
+  const r = db as SqlRunnerLike;
+  if (!db || typeof db !== "object" || typeof r?.all !== "function") return null;
+  try {
+    const tcRow = r.all<{ tc: number }>(sql`SELECT total_changes() AS tc`)?.[0];
+    if (tcRow === undefined) return null;
+    const dvRow = r.all<{ data_version: number }>(sql.raw("PRAGMA data_version"))?.[0];
+    const svRow = r.all<{ schema_version: number }>(sql.raw("PRAGMA schema_version"))?.[0];
+    return `${Number(tcRow.tc ?? 0)}:${Number(dvRow?.data_version ?? 0)}:${Number(svRow?.schema_version ?? 0)}`;
+  } catch {
+    return null;
+  }
+}
+
+function cloneCanonicalCounts(v: CanonicalPlatformCounts): CanonicalPlatformCounts {
+  return {
+    ...v,
+    examsByType: v.examsByType.map((e) => ({ ...e })),
+  };
+}
+
 export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts {
+  const now = Date.now();
+  const stamp = getSqliteMutationStamp(db);
+  if (stamp !== null && db && typeof db === "object") {
+    const hit = canonicalCountsCache.get(db);
+    if (hit && hit.stamp === stamp && hit.expiresAt > now) {
+      return cloneCanonicalCounts(hit.value);
+    }
+  }
   const bankQuestionCount = countCanonicalApprovedBankQuestionsDb(db);
 
   // 1) Phân tách rạch ròi theo giá trị thật của audit_count (>=2: KT2·PASS, =1: KT1·HOLD, null/0: Chưa kiểm)
@@ -285,7 +321,7 @@ export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts
   const staffVideoCardCount = unifiedVideos.totalPublicVideoCards + staffPrivateVideoCount;
   const staffVideoClipCount = unifiedVideos.totalPublicVideos + staffPrivateVideoCount;
 
-  return {
+  const computedResult: CanonicalPlatformCounts = {
     bankQuestionCount,
     bankTotalCount,
     bankKt2PassCount,
@@ -315,4 +351,13 @@ export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts
     sgkLessonVideoCount,
     vactSolutionVideoCount,
   };
+  const afterStamp = getSqliteMutationStamp(db) ?? stamp;
+  if (afterStamp !== null && db && typeof db === "object") {
+    canonicalCountsCache.set(db, {
+      stamp: afterStamp,
+      expiresAt: Date.now() + CANONICAL_COUNTS_TTL_MS,
+      value: cloneCanonicalCounts(computedResult),
+    });
+  }
+  return computedResult;
 }

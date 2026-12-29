@@ -1,8 +1,9 @@
-import { spaceQueryClient } from "./standalone/client-shim";
+import { SafeAreaTopScrim, spaceQueryClient } from "./standalone/client-shim";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, Suspense } from "react";
+import { StrictMode, Suspense, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { initChunkRecoveryLifecycle, lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
+import { LEGAL_POLICY_LINKS, type LegalPolicySlug } from "./LegalFooter";
 import { PageScrollbar } from "./PageScrollbar";
 import { ThemeToggle } from "./ThemeToggle";
 import { updateLogoFavicon } from "./ColorTheme";
@@ -12,8 +13,214 @@ import "./theme.css";
 import "./casioHeaderOffsetSync";
 import "./casioAndScrollbarFix.css";
 
-const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
-if (!rootEl) {
+initChunkRecoveryLifecycle();
+
+const FullAppLazy = lazyWithChunkRecovery(
+  () => import("./App").then((m) => ({ default: m.App })),
+  "Học Gì Học Đi",
+);
+const PublicFastLandingLazy = lazyWithChunkRecovery(
+  () => import("./PublicFastLanding").then((m) => ({ default: m.PublicFastLanding })),
+  "Trang chủ Học Gì Học Đi",
+);
+const PublicPricingPageLazy = lazyWithChunkRecovery(
+  () => import("./PublicPricingPage").then((m) => ({ default: m.PublicPricingPage })),
+  "Bảng giá dịch vụ",
+);
+const LegalPolicyPageLazy = lazyWithChunkRecovery(
+  () => import("./LegalPolicyPages").then((m) => ({ default: m.LegalPolicyPage })),
+  "Chính sách pháp lý",
+);
+const LegalPolicyOverrideLazy = lazyWithChunkRecovery(
+  () =>
+    import("./storefrontUiConfigV35").then((m) => ({
+      default: m.LegalPolicyPageWithOwnerOverrideV36,
+    })),
+  "Chính sách pháp lý",
+);
+
+function parseBootstrapLegalPolicySlug(pathname: string): LegalPolicySlug | null {
+  const clean = pathname.replace(/\/+$/, "");
+  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") {
+    return "bao-mat-du-lieu";
+  }
+  const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean);
+  if (!match) return null;
+  const candidate = match[1]?.toLowerCase() ?? "";
+  if (candidate === "bao-ve-du-lieu-ca-nhan" || candidate === "bao-mat-du-lieu") {
+    return "bao-mat-du-lieu";
+  }
+  const hit = LEGAL_POLICY_LINKS.find((item) => item.slug === candidate);
+  return hit ? hit.slug : null;
+}
+
+function readStudentStorage(): { session: string; code: string } {
+  try {
+    return {
+      session: window.localStorage.getItem("ht-student-session") ?? "",
+      code: window.localStorage.getItem("ht-student-code") ?? "",
+    };
+  } catch {
+    return { session: "", code: "" };
+  }
+}
+
+const PASSIVE_GUEST_QUERY_KEY_RE = /^(?:utm_[a-z0-9_]+|fbclid|gclid|ttclid|zarsrc)$/i;
+
+export function isPureGuestHomeUrl(
+  pathname: string,
+  search: string,
+  hash: string,
+  hasStoredStudent = false,
+): boolean {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  if (clean !== "/") return false;
+  if (hasStoredStudent) return false;
+  const { session, code } = readStudentStorage();
+  if (session || code) return false;
+  try {
+    const cleanHash = hash.replace(/^#\/?/, "").trim();
+    if (cleanHash.length > 0) return false;
+    const sp = new URLSearchParams(search);
+    for (const [key] of sp.entries()) {
+      if (!PASSIVE_GUEST_QUERY_KEY_RE.test(key)) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function BootstrapRouter() {
+  const [loc, setLoc] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+  }));
+  const [elevatedToFullApp, setElevatedToFullApp] = useState(false);
+
+  const syncLoc = useCallback(() => {
+    setLoc({
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+    });
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("popstate", syncLoc);
+    return () => window.removeEventListener("popstate", syncLoc);
+  }, [syncLoc]);
+
+  const navigateSpa = useCallback(
+    (nextPath: string) => {
+      try {
+        window.history.pushState({}, "", nextPath);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+        if (root) root.scrollTo({ top: 0 });
+        window.scrollTo({ top: 0 });
+      } catch {
+        window.location.assign(nextPath);
+      }
+      syncLoc();
+    },
+    [syncLoc],
+  );
+
+  const elevateToFullApp = useCallback(
+    (nextPath?: string) => {
+      if (nextPath) {
+        try {
+          window.history.pushState({}, "", nextPath);
+          const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
+          if (root) root.scrollTo({ top: 0 });
+          window.scrollTo({ top: 0 });
+        } catch {
+          window.location.assign(nextPath);
+          return;
+        }
+        syncLoc();
+      }
+      setElevatedToFullApp(true);
+    },
+    [syncLoc],
+  );
+
+  const cleanPath = loc.pathname.replace(/\/+$/, "") || "/";
+
+  if (!elevatedToFullApp && cleanPath === "/bang-gia") {
+    const { session, code } = readStudentStorage();
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <Suspense fallback={<div className="loading full">Đang tải bảng giá dịch vụ…</div>}>
+          <PublicPricingPageLazy
+            studentSession={session}
+            studentCode={code}
+            onStudentSession={(tok) => {
+              try {
+                window.localStorage.setItem("ht-student-session", tok);
+              } catch {}
+              elevateToFullApp("/hoc/hom-nay");
+            }}
+            onNavigate={(nextPath) => {
+              const targetClean = nextPath.split("?")[0]?.split("#")[0]?.replace(/\/+$/, "") || "/";
+              if (targetClean === "/bang-gia" || parseBootstrapLegalPolicySlug(targetClean) || nextPath === "/") {
+                navigateSpa(nextPath);
+              } else {
+                elevateToFullApp(nextPath);
+              }
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  const legalSlug = !elevatedToFullApp ? parseBootstrapLegalPolicySlug(cleanPath) : null;
+  if (legalSlug) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <Suspense fallback={<div className="loading full">Đang tải trang chính sách…</div>}>
+          <LegalPolicyOverrideLazy
+            slug={legalSlug}
+            onNavigate={(nextPath) => {
+              const targetClean = nextPath.split("?")[0]?.split("#")[0]?.replace(/\/+$/, "") || "/";
+              if (targetClean === "/bang-gia" || parseBootstrapLegalPolicySlug(targetClean) || nextPath === "/") {
+                navigateSpa(nextPath);
+              } else {
+                elevateToFullApp(nextPath);
+              }
+            }}
+            FallbackComponent={LegalPolicyPageLazy}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  if (!elevatedToFullApp && isPureGuestHomeUrl(loc.pathname, loc.search, loc.hash)) {
+    return (
+      <Suspense fallback={<div className="loading full">Đang mở trang chủ…</div>}>
+        <PublicFastLandingLazy
+          onNavigate={navigateSpa}
+          onElevateToFullApp={elevateToFullApp}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <Suspense fallback={<div className="loading full">Đang tải…</div>}>
+      <FullAppLazy />
+    </Suspense>
+  );
+}
+
+const rootEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>("[data-generated-space-root]") : null;
+if (typeof document !== "undefined" && !rootEl) {
   throw new Error("missing generated space root element");
 }
 
@@ -48,7 +255,7 @@ try {
   /* Trình duyệt chặn lưu trữ — đăng ký lại khi học sinh đăng nhập. */
 }
 
-createRoot(rootEl).render(
+if (rootEl) createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={spaceQueryClient}>
       <div className="hatch-space-root" data-hatch-space-root>
@@ -65,9 +272,7 @@ createRoot(rootEl).render(
               Thanh cuộn mặc định bị ẩn (CSS) vì trên điện thoại nó tự ẩn
               và không kéo được. */}
           <PageScrollbar />
-          <Suspense fallback={<div className="loading full">Đang tải…</div>}>
-            <App />
-          </Suspense>
+          <BootstrapRouter />
         </ToastProvider>
       </div>
     </QueryClientProvider>

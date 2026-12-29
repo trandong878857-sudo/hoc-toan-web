@@ -398,12 +398,22 @@ export function PublicPricingPage({
       createStudentOrder.mutate(selectedPlan.id);
     } else {
       if (!hasTeacherCreds) {
-        window.location.assign("/?teacher-login=1");
+        onNavigate("/?teacher-login=1");
         return;
       }
       createTeacherOrder.mutate(selectedPlan.id);
     }
   };
+
+  const showroomCatalogQuery = useQuery({
+    queryKey: ["public-showroom-catalog", "pricing-page"],
+    queryFn: () =>
+      api.getShowroomCatalog({
+        sessionToken: studentSession || undefined,
+        accessCode: studentCode || undefined,
+      }),
+    staleTime: 30_000,
+  });
 
   const plusPackages = useMemo(
     () => (cfg?.pricing.studentPlus.packages ?? []).filter((p) => p.enabled && p.amountVnd > 0),
@@ -412,6 +422,20 @@ export function PublicPricingPage({
   const teacherPackages = useMemo(
     () => (cfg?.pricing.teacherPlan.packages ?? []).filter((p) => p.amountVnd > 0),
     [cfg],
+  );
+  type PricingShowroomCourse = { id: number; title: string; badgeText?: string; grade?: string; priceVnd: number; description?: string };
+  type PricingShowroomBundle = { id: number; title: string; badgeText?: string; priceVnd: number; subtitle?: string };
+  const showroomBundles: PricingShowroomBundle[] = (showroomCatalogQuery.data?.bundles ?? []) as PricingShowroomBundle[];
+  const tripwireCards = useMemo<PricingShowroomCourse[]>(
+    () => (showroomCatalogQuery.data?.tripwireCard ? [showroomCatalogQuery.data.tripwireCard as PricingShowroomCourse] : []),
+    [showroomCatalogQuery.data?.tripwireCard],
+  );
+  const examAndSgkCards = useMemo<PricingShowroomCourse[]>(
+    () => [
+      ...((showroomCatalogQuery.data?.examPacks ?? []) as PricingShowroomCourse[]),
+      ...((showroomCatalogQuery.data?.twoTierCourses ?? []) as PricingShowroomCourse[]),
+    ],
+    [showroomCatalogQuery.data?.examPacks, showroomCatalogQuery.data?.twoTierCourses],
   );
 
   return (
@@ -443,17 +467,7 @@ export function PublicPricingPage({
       </header>
 
       <main className="legal-main-wrap pricing-page-wrap">
-        {compliance.isPending ? (
-          <div className="loading">Đang tải bảng giá dịch vụ…</div>
-        ) : compliance.error || !cfg ? (
-          <section className="legal-card">
-            <h1>Không tải được bảng giá</h1>
-            <p className="error">{formatActionError(compliance.error)}</p>
-            <button type="button" className="primary" onClick={() => onNavigate("/")}>
-              ← Quay về trang chính
-            </button>
-          </section>
-        ) : cfg.commerceMode === "hidden" ? (
+        {cfg?.commerceMode === "hidden" ? (
           <section className="legal-card pricing-hidden-card">
             <span className="legal-kicker">THÔNG BÁO DỊCH VỤ</span>
             <h1>Bảng giá dịch vụ</h1>
@@ -475,13 +489,39 @@ export function PublicPricingPage({
                 <b>Bản chất dịch vụ:</b> Học Gì Học Đi (<code>hocgihocdi.online</code>) là nền tảng phần mềm hỗ trợ tự học, luyện đề trực tuyến và học liệu số môn Toán THPT / Đánh giá năng lực (V-ACT), <b>không phải cơ sở đào tạo cấp văn bằng hay chứng chỉ quốc gia</b>. Mọi mức giá niêm yết bằng Đồng Việt Nam (VNĐ) bên dưới đã bao gồm toàn bộ chi phí dịch vụ, không phát sinh phụ thu ẩn.
               </p>
 
-              {cfg.commerceMode === "review" ? (
+              {cfg?.commerceMode === "review" ? (
                 <div className="pricing-review-banner" role="status">
                   <strong>🟡 Trạng thái chờ xác nhận Thông báo TMĐT (Bộ Công Thương):</strong>{" "}
                   {cfg.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
                 </div>
               ) : null}
             </section>
+
+            {compliance.isPending ? (
+              <div className="bank-loading-skeleton" role="status" aria-live="polite">
+                <div className="bank-loading-label">Đang tải chi tiết bảng giá dịch vụ…</div>
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="bank-skeleton-row">
+                    <span className="bank-skeleton-bar w-prompt" />
+                    <span className="bank-skeleton-bar w-meta" />
+                  </div>
+                ))}
+              </div>
+            ) : compliance.error || !cfg ? (
+              <section className="legal-card">
+                <h2>Không tải được cấu hình bảng giá</h2>
+                <p className="error">{formatActionError(compliance.error)}</p>
+                <div className="row-actions">
+                  <button type="button" className="secondary" onClick={() => void compliance.refetch()}>
+                    Thử lại
+                  </button>
+                  <button type="button" className="primary" onClick={() => onNavigate("/")}>
+                    ← Quay về trang chính
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <>
 
             {/* 1. GÓI HỌC TẬP CƠ BẢN (MIỄN PHÍ) */}
             <section className="pricing-section" aria-labelledby="pricing-free-heading">
@@ -515,7 +555,7 @@ export function PublicPricingPage({
                     <button
                       type="button"
                       className="secondary"
-                      onClick={() => window.location.assign("/?auth=register")}
+                      onClick={() => onNavigate("/?auth=register")}
                     >
                       Đăng ký tài khoản miễn phí →
                     </button>
@@ -523,6 +563,63 @@ export function PublicPricingPage({
                 </article>
               </div>
             </section>
+
+            {/* 1B. VÉ TRẢI NGHIỆM 7 NGÀY, CÁC GÓI KỲ THI & SGK VÀ COMBO TỪ DANH MỤC THỰC */}
+            {tripwireCards.length > 0 || examAndSgkCards.length > 0 || showroomBundles.length > 0 ? (
+              <section className="pricing-section" aria-labelledby="pricing-showroom-heading">
+                <div className="pricing-section-head">
+                  <h2 id="pricing-showroom-heading">1B. Vé trải nghiệm 7 ngày, Gói Kỳ thi &amp; SGK và Combo</h2>
+                  <p>Đồng bộ trực tiếp từ danh mục khóa học đang công bố trên hệ thống.</p>
+                </div>
+                <div className="pricing-grid">
+                  {tripwireCards.map((c) => (
+                    <article key={`tw-${c.id}`} className="pricing-card">
+                      <div className="pricing-card-head">
+                        <span className="pricing-badge">{c.badgeText || "Trải nghiệm 7 ngày"}</span>
+                        <h3>{c.title}</h3>
+                        <div className="pricing-amount">{vnd.format(c.priceVnd)}</div>
+                      </div>
+                      <p className="pricing-card-desc">{c.description}</p>
+                      <div className="pricing-card-foot">
+                        <button type="button" className="primary" onClick={() => onNavigate(`/?course=${c.id}`)}>
+                          Xem chi tiết gói →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                  {examAndSgkCards.map((c) => (
+                    <article key={`cs-${c.id}`} className="pricing-card">
+                      <div className="pricing-card-head">
+                        <span className="pricing-badge">{c.badgeText || c.grade}</span>
+                        <h3>{c.title}</h3>
+                        <div className="pricing-amount">{vnd.format(c.priceVnd)}</div>
+                      </div>
+                      <p className="pricing-card-desc">{c.description}</p>
+                      <div className="pricing-card-foot">
+                        <button type="button" className="primary" onClick={() => onNavigate(`/?course=${c.id}`)}>
+                          Xem chi tiết gói →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                  {showroomBundles.map((b) => (
+                    <article key={`bd-${b.id}`} className="pricing-card">
+                      <div className="pricing-card-head">
+                        <span className="pricing-badge">{b.badgeText || "Combo tiết kiệm"}</span>
+                        <h3>{b.title}</h3>
+                        <div className="pricing-amount">{vnd.format(b.priceVnd)}</div>
+                      </div>
+                      <p className="pricing-card-desc">{b.subtitle}</p>
+                      <div className="pricing-card-foot">
+                        <button type="button" className="primary" onClick={() => onNavigate("/")}>
+                          Xem Combo trên trang chủ →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
             {/* 2. GÓI HỌC TỐT PLUS CHO HỌC SINH */}
             {cfg.enableStudentPlusSales && plusPackages.length > 0 ? (
@@ -700,6 +797,8 @@ export function PublicPricingPage({
                 <li>Hệ thống đối soát tự động và kích hoạt gói trực tiếp trên tài khoản trong 05–15 phút (thường trong vòng vài giây).</li>
               </ol>
             </section>
+              </>
+            )}
           </>
         )}
       </main>
@@ -1099,7 +1198,7 @@ export function PublicPricingPage({
                         } catch {
                           // ignore
                         }
-                        window.location.assign("/?auth=login");
+                        onNavigate("/?auth=login");
                       }}
                     >
                       Đã có tài khoản? Đăng nhập trước để cộng trực tiếp

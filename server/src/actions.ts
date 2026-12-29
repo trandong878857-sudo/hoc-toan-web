@@ -10926,11 +10926,17 @@ export const Actions = {
         isOwner,
         teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, province: acting.province, school: acting.school, status: acting.status } : null,
         courses: await Promise.all(allCourses.map(async (course) => {
-          const canon = resolveCanonicalCourseContentCountsDb(db, { id: course.id, grade: course.grade });
-          const lCnt = (lessonCounts.get(course.id) ?? 0) || canon.lessonCount;
+          const cMeta = commercialMetaByCourseId.get(course.id);
+          const canon = resolveCanonicalCourseContentCountsDb(db, {
+            id: course.id,
+            grade: course.grade,
+            productKind: cMeta?.productKind,
+            targetSegment: cMeta?.targetSegment,
+          });
+          const directLessons = lessonCounts.get(course.id) ?? 0;
+          const lCnt = directLessons || canon.lessonCount;
           const qCnt = (questionCounts.get(course.id) ?? 0) || canon.questionCount;
           const vCnt = (videoLessonCounts.get(course.id) ?? 0) || canon.videoLessonCount;
-          const cMeta = commercialMetaByCourseId.get(course.id);
           const isVactCourse =
             course.id === 24 ||
             cMeta?.targetSegment === "vact_20" ||
@@ -10953,7 +10959,7 @@ export const Actions = {
             teacherName: course.ownerId === 0 ? "" : await ownerDisplayName(ctx, course.ownerId),
             productKind: cMeta?.productKind,
             targetSegment: cMeta?.targetSegment,
-            hasFourStepContent: courseHasFourStepContent(db, course.id),
+            hasFourStepContent: cMeta?.productKind === "exam_pack" || cMeta?.productKind === "tripwire_pack" ? false : directLessons > 0 ? true : courseHasFourStepContent(db, course.id),
           };
         })),
         pendingOrders: pending.length,
@@ -16035,6 +16041,9 @@ export const Actions = {
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
       id: z.number().int().positive().optional(),
       limit: z.number().int().min(0).max(50).default(30), offset: z.number().int().min(0).default(0),
+      // K7-2: Khi chỉ lấy trang câu hỏi cho bảng `/ngan-hang` (đã có shell summary/matrices/exams),
+      // bỏ qua các truy vấn tổng hợp lặp lại để cắt mạnh thời gian & dung lượng phản hồi.
+      pageOnly: z.boolean().optional(),
       teacherToken: z.string().optional(),
     }),
     response: z.object({
@@ -16072,15 +16081,19 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       ensureCasioSkillsSchema(db);
       ensureBankAuditTierColumnsW7Db(db);
-      const registeredClassList = await registeredClasses(ctx, acting.teacherId);
+      const isPageOnly = Boolean(args.pageOnly);
+      const needLessonCatalog = !isPageOnly || Boolean(args.lesson || args.chapter);
+      const registeredClassList = isPageOnly ? [] : await registeredClasses(ctx, acting.teacherId);
       // Thứ tự id = thứ tự nhập vào danh mục (Bài 1, Bài 2, …) — sắp theo tên
       // dạng chữ sẽ đẩy "Bài 10" lên trước "Bài 2".
       // Danh mục bài học ma trận: giáo viên thường thấy kho chung
       // (ownerId = 0) + của mình, trùng khối+tên thì ưu tiên bản của
       // mình để sửa được; admin thấy mọi danh mục kể cả của giáo viên.
-      const lessonCatalogRaw = acting.isOwner
-        ? await db.select().from(schema.bankLessons).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id))
-        : await db.select().from(schema.bankLessons).where(inArray(schema.bankLessons.ownerId, [0, acting.teacherId])).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id));
+      const lessonCatalogRaw = needLessonCatalog
+        ? (acting.isOwner
+          ? await db.select().from(schema.bankLessons).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id))
+          : await db.select().from(schema.bankLessons).where(inArray(schema.bankLessons.ownerId, [0, acting.teacherId])).orderBy(asc(schema.bankLessons.grade), asc(schema.bankLessons.id)))
+        : [];
       const lessonCatalog = acting.isOwner ? lessonCatalogRaw : (() => {
         const byKey = new Map<string, (typeof lessonCatalogRaw)[number]>();
         for (const lesson of lessonCatalogRaw) {
@@ -16092,8 +16105,8 @@ export const Actions = {
       })();
       const chapterByLesson = new Map<string, string>();
       for (const lesson of lessonCatalog) chapterByLesson.set(`${lesson.grade}\u0000${lesson.title}`, effectiveChapter(lesson.grade, lesson.title, lesson.chapter));
-      // W5-6 (R41-046): Tính summary + lessonStats bằng đúng 1 câu SQL GROUP BY thay vì kéo 27.637 dòng lên RAM JS,
-      // lọc/phân trang trực tiếp trong SQLite bằng LIMIT/OFFSET và chỉ truy vấn video/trùng lặp cho đúng <= 50 câu trên trang.
+      // W5-6 + K7-2: Tính summary + audit counts trong ĐÚNG 1 câu SQL GROUP BY, bỏ quét toàn bộ 10.895 solution_videos;
+      // khi pageOnly=true bỏ toàn bộ shell queries lặp lại để mở trang đầu / phân trang cực nhanh.
       const bankScopeWhere = acting.isOwner
         ? undefined
         : or(
@@ -16106,58 +16119,6 @@ export const Actions = {
             ),
           );
 
-      const aggRows = await db
-        .select({
-          grade: schema.bankQuestions.grade,
-          lesson: schema.bankQuestions.lesson,
-          questionType: schema.bankQuestions.questionType,
-          level: schema.bankQuestions.level,
-          status: schema.bankQuestions.status,
-          visibility: schema.bankQuestions.visibility,
-          cnt: sql<number>`COUNT(*)`,
-          studentAskedCnt: sql<number>`SUM(CASE WHEN LOWER(${schema.bankQuestions.tags}) LIKE '%tu-hoc-sinh-hoi%' THEN 1 ELSE 0 END)`,
-        })
-        .from(schema.bankQuestions)
-        .where(bankScopeWhere)
-        .groupBy(
-          schema.bankQuestions.grade,
-          schema.bankQuestions.lesson,
-          schema.bankQuestions.questionType,
-          schema.bankQuestions.level,
-          schema.bankQuestions.status,
-          schema.bankQuestions.visibility,
-        );
-
-      const videoRows = acting.isOwner
-        ? await db.select({
-          id: schema.solutionVideos.id,
-          title: schema.solutionVideos.title,
-          bankLessonId: schema.solutionVideos.bankLessonId,
-          bankQuestionId: schema.solutionVideos.bankQuestionId,
-          visibility: schema.solutionVideos.visibility,
-          videoBlobKey: schema.solutionVideos.videoBlobKey,
-          videoUrl: schema.solutionVideos.videoUrl,
-        }).from(schema.solutionVideos).orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id))
-        : await db.select({
-          id: schema.solutionVideos.id,
-          title: schema.solutionVideos.title,
-          bankLessonId: schema.solutionVideos.bankLessonId,
-          bankQuestionId: schema.solutionVideos.bankQuestionId,
-          visibility: schema.solutionVideos.visibility,
-          videoBlobKey: schema.solutionVideos.videoBlobKey,
-          videoUrl: schema.solutionVideos.videoUrl,
-        }).from(schema.solutionVideos)
-          .where(or(eq(schema.solutionVideos.ownerId, acting.teacherId), and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public"))))
-          .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id));
-
-      const videoByQuestion = new Map<number, (typeof videoRows)[number]>();
-      for (const video of videoRows) {
-        if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) {
-          videoByQuestion.set(video.bankQuestionId, video);
-        }
-      }
-
-      // Thống kê quy mô + cây nhóm + 4 số mỗi bài học tính trực tiếp từ aggRows (~vài trăm hàng thay vì 27.637 hàng)
       const countByLesson = new Map<string, { count: number; approvedCount: number; draftCount: number }>();
       const questionVisibilityByLesson = new Map<string, { publicQuestions: number; privateQuestions: number }>();
       const byTypeMap = new Map<string, number>();
@@ -16169,45 +16130,87 @@ export const Actions = {
       let publicFreeCount = 0;
       let enrolledCount = 0;
       let privateCount = 0;
+      let kt2PassCount = 0;
+      let kt1HoldCount = 0;
+      let unauditedCount = 0;
       const distinctGradeLessons: Array<{ grade: string; lesson: string }> = [];
       const seenGradeLessons = new Set<string>();
-      for (const row of aggRows) {
-        const c = Number(row.cnt ?? 0);
-        totalInScope += c;
-        studentAskedCount += Number(row.studentAskedCnt ?? 0);
-        const key = `${row.grade}\u0000${row.lesson}`;
-        if (!seenGradeLessons.has(key)) {
-          seenGradeLessons.add(key);
+
+      if (!isPageOnly) {
+        const aggRows = await db
+          .select({
+            grade: schema.bankQuestions.grade,
+            lesson: schema.bankQuestions.lesson,
+            questionType: schema.bankQuestions.questionType,
+            level: schema.bankQuestions.level,
+            status: schema.bankQuestions.status,
+            visibility: schema.bankQuestions.visibility,
+            cnt: sql<number>`COUNT(*)`,
+            studentAskedCnt: sql<number>`SUM(CASE WHEN LOWER(${schema.bankQuestions.tags}) LIKE '%tu-hoc-sinh-hoi%' THEN 1 ELSE 0 END)`,
+            kt2Cnt: sql<number>`SUM(CASE WHEN ${schema.bankQuestions.auditCount} >= 2 THEN 1 ELSE 0 END)`,
+            kt1Cnt: sql<number>`SUM(CASE WHEN ${schema.bankQuestions.auditCount} = 1 THEN 1 ELSE 0 END)`,
+            unauditedCnt: sql<number>`SUM(CASE WHEN ${schema.bankQuestions.auditCount} IS NULL OR ${schema.bankQuestions.auditCount} = 0 THEN 1 ELSE 0 END)`,
+          })
+          .from(schema.bankQuestions)
+          .where(bankScopeWhere)
+          .groupBy(
+            schema.bankQuestions.grade,
+            schema.bankQuestions.lesson,
+            schema.bankQuestions.questionType,
+            schema.bankQuestions.level,
+            schema.bankQuestions.status,
+            schema.bankQuestions.visibility,
+          );
+
+        for (const row of aggRows) {
+          const c = Number(row.cnt ?? 0);
+          totalInScope += c;
+          studentAskedCount += Number(row.studentAskedCnt ?? 0);
+          kt2PassCount += Number(row.kt2Cnt ?? 0);
+          kt1HoldCount += Number(row.kt1Cnt ?? 0);
+          unauditedCount += Number(row.unauditedCnt ?? 0);
+          const key = `${row.grade}\u0000${row.lesson}`;
+          if (!seenGradeLessons.has(key)) {
+            seenGradeLessons.add(key);
+            distinctGradeLessons.push({ grade: row.grade, lesson: row.lesson });
+          }
+          const bucket = countByLesson.get(key) ?? { count: 0, approvedCount: 0, draftCount: 0 };
+          bucket.count += c;
+          if (row.status === "approved") { bucket.approvedCount += c; approvedTotal += c; } else bucket.draftCount += c;
+          countByLesson.set(key, bucket);
+
+          const normVis =
+            row.visibility === "public_free" || row.visibility === "enrolled" || row.visibility === "private"
+              ? row.visibility
+              : "public";
+          const vBucket = questionVisibilityByLesson.get(key) ?? { publicQuestions: 0, privateQuestions: 0 };
+          if (normVis === "public") {
+            publicCount += c;
+            vBucket.publicQuestions += c;
+          } else if (normVis === "public_free") {
+            publicCount += c;
+            publicFreeCount += c;
+            vBucket.publicQuestions += c;
+          } else if (normVis === "enrolled") {
+            enrolledCount += c;
+            vBucket.privateQuestions += c;
+          } else {
+            privateCount += c;
+            vBucket.privateQuestions += c;
+          }
+          questionVisibilityByLesson.set(key, vBucket);
+
+          byTypeMap.set(row.questionType, (byTypeMap.get(row.questionType) ?? 0) + c);
+          byLevelMap.set(row.level, (byLevelMap.get(row.level) ?? 0) + c);
+        }
+      } else if (args.chapter) {
+        const glRows = await db
+          .selectDistinct({ grade: schema.bankQuestions.grade, lesson: schema.bankQuestions.lesson })
+          .from(schema.bankQuestions)
+          .where(bankScopeWhere);
+        for (const row of glRows) {
           distinctGradeLessons.push({ grade: row.grade, lesson: row.lesson });
         }
-        const bucket = countByLesson.get(key) ?? { count: 0, approvedCount: 0, draftCount: 0 };
-        bucket.count += c;
-        if (row.status === "approved") { bucket.approvedCount += c; approvedTotal += c; } else bucket.draftCount += c;
-        countByLesson.set(key, bucket);
-
-        const normVis =
-          row.visibility === "public_free" || row.visibility === "enrolled" || row.visibility === "private"
-            ? row.visibility
-            : "public";
-        const vBucket = questionVisibilityByLesson.get(key) ?? { publicQuestions: 0, privateQuestions: 0 };
-        if (normVis === "public") {
-          publicCount += c;
-          vBucket.publicQuestions += c;
-        } else if (normVis === "public_free") {
-          publicCount += c;
-          publicFreeCount += c;
-          vBucket.publicQuestions += c;
-        } else if (normVis === "enrolled") {
-          enrolledCount += c;
-          vBucket.privateQuestions += c;
-        } else {
-          privateCount += c;
-          vBucket.privateQuestions += c;
-        }
-        questionVisibilityByLesson.set(key, vBucket);
-
-        byTypeMap.set(row.questionType, (byTypeMap.get(row.questionType) ?? 0) + c);
-        byLevelMap.set(row.level, (byLevelMap.get(row.level) ?? 0) + c);
       }
 
       const whereConds: Array<ReturnType<typeof sql> | ReturnType<typeof eq> | ReturnType<typeof and> | ReturnType<typeof or>> = [];
@@ -16308,7 +16311,25 @@ export const Actions = {
         );
       }
       if (args.hasSolutionVideo && args.hasSolutionVideo !== "all") {
-        const videoLinkedIds = new Set<number>(videoByQuestion.keys());
+        const videoLinkedIds = new Set<number>();
+        const svIdRows = acting.isOwner
+          ? await db
+              .selectDistinct({ qid: schema.solutionVideos.bankQuestionId })
+              .from(schema.solutionVideos)
+              .where(sql`${schema.solutionVideos.bankQuestionId} IS NOT NULL`)
+          : await db
+              .selectDistinct({ qid: schema.solutionVideos.bankQuestionId })
+              .from(schema.solutionVideos)
+              .where(
+                and(
+                  sql`${schema.solutionVideos.bankQuestionId} IS NOT NULL`,
+                  or(
+                    eq(schema.solutionVideos.ownerId, acting.teacherId),
+                    and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")),
+                  ),
+                ),
+              );
+        for (const r of svIdRows) if (r.qid !== null && Number(r.qid) > 0) videoLinkedIds.add(Number(r.qid));
         try {
           const extraLinked = db.all<{ qid: number }>(sql`
             SELECT DISTINCT bank_question_id AS qid FROM question_solution_videos WHERE bank_question_id IS NOT NULL
@@ -16329,7 +16350,7 @@ export const Actions = {
       let questionTotal = totalInScope;
       let pageRows: (typeof schema.bankQuestions.$inferSelect)[] = [];
       if (args.limit > 0) {
-        if (hasActiveFilters) {
+        if (hasActiveFilters || isPageOnly) {
           const cntRow = await db
             .select({ cnt: sql<number>`COUNT(*)` })
             .from(schema.bankQuestions)
@@ -16387,43 +16408,74 @@ export const Actions = {
           }
         } catch {}
       }
-      let kt2PassCount = 0;
-      let kt1HoldCount = 0;
-      let unauditedCount = 0;
+
       const tierCounts: Array<{ tierCode: string; count: number }> = [];
-      try {
-        const auditAggSql = acting.isOwner
-          ? sql`
-              SELECT
-                SUM(CASE WHEN audit_count >= 2 THEN 1 ELSE 0 END) AS kt2_cnt,
-                SUM(CASE WHEN audit_count = 1 THEN 1 ELSE 0 END) AS kt1_cnt,
-                SUM(CASE WHEN audit_count IS NULL OR audit_count = 0 THEN 1 ELSE 0 END) AS un_cnt
-              FROM bank_questions
-            `
-          : sql`
-              SELECT
-                SUM(CASE WHEN audit_count >= 2 THEN 1 ELSE 0 END) AS kt2_cnt,
-                SUM(CASE WHEN audit_count = 1 THEN 1 ELSE 0 END) AS kt1_cnt,
-                SUM(CASE WHEN audit_count IS NULL OR audit_count = 0 THEN 1 ELSE 0 END) AS un_cnt
-              FROM bank_questions
-              WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility IN ('public', 'public_free') AND COALESCE(audit_count, 2) >= 2)
-            `;
-        const aRow = db.all<{ kt2_cnt: number; kt1_cnt: number; un_cnt: number }>(auditAggSql)[0];
-        kt2PassCount = Number(aRow?.kt2_cnt ?? 0);
-        kt1HoldCount = Number(aRow?.kt1_cnt ?? 0);
-        unauditedCount = Number(aRow?.un_cnt ?? 0);
+      if (!isPageOnly) {
+        try {
+          const tierAggSql = acting.isOwner
+            ? sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions GROUP BY tc ORDER BY cnt DESC LIMIT 200`
+            : sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility IN ('public', 'public_free') AND COALESCE(audit_count, 2) >= 2) GROUP BY tc ORDER BY cnt DESC LIMIT 200`;
+          const tRows = db.all<{ tc: string; cnt: number }>(tierAggSql);
+          for (const r of tRows) {
+            tierCounts.push({ tierCode: String(r.tc), count: Number(r.cnt ?? 0) });
+          }
+        } catch {}
+      }
 
-        const tierAggSql = acting.isOwner
-          ? sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions GROUP BY tc ORDER BY cnt DESC LIMIT 200`
-          : sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility IN ('public', 'public_free') AND COALESCE(audit_count, 2) >= 2) GROUP BY tc ORDER BY cnt DESC LIMIT 200`;
-        const tRows = db.all<{ tc: string; cnt: number }>(tierAggSql);
-        for (const r of tRows) {
-          tierCounts.push({ tierCode: String(r.tc), count: Number(r.cnt ?? 0) });
+      // K7-2: Chỉ tra cứu video cho ĐÚNG <= 50 câu trên trang hiện tại (thay vì tải toàn bộ 10.895 dòng solution_videos!)
+      const videoByQuestion = new Map<
+        number,
+        {
+          id: number;
+          title: string;
+          bankLessonId: number | null;
+          bankQuestionId: number | null;
+          visibility: string;
+          videoBlobKey: string | null;
+          videoUrl: string | null;
         }
-      } catch {}
-
-      // Chỉ giải quyết video map cho đúng <= 50 câu trên trang hiện tại (thay vì 27.637 ID!)
+      >();
       if (pageIds.length > 0) {
+        const pageVideoRows = acting.isOwner
+          ? await db
+              .select({
+                id: schema.solutionVideos.id,
+                title: schema.solutionVideos.title,
+                bankLessonId: schema.solutionVideos.bankLessonId,
+                bankQuestionId: schema.solutionVideos.bankQuestionId,
+                visibility: schema.solutionVideos.visibility,
+                videoBlobKey: schema.solutionVideos.videoBlobKey,
+                videoUrl: schema.solutionVideos.videoUrl,
+              })
+              .from(schema.solutionVideos)
+              .where(inArray(schema.solutionVideos.bankQuestionId, pageIds))
+              .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id))
+          : await db
+              .select({
+                id: schema.solutionVideos.id,
+                title: schema.solutionVideos.title,
+                bankLessonId: schema.solutionVideos.bankLessonId,
+                bankQuestionId: schema.solutionVideos.bankQuestionId,
+                visibility: schema.solutionVideos.visibility,
+                videoBlobKey: schema.solutionVideos.videoBlobKey,
+                videoUrl: schema.solutionVideos.videoUrl,
+              })
+              .from(schema.solutionVideos)
+              .where(
+                and(
+                  inArray(schema.solutionVideos.bankQuestionId, pageIds),
+                  or(
+                    eq(schema.solutionVideos.ownerId, acting.teacherId),
+                    and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")),
+                  ),
+                ),
+              )
+              .orderBy(desc(schema.solutionVideos.updatedAt), desc(schema.solutionVideos.id));
+        for (const video of pageVideoRows) {
+          if (video.bankQuestionId !== null && !videoByQuestion.has(video.bankQuestionId)) {
+            videoByQuestion.set(video.bankQuestionId, video);
+          }
+        }
         try {
           const extraVMap = resolveVideoMapForBankQuestionIds(db, pageIds, {
             isOwner: acting.isOwner,
@@ -16475,20 +16527,6 @@ export const Actions = {
         }
       }
 
-      const videoVisibilityByLesson = new Map<number, { publicVideos: number; privateVideos: number }>();
-      for (const video of videoRows) {
-        if (video.bankLessonId === null) continue;
-        const bucket = videoVisibilityByLesson.get(video.bankLessonId) ?? { publicVideos: 0, privateVideos: 0 };
-        if (video.visibility === "private") bucket.privateVideos += 1; else bucket.publicVideos += 1;
-        videoVisibilityByLesson.set(video.bankLessonId, bucket);
-      }
-      const lessonStats = lessonCatalog.map((lesson) => ({
-        lessonId: lesson.id,
-        publicQuestions: questionVisibilityByLesson.get(`${lesson.grade}\u0000${lesson.title}`)?.publicQuestions ?? 0,
-        privateQuestions: questionVisibilityByLesson.get(`${lesson.grade}\u0000${lesson.title}`)?.privateQuestions ?? 0,
-        publicVideos: videoVisibilityByLesson.get(lesson.id)?.publicVideos ?? 0,
-        privateVideos: videoVisibilityByLesson.get(lesson.id)?.privateVideos ?? 0,
-      }));
       const pageVideoUrlByQuestion = new Map<number, string | null>();
       await Promise.all(
         pageIds.map(async (id) => {
@@ -16502,7 +16540,7 @@ export const Actions = {
         const item = pageById.get(id);
         if (!item) return [];
         const shape: BankShape = { grade: item.grade, lesson: item.lesson, questionType: item.questionType, level: item.level, promptTex: item.promptTex, options: safeStringArray(item.optionsJson), answerTex: item.answerTex, explanationTex: item.explanationTex };
-        const shapeIssue = validateBankQuestion(shape, catalogKeys)[0];
+        const shapeIssue = isPageOnly && catalogKeys.size === 0 ? undefined : validateBankQuestion(shape, catalogKeys)[0];
         const tikzCheck = validateQuestionTikz({
           promptTex: item.promptTex,
           sharedStemTex: item.sharedStemTex ?? "",
@@ -16528,6 +16566,81 @@ export const Actions = {
             : "public";
         return [{ ...item, certaintyLevel: normalizeCertaintyLevel(item.certaintyLevel, item.id), options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: normVisibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
+
+      if (isPageOnly) {
+        return {
+          questions,
+          questionTotal,
+          limit: args.limit,
+          offset: args.offset,
+          summary: {
+            total: questionTotal,
+            approved: 0,
+            draft: 0,
+            studentAskedCount: 0,
+            publicCount: 0,
+            publicFreeCount: 0,
+            enrolledCount: 0,
+            privateCount: 0,
+            canonicalApprovedCount: 0,
+            kt2PassCount: 0,
+            kt1HoldCount: 0,
+            unauditedCount: 0,
+            tierCounts: [],
+            byType: (["multiple_choice", "true_false", "short_answer", "essay"] as const).map((questionType) => ({ questionType, count: 0 })),
+            byLevel: [1, 2, 3, 4].map((level) => ({ level, count: 0 })),
+            groups: [],
+          },
+          matrices: [],
+          exams: [],
+          lessons: [],
+          registeredClasses: [],
+          lessonStats: [],
+        };
+      }
+
+      const videoVisibilityByLesson = new Map<number, { publicVideos: number; privateVideos: number }>();
+      const lessonVideoAgg = acting.isOwner
+        ? await db
+            .select({
+              bankLessonId: schema.solutionVideos.bankLessonId,
+              visibility: schema.solutionVideos.visibility,
+              cnt: sql<number>`COUNT(*)`,
+            })
+            .from(schema.solutionVideos)
+            .where(sql`${schema.solutionVideos.bankLessonId} IS NOT NULL`)
+            .groupBy(schema.solutionVideos.bankLessonId, schema.solutionVideos.visibility)
+        : await db
+            .select({
+              bankLessonId: schema.solutionVideos.bankLessonId,
+              visibility: schema.solutionVideos.visibility,
+              cnt: sql<number>`COUNT(*)`,
+            })
+            .from(schema.solutionVideos)
+            .where(
+              and(
+                sql`${schema.solutionVideos.bankLessonId} IS NOT NULL`,
+                or(
+                  eq(schema.solutionVideos.ownerId, acting.teacherId),
+                  and(eq(schema.solutionVideos.ownerId, 0), eq(schema.solutionVideos.visibility, "public")),
+                ),
+              ),
+            )
+            .groupBy(schema.solutionVideos.bankLessonId, schema.solutionVideos.visibility);
+      for (const vAgg of lessonVideoAgg) {
+        if (vAgg.bankLessonId === null) continue;
+        const bucket = videoVisibilityByLesson.get(vAgg.bankLessonId) ?? { publicVideos: 0, privateVideos: 0 };
+        if (vAgg.visibility === "private") bucket.privateVideos += Number(vAgg.cnt ?? 0);
+        else bucket.publicVideos += Number(vAgg.cnt ?? 0);
+        videoVisibilityByLesson.set(vAgg.bankLessonId, bucket);
+      }
+      const lessonStats = lessonCatalog.map((lesson) => ({
+        lessonId: lesson.id,
+        publicQuestions: questionVisibilityByLesson.get(`${lesson.grade}\u0000${lesson.title}`)?.publicQuestions ?? 0,
+        privateQuestions: questionVisibilityByLesson.get(`${lesson.grade}\u0000${lesson.title}`)?.privateQuestions ?? 0,
+        publicVideos: videoVisibilityByLesson.get(lesson.id)?.publicVideos ?? 0,
+        privateVideos: videoVisibilityByLesson.get(lesson.id)?.privateVideos ?? 0,
+      }));
       const groups: { grade: string; chapter: string; lesson: string; count: number; approvedCount: number; draftCount: number }[] = lessonCatalog.map((lesson) => {
         const bucket = countByLesson.get(`${lesson.grade}\u0000${lesson.title}`) ?? { count: 0, approvedCount: 0, draftCount: 0 };
         return { grade: lesson.grade, chapter: effectiveChapter(lesson.grade, lesson.title, lesson.chapter), lesson: lesson.title, ...bucket };
@@ -18952,7 +19065,39 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           .where(isApprovedPublicLibraryExamCond())
           .orderBy(desc(schema.libraryExams.updatedAt), desc(schema.libraryExams.id));
       const visible = rows;
-      const questionRows = visible.length ? await db.select({ id: schema.libraryExamQuestions.id, examId: schema.libraryExamQuestions.examId, section: schema.libraryExamQuestions.section, level: schema.libraryExamQuestions.level, bankQuestionId: schema.libraryExamQuestions.bankQuestionId, promptTex: schema.libraryExamQuestions.promptTex }).from(schema.libraryExamQuestions).where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id))) : [];
+      // K7-2: Chỉ chọn cột nhẹ (được phủ bởi idx_k7_leq_exam_cover) cho toàn bộ đề;
+      // chỉ đọc `prompt_tex` cho nhóm nhỏ đề chưa có `inferred_grade` để không quét hàng MB TeX trên mỗi lần mở /thu-vien.
+      const questionRows = visible.length
+        ? await db
+            .select({
+              id: schema.libraryExamQuestions.id,
+              examId: schema.libraryExamQuestions.examId,
+              section: schema.libraryExamQuestions.section,
+              level: schema.libraryExamQuestions.level,
+              bankQuestionId: schema.libraryExamQuestions.bankQuestionId,
+            })
+            .from(schema.libraryExamQuestions)
+            .where(inArray(schema.libraryExamQuestions.examId, visible.map((row) => row.id)))
+        : [];
+      const needPromptExamIds = visible.filter((row) => !row.inferredGrade?.trim()).map((row) => row.id);
+      const promptsByExam = new Map<number, string[]>();
+      if (needPromptExamIds.length > 0) {
+        const promptRows = await db
+          .select({
+            examId: schema.libraryExamQuestions.examId,
+            promptTex: schema.libraryExamQuestions.promptTex,
+          })
+          .from(schema.libraryExamQuestions)
+          .where(inArray(schema.libraryExamQuestions.examId, needPromptExamIds));
+        for (const row of promptRows) {
+          if (!row.promptTex) continue;
+          const pList = promptsByExam.get(row.examId) ?? [];
+          if (pList.length < 15) {
+            pList.push(row.promptTex);
+            promptsByExam.set(row.examId, pList);
+          }
+        }
+      }
       // Mức độ khó ưu tiên question_adaptive_meta.difficulty_level,
       // fallback level gốc của câu (examRanking) — meta thư viện thưa
       // nên nạp một lượt theo nguồn.
@@ -18971,7 +19116,6 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const sectionsByExam = new Map<number, string[]>();
       const levelsByExam = new Map<number, number[]>();
       const bankIdsByExam = new Map<number, number[]>();
-      const promptsByExam = new Map<number, string[]>();
       const metaCodesByExam = new Map<number, Set<string>>();
       for (const row of questionRows) {
         countByExam.set(row.examId, (countByExam.get(row.examId) ?? 0) + 1);
@@ -18981,13 +19125,6 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         const levels = levelsByExam.get(row.examId) ?? [];
         levels.push(metaLevelByQuestion.get(row.id) ?? row.level);
         levelsByExam.set(row.examId, levels);
-        if (row.promptTex) {
-          const pList = promptsByExam.get(row.examId) ?? [];
-          if (pList.length < 15) {
-            pList.push(row.promptTex);
-            promptsByExam.set(row.examId, pList);
-          }
-        }
         const qCodes = metaCodesByQuestion.get(row.id) ?? [];
         if (qCodes.length) {
           const set = metaCodesByExam.get(row.examId) ?? new Set<string>();
@@ -19016,6 +19153,12 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       const gradeByExam = new Map<number, string | null>();
       const scopeByExam = new Map<number, ResolvedExamGradeScope>();
       const ambiguousForAi: Array<{ id: number; title: string; examType: string; prompts: string[] }> = [];
+      const pendingCacheUpdates: Array<{
+        id: number;
+        inferredGrade?: string;
+        inferredTerm?: string;
+        coveredCodesJson?: string;
+      }> = [];
       for (const row of visible) {
         const bankGrades = (bankIdsByExam.get(row.id) ?? []).map((id) => gradeOfBankGrade(bankGradeById.get(id) ?? "")).filter((value): value is string => value !== null);
         const bankCodes = new Set<string>(metaCodesByExam.get(row.id) ?? []);
@@ -19047,19 +19190,39 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         gradeByExam.set(row.id, resolvedGrade);
         scopeByExam.set(row.id, scope);
 
-        // Lưu cache inferred_grade / inferred_term / covered_codes_json nếu vừa suy ra mới hoặc sửa lệch
+        // Lưu cache inferred_grade / inferred_term / covered_codes_json theo lô gọn (tránh bắn hàng trăm UPDATE rời mỗi lần đọc)
         const inferredTerm = scope.term || row.inferredTerm || inferExamTermFromContent(row.title, row.examType);
         const nextCodesJson = bankCodes.size > 0 ? JSON.stringify([...bankCodes]) : (row.coveredCodesJson || "[]");
         if (
-          (resolvedGrade && resolvedGrade !== row.inferredGrade) ||
-          (inferredTerm && inferredTerm !== row.inferredTerm) ||
-          (bankCodes.size > 0 && nextCodesJson !== row.coveredCodesJson)
+          pendingCacheUpdates.length < 40 &&
+          ((resolvedGrade && resolvedGrade !== row.inferredGrade) ||
+            (inferredTerm && inferredTerm !== row.inferredTerm) ||
+            (bankCodes.size > 0 && nextCodesJson !== row.coveredCodesJson))
         ) {
-          void db.update(schema.libraryExams).set({
+          pendingCacheUpdates.push({
+            id: row.id,
             ...(resolvedGrade ? { inferredGrade: resolvedGrade } : {}),
             ...(inferredTerm ? { inferredTerm } : {}),
             ...(bankCodes.size > 0 ? { coveredCodesJson: nextCodesJson } : {}),
-          }).where(eq(schema.libraryExams.id, row.id)).catch(() => undefined);
+          });
+        }
+      }
+      if (pendingCacheUpdates.length > 0) {
+        try {
+          db.transaction((tx) => {
+            for (const u of pendingCacheUpdates) {
+              tx.update(schema.libraryExams)
+                .set({
+                  ...(u.inferredGrade ? { inferredGrade: u.inferredGrade } : {}),
+                  ...(u.inferredTerm ? { inferredTerm: u.inferredTerm } : {}),
+                  ...(u.coveredCodesJson ? { coveredCodesJson: u.coveredCodesJson } : {}),
+                })
+                .where(eq(schema.libraryExams.id, u.id))
+                .run();
+            }
+          });
+        } catch {
+          // Cache nền: bỏ qua nếu DB read-only
         }
       }
       if (ambiguousForAi.length > 0) {

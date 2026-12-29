@@ -8,7 +8,7 @@ import {
   useCasioEnabled,
   type CasioModel,
 } from "./CasioDrawer";
-import { stripCasioDisclaimerPrefix } from "./CasioPracticeLab";
+import { stripCasioDisclaimerPrefix } from "./casioTextUtils";
 import {
   buildCasioCalculators,
   CasioStepsChips,

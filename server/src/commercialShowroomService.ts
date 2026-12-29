@@ -44,6 +44,7 @@ import {
   sendShowroomReceiptEmail,
 } from "./standalone/mail";
 import { courseHasFourStepContent } from "./lessonStudyPlayerService";
+import { getSqliteMutationStamp } from "./policy/canonicalCounts";
 import { isSemesterOrRegularExamType } from "./uxExperienceRound2Service";
 
 export type ProductKind = "tripwire_pack" | "exam_pack" | "course_2tier";
@@ -2398,11 +2399,43 @@ export function sanitizeVactLegacyVideoCountText(
     .replace(/\b134\s*video\b/gi, "video chữa chi tiết");
 }
 
+const GUEST_SHOWROOM_CACHE_TTL_MS = 10_000;
+const guestShowroomCatalogCache = new WeakMap<
+  object,
+  { stamp: string; expiresAt: number; value: unknown }
+>();
+
 export function getPublicShowroomCatalog(
   db: unknown,
   opts: { ownerPreview?: boolean; studentId?: number | null; buyerEmail?: string | null },
 ) {
   ensureCommercialShowroomSchema(db);
+  const isPureGuestRead = !opts.ownerPreview && !opts.studentId && !opts.buyerEmail;
+  const preStamp = isPureGuestRead ? getSqliteMutationStamp(db) : null;
+  if (isPureGuestRead && preStamp !== null && db && typeof db === "object") {
+    const hit = guestShowroomCatalogCache.get(db);
+    if (hit && hit.stamp === preStamp && hit.expiresAt > Date.now()) {
+      return structuredClone(hit.value) as ReturnType<typeof computePublicShowroomCatalogUncached>;
+    }
+  }
+  const result = computePublicShowroomCatalogUncached(db, opts);
+  if (isPureGuestRead && db && typeof db === "object") {
+    const postStamp = getSqliteMutationStamp(db) ?? preStamp;
+    if (postStamp !== null) {
+      guestShowroomCatalogCache.set(db, {
+        stamp: postStamp,
+        expiresAt: Date.now() + GUEST_SHOWROOM_CACHE_TTL_MS,
+        value: structuredClone(result),
+      });
+    }
+  }
+  return result;
+}
+
+function computePublicShowroomCatalogUncached(
+  db: unknown,
+  opts: { ownerPreview?: boolean; studentId?: number | null; buyerEmail?: string | null },
+) {
   const compliance = getSiteComplianceConfig(db);
   const includeDrafts = Boolean(opts.ownerPreview);
   const liveVactVideoCount = countLiveVactVideosDb(db);

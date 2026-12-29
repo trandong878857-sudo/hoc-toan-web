@@ -1,7 +1,9 @@
 // SEO Google Tự động: robots.txt, sitemap.xml (cache RAM 60 phút), OG Banner & bơm Meta/JSON-LD theo route.
 
 import { sql } from "drizzle-orm";
+import { getPublicShowroomCatalog } from "./commercialShowroomService";
 import { getSiteComplianceConfig } from "./complianceService";
+import { getCanonicalPlatformCounts, getSqliteMutationStamp } from "./policy/canonicalCounts";
 import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog";
 import { getStudentPlusSettings } from "./studentPlusService";
 
@@ -214,6 +216,8 @@ export interface RouteSeoMeta {
   canonicalUrl: string;
   imageUrl: string;
   jsonLd: Record<string, unknown>;
+  /** Khối HTML tóm tắt danh mục thực từ DB chèn thay màn chờ tĩnh trên `/` và `/bang-gia` (K7-1). */
+  ssrBodyHtml?: string;
 }
 
 const LEGAL_POLICY_SEO: Record<string, { title: string; description: string }> = {
@@ -239,28 +243,272 @@ const LEGAL_POLICY_SEO: Record<string, { title: string; description: string }> =
   },
 };
 
-export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: string): RouteSeoMeta | null {
-  const base = normalizeOrigin(origin);
-  const clean = pathname.replace(/\/+$/, "") || "/";
-  const imageUrl = `${base}/og-banner.svg`;
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 
-  let lowPrice = 0;
-  let highPrice = 199_000;
-  let offerCount = 3;
+function fmtVndShort(amount: number): string {
+  const n = Math.max(0, Math.round(amount));
+  if (n === 0) return "0đ";
+  return `${n.toLocaleString("vi-VN")}đ`;
+}
+
+function fmtVndRange(amounts: number[], fallback: string): string {
+  const pos = amounts.filter((v) => Number.isFinite(v) && v > 0);
+  if (pos.length === 0) return fallback;
+  const lo = Math.min(...pos);
+  const hi = Math.max(...pos);
+  return lo === hi ? fmtVndShort(lo) : `${fmtVndShort(lo)}–${fmtVndShort(hi)}`;
+}
+
+interface CatalogSeoSnapshot {
+  commerceMode: "hidden" | "review" | "live";
+  lowPrice: number;
+  highPrice: number;
+  offerCount: number;
+  tripwirePriceText: string;
+  tripwireItems: Array<{ title: string; priceVnd: number; grade: string }>;
+  examAndSgkCount: number;
+  examAndSgkRangeText: string;
+  examAndSgkItems: Array<{ title: string; priceVnd: number; grade: string }>;
+  comboRangeText: string;
+  comboItems: Array<{ title: string; priceVnd: number; grade: string }>;
+  plusItems: Array<{ label: string; amountVnd: number; days: number }>;
+  bankQuestionCount: number;
+  examCount: number;
+  videoCardCount: number;
+  casioCardCount: number;
+}
+
+function buildLiveCatalogSeoSnapshot(db: unknown): CatalogSeoSnapshot {
+  let commerceMode: "hidden" | "review" | "live" = "review";
+  const tripwireItems: Array<{ title: string; priceVnd: number; grade: string }> = [];
+  const examAndSgkItems: Array<{ title: string; priceVnd: number; grade: string }> = [];
+  const comboItems: Array<{ title: string; priceVnd: number; grade: string }> = [];
+  const plusItems: Array<{ label: string; amountVnd: number; days: number }> = [];
+  let bankQuestionCount = 0;
+  let examCount = 0;
+  let videoCardCount = 0;
+  let casioCardCount = 0;
+
   try {
     const comp = getSiteComplianceConfig(db);
-    const plus = getStudentPlusSettings(db);
-    const enabledPkgs = plus.packages.filter((p) => p.enabled && p.amountVnd > 0);
-    if (comp.commerceMode !== "hidden" && enabledPkgs.length > 0) {
-      lowPrice = Math.min(...enabledPkgs.map((p) => p.amountVnd));
-      highPrice = Math.max(...enabledPkgs.map((p) => p.amountVnd));
-      offerCount = enabledPkgs.length + 1;
-    }
+    commerceMode = comp.commerceMode;
   } catch {
-    // Giữ giá trị mặc định an toàn
+    // Giữ chế độ mặc định an toàn
   }
 
-  const baseAppJsonLd = {
+  try {
+    const counts = getCanonicalPlatformCounts(db);
+    bankQuestionCount = counts.bankQuestionCount;
+    examCount = counts.examCount;
+    videoCardCount = counts.videoCardCount;
+    casioCardCount = counts.casioCardCount;
+  } catch {
+    // Bỏ qua trong test DB tối giản chưa đủ bảng
+  }
+
+  if (commerceMode !== "hidden") {
+    try {
+      const catalog = getPublicShowroomCatalog(db, { ownerPreview: false });
+      if (catalog.tripwireCard) {
+        tripwireItems.push({
+          title: catalog.tripwireCard.title,
+          priceVnd: Math.max(0, Number(catalog.tripwireCard.priceVnd ?? 0)),
+          grade: catalog.tripwireCard.grade,
+        });
+      }
+      for (const c of [...catalog.examPacks, ...catalog.twoTierCourses]) {
+        const price = Math.max(0, Number(c.priceVnd ?? 0));
+        examAndSgkItems.push({ title: c.title, priceVnd: price, grade: c.grade });
+      }
+      for (const b of catalog.bundles) {
+        const price = Math.max(0, Number(b.priceVnd ?? 0));
+        comboItems.push({ title: b.title, priceVnd: price, grade: b.grade });
+      }
+    } catch {
+      // Fallback an toàn nếu bảng thương mại chưa tồn tại trong test cô lập
+    }
+
+    try {
+      const plus = getStudentPlusSettings(db);
+      for (const p of plus.packages) {
+        if (p.enabled && p.amountVnd > 0) {
+          plusItems.push({ label: p.label, amountVnd: p.amountVnd, days: p.days });
+        }
+      }
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  const allPaidPrices = [
+    ...tripwireItems.map((i) => i.priceVnd),
+    ...examAndSgkItems.map((i) => i.priceVnd),
+    ...comboItems.map((i) => i.priceVnd),
+    ...plusItems.map((i) => i.amountVnd),
+  ].filter((v) => v > 0);
+
+  const tripwirePriceText = fmtVndRange(
+    tripwireItems.map((i) => i.priceVnd),
+    "39.000đ",
+  );
+  const examAndSgkRangeText = fmtVndRange(
+    examAndSgkItems.map((i) => i.priceVnd),
+    "249.000đ–299.000đ",
+  );
+  const comboRangeText = fmtVndRange(
+    comboItems.map((i) => i.priceVnd),
+    "399.000đ–449.000đ",
+  );
+
+  const examAndSgkCount = examAndSgkItems.length > 0 ? examAndSgkItems.length : 4;
+  const offerCount =
+    commerceMode === "hidden"
+      ? 1
+      : Math.max(
+          1 + tripwireItems.length + examAndSgkItems.length + comboItems.length + plusItems.length,
+          4,
+        );
+  const lowPrice = 0;
+  const highPrice =
+    commerceMode === "hidden"
+      ? 0
+      : allPaidPrices.length > 0
+        ? Math.max(...allPaidPrices)
+        : 449_000;
+
+  return {
+    commerceMode,
+    lowPrice,
+    highPrice,
+    offerCount,
+    tripwirePriceText,
+    tripwireItems,
+    examAndSgkCount,
+    examAndSgkRangeText,
+    examAndSgkItems,
+    comboRangeText,
+    comboItems,
+    plusItems,
+    bankQuestionCount,
+    examCount,
+    videoCardCount,
+    casioCardCount,
+  };
+}
+
+function buildSsrCatalogSummaryHtml(
+  route: "/" | "/bang-gia",
+  snap: CatalogSeoSnapshot,
+): string {
+  const heading =
+    route === "/bang-gia"
+      ? "Bảng giá phần mềm tự học Toán THPT, V-ACT &amp; Combo tiết kiệm — Học Gì Học Đi"
+      : "Học Gì Học Đi — Luyện đề Toán THPT 10–11–12, V-ACT &amp; Casio 580/880";
+  const statsParts: string[] = [];
+  if (snap.bankQuestionCount > 0) statsParts.push(`${snap.bankQuestionCount.toLocaleString("vi-VN")} câu hỏi Toán 10–11–12`);
+  if (snap.examCount > 0) statsParts.push(`${snap.examCount.toLocaleString("vi-VN")} đề thi chọn lọc`);
+  if (snap.videoCardCount > 0) statsParts.push(`${snap.videoCardCount.toLocaleString("vi-VN")} video bài giảng &amp; chữa bài`);
+  if (snap.casioCardCount > 0) statsParts.push(`${snap.casioCardCount.toLocaleString("vi-VN")} chuyên đề Casio 580/880`);
+  const statsLine = statsParts.length > 0
+    ? `<p class="ssr-catalog-stats">${statsParts.join(" · ")}</p>`
+    : "";
+
+  if (snap.commerceMode === "hidden") {
+    return `<main class="ssr-catalog-shell" data-ssr-catalog-summary="true" data-route="${route}"><h1>${heading}</h1>${statsLine}<p>Nền tảng tự học Toán THPT lớp 10–11–12: luyện đề chuẩn SGK, Gia sư AI Hỏi liền và Phòng bấm máy Casio fx-580VN X / fx-880BTG miễn phí.</p></main>`;
+  }
+
+  const tierListItems: string[] = [
+    `<li><strong>Gói miễn phí (0đ):</strong> Tài khoản học sinh &amp; giáo viên cơ bản, làm đề thư viện miễn phí, Sổ tay công thức chuẩn SGK và thực hành Casio 580/880.</li>`,
+    `<li><strong>Vé trải nghiệm 7 ngày (${escapeHtmlText(snap.tripwirePriceText)}):</strong> ${
+      snap.tripwireItems.length > 0
+        ? escapeHtmlText(snap.tripwireItems.map((i) => `${i.title} (${fmtVndShort(i.priceVnd)})`).join("; "))
+        : "Mở khóa 7 ngày theo mục tiêu kỳ thi THPT / V-ACT / H-SCA / SGK 10–11–12, khấu trừ 39.000đ khi nâng cấp gói chính."
+    }</li>`,
+    `<li><strong>${snap.examAndSgkCount} gói kỳ thi &amp; SGK (${escapeHtmlText(snap.examAndSgkRangeText)}):</strong> ${
+      snap.examAndSgkItems.length > 0
+        ? escapeHtmlText(
+            snap.examAndSgkItems
+              .slice(0, 8)
+              .map((i) => `${i.title} (${fmtVndShort(i.priceVnd)})`)
+              .join("; "),
+          )
+        : "Lộ trình Toán SGK 10–11–12, Luyện đề TN THPT, Đánh giá năng lực V-ACT và H-SCA kèm lời giải chi tiết."
+    }</li>`,
+    `<li><strong>Các gói Combo (${escapeHtmlText(snap.comboRangeText)}):</strong> ${
+      snap.comboItems.length > 0
+        ? escapeHtmlText(
+            snap.comboItems
+              .slice(0, 6)
+              .map((i) => `${i.title} (${fmtVndShort(i.priceVnd)})`)
+              .join("; "),
+          )
+        : "Combo học trọn năm &amp; luyện đề mục tiêu tiết kiệm chi phí so với mua lẻ."
+    }</li>`,
+  ];
+
+  return `<main class="ssr-catalog-shell" data-ssr-catalog-summary="true" data-route="${route}"><h1>${heading}</h1>${statsLine}<section aria-label="Tóm tắt các gói dịch vụ"><h2>Các gói dịch vụ từ dữ liệu thực</h2><ul>${tierListItems.join("")}</ul></section><nav class="ssr-catalog-links" aria-label="Liên kết nhanh"><a href="/">Trang chủ</a> · <a href="/bang-gia">Bảng giá</a> · <a href="/luyen-bam-may">Phòng bấm máy Casio</a> · <a href="/?auth=login">Đăng nhập</a></nav></main>`;
+}
+
+const SEO_SNAPSHOT_TTL_MS = 15_000;
+const seoSnapshotCache = new WeakMap<
+  object,
+  { stamp: string; expiresAt: number; value: CatalogSeoSnapshot }
+>();
+
+function getCachedCatalogSeoSnapshot(db: unknown): CatalogSeoSnapshot {
+  const now = Date.now();
+  const stamp = getSqliteMutationStamp(db);
+  if (stamp !== null && db && typeof db === "object") {
+    const hit = seoSnapshotCache.get(db);
+    if (hit && hit.stamp === stamp && hit.expiresAt > now) {
+      return hit.value;
+    }
+  }
+  const built = buildLiveCatalogSeoSnapshot(db);
+  const afterStamp = getSqliteMutationStamp(db) ?? stamp;
+  if (afterStamp !== null && db && typeof db === "object") {
+    seoSnapshotCache.set(db, {
+      stamp: afterStamp,
+      expiresAt: Date.now() + SEO_SNAPSHOT_TTL_MS,
+      value: built,
+    });
+  }
+  return built;
+}
+
+function resolveKnownLegalPolicySlug(clean: string): string | null {
+  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") {
+    return "bao-mat-du-lieu";
+  }
+  const m = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean);
+  if (!m) return null;
+  const rawSlug = m[1]?.toLowerCase() ?? "";
+  const slug = rawSlug === "bao-ve-du-lieu-ca-nhan" ? "bao-mat-du-lieu" : rawSlug;
+  return LEGAL_POLICY_SEO[slug] ? slug : null;
+}
+
+export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: string): RouteSeoMeta | null {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  const isPrimarySeoRoute = clean === "/" || clean === "/bang-gia" || clean === "/luyen-bam-may";
+  const legalSlug = isPrimarySeoRoute ? null : resolveKnownLegalPolicySlug(clean);
+  if (!isPrimarySeoRoute && !legalSlug) {
+    return null;
+  }
+  const base = normalizeOrigin(origin);
+  const imageUrl = `${base}/og-banner.svg`;
+  const snap = getCachedCatalogSeoSnapshot(db);
+
+  const catalogOfferSummary =
+    snap.commerceMode === "hidden"
+      ? "Gói học tập miễn phí 0đ dành cho học sinh và giáo viên Toán 10–11–12."
+      : `Gói miễn phí 0đ, Vé trải nghiệm 7 ngày ${snap.tripwirePriceText}, ${snap.examAndSgkCount} gói kỳ thi & SGK ${snap.examAndSgkRangeText}, và các gói Combo ${snap.comboRangeText}.`;
+
+  const baseAppJsonLd: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: "Học Gì Học Đi — Học Toán THPT Online",
@@ -271,30 +519,30 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
     offers: {
       "@type": "AggregateOffer",
       priceCurrency: "VND",
-      lowPrice: String(lowPrice),
-      highPrice: String(highPrice),
-      offerCount: String(offerCount),
+      lowPrice: String(snap.lowPrice),
+      highPrice: String(snap.highPrice),
+      offerCount: String(snap.offerCount),
     },
   };
 
   if (clean === "/") {
     return {
       title: "Học Gì Học Đi — Luyện đề Toán THPT 10–11–12, V-ACT & Casio 580/880",
-      description:
-        "Nền tảng tự học Toán THPT thích ứng: kho câu hỏi chuẩn KT2 & đề thi trường/V-ACT đã kiểm duyệt, Gia sư AI Hỏi liền và Máy tính Casio fx-580VN X / fx-880BTG ngay trong phòng thi.",
+      description: `Nền tảng tự học Toán THPT thích ứng: kho câu hỏi & đề thi đã kiểm duyệt, Gia sư AI Hỏi liền và Máy tính Casio fx-580VN X / fx-880BTG. ${catalogOfferSummary}`,
       canonicalUrl: `${base}/`,
       imageUrl,
       jsonLd: baseAppJsonLd,
+      ssrBodyHtml: buildSsrCatalogSummaryHtml("/", snap),
     };
   }
   if (clean === "/bang-gia") {
     return {
-      title: "Bảng giá Học Tốt Plus & Công cụ Trộn đề Giáo viên — Học Gì Học Đi",
-      description:
-        "Bảng giá minh bạch gói Luyện đề thuần, Luyện đề Pro, Học Tốt Plus cho học sinh THPT và gói Trộn đề Word MathType / LaTeX cho giáo viên.",
+      title: "Bảng giá gói học Toán THPT, V-ACT & Combo tiết kiệm — Học Gì Học Đi",
+      description: `Bảng giá minh bạch cập nhật trực tiếp: ${catalogOfferSummary}`,
       canonicalUrl: `${base}/bang-gia`,
       imageUrl,
       jsonLd: baseAppJsonLd,
+      ssrBodyHtml: buildSsrCatalogSummaryHtml("/bang-gia", snap),
     };
   }
   if (clean === "/luyen-bam-may") {
@@ -333,6 +581,9 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
   return null;
 }
 
+const STATIC_LOADING_PLACEHOLDER_RE =
+  /<div class="app-shell"><div class="loading full">Đang mở không gian học…<\/div><\/div>/;
+
 export function injectRouteSeoHtml(baseHtml: string, meta: RouteSeoMeta): string {
   const safeTitle = escapeHtmlAttr(meta.title);
   const safeDesc = escapeHtmlAttr(meta.description);
@@ -361,6 +612,16 @@ export function injectRouteSeoHtml(baseHtml: string, meta: RouteSeoMeta): string
     html = html.replace(/<\/head>/i, `  ${seoBlock}\n</head>`);
   } else {
     html = `${seoBlock}\n${html}`;
+  }
+  if (meta.ssrBodyHtml) {
+    if (STATIC_LOADING_PLACEHOLDER_RE.test(html)) {
+      html = html.replace(STATIC_LOADING_PLACEHOLDER_RE, meta.ssrBodyHtml);
+    } else if (/<div[^>]*data-generated-space-root[^>]*>\s*<\/div>/i.test(html)) {
+      html = html.replace(
+        /(<div[^>]*data-generated-space-root[^>]*>)\s*(<\/div>)/i,
+        `$1${meta.ssrBodyHtml}$2`,
+      );
+    }
   }
   return html;
 }

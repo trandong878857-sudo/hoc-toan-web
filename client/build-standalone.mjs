@@ -132,6 +132,38 @@ const emittedStaticAssetBasenames = result.outputs
   .filter((output) => output.kind === "asset" && STATIC_MEDIA_ASSET_RE.test(output.path))
   .map((output) => basename(output.path));
 
+// K7-4: Bun 1.2.14 khi build HTML entrypoint + splitting:true có thể ghi nhầm 1 shared chunk nhỏ
+// (`chunk-index-<hash>.js` không có createRoot) vào thẻ <script> của index.html thay vì file JS `kind === "entry-point"`.
+// Tìm đích danh JS entry-point thật chứa `createRoot` để ép index.html trỏ đúng và không bao giờ trắng trang trên production!
+let realJsEntryName = "";
+const jsEntryOutputs = result.outputs.filter(
+  (output) => output.kind === "entry-point" && output.path.endsWith(".js"),
+);
+for (const output of jsEntryOutputs) {
+  const txt = await output.text();
+  if (txt.includes("createRoot") || txt.includes("data-generated-space-root")) {
+    realJsEntryName = basename(output.path);
+    break;
+  }
+}
+// Minify có thể đổi tên createRoot; kind entry-point của Bun là dấu hiệu đáng tin cậy còn lại.
+if (!realJsEntryName && jsEntryOutputs.length === 1) {
+  realJsEntryName = basename(jsEntryOutputs[0].path);
+}
+if (!realJsEntryName) {
+  for (const output of result.outputs) {
+    if (!output.path.endsWith(".js")) continue;
+    const txt = await output.text();
+    if (txt.includes("createRoot") && txt.includes("data-generated-space-root")) {
+      realJsEntryName = basename(output.path);
+      break;
+    }
+  }
+}
+if (!realJsEntryName) {
+  throw new Error("build-standalone: could not locate real JS entry-point containing createRoot");
+}
+
 for (const output of result.outputs) {
   if (!/\.(js|css|html)$/.test(output.path)) continue;
   let text = await output.text();
@@ -162,6 +194,16 @@ for (const output of result.outputs) {
       }
     }
   }
+  if (output.path.endsWith(".html")) {
+    const fixedHtml = text.replace(
+      /<script\s+type="module"\s+crossorigin\s+src="\/assets\/[^"]+\.js"><\/script>/,
+      `<script type="module" crossorigin src="/assets/${realJsEntryName}"></script>`,
+    );
+    if (fixedHtml !== text) {
+      text = fixedHtml;
+      changed = true;
+    }
+  }
   if (text.includes("/assets/assets/")) {
     text = text.replace(/\/assets(?:\/assets)+\//g, "/assets/");
     changed = true;
@@ -174,6 +216,9 @@ await cp("./node_modules/katex/dist/katex.min.css", `${OUTDIR}/katex/katex.min.c
 await cp("./node_modules/katex/dist/fonts", `${OUTDIR}/katex/fonts`, { recursive: true });
 const htmlPath = `${OUTDIR}/index.html`;
 let html = await readFile(htmlPath, "utf8");
+if (!html.includes(`/assets/${realJsEntryName}`)) {
+  throw new Error(`build-standalone: index.html does not reference real entry JS /assets/${realJsEntryName}`);
+}
 if (!html.includes("katex/katex.min.css")) {
   html = html.replace("</head>", `  <link rel="stylesheet" href="/katex/katex.min.css"></head>`);
   await writeFile(htmlPath, html);
@@ -205,6 +250,18 @@ for (const name of await readdir("./client/public")) {
 const assetDir = `${OUTDIR}/assets`;
 await mkdir(assetDir, { recursive: true });
 const currentAssets = new Set(await readdir(assetDir));
+
+// Kiểm tra chốt cứng không có `/assets/assets/` trong bất kỳ file HTML/CSS/JS mới sinh nào
+if (html.includes("/assets/assets/")) {
+  throw new Error("build-standalone: detected broken /assets/assets/ path in dist/index.html");
+}
+for (const file of currentAssets) {
+  if (!/\.(?:js|css)$/i.test(file)) continue;
+  const body = await readFile(`${assetDir}/${file}`, "utf8");
+  if (body.includes("/assets/assets/")) {
+    throw new Error(`build-standalone: detected broken /assets/assets/ path in dist/assets/${file}`);
+  }
+}
 
 // Precache cho sw.js chỉ lấy entry & CSS hiện hành (không nhét toàn bộ lazy chunks hay N-1)
 const entryScriptsInHtml = [...html.matchAll(/["'](\/assets\/[^"']+\.(?:js|css))["']/g)].map((m) => m[1]);
@@ -286,12 +343,27 @@ async function precompressDir(dirPath) {
 }
 await precompressDir(OUTDIR);
 
-// In báo cáo dung lượng entry JS ban đầu (raw & Brotli) để kiểm soát ngân sách W6-1
+// Tính tổng dung lượng toàn đồ thị import tĩnh của entry JS (raw & Brotli) để kiểm soát ngân sách W6-1 / K7-4
+const visitedJs = new Set();
+const jsQueue = [realJsEntryName];
+while (jsQueue.length > 0) {
+  const fname = jsQueue.shift();
+  if (!fname || visitedJs.has(fname)) continue;
+  const fpath = `${assetDir}/${fname}`;
+  try {
+    const body = await readFile(fpath, "utf8");
+    visitedJs.add(fname);
+    const re = /(?:\bfrom|\bimport)\s*["'](?:\.\/|\/assets\/)([^"']+\.js)["']/g;
+    let m;
+    while ((m = re.exec(body))) {
+      if (m[1] && !visitedJs.has(m[1])) jsQueue.push(m[1]);
+    }
+  } catch {}
+}
 let initialJsRaw = 0;
 let initialJsBr = 0;
-for (const urlPath of precacheUrls) {
-  if (!urlPath.endsWith(".js")) continue;
-  const diskPath = `${OUTDIR}${urlPath}`;
+for (const fname of visitedJs) {
+  const diskPath = `${assetDir}/${fname}`;
   try {
     initialJsRaw += (await stat(diskPath)).size;
   } catch {}
@@ -305,5 +377,5 @@ for (const urlPath of precacheUrls) {
 }
 
 console.log(
-  `build-standalone ok: ${result.outputs.length} outputs, ${compressedCount} precompressed (.br/.gz), ${manifestChunks.length} N-1 retained, entryJS=${(initialJsRaw / 1024).toFixed(1)} KiB raw / ${(initialJsBr / 1024).toFixed(1)} KiB br -> ${OUTDIR}`,
+  `build-standalone ok: ${result.outputs.length} outputs, ${compressedCount} precompressed (.br/.gz), ${manifestChunks.length} N-1 retained, entry=${realJsEntryName}, entryGraphJS(${visitedJs.size} files)=${(initialJsRaw / 1024).toFixed(1)} KiB raw / ${(initialJsBr / 1024).toFixed(1)} KiB br -> ${OUTDIR}`,
 );

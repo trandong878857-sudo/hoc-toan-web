@@ -106,6 +106,7 @@ export const PURGE_ALL_TABLES = new Set<string>([
   "student_quick_ask_threads",
   "student_sessions",
   "student_skill_mastery",
+  "student_tripwire_targets",
   "student_video_marks",
   "student_video_progress",
   "student_weakness_snapshots",
