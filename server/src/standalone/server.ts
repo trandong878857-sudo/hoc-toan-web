@@ -25,6 +25,7 @@ import { convertDocToDocxIfNeeded } from "../docConvert";
 import { analyzeTexExam, resolveTexJobFile, shuffleTexExamAsync } from "../texShuffler";
 import { aiPreprocessTexExam, type TexAiPreprocessMode } from "../texAiPreprocess";
 import { initRuntime, makeCtx } from "./ctx";
+import { compressJsonResponseIfAccepted } from "./httpCompression";
 import { TmpfsHostSealController } from "../policy/kmsAndLifecycle";
 import { PHASE2_GATED_ACTIONS_11, createMandatoryObligationScheduler, evaluatePhase2RuntimeUnlockStatus, recordOutOfBandRejectionAuditDb } from "../policy/phase2IsolationV103";
 import { auditAndRemediatePostExposureW1Db, resolveSafeCanonicalOriginV104 } from "../policy/approvedBankSql";
@@ -2281,8 +2282,8 @@ const server = Bun.serve({
         async (r, u) => (await authorizeDocxShuffle(r, u, csrfK1.hasValidBrowserOrigin)).ok,
       );
     }
-    if (req.method === "POST" && pathname === "/actions") {
-      return handleActions(req, csrfK1.hasValidBrowserOrigin);
+    if (req.method === "POST" && (pathname === "/actions" || pathname.startsWith("/api/action/"))) {
+      return compressJsonResponseIfAccepted(req, await handleActions(req, csrfK1.hasValidBrowserOrigin));
     }
     if (req.method === "POST" && (pathname === SEPAY_PG_IPN_PATH || pathname === SEPAY_WEBHOOK_PATH)) {
       void handleSepayPgIpn;

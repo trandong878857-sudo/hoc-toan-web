@@ -103,10 +103,10 @@ export function normalizeEmailAddr(raw: string): string {
 }
 
 function getStreamHmacSecret(): string | null {
+  // Đợt 5.3 (B7): Tách bạch tuyệt đối secret ký stream video khỏi secret webhook SePay (fail-closed).
   const candidate =
     process.env.MEDIA_STREAM_SECRET?.trim() ||
     process.env.MEDIA_SIGN_SECRET?.trim() ||
-    process.env.SEPAY_WEBHOOK_SECRET?.trim() ||
     "";
   return candidate.length >= 16 ? candidate : null;
 }

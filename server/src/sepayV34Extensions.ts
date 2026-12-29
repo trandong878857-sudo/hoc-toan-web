@@ -926,9 +926,21 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
 
   try {
     if (tableExists(db, "solution_videos")) {
+      if (!hasColumnSafeV34(db, "solution_videos", "duration_sec")) {
+        try {
+          dbRun(db, sql`ALTER TABLE solution_videos ADD COLUMN duration_sec INTEGER`);
+        } catch (err) {
+          console.error("[boot-hygiene] solution_videos.duration_sec column add failed:", err);
+        }
+      }
       try {
         dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`);
       } catch {}
+      if (hasColumnSafeV34(db, "solution_videos", "duration_sec")) {
+        try {
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_dot53_sv_duration ON solution_videos(duration_sec)`);
+        } catch {}
+      }
       // Chuẩn hóa toàn bộ kind bị lệch ('teacher_explanation', ...) về đúng enum 4 nhóm của listSolutionVideos & getStudentMissions
       try {
         dbRun(

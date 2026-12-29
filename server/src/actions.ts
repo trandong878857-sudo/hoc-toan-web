@@ -30,6 +30,11 @@ import {
 import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup } from "./uxExperienceRound2Service";
 import { cleanPublicExamTitle } from "./showroomV2MigrationAndPreviews";
 import { countUnifiedPublicVideosDb } from "./videoFeedService";
+import {
+  getVideoCatalogFacetsDb,
+  queryVideoCatalogDb,
+  type VideoCatalogViewerContext,
+} from "./videoCatalogService";
 import { clampPaginationLimitG2 } from "./policy/kernelGates";
 import { randomBytes } from "node:crypto";
 import { defineAction, z, type ActionsModule, type Ctx } from "./standalone/shim";
@@ -20597,6 +20602,207 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         casioClipCount,
         casioTwinBothCount,
       };
+    },
+  }),
+
+  queryVideoCatalog: defineAction({
+    description:
+      "Đợt 5.3 (C1 + B7): Truy vấn kho video phân trang, lọc AND đa chiều và sắp xếp phía máy chủ (chỉ ký URL cho trang hiện tại <= 48 mục).",
+    request: z.object({
+      page: z.number().int().min(1).max(2000).optional(),
+      cursor: z.string().trim().max(40).optional(),
+      limit: z.number().int().min(1).max(48).optional(),
+      videoId: z.number().int().positive().optional(),
+      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact"]).optional(),
+      grade: z.enum(["all", "10", "11", "12", "unassigned"]).optional(),
+      chapterId: z.string().trim().max(240).optional(),
+      lessonId: z.number().int().positive().optional(),
+      examTrack: z.string().trim().max(80).optional(),
+      visibilityScope: z.enum(["all", "public", "private"]).optional(),
+      durationBucket: z.enum(["all", "short", "medium", "long", "unknown"]).optional(),
+      casioModel: z.enum(["all", "580", "880", "both"]).optional(),
+      watchStatus: z.enum(["all", "watched", "unwatched", "saved"]).optional(),
+      q: z.string().trim().max(120).optional(),
+      sortBy: z
+        .enum(["newest", "oldest", "title_asc", "title_desc", "duration_asc", "duration_desc", "syllabus_order"])
+        .optional(),
+      teacherToken: z.string().optional(),
+      sessionToken: z.string().trim().max(200).optional(),
+      accessCode: z.string().trim().max(40).optional(),
+    }),
+    response: z.object({
+      items: z.array(
+        z.object({
+          cardKey: z.string(),
+          cardKind: z.enum(["solution_video", "course_lesson", "casio_twin"]),
+          id: z.number(),
+          title: z.string(),
+          kind: z.enum(["solution", "lesson", "casio", "exam_prep", "vact"]),
+          grade: z.enum(["10", "11", "12", "unassigned"]),
+          gradeLabel: z.string(),
+          chapterTitle: z.string(),
+          lessonId: z.number().nullable(),
+          lessonTitle: z.string().nullable(),
+          courseId: z.number().nullable(),
+          courseTitle: z.string().nullable(),
+          examTrack: z.string(),
+          track: z.string(),
+          durationSec: z.number().nullable(),
+          visibility: z.enum(["public", "private"]),
+          accessBadge: z.string(),
+          locked: z.boolean(),
+          casioCode: z.string().nullable(),
+          casioModel: z.enum(["580", "880", "both"]).nullable(),
+          video580Url: z.string().nullable(),
+          video880Url: z.string().nullable(),
+          steps580Tex: z.string(),
+          steps880Tex: z.string(),
+          keys580: z.array(z.string()),
+          keys880: z.array(z.string()),
+          topic: z.string(),
+          badge: z.string(),
+          promptTex: z.string(),
+          expectedTex: z.string(),
+          tipTex: z.string(),
+          streamUrl: z.string().nullable(),
+          summary: z.string(),
+          questionTex: z.string(),
+          bankQuestionId: z.number().nullable(),
+          questionCode: z.string().nullable(),
+          likeCount: z.number(),
+          watched: z.boolean(),
+          completed: z.boolean(),
+          saved: z.boolean(),
+          liked: z.boolean(),
+          ownerId: z.number(),
+          canEdit: z.boolean(),
+          createdAt: z.string(),
+        }),
+      ),
+      totalFiltered: z.number(),
+      totalCardsInScope: z.number(),
+      totalClipsInScope: z.number(),
+      publicCardCount: z.number(),
+      publicClipCount: z.number(),
+      privateCardCount: z.number(),
+      isStaffFullCatalog: z.boolean(),
+      casioCardCount: z.number(),
+      casioClipCount: z.number(),
+      casioGuestPreviewCardCount: z.number(),
+      page: z.number(),
+      limit: z.number(),
+      totalPages: z.number(),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const isOwnerViewer = ctx.viewer?.isOwner === true;
+      const actingTeacher =
+        args.teacherToken && !isOwnerViewer ? await activeTeacherBySessionToken(ctx, args.teacherToken) : null;
+      let viewerStudent: StudentRow | null = null;
+      if (!isOwnerViewer && !actingTeacher && (args.sessionToken || args.accessCode)) {
+        try {
+          viewerStudent = await studentByCreds(ctx, { sessionToken: args.sessionToken, accessCode: args.accessCode });
+        } catch {
+          viewerStudent = null;
+        }
+      }
+      const enrolledCourseIds = new Set<number>();
+      if (viewerStudent) {
+        const enrRows = await db
+          .select({ courseId: schema.courseEnrollments.courseId })
+          .from(schema.courseEnrollments)
+          .where(eq(schema.courseEnrollments.studentId, viewerStudent.id));
+        for (const e of enrRows) enrolledCourseIds.add(e.courseId);
+        const cmRows = await db
+          .select({ courseId: schema.classMemberships.courseId })
+          .from(schema.classMemberships)
+          .where(and(eq(schema.classMemberships.studentId, viewerStudent.id), eq(schema.classMemberships.status, "approved")));
+        for (const c of cmRows) enrolledCourseIds.add(c.courseId);
+      }
+      const viewerCtx: VideoCatalogViewerContext = {
+        isOwner: isOwnerViewer,
+        teacherId: actingTeacher?.id ?? null,
+        studentId: viewerStudent?.id ?? null,
+        enrolledCourseIds,
+        blobs: ctx.blobs,
+      };
+      return queryVideoCatalogDb(db, viewerCtx, args);
+    },
+  }),
+
+  getVideoCatalogFacets: defineAction({
+    description:
+      "Đợt 5.3 (C1 + B7): Trả số đếm chính xác cho từng chip bộ lọc kho video theo đúng quyền xem (RBAC) của người gọi.",
+    request: z.object({
+      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact"]).optional(),
+      grade: z.enum(["all", "10", "11", "12", "unassigned"]).optional(),
+      chapterId: z.string().trim().max(240).optional(),
+      lessonId: z.number().int().positive().optional(),
+      examTrack: z.string().trim().max(80).optional(),
+      visibilityScope: z.enum(["all", "public", "private"]).optional(),
+      durationBucket: z.enum(["all", "short", "medium", "long", "unknown"]).optional(),
+      casioModel: z.enum(["all", "580", "880", "both"]).optional(),
+      watchStatus: z.enum(["all", "watched", "unwatched", "saved"]).optional(),
+      q: z.string().trim().max(120).optional(),
+      teacherToken: z.string().optional(),
+      sessionToken: z.string().trim().max(200).optional(),
+      accessCode: z.string().trim().max(40).optional(),
+    }),
+    response: z.object({
+      totalCards: z.number(),
+      totalClips: z.number(),
+      publicCards: z.number(),
+      publicClips: z.number(),
+      privateCards: z.number(),
+      isStaffFullCatalog: z.boolean(),
+      casioCardCount: z.number(),
+      casioClipCount: z.number(),
+      casioGuestPreviewCardCount: z.number(),
+      kinds: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      grades: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      chapters: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      examTracks: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      durationBuckets: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      visibilityScopes: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      casioModels: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+      watchStatuses: z.array(z.object({ value: z.string(), label: z.string(), count: z.number() })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const isOwnerViewer = ctx.viewer?.isOwner === true;
+      const actingTeacher =
+        args.teacherToken && !isOwnerViewer ? await activeTeacherBySessionToken(ctx, args.teacherToken) : null;
+      let viewerStudent: StudentRow | null = null;
+      if (!isOwnerViewer && !actingTeacher && (args.sessionToken || args.accessCode)) {
+        try {
+          viewerStudent = await studentByCreds(ctx, { sessionToken: args.sessionToken, accessCode: args.accessCode });
+        } catch {
+          viewerStudent = null;
+        }
+      }
+      const enrolledCourseIds = new Set<number>();
+      if (viewerStudent) {
+        const enrRows = await db
+          .select({ courseId: schema.courseEnrollments.courseId })
+          .from(schema.courseEnrollments)
+          .where(eq(schema.courseEnrollments.studentId, viewerStudent.id));
+        for (const e of enrRows) enrolledCourseIds.add(e.courseId);
+        const cmRows = await db
+          .select({ courseId: schema.classMemberships.courseId })
+          .from(schema.classMemberships)
+          .where(and(eq(schema.classMemberships.studentId, viewerStudent.id), eq(schema.classMemberships.status, "approved")));
+        for (const c of cmRows) enrolledCourseIds.add(c.courseId);
+      }
+      const viewerCtx: VideoCatalogViewerContext = {
+        isOwner: isOwnerViewer,
+        teacherId: actingTeacher?.id ?? null,
+        studentId: viewerStudent?.id ?? null,
+        enrolledCourseIds,
+        blobs: ctx.blobs,
+      };
+      return getVideoCatalogFacetsDb(db, viewerCtx, args);
     },
   }),
 

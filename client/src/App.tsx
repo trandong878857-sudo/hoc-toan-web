@@ -4390,7 +4390,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     setReviewVideoId(videoId);
     pickSection("review");
   };
-  const videoListNav = useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}) });
+  const videoListNav = useQuery({
+    queryKey: ["video-catalog", "student-saved-nav", accessCode ?? "", sessionToken ?? ""],
+    queryFn: () => api.queryVideoCatalog({ watchStatus: "saved", accessCode, sessionToken, limit: 24 }),
+    enabled: Boolean(accessCode || sessionToken),
+    staleTime: 60_000,
+  });
   const login = useMutation({
     mutationFn: () => api.getStudentDashboard({ accessCode: draftCode }),
     onError: (error) => toast.fromError(error, "Đăng nhập chưa thành công"),
@@ -4520,7 +4525,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   })();
 
   const savedVideoIds = new Set((myVideoMarks.data?.marks ?? []).filter((mark) => mark.saved).map((mark) => mark.videoId));
-  const savedVideosList = (videoListNav.data?.videos ?? []).filter((v) => savedVideoIds.has(v.id));
+  const savedVideosList = (videoListNav.data?.items ?? []).filter((v) => v.cardKind === "solution_video" && savedVideoIds.has(v.id));
   const recentScoresRail = [...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).slice(0, 5);
 
   return <div className="student-shell">
@@ -6743,7 +6748,7 @@ export function App() {
   // query key với màn con nên mở tab ra là có dữ liệu ngay, không tải
   // trùng) — gọi không gán biến để khỏi vướng noUnusedLocals.
   useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), enabled: false });
-  useQuery({ queryKey: ["solution-videos"], queryFn: () => api.listSolutionVideos({}), enabled: false });
+  useQuery({ queryKey: ["video-catalog-facets", "staff", {}], queryFn: () => api.getVideoCatalogFacets({}), enabled: false });
   // Luồng chào mừng chỉ dành cho chủ sở hữu — giáo viên ngoài không đi luồng này.
   const onboarding = useQuery({ queryKey: ["teacher-onboarding"], queryFn: () => api.getTeacherOnboarding({}), enabled: Boolean(workspace.data?.isOwner) });
   // Phiên giáo viên hết hạn: máy chủ từ chối getWorkspace khi token cũ

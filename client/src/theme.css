@@ -12659,3 +12659,244 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   }
 }
 
+/* ==========================================================================
+   Đợt 5.3 (C1 + B7): Kho Video Phân trang, Lọc & Sắp xếp Server-side
+   ========================================================================== */
+.video-catalog-v53 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.video-catalog-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.video-catalog-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.video-catalog-filters label > span {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-catalog-filters input,
+.video-catalog-filters select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  font-size: 0.86rem;
+}
+
+.vc-filter-search {
+  grid-column: span 2;
+}
+
+.video-catalog-active-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 0.84rem;
+  color: var(--dim);
+}
+
+.vc-result-summary {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vc-active-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.vc-chip-removable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px !important;
+  min-height: 28px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(20, 122, 85, 0.35) !important;
+  background: rgba(20, 122, 85, 0.08) !important;
+  color: var(--text) !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  max-width: 240px;
+}
+
+.vc-chip-removable > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (max-width: 1120px) {
+  .video-catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .video-catalog-grid {
+    grid-template-columns: 1fr;
+  }
+  .video-catalog-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px;
+  }
+  .vc-filter-search {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 390px) {
+  .video-catalog-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vc-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(20, 122, 85, 0.16);
+}
+
+.vc-card-subtitle {
+  margin: -4px 0 0;
+  font-size: 0.79rem;
+  color: var(--dim);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.vc-badge-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #0f5132 !important;
+  background: rgba(20, 122, 85, 0.12) !important;
+}
+
+.vc-badge-dur {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.vc-badge-done {
+  color: #0f5132 !important;
+  background: rgba(16, 185, 129, 0.16) !important;
+  font-weight: 700;
+}
+
+.vc-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.vc-mini-btn {
+  padding: 5px 10px !important;
+  min-height: 30px !important;
+  font-size: 0.78rem !important;
+  line-height: 1.2 !important;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+
+.vc-like-pill {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.vc-card-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vc-card-detail {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.vc-question-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.video-catalog-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 0 6px;
+}
+
+.vc-page-indicator {
+  font-size: 0.85rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+
