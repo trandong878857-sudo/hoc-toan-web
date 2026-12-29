@@ -17,7 +17,7 @@ import { getStudentPlusSettings, getStudentPlusStatus } from "./studentPlusServi
 export type VideoCatalogKindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact";
 export type VideoCatalogGradeFilter = "all" | "10" | "11" | "12" | "unassigned";
 export type VideoCatalogVisibilityScope = "all" | "public" | "private";
-export type VideoCatalogDurationBucket = "all" | "short" | "medium" | "long" | "unknown";
+export type VideoCatalogDurationBucket = "all" | "short" | "medium" | "long" | "xlong" | "unknown";
 export type VideoCatalogCasioModelFilter = "all" | "580" | "880" | "both";
 export type VideoCatalogWatchStatusFilter = "all" | "watched" | "unwatched" | "saved";
 export type VideoCatalogSortBy =
@@ -336,11 +336,12 @@ function extractCanonicalExamTrack(
   return "Bài giải câu hỏi";
 }
 
-function durationBucketOf(durationSec: number | null): "short" | "medium" | "long" | "unknown" {
+function durationBucketOf(durationSec: number | null): "short" | "medium" | "long" | "xlong" | "unknown" {
   if (durationSec === null || !Number.isFinite(durationSec) || durationSec <= 0) return "unknown";
   if (durationSec < 180) return "short";
-  if (durationSec <= 600) return "medium";
-  return "long";
+  if (durationSec <= 420) return "medium";
+  if (durationSec <= 900) return "long";
+  return "xlong";
 }
 
 // Bản ghi nhẹ trước khi phân trang (CHƯA ký URL, CHƯA tải question_tex nặng)
@@ -1260,9 +1261,9 @@ export function getVideoCatalogFacetsDb(
       .map(([label, count]) => ({ value: label, label, count })),
   ];
 
-  // 5) Duration buckets facet
+  // 5) Duration buckets facet (<3p / 3-7p / 7-15p / >15p + unknown)
   const forDur = bundle.entries.filter((e) => matchesFilters(e, args, "durationBucket", isStaff));
-  const durCounts = { all: forDur.length, short: 0, medium: 0, long: 0, unknown: 0 };
+  const durCounts = { all: forDur.length, short: 0, medium: 0, long: 0, xlong: 0, unknown: 0 };
   for (const e of forDur) {
     durCounts[durationBucketOf(e.durationSec)] += 1;
   }
@@ -1338,8 +1339,9 @@ export function getVideoCatalogFacetsDb(
     durationBuckets: [
       { value: "all", label: "Mọi thời lượng", count: durCounts.all },
       { value: "short", label: "Ngắn (< 3 phút)", count: durCounts.short },
-      { value: "medium", label: "Vừa (3–10 phút)", count: durCounts.medium },
-      { value: "long", label: "Dài (> 10 phút)", count: durCounts.long },
+      { value: "medium", label: "Vừa (3–7 phút)", count: durCounts.medium },
+      { value: "long", label: "Khá dài (7–15 phút)", count: durCounts.long },
+      { value: "xlong", label: "Dài (> 15 phút)", count: durCounts.xlong },
       { value: "unknown", label: "Chưa đo thời lượng", count: durCounts.unknown },
     ],
     visibilityScopes,

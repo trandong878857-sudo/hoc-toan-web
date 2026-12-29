@@ -9,6 +9,7 @@ import { getPreferredCasioModel, setPreferredCasioModel } from "./StudentCasioHu
 import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import { openStudentPlusModal } from "./StudentPlusModal";
 import { formatActionError, toast } from "./Toast";
+import { isDocumentFullscreen } from "./useVirtualWindow";
 
 type FeedResponse = ApiResponse<typeof api, "getStudentVideoFeed">;
 type FeedItem = FeedResponse["items"][number];
@@ -233,6 +234,7 @@ function VideoSlideCard({
   onOpenComments,
   onOpenDetail,
   onMarkWatched,
+  onFullscreenSlideChange,
 }: {
   item: FeedItem;
   isActive: boolean;
@@ -250,6 +252,7 @@ function VideoSlideCard({
   onOpenComments: (item: FeedItem) => void;
   onOpenDetail: (item: FeedItem) => void;
   onMarkWatched: (item: FeedItem) => void;
+  onFullscreenSlideChange: (slideKey: string, entering: boolean) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [pausedByUser, setPausedByUser] = useState(false);
@@ -319,6 +322,20 @@ function VideoSlideCard({
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, effectiveVideoUrl]);
 
+  // Hỗ trợ iOS Safari webkitbeginfullscreen/webkitendfullscreen để ghim slide khi xoay ngang
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const onBegin = () => onFullscreenSlideChange(item.key, true);
+    const onEnd = () => onFullscreenSlideChange(item.key, false);
+    el.addEventListener("webkitbeginfullscreen", onBegin);
+    el.addEventListener("webkitendfullscreen", onEnd);
+    return () => {
+      el.removeEventListener("webkitbeginfullscreen", onBegin);
+      el.removeEventListener("webkitendfullscreen", onEnd);
+    };
+  }, [item.key, onFullscreenSlideChange, effectiveVideoUrl, shouldMountMedia]);
+
   // Đánh dấu đã xem sau 2.5s ở clip đang active (1 lần duy nhất)
   useEffect(() => {
     if (!isActive || item.locked || markedWatchedRef.current) return;
@@ -350,22 +367,38 @@ function VideoSlideCard({
   const handleFullscreen = () => {
     const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     const slot = mediaSlotRef.current;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => undefined);
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (isDocumentFullscreen()) {
+      if (typeof doc.exitFullscreen === "function") {
+        void doc.exitFullscreen().catch(() => undefined);
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
       return;
     }
+    onFullscreenSlideChange(item.key, true);
     if (vid && typeof vid.requestFullscreen === "function") {
       void vid.requestFullscreen().catch(() => {
         if (slot && typeof slot.requestFullscreen === "function") {
-          void slot.requestFullscreen().catch(() => vid.webkitEnterFullscreen?.());
+          void slot.requestFullscreen().catch(() => {
+            if (vid.webkitEnterFullscreen) vid.webkitEnterFullscreen();
+            else onFullscreenSlideChange(item.key, false);
+          });
+        } else if (vid.webkitEnterFullscreen) {
+          vid.webkitEnterFullscreen();
         } else {
-          vid.webkitEnterFullscreen?.();
+          onFullscreenSlideChange(item.key, false);
         }
       });
     } else if (vid?.webkitEnterFullscreen) {
       vid.webkitEnterFullscreen();
     } else if (slot && typeof slot.requestFullscreen === "function") {
-      void slot.requestFullscreen().catch(() => undefined);
+      void slot.requestFullscreen().catch(() => onFullscreenSlideChange(item.key, false));
+    } else {
+      onFullscreenSlideChange(item.key, false);
     }
   };
 
@@ -625,6 +658,7 @@ export function StudentVideoFeed({
   const [preferredModel, setPreferredModelState] = useState<CasioModel>(() => getPreferredCasioModel());
   const [muted, setMuted] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [fullscreenSlideKey, setFullscreenSlideKey] = useState<string | null>(null);
   const [commentItem, setCommentItem] = useState<FeedItem | null>(null);
   const [detailItem, setDetailItem] = useState<FeedItem | null>(null);
   // Optimistic overrides cho Tim / Lưu / Số bình luận để thao tác tức thì không giật khung video
@@ -633,6 +667,10 @@ export function StudentVideoFeed({
   >({});
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenSlideKeyRef = useRef<string | null>(null);
+  const freezeObserverUntilRef = useRef<number>(0);
+  const activeIndexRef = useRef<number>(0);
+  const itemsRef = useRef<FeedItem[]>([]);
 
   const feedQuery = useInfiniteQuery({
     queryKey: ["student-video-feed", category, savedOnly, accessCode ?? "", sessionToken ?? ""],
@@ -649,6 +687,7 @@ export function StudentVideoFeed({
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: Boolean(accessCode || sessionToken),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 
   const rawItems = useMemo(
@@ -665,19 +704,73 @@ export function StudentVideoFeed({
   );
   const remainingUnlocks = feedQuery.data?.pages[0]?.remainingFreeUnlocksToday ?? 0;
 
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const handleFullscreenSlideChange = (slideKey: string, entering: boolean) => {
+    if (entering) {
+      fullscreenSlideKeyRef.current = slideKey;
+      setFullscreenSlideKey(slideKey);
+    } else if (fullscreenSlideKeyRef.current === slideKey) {
+      fullscreenSlideKeyRef.current = null;
+      setFullscreenSlideKey(null);
+      freezeObserverUntilRef.current = Date.now() + 450;
+    }
+  };
+
+  // Đợt 5.2+ (C2 Web): Theo dõi fullscreenchange/webkitfullscreenchange để đóng băng IntersectionObserver & ghim slide đang Fullscreen khi xoay ngang
+  useEffect(() => {
+    const onFsChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      if (fsEl) {
+        const slideEl = fsEl instanceof Element ? fsEl.closest<HTMLElement>("[data-slide-key]") : null;
+        const foundKey =
+          slideEl?.dataset.slideKey ??
+          fullscreenSlideKeyRef.current ??
+          itemsRef.current[activeIndexRef.current]?.key ??
+          null;
+        fullscreenSlideKeyRef.current = foundKey;
+        setFullscreenSlideKey(foundKey);
+      } else {
+        fullscreenSlideKeyRef.current = null;
+        setFullscreenSlideKey(null);
+        freezeObserverUntilRef.current = Date.now() + 450;
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
+  }, []);
+
   // Đổi danh mục -> reset về clip đầu và cuộn lên đầu gọn gàng
   useEffect(() => {
     setActiveIndex(0);
     if (scrollerRef.current) scrollerRef.current.scrollTo({ top: 0 });
   }, [category, savedOnly]);
 
-  // IntersectionObserver nhận diện đúng clip đang nằm giữa khung nhìn
+  // IntersectionObserver nhận diện đúng clip đang nằm giữa khung nhìn (đóng băng khi đang Fullscreen để xoay ngang không đổi activeIndex)
   useEffect(() => {
     const root = scrollerRef.current;
     if (!root || items.length === 0) return;
     const slides = Array.from(root.querySelectorAll<HTMLElement>(".video-feed-slide"));
     const observer = new IntersectionObserver(
       (entries) => {
+        if (
+          fullscreenSlideKeyRef.current ||
+          isDocumentFullscreen() ||
+          Date.now() < freezeObserverUntilRef.current
+        ) {
+          return;
+        }
         for (const entry of entries) {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             const idx = slides.indexOf(entry.target as HTMLElement);
@@ -847,14 +940,22 @@ export function StudentVideoFeed({
         <div ref={scrollerRef} className="video-feed-scroller">
           {items.map((item, idx) => {
             const dist = Math.abs(idx - activeIndex);
-            const shouldMountMedia = dist <= 1;
+            const isPinnedFullscreen = fullscreenSlideKey !== null && item.key === fullscreenSlideKey;
+            const shouldMountMedia = dist <= 1 || isPinnedFullscreen;
             const preloadMode: "auto" | "metadata" | "none" =
-              idx === activeIndex ? "auto" : idx === activeIndex + 1 ? "metadata" : "none";
+              idx === activeIndex || isPinnedFullscreen
+                ? "auto"
+                : idx === activeIndex + 1
+                ? "metadata"
+                : "none";
             return (
               <VideoSlideCard
                 key={item.key}
                 item={item}
-                isActive={idx === activeIndex && !commentItem && !detailItem}
+                isActive={
+                  isPinnedFullscreen ||
+                  (idx === activeIndex && !commentItem && !detailItem && !fullscreenSlideKey)
+                }
                 shouldMountMedia={shouldMountMedia}
                 preloadMode={preloadMode}
                 preferredModel={preferredModel}
@@ -869,6 +970,7 @@ export function StudentVideoFeed({
                 onOpenComments={(it) => setCommentItem(it)}
                 onOpenDetail={(it) => setDetailItem(it)}
                 onMarkWatched={handleMarkWatched}
+                onFullscreenSlideChange={handleFullscreenSlideChange}
               />
             );
           })}

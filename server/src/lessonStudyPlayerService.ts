@@ -491,6 +491,7 @@ interface LearnerAuthInfo {
   studentId: number | null;
   authenticated: boolean;
   isTeacherPreview: boolean;
+  tripwireAccessGranted?: boolean;
 }
 
 function sha256HexLocal(value: string): string {
@@ -520,9 +521,11 @@ function resolveLearnerAuth(
     sessionToken?: string;
     ownerPreview?: boolean;
     resolvedStudentId?: number | null;
+    tripwireAccessGranted?: boolean;
   }
 ): LearnerAuthInfo {
   const isPreview = Boolean(input.ownerPreview);
+  const tripwireGranted = Boolean(input.tripwireAccessGranted);
   if (input.resolvedStudentId && Number(input.resolvedStudentId) > 0) {
     const sid = Number(input.resolvedStudentId);
     const st = isStudentStatusActive(db, sid);
@@ -532,6 +535,7 @@ function resolveLearnerAuth(
         studentId: sid,
         authenticated: true,
         isTeacherPreview: isPreview,
+        tripwireAccessGranted: tripwireGranted,
       };
     }
   }
@@ -592,6 +596,7 @@ function resolveLearnerAuth(
           studentId: sid,
           authenticated: true,
           isTeacherPreview: isPreview,
+          tripwireAccessGranted: tripwireGranted,
         };
       }
     }
@@ -626,6 +631,7 @@ function resolveLearnerAuth(
           studentId: sid,
           authenticated: true,
           isTeacherPreview: isPreview,
+          tripwireAccessGranted: tripwireGranted,
         };
       }
     }
@@ -636,6 +642,7 @@ function resolveLearnerAuth(
     studentId: null,
     authenticated: false,
     isTeacherPreview: isPreview,
+    tripwireAccessGranted: false,
   };
 }
 
@@ -739,39 +746,64 @@ function resolveCourseEnrollmentTier(
     }
   }
 
-  // K3-2 Phương án A: Học sinh có Vé Học & Thi Thử 7 Ngày (39k) còn hạn được mở khóa Ngăn 1 SGK
-  if (!enrolled && auth.studentId && productKind === "course_2tier" && tableExists(db, "course_enrollments")) {
+  // K3-2 / Đợt 5.2+ (A5): Cho phép học sinh có hasActiveTripwireAccessToCourse (Vé 7 ngày còn hạn) vào thẳng Phòng học 4 bước của khóa SGK tương ứng
+  if (!enrolled && auth.tripwireAccessGranted && auth.studentId) {
+    enrolled = true;
+    enrolledTier = "basic";
+  }
+
+  if (!enrolled && auth.studentId && productKind === "course_2tier") {
+    const now = Date.now();
+    const sevenDaysMs = 7 * 86_400_000;
     try {
-      const enrCols = getTableColumns(db, "course_enrollments");
-      if (courseCols.has("product_kind") && enrCols.has("student_id") && enrCols.has("course_id")) {
-        const tsCol = enrCols.has("basic_enrolled_at")
-          ? "COALESCE(ce.basic_enrolled_at, ce.created_at)"
-          : enrCols.has("created_at")
-          ? "ce.created_at"
-          : "NULL";
-        const twRows = db
-          .prepare(
-            `SELECT ${tsCol} AS enrolled_at
-             FROM course_enrollments ce
-             INNER JOIN courses c ON c.id = ce.course_id
-             WHERE ce.student_id = ? AND c.product_kind = 'tripwire_pack'`
-          )
-          .all(auth.studentId) as Array<{ enrolled_at: number | null }>;
-        const now = Date.now();
-        const sevenDaysMs = 7 * 86_400_000;
-        const hasActivePass = twRows.some((r) => {
-          const rawTs = Number(r.enrolled_at ?? 0);
-          if (!Number.isFinite(rawTs) || rawTs <= 0) return true;
-          const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
-          return now - tsMs <= sevenDaysMs;
-        });
-        if (hasActivePass) {
-          enrolled = true;
-          enrolledTier = "basic";
+      if (tableExists(db, "course_enrollments")) {
+        const enrCols = getTableColumns(db, "course_enrollments");
+        if (courseCols.has("product_kind") && enrCols.has("student_id") && enrCols.has("course_id")) {
+          const tsCol = enrCols.has("basic_enrolled_at")
+            ? "COALESCE(ce.basic_enrolled_at, ce.created_at)"
+            : enrCols.has("created_at")
+            ? "ce.created_at"
+            : "NULL";
+          const twRows = db
+            .prepare(
+              `SELECT ${tsCol} AS enrolled_at
+               FROM course_enrollments ce
+               INNER JOIN courses c ON c.id = ce.course_id
+               WHERE ce.student_id = ? AND c.product_kind = 'tripwire_pack'`
+            )
+            .all(auth.studentId) as Array<{ enrolled_at: number | null }>;
+          const hasActivePass = twRows.some((r) => {
+            const rawTs = Number(r.enrolled_at ?? 0);
+            if (!Number.isFinite(rawTs) || rawTs <= 0) return true;
+            const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+            return now - tsMs <= sevenDaysMs;
+          });
+          if (hasActivePass) {
+            enrolled = true;
+            enrolledTier = "basic";
+          }
         }
       }
     } catch {
       // ignore fallback check errors on minimal schemas
+    }
+    if (!enrolled && tableExists(db, "tripwire_credits")) {
+      try {
+        const tcCols = getTableColumns(db, "tripwire_credits");
+        if (tcCols.has("student_id") && tcCols.has("expires_at")) {
+          const tc = db
+            .prepare(
+              "SELECT expires_at FROM tripwire_credits WHERE student_id = ? AND redeemed_order_code IS NULL AND expires_at > ? LIMIT 1"
+            )
+            .get(auth.studentId, now);
+          if (tc) {
+            enrolled = true;
+            enrolledTier = "basic";
+          }
+        }
+      } catch {
+        // ignore fallback check errors on minimal schemas
+      }
     }
   }
 
@@ -1650,6 +1682,7 @@ export function createLessonStudyPlayerActions(
       sessionToken?: string;
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
+      tripwireAccessGranted?: boolean;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
@@ -2028,6 +2061,7 @@ export function createLessonStudyPlayerActions(
       sessionToken?: string;
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
+      tripwireAccessGranted?: boolean;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
@@ -2125,6 +2159,7 @@ export function createLessonStudyPlayerActions(
       sessionToken?: string;
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
+      tripwireAccessGranted?: boolean;
     }) {
       boot();
       const quickAuth = resolveLearnerAuth(db, input);
@@ -2251,6 +2286,7 @@ export function createLessonStudyPlayerActions(
       sessionToken?: string;
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
+      tripwireAccessGranted?: boolean;
     }) {
       boot();
       const courseId = Number(input.courseId ?? 0);
@@ -2605,6 +2641,7 @@ export function createLessonStudyPlayerActions(
       sessionToken?: string;
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
+      tripwireAccessGranted?: boolean;
     }) {
       boot();
       const auth = resolveLearnerAuth(db, input);

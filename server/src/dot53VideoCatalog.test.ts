@@ -4,7 +4,7 @@
 // ==============================================================================
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
@@ -16,7 +16,13 @@ import { ensureContractV99Schema } from "./policy/kernelGates";
 import { ensureV34SchemaAndHygiene } from "./sepayV34Extensions";
 import { readMp4DurationSec } from "./mp4Duration";
 import { compressJsonResponseIfAccepted } from "./standalone/httpCompression";
-import { signSolutionVideoStreamUrl } from "./commercialShowroomService";
+import {
+  getPublicShowroomCatalog,
+  hasActiveTripwireAccessToCourse,
+  resolveTripwireTargetCourse,
+  setStudentTripwireTargetPreference,
+  signSolutionVideoStreamUrl,
+} from "./commercialShowroomService";
 import * as schema from "./schema";
 
 function writeBox(type: string, payload: Uint8Array): Uint8Array {
@@ -449,5 +455,148 @@ describe("Đợt 5.3 — Video Catalog Phân trang/Facet/RBAC, MP4 Duration, Né
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("A5 Tripwire SGK: resolveTripwireTargetCourse ưu tiên khóa course_2tier có bài học thật, và học sinh có Vé 7 ngày vào thẳng Phòng học 4 bước", async () => {
+    const { db, sqlite } = createMigratedTestDb({ foreignKeys: false });
+    ensureContractV99Schema(sqlite);
+    ensureV34SchemaAndHygiene(db);
+    const now = Date.now();
+
+    // Tạo 1 vỏ khóa sgk_12 (id thấp, 0 bài) và 1 khóa SGK Toán 12 thật (id cao hơn, có bài học thật)
+    sqlite.exec(`
+      INSERT INTO courses (id, owner_id, title, grade, description, price_vnd, status, product_kind, target_segment, storefront_shelf, created_at, updated_at)
+      VALUES
+        (500, 0, 'Vỏ SGK 12 cũ (trống)', 'Toán 12', '', 299000, 'published', 'course_2tier', 'sgk_12', 'sgk', ${now}, ${now}),
+        (501, 0, 'Toán 12 Kết nối tri thức', 'Toán 12', '', 299000, 'published', 'course_2tier', 'sgk_12', 'sgk', ${now}, ${now}),
+        (502, 0, 'Vé Học & Thi Thử 7 Ngày', 'Lớp 10–11–12', '', 39000, 'published', 'tripwire_pack', 'tn_7plus', 'tripwire', ${now}, ${now});
+      INSERT INTO lessons (id, course_id, title, summary, position, duration_minutes, created_at)
+      VALUES
+        (9001, 501, 'Bài 1. Tính đơn điệu của hàm số', 'Tóm tắt SGK', 1, 12, ${now}),
+        (9002, 501, 'Bài 2. Cực trị hàm số', 'Tóm tắt SGK', 2, 15, ${now});
+      INSERT INTO students (id, name, email, grade, access_code_hash, status, session_epoch, created_at)
+      VALUES (601, 'Học sinh Vé 7 ngày', 'tw601@example.com', '12', '${createHash("sha256").update("TW601CODE").digest("hex")}', 'active', 1, ${now});
+      INSERT INTO student_sessions (id, student_id, token_hash, expires_at, session_epoch, created_at)
+      VALUES (601, 601, '${createHash("sha256").update("tw601_sess_tok").digest("hex")}', ${now + 86_400_000}, 1, ${now});
+      INSERT INTO course_enrollments (id, student_id, course_id, enrolled_tier, basic_enrolled_at, created_at)
+      VALUES (601, 601, 502, 'basic', ${now}, ${now});
+    `);
+
+    const picked = resolveTripwireTargetCourse(db, "sgk", "12");
+    expect(picked?.id).toBe(501);
+    expect(picked?.productKind).toBe("course_2tier");
+
+    setStudentTripwireTargetPreference(db, { studentId: 601, target: "sgk", nowMs: now });
+    expect(hasActiveTripwireAccessToCourse(db, 601, 501, now)).toBe(true);
+
+    const stuCtx = makeCtxForTest(db, { isOwner: false });
+    const courseRes = await Actions.getCourse.handler(stuCtx, {
+      id: 501,
+      sessionToken: "tw601_sess_tok",
+    });
+    expect(courseRes.locked).toBe(false);
+    expect(courseRes.enrolled).toBe(true);
+
+    const roomRes = await Actions.getLessonStudyRoom.handler(stuCtx, {
+      courseId: 501,
+      sessionToken: "tw601_sess_tok",
+    });
+    expect(roomRes.locked).toBe(false);
+    expect(roomRes.enrolled).toBe(true);
+    expect(Array.isArray(roomRes.syllabus) && roomRes.syllabus.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("B4 Dynamic V-ACT Video Count: thay động '134 video' trên khóa id=24 bằng số video V-ACT thật", async () => {
+    const { db, sqlite } = createMigratedTestDb({ foreignKeys: false });
+    ensureContractV99Schema(sqlite);
+    ensureV34SchemaAndHygiene(db);
+    const now = Date.now();
+
+    sqlite.exec(`
+      INSERT INTO courses (id, owner_id, title, grade, description, price_vnd, status, product_kind, target_segment, storefront_shelf, created_at, updated_at)
+      VALUES (24, 0, 'Trọn Bộ 20 Đề ĐGNL V-ACT + 134 Video', 'Lớp 12 · V-ACT', '20 đề chuẩn + 134 video chữa chi tiết.', 299000, 'published', 'exam_pack', 'vact_20', 'exam_10_10', ${now}, ${now});
+      INSERT INTO solution_videos (id, owner_id, title, kind, track, video_url, visibility, created_at, updated_at)
+      VALUES
+        (701, 0, 'V-ACT Đề 1 Câu 1', 'vact', 'vact_20', 'https://example.com/v1.mp4', 'public', ${now}, ${now}),
+        (702, 0, 'V-ACT Đề 1 Câu 2', 'vact', 'vact_20', 'https://example.com/v2.mp4', 'public', ${now}, ${now}),
+        (703, 0, 'V-ACT Đề 1 Câu 3', 'vact', 'vact_20', 'https://example.com/v3.mp4', 'public', ${now}, ${now});
+    `);
+
+    const catalog = getPublicShowroomCatalog(db, { ownerPreview: true });
+    const vactCard = catalog.examPacks.find((c) => c.id === 24);
+    expect(vactCard).toBeDefined();
+    expect(vactCard!.title).toContain("3 Video");
+    expect(vactCard!.title).not.toContain("134");
+    expect(vactCard!.description).toContain("3 video");
+    expect(vactCard!.description).not.toContain("134");
+
+    const ownerCtx = makeCtxForTest(db, { isOwner: true });
+    const listRes = await Actions.getWorkspace.handler(ownerCtx, {});
+    const listed = listRes.courses.find((c) => c.id === 24);
+    expect(listed?.title).toContain("3 Video");
+    expect(listed?.description).not.toContain("134");
+
+    const getRes = await Actions.getCourse.handler(ownerCtx, { id: 24 });
+    expect(getRes.course.title).toContain("3 Video");
+    expect(getRes.course.description).not.toContain("134");
+  });
+
+  test("C1 Duration Buckets: lọc chuẩn 4 khoảng <3p / 3-7p / 7-15p / >15p và unknown", async () => {
+    const { db, sqlite } = createMigratedTestDb({ foreignKeys: false });
+    ensureContractV99Schema(sqlite);
+    ensureV34SchemaAndHygiene(db);
+    const now = Date.now();
+
+    sqlite.exec(`
+      INSERT INTO solution_videos (id, owner_id, title, kind, track, video_url, visibility, duration_sec, created_at, updated_at)
+      VALUES
+        (801, 0, 'Clip ngắn 2p', 'solution', 'toan12', 'https://example.com/a.mp4', 'public', 120, ${now}, ${now}),
+        (802, 0, 'Clip vừa 5p', 'solution', 'toan12', 'https://example.com/b.mp4', 'public', 300, ${now}, ${now}),
+        (803, 0, 'Clip khá dài 11p', 'solution', 'toan12', 'https://example.com/c.mp4', 'public', 660, ${now}, ${now}),
+        (804, 0, 'Clip dài 20p', 'solution', 'toan12', 'https://example.com/d.mp4', 'public', 1200, ${now}, ${now}),
+        (805, 0, 'Clip chưa đo', 'solution', 'toan12', 'https://example.com/e.mp4', 'public', NULL, ${now}, ${now});
+    `);
+
+    const ctx = makeCtxForTest(db, { isOwner: false });
+    const facets = await Actions.getVideoCatalogFacets.handler(ctx, {});
+    const bucketCounts = Object.fromEntries(facets.durationBuckets.map((b) => [b.value, b.count]));
+    expect(bucketCounts).toMatchObject({
+      all: 5,
+      short: 1,
+      medium: 1,
+      long: 1,
+      xlong: 1,
+      unknown: 1,
+    });
+
+    const xlongRes = await Actions.queryVideoCatalog.handler(ctx, { durationBucket: "xlong" });
+    expect(xlongRes.totalFiltered).toBe(1);
+    expect(xlongRes.items[0]?.id).toBe(804);
+
+    const longRes = await Actions.queryVideoCatalog.handler(ctx, { durationBucket: "long" });
+    expect(longRes.totalFiltered).toBe(1);
+    expect(longRes.items[0]?.id).toBe(803);
+  });
+
+  test("C2 Web Fullscreen Freeze & CSS: không bọc vrow-, đóng băng ResizeObserver/IntersectionObserver khi Fullscreen, giữ lưới 2 cột xoay ngang", () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+    const vwSrc = readFileSync(join(repoRoot, "client/src/useVirtualWindow.ts"), "utf8");
+    const feedSrc = readFileSync(join(repoRoot, "client/src/StudentVideoFeed.tsx"), "utf8");
+    const catalogSrc = readFileSync(join(repoRoot, "client/src/VideoCatalogBrowser.tsx"), "utf8");
+    const cssSrc = readFileSync(join(repoRoot, "client/src/theme.css"), "utf8");
+
+    expect(vwSrc).toContain("isDocumentFullscreen");
+    expect(vwSrc).toContain("fullscreenchange");
+    expect(vwSrc).toContain("webkitfullscreenchange");
+    expect(feedSrc).toContain("isPinnedFullscreen");
+    expect(feedSrc).toContain("webkitfullscreenchange");
+    expect(catalogSrc).not.toContain("vrow-");
+    expect(catalogSrc).toContain("key={item.cardKey}");
+    expect(cssSrc).toContain(".direct-player:fullscreen");
+    expect(cssSrc).toContain(":-webkit-full-screen");
+    expect(cssSrc).toContain("height: 100dvh");
+    expect(cssSrc).toContain("@media (max-width: 1100px)");
+    expect(cssSrc).toContain("calc(88px + env(safe-area-inset-bottom, 0px))");
+    expect(cssSrc).toContain("@media (max-width: 1120px)");
   });
 });

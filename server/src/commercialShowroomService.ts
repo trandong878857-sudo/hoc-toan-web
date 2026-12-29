@@ -2360,6 +2360,44 @@ export interface ShowroomBundleCard {
   items: Array<{ courseId: number; courseTitle: string; grantedTier: CourseTier }>;
 }
 
+export function countLiveVactVideosDb(db: unknown): number {
+  if (!tableExists(db, "solution_videos")) return 0;
+  try {
+    const row = dbAll<{ cnt: number }>(
+      db,
+      sql`
+        SELECT COUNT(*) AS cnt
+        FROM solution_videos
+        WHERE LOWER(COALESCE(kind, '')) = 'vact'
+           OR LOWER(COALESCE(track, '')) LIKE 'vact%'
+           OR LOWER(COALESCE(track, '')) LIKE '%dgnl%'
+      `,
+    )[0];
+    return Number(row?.cnt ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Đợt 5.2+ (B4): Tự động thay chuỗi cứng cũ "134 video" / "134 Video" trong tiêu đề
+ * hoặc mô tả gói V-ACT (vd id=24 trên DB production) bằng số lượng video V-ACT thật.
+ */
+export function sanitizeVactLegacyVideoCountText(
+  text: string,
+  liveVactVideoCount: number,
+  isVactCourse: boolean,
+): string {
+  const raw = String(text ?? "");
+  if (!isVactCourse || !/\b134\s*video\b/i.test(raw)) return raw;
+  if (liveVactVideoCount > 0) {
+    return raw.replace(/\b134(\s*video)\b/gi, `${liveVactVideoCount}$1`);
+  }
+  return raw
+    .replace(/\s*\+\s*134\s*video\b/gi, " + Video chữa chi tiết")
+    .replace(/\b134\s*video\b/gi, "video chữa chi tiết");
+}
+
 export function getPublicShowroomCatalog(
   db: unknown,
   opts: { ownerPreview?: boolean; studentId?: number | null; buyerEmail?: string | null },
@@ -2367,6 +2405,7 @@ export function getPublicShowroomCatalog(
   ensureCommercialShowroomSchema(db);
   const compliance = getSiteComplianceConfig(db);
   const includeDrafts = Boolean(opts.ownerPreview);
+  const liveVactVideoCount = countLiveVactVideosDb(db);
 
   const rawCourses = dbAll<{
     id: number;
@@ -2412,12 +2451,17 @@ export function getPublicShowroomCatalog(
     .filter((c) => !archivedIds.has(c.id))
     .map((c) => {
       const counts = resolveCanonicalCourseContentCountsDb(db, c);
+      const isVactCourse =
+        c.id === 24 ||
+        c.target_segment === "vact_20" ||
+        c.target_segment === "dgnl_vact_hsca" ||
+        /\bv-?act\b/i.test(String(c.title ?? ""));
 
       return {
         id: c.id,
-        title: c.title,
+        title: sanitizeVactLegacyVideoCountText(c.title, liveVactVideoCount, isVactCourse),
         grade: c.grade,
-        description: c.description,
+        description: sanitizeVactLegacyVideoCountText(c.description, liveVactVideoCount, isVactCourse),
         productKind: c.product_kind,
         targetSegment: c.target_segment,
         storefrontShelf: c.storefront_shelf,
@@ -2994,7 +3038,7 @@ function resolveTripwireStudentGrade(db: unknown, studentId: number | null, buye
   return "12";
 }
 
-function resolveTripwireTargetCourse(
+export function resolveTripwireTargetCourse(
   db: unknown,
   target: TripwireTargetKey,
   studentGrade: "10" | "11" | "12",
@@ -3005,17 +3049,58 @@ function resolveTripwireTargetCourse(
   targetSegment: string;
 } | null {
   if (!tableExists(db, "courses")) return null;
+  const hasLessons = tableExists(db, "lessons");
   const rows = dbAll<{
     id: number;
     title: string;
+    grade: string | null;
     product_kind: string | null;
     target_segment: string | null;
     status: string | null;
+    lesson_count: number | null;
   }>(
     db,
-    sql`SELECT id, title, product_kind, target_segment, status FROM courses WHERE owner_id = 0 ORDER BY id ASC`,
+    hasLessons
+      ? sql`
+          SELECT c.id, c.title, c.grade, c.product_kind, c.target_segment, c.status,
+                 (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lesson_count
+          FROM courses c
+          WHERE c.owner_id = 0
+          ORDER BY c.id ASC
+        `
+      : sql`
+          SELECT c.id, c.title, c.grade, c.product_kind, c.target_segment, c.status,
+                 0 AS lesson_count
+          FROM courses c
+          WHERE c.owner_id = 0
+          ORDER BY c.id ASC
+        `,
   );
   if (rows.length === 0) return null;
+
+  const extractGradeNum = (row: (typeof rows)[number]): "10" | "11" | "12" | null => {
+    const seg = String(row.target_segment ?? "").trim().toLowerCase();
+    if (seg === "sgk_10") return "10";
+    if (seg === "sgk_11") return "11";
+    if (seg === "sgk_12") return "12";
+    const combined = `${String(row.grade ?? "")} ${String(row.title ?? "")}`;
+    const m = combined.match(/(?:lớp|lop|toán|toan|khối|khoi|sgk)\s*[-–_]?\s*(10|11|12)\b/i) || combined.match(/^\s*(10|11|12)\s*$/);
+    if (m?.[1] === "10" || m?.[1] === "11" || m?.[1] === "12") return m[1];
+    return null;
+  };
+
+  const sortSgkCandidates = (list: typeof rows) =>
+    [...list].sort((a, b) => {
+      const aHasLessons = Number(a.lesson_count ?? 0) > 0 ? 0 : 1;
+      const bHasLessons = Number(b.lesson_count ?? 0) > 0 ? 0 : 1;
+      if (aHasLessons !== bHasLessons) return aHasLessons - bHasLessons;
+      const aPub = String(a.status ?? "") === "published" ? 0 : 1;
+      const bPub = String(b.status ?? "") === "published" ? 0 : 1;
+      if (aPub !== bPub) return aPub - bPub;
+      const cntDiff = Number(b.lesson_count ?? 0) - Number(a.lesson_count ?? 0);
+      if (cntDiff !== 0) return cntDiff;
+      return Number(a.id) - Number(b.id);
+    });
 
   const pickBySegments = (segments: string[], preferredKind?: ProductKind) => {
     for (const seg of segments) {
@@ -3031,15 +3116,30 @@ function resolveTripwireTargetCourse(
 
   let picked: (typeof rows)[number] | null = null;
   if (target === "sgk") {
-    const ordered =
+    const orderedGrades: Array<"10" | "11" | "12"> =
       studentGrade === "10"
-        ? ["sgk_10", "sgk_12", "sgk_11"]
+        ? ["10", "12", "11"]
         : studentGrade === "11"
-        ? ["sgk_11", "sgk_12", "sgk_10"]
-        : ["sgk_12", "sgk_11", "sgk_10"];
-    picked = pickBySegments(ordered, "course_2tier") ?? pickBySegments(ordered);
+        ? ["11", "12", "10"]
+        : ["12", "11", "10"];
+    // Đợt 5.2+ (A5): Ưu tiên khóa course_2tier đúng khối lớp CÓ BÀI HỌC THẬT (Toán 12 32 bài / Toán 11 54 bài / Toán 10 44 bài)
+    // thay vì lấy bản ghi đầu tiên theo id thấp có thể là vỏ 0 bài.
+    const twoTierCourses = rows.filter((r) => String(r.product_kind ?? "course_2tier") === "course_2tier");
+    for (const g of orderedGrades) {
+      const matchingWithLessons = sortSgkCandidates(
+        twoTierCourses.filter((r) => extractGradeNum(r) === g && Number(r.lesson_count ?? 0) > 0),
+      );
+      if (matchingWithLessons[0]) {
+        picked = matchingWithLessons[0];
+        break;
+      }
+    }
     if (!picked) {
-      picked = rows.find((r) => String(r.product_kind ?? "") === "course_2tier") ?? null;
+      const orderedSegs = orderedGrades.map((g) => `sgk_${g}`);
+      picked = pickBySegments(orderedSegs, "course_2tier") ?? pickBySegments(orderedSegs);
+    }
+    if (!picked && twoTierCourses.length > 0) {
+      picked = sortSgkCandidates(twoTierCourses)[0] ?? null;
     }
   } else {
     const segs = TRIPWIRE_TARGET_META[target].segments;
@@ -3299,7 +3399,7 @@ export function getCourseCommercialWorkspace(
 ) {
   ensureCommercialShowroomSchema(db);
   const now = opts.nowMs ?? Date.now();
-  const course = dbAll<{
+  const rawCourse = dbAll<{
     id: number;
     title: string;
     grade: string;
@@ -3311,7 +3411,18 @@ export function getCourseCommercialWorkspace(
     late_upgrade_diff_vnd: number;
     early_upgrade_days: number;
   }>(db, sql`SELECT * FROM courses WHERE id = ${opts.courseId} LIMIT 1`)[0];
-  if (!course) throw new Error("Không tìm thấy gói học.");
+  if (!rawCourse) throw new Error("Không tìm thấy gói học.");
+  const isVactWorkspaceCourse =
+    rawCourse.id === 24 ||
+    rawCourse.target_segment === "vact_20" ||
+    rawCourse.target_segment === "dgnl_vact_hsca" ||
+    /\bv-?act\b/i.test(String(rawCourse.title ?? ""));
+  const course = isVactWorkspaceCourse
+    ? {
+        ...rawCourse,
+        title: sanitizeVactLegacyVideoCountText(rawCourse.title, countLiveVactVideosDb(db), true),
+      }
+    : rawCourse;
 
   let enrolled = opts.isOwner;
   let enrolledTier: CourseTier | null = opts.isOwner ? "advanced" : null;

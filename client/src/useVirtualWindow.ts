@@ -62,9 +62,26 @@ export interface VirtualWindowResult {
   virtualized: boolean;
 }
 
+export function isDocumentFullscreen(): boolean {
+  if (typeof document === "undefined") return false;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    mozFullScreenElement?: Element | null;
+    msFullscreenElement?: Element | null;
+  };
+  return Boolean(
+    doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.mozFullScreenElement ||
+      doc.msFullscreenElement,
+  );
+}
+
 /**
  * Lightweight windowed virtualization hook compatible with the app's
  * `[data-generated-space-root]` scroll container and `window` fallback.
+ * Đợt 5.2+ (C2 Web): Đóng băng cập nhật `containerWidth` và `startRow..endRow`
+ * khi đang có `document.fullscreenElement` để xoay ngang không làm rớt Fullscreen.
  */
 export function useVirtualWindow({
   rowCount,
@@ -91,9 +108,15 @@ export function useVirtualWindow({
     if (!el || typeof window === "undefined") return;
 
     const updateWidth = () => {
+      if (isDocumentFullscreen()) return;
       const rect = el.getBoundingClientRect();
       if (rect.width > 0) {
         setContainerWidth((prev) => (Math.abs(prev - rect.width) > 4 ? rect.width : prev));
+      }
+    };
+    const onFullscreenChange = () => {
+      if (!isDocumentFullscreen()) {
+        window.requestAnimationFrame(updateWidth);
       }
     };
     updateWidth();
@@ -103,8 +126,12 @@ export function useVirtualWindow({
       ro = new ResizeObserver(updateWidth);
       ro.observe(el);
     }
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
     return () => {
       ro?.disconnect();
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
     };
   }, [rowCount]);
 
@@ -122,6 +149,7 @@ export function useVirtualWindow({
     let rafId = 0;
     const compute = () => {
       rafId = 0;
+      if (isDocumentFullscreen()) return;
       const node = containerRef.current;
       if (!node) return;
       const scrollHost = findScrollContainer(node);
@@ -147,8 +175,14 @@ export function useVirtualWindow({
     };
 
     const schedule = () => {
-      if (rafId) return;
+      if (isDocumentFullscreen() || rafId) return;
       rafId = window.requestAnimationFrame(compute);
+    };
+
+    const onFullscreenChange = () => {
+      if (!isDocumentFullscreen()) {
+        schedule();
+      }
     };
 
     compute();
@@ -162,6 +196,8 @@ export function useVirtualWindow({
       t.addEventListener("scroll", schedule, { passive: true });
     }
     window.addEventListener("resize", schedule, { passive: true });
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
@@ -169,6 +205,8 @@ export function useVirtualWindow({
         t.removeEventListener("scroll", schedule);
       }
       window.removeEventListener("resize", schedule);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
     };
   }, [virtualized, rowCount, safeRowHeight, overscan, cap]);
 

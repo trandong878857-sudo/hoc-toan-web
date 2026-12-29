@@ -17,7 +17,7 @@ export type VideoCatalogFacets = ApiResponse<typeof api, "getVideoCatalogFacets"
 type KindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact";
 type GradeFilter = "all" | "10" | "11" | "12" | "unassigned";
 type VisibilityFilter = "all" | "public" | "private";
-type DurationFilter = "all" | "short" | "medium" | "long" | "unknown";
+type DurationFilter = "all" | "short" | "medium" | "long" | "xlong" | "unknown";
 type CasioModelFilter = "all" | "580" | "880" | "both";
 type WatchStatusFilter = "all" | "watched" | "unwatched" | "saved";
 type SortBy = "newest" | "oldest" | "title_asc" | "title_desc" | "duration_asc" | "duration_desc" | "syllabus_order";
@@ -25,7 +25,7 @@ type SortBy = "newest" | "oldest" | "title_asc" | "title_desc" | "duration_asc" 
 const KIND_VALUES = new Set<KindFilter>(["all", "solution", "lesson", "casio", "exam_prep", "vact"]);
 const GRADE_VALUES = new Set<GradeFilter>(["all", "10", "11", "12", "unassigned"]);
 const VIS_VALUES = new Set<VisibilityFilter>(["all", "public", "private"]);
-const DUR_VALUES = new Set<DurationFilter>(["all", "short", "medium", "long", "unknown"]);
+const DUR_VALUES = new Set<DurationFilter>(["all", "short", "medium", "long", "xlong", "unknown"]);
 const CASIO_VALUES = new Set<CasioModelFilter>(["all", "580", "880", "both"]);
 const WATCH_VALUES = new Set<WatchStatusFilter>(["all", "watched", "unwatched", "saved"]);
 const SORT_VALUES = new Set<SortBy>([
@@ -59,8 +59,9 @@ const SORT_LABELS: Record<SortBy, string> = {
 const DUR_LABELS: Record<DurationFilter, string> = {
   all: "Mọi thời lượng",
   short: "Ngắn (< 3 phút)",
-  medium: "Vừa (3–10 phút)",
-  long: "Dài (> 10 phút)",
+  medium: "Vừa (3–7 phút)",
+  long: "Khá dài (7–15 phút)",
+  xlong: "Dài (> 15 phút)",
   unknown: "Chưa đo thời lượng",
 };
 
@@ -272,6 +273,7 @@ export function VideoCatalogBrowser({
     queryFn: () => api.queryVideoCatalog(queryParams),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 
@@ -297,6 +299,7 @@ export function VideoCatalogBrowser({
     queryFn: () => api.getVideoCatalogFacets(facetsParams),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    refetchOnWindowFocus: false,
     retry: 1,
   });
 
@@ -565,8 +568,9 @@ export function VideoCatalogBrowser({
             {(facets?.durationBuckets ?? [
               { value: "all", label: "Mọi thời lượng", count: totalCards },
               { value: "short", label: "Ngắn (< 3 phút)", count: 0 },
-              { value: "medium", label: "Vừa (3–10 phút)", count: 0 },
-              { value: "long", label: "Dài (> 10 phút)", count: 0 },
+              { value: "medium", label: "Vừa (3–7 phút)", count: 0 },
+              { value: "long", label: "Khá dài (7–15 phút)", count: 0 },
+              { value: "xlong", label: "Dài (> 15 phút)", count: 0 },
               { value: "unknown", label: "Chưa đo thời lượng", count: 0 },
             ]).map((d) => (
               <option key={d.value} value={d.value}>

@@ -161,6 +161,7 @@ import {
   assertStudentCanAccessProtectedShareLink,
   broadcastExamAlertAdmin as runBroadcastExamAlertAdmin,
   claimPaidShowroomOrderSession,
+  countLiveVactVideosDb,
   createShowroomOrder,
   ensureCommercialShowroomSchema,
   fulfillShowroomOrderSideEffects,
@@ -170,7 +171,9 @@ import {
   getPublicShowroomCatalog,
   getShowroomInstantPreview,
   groupQuestionsBySharedStem,
+  hasActiveTripwireAccessToCourse,
   linkExamToCoursePackSlot,
+  sanitizeVactLegacyVideoCountText,
   syncLivingGraduation2627Exams,
   persistClonedNumberSwapExam,
   previewShowroomCheckout,
@@ -6543,7 +6546,9 @@ async function resolveCourseAccess(ctx: Ctx, course: { id: number; priceVnd: num
     return { locked: true, enrolled: false };
   }
   const student = await studentByCreds(ctx, creds);
-  const enrolled = await isEnrolled(ctx, student.id, course.id);
+  const enrolled =
+    (await isEnrolled(ctx, student.id, course.id)) ||
+    hasActiveTripwireAccessToCourse(ctx.db(), student.id, course.id);
   return { locked: !enrolled, enrolled };
 }
 
@@ -10916,6 +10921,7 @@ export const Actions = {
             nowMs,
           ) === "pending",
       );
+      const liveVactVideoCount = countLiveVactVideosDb(db);
       return {
         isOwner,
         teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, province: acting.province, school: acting.school, status: acting.status } : null,
@@ -10925,11 +10931,16 @@ export const Actions = {
           const qCnt = (questionCounts.get(course.id) ?? 0) || canon.questionCount;
           const vCnt = (videoLessonCounts.get(course.id) ?? 0) || canon.videoLessonCount;
           const cMeta = commercialMetaByCourseId.get(course.id);
+          const isVactCourse =
+            course.id === 24 ||
+            cMeta?.targetSegment === "vact_20" ||
+            cMeta?.targetSegment === "dgnl_vact_hsca" ||
+            /\bv-?act\b/i.test(String(course.title ?? ""));
           return {
             id: course.id,
-            title: course.title,
+            title: sanitizeVactLegacyVideoCountText(course.title, liveVactVideoCount, isVactCourse),
             grade: course.grade,
-            description: course.description,
+            description: sanitizeVactLegacyVideoCountText(course.description, liveVactVideoCount, isVactCourse),
             priceVnd: course.priceVnd,
             status: course.status,
             lessonCount: lCnt,
@@ -11695,12 +11706,18 @@ export const Actions = {
         course.ownerId === 0 ? getPaymentInstructions(ctx, 0) : Promise.resolve(""),
         course.ownerId === 0 ? getBankSettingsRow(ctx, 0) : Promise.resolve(null),
       ]);
+      const isVactCourse =
+        course.id === 24 ||
+        cMeta?.targetSegment === "vact_20" ||
+        cMeta?.targetSegment === "dgnl_vact_hsca" ||
+        /\bv-?act\b/i.test(String(course.title ?? ""));
+      const liveVactVideoCount = isVactCourse ? countLiveVactVideosDb(db) : 0;
       return {
         course: {
           id: course.id,
-          title: course.title,
+          title: sanitizeVactLegacyVideoCountText(course.title, liveVactVideoCount, isVactCourse),
           grade: course.grade,
-          description: course.description,
+          description: sanitizeVactLegacyVideoCountText(course.description, liveVactVideoCount, isVactCourse),
           priceVnd: course.priceVnd,
           status: course.status,
           productKind: cMeta?.productKind,
@@ -20619,7 +20636,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       lessonId: z.number().int().positive().optional(),
       examTrack: z.string().trim().max(80).optional(),
       visibilityScope: z.enum(["all", "public", "private"]).optional(),
-      durationBucket: z.enum(["all", "short", "medium", "long", "unknown"]).optional(),
+      durationBucket: z.enum(["all", "short", "medium", "long", "xlong", "unknown"]).optional(),
       casioModel: z.enum(["all", "580", "880", "both"]).optional(),
       watchStatus: z.enum(["all", "watched", "unwatched", "saved"]).optional(),
       q: z.string().trim().max(120).optional(),
@@ -20742,7 +20759,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       lessonId: z.number().int().positive().optional(),
       examTrack: z.string().trim().max(80).optional(),
       visibilityScope: z.enum(["all", "public", "private"]).optional(),
-      durationBucket: z.enum(["all", "short", "medium", "long", "unknown"]).optional(),
+      durationBucket: z.enum(["all", "short", "medium", "long", "xlong", "unknown"]).optional(),
       casioModel: z.enum(["all", "580", "880", "both"]).optional(),
       watchStatus: z.enum(["all", "watched", "unwatched", "saved"]).optional(),
       q: z.string().trim().max(120).optional(),
@@ -33363,6 +33380,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
+        tripwireAccessGranted: Boolean(
+          resolvedStudentId &&
+            Number((args as any)?.courseId ?? 0) > 0 &&
+            hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
+        ),
       });
     },
   }),
@@ -33389,6 +33411,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
+        tripwireAccessGranted: Boolean(
+          resolvedStudentId &&
+            Number((args as any)?.courseId ?? 0) > 0 &&
+            hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
+        ),
       });
     },
   }),
@@ -33415,6 +33442,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
+        tripwireAccessGranted: Boolean(
+          resolvedStudentId &&
+            Number((args as any)?.courseId ?? 0) > 0 &&
+            hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
+        ),
       });
     },
   }),
@@ -33441,6 +33473,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
+        tripwireAccessGranted: Boolean(
+          resolvedStudentId &&
+            Number((args as any)?.courseId ?? 0) > 0 &&
+            hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
+        ),
       });
     },
   }),
@@ -33467,6 +33504,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
+        tripwireAccessGranted: Boolean(
+          resolvedStudentId &&
+            Number((args as any)?.courseId ?? 0) > 0 &&
+            hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
+        ),
       });
     },
   }),

@@ -646,6 +646,15 @@ const fmtClock = (seconds: number) => {
 // Đợt 5.2 (C1 Hotfix): hiện poster đồ họa sạch kèm nhãn loại video & khối lớp trước khi bấm phát
 // (tránh ô đen đặc 0:00), chỉ nạp luồng thật khi bấm Play và tự pause mọi video khác đang phát.
 let directPlayerSeq = 0;
+function stableVideoSourceBase(url: string): string {
+  try {
+    const u = new URL(url, typeof window !== "undefined" ? window.location.origin : "http://localhost");
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return url.split("?")[0]?.split("#")[0] ?? url;
+  }
+}
+
 function DirectVideoPlayer({
   src,
   title,
@@ -665,6 +674,8 @@ function DirectVideoPlayer({
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const reached80Ref = useRef(false);
+  const srcBase = stableVideoSourceBase(src);
+  const prevSrcBaseRef = useRef(srcBase);
   const [activated, setActivated] = useState(eager);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -678,12 +689,21 @@ function DirectVideoPlayer({
   const effectiveSrc = baseSrc.includes("#") ? baseSrc : `${baseSrc}#t=0.1`;
 
   useEffect(() => {
-    setMediaError(false);
-    setDuration(durationSec && durationSec > 0 ? durationSec : 0);
-    setCurrent(0);
-    setPlaying(false);
-    setActivated(eager);
-  }, [src, durationSec, eager]);
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const fsEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    const isSelfFullscreen = Boolean(fsEl && (fsEl === videoRef.current || fsEl === wrapRef.current));
+    if (isSelfFullscreen) return;
+    if (prevSrcBaseRef.current !== srcBase) {
+      prevSrcBaseRef.current = srcBase;
+      setMediaError(false);
+      setDuration(durationSec && durationSec > 0 ? durationSec : 0);
+      setCurrent(0);
+      setPlaying(false);
+      setActivated(eager);
+    } else if (eager) {
+      setActivated(true);
+    }
+  }, [srcBase, durationSec, eager]);
 
   // Đảm bảo chỉ có tối đa 1 video phát cùng lúc trên toàn trang
   useEffect(() => {
@@ -753,8 +773,16 @@ function DirectVideoPlayer({
   const goFullscreen = () => {
     const wrap = wrapRef.current;
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => undefined);
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (typeof doc.exitFullscreen === "function") {
+        void doc.exitFullscreen().catch(() => undefined);
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
       return;
     }
     if (video && typeof video.requestFullscreen === "function") {
@@ -800,7 +828,7 @@ function DirectVideoPlayer({
   }
 
   return <div className="direct-player" ref={wrapRef}>
-    <video ref={videoRef} key={effectiveSrc} src={effectiveSrc} preload="metadata" playsInline onClick={toggle} onPlay={() => { window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } })); setPlaying(true); }} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && Number.isFinite(video.duration) && video.duration > 0 && duration === 0) setDuration(video.duration); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded} onDurationChange={onLoaded} onCanPlay={onLoaded} onError={() => setMediaError(true)}>Trình duyệt không hỗ trợ video.</video>
+    <video ref={videoRef} key={`${srcBase}#${retryNonce}`} src={effectiveSrc} preload="metadata" playsInline onClick={toggle} onPlay={() => { window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } })); setPlaying(true); }} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && Number.isFinite(video.duration) && video.duration > 0 && duration === 0) setDuration(video.duration); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded} onDurationChange={onLoaded} onCanPlay={onLoaded} onError={() => setMediaError(true)}>Trình duyệt không hỗ trợ video.</video>
     {mediaError ? (
       <div className="video-error-box" role="alert" style={{ margin: "8px auto" }}>
         <b>Không tải được video lúc này</b>
