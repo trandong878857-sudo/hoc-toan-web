@@ -915,6 +915,13 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
   try {
     if (tableExists(db, "library_exam_questions")) {
       dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_leq_exam_id ON library_exam_questions(exam_id)`);
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_leq_exam_cover ON library_exam_questions(exam_id, section, level, bank_question_id)`);
+    }
+  } catch {}
+
+  try {
+    if (tableExists(db, "library_exams")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_lex_vis_status_updated ON library_exams(status, visibility, updated_at DESC, id DESC)`);
     }
   } catch {}
 
@@ -925,7 +932,22 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
   } catch {}
 
   try {
+    if (tableExists(db, "teacher_search_history")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_tsh_query ON teacher_search_history(query)`);
+    }
+  } catch {}
+
+  try {
     if (tableExists(db, "solution_videos")) {
+      try {
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_owner_vis_updated ON solution_videos(owner_id, visibility, updated_at DESC, id DESC)`);
+      } catch {}
+      try {
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_qid ON solution_videos(bank_question_id)`);
+      } catch {}
+      try {
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_lesson_vis ON solution_videos(bank_lesson_id, visibility)`);
+      } catch {}
       if (!hasColumnSafeV34(db, "solution_videos", "duration_sec")) {
         try {
           dbRun(db, sql`ALTER TABLE solution_videos ADD COLUMN duration_sec INTEGER`);

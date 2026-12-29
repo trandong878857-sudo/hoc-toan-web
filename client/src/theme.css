@@ -12926,4 +12926,37 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   font-variant-numeric: tabular-nums;
 }
 
+.ssr-catalog-shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+  color: var(--ink, #14221b);
+  line-height: 1.55;
+}
+.ssr-catalog-shell h1 {
+  font-size: 1.45rem;
+  margin: 0 0 8px;
+}
+.ssr-catalog-shell h2 {
+  font-size: 1.05rem;
+  margin: 18px 0 8px;
+}
+.ssr-catalog-shell ul {
+  padding-left: 20px;
+  margin: 0 0 16px;
+}
+.ssr-catalog-shell li {
+  margin-bottom: 6px;
+}
+.ssr-catalog-stats {
+  font-size: 0.92rem;
+  color: var(--dim, #4b5d53);
+  margin: 0 0 12px;
+}
+.ssr-catalog-links {
+  font-size: 0.9rem;
+  margin-top: 14px;
+}
+
+
 

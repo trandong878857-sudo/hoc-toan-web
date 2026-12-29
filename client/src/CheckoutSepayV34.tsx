@@ -1780,81 +1780,103 @@ export function AdminSepayAndEmailControlCenterV36() {
 
   const overviewQuery = useQuery({
     queryKey: ["owner-payment-email-overview-v36"],
+    retry: false,
     queryFn: async () => {
-      const r = await fetch("/api/docx-shuffle/admin/cms/payment-email-overview", { credentials: "include" });
-      if (!r.ok) throw new Error("Không tải được cấu hình Thanh toán & Email");
-      return (await r.json()) as {
-        bank: {
-          bankBin: string;
-          bankName: string;
-          accountNumber: string;
-          accountHolder: string;
-          configured: boolean;
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let timedOut = false;
+      const timerId = setTimeout(() => {
+        timedOut = true;
+        try {
+          controller?.abort();
+        } catch {}
+      }, 15_000);
+      try {
+        const r = await fetch("/api/docx-shuffle/admin/cms/payment-email-overview", {
+          credentials: "include",
+          signal: controller?.signal,
+          headers: { "x-requested-with": "XMLHttpRequest" },
+        });
+        if (!r.ok) throw new Error(`Không tải được cấu hình Thanh toán & Email (HTTP ${r.status})`);
+        return (await r.json()) as {
+          bank: {
+            bankBin: string;
+            bankName: string;
+            accountNumber: string;
+            accountHolder: string;
+            configured: boolean;
+          };
+          sepay: {
+            webhookAuthMode: "smart" | "strict" | "none";
+            hasWebhookSecret: boolean;
+            webhookSecretMasked: string;
+            hasSepayApiToken: boolean;
+            sepayApiTokenMasked: string;
+            pgEnabled: boolean;
+            pgMerchantId: string;
+            hasPgSecret: boolean;
+            pgSecretMasked: string;
+            hasEinvoiceToken: boolean;
+            einvoiceTokenMasked: string;
+            lastWebhookAt: number;
+            lastWebhookStatus: string;
+            lastWebhookHttp: number;
+          };
+          checkoutUi: CheckoutUiClientV36;
+          email: {
+            enabled: boolean;
+            isReady: boolean;
+            provider: "auto" | "gmail_smtp" | "resend" | "brevo";
+            fromName: string;
+            fromEmail: string;
+            replyToEmail: string;
+            bccOwnerEmail: string;
+            gmailUser: string;
+            hasGmailAppPassword: boolean;
+            gmailAppPasswordMasked: string;
+            hasResendApiKey: boolean;
+            resendApiKeyMasked: string;
+            hasBrevoApiKey: boolean;
+            brevoApiKeyMasked: string;
+            receiptSubjectTpl: string;
+            receiptIntroTpl: string;
+            receiptFooterTpl: string;
+          };
+          forensicLogs: Array<{
+            id: number;
+            receivedAt: number;
+            authScheme: string;
+            authPreview: string;
+            authOk: boolean;
+            sepayTxId: string;
+            gateway: string;
+            accountNumber: string;
+            transferType: string;
+            amountVnd: number;
+            rawContent: string;
+            extractedOrderCode: string;
+            matchStatus: string;
+            note: string;
+            httpStatus: number;
+          }>;
+          emailLogs: Array<{
+            id: number;
+            createdAt: number;
+            toEmail: string;
+            subject: string;
+            provider: string;
+            status: string;
+            errorText: string;
+          }>;
+          pendingOrders: Array<{ orderCode: string; label: string; amountVnd: number }>;
         };
-        sepay: {
-          webhookAuthMode: "smart" | "strict" | "none";
-          hasWebhookSecret: boolean;
-          webhookSecretMasked: string;
-          hasSepayApiToken: boolean;
-          sepayApiTokenMasked: string;
-          pgEnabled: boolean;
-          pgMerchantId: string;
-          hasPgSecret: boolean;
-          pgSecretMasked: string;
-          hasEinvoiceToken: boolean;
-          einvoiceTokenMasked: string;
-          lastWebhookAt: number;
-          lastWebhookStatus: string;
-          lastWebhookHttp: number;
-        };
-        checkoutUi: CheckoutUiClientV36;
-        email: {
-          enabled: boolean;
-          isReady: boolean;
-          provider: "auto" | "gmail_smtp" | "resend" | "brevo";
-          fromName: string;
-          fromEmail: string;
-          replyToEmail: string;
-          bccOwnerEmail: string;
-          gmailUser: string;
-          hasGmailAppPassword: boolean;
-          gmailAppPasswordMasked: string;
-          hasResendApiKey: boolean;
-          resendApiKeyMasked: string;
-          hasBrevoApiKey: boolean;
-          brevoApiKeyMasked: string;
-          receiptSubjectTpl: string;
-          receiptIntroTpl: string;
-          receiptFooterTpl: string;
-        };
-        forensicLogs: Array<{
-          id: number;
-          receivedAt: number;
-          authScheme: string;
-          authPreview: string;
-          authOk: boolean;
-          sepayTxId: string;
-          gateway: string;
-          accountNumber: string;
-          transferType: string;
-          amountVnd: number;
-          rawContent: string;
-          extractedOrderCode: string;
-          matchStatus: string;
-          note: string;
-          httpStatus: number;
-        }>;
-        emailLogs: Array<{
-          id: number;
-          createdAt: number;
-          toEmail: string;
-          subject: string;
-          provider: string;
-          status: string;
-          errorText: string;
-        }>;
-        pendingOrders: Array<{ orderCode: string; label: string; amountVnd: number }>;
-      };
+      } catch (err) {
+        if (timedOut) {
+          throw new Error("Tải Bảng Đèn Tín Hiệu Thanh Toán & Gmail quá 15 giây. Vui lòng bấm Thử lại.");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timerId);
+      }
     },
     refetchInterval: 10_000,
   });
@@ -1889,6 +1911,18 @@ export function AdminSepayAndEmailControlCenterV36() {
     await queryClient.invalidateQueries({ queryKey: ["showroom-ui-config-v35"] });
     return j;
   };
+
+  if (overviewQuery.isError) {
+    return (
+      <div className="inline-empty" role="alert" style={{ padding: 18, borderColor: "rgba(220,38,38,0.35)" }}>
+        <b>Không tải được Bảng Đèn Tín Hiệu Thanh Toán &amp; Gmail</b>
+        <span>{String(overviewQuery.error)}</span>
+        <button type="button" className="secondary" onClick={() => void overviewQuery.refetch()}>
+          Thử lại
+        </button>
+      </div>
+    );
+  }
 
   if (!d || !checkoutDraft) {
     return <div style={{ padding: 16 }}>Đang tải Bảng Đèn Tín Hiệu Thanh Toán &amp; Gmail…</div>;

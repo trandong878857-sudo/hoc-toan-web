@@ -68,7 +68,6 @@ async function exportCanvasQrPngCrossPlatform(
 
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import qrcode from "qrcode-generator";
 import { api } from "./api";
 import { toast } from "./Toast";
 
@@ -288,7 +287,8 @@ async function downloadShareCardPng(opts: {
     ctx.font = "600 17px system-ui, -apple-system, 'Segoe UI', sans-serif";
     ctx.fillText("Quét QR hoặc mở liên kết để xem trọn lời giải & bấm máy Casio", leftX, pad + cardH - 34);
 
-    // Cột phải: Mã QR sắc nét từ qrcode-generator
+    // Cột phải: Mã QR sắc nét từ qrcode-generator (tải động khi người dùng bấm xuất thẻ ảnh)
+    const { default: qrcode } = await import("qrcode-generator");
     const qr = qrcode(0, "M");
     qr.addData(opts.url, "Byte");
     qr.make();

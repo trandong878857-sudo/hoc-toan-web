@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { openCasioDrawer, sendCasioHighlight, setActiveCasioShareContext, type CasioModel } from "./CasioDrawer";
 import { CasioKeyStrip, CasioStepsChips } from "./CasioSkillReferenceCard";
-import { stripCasioDisclaimerPrefix } from "./CasioPracticeLab";
+import { stripCasioDisclaimerPrefix } from "./casioTextUtils";
 import { FormulaRowsTable } from "./FormulaHandbook";
 import { MathText } from "./MathText";
 import { ShareFrameButton, type ShareFrameKind } from "./ShareFrameButton";

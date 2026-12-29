@@ -10,6 +10,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { CasioTwinVideoCard, type CasioTwinVideoItem } from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText";
+import { runActionWithTimeout } from "./standalone/client-shim";
 
 export type VideoCatalogItem = ApiResponse<typeof api, "queryVideoCatalog">["items"][number];
 export type VideoCatalogFacets = ApiResponse<typeof api, "getVideoCatalogFacets">;
@@ -270,11 +271,16 @@ export function VideoCatalogBrowser({
 
   const catalogQuery = useQuery({
     queryKey: ["video-catalog", mode, queryParams],
-    queryFn: () => api.queryVideoCatalog(queryParams),
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.queryVideoCatalog(queryParams),
+        15_000,
+        "Tải kho video quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
-    retry: 1,
+    retry: false,
   });
 
   const facetsParams = useMemo(
@@ -296,11 +302,16 @@ export function VideoCatalogBrowser({
 
   const facetsQuery = useQuery({
     queryKey: ["video-catalog-facets", mode, facetsParams],
-    queryFn: () => api.getVideoCatalogFacets(facetsParams),
+    queryFn: () =>
+      runActionWithTimeout(
+        () => api.getVideoCatalogFacets(facetsParams),
+        15_000,
+        "Tải bộ lọc kho video quá 15 giây. Vui lòng bấm Thử lại.",
+      ),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
-    retry: 1,
+    retry: false,
   });
 
   const data = catalogQuery.data;
@@ -741,11 +752,24 @@ export function VideoCatalogBrowser({
           </div>
         </div>
       ) : (
-        <div className="video-catalog-grid" role="list" aria-label="Danh sách thẻ video">
-          {items.map((item) => {
+        <div
+          className="video-catalog-grid"
+          role="list"
+          aria-label="Danh sách thẻ video"
+          aria-setsize={totalFiltered}
+          data-mounted-card-count={items.length}
+        >
+          {items.map((item, idx) => {
+            const posInSet = Math.max(1, rangeStart) + idx;
             if (item.cardKind === "casio_twin") {
               return (
-                <div key={item.cardKey} role="listitem" data-video-card-key={item.cardKey}>
+                <div
+                  key={item.cardKey}
+                  role="listitem"
+                  aria-posinset={posInSet}
+                  aria-setsize={totalFiltered}
+                  data-video-card-key={item.cardKey}
+                >
                   <CasioTwinVideoCard item={toCasioTwinCardItem(item)} />
                 </div>
               );
@@ -761,6 +785,8 @@ export function VideoCatalogBrowser({
               <article
                 key={item.cardKey}
                 role="listitem"
+                aria-posinset={posInSet}
+                aria-setsize={totalFiltered}
                 data-video-card-key={item.cardKey}
                 className={`vc-card${isSelected ? " active" : ""}`}
               >

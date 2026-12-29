@@ -5078,10 +5078,10 @@ function Storefront({ onOpen, onLogin, onLibrary, onCasioLab, editable = false, 
       <EditableSiteBlock blockKey="teacherRegisterTitle" blocks={blocks} editable={editable} as="h2" multiline={false} />
       <EditableSiteBlock blockKey="teacherRegisterIntro" blocks={blocks} editable={editable} as="p" className="storefront-block-text" />
       <div className="row-actions">
-        <a className="primary teacher-register-login-link" href="/?teacher-register=1">
+        <a className="primary teacher-register-login-link" href="/?teacher-register=1" onClick={(e) => handleSpaAnchorClick(e, "/?teacher-register=1")}>
           <EditableSiteBlock blockKey="teacherRegisterBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
         </a>
-        <a className="text-button" href="/?teacher-login=1">
+        <a className="text-button" href="/?teacher-login=1" onClick={(e) => handleSpaAnchorClick(e, "/?teacher-login=1")}>
           <EditableSiteBlock blockKey="teacherLoginBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />
         </a>
       </div>
@@ -7227,6 +7227,34 @@ export function App() {
   }
   const examToken = parseExamLinkToken();
   if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><CasioDrawer /><SiteFooter /></div>;
+  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} onPromoteToStudentShell={previewReturnCourseId === null && (studentCode || studentSession) ? promoteToStudentShell : undefined} /><CasioDrawer /><SiteFooter /></div>;
+  const isOnHocPath = typeof window !== "undefined" && (window.location.pathname === "/hoc" || window.location.pathname.startsWith("/hoc/"));
+  const isStudentRoute = typeof window !== "undefined" && (isOnHocPath || studentSectionForPath(window.location.pathname) !== null);
+  const isPublicFastTrackRoute = cleanPublicRoute === "/" || isStudentRoute || studentLogin || studentRegister || teacherLogin;
+  if ((workspace.isPending || workspace.error || !workspace.data) && isPublicFastTrackRoute) {
+    // K7-1: Dựng ngay Mặt tiền công khai `/` và luồng đăng nhập/Học sinh mà không chặn trắng sau "Đang mở không gian học…".
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <VisitorHome
+          courses={workspace.data?.courses ?? []}
+          onOpen={openLearnerCourse}
+          studentCode={studentCode}
+          onStudentCode={onStudentCode}
+          sessionToken={studentSession}
+          onSession={onStudentSession}
+          onStudentLogout={onStudentLogout}
+          forceStorefront={false}
+          initialTeacherLogin={teacherLogin}
+          initialStudentLogin={studentLogin}
+          initialRegister={studentRegister}
+          initialCourseId={studentShellCourse?.courseId ?? null}
+          initialCourseLessonId={studentShellCourse?.lessonId ?? null}
+          onClearInitialCourse={() => setStudentShellCourse(null)}
+        />
+      </div>
+    );
+  }
   if (workspace.isPending) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><div className="loading full">Đang mở không gian học…</div></div>;
   if (workspace.error || !workspace.data) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><p className="error full">Không thể tải dữ liệu: {String(workspace.error)}</p></div>;
   const data = workspace.data;
@@ -7256,13 +7284,10 @@ export function App() {
       openFeedbackCount: feedbackShell.data?.openCount ?? 0,
     };
   })();
-  if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} onPromoteToStudentShell={previewReturnCourseId === null && (studentCode || studentSession) ? promoteToStudentShell : undefined} /><CasioDrawer /><SiteFooter /></div>;
   // Người ngoài (không phải chủ sở hữu, không phải giáo viên ngoài đã
   // đăng nhập) thì thấy mặt tiền + cổng học sinh (tab Giáo viên trong cổng:
   // giáo viên ngoài dùng OTP, chủ sở hữu dùng email + mật khẩu).
   const activeStaffGoingShuffle = Boolean((data.isOwner || data.teacher) && cleanPublicRoute === "/tron-de" && !teacherRegister);
-  const isOnHocPath = typeof window !== "undefined" && (window.location.pathname === "/hoc" || window.location.pathname.startsWith("/hoc/"));
-  const isStudentRoute = typeof window !== "undefined" && (isOnHocPath || studentSectionForPath(window.location.pathname) !== null);
   if ((!data.isOwner && !data.teacher) || isStudentRoute || studentLogin || studentRegister || (teacherLogin && !activeStaffGoingShuffle)) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><VisitorHome courses={data.courses} onOpen={openLearnerCourse} studentCode={studentCode} onStudentCode={onStudentCode} sessionToken={studentSession} onSession={onStudentSession} onStudentLogout={onStudentLogout} forceStorefront={Boolean((data.isOwner || data.teacher) && !isStudentRoute && !studentLogin && !studentRegister)} initialTeacherLogin={teacherLogin} initialStudentLogin={studentLogin} initialRegister={studentRegister} initialCourseId={studentShellCourse?.courseId ?? null} initialCourseLessonId={studentShellCourse?.lessonId ?? null} onClearInitialCourse={() => setStudentShellCourse(null)} /></div>;
   // Giáo viên xem trước mặt tiền: cùng một VisitorHome như người ngoài,
   // thêm thanh báo đang xem trước kèm nút thoát (không rò viền sửa chữ và tuyệt đối không hiện trên /hoc*).
