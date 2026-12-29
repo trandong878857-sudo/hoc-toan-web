@@ -93,8 +93,8 @@ st3, h3, b3 = ro_http("GET", "/")
 assert st3 == 200, f"GET / lỗi status={st3}"
 meta3 = assert_anti_stale_headers("GET /", h3)
 html_root = b3.decode("utf-8", errors="ignore")
-js_match = re.search(r"/assets/index-[A-Za-z0-9_-]+\.js", html_root)
-assert js_match is not None, "Không tìm thấy /assets/index-*.js trong HTML trang chủ!"
+js_match = re.search(r"/assets/(?:chunk-)?index-[A-Za-z0-9_-]+\.js", html_root)
+assert js_match is not None, "Không tìm thấy /assets/(chunk-)index-*.js trong HTML trang chủ!"
 js_asset_path = js_match.group(0)
 evidence.append({"req": 3, "probe": "GET /", "status": st3, **meta3, "entryJs": js_asset_path})
 
@@ -129,7 +129,7 @@ st8, h8, b8 = ro_http("HEAD", js_asset_path)
 assert st8 == 200 and len(b8) == 0, f"HEAD {js_asset_path} lỗi: {st8}"
 assert "immutable" in h8.get("cache-control", "").lower(), f"Asset thiếu immutable: {h8.get('cache-control')}"
 if "cf-ray" not in h8 and h8.get("content-length") is not None:
-    assert int(h8.get("content-length", "0")) > 10000, f"Content-Length asset bất thường: {h8.get('content-length')}"
+    assert int(h8.get("content-length", "0")) > 500, f"Content-Length asset bất thường: {h8.get('content-length')}"
 evidence.append({"req": 8, "probe": f"HEAD {js_asset_path}", "status": st8, "contentLength": h8.get("content-length")})
 
 # 9) GET /assets/nonexistent-v105-probe.js

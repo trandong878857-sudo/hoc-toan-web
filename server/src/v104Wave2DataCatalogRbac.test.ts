@@ -97,12 +97,12 @@ describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalo
     const cases: Array<{ title: string; examType: string; expected: string }> = [
       {
         title: "Đề kiểm tra cuối kỳ 1 Toán 12 Trường THPT Nguyễn Thượng Hiền 2026-2027",
-        examType: "Thi thử Tốt nghiệp THPT",
+        examType: "",
         expected: "HK1",
       },
       {
         title: "Đề kiểm tra GK1 Toán 11 Trường THCS và THPT Đinh Thiện Lý",
-        examType: "Thi thử THPT",
+        examType: "",
         expected: "GK1",
       },
       {
@@ -112,13 +112,18 @@ describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalo
       },
       {
         title: "Đề kiểm tra CK2 Toán 11 Trường THPT Gia Định",
-        examType: "Thi thử Tốt nghiệp THPT",
+        examType: "Cuối học kỳ II",
         expected: "HK2",
       },
       {
         title: "Đề thi thử Tốt nghiệp THPT 2027 lần 1 Sở GD&ĐT Nghệ An",
         examType: "Thi thử Tốt nghiệp THPT",
         expected: "THPT",
+      },
+      {
+        title: "Đề thi thử ĐGNL chuyên biệt Toán H-SCA 2027 ĐHSP TP.HCM",
+        examType: "ĐGNL chuyên biệt (H-SCA)",
+        expected: "HSCA",
       },
     ];
 
@@ -224,6 +229,7 @@ describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalo
       registrationNumber: "41Q8045123",
       taxCode: "8765432109",
       registeredAddress: "TP.HCM",
+      representativeName: "Trần Vương Lập Đông",
       contactPhone: "0909123456",
       contactEmail: "hotro@hocgihocdi.online",
       bankBin: "970422",
@@ -298,6 +304,7 @@ describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalo
       registrationNumber: "41Q8045123",
       taxCode: "8765432109",
       registeredAddress: "TP.HCM",
+      representativeName: "Trần Vương Lập Đông",
       contactPhone: "0909123456",
       contactEmail: "hotro@hocgihocdi.online",
       bankBin: "970436",

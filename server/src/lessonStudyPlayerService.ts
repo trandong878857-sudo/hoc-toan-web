@@ -881,11 +881,11 @@ function computeStepMastery(params: {
   const masteryPct =
     wSum > 0
       ? Math.round((100 * (wVideo * videoRatio + wQc * qcRatio + wEx * exRatio)) / wSum)
-      : 100;
+      : 0;
 
   return {
     masteryPct,
-    lessonCompleted: masteryPct >= 70,
+    lessonCompleted: wSum > 0 && masteryPct >= 70,
     exercisesSolvedCount: solvedCount,
     twinSolvedCount,
     peekedPendingTwinCount,

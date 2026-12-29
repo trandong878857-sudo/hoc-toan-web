@@ -644,7 +644,11 @@ export function remediateWave2DataDb(
       const prevGrade = hasInferredGrade ? String(ex.inferred_grade ?? "") : "";
 
       const cleanedTitle = cleanPublicExamTitle(prevTitle);
-      const group: CanonicalExamTypeGroup = canonicalExamTypeGroup(cleanedTitle, prevType);
+      const titleGroup = canonicalExamTypeGroup(cleanedTitle, "");
+      const group: CanonicalExamTypeGroup =
+        titleGroup === "GK1" || titleGroup === "HK1" || titleGroup === "GK2" || titleGroup === "HK2"
+          ? titleGroup
+          : canonicalExamTypeGroup(cleanedTitle, prevType);
 
       let nextType = prevType;
       const prevTypeFold = prevType.toLowerCase();
@@ -726,7 +730,11 @@ export function remediateWave2DataDb(
           .all(cid);
         for (const it of items) {
           const checkTitle = `${String(it.title_override ?? "")} ${String(it.lib_title ?? "")}`.trim();
-          const grp = canonicalExamTypeGroup(checkTitle, String(it.lib_type ?? ""));
+          const titleGrp = canonicalExamTypeGroup(checkTitle, "");
+          const grp =
+            titleGrp === "GK1" || titleGrp === "HK1" || titleGrp === "GK2" || titleGrp === "HK2"
+              ? titleGrp
+              : canonicalExamTypeGroup(checkTitle, String(it.lib_type ?? ""));
           if (grp === "GK1" || grp === "HK1" || grp === "GK2" || grp === "HK2") {
             unlinkedCourse22Cnt += 1;
             if (!dryRun) {

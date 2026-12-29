@@ -392,7 +392,7 @@ async function classifyAmbiguousLibraryExamsInBackground(
   const db = ctx.db<typeof schema>();
   const gradeAiSchema = z.object({
     grade: z.enum(["10", "11", "12", "unknown"]),
-    term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", ""]).default(""),
+    term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", ""]).default(""),
   });
   for (const item of todo) {
     ambiguousExamAiAttempted.add(item.id);
@@ -400,7 +400,7 @@ async function classifyAmbiguousLibraryExamsInBackground(
       const sample = item.prompts.slice(0, 6).map((p, i) => `Câu ${i + 1}: ${p.slice(0, 240)}`).join("\n");
       const res = await aiComplete(ctx, {
         prompt: [
-          "Phân loại khối lớp Toán THPT (10, 11 hoặc 12) cho đề thi dưới đây. Chỉ trả JSON {\"grade\":\"10\"|\"11\"|\"12\"|\"unknown\",\"term\":\"GK1\"|\"HK1\"|\"GK2\"|\"HK2\"|\"THPT\"|\"VACT\"|\"\"}.",
+          "Phân loại khối lớp Toán THPT (10, 11 hoặc 12) cho đề thi dưới đây. Chỉ trả JSON {\"grade\":\"10\"|\"11\"|\"12\"|\"unknown\",\"term\":\"GK1\"|\"HK1\"|\"GK2\"|\"HK2\"|\"THPT\"|\"VACT\"|\"HSCA\"|\"\"}.",
           `Tiêu đề: ${item.title}`,
           `Loại kỳ thi: ${item.examType}`,
           sample ? `Các câu mẫu:\n${sample}` : "",
@@ -710,7 +710,7 @@ function assertRowOwnerOrAdmin<T extends { ownerId: number }>(row: T | undefined
 function assertBankQuestionReadable<T extends { ownerId: number; status: string; visibility: string }>(row: T | undefined, acting: { teacherId: number; isOwner: boolean }): asserts row is T {
   if (!row) throw scopeError();
   if (acting.isOwner || row.ownerId === acting.teacherId) return;
-  if (row.ownerId === 0 && row.status === "approved" && row.visibility === "public") return;
+  if (row.ownerId === 0 && row.status === "approved" && (row.visibility === "public" || row.visibility === "public_free")) return;
   throw scopeError();
 }
 
@@ -6642,11 +6642,46 @@ async function loadAssignmentsForStudent(ctx: Ctx, studentId: number): Promise<z
   });
 }
 
+export function normalizeSolutionVideoKind(
+  rawKind: unknown,
+  rawTrack?: unknown,
+  bankLessonId?: number | null,
+  bankQuestionId?: number | null,
+): "solution" | "lesson" | "exam_prep" | "vact" {
+  const k = String(rawKind ?? "").trim().toLowerCase();
+  const tr = String(rawTrack ?? "").trim().toLowerCase();
+  if (k === "vact" || tr.startsWith("vact") || tr.startsWith("v-act") || k === "dgnl" || k === "v-act") return "vact";
+  if (
+    k === "exam_prep" ||
+    k === "luyen_de" ||
+    tr.startsWith("hk1") ||
+    tr.startsWith("thpt") ||
+    tr.startsWith("hsca") ||
+    tr.startsWith("sat")
+  ) {
+    return "exam_prep";
+  }
+  if (
+    k === "lesson" ||
+    k === "bai_giang" ||
+    k === "sgk" ||
+    k === "chuyen_de" ||
+    (bankLessonId && !bankQuestionId) ||
+    tr.startsWith("kntt") ||
+    tr.startsWith("sgk")
+  ) {
+    return "lesson";
+  }
+  return "solution";
+}
+
 async function loadVideoProgressForStudent(ctx: Ctx, studentId: number): Promise<z.infer<typeof videoProgressResponse>[]> {
   const db = ctx.db<typeof schema>();
   const rows = await db.select({
     videoId: schema.solutionVideos.id, title: schema.solutionVideos.title,
     kind: schema.solutionVideos.kind, track: schema.solutionVideos.track,
+    bankLessonId: schema.solutionVideos.bankLessonId,
+    bankQuestionId: schema.solutionVideos.bankQuestionId,
     lessonTitle: schema.bankLessons.title,
     watchCount: schema.studentVideoProgress.watchCount,
     completedAt: schema.studentVideoProgress.completedAt,
@@ -6657,8 +6692,12 @@ async function loadVideoProgressForStudent(ctx: Ctx, studentId: number): Promise
     .where(eq(schema.studentVideoProgress.studentId, studentId))
     .orderBy(desc(schema.studentVideoProgress.lastWatchedAt));
   return rows.map((row) => ({
-    videoId: row.videoId, title: row.title, kind: row.kind, track: row.track,
-    lessonTitle: row.lessonTitle, watchCount: row.watchCount,
+    videoId: row.videoId,
+    title: row.title,
+    kind: normalizeSolutionVideoKind(row.kind, row.track, row.bankLessonId, row.bankQuestionId),
+    track: row.track,
+    lessonTitle: row.lessonTitle,
+    watchCount: row.watchCount,
     completed: row.completedAt !== null,
     lastWatchedAt: row.lastWatchedAt.toISOString(),
   }));
@@ -7661,6 +7700,7 @@ async function attachCasioSkillCodesToShareResults(
   ctx: Ctx,
   link: ExamShareLinkRow,
   results: ShareAttemptResultItem[],
+  access?: { isOwner?: boolean; teacherId?: number | null; studentId?: number | null },
 ): Promise<ShareAttemptResultItem[]> {
   if (!results.length) return results;
   const db = ctx.db<typeof schema>();
@@ -7715,7 +7755,16 @@ async function attachCasioSkillCodesToShareResults(
   } else if (link.examId !== null) {
     for (const qid of questionIds) bankIdByItemId.set(qid, qid);
   }
-  const solVideoByBankId = resolveBankQuestionSolutionVideos(db, [...bankIdByItemId.values()], "exam-review");
+  const solVideoByBankId = resolveBankQuestionSolutionVideos(
+    db,
+    [...bankIdByItemId.values()],
+    "exam-review",
+    {
+      isOwner: access?.isOwner ?? ctx.viewer?.isOwner === true,
+      teacherId: access?.teacherId ?? null,
+      studentId: access?.studentId ?? null,
+    },
+  );
   if (!codeMap.size && !solVideoByBankId.size) return results;
   return results.map((item) => {
     if (!item.answerTex && !item.explanationTex && !item.explanationLocked) return item;
@@ -9793,7 +9842,7 @@ const bulkBankFilterSchema = z.object({
   grade: z.string().trim().max(40).optional(),
   lesson: z.string().trim().max(140).optional(),
   status: z.enum(["approved", "draft"]).optional(),
-  visibility: z.enum(["public", "private"]).optional(),
+  visibility: z.enum(["public", "public_free", "enrolled", "private"]).optional(),
   sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
   hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
 });
@@ -9940,7 +9989,7 @@ async function bulkUpdateLibraryExamsImpl(
         .update(schema.libraryExams)
         .set({
           examType: resolvedTargetExamType,
-          ...(resolvedTermFromType && ["GK1", "HK1", "GK2", "HK2", "THPT", "VACT"].includes(resolvedTermFromType)
+          ...(resolvedTermFromType && ["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA"].includes(resolvedTermFromType)
             ? { inferredTerm: resolvedTermFromType }
             : {}),
           updatedAt: new Date(),
@@ -10004,7 +10053,7 @@ async function bulkUpdateBankQuestionsImpl(
     id: number; ownerId: number; grade: string; lesson: string;
     questionType: "multiple_choice" | "true_false" | "short_answer" | "essay"; level: number;
     promptTex: string; optionsJson: string; answerTex: string; explanationTex: string;
-    tags: string; status: "approved" | "draft"; visibility: "public" | "private";
+    tags: string; status: "approved" | "draft"; visibility: "public" | "public_free" | "enrolled" | "private";
     casioSkillCodes: string;
   };
   let rows: Row[];
@@ -10024,7 +10073,7 @@ async function bulkUpdateBankQuestionsImpl(
     const visibleRows = acting.isOwner
       ? await db.select(selectShape).from(schema.bankQuestions)
       : await db.select(selectShape).from(schema.bankQuestions)
-        .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, "public"))));
+        .where(or(eq(schema.bankQuestions.ownerId, acting.teacherId), and(eq(schema.bankQuestions.ownerId, 0), eq(schema.bankQuestions.status, "approved"), inArray(schema.bankQuestions.visibility, ["public", "public_free"]))));
     const filter = args.filter;
     const query = (filter.search ?? "").toLocaleLowerCase("vi");
     const videoLinkedSet = filter.hasSolutionVideo && filter.hasSolutionVideo !== "all"
@@ -10683,35 +10732,7 @@ const adaptiveQuestionRefInput = {
 };
 
 // === V3.7_SAFE_SOLUTION_VIDEOS_HELPERS ===
-const normalizeVideoKindV37 = (
-  rawKind: unknown,
-  rawTrack?: unknown,
-  lessonId?: number | null,
-  bankQuestionId?: number | null,
-): "solution" | "lesson" | "exam_prep" | "vact" => {
-  const k = String(rawKind ?? "").trim().toLowerCase();
-  const tr = String(rawTrack ?? "").trim().toLowerCase();
-  if (k === "vact" || tr.startsWith("vact") || k === "dgnl" || k === "v-act") return "vact";
-  if (
-    k === "exam_prep" ||
-    tr.startsWith("hk1") ||
-    tr.startsWith("thpt") ||
-    tr.startsWith("hsca") ||
-    tr.startsWith("sat")
-  ) {
-    return "exam_prep";
-  }
-  if (
-    k === "lesson" ||
-    (lessonId && !bankQuestionId) ||
-    tr.startsWith("kntt") ||
-    tr.startsWith("sgk") ||
-    k === "bai_giang"
-  ) {
-    return "lesson";
-  }
-  return "solution";
-};
+const normalizeVideoKindV37 = normalizeSolutionVideoKind;
 
 const normalizeVideoVisibilityV37 = (rawVis: unknown): "public" | "private" =>
   String(rawVis ?? "").trim().toLowerCase() === "private" ? "private" : "public";
@@ -15907,11 +15928,11 @@ export const Actions = {
       // toàn bộ cùng lúc — mỗi lần chỉ trả tối đa `limit` câu bắt đầu từ `offset`.
       grade: z.string().trim().max(40).optional(), chapter: z.string().trim().max(140).optional(), lesson: z.string().trim().max(140).optional(),
       status: z.enum(["approved", "draft"]).optional(),
-      visibility: z.enum(["public", "private"]).optional(),
+      visibility: z.enum(["public", "public_free", "enrolled", "private"]).optional(),
       sourceTag: z.enum(["tu-hoc-sinh-hoi"]).optional(),
       hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
       auditStatus: z.enum(["kt2_pass", "kt1_hold", "unaudited"]).optional(),
-      tierCode: z.string().trim().max(40).optional(),
+      tierCode: z.string().trim().max(120).optional(),
       sortBy: z.enum(["newest", "draft_first", "grade_lesson", "level"]).default("newest"),
       // Lọc đúng một câu theo ID — báo cáo kiểm tra nhất quán dùng để mở
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
@@ -15920,12 +15941,16 @@ export const Actions = {
       teacherToken: z.string().optional(),
     }),
     response: z.object({
-      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), auditCount: z.number().nullable().default(null), tierCode: z.string().nullable().default(null), tierMetaJson: z.string().nullable().default(null), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), solutionVideoTitle: z.string().nullable(), solutionVideoUrl: z.string().nullable(), updatedAt: z.string() })),
+      questions: z.array(z.object({ id: z.number(), ownerId: z.number(), grade: z.string(), lesson: z.string(), questionType: z.enum(["multiple_choice", "true_false", "short_answer", "essay"]), level: z.number(), promptTex: z.string(), options: z.array(z.string()), answerTex: z.string(), explanationTex: z.string(), tags: z.string(), status: z.enum(["approved", "draft"]), visibility: z.enum(["public", "public_free", "enrolled", "private"]), sharedStemTex: z.string(), casioSkillCodes: z.array(z.string()), hasCasioGuide: z.boolean(), casioSkillCode: z.string().nullable(), storefrontFeatured: z.boolean(), certaintyLevel: z.enum(["exact", "heuristic_warning"]).nullable(), disclaimerShort: z.string(), disclaimerTex: z.string(), externalCode: z.string().nullable(), auditCount: z.number().nullable().default(null), tierCode: z.string().nullable().default(null), tierMetaJson: z.string().nullable().default(null), consistencyIssue: z.string().nullable(), attempts: z.number(), correctRate: z.number().nullable(), difficultyFlag: z.enum(["too_easy", "too_hard"]).nullable(), hasSolutionVideo: z.boolean(), solutionVideoId: z.number().nullable(), solutionVideoTitle: z.string().nullable(), solutionVideoUrl: z.string().nullable(), updatedAt: z.string() })),
       // questionTotal = số câu KHỚP bộ lọc (để phân trang/tải thêm); summary
       // luôn tính trên TOÀN BỘ ngân hàng để đầu danh sách nắm được quy mô.
       questionTotal: z.number(), limit: z.number(), offset: z.number(),
       summary: z.object({
         total: z.number(), approved: z.number(), draft: z.number(), studentAskedCount: z.number(),
+        publicCount: z.number().default(0),
+        publicFreeCount: z.number().default(0),
+        enrolledCount: z.number().default(0),
+        privateCount: z.number().default(0),
         canonicalApprovedCount: z.number().default(0),
         kt2PassCount: z.number().default(0),
         kt1HoldCount: z.number().default(0),
@@ -15979,7 +16004,7 @@ export const Actions = {
             and(
               eq(schema.bankQuestions.ownerId, 0),
               eq(schema.bankQuestions.status, "approved"),
-              eq(schema.bankQuestions.visibility, "public"),
+              inArray(schema.bankQuestions.visibility, ["public", "public_free"]),
               approvedBankQuestionWhereSql(),
             ),
           );
@@ -16043,6 +16068,10 @@ export const Actions = {
       let totalInScope = 0;
       let approvedTotal = 0;
       let studentAskedCount = 0;
+      let publicCount = 0;
+      let publicFreeCount = 0;
+      let enrolledCount = 0;
+      let privateCount = 0;
       const distinctGradeLessons: Array<{ grade: string; lesson: string }> = [];
       const seenGradeLessons = new Set<string>();
       for (const row of aggRows) {
@@ -16059,8 +16088,25 @@ export const Actions = {
         if (row.status === "approved") { bucket.approvedCount += c; approvedTotal += c; } else bucket.draftCount += c;
         countByLesson.set(key, bucket);
 
+        const normVis =
+          row.visibility === "public_free" || row.visibility === "enrolled" || row.visibility === "private"
+            ? row.visibility
+            : "public";
         const vBucket = questionVisibilityByLesson.get(key) ?? { publicQuestions: 0, privateQuestions: 0 };
-        if (row.visibility === "private") vBucket.privateQuestions += c; else vBucket.publicQuestions += c;
+        if (normVis === "public") {
+          publicCount += c;
+          vBucket.publicQuestions += c;
+        } else if (normVis === "public_free") {
+          publicCount += c;
+          publicFreeCount += c;
+          vBucket.publicQuestions += c;
+        } else if (normVis === "enrolled") {
+          enrolledCount += c;
+          vBucket.privateQuestions += c;
+        } else {
+          privateCount += c;
+          vBucket.privateQuestions += c;
+        }
         questionVisibilityByLesson.set(key, vBucket);
 
         byTypeMap.set(row.questionType, (byTypeMap.get(row.questionType) ?? 0) + c);
@@ -16126,7 +16172,7 @@ export const Actions = {
       }
       if (args.status) whereConds.push(eq(schema.bankQuestions.status, args.status));
       if (args.visibility) {
-        whereConds.push(and(eq(schema.bankQuestions.status, "approved"), eq(schema.bankQuestions.visibility, args.visibility))!);
+        whereConds.push(eq(schema.bankQuestions.visibility, args.visibility));
       }
       if (args.sourceTag) {
         whereConds.push(sql`LOWER(${schema.bankQuestions.tags}) LIKE ${`%${args.sourceTag}%`}`);
@@ -16263,7 +16309,7 @@ export const Actions = {
                 SUM(CASE WHEN audit_count = 1 THEN 1 ELSE 0 END) AS kt1_cnt,
                 SUM(CASE WHEN audit_count IS NULL OR audit_count = 0 THEN 1 ELSE 0 END) AS un_cnt
               FROM bank_questions
-              WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility = 'public' AND COALESCE(audit_count, 2) >= 2)
+              WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility IN ('public', 'public_free') AND COALESCE(audit_count, 2) >= 2)
             `;
         const aRow = db.all<{ kt2_cnt: number; kt1_cnt: number; un_cnt: number }>(auditAggSql)[0];
         kt2PassCount = Number(aRow?.kt2_cnt ?? 0);
@@ -16271,8 +16317,8 @@ export const Actions = {
         unauditedCount = Number(aRow?.un_cnt ?? 0);
 
         const tierAggSql = acting.isOwner
-          ? sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions GROUP BY tc ORDER BY cnt DESC LIMIT 20`
-          : sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility = 'public' AND COALESCE(audit_count, 2) >= 2) GROUP BY tc ORDER BY cnt DESC LIMIT 20`;
+          ? sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions GROUP BY tc ORDER BY cnt DESC LIMIT 200`
+          : sql`SELECT COALESCE(NULLIF(TRIM(tier_code), ''), '__unassigned__') AS tc, COUNT(*) AS cnt FROM bank_questions WHERE owner_id = ${acting.teacherId} OR (owner_id = 0 AND status = 'approved' AND visibility IN ('public', 'public_free') AND COALESCE(audit_count, 2) >= 2) GROUP BY tc ORDER BY cnt DESC LIMIT 200`;
         const tRows = db.all<{ tc: string; cnt: number }>(tierAggSql);
         for (const r of tRows) {
           tierCounts.push({ tierCode: String(r.tc), count: Number(r.cnt ?? 0) });
@@ -16282,7 +16328,10 @@ export const Actions = {
       // Chỉ giải quyết video map cho đúng <= 50 câu trên trang hiện tại (thay vì 27.637 ID!)
       if (pageIds.length > 0) {
         try {
-          const extraVMap = resolveVideoMapForBankQuestionIds(db, pageIds);
+          const extraVMap = resolveVideoMapForBankQuestionIds(db, pageIds, {
+            isOwner: acting.isOwner,
+            teacherId: acting.teacherId,
+          });
           for (const [qid, vInfo] of extraVMap.entries()) {
             if (!videoByQuestion.has(qid)) {
               videoByQuestion.set(qid, {
@@ -16376,7 +16425,11 @@ export const Actions = {
         const solutionVideoTitle = linkedVideo?.title ?? null;
         const solutionVideoUrl = linkedVideo ? (pageVideoUrlByQuestion.get(id) ?? null) : null;
         const atMeta = auditTierById.get(id);
-        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: item.visibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
+        const normVisibility: "public" | "public_free" | "enrolled" | "private" =
+          item.visibility === "public_free" || item.visibility === "enrolled" || item.visibility === "private"
+            ? item.visibility
+            : "public";
+        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: normVisibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
       const groups: { grade: string; chapter: string; lesson: string; count: number; approvedCount: number; draftCount: number }[] = lessonCatalog.map((lesson) => {
         const bucket = countByLesson.get(`${lesson.grade}\u0000${lesson.title}`) ?? { count: 0, approvedCount: 0, draftCount: 0 };
@@ -16411,6 +16464,10 @@ export const Actions = {
           approved: approvedTotal,
           draft: totalInScope - approvedTotal,
           studentAskedCount,
+          publicCount,
+          publicFreeCount,
+          enrolledCount,
+          privateCount,
           canonicalApprovedCount: countCanonicalApprovedBankQuestionsDb(db),
           kt2PassCount,
           kt1HoldCount,
@@ -16537,9 +16594,9 @@ export const Actions = {
       promptTex: z.string().trim().min(3).max(24000), options: z.array(z.string().max(2000)).max(4), answerTex: z.string().trim().max(4000),
       explanationTex: z.string().trim().max(8000), tags: z.string().trim().max(300),
       status: z.enum(["approved", "draft"]).optional(),
-      // Công khai / riêng tư (migration 0044); không gửi thì giữ nguyên
-      // khi sửa, mặc định công khai khi tạo mới.
-      visibility: z.enum(["public", "private"]).optional(),
+      // Công khai / công khai miễn phí / học viên khóa học / riêng tư (migration 0044 + Đợt 5.1);
+      // không gửi thì giữ nguyên khi sửa, mặc định công khai khi tạo mới.
+      visibility: z.enum(["public", "public_free", "enrolled", "private"]).optional(),
       // Đề chung của nhóm câu (vd "Cho hàm số $y = x^3 + x^2 + mx + 1$.");
       // không gửi thì giữ nguyên khi sửa, mặc định rỗng khi tạo mới.
       sharedStemTex: z.string().trim().max(8000).optional(),
@@ -16557,7 +16614,7 @@ export const Actions = {
       // Nhóm Bài tập nền bấm máy Casio tham chiếu (migration 0072).
       casioSkillCodes: z.array(z.string().trim().max(64)).max(20).optional(),
       auditCount: z.number().int().min(0).max(9).nullable().optional(),
-      tierCode: z.string().trim().max(40).nullable().optional(),
+      tierCode: z.string().trim().max(120).nullable().optional(),
       tierMetaJson: z.string().max(4000).nullable().optional(),
       teacherToken: z.string().optional(),
     }),
@@ -22538,7 +22595,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const respond = async (graded: { scoreHundredths: number | null; totalHundredths: number | null; results: ShareAttemptResultItem[] }, submitted: boolean, autoSubmitted: boolean) => {
         const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
         const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
-        const enrichedResults = filtered.scoreHidden ? gatedResults : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults);
+        const enrichedResults = filtered.scoreHidden
+          ? gatedResults
+          : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults, {
+              isOwner: ctx.viewer?.isOwner === true,
+              studentId: attempt.studentId ?? null,
+            });
         const essaySummary = summarizeAttemptEssay(graded.results);
         return {
           submitted,
@@ -22596,7 +22658,12 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const filtered = filterShareAttemptResults(attempt, closeAtMs, graded.scoreHundredths, graded.totalHundredths, graded.results);
       const db = ctx.db<typeof schema>();
       const gatedResults = filtered.scoreHidden ? filtered.results : applySelfServiceExplanationGate(db, link, attempt, filtered.results);
-      const enrichedResults = filtered.scoreHidden ? gatedResults : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults);
+      const enrichedResults = filtered.scoreHidden
+        ? gatedResults
+        : await attachCasioSkillCodesToShareResults(ctx, link, gatedResults, {
+            isOwner: ctx.viewer?.isOwner === true,
+            studentId: attempt.studentId ?? null,
+          });
       const essaySummary = summarizeAttemptEssay(graded.results);
       return {
         status: attempt.status, submittedAt: attempt.submittedAt ? attempt.submittedAt.getTime() : null,
@@ -28446,7 +28513,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       province: z.string(),
       upcomingTerm: z.enum(["GK1", "HK1", "GK2", "HK2"]),
       pastSchoolExamsByTerm: z.array(z.object({
-        term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT"]),
+        term: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA"]),
         label: z.string(),
         isUpcoming: z.boolean(),
         exams: z.array(z.object({
@@ -28770,6 +28837,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           title: schema.solutionVideos.title,
           kind: schema.solutionVideos.kind,
           track: schema.solutionVideos.track,
+          bankLessonId: schema.solutionVideos.bankLessonId,
+          bankQuestionId: schema.solutionVideos.bankQuestionId,
           summary: schema.solutionVideos.summary,
           videoBlobKey: schema.solutionVideos.videoBlobKey,
           videoUrl: schema.solutionVideos.videoUrl,
@@ -29006,7 +29075,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               return {
                 id: v.id,
                 title: v.title,
-                kind: v.kind,
+                kind: normalizeSolutionVideoKind(v.kind, v.track, v.bankLessonId, v.bankQuestionId),
                 summary: v.summary,
                 lessonTitle: v.lessonTitle ?? null,
                 url: v.videoBlobKey
@@ -32408,7 +32477,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
               slug: "",
               category: "lesson",
               title: v.title,
-              subtitle: [bl?.grade || v.track, bl?.title || (v.kind === "solution" ? "Chữa bài tập" : "Bài giảng")].filter(Boolean).join(" · "),
+              subtitle: [bl?.grade || v.track, bl?.title || (normalizeSolutionVideoKind(v.kind, v.track, v.bankLessonId, null) === "solution" ? "Chữa bài tập" : "Bài giảng")].filter(Boolean).join(" · "),
               grade: gradeStr.match(/\b(10|11|12)\b/)?.[1] ?? "",
               reasonTag: ranked.reasonTag,
               videoUrl: v.videoUrl?.trim() || (v.videoBlobKey ? `__BLOB__:${v.videoBlobKey}` : null),
@@ -33748,7 +33817,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       requireOwner(ctx);
       const db = ctx.db<typeof schema>();
       return {
-        questions: listExamQuestionsWithVideoBinding(db, args),
+        questions: listExamQuestionsWithVideoBinding(db, { ...args, access: { isOwner: true } }),
       };
     },
   }),

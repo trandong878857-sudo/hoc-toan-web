@@ -1,6 +1,10 @@
 import { sql } from "drizzle-orm";
 import { hasBankAuditCountColumn } from "./policy/approvedBankSql";
-import { ensureCommercialShowroomSchema } from "./commercialShowroomService";
+import {
+  canAccessSolutionVideoRow,
+  ensureCommercialShowroomSchema,
+  type VideoResolverAccessContext,
+} from "./commercialShowroomService";
 
 type SqlRunner = {
   run?: (q: ReturnType<typeof sql>) => unknown;
@@ -161,13 +165,22 @@ export function schoolYearSortNumber(raw: string): number {
   return 0;
 }
 
-export type CanonicalSchoolTerm = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "";
+export type CanonicalSchoolTerm = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA" | "";
 
 export function inferCanonicalExamTerm(
   title: string,
   examType: string,
   inferredTerm?: string | null,
 ): CanonicalSchoolTerm {
+  const combined = stripVietnameseDiacritics(`${examType ?? ""} ${title ?? ""}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ");
+
+  // Đợt 5.1 (B5): H-SCA / ĐGNL chuyên biệt tuyệt đối không bao giờ gán thành VACT
+  if (/\b(h sca|hsca)\b/.test(combined) || combined.includes("chuyen biet")) {
+    return "HSCA";
+  }
+
   const direct = (inferredTerm ?? "").trim().toUpperCase();
   if (
     direct === "GK1" ||
@@ -175,15 +188,13 @@ export function inferCanonicalExamTerm(
     direct === "GK2" ||
     direct === "HK2" ||
     direct === "THPT" ||
-    direct === "VACT"
+    direct === "VACT" ||
+    direct === "HSCA"
   ) {
     return direct;
   }
-  const combined = stripVietnameseDiacritics(`${examType ?? ""} ${title ?? ""}`)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ");
 
-  if (/\b(v act|vact|dgnl|danh gia nang luc|h sca|hsca|tsa)\b/.test(combined)) {
+  if (/\b(v act|vact|dgnl|danh gia nang luc|tsa)\b/.test(combined)) {
     return "VACT";
   }
   if (
@@ -222,7 +233,6 @@ export function inferCanonicalExamTerm(
 
 export type CanonicalExamTypeGroup =
   | CanonicalSchoolTerm
-  | "HSCA"
   | "SAT"
   | "DRILL";
 
@@ -254,52 +264,45 @@ function detectSemesterOrSpecializedGroupServer(foldedText: string): CanonicalEx
   if (/\b(digital sat|sat math)\b/.test(foldedText) || /^sat\b|\bsat$/.test(foldedText)) return "SAT";
   if (foldedText.includes("ren luyen")) return "DRILL";
   if (
-    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i)\b/.test(foldedText) ||
-    foldedText.includes("giua hoc ky i") ||
-    foldedText.includes("giua hoc ki i") ||
-    foldedText.includes("giua hoc ky 1") ||
-    foldedText.includes("giua hoc ki 1")
-  ) {
-    return "GK1";
-  }
-  if (
-    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii)\b/.test(foldedText) ||
-    foldedText.includes("giua hoc ky ii") ||
-    foldedText.includes("giua hoc ki ii") ||
-    foldedText.includes("giua hoc ky 2") ||
-    foldedText.includes("giua hoc ki 2")
+    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii|giua hoc ky ii|giua hoc ki ii|giua hoc ky 2|giua hoc ki 2)\b/.test(
+      foldedText,
+    )
   ) {
     return "GK2";
   }
   if (
-    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i)\b/.test(foldedText) ||
-    foldedText.includes("cuoi hoc ky i") ||
-    foldedText.includes("cuoi hoc ki i") ||
-    foldedText.includes("cuoi hoc ky 1") ||
-    foldedText.includes("cuoi hoc ki 1") ||
-    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
-    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i|giua hoc ky i|giua hoc ki i|giua hoc ky 1|giua hoc ki 1)\b/.test(
+      foldedText,
+    )
   ) {
-    return "HK1";
+    return "GK1";
   }
   if (
-    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii)\b/.test(foldedText) ||
-    foldedText.includes("cuoi hoc ky ii") ||
-    foldedText.includes("cuoi hoc ki ii") ||
-    foldedText.includes("cuoi hoc ky 2") ||
-    foldedText.includes("cuoi hoc ki 2") ||
+    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii|cuoi hoc ky ii|cuoi hoc ki ii|cuoi hoc ky 2|cuoi hoc ki 2)\b/.test(
+      foldedText,
+    ) ||
     /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(2|ii)\b/.test(foldedText) ||
     /^hoc\s+k[yi]\s+(2|ii)$/.test(foldedText)
   ) {
     return "HK2";
+  }
+  if (
+    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i|cuoi hoc ky i|cuoi hoc ki i|cuoi hoc ky 1|cuoi hoc ki 1)\b/.test(
+      foldedText,
+    ) ||
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
+    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+  ) {
+    return "HK1";
   }
   if (/\b(v act|vact|dgnl)\b/.test(foldedText) || foldedText.includes("danh gia nang luc")) return "VACT";
   return "";
 }
 
 /**
- * Taxonomy chuẩn cho bộ lọc Loại kỳ thi — Nâng cấp v10.4-W2 (ADM-01 & HS-01):
- * Bóc bỏ tên trường "Trường THPT ..." trước khi xét từ khóa "thpt" và ưu tiên dấu hiệu đề Học kỳ (GK1/CK1/GK2/CK2).
+ * Taxonomy chuẩn cho bộ lọc Loại kỳ thi (Đợt 5.1):
+ * Ưu tiên tuyệt đối cột exam_type chuẩn trong DB; chỉ suy diễn từ tiêu đề (đã bóc tên trường THPT)
+ * hoặc inferred_term khi exam_type trống hoặc chưa thuộc nhóm chuẩn.
  */
 export function canonicalExamTypeGroup(
   title: string,
@@ -322,39 +325,34 @@ export function canonicalExamTypeGroup(
   const typeFolded = fold(rawType);
   const titleFolded = fold(title);
 
+  // 1) Ưu tiên tuyệt đối cột exam_type chuẩn trong DB, không đoán từ tiêu đề khi exam_type đã xác định.
   if (typeFolded) {
-    const explicitNonThpt = detectSemesterOrSpecializedGroupServer(typeFolded);
-    if (explicitNonThpt) return explicitNonThpt;
+    const explicitFromType = detectSemesterOrSpecializedGroupServer(typeFolded);
+    if (explicitFromType) return explicitFromType;
+    const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
+    if (
+      typeFolded.includes("tot nghiep") ||
+      /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedType) ||
+      strippedType === "thpt"
+    ) {
+      return "THPT";
+    }
   }
 
-  const titleExplicitGrad =
-    titleFolded.includes("thi thu tot nghiep") ||
-    titleFolded.includes("tot nghiep thpt") ||
-    /\bthi thu tn\b/.test(titleFolded);
-  if (!titleExplicitGrad) {
-    const fromTitleSemester = detectSemesterOrSpecializedGroupServer(titleFolded);
-    if (fromTitleSemester) return fromTitleSemester;
-  }
+  // 2) Chỉ đoán từ tiêu đề khi exam_type trống hoặc chưa xác định nhóm chuẩn.
+  const fromTitleSemester = detectSemesterOrSpecializedGroupServer(titleFolded);
+  if (fromTitleSemester) return fromTitleSemester;
 
   const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
   const strippedTitle = stripSchoolNameNoiseForExamTaxonomy(titleFolded);
-  const strippedCombined = `${strippedType} ${strippedTitle}`.trim();
-
   if (
-    typeFolded.includes("tot nghiep") ||
-    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedCombined) ||
-    strippedCombined.includes("tot nghiep") ||
-    strippedType === "thpt"
+    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedTitle) ||
+    strippedTitle.includes("tot nghiep")
   ) {
     return "THPT";
   }
 
-  const fallback = inferCanonicalExamTerm(
-    stripSchoolNameNoiseForExamTaxonomy(titleFolded),
-    stripSchoolNameNoiseForExamTaxonomy(typeFolded),
-    inferredTerm,
-  );
-  return fallback;
+  return inferCanonicalExamTerm(strippedTitle, strippedType, inferredTerm);
 }
 
 export function termOrderRank(term: CanonicalSchoolTerm): number {
@@ -371,6 +369,8 @@ export function termOrderRank(term: CanonicalSchoolTerm): number {
       return 5;
     case "VACT":
       return 6;
+    case "HSCA":
+      return 7;
     default:
       return 99;
   }
@@ -915,13 +915,14 @@ function countExamQuestionVideoStats(
   db: unknown,
   sourceKind: "generated" | "library",
   examId: number,
+  access: VideoResolverAccessContext = { isOwner: true },
 ): {
   questionCount: number;
   videoBoundCount: number;
   hardQuestionCount: number;
   hardVideoBoundCount: number;
 } {
-  const qs = listExamQuestionsWithVideoBinding(db, { sourceKind, examId });
+  const qs = listExamQuestionsWithVideoBinding(db, { sourceKind, examId, access });
   let videoBoundCount = 0;
   let hardQuestionCount = 0;
   let hardVideoBoundCount = 0;
@@ -944,6 +945,7 @@ function countExamQuestionVideoStats(
 export function resolveVideoMapForBankQuestionIds(
   db: unknown,
   bankQuestionIds: number[],
+  access?: VideoResolverAccessContext,
 ): Map<
   number,
   {
@@ -974,12 +976,52 @@ export function resolveVideoMapForBankQuestionIds(
     }
   }
 
+  const svCols = tableExists(db, "solution_videos")
+    ? new Set(dbAll<{ name: string }>(db, sql`PRAGMA table_info(solution_videos)`).map((c) => c.name))
+    : new Set<string>();
+  const hasVisibilityCol = svCols.has("visibility");
+  const hasOwnerIdCol = svCols.has("owner_id");
+
+  const lookupSolutionVideoMeta = (
+    videoId: number | null,
+  ): { visibility: string; owner_id: number } | null => {
+    if (!videoId || videoId <= 0 || !tableExists(db, "solution_videos")) return null;
+    const row = dbAll<{ visibility?: string | null; owner_id?: number | null }>(
+      db,
+      sql.raw(
+        `SELECT ${hasVisibilityCol ? "COALESCE(visibility, 'public')" : "'public'"} AS visibility,
+                ${hasOwnerIdCol ? "COALESCE(owner_id, 0)" : "0"} AS owner_id
+         FROM solution_videos
+         WHERE id = ${Number(videoId)}
+         LIMIT 1`,
+      ),
+    )[0];
+    if (!row) return null;
+    return {
+      visibility: String(row.visibility ?? "public"),
+      owner_id: Number(row.owner_id ?? 0),
+    };
+  };
+
+  type VideoCandidate = {
+    videoId: number | null;
+    videoTitle: string;
+    videoUrl: string;
+    visibility: string;
+    owner_id: number;
+  };
+
   const lookupPool = [...new Set([...cleanIds, ...parentByChild.values()])];
-  const directVideoByQid = new Map<number, { videoId: number | null; videoTitle: string; videoUrl: string }>();
+  const candidatesByQid = new Map<number, VideoCandidate[]>();
+  const pushCandidate = (qid: number, item: VideoCandidate) => {
+    const arr = candidatesByQid.get(qid) ?? [];
+    arr.push(item);
+    candidatesByQid.set(qid, arr);
+  };
 
   if (tableExists(db, "question_solution_videos")) {
     for (const qid of lookupPool) {
-      const qsv = dbAll<{
+      const qsvRows = dbAll<{
         solution_video_id: number | null;
         video_title: string;
         video_url: string;
@@ -990,14 +1032,18 @@ export function resolveVideoMapForBankQuestionIds(
           FROM question_solution_videos
           WHERE bank_question_id = ${qid}
           ORDER BY sort_order ASC, id DESC
-          LIMIT 1
+          LIMIT 5
         `,
-      )[0];
-      if (qsv && qsv.video_url?.trim()) {
-        directVideoByQid.set(qid, {
+      );
+      for (const qsv of qsvRows) {
+        if (!qsv.video_url?.trim()) continue;
+        const svMeta = lookupSolutionVideoMeta(qsv.solution_video_id);
+        pushCandidate(qid, {
           videoId: qsv.solution_video_id ?? null,
           videoTitle: qsv.video_title || "Video chữa chi tiết câu hỏi",
           videoUrl: qsv.video_url.trim(),
+          visibility: svMeta?.visibility ?? "public",
+          owner_id: svMeta?.owner_id ?? 0,
         });
       }
     }
@@ -1005,42 +1051,67 @@ export function resolveVideoMapForBankQuestionIds(
 
   if (tableExists(db, "solution_videos")) {
     for (const qid of lookupPool) {
-      if (directVideoByQid.has(qid)) continue;
-      const sv = dbAll<{
+      const svRows = dbAll<{
         id: number;
         title: string;
         video_url: string;
         video_blob_key: string | null;
+        visibility?: string | null;
+        owner_id?: number | null;
       }>(
         db,
-        sql`
-          SELECT id, title, video_url, video_blob_key
-          FROM solution_videos
-          WHERE bank_question_id = ${qid}
-          ORDER BY updated_at DESC, id DESC
-          LIMIT 1
-        `,
-      )[0];
-      const url = (sv?.video_url ?? "").trim() || (sv?.video_blob_key ? `/blobs/${sv.video_blob_key}` : "");
-      if (sv && url) {
-        directVideoByQid.set(qid, {
-          videoId: sv.id,
+        sql.raw(
+          `SELECT id, title, video_url, video_blob_key,
+                  ${hasVisibilityCol ? "COALESCE(visibility, 'public')" : "'public'"} AS visibility,
+                  ${hasOwnerIdCol ? "COALESCE(owner_id, 0)" : "0"} AS owner_id
+           FROM solution_videos
+           WHERE bank_question_id = ${Number(qid)}
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 5`,
+        ),
+      );
+      for (const sv of svRows) {
+        const url = (sv.video_url ?? "").trim() || (sv.video_blob_key ? `/blobs/${sv.video_blob_key}` : "");
+        if (!url) continue;
+        pushCandidate(qid, {
+          videoId: Number(sv.id),
           videoTitle: sv.title || "Video bài giải câu hỏi",
           videoUrl: url,
+          visibility: String(sv.visibility ?? "public"),
+          owner_id: Number(sv.owner_id ?? 0),
         });
       }
     }
   }
 
+  const pickAuthorized = (
+    lookId: number,
+    candidateQuestionIds: number[],
+  ): { videoId: number | null; videoTitle: string; videoUrl: string } | null => {
+    const list = candidatesByQid.get(lookId);
+    if (!list || !list.length) return null;
+    for (const item of list) {
+      if (canAccessSolutionVideoRow(db, item, candidateQuestionIds, access)) {
+        return {
+          videoId: item.videoId,
+          videoTitle: item.videoTitle,
+          videoUrl: item.videoUrl,
+        };
+      }
+    }
+    return null;
+  };
+
   for (const id of cleanIds) {
-    const direct = directVideoByQid.get(id);
+    const parentId = parentByChild.get(id);
+    const candidateQids = parentId ? [id, parentId] : [id];
+    const direct = pickAuthorized(id, candidateQids);
     if (direct) {
       result.set(id, { ...direct, inheritedFromParent: false });
       continue;
     }
-    const parentId = parentByChild.get(id);
     if (parentId) {
-      const inherited = directVideoByQid.get(parentId);
+      const inherited = pickAuthorized(parentId, candidateQids);
       if (inherited) {
         result.set(id, { ...inherited, inheritedFromParent: true });
       }
@@ -1070,7 +1141,7 @@ export interface ExamSlotQuestionVideoRow {
 
 export function listExamQuestionsWithVideoBinding(
   db: unknown,
-  params: { sourceKind: "generated" | "library"; examId: number },
+  params: { sourceKind: "generated" | "library"; examId: number; access?: VideoResolverAccessContext },
 ): ExamSlotQuestionVideoRow[] {
   ensureCommercialShowroomSchema(db);
   if (params.sourceKind === "generated") {
@@ -1107,6 +1178,7 @@ export function listExamQuestionsWithVideoBinding(
     const vMap = resolveVideoMapForBankQuestionIds(
       db,
       rows.map((r) => r.bank_question_id),
+      params.access,
     );
     return rows.map((r) => {
       const v = vMap.get(r.bank_question_id);
@@ -1152,7 +1224,7 @@ export function listExamQuestionsWithVideoBinding(
   const bankIds = libRows
     .map((r) => r.bank_question_id)
     .filter((id): id is number => typeof id === "number" && id > 0);
-  const vMap = resolveVideoMapForBankQuestionIds(db, bankIds);
+  const vMap = resolveVideoMapForBankQuestionIds(db, bankIds, params.access);
 
   return libRows.map((r, idx) => {
     const v = r.bank_question_id ? vMap.get(r.bank_question_id) : undefined;

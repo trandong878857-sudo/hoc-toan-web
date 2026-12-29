@@ -131,9 +131,13 @@ export function initRuntime(standaloneDir: string): StandaloneRuntime {
     // Migration additive an toàn cho casio_skills & bank_questions.casio_skill_codes
   }
   const db = drizzle(sqlite, { schema });
+  const mediaSecret = loadMediaSecret(standaloneDir);
+  if (!process.env.MEDIA_STREAM_SECRET?.trim() && mediaSecret.length >= 16) {
+    process.env.MEDIA_STREAM_SECRET = mediaSecret;
+  }
   const blobs = createBlobClient({
     dir: blobsDir,
-    secret: loadMediaSecret(standaloneDir),
+    secret: mediaSecret,
   });
   runtime = {
     standaloneDir,

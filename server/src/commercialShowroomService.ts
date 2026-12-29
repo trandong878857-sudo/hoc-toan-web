@@ -100,12 +100,13 @@ export function normalizeEmailAddr(raw: string): string {
   return (raw ?? "").trim().toLowerCase();
 }
 
-function getStreamHmacSecret(): string {
-  return (
+function getStreamHmacSecret(): string | null {
+  const candidate =
     process.env.MEDIA_STREAM_SECRET?.trim() ||
+    process.env.MEDIA_SIGN_SECRET?.trim() ||
     process.env.SEPAY_WEBHOOK_SECRET?.trim() ||
-    "hocgihocdi-showroom-hmac-2026-default-key"
-  );
+    "";
+  return candidate.length >= 16 ? candidate : null;
 }
 
 export function signSolutionVideoStreamUrl(opts: {
@@ -113,10 +114,17 @@ export function signSolutionVideoStreamUrl(opts: {
   viewerTag?: string;
   ttlMs?: number;
 }): string {
+  const secret = getStreamHmacSecret();
+  if (!secret) {
+    throw Object.assign(
+      new Error("Thiếu biến môi trường MEDIA_STREAM_SECRET (>= 16 ký tự) để ký đường dẫn phát video bảo mật."),
+      { status: 500, code: "MEDIA_STREAM_SECRET_REQUIRED" },
+    );
+  }
   const exp = Date.now() + (opts.ttlMs ?? 30 * 60 * 1000);
   const viewer = (opts.viewerTag ?? "member").slice(0, 64);
   const payload = `${opts.videoId}:${exp}:${viewer}`;
-  const sig = createHmac("sha256", getStreamHmacSecret())
+  const sig = createHmac("sha256", secret)
     .update(payload, "utf8")
     .digest("hex")
     .slice(0, 32);
@@ -130,11 +138,13 @@ export function verifySolutionVideoStreamSignature(opts: {
   sig: string;
   nowMs?: number;
 }): boolean {
+  const secret = getStreamHmacSecret();
+  if (!secret) return false;
   const now = opts.nowMs ?? Date.now();
   if (!Number.isFinite(opts.exp) || opts.exp < now) return false;
   if (!opts.sig || opts.sig.length !== 32) return false;
   const payload = `${opts.videoId}:${opts.exp}:${opts.viewerTag}`;
-  const expected = createHmac("sha256", getStreamHmacSecret())
+  const expected = createHmac("sha256", secret)
     .update(payload, "utf8")
     .digest("hex")
     .slice(0, 32);
@@ -2032,10 +2042,176 @@ export interface ResolvedQuestionSolutionVideo {
   inheritedFromOriginal: boolean;
 }
 
+export interface VideoResolverAccessContext {
+  isOwner?: boolean;
+  teacherId?: number | null;
+  studentId?: number | null;
+  enrolledCourseIds?: number[];
+  freePreviewBankQuestionIds?: Iterable<number>;
+  allowPrivateForAdmin?: boolean;
+}
+
+function collectEnrolledCourseIdsForVideoAccess(
+  db: unknown,
+  access?: VideoResolverAccessContext,
+): number[] {
+  const courseIds = new Set<number>();
+  if (access?.enrolledCourseIds) {
+    for (const cid of access.enrolledCourseIds) {
+      if (Number.isInteger(cid) && cid > 0) courseIds.add(cid);
+    }
+  }
+  const studentId = typeof access?.studentId === "number" && access.studentId > 0 ? access.studentId : null;
+  if (studentId) {
+    if (tableExists(db, "course_enrollments")) {
+      try {
+        const rows = dbAll<{ course_id: number }>(
+          db,
+          sql`SELECT course_id FROM course_enrollments WHERE student_id = ${studentId}`,
+        );
+        for (const r of rows) {
+          if (Number(r.course_id) > 0) courseIds.add(Number(r.course_id));
+        }
+      } catch {}
+    }
+    if (tableExists(db, "class_memberships")) {
+      try {
+        const rows = dbAll<{ course_id: number }>(
+          db,
+          sql`SELECT course_id FROM class_memberships WHERE student_id = ${studentId} AND status = 'approved'`,
+        );
+        for (const r of rows) {
+          if (Number(r.course_id) > 0) courseIds.add(Number(r.course_id));
+        }
+      } catch {}
+    }
+    // Nếu học sinh đang có Vé 7 ngày (tripwire_pack) còn hạn, cấp quyền xem video của gói mục tiêu liên kết
+    if (courseIds.size > 0 && tableExists(db, "courses")) {
+      try {
+        const hasTripwire = dbAll<{ id: number }>(
+          db,
+          sql`
+            SELECT id FROM courses
+            WHERE product_kind = 'tripwire_pack'
+              AND id IN (${sql.join([...courseIds].map((id) => sql`${id}`), sql`, `)})
+            LIMIT 1
+          `,
+        ).length > 0;
+        if (hasTripwire) {
+          const pass = resolveStudentActiveTripwirePass(db, { studentId });
+          if (pass.active && pass.linkedCourseId && pass.linkedCourseId > 0) {
+            courseIds.add(pass.linkedCourseId);
+          }
+        }
+      } catch {}
+    }
+  }
+  return [...courseIds];
+}
+
+function isBankQuestionEnrolledInCoursesDb(
+  db: unknown,
+  candidateQuestionIds: number[],
+  enrolledCourseIds: number[],
+): boolean {
+  if (!candidateQuestionIds.length || !enrolledCourseIds.length) return false;
+  const qList = sql.join(candidateQuestionIds.map((id) => sql`${id}`), sql`, `);
+  const cList = sql.join(enrolledCourseIds.map((id) => sql`${id}`), sql`, `);
+
+  if (tableExists(db, "course_exam_items") && tableExists(db, "generated_exam_questions")) {
+    try {
+      const hit = dbAll<{ ok: number }>(
+        db,
+        sql`
+          SELECT 1 AS ok
+          FROM course_exam_items cei
+          INNER JOIN generated_exam_questions geq ON geq.exam_id = cei.generated_exam_id
+          WHERE cei.course_id IN (${cList})
+            AND geq.bank_question_id IN (${qList})
+          LIMIT 1
+        `,
+      )[0];
+      if (hit) return true;
+    } catch {}
+  }
+
+  if (tableExists(db, "course_exam_items") && tableExists(db, "library_exam_questions")) {
+    try {
+      const hit = dbAll<{ ok: number }>(
+        db,
+        sql`
+          SELECT 1 AS ok
+          FROM course_exam_items cei
+          INNER JOIN library_exam_questions leq ON leq.exam_id = cei.library_exam_id
+          WHERE cei.course_id IN (${cList})
+            AND leq.bank_question_id IN (${qList})
+          LIMIT 1
+        `,
+      )[0];
+      if (hit) return true;
+    } catch {}
+  }
+
+  if (tableExists(db, "lessons") && tableExists(db, "lesson_bank_items")) {
+    try {
+      const hit = dbAll<{ ok: number }>(
+        db,
+        sql`
+          SELECT 1 AS ok
+          FROM lessons l
+          INNER JOIN lesson_bank_items lbi ON lbi.lesson_id = l.id
+          WHERE l.course_id IN (${cList})
+            AND lbi.bank_question_id IN (${qList})
+          LIMIT 1
+        `,
+      )[0];
+      if (hit) return true;
+    } catch {}
+  }
+
+  return false;
+}
+
+export function canAccessSolutionVideoRow(
+  db: unknown,
+  videoMeta: { visibility?: string | null; owner_id?: number | null },
+  candidateQuestionIds: number[],
+  access?: VideoResolverAccessContext,
+  cachedEnrolledCourseIds?: number[],
+): boolean {
+  const vis = String(videoMeta.visibility ?? "public").trim().toLowerCase();
+  if (vis !== "private") return true;
+
+  if (access?.isOwner === true || access?.allowPrivateForAdmin === true) return true;
+  if (
+    typeof access?.teacherId === "number" &&
+    access.teacherId > 0 &&
+    Number(videoMeta.owner_id ?? 0) === access.teacherId
+  ) {
+    return true;
+  }
+  if (access?.freePreviewBankQuestionIds) {
+    const previewSet =
+      access.freePreviewBankQuestionIds instanceof Set
+        ? access.freePreviewBankQuestionIds
+        : new Set(access.freePreviewBankQuestionIds);
+    for (const qid of candidateQuestionIds) {
+      if (previewSet.has(qid)) return true;
+    }
+  }
+  const enrolledCourseIds =
+    cachedEnrolledCourseIds ?? collectEnrolledCourseIdsForVideoAccess(db, access);
+  if (enrolledCourseIds.length > 0 && isBankQuestionEnrolledInCoursesDb(db, candidateQuestionIds, enrolledCourseIds)) {
+    return true;
+  }
+  return false;
+}
+
 export function resolveBankQuestionSolutionVideos(
   db: unknown,
   bankQuestionIds: number[],
   viewerTag = "student",
+  access?: VideoResolverAccessContext,
 ): Map<number, ResolvedQuestionSolutionVideo> {
   ensureCommercialShowroomSchema(db);
   const out = new Map<number, ResolvedQuestionSolutionVideo>();
@@ -2055,27 +2231,68 @@ export function resolveBankQuestionSolutionVideos(
     }
   }
 
+  const enrolledCourseIds = collectEnrolledCourseIdsForVideoAccess(db, access);
+  const svCols = new Set(
+    dbAll<{ name: string }>(db, sql`PRAGMA table_info(solution_videos)`).map((c) => c.name),
+  );
+  const hasVisibilityCol = svCols.has("visibility");
+  const hasOwnerIdCol = svCols.has("owner_id");
+
   const allLookupIds = [...new Set([...uniq, ...parentMap.values()])];
-  const videoByBankQ = new Map<number, { id: number; title: string }>();
+  const videosByBankQ = new Map<
+    number,
+    Array<{ id: number; title: string; visibility: string; owner_id: number }>
+  >();
   for (const lookId of allLookupIds) {
-    const vRow = dbAll<{ id: number; title: string; video_blob_key: string | null; video_url: string | null }>(
+    const rows = dbAll<{
+      id: number;
+      title: string;
+      visibility?: string | null;
+      owner_id?: number | null;
+    }>(
       db,
-      sql`
-        SELECT id, title, video_blob_key, video_url
-        FROM solution_videos
-        WHERE bank_question_id = ${lookId}
-          AND (video_blob_key IS NOT NULL OR (video_url IS NOT NULL AND video_url != ''))
-        ORDER BY id DESC
-        LIMIT 1
-      `,
-    )[0];
-    if (vRow) {
-      videoByBankQ.set(lookId, { id: vRow.id, title: vRow.title });
+      sql.raw(
+        `SELECT id, title,
+                ${hasVisibilityCol ? "COALESCE(visibility, 'public')" : "'public'"} AS visibility,
+                ${hasOwnerIdCol ? "COALESCE(owner_id, 0)" : "0"} AS owner_id
+         FROM solution_videos
+         WHERE bank_question_id = ${Number(lookId)}
+           AND (video_blob_key IS NOT NULL OR (video_url IS NOT NULL AND video_url != ''))
+         ORDER BY id DESC
+         LIMIT 5`,
+      ),
+    );
+    if (rows.length > 0) {
+      videosByBankQ.set(
+        lookId,
+        rows.map((r) => ({
+          id: Number(r.id),
+          title: String(r.title ?? ""),
+          visibility: String(r.visibility ?? "public"),
+          owner_id: Number(r.owner_id ?? 0),
+        })),
+      );
     }
   }
 
+  const pickAuthorized = (
+    lookId: number,
+    candidateQuestionIds: number[],
+  ): { id: number; title: string } | null => {
+    const candidates = videosByBankQ.get(lookId);
+    if (!candidates || !candidates.length) return null;
+    for (const vRow of candidates) {
+      if (canAccessSolutionVideoRow(db, vRow, candidateQuestionIds, access, enrolledCourseIds)) {
+        return { id: vRow.id, title: vRow.title };
+      }
+    }
+    return null;
+  };
+
   for (const qid of uniq) {
-    const direct = videoByBankQ.get(qid);
+    const parentId = parentMap.get(qid);
+    const candidateQids = parentId ? [qid, parentId] : [qid];
+    const direct = pickAuthorized(qid, candidateQids);
     if (direct) {
       out.set(qid, {
         videoId: direct.id,
@@ -2085,9 +2302,8 @@ export function resolveBankQuestionSolutionVideos(
       });
       continue;
     }
-    const parentId = parentMap.get(qid);
     if (parentId) {
-      const inherited = videoByBankQ.get(parentId);
+      const inherited = pickAuthorized(parentId, candidateQids);
       if (inherited) {
         out.set(qid, {
           videoId: inherited.id,
@@ -2330,6 +2546,7 @@ export function getShowroomInstantPreview(
     type PreviewSlot = {
       generated_exam_id: number | null;
       library_exam_id: number | null;
+      is_free_preview?: number | null;
     };
     let slot: PreviewSlot | undefined;
     try {
@@ -2338,7 +2555,7 @@ export function getShowroomInstantPreview(
       slot = dbAll<PreviewSlot>(
         db,
         sql`
-          SELECT cei.generated_exam_id, cei.library_exam_id
+          SELECT cei.generated_exam_id, cei.library_exam_id, cei.is_free_preview
           FROM course_exam_items cei
           LEFT JOIN library_exam_questions leq ON leq.exam_id = cei.library_exam_id
           LEFT JOIN solution_videos sv
@@ -2353,7 +2570,7 @@ export function getShowroomInstantPreview(
       slot = dbAll<PreviewSlot>(
         db,
         sql`
-          SELECT generated_exam_id, library_exam_id
+          SELECT generated_exam_id, library_exam_id, is_free_preview
           FROM course_exam_items
           WHERE course_id = ${courseId}
           ORDER BY is_free_preview DESC, slot_number ASC
@@ -2396,6 +2613,9 @@ export function getShowroomInstantPreview(
         db,
         rawQs.map((q) => q.id),
         "preview",
+        Number(slot.is_free_preview ?? 0) === 1
+          ? { freePreviewBankQuestionIds: rawQs.map((q) => q.id) }
+          : undefined,
       );
       // Ưu tiên lấy 2 câu không có video (câu dễ) + 3 câu có video (câu chốt điểm) để học sinh trải nghiệm đúng triết lý của thầy!
       const withVid = rawQs.filter((q) => videoMap.has(q.id));
@@ -2439,6 +2659,7 @@ export function getShowroomInstantPreview(
         position: number;
         section: string;
         bank_question_id: number | null;
+        is_free_preview?: number | null;
         question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
         level: number;
         prompt_tex: string;
@@ -2454,7 +2675,7 @@ export function getShowroomInstantPreview(
               db,
               sql`
                 SELECT leq.id, leq.exam_id, leq.position, COALESCE(leq.section, '') AS section,
-                       leq.bank_question_id, leq.question_type, leq.level, leq.prompt_tex,
+                       leq.bank_question_id, cei.is_free_preview, leq.question_type, leq.level, leq.prompt_tex,
                        leq.shared_stem_tex, leq.options_json, leq.answer_tex, leq.explanation_tex
                 FROM course_exam_items cei
                 INNER JOIN library_exam_questions leq ON leq.exam_id = cei.library_exam_id
@@ -2471,7 +2692,8 @@ export function getShowroomInstantPreview(
               db,
               sql`
                 SELECT id, exam_id, position, COALESCE(section, '') AS section,
-                       bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
+                       bank_question_id, ${Number(slot.is_free_preview ?? 0)} AS is_free_preview,
+                       question_type, level, prompt_tex, shared_stem_tex,
                        options_json, answer_tex, explanation_tex
                 FROM library_exam_questions
                 WHERE exam_id = ${slot.library_exam_id}
@@ -2485,7 +2707,8 @@ export function getShowroomInstantPreview(
           db,
           sql`
             SELECT id, exam_id, position, '' AS section,
-                   bank_question_id, question_type, level, prompt_tex, shared_stem_tex,
+                   bank_question_id, ${Number(slot.is_free_preview ?? 0)} AS is_free_preview,
+                   question_type, level, prompt_tex, shared_stem_tex,
                    options_json, answer_tex, explanation_tex
             FROM library_exam_questions
             WHERE exam_id = ${slot.library_exam_id}
@@ -2518,7 +2741,15 @@ export function getShowroomInstantPreview(
         : rawLibQs;
 
       const bankIds = candidates.map((q) => q.bank_question_id).filter((id): id is number => id !== null);
-      const videoMap = resolveBankQuestionSolutionVideos(db, bankIds, "preview");
+      const freePreviewBankIds = candidates
+        .filter((q) => Number(q.is_free_preview ?? 0) === 1 && q.bank_question_id !== null)
+        .map((q) => q.bank_question_id as number);
+      const videoMap = resolveBankQuestionSolutionVideos(
+        db,
+        bankIds,
+        "preview",
+        freePreviewBankIds.length > 0 ? { freePreviewBankQuestionIds: freePreviewBankIds } : undefined,
+      );
       const hasVideo = (q: RawLibQ) => Boolean(q.bank_question_id && videoMap.has(q.bank_question_id));
       const picked: RawLibQ[] = [];
       const take = (rows: RawLibQ[], max: number) => {
@@ -2578,6 +2809,7 @@ export function getShowroomInstantPreview(
           const items = dbAll<{
             id: number;
             content_tier: string;
+            is_free_preview?: number | null;
             question_type: "multiple_choice" | "true_false" | "short_answer" | "essay";
             level: number;
             prompt_tex: string;
@@ -2588,7 +2820,7 @@ export function getShowroomInstantPreview(
           }>(
             db,
             sql`
-              SELECT bq.id, lbi.content_tier, bq.question_type, bq.level, bq.prompt_tex,
+              SELECT bq.id, lbi.content_tier, lbi.is_free_preview, bq.question_type, bq.level, bq.prompt_tex,
                      bq.shared_stem_tex, bq.options_json, bq.answer_tex, bq.explanation_tex
               FROM lesson_bank_items lbi
               INNER JOIN bank_questions bq ON bq.id = lbi.bank_question_id
@@ -2598,7 +2830,15 @@ export function getShowroomInstantPreview(
               LIMIT 5
             `,
           );
-          const videoMap = resolveBankQuestionSolutionVideos(db, items.map((x) => x.id), "preview");
+          const freeLessonQIds = items
+            .filter((x) => Number(x.is_free_preview ?? 0) === 1)
+            .map((x) => x.id);
+          const videoMap = resolveBankQuestionSolutionVideos(
+            db,
+            items.map((x) => x.id),
+            "preview",
+            freeLessonQIds.length > 0 ? { freePreviewBankQuestionIds: freeLessonQIds } : undefined,
+          );
           for (const q of items.slice(0, 5)) {
             previewQuestions.push({
               questionId: q.id,

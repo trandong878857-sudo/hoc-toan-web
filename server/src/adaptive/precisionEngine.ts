@@ -8,7 +8,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 export type GradeCode = "10" | "11" | "12";
-export type PrecisionTermCode = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT";
+export type PrecisionTermCode = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA";
 export type FormulaTier = "core" | "fast_trick" | "param_m";
 
 export interface ChapterCatalogItem {
@@ -393,7 +393,13 @@ export function stripDiacriticsLower(raw: string): string {
     .trim();
 }
 
+export function isHscaExamContent(title: string, examType: string): boolean {
+  const hay = stripDiacriticsLower(`${title} ${examType}`);
+  return /(?:^|[^a-z0-9])(?:h-?sca|h\s+sca)(?:$|[^a-z0-9])|chuyen\s*biet/i.test(hay);
+}
+
 export function isVactExamContent(title: string, examType: string): boolean {
+  if (isHscaExamContent(title, examType)) return false;
   const hay = stripDiacriticsLower(`${title} ${examType}`);
   return /(?:^|[^a-z0-9])(?:v-?act|v\s+act|dgnl|danh\s*gia\s*nang\s*luc|hsa|tsa)(?:$|[^a-z0-9])/i.test(hay);
 }
@@ -415,6 +421,7 @@ const COMPREHENSIVE_PERIODIC_RE =
 
 export function inferExamTermFromContent(title: string, examType: string): PrecisionTermCode | "" {
   const hay = stripDiacriticsLower(`${examType} ${title}`);
+  if (isHscaExamContent(title, examType)) return "HSCA";
   if (isVactExamContent(title, examType)) return "VACT";
   if (COMPREHENSIVE_GRADE12_RE.test(hay)) {
     return "THPT";
@@ -557,15 +564,20 @@ export function resolveExamGradeAndScope(opts: {
 }): ResolvedExamGradeScope {
   const titleFold = stripDiacriticsLower(opts.title);
   const header = stripDiacriticsLower(`${opts.examType} ${opts.title}`);
-  const isVact = isVactExamContent(opts.title, opts.examType);
+  const isHsca = isHscaExamContent(opts.title, opts.examType);
+  const isVact = !isHsca && isVactExamContent(opts.title, opts.examType);
   const termFromContent = inferExamTermFromContent(opts.title, opts.examType);
-  const term = ((opts.inferredTerm ?? "").trim() as PrecisionTermCode | "") || termFromContent;
+  const term = isHsca
+    ? "HSCA"
+    : (((opts.inferredTerm ?? "").trim() as PrecisionTermCode | "") || termFromContent);
   const isComprehensiveTitle =
+    isHsca ||
     isVact ||
     COMPREHENSIVE_GRADE12_RE.test(header) ||
     COMPREHENSIVE_PERIODIC_RE.test(header) ||
     term === "THPT" ||
     term === "VACT" ||
+    term === "HSCA" ||
     term === "GK1" ||
     term === "HK1" ||
     term === "GK2" ||
@@ -592,7 +604,7 @@ export function resolveExamGradeAndScope(opts: {
   // do exam_type cũ hoặc 1 câu liên kết lạc khối, đồng thời giữ maxGrade cho tường lửa học sinh.
   const explicit11InTitle = EXPLICIT_GRADE11_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE10_RE.test(titleFold);
   const explicit10InTitle = EXPLICIT_GRADE10_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE11_RE.test(titleFold);
-  const isTitleComprehensive12 = isVactExamContent(opts.title, "") || COMPREHENSIVE_GRADE12_RE.test(titleFold);
+  const isTitleComprehensive12 = isHscaExamContent(opts.title, "") || isVactExamContent(opts.title, "") || COMPREHENSIVE_GRADE12_RE.test(titleFold);
   if (!isTitleComprehensive12 && explicit11InTitle) {
     return {
       grade: "11",
@@ -613,13 +625,13 @@ export function resolveExamGradeAndScope(opts: {
   }
 
   // Bước 1: Khóa cứng từ tiêu đề / loại kỳ thi TRƯỚC KHI đếm bankGrades
-  if (isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) {
+  if (isHsca || isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) {
     return {
       grade: "12",
       maxGrade: "12",
       isVact,
-      isComprehensive: isComprehensiveTitle || isVact || COMPREHENSIVE_GRADE12_RE.test(header),
-      term: isVact ? "VACT" : term || (COMPREHENSIVE_GRADE12_RE.test(header) ? "THPT" : ""),
+      isComprehensive: isComprehensiveTitle || isHsca || isVact || COMPREHENSIVE_GRADE12_RE.test(header),
+      term: isHsca ? "HSCA" : isVact ? "VACT" : term || (COMPREHENSIVE_GRADE12_RE.test(header) ? "THPT" : ""),
     };
   }
 

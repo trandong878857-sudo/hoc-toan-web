@@ -477,12 +477,24 @@ export function getSiteComplianceConfig(db: unknown): SiteComplianceConfig {
   ensureComplianceSchema(db);
   const row = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0];
   const cfg = rowToConfig(row);
-  // P0-6 Fail-closed: Trên Production (hoặc khi cấu hình chứa placeholder "Đang cập nhật"),
-  // nếu chưa điền đủ định danh pháp lý HKD Phase 1 thì tự động hạ hiệu lực xuống "review" (khóa tạo QR mới).
+  // P0-6 + Đợt 5.1 (B6) Fail-closed: Trên Production (hoặc khi cấu hình chứa placeholder "Đang cập nhật"),
+  // nếu row đang là "live" mà chưa điền đủ định danh pháp lý/SePay thì đồng bộ luôn cột commerce_mode = 'review'
+  // trong site_compliance_settings để DB và API khớp 1 nguồn sự thật duy nhất.
   if (
     cfg.commerceMode === "live" &&
     (hasExplicitIdentityPlaceholder(cfg) || (isProductionLiveComplianceDb(db) && isPhase1SellerIdentityIncomplete(cfg)))
   ) {
+    const now = Date.now();
+    try {
+      const d = db as AnyDrizzleDb;
+      if (typeof d?.run === "function") {
+        d.run(
+          sql`UPDATE site_compliance_settings SET commerce_mode = 'review', updated_at = ${now} WHERE id = 1 AND commerce_mode = 'live'`,
+        );
+      }
+    } catch {
+      // Bỏ qua nếu kết nối DB đang ở chế độ chỉ đọc (mode=ro)
+    }
     return { ...cfg, commerceMode: "review" };
   }
   return cfg;

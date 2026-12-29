@@ -63,50 +63,42 @@ function detectSemesterOrSpecializedGroup(foldedText: string): ExamTypeGroup {
   if (/\b(digital sat|sat math)\b/.test(foldedText) || /^sat\b|\bsat$/.test(foldedText)) return "SAT";
   if (foldedText.includes("ren luyen")) return "DRILL";
   if (
-    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i)\b/.test(foldedText) ||
-    foldedText.includes("giua hoc ky i") ||
-    foldedText.includes("giua hoc ki i") ||
-    foldedText.includes("giua hoc ky 1") ||
-    foldedText.includes("giua hoc ki 1")
-  ) {
-    return "GK1";
-  }
-  if (
-    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii)\b/.test(foldedText) ||
-    foldedText.includes("giua hoc ky ii") ||
-    foldedText.includes("giua hoc ki ii") ||
-    foldedText.includes("giua hoc ky 2") ||
-    foldedText.includes("giua hoc ki 2")
+    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii|giua hoc ky ii|giua hoc ki ii|giua hoc ky 2|giua hoc ki 2)\b/.test(
+      foldedText,
+    )
   ) {
     return "GK2";
   }
   if (
-    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i)\b/.test(foldedText) ||
-    foldedText.includes("cuoi hoc ky i") ||
-    foldedText.includes("cuoi hoc ki i") ||
-    foldedText.includes("cuoi hoc ky 1") ||
-    foldedText.includes("cuoi hoc ki 1") ||
-    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
-    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i|giua hoc ky i|giua hoc ki i|giua hoc ky 1|giua hoc ki 1)\b/.test(
+      foldedText,
+    )
   ) {
-    return "HK1";
+    return "GK1";
   }
   if (
-    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii)\b/.test(foldedText) ||
-    foldedText.includes("cuoi hoc ky ii") ||
-    foldedText.includes("cuoi hoc ki ii") ||
-    foldedText.includes("cuoi hoc ky 2") ||
-    foldedText.includes("cuoi hoc ki 2") ||
+    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii|cuoi hoc ky ii|cuoi hoc ki ii|cuoi hoc ky 2|cuoi hoc ki 2)\b/.test(
+      foldedText,
+    ) ||
     /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(2|ii)\b/.test(foldedText) ||
     /^hoc\s+k[yi]\s+(2|ii)$/.test(foldedText)
   ) {
     return "HK2";
   }
+  if (
+    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i|cuoi hoc ky i|cuoi hoc ki i|cuoi hoc ky 1|cuoi hoc ki 1)\b/.test(
+      foldedText,
+    ) ||
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
+    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+  ) {
+    return "HK1";
+  }
   if (/\b(v act|vact|dgnl)\b/.test(foldedText) || foldedText.includes("danh gia nang luc")) return "VACT";
   return "";
 }
 
-/** Nhóm chuẩn của một đề; loại bỏ hoàn toàn nhiễu 'Trường THPT ...' trước khi xét TN THPT. */
+/** Nhóm chuẩn của một đề: ưu tiên tuyệt đối cột exam_type chuẩn trong DB, chỉ đoán từ tiêu đề khi exam_type chưa xác định. */
 export function canonicalExamTypeGroup(title: string, examType: string): ExamTypeGroup {
   const rawType = String(examType ?? "").trim();
   if (rawType.startsWith("TERM:")) {
@@ -119,33 +111,28 @@ export function canonicalExamTypeGroup(title: string, examType: string): ExamTyp
   const typeFolded = fold(rawType);
   const titleFolded = fold(title);
 
-  // 1) Nếu exam_type chỉ định rõ nhóm chuyên biệt / học kỳ (khác nhãn chung THPT), ưu tiên tuyệt đối exam_type.
+  // 1) Ưu tiên tuyệt đối cột exam_type chuẩn trong DB (không đoán từ tiêu đề khi exam_type đã xác định).
   if (typeFolded) {
-    const explicitNonThpt = detectSemesterOrSpecializedGroup(typeFolded);
-    if (explicitNonThpt) return explicitNonThpt;
+    const explicitFromType = detectSemesterOrSpecializedGroup(typeFolded);
+    if (explicitFromType) return explicitFromType;
+    const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
+    if (
+      typeFolded.includes("tot nghiep") ||
+      /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedType) ||
+      strippedType === "thpt"
+    ) {
+      return "THPT";
+    }
   }
 
-  // 2) Nếu tiêu đề nói rõ là đề Học kỳ (GK1/CK1/GK2/CK2) hoặc chuyên biệt (HSCA/SAT/VACT/Rèn luyện)
-  //    mà không phải "thi thử tốt nghiệp", không cho phép nhãn auto-import "Thi thử TN THPT" hay tên "Trường THPT" đè lên!
-  const titleExplicitGrad =
-    titleFolded.includes("thi thu tot nghiep") ||
-    titleFolded.includes("tot nghiep thpt") ||
-    /\bthi thu tn\b/.test(titleFolded);
-  if (!titleExplicitGrad) {
-    const fromTitleSemester = detectSemesterOrSpecializedGroup(titleFolded);
-    if (fromTitleSemester) return fromTitleSemester;
-  }
+  // 2) Chỉ khi exam_type trống hoặc chưa thuộc nhóm chuẩn mới suy diễn từ tiêu đề (đã bóc tên Trường THPT).
+  const fromTitleSemester = detectSemesterOrSpecializedGroup(titleFolded);
+  if (fromTitleSemester) return fromTitleSemester;
 
-  // 3) Kiểm tra dấu hiệu Tốt nghiệp THPT SAU KHI đã bóc sạch tên trường "Trường THPT ..."
-  const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
   const strippedTitle = stripSchoolNameNoiseForExamTaxonomy(titleFolded);
-  const strippedCombined = `${strippedType} ${strippedTitle}`.trim();
-
   if (
-    typeFolded.includes("tot nghiep") ||
-    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedCombined) ||
-    strippedCombined.includes("tot nghiep") ||
-    strippedType === "thpt"
+    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedTitle) ||
+    strippedTitle.includes("tot nghiep")
   ) {
     return "THPT";
   }

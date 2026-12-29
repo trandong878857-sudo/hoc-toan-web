@@ -845,7 +845,7 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
   } catch {}
 
   try {
-    void recoverPendingOrdersFromForensicLogsV38(db);
+    void recoverPendingOrdersFromForensicLogsV38(db).catch(() => {});
   } catch {}
 
   // W4-9 (R41-040): Expand-only cờ is_test_order trên bảng orders để tách đơn thử nghiệm khỏi KPI doanh thu thực thu
@@ -864,81 +864,139 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
     dbRun(db, sql`PRAGMA busy_timeout = 5000`);
   } catch {}
 
+  // Đợt 5.1 (B1 + B2): Tách riêng từng khối try/catch độc lập để lỗi một bảng/cột không bao giờ nuốt các bước phía dưới.
   try {
     if (tableExists(db, "bank_questions")) {
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_lesson ON bank_questions(lesson_id, id)`);
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_grade ON bank_questions(grade, lesson_id)`);
+      const bqCols = new Set(dbAll<{ name: string }>(db, sql`PRAGMA table_info(bank_questions)`).map((c) => c.name));
+      if (bqCols.has("lesson_id")) {
+        try {
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_lesson ON bank_questions(lesson_id, id)`);
+        } catch {}
+        if (bqCols.has("grade")) {
+          try {
+            dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_grade ON bank_questions(grade, lesson_id)`);
+          } catch {}
+        }
+      }
       // W5-6 (R41-046): Expand-only indexes tăng tốc mở trang đầu /ngan-hang & searchApp
-      try {
-        const bqCols = new Set(dbAll<{ name: string }>(db, sql`PRAGMA table_info(bank_questions)`).map((c) => c.name));
-        if (bqCols.has("grade") && bqCols.has("status") && bqCols.has("visibility")) {
+      if (bqCols.has("grade") && bqCols.has("status") && bqCols.has("visibility")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_status_vis ON bank_questions(grade, status, visibility)`);
-        }
-        if (bqCols.has("updated_at") && bqCols.has("id")) {
+        } catch {}
+      }
+      if (bqCols.has("updated_at") && bqCols.has("id")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_updated_id ON bank_questions(updated_at DESC, id DESC)`);
-        }
-        if (bqCols.has("owner_id") && bqCols.has("status") && bqCols.has("updated_at")) {
+        } catch {}
+      }
+      if (bqCols.has("owner_id") && bqCols.has("status") && bqCols.has("updated_at")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_owner_status_updated ON bank_questions(owner_id, status, updated_at DESC)`);
-        }
-        if (bqCols.has("grade") && bqCols.has("lesson")) {
+        } catch {}
+      }
+      if (bqCols.has("grade") && bqCols.has("lesson")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_lesson ON bank_questions(grade, lesson)`);
-        }
-        if (bqCols.has("audit_count") && bqCols.has("status") && bqCols.has("visibility")) {
+        } catch {}
+      }
+      if (bqCols.has("audit_count") && bqCols.has("status") && bqCols.has("visibility")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_audit_status_vis ON bank_questions(audit_count, status, visibility)`);
-        }
-        if (bqCols.has("tier_code")) {
+        } catch {}
+      }
+      if (bqCols.has("tier_code")) {
+        try {
           dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_tier_code ON bank_questions(tier_code)`);
-        }
-      } catch {}
+        } catch {}
+      }
     }
+  } catch {}
+
+  try {
     if (tableExists(db, "library_exam_questions")) {
-      try {
-        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_leq_exam_id ON library_exam_questions(exam_id)`);
-      } catch {}
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_leq_exam_id ON library_exam_questions(exam_id)`);
     }
+  } catch {}
+
+  try {
     if (tableExists(db, "generated_exam_questions")) {
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_geq_exam_id ON generated_exam_questions(exam_id)`);
+    }
+  } catch {}
+
+  try {
+    if (tableExists(db, "solution_videos")) {
       try {
-        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_geq_exam_id ON generated_exam_questions(exam_id)`);
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`);
+      } catch {}
+      // Chuẩn hóa toàn bộ kind bị lệch ('teacher_explanation', ...) về đúng enum 4 nhóm của listSolutionVideos & getStudentMissions
+      try {
+        dbRun(
+          db,
+          sql`
+            UPDATE solution_videos
+               SET kind = CASE
+                 WHEN lower(coalesce(track, '')) LIKE 'vact%' OR lower(trim(coalesce(kind, ''))) IN ('vact', 'dgnl', 'v-act') THEN 'vact'
+                 WHEN lower(coalesce(track, '')) LIKE 'hk1%' OR lower(coalesce(track, '')) LIKE 'thpt%' OR lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE 'sat%' OR lower(trim(coalesce(kind, ''))) IN ('exam_prep', 'luyen_de') THEN 'exam_prep'
+                 WHEN (bank_lesson_id IS NOT NULL AND bank_question_id IS NULL) OR lower(coalesce(track, '')) LIKE 'kntt%' OR lower(coalesce(track, '')) LIKE 'sgk%' OR lower(trim(coalesce(kind, ''))) IN ('lesson', 'bai_giang', 'sgk', 'chuyen_de') THEN 'lesson'
+                 ELSE 'solution'
+               END
+             WHERE kind IS NULL OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact')
+          `,
+        );
+      } catch {}
+      try {
+        dbRun(
+          db,
+          sql`
+            UPDATE solution_videos
+               SET visibility = 'public'
+             WHERE visibility IS NULL OR visibility NOT IN ('public', 'private')
+          `,
+        );
       } catch {}
     }
-    if (tableExists(db, "solution_videos")) {
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`);
-      // Chuẩn hóa toàn bộ kind bị lệch ('teacher_explanation', ...) về đúng enum 4 nhóm của listSolutionVideos
-      dbRun(
-        db,
-        sql`
-          UPDATE solution_videos
-             SET kind = CASE
-               WHEN lower(coalesce(track, '')) LIKE 'vact%' OR lower(trim(coalesce(kind, ''))) IN ('vact', 'dgnl', 'v-act') THEN 'vact'
-               WHEN lower(coalesce(track, '')) LIKE 'hk1%' OR lower(coalesce(track, '')) LIKE 'thpt%' OR lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE 'sat%' OR lower(trim(coalesce(kind, ''))) IN ('exam_prep', 'luyen_de') THEN 'exam_prep'
-               WHEN (bank_lesson_id IS NOT NULL AND bank_question_id IS NULL) OR lower(coalesce(track, '')) LIKE 'kntt%' OR lower(coalesce(track, '')) LIKE 'sgk%' OR lower(trim(coalesce(kind, ''))) IN ('lesson', 'bai_giang', 'sgk', 'chuyen_de') THEN 'lesson'
-               ELSE 'solution'
-             END
-           WHERE kind IS NULL OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact')
-        `,
-      );
-      dbRun(
-        db,
-        sql`
-          UPDATE solution_videos
-             SET visibility = 'public'
-           WHERE visibility IS NULL OR visibility NOT IN ('public', 'private')
-        `,
-      );
-    }
+  } catch {}
+
+  try {
     if (tableExists(db, "orders")) {
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_orders_status_claimed ON orders(status, claimed_paid_at, created_at DESC)`);
+      try {
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_orders_status_claimed ON orders(status, claimed_paid_at, created_at DESC)`);
+      } catch {}
       const nowCleanMs = Date.now();
-      // Tự động dọn các lượt mở xem thử mã VietQR (chưa chuyển khoản) của email quản trị hoặc đã quá hạn 24h
+      // Đợt 5.1 (B2): Giữ nguyên dấu vết sổ cái — chuyển trạng thái đơn pending quá hạn sang 'expired', KHÔNG DELETE dòng.
+      if (hasColumnSafeV34(db, "orders", "expires_at") && hasColumnSafeV34(db, "orders", "claimed_paid_at")) {
+        dbRun(
+          db,
+          sql`
+            UPDATE orders
+               SET status = 'expired'
+             WHERE status = 'pending'
+               AND claimed_paid_at IS NULL
+               AND expires_at IS NOT NULL
+               AND expires_at > 0
+               AND expires_at < ${nowCleanMs}
+          `,
+        );
+      }
+    }
+  } catch {}
+
+  // Đợt 5.1 (B5): Sửa inferred_term bị gán nhầm 'VACT' trên các đề H-SCA (giữ nguyên mọi đề khác)
+  try {
+    if (tableExists(db, "library_exams") && hasColumnSafeV34(db, "library_exams", "inferred_term")) {
       dbRun(
         db,
         sql`
-          DELETE FROM orders
-           WHERE status = 'pending'
-             AND claimed_paid_at IS NULL
+          UPDATE library_exams
+             SET inferred_term = 'HSCA'
+           WHERE upper(trim(coalesce(inferred_term, ''))) = 'VACT'
              AND (
-               lower(trim(coalesce(learner_email, ''))) = 'tranvuonglapdong@gmail.com'
-               OR (expires_at IS NOT NULL AND expires_at > 0 AND expires_at < ${nowCleanMs})
+               lower(coalesce(exam_type, '')) LIKE '%h-sca%'
+               OR lower(coalesce(exam_type, '')) LIKE '%hsca%'
+               OR lower(coalesce(exam_type, '')) LIKE '%chuyên biệt%'
+               OR lower(coalesce(title, '')) LIKE '%h-sca%'
+               OR lower(coalesce(title, '')) LIKE '%hsca%'
              )
         `,
       );
@@ -4360,7 +4418,7 @@ export async function handleOwnerCmsApiV35(
       );
       for (const r of aRows) sgkAssetsByGrade.set(Number(r.grade_number), Number(r.cnt ?? 0));
     }
-    const VERIFIED_SGK_FALLBACK: Record<string, number> = { sgk_12: 20, sgk_11: 31, sgk_10: 27 };
+    const VERIFIED_SGK_FALLBACK: Record<string, number> = { sgk_12: 32, sgk_11: 54, sgk_10: 44 };
 
     // Batch 4: đếm lượt ghi danh theo course_id bằng 1 câu GROUP BY
     const enrollCountsByCourse = new Map<number, number>();

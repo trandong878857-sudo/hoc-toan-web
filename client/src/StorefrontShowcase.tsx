@@ -433,7 +433,7 @@ export function StorefrontShowcase({
         previewSeg: isVact ? "vact_20" : isHsca ? "hsca_10_10" : isSat ? "sat_math" : isGrad ? "tn_7plus" : `sgk_${g}`,
         previewTarget: (isVact ? "vact" : isHsca ? "hsca" : isSat ? "sat" : isGrad ? "tn" : "sgk") as TripwireTargetKey,
         bridgeLabel: isVact
-          ? "Mở Trọn Bộ 20 Đề V-ACT + 134 Video"
+          ? "Mở Trọn Bộ Đề V-ACT + Video Giải Sâu"
           : isHsca
             ? "Mở Bộ 20 Đề H-SCA ĐHSP"
             : isGrad
@@ -454,7 +454,7 @@ export function StorefrontShowcase({
         meta: "120 câu / 150 phút · Video giảng chi tiết từng bước",
         previewSeg: "vact_20",
         previewTarget: "vact" as TripwireTargetKey,
-        bridgeLabel: "Mở Trọn Bộ 20 Đề V-ACT + 134 Video",
+        bridgeLabel: "Mở Trọn Bộ Đề V-ACT + Video Giải Sâu",
         bridgeFilter: "vact_20" as TargetFilter,
         bridgeGrade: "12" as CompassGrade,
       },
@@ -993,7 +993,7 @@ export function StorefrontShowcase({
                       ? "Đang đồng bộ…"
                       : "Ngân hàng chuẩn hóa"}
                 </div>
-                <div className="sr-stat-lbl">Ngân hàng câu hỏi Toán 10–11–12</div>
+                <div className="sr-stat-lbl">Ngân hàng câu hỏi công khai</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="exam">
                 <div className="sr-stat-num" style={{ color: "#2563eb" }}>
@@ -1003,7 +1003,7 @@ export function StorefrontShowcase({
                       ? "Đang đồng bộ…"
                       : "Đề 2026–27"}
                 </div>
-                <div className="sr-stat-lbl">Đề thi Trường, Sở, TN THPT &amp; V-ACT</div>
+                <div className="sr-stat-lbl">Đề thi chọn lọc mở miễn phí</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="video">
                 <div className="sr-stat-num" style={{ color: "#4f46e5" }}>
@@ -1013,7 +1013,7 @@ export function StorefrontShowcase({
                       ? "Đang đồng bộ…"
                       : "Video bài giải"}
                 </div>
-                <div className="sr-stat-lbl">Video bài giảng &amp; bài giải chi tiết</div>
+                <div className="sr-stat-lbl">Kho video bài giảng &amp; chữa câu khó</div>
               </div>
               <div className="sr-stat-box" data-canonical-stat="casio">
                 <div className="sr-stat-num" style={{ color: "#7c3aed" }}>

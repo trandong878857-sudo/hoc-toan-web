@@ -43,7 +43,8 @@ type DraftReview = { draft: ImportDraft; grade: string; lesson: string; source: 
 // ===== Field mới theo hợp đồng với server (đang triển khai song song) =====
 // Đọc phòng thủ qua cast để client vẫn biên dịch khi server chưa xong:
 // field chưa có thì undefined và giao diện dùng giá trị mặc định bên dưới.
-type Visibility = "public" | "private";
+type Visibility = "public" | "public_free" | "enrolled" | "private";
+type VideoVisibility = "public" | "private";
 type ConsistencyIssue = { id: number; detail: string };
 type BankQuestionExt = BankQuestion & {
   visibility?: Visibility;
@@ -57,14 +58,21 @@ type BankQuestionExt = BankQuestion & {
   solutionVideoTitle?: string | null;
   solutionVideoUrl?: string | null;
 };
-type SolutionVideoExt = SolutionVideo & { visibility?: Visibility; bankQuestionId?: number | null };
-type LessonStat = { lessonId: number; publicQuestions: number; privateQuestions: number; publicVideos: number; privateVideos: number };
+type SolutionVideoExt = SolutionVideo & { visibility?: VideoVisibility; bankQuestionId?: number | null };
+type LessonStat = { lessonId: number; publicQuestions: number; enrolledQuestions?: number; privateQuestions: number; publicVideos: number; privateVideos: number };
 type BankDataExt = BankData & { lessonStats?: LessonStat[] };
 const questionExt = (question: BankQuestion): BankQuestionExt => question as BankQuestionExt;
 const videoExt = (video: SolutionVideo): SolutionVideoExt => video as SolutionVideoExt;
 // Nháp = chưa hoàn thiện, KHÔNG phải riêng tư: câu Nháp chỉ hiện nhãn
-// "Nháp"; duyệt xong Hoàn thiện mới hiện/chọn 🌐 Công khai hay 🔒 Riêng tư.
-const visibilityLabel = (visibility?: Visibility) => visibility === "private" ? "🔒 Riêng tư" : "🌐 Công khai";
+// "Nháp"; duyệt xong Hoàn thiện mới hiện/chọn Công khai / Miễn phí / Học viên khóa học / Riêng tư.
+const visibilityLabel = (visibility?: Visibility | VideoVisibility) =>
+  visibility === "private"
+    ? "🔒 Riêng tư"
+    : visibility === "enrolled"
+      ? "🎓 Học viên khóa học"
+      : visibility === "public_free"
+        ? "🌐 Công khai miễn phí"
+        : "🌐 Công khai";
 // Gửi kèm field mới mà type action phía server chưa kịp có: cast để biên
 // dịch được cả trước và sau khi server xong (Zod lược field chưa biết).
 const withExtraFields = <T extends object>(args: T, extra: Record<string, unknown>): T => ({ ...args, ...extra }) as T;
@@ -1326,7 +1334,7 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
       {isExisting ? <label><span>Trạng thái — giữ nguyên khi lưu</span><select value={status} disabled aria-label="Trạng thái của câu hỏi — giữ nguyên khi lưu thay đổi"><option value={status}>{status === "approved" ? "Hoàn thiện — dùng để sinh đề" : "Nháp — chưa hoàn thiện"}</option></select></label> : <label><span>Trạng thái</span><select value={status} onChange={(e) => setStatus(e.target.value as QuestionStatus)} aria-label="Trạng thái của câu hỏi"><option value="approved">Hoàn thiện — dùng để sinh đề</option><option value="draft">Nháp — chưa hoàn thiện</option></select></label>}
       {/* Nháp chưa hoàn thiện nên chưa có Công khai/Riêng tư: khóa ô chọn,
           duyệt xong Hoàn thiện mới chọn được. */}
-      <label><span>Công khai / Riêng tư</span><select value={visibility} disabled={(isExisting && initial ? initial.status : status) !== "approved"} onChange={(e) => setVisibility(e.target.value as Visibility)} aria-label="Loại câu hỏi — công khai hay riêng tư"><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư — chỉ mình bạn thấy</option></select>{(isExisting && initial ? initial.status : status) !== "approved" ? <small>Câu đang Nháp — duyệt xong Hoàn thiện mới chọn Công khai / Riêng tư được.</small> : null}</label>
+      <label><span>Phạm vi hiển thị</span><select value={visibility} disabled={(isExisting && initial ? initial.status : status) !== "approved"} onChange={(e) => setVisibility(e.target.value as Visibility)} aria-label="Phạm vi hiển thị câu hỏi"><option value="public">🌐 Công khai</option><option value="public_free">🌐 Công khai miễn phí</option><option value="enrolled">🎓 Học viên khóa học</option><option value="private">🔒 Riêng tư — chỉ mình bạn thấy</option></select>{(isExisting && initial ? initial.status : status) !== "approved" ? <small>Câu đang Nháp — duyệt xong Hoàn thiện mới chọn phạm vi hiển thị được.</small> : null}</label>
       <label>
         <span>Vòng kiểm định (audit_count)</span>
         <select value={auditCountVal} onChange={(e) => setAuditCountVal(e.target.value)} aria-label="Vòng kiểm định câu hỏi">
@@ -1340,8 +1348,8 @@ function BankQuestionForm({ initial, draftReview, lessons, onDone, onClose, onOp
         <input
           value={tierCodeVal}
           onChange={(e) => setTierCodeVal(e.target.value)}
-          maxLength={40}
-          placeholder="VD: T1, T2, T3, VDC-9+ (để trống = Chưa phân tầng)"
+          maxLength={120}
+          placeholder="VD: G11|ALL_MODES|THPT_85PLUS|L5_DINH_CAO_95|CORE_A (để trống = Chưa phân tầng)"
           aria-label="Mã tầng câu hỏi"
         />
         <small>{formatTierBadgeW7(tierCodeVal, tierMetaVal, auditCountVal === "" ? null : Number(auditCountVal)).label}</small>
@@ -2022,7 +2030,7 @@ function BankQuestionFlatRow({
             )}
             {question.status === "approved" ? (
               <span className={`bank-vis-pill vis-${q.visibility ?? "public"}`}>
-                {q.visibility === "private" ? "🔒 Riêng tư" : "🌐 Công khai"}
+                {visibilityLabel(q.visibility)}
               </span>
             ) : null}
             <span className={`bank-audit-pill tone-${auditBadge.tone}`} title="Vòng kiểm định chất lượng (audit_count)">
@@ -2058,7 +2066,7 @@ function BankQuestionFlatRow({
               stemTex={question.promptTex}
               compact
               label="↗"
-              disabled={question.status === "draft" || q.visibility === "private"}
+              disabled={question.status === "draft" || q.visibility === "private" || q.visibility === "enrolled"}
             />
             {question.status === "draft" ? (
               <button
@@ -2158,7 +2166,7 @@ function BankQuestionFlatRow({
                     subtitle={question.grade}
                     stemTex={question.promptTex}
                     label="Chia sẻ"
-                    disabled={question.status === "draft" || q.visibility === "private"}
+                    disabled={question.status === "draft" || q.visibility === "private" || q.visibility === "enrolled"}
                   />
                   <button type="button" className="text-button bank-row-btn" onClick={onToggleExpand}>
                     Thu gọn ▴
@@ -2388,7 +2396,15 @@ function QuestionLibrary({
 
   return <section className="bank-library">
     <header className="bank-section-head">
-      <div><span>{summary.approved} câu Hoàn thiện{summary.draft ? ` · ${summary.draft} Nháp` : ""}</span></div>
+      <div>
+        <span>
+          {summary.approved.toLocaleString("vi-VN")} câu Hoàn thiện
+          {summary.draft ? ` · ${summary.draft.toLocaleString("vi-VN")} Nháp` : ""}
+          {` · 🌐 Công khai ${(summary.publicCount ?? 0).toLocaleString("vi-VN")}`}
+          {(summary.enrolledCount ?? 0) > 0 ? ` · 🎓 Học viên khóa học ${(summary.enrolledCount ?? 0).toLocaleString("vi-VN")}` : ""}
+          {(summary.privateCount ?? 0) > 0 ? ` · 🔒 Riêng tư ${(summary.privateCount ?? 0).toLocaleString("vi-VN")}` : ""}
+        </span>
+      </div>
       <div className="question-actions bank-head-controls">
         <div className="exams-view-toggle" role="group" aria-label="Chế độ xem Ngân hàng câu hỏi">
           <button
@@ -5457,7 +5473,7 @@ function SolutionVideoForm({ initial, lessons, onDone, isTeacher = false }: { in
   const [kind, setKind] = useState<VideoKind>(initial?.kind ?? "solution");
   const [track, setTrack] = useState(initial?.track ?? "");
   const [lessonId, setLessonId] = useState<number>(initial?.lessonId ?? 0);
-  const [visibility, setVisibility] = useState<Visibility>(isTeacher ? "private" : initial ? videoExt(initial).visibility ?? "public" : "public");
+  const [visibility, setVisibility] = useState<VideoVisibility>(isTeacher ? "private" : initial ? videoExt(initial).visibility ?? "public" : "public");
   // Gắn video vào một câu hỏi trong ngân hàng (được phép để trống): tìm
   // theo nội dung đề bài vì listQuestionBank chỉ trả tối đa 50 câu/lần.
   const [bankQuestionId, setBankQuestionId] = useState<number | null>(initial ? videoExt(initial).bankQuestionId ?? null : null);
@@ -5512,7 +5528,7 @@ function SolutionVideoForm({ initial, lessons, onDone, isTeacher = false }: { in
     <div className="bank-form-grid">
       <label><span>Tiêu đề video <span className="required-mark" aria-hidden="true">*</span></span><input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={160} placeholder="Ví dụ: Giải chi tiết câu vận dụng cao — Đồ thị hàm số" /></label>
       <label><span>Loại video</span><select value={kind} onChange={(e) => pickKind(e.target.value as VideoKind)}>{(Object.keys(videoKindLabels) as VideoKind[]).map((value) => <option key={value} value={value}>{videoKindLabels[value]}</option>)}</select></label>
-      <label><span>Công khai / Riêng tư</span><select value={visibility} disabled={isTeacher} onChange={(e) => setVisibility(e.target.value as Visibility)} aria-label="Loại video — công khai hay riêng tư"><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư — chỉ mình bạn thấy</option></select>{isTeacher ? <small>Video của giáo viên tự đăng ký mặc định riêng tư — đăng công khai không thuộc dịch vụ cơ bản.</small> : <small>Quản trị đăng công khai được; video giáo viên tự đăng ký mặc định riêng tư.</small>}</label>
+      <label><span>Công khai / Riêng tư</span><select value={visibility} disabled={isTeacher} onChange={(e) => setVisibility(e.target.value as VideoVisibility)} aria-label="Loại video — công khai hay riêng tư"><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư — chỉ mình bạn thấy</option></select>{isTeacher ? <small>Video của giáo viên tự đăng ký mặc định riêng tư — đăng công khai không thuộc dịch vụ cơ bản.</small> : <small>Quản trị đăng công khai được; video giáo viên tự đăng ký mặc định riêng tư.</small>}</label>
       <label><span>Chương trình / phạm vi</span><select value={TRACK_SUGGESTIONS.includes(track) || !track ? track : "__custom__"} onChange={(e) => { const value = e.target.value; setTrack(value === "__custom__" ? track : value); }} aria-label="Chương trình / phạm vi của video"><option value="">— Chọn chương trình —</option>{TRACK_SUGGESTIONS.map((item) => <option key={item} value={item}>{item}</option>)}{TRACK_SUGGESTIONS.includes(track) || !track ? null : <option value="__custom__">{track}</option>}</select><small>Video thuộc chương trình nào — học sinh lọc và tìm video theo mục này.</small></label>
       <label><span>Thuộc bài học (không bắt buộc) — sổ theo khối và chương</span><select value={lessonId} onChange={(e) => pickLesson(Number(e.target.value))}><option value={0}>Không gắn bài học cụ thể</option>{gradeOptions(lessons).map((grade) => chapterGroups(lessons.filter((item) => item.grade === grade)).map((group) => group.chapter
         ? <optgroup key={`${grade}|${group.chapter}`} label={`${grade} — ${group.chapter}`}>{group.lessons.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</optgroup>
@@ -5548,7 +5564,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
   const [editing, setEditing] = useState<SolutionVideo | "new" | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<VideoCategoryFilter>("all");
-  const [visibilityFilter, setVisibilityFilter] = useState<"all" | Visibility>("all");
+  const [visibilityFilter, setVisibilityFilter] = useState<"all" | VideoVisibility>("all");
   const [videoGridCols, setVideoGridCols] = useState(3);
 
   const solList = videos.data?.videos ?? [];
@@ -5683,7 +5699,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
       </button>
     </div>
     {categoryFilter === "solution" || categoryFilter === "lesson" ? (
-      <div className="bank-filters"><label><span>Phạm vi</span><select aria-label="Lọc video theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả phạm vi</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select></label></div>
+      <div className="bank-filters"><label><span>Phạm vi</span><select aria-label="Lọc video theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | VideoVisibility)}><option value="all">Tất cả phạm vi</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select></label></div>
     ) : null}
     {videos.isPending ? (
       <div className="video-loading-skeleton" data-video-loading-skeleton="true" role="status" aria-live="polite">
@@ -6476,7 +6492,13 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     <select aria-label="Lọc dạng câu hỏi" value={questionType} onChange={(e) => setQuestionType(e.target.value as QuestionType | "")}><option value="">Tất cả dạng</option>{Object.entries(typeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
     <select aria-label="Lọc mức độ" value={level} onChange={(e) => setLevel(e.target.value ? Number(e.target.value) : "")}><option value="">Tất cả mức</option>{[1, 2, 3, 4].map((item) => <option key={item} value={item}>{levelLabel(item)}</option>)}</select>
     <select aria-label="Lọc trạng thái" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as QuestionStatus | "")}><option value="">Tất cả trạng thái</option><option value="approved">Hoàn thiện</option><option value="draft">Nháp</option></select>
-    <select aria-label="Lọc theo loại công khai hay riêng tư" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}><option value="all">Tất cả loại</option><option value="public">🌐 Công khai</option><option value="private">🔒 Riêng tư</option></select>
+    <select aria-label="Lọc theo phạm vi hiển thị" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as "all" | Visibility)}>
+      <option value="all">Tất cả phạm vi</option>
+      <option value="public">🌐 Công khai ({((data.summary.publicCount ?? 0) - (data.summary.publicFreeCount ?? 0)).toLocaleString("vi-VN")})</option>
+      <option value="public_free">🌐 Công khai miễn phí ({(data.summary.publicFreeCount ?? 0).toLocaleString("vi-VN")})</option>
+      <option value="enrolled">🎓 Học viên khóa học ({(data.summary.enrolledCount ?? 0).toLocaleString("vi-VN")})</option>
+      <option value="private">🔒 Riêng tư ({(data.summary.privateCount ?? 0).toLocaleString("vi-VN")})</option>
+    </select>
     <select aria-label="Lọc theo video bài giải" value={videoFilter} onChange={(e) => setVideoFilter(e.target.value as "all" | "with" | "without")}><option value="all">Tất cả video</option><option value="with">🎬 Có video giải</option><option value="without">Chưa có video giải</option></select>
     <select aria-label="Lọc theo vòng kiểm định" value={auditStatusFilter} onChange={(e) => setAuditStatusFilter(e.target.value as AuditFilterValue)}>
       <option value="">Tất cả vòng kiểm</option>

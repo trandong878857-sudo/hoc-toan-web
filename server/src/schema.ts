@@ -357,7 +357,7 @@ export const bankQuestions = sqliteTable("bank_questions", {
   // Công khai / riêng tư (migration 0044): câu riêng tư chỉ chủ sở hữu
   // thấy trong ngân hàng; sinh đề/làm bài vẫn dùng cả hai loại của đúng
   // owner nên không đổi hành vi làm bài.
-  visibility: text("visibility", { enum: ["public", "private"] }).notNull().default("public"),
+  visibility: text("visibility", { enum: ["public", "public_free", "enrolled", "private"] }).notNull().default("public"),
   // Đề chung của nhóm câu (migration 0047): nội dung sau dòng tiêu đề
   // "Dựa vào thông tin dưới đây để trả lời các câu hỏi từ X đến Y"
   // (vd "Cho hàm số $y = x^3 + x^2 + mx + 1$."), KHÔNG gồm dòng tiêu đề.

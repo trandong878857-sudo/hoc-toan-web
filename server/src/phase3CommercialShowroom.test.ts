@@ -218,6 +218,16 @@ function createTestDb() {
   return { sqlite, db };
 }
 
+const TEST_LIVE_LEGAL_FIELDS = {
+  legalName: "HỘ KINH DOANH HỌC GÌ HỌC ĐI",
+  registrationNumber: "41Q8045123",
+  taxCode: "8123456789",
+  registeredAddress: "TP.HCM",
+  representativeName: "Trần Vương Lập Đông",
+  contactPhone: "0909123456",
+  contactEmail: "hotro@hocgihocdi.online",
+} as const;
+
 describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () => {
   test("1. Khởi tạo 4 thẻ đề = 4 kỳ thi và đồng bộ ngân hàng Owner", () => {
     const { db } = createTestDb();
@@ -235,6 +245,7 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
 
     // Lưu ngân hàng ở Compliance tự đồng bộ sang teacher_payment_instructions(teacher_id=0)
     saveSiteComplianceConfig(db, {
+      ...TEST_LIVE_LEGAL_FIELDS,
       commerceMode: "live",
       bankBin: "970422",
       bankName: "MB Bank",
@@ -367,41 +378,49 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
     expect(twinQs.length).toBe(3);
 
     // Kiểm tra kế thừa video: câu gốc 101 & câu đổi số 1 -> KHÔNG có video; câu gốc 102 -> video trực tiếp; câu đổi số 2 -> kế thừa video 501!
-    const vidMap = resolveBankQuestionSolutionVideos(
-      db,
-      [101, 102, twinQs[0]!.id, twinQs[1]!.id],
-      "student42",
-    );
-    expect(vidMap.has(101)).toBe(false);
-    expect(vidMap.has(twinQs[0]!.id)).toBe(false);
-    expect(vidMap.get(102)?.inheritedFromOriginal).toBe(false);
-    expect(vidMap.get(twinQs[1]!.id)?.videoId).toBe(501);
-    expect(vidMap.get(twinQs[1]!.id)?.inheritedFromOriginal).toBe(true);
+    const prevStreamSecret = process.env.MEDIA_STREAM_SECRET;
+    process.env.MEDIA_STREAM_SECRET = "test-showroom-hmac-secret-32-chars!";
+    try {
+      const vidMap = resolveBankQuestionSolutionVideos(
+        db,
+        [101, 102, twinQs[0]!.id, twinQs[1]!.id],
+        "student42",
+      );
+      expect(vidMap.has(101)).toBe(false);
+      expect(vidMap.has(twinQs[0]!.id)).toBe(false);
+      expect(vidMap.get(102)?.inheritedFromOriginal).toBe(false);
+      expect(vidMap.get(twinQs[1]!.id)?.videoId).toBe(501);
+      expect(vidMap.get(twinQs[1]!.id)?.inheritedFromOriginal).toBe(true);
 
-    // Xác thực chữ ký HMAC của streamUrl
-    const streamUrl = new URL(vidMap.get(102)!.streamUrl, "https://hocgihocdi.online");
-    expect(
-      verifySolutionVideoStreamSignature({
-        videoId: 501,
-        exp: Number(streamUrl.searchParams.get("exp")),
-        viewerTag: streamUrl.searchParams.get("v") ?? "",
-        sig: streamUrl.searchParams.get("sig") ?? "",
-      }),
-    ).toBe(true);
-    // Giả mạo chữ ký -> bị từ chối ngay
-    expect(
-      verifySolutionVideoStreamSignature({
-        videoId: 501,
-        exp: Number(streamUrl.searchParams.get("exp")),
-        viewerTag: "hacker",
-        sig: streamUrl.searchParams.get("sig") ?? "",
-      }),
-    ).toBe(false);
+      // Xác thực chữ ký HMAC của streamUrl
+      const streamUrl = new URL(vidMap.get(102)!.streamUrl, "https://hocgihocdi.online");
+      expect(
+        verifySolutionVideoStreamSignature({
+          videoId: 501,
+          exp: Number(streamUrl.searchParams.get("exp")),
+          viewerTag: streamUrl.searchParams.get("v") ?? "",
+          sig: streamUrl.searchParams.get("sig") ?? "",
+        }),
+      ).toBe(true);
+      // Giả mạo chữ ký -> bị từ chối ngay
+      expect(
+        verifySolutionVideoStreamSignature({
+          videoId: 501,
+          exp: Number(streamUrl.searchParams.get("exp")),
+          viewerTag: "hacker",
+          sig: streamUrl.searchParams.get("sig") ?? "",
+        }),
+      ).toBe(false);
+    } finally {
+      if (prevStreamSecret === undefined) delete process.env.MEDIA_STREAM_SECRET;
+      else process.env.MEDIA_STREAM_SECRET = prevStreamSecret;
+    }
   });
 
   test("3. Ví mồi 39.000đ khấu trừ 100% trong 7 ngày, không mất khi đơn pending bị bỏ dở, hết hạn sau 7 ngày", async () => {
     const { sqlite, db } = createTestDb();
     saveSiteComplianceConfig(db, {
+      ...TEST_LIVE_LEGAL_FIELDS,
       commerceMode: "live",
       bankBin: "970422",
       bankName: "MB Bank",
@@ -476,6 +495,7 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
   test("4. Khóa 2 tầng SGK (249k) mở thử 2 câu SBT, bù +150k trong 14 ngày / +179k sau 14 ngày và giữ nguyên 100% lịch sử SGK", async () => {
     const { sqlite, db } = createTestDb();
     saveSiteComplianceConfig(db, {
+      ...TEST_LIVE_LEGAL_FIELDS,
       commerceMode: "live",
       bankBin: "970422",
       bankName: "MB Bank",
@@ -581,6 +601,7 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
   test("5. Gói Đôi bạn cùng bàn (338k / 2 tài khoản riêng), Combo trừ khóa lẻ 30 ngày, Voucher Đại sứ GV, Chống lộ câu thứ 6..N & SEO", async () => {
     const { sqlite, db } = createTestDb();
     saveSiteComplianceConfig(db, {
+      ...TEST_LIVE_LEGAL_FIELDS,
       commerceMode: "live",
       bankBin: "970422",
       bankName: "MB Bank",
@@ -730,6 +751,7 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
       commerceMode: "live",
       enableCourseSales: true,
       legalName: "HKD Học Gì Học Đi",
+      registrationNumber: "41Q8045123",
       taxCode: "8123456789",
       registeredAddress: "TP.HCM",
       representativeName: "Trần Vương Lập Đông",
