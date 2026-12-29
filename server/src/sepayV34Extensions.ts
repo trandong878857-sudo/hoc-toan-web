@@ -252,7 +252,7 @@ const SEO_PAGE_META: Record<string, { title: string; description: string }> = {
   "/": {
     title: "Học Gì Học Đi — Luyện Đề Tốt Nghiệp THPT, 20 Đề V-ACT, H-SCA, Digital SAT & Toán 10–11–12",
     description:
-      "Nền tảng học Toán thích ứng THPT: Phòng học 4 bước SGK & SBT Toán 10–11–12, Kho đề Trường & Sở, 20 Đề V-ACT 134 video, H-SCA ĐHSP, Digital SAT Math.",
+      "Nền tảng học Toán thích ứng THPT: Phòng học 4 bước SGK & SBT Toán 10–11–12, Kho đề Trường & Sở, 20 Đề V-ACT kèm video giải chi tiết, H-SCA ĐHSP, Digital SAT Math.",
   },
   "/bang-gia": {
     title: "Bảng Giá Gói Luyện Đề & Khóa Học Toán 10–11–12 — Học Gì Học Đi",
@@ -960,27 +960,101 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
 
   try {
     if (tableExists(db, "orders")) {
-      try {
-        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_orders_status_claimed ON orders(status, claimed_paid_at, created_at DESC)`);
-      } catch {}
+      if (!hasColumnSafeV34(db, "orders", "expired_at")) {
+        dbRun(db, sql`ALTER TABLE orders ADD COLUMN expired_at INTEGER`);
+      }
+      if (hasColumnSafeV34(db, "orders", "claimed_paid_at") && hasColumnSafeV34(db, "orders", "created_at")) {
+        try {
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_orders_status_claimed ON orders(status, claimed_paid_at, created_at DESC)`);
+        } catch (err) {
+          console.error("[boot-hygiene] orders index creation failed:", err);
+        }
+      }
       const nowCleanMs = Date.now();
-      // Đợt 5.1 (B2): Giữ nguyên dấu vết sổ cái — chuyển trạng thái đơn pending quá hạn sang 'expired', KHÔNG DELETE dòng.
-      if (hasColumnSafeV34(db, "orders", "expires_at") && hasColumnSafeV34(db, "orders", "claimed_paid_at")) {
-        dbRun(
-          db,
-          sql`
-            UPDATE orders
-               SET status = 'expired'
-             WHERE status = 'pending'
-               AND claimed_paid_at IS NULL
-               AND expires_at IS NOT NULL
-               AND expires_at > 0
-               AND expires_at < ${nowCleanMs}
-          `,
-        );
+      // Đợt 5.2 (B1): Giữ nguyên CHECK (status IN ('pending', 'paid')) & 21/21 triggers.
+      // Đánh dấu đơn quá hạn qua cột không phá hủy `expired_at` (KHÔNG đổi status, KHÔNG DELETE, KHÔNG rebuild bảng orders).
+      if (
+        hasColumnSafeV34(db, "orders", "expired_at") &&
+        hasColumnSafeV34(db, "orders", "expires_at") &&
+        hasColumnSafeV34(db, "orders", "claimed_paid_at")
+      ) {
+        const hasUpdatedAt = hasColumnSafeV34(db, "orders", "updated_at");
+        const hasOwnerCourseFilter =
+          tableExists(db, "courses") &&
+          hasColumnSafeV34(db, "courses", "owner_id") &&
+          hasColumnSafeV34(db, "orders", "course_id");
+        const ownerGuardClause = hasOwnerCourseFilter
+          ? "AND COALESCE((SELECT owner_id FROM courses WHERE id = orders.course_id), 0) = 0"
+          : "";
+        const expiredCandidates =
+          dbAll<{ cnt: number }>(
+            db,
+            sql.raw(`
+              SELECT COUNT(*) AS cnt FROM orders
+               WHERE status = 'pending'
+                 AND claimed_paid_at IS NULL
+                 AND expired_at IS NULL
+                 AND expires_at IS NOT NULL
+                 AND expires_at > 0
+                 AND expires_at < ${Math.trunc(nowCleanMs)}
+                 ${ownerGuardClause}
+            `),
+          )[0]?.cnt ?? 0;
+        if (expiredCandidates > 0) {
+          const setClause = hasUpdatedAt
+            ? `expired_at = ${Math.trunc(nowCleanMs)}, updated_at = ${Math.trunc(nowCleanMs)}`
+            : `expired_at = ${Math.trunc(nowCleanMs)}`;
+          dbRun(
+            db,
+            sql.raw(`
+              UPDATE orders
+                 SET ${setClause}
+               WHERE status = 'pending'
+                 AND claimed_paid_at IS NULL
+                 AND expired_at IS NULL
+                 AND expires_at IS NOT NULL
+                 AND expires_at > 0
+                 AND expires_at < ${Math.trunc(nowCleanMs)}
+                 ${ownerGuardClause}
+            `),
+          );
+        }
+        console.info(`[boot-hygiene] orders expired marked: ${Number(expiredCandidates)}`);
       }
     }
-  } catch {}
+  } catch (err) {
+    console.error("[boot-hygiene] orders expired hygiene failed:", err);
+  }
+
+  // Đợt 5.2 (B3): Chuẩn hóa bank_questions.certainty_level idempotent (chặn 500 ZodError từ '' và 'verified_100')
+  try {
+    if (tableExists(db, "bank_questions") && hasColumnSafeV34(db, "bank_questions", "certainty_level")) {
+      const emptyCnt =
+        dbAll<{ cnt: number }>(
+          db,
+          sql`SELECT COUNT(*) AS cnt FROM bank_questions WHERE certainty_level = ''`,
+        )[0]?.cnt ?? 0;
+      if (emptyCnt > 0) {
+        dbRun(db, sql`UPDATE bank_questions SET certainty_level = NULL WHERE certainty_level = ''`);
+      }
+      const verified100Cnt =
+        dbAll<{ cnt: number }>(
+          db,
+          sql`SELECT COUNT(*) AS cnt FROM bank_questions WHERE certainty_level = 'verified_100'`,
+        )[0]?.cnt ?? 0;
+      if (verified100Cnt > 0) {
+        dbRun(
+          db,
+          sql`UPDATE bank_questions SET certainty_level = 'exact' WHERE certainty_level = 'verified_100'`,
+        );
+      }
+      console.info(
+        `[boot-hygiene] bank_questions certainty_level normalized: empty->NULL=${Number(emptyCnt)}, verified_100->exact=${Number(verified100Cnt)}`,
+      );
+    }
+  } catch (err) {
+    console.error("[boot-hygiene] bank_questions certainty_level hygiene failed:", err);
+  }
 
   // Đợt 5.1 (B5): Sửa inferred_term bị gán nhầm 'VACT' trên các đề H-SCA (giữ nguyên mọi đề khác)
   try {
@@ -1001,7 +1075,9 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
         `,
       );
     }
-  } catch {}
+  } catch (err) {
+    console.error("[boot-hygiene] library_exams HSCA inferred_term fix failed:", err);
+  }
 
   try {
     if (tableExists(db, "solution_videos")) {
@@ -3656,17 +3732,21 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
   const thirtyDaysAgoMs = now - 30 * 86_400_000;
   const hasIsTestCol = hasColumnSafeV34(db, "orders", "is_test_order");
   const hasClaimedPaidCol = hasColumnSafeV34(db, "orders", "claimed_paid_at");
+  const hasExpiredAtCol = hasColumnSafeV34(db, "orders", "expired_at");
+  const hasExpiresAtCol = hasColumnSafeV34(db, "orders", "expires_at");
   const hasBundleCol = hasColumnSafeV34(db, "orders", "bundle_id");
   const hasBundlesTbl = tableExists(db, "product_bundles");
   const hasCoursesTbl = tableExists(db, "courses");
 
-  // W4-9 (R41-040): Tính KPI doanh thu thực thu (loại sạch đơn test khỏi tổng 30 ngày / hôm nay / tổng thu)
+  // W4-9 (R41-040) + Đợt 5.2 (B1): Tính KPI doanh thu thực thu, loại sạch đơn test & đơn quá hạn khỏi pendingCount
   const allOrderMetrics = dbAll<{
     amount_vnd: number;
     status: string;
     updated_at: number;
     is_test_order?: number;
     claimed_paid_at?: number | null;
+    expired_at?: number | null;
+    expires_at?: number | null;
     order_code?: string;
     learner_name?: string;
     learner_email?: string;
@@ -3681,6 +3761,8 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
         o.updated_at,
         ${hasIsTestCol ? "COALESCE(o.is_test_order, 0)" : "0"} AS is_test_order,
         ${hasClaimedPaidCol ? "o.claimed_paid_at" : "NULL"} AS claimed_paid_at,
+        ${hasExpiredAtCol ? "o.expired_at" : "NULL"} AS expired_at,
+        ${hasExpiresAtCol ? "o.expires_at" : "NULL"} AS expires_at,
         o.order_code,
         o.learner_name,
         o.learner_email,
@@ -3697,6 +3779,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
   let allRev = 0;
   let paidCnt = 0;
   let pendingCnt = 0;
+  let expiredCnt = 0;
   let testOrderCount = 0;
   let testOrdersRevenueVnd = 0;
   for (const r of allOrderMetrics) {
@@ -3704,19 +3787,30 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     const amt = Number(r.amount_vnd ?? 0);
     const upd = Number(r.updated_at ?? 0);
     const updMs = upd > 0 && upd < 1e11 ? upd * 1000 : upd;
+    const effStatus = computeEffectiveOrderStatus(
+      {
+        status: r.status,
+        expiredAt: r.expired_at,
+        expiresAt: r.expires_at,
+        claimedPaidAt: r.claimed_paid_at,
+      },
+      now,
+    );
     if (isTest) {
-      if (r.status === "paid") {
+      if (effStatus === "paid") {
         testOrderCount += 1;
         testOrdersRevenueVnd += amt;
       }
       continue;
     }
-    if (r.status === "paid") {
+    if (effStatus === "paid") {
       paidCnt += 1;
       allRev += amt;
       if (updMs >= thirtyDaysAgoMs) d30Rev += amt;
       if (updMs >= startOfTodayVnMs) todayRev += amt;
-    } else if (r.claimed_paid_at !== null && r.claimed_paid_at !== undefined) {
+    } else if (effStatus === "expired") {
+      expiredCnt += 1;
+    } else if (!hasClaimedPaidCol || (r.claimed_paid_at !== null && r.claimed_paid_at !== undefined)) {
       pendingCnt += 1;
     }
   }
@@ -3735,6 +3829,9 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     learner_email: string;
     amount_vnd: number;
     status: string;
+    claimed_paid_at: number | null;
+    expired_at: number | null;
+    expires_at: number | null;
     course_id: number;
     bundle_id: number | null;
     is_test_order: number;
@@ -3757,6 +3854,9 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
         o.learner_email,
         o.amount_vnd,
         o.status,
+        ${hasClaimedPaidCol ? "o.claimed_paid_at" : "NULL"} AS claimed_paid_at,
+        ${hasExpiredAtCol ? "o.expired_at" : "NULL"} AS expired_at,
+        ${hasExpiresAtCol ? "o.expires_at" : "NULL"} AS expires_at,
         o.course_id,
         ${hasBundleCol ? "o.bundle_id" : "NULL"} AS bundle_id,
         ${hasIsTestCol ? "COALESCE(o.is_test_order, 0)" : "0"} AS is_test_order,
@@ -3784,6 +3884,7 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
     totalPaidRevenueVnd: allRev,
     paidCount: paidCnt,
     pendingCount: pendingCnt,
+    expiredCount: expiredCnt,
     testOrderCount,
     testOrdersRevenueVnd,
     invoicePendingCount: Number(invPending),
@@ -3796,7 +3897,16 @@ export function getShowroomOrdersAdminSummary(db: unknown) {
       learnerName: r.learner_name,
       learnerEmail: r.learner_email,
       amountVnd: r.amount_vnd,
-      status: r.status,
+      status: computeEffectiveOrderStatus(
+        {
+          status: r.status,
+          expiredAt: r.expired_at,
+          expiresAt: r.expires_at,
+          claimedPaidAt: r.claimed_paid_at,
+        },
+        now,
+      ),
+      expiredAt: r.expired_at ?? null,
       isTestOrder: isTestOrderRowW4(r),
       productTitle: r.bundle_title || r.course_title || `Khóa học #${r.course_id}`,
       createdAt: r.created_at,
@@ -4022,6 +4132,78 @@ function inferGradeLabelFromText(title: string, examType: string): string {
   return "Lớp 12";
 }
 
+export function computeEffectiveOrderStatus(
+  row: {
+    status?: string | null;
+    expiredAt?: Date | number | string | null;
+    expired_at?: number | string | null;
+    expiresAt?: Date | number | string | null;
+    expires_at?: number | string | null;
+    claimedPaidAt?: Date | number | string | null;
+    claimed_paid_at?: number | string | null;
+  },
+  nowMs = Date.now(),
+): "paid" | "expired" | "pending" {
+  if (row.status === "paid") return "paid";
+  const toMs = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    if (v instanceof Date) return Number.isFinite(v.getTime()) ? v.getTime() : null;
+    if (typeof v === "string") {
+      const num = Number(v);
+      if (Number.isFinite(num) && num > 0) return num;
+      const parsed = Date.parse(v);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const expiredAtMs = toMs(row.expiredAt ?? row.expired_at);
+  if (expiredAtMs !== null) return "expired";
+  const expiresAtMs = toMs(row.expiresAt ?? row.expires_at);
+  const claimedAtMs = toMs(row.claimedPaidAt ?? row.claimed_paid_at);
+  if (expiresAtMs !== null && expiresAtMs < nowMs && claimedAtMs === null) return "expired";
+  return "pending";
+}
+
+export function getOrderExpiredAtMapDb(db: unknown, orderIds?: number[]): Map<number, number | null> {
+  const map = new Map<number, number | null>();
+  if (!tableExists(db, "orders") || !hasColumnSafeV34(db, "orders", "expired_at")) return map;
+  const rows =
+    orderIds && orderIds.length > 0
+      ? dbAll<{ id: number; expired_at: number | null }>(
+          db,
+          sql.raw(
+            `SELECT id, expired_at FROM orders WHERE id IN (${orderIds
+              .map((n) => Math.trunc(Number(n)))
+              .filter((n) => Number.isFinite(n) && n > 0)
+              .join(",") || "0"})`,
+          ),
+        )
+      : dbAll<{ id: number; expired_at: number | null }>(
+          db,
+          sql`SELECT id, expired_at FROM orders WHERE expired_at IS NOT NULL`,
+        );
+  for (const r of rows) {
+    map.set(Number(r.id), r.expired_at === null || r.expired_at === undefined ? null : Number(r.expired_at));
+  }
+  return map;
+}
+
+export function normalizeCertaintyLevel(
+  val: unknown,
+  questionId?: number | string | null,
+): "exact" | "heuristic_warning" | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  if (!s) return null;
+  if (s === "exact" || s === "verified_100") return "exact";
+  if (s === "heuristic_warning") return "heuristic_warning";
+  console.warn(
+    `[certainty_level] Unexpected value ${JSON.stringify(s)} on item ${questionId ?? "unknown"}; normalized to null`,
+  );
+  return null;
+}
+
 export async function handleOwnerCmsApiV35(
   req: Request,
   url: URL,
@@ -4035,17 +4217,51 @@ export async function handleOwnerCmsApiV35(
   if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/prune-draft-orders") {
     let deletedCount = 0;
     if (tableExists(db, "orders")) {
-      const beforeCnt = dbAll<{ cnt: number }>(
-        db,
-        sql`SELECT COUNT(*) AS cnt FROM orders WHERE status = 'pending' AND claimed_paid_at IS NULL`,
-      )[0]?.cnt ?? 0;
-      dbRun(
-        db,
-        sql`DELETE FROM orders WHERE status = 'pending' AND claimed_paid_at IS NULL`,
-      );
-      deletedCount = Number(beforeCnt);
+      const nowMs = Date.now();
+      const hasExpiredAt = hasColumnSafeV34(db, "orders", "expired_at");
+      const hasUpdatedAt = hasColumnSafeV34(db, "orders", "updated_at");
+      if (hasExpiredAt) {
+        const beforeCnt = dbAll<{ cnt: number }>(
+          db,
+          sql`
+            SELECT COUNT(*) AS cnt FROM orders
+             WHERE status = 'pending'
+               AND claimed_paid_at IS NULL
+               AND expired_at IS NULL
+               AND COALESCE((SELECT owner_id FROM courses WHERE id = orders.course_id), 0) = 0
+          `,
+        )[0]?.cnt ?? 0;
+        if (beforeCnt > 0) {
+          if (hasUpdatedAt) {
+            dbRun(
+              db,
+              sql`
+                UPDATE orders
+                   SET expired_at = ${nowMs}, updated_at = ${nowMs}
+                 WHERE status = 'pending'
+                   AND claimed_paid_at IS NULL
+                   AND expired_at IS NULL
+                   AND COALESCE((SELECT owner_id FROM courses WHERE id = orders.course_id), 0) = 0
+              `,
+            );
+          } else {
+            dbRun(
+              db,
+              sql`
+                UPDATE orders
+                   SET expired_at = ${nowMs}
+                 WHERE status = 'pending'
+                   AND claimed_paid_at IS NULL
+                   AND expired_at IS NULL
+                   AND COALESCE((SELECT owner_id FROM courses WHERE id = orders.course_id), 0) = 0
+              `,
+            );
+          }
+        }
+        deletedCount = Number(beforeCnt);
+      }
     }
-    return jsonResp({ ok: true, deletedCount });
+    return jsonResp({ ok: true, deletedCount, expiredCount: deletedCount });
   }
 
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/payment-email-overview") {
@@ -4070,18 +4286,31 @@ export async function handleOwnerCmsApiV35(
 
     const pendingOrders: Array<{ orderCode: string; label: string; amountVnd: number }> = [];
     if (tableExists(db, "orders")) {
-      const pRows = dbAll<{ order_code: string; learner_email: string; amount_vnd: number }>(
+      const nowMs = Date.now();
+      const hasExpiredAt = hasColumnSafeV34(db, "orders", "expired_at");
+      const pRows = dbAll<{
+        order_code: string;
+        learner_email: string;
+        amount_vnd: number;
+        status: string;
+        expires_at: number | null;
+        expired_at?: number | null;
+        claimed_paid_at: number | null;
+      }>(
         db,
-        sql`SELECT order_code, learner_email, amount_vnd FROM orders WHERE status != 'paid' AND order_code IS NOT NULL ORDER BY id DESC LIMIT 50`,
+        hasExpiredAt
+          ? sql`SELECT order_code, learner_email, amount_vnd, status, expires_at, expired_at, claimed_paid_at FROM orders WHERE status = 'pending' AND order_code IS NOT NULL ORDER BY id DESC LIMIT 100`
+          : sql`SELECT order_code, learner_email, amount_vnd, status, expires_at, claimed_paid_at FROM orders WHERE status = 'pending' AND order_code IS NOT NULL ORDER BY id DESC LIMIT 100`,
       );
       for (const p of pRows) {
-        if (p.order_code) {
-          pendingOrders.push({
-            orderCode: p.order_code,
-            label: `${p.order_code} · ${p.learner_email} · ${Number(p.amount_vnd).toLocaleString("vi-VN")}đ`,
-            amountVnd: Number(p.amount_vnd),
-          });
-        }
+        if (!p.order_code) continue;
+        if (computeEffectiveOrderStatus(p, nowMs) !== "pending") continue;
+        pendingOrders.push({
+          orderCode: p.order_code,
+          label: `${p.order_code} · ${p.learner_email} · ${Number(p.amount_vnd).toLocaleString("vi-VN")}đ`,
+          amountVnd: Number(p.amount_vnd),
+        });
+        if (pendingOrders.length >= 50) break;
       }
     }
 

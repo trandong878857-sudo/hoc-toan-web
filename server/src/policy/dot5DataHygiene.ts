@@ -6,7 +6,10 @@
 
 import type { Database } from "bun:sqlite";
 import { isGarbageExamTitleW4, normalizeCanonicalProvinceW4 } from "./w4DataHygiene";
-import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup } from "../uxExperienceRound2Service";
+import {
+  CANONICAL_EXAM_TYPE_LABEL_BY_GROUP,
+  inferLegacyExamGroupFromTitleForRemediation,
+} from "../uxExperienceRound2Service";
 import { validateQuestionTikz } from "../tikzValidator";
 
 function stripDiacriticsLower(raw: string): string {
@@ -560,7 +563,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
     const explicit11InTitle = /\b(?:toan|lop|khoi)\s*11\b/.test(titleFold);
     const explicit12InTitle = /\b(?:toan|lop|khoi)\s*12\b/.test(titleFold);
 
-    const group = canonicalExamTypeGroup(r.title, oldExamType, r.inferred_term);
+    const group = inferLegacyExamGroupFromTitleForRemediation(r.title, oldExamType, r.inferred_term);
     let nextExamType = oldExamType;
     let nextTerm = r.inferred_term.trim();
 
@@ -650,7 +653,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
 
     for (const it of tnItems) {
       const combined = `${it.title_override} ${it.lib_title}`.trim();
-      const grp = canonicalExamTypeGroup(combined, it.lib_type);
+      const grp = inferLegacyExamGroupFromTitleForRemediation(combined, it.lib_type);
       const isSemester = grp === "GK1" || grp === "HK1" || grp === "GK2" || grp === "HK2";
       const isNon12 = it.lib_grade === "10" || it.lib_grade === "11";
       if (isSemester || isNon12) {
@@ -676,7 +679,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
     const normSchool = stripDiacriticsLower(r.school).replace(/^(?:truong\s+)?(?:thpt|thcs)\s+/i, "").trim();
     const normYear = stripDiacriticsLower(r.school_year).replace(/\s+/g, "");
     if (!normSchool || !normYear) continue;
-    const grp = canonicalExamTypeGroup(r.title, r.exam_type, r.inferred_term);
+    const grp = inferLegacyExamGroupFromTitleForRemediation(r.title, r.exam_type, r.inferred_term);
     const wave = extractWaveToken(r.title);
     const grade = r.inferred_grade.trim() || "all";
     const key = `${r.owner_id}|${normSchool}|${normYear}|${grp}|${wave}|${grade}`;

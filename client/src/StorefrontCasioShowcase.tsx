@@ -225,7 +225,8 @@ export function StorefrontCasioShowcase({
           <span className="bento-casio-kicker">⚡ MIỄN PHÍ TRẢI NGHIỆM NGAY — KHÔNG CẦN ĐĂNG NHẬP</span>
           <h2>⚡ Hướng dẫn Bấm máy Thực chiến 30s — Cầm máy bấm thử ngay</h2>
           <p>
-            Xem nhanh video 9:16 cho cả 2 đời máy 580 &amp; 880 và bấm thử trực tiếp trên máy tính cầm tay ngay trên trang này.
+            Kho đầy đủ <strong>23 thẻ đôi (46 tệp 580/880)</strong> · Khách xem thử miễn phí{" "}
+            <strong>6 bài đôi (12 tệp)</strong> và bấm thử trực tiếp trên máy tính cầm tay ngay trên trang này.
           </p>
         </div>
         <div className="bento-casio-controls">

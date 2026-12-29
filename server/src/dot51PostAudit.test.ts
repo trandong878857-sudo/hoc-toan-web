@@ -9,7 +9,7 @@ import * as schema from "./schema";
 import { Actions, normalizeSolutionVideoKind } from "./actions";
 import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
-import { ensureV34SchemaAndHygiene } from "./sepayV34Extensions";
+import { computeEffectiveOrderStatus, ensureV34SchemaAndHygiene } from "./sepayV34Extensions";
 import { getSiteComplianceConfig } from "./complianceService";
 import {
   ensureCommercialShowroomSchema,
@@ -105,14 +105,35 @@ describe("Đợt 5.1 — Hậu kiểm lõi Server & Dữ liệu", () => {
       { id: 2, kind: "lesson" },
     ]);
 
-    // B2: Đơn pending quá hạn chuyển sang status = 'expired', KHÔNG xóa dòng khỏi bảng orders!
+    // Đợt 5.2 (B1): Giữ nguyên cột status ('pending'/'paid') khớp CHECK constraint & 21 triggers,
+    // đánh dấu quá hạn qua cột không phá hủy `expired_at` và tính effectiveStatus = 'expired'.
     const orders = sqlite
-      .query(`SELECT id, status FROM orders ORDER BY id ASC`)
-      .all() as Array<{ id: number; status: string }>;
-    expect(orders).toEqual([
-      { id: 100, status: "expired" },
-      { id: 101, status: "pending" },
-      { id: 102, status: "paid" },
+      .query(`SELECT id, status, claimed_paid_at, expires_at, expired_at FROM orders ORDER BY id ASC`)
+      .all() as Array<{
+        id: number;
+        status: string;
+        claimed_paid_at: number | null;
+        expires_at: number | null;
+        expired_at: number | null;
+      }>;
+    expect(orders.map((o) => o.status)).toEqual(["pending", "pending", "paid"]);
+    expect(orders[0]?.expired_at).toBeGreaterThan(0);
+    expect(orders[1]?.expired_at).toBeNull();
+    expect(orders[2]?.expired_at).toBeNull();
+    expect(
+      orders.map((o) => ({
+        id: o.id,
+        effectiveStatus: computeEffectiveOrderStatus({
+          status: o.status,
+          expiredAt: o.expired_at,
+          expiresAt: o.expires_at,
+          claimedPaidAt: o.claimed_paid_at,
+        }),
+      })),
+    ).toEqual([
+      { id: 100, effectiveStatus: "expired" },
+      { id: 101, effectiveStatus: "pending" },
+      { id: 102, effectiveStatus: "paid" },
     ]);
 
     // B5: Đề H-SCA bị gán nhầm inferred_term = 'VACT' được sửa về 'HSCA'; đề V-ACT giữ nguyên 'VACT'

@@ -486,6 +486,14 @@ export function CasioPracticeLab({
         <EditableSiteBlock blockKey="casioLabKicker" blocks={blocks} editable={editable} as="span" className="public-showcase-kicker" multiline={false} />
         <EditableSiteBlock blockKey="casioLabTitle" blocks={blocks} editable={editable} as="h1" multiline={false} />
         <EditableSiteBlock blockKey="casioLabIntro" blocks={blocks} editable={editable} as="p" />
+        <p className="form-note" style={{ marginTop: 6 }} data-casio-scope-note="true">
+          Kho đầy đủ <strong>{allCards.length} thẻ đôi ({allCards.length * 2} tệp 580/880)</strong> · Khách xem thử miễn phí{" "}
+          <strong>
+            {allCards.filter((c) => !c.locked).length || Math.min(6, allCards.length)} bài đôi (
+            {(allCards.filter((c) => !c.locked).length || Math.min(6, allCards.length)) * 2} tệp)
+          </strong>
+          .
+        </p>
         <div className="student-casio-grade-bar" role="tablist" aria-label="Lọc bài hướng dẫn bấm máy theo khối" style={{ marginTop: 10 }}>
           {(["all", "10", "11", "12"] as const).map((g) => (
             <button

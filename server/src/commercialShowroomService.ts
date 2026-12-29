@@ -43,6 +43,8 @@ import {
   sendExamAlertWelcomeEmail,
   sendShowroomReceiptEmail,
 } from "./standalone/mail";
+import { courseHasFourStepContent } from "./lessonStudyPlayerService";
+import { isSemesterOrRegularExamType } from "./uxExperienceRound2Service";
 
 export type ProductKind = "tripwire_pack" | "exam_pack" | "course_2tier";
 export type TargetSegment =
@@ -3117,6 +3119,7 @@ export interface StudentTripwirePassInfo {
   linkedCourseTitle: string;
   linkedProductKind: ProductKind | null;
   linkedTargetSegment: string;
+  linkedHasFourStepContent?: boolean;
   studentGrade: "10" | "11" | "12";
 }
 
@@ -3543,14 +3546,24 @@ export function getCourseCommercialWorkspace(
     }
   }
 
+  const enrichedTripwirePass = tripwirePass
+    ? {
+        ...tripwirePass,
+        linkedHasFourStepContent: tripwirePass.linkedCourseId
+          ? courseHasFourStepContent(db, tripwirePass.linkedCourseId)
+          : false,
+      }
+    : null;
+
   return {
     courseId: course.id,
     title: course.title,
     productKind: course.product_kind,
     targetSegment: effectiveTargetSegment,
+    hasFourStepContent: courseHasFourStepContent(db, course.id),
     enrolled,
     enrolledTier,
-    tripwirePass,
+    tripwirePass: enrichedTripwirePass,
     upgradeOffer:
       enrolled && enrolledTier === "basic" && course.product_kind === "course_2tier"
         ? {
@@ -3583,6 +3596,26 @@ export function linkExamToCoursePackSlot(
   },
 ): { slotItemId: number; shareLinkId: number; shareToken: string } {
   ensureCommercialShowroomSchema(db);
+  // Đợt 5.2 (B5): Chặn ở validator server không cho gán đề có exam_type thuộc nhóm Giữa kỳ / Học kỳ / thường xuyên
+  // (midterm_*, final_*, gk*, hk*, regular_*, GK1/HK1/GK2/HK2) vào danh sách đề của khóa Tốt nghiệp THPT (tn_7plus / tn_85plus).
+  if (opts.sourceKind === "library" && tableExists(db, "courses") && tableExists(db, "library_exams")) {
+    const courseSeg = dbAll<{ target_segment?: string }>(
+      db,
+      sql`SELECT COALESCE(target_segment, '') AS target_segment FROM courses WHERE id = ${opts.courseId} LIMIT 1`,
+    )[0]?.target_segment ?? "";
+    const isTnCourse = courseSeg === "tn_7plus" || courseSeg === "tn_85plus";
+    if (isTnCourse) {
+      const libRow = dbAll<{ exam_type?: string; title?: string }>(
+        db,
+        sql`SELECT COALESCE(exam_type, '') AS exam_type, COALESCE(title, '') AS title FROM library_exams WHERE id = ${opts.examId} LIMIT 1`,
+      )[0];
+      if (libRow && isSemesterOrRegularExamType(String(libRow.exam_type ?? ""))) {
+        throw new Error(
+          `Không được gắn đề kiểm tra Giữa kỳ/Học kỳ (exam_type="${libRow.exam_type}") vào khóa luyện thi Tốt nghiệp THPT.`,
+        );
+      }
+    }
+  }
   const now = opts.nowMs ?? Date.now();
   const duration = opts.durationMinutes ?? 90;
   const token = `pk_${opts.courseId}_${opts.slotNumber}${opts.variantRole === "twin" ? "b" : "a"}_${randomBytes(6).toString("hex")}`;

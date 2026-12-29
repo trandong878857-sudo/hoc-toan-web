@@ -33,11 +33,15 @@ export interface CanonicalPlatformCounts {
 
   // Video công khai (đếm kép thẻ vs tệp video + cặp Casio 580/880)
   videoCount: number; // = videoClipCount (tổng tệp video công khai)
-  videoCardCount: number; // tổng thẻ hiển thị (vd 559 thẻ)
-  videoClipCount: number; // tổng tệp phát (vd 582 tệp video)
-  casioCardCount: number; // số thẻ đôi Casio (vd 23 thẻ đôi)
-  casioClipCount: number; // số tệp 580/880 (vd 46 tệp)
+  videoCardCount: number; // tổng thẻ hiển thị công khai (vd 8.936 thẻ)
+  videoClipCount: number; // tổng tệp phát công khai (vd 8.959 tệp video)
+  staffPrivateVideoCount: number; // số video nội bộ/riêng tư của hệ thống
+  staffVideoCardCount: number; // tổng thẻ hiển thị toàn kho GV (= videoCardCount + staffPrivateVideoCount)
+  staffVideoClipCount: number; // tổng tệp phát toàn kho GV (= videoClipCount + staffPrivateVideoCount)
+  casioCardCount: number; // số thẻ đôi Casio đầy đủ (vd 23 thẻ đôi)
+  casioClipCount: number; // số tệp 580/880 đầy đủ (vd 46 tệp)
   casioTwinBothCount: number;
+  casioGuestPreviewCardCount: number; // số bài đôi Casio mở xem thử miễn phí cho khách (vd 6 bài đôi = 12 tệp)
   publicSolutionVideos: number;
   publishedCourseLessonVideos: number;
   sgkLessonVideoCount: number;
@@ -238,6 +242,7 @@ export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts
   }
 
   let vactSolutionVideoCount = 0;
+  let staffPrivateVideoCount = 0;
   if (hasTable(db, "solution_videos")) {
     const svCols = getCols(db, "solution_videos");
     const ownerPred = svCols.has("owner_id") ? "COALESCE(owner_id, 0) = 0" : "1 = 1";
@@ -248,7 +253,37 @@ export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts
       sql.raw(`SELECT COUNT(*) AS c FROM solution_videos WHERE ${ownerPred} AND ${visPred} AND ${kindPred}`),
     )[0];
     vactSolutionVideoCount = Number(r?.c ?? 0);
+
+    // Đếm video nội bộ/riêng tư (không nằm trong tập công khai) để khớp toán học với toàn kho GV/Owner trên /video
+    const privRow = runAll<{ c: number }>(
+      db,
+      sql.raw(
+        svCols.has("visibility")
+          ? `SELECT COUNT(*) AS c FROM solution_videos WHERE visibility = 'private' OR COALESCE(owner_id, 0) != 0`
+          : `SELECT 0 AS c`,
+      ),
+    )[0];
+    staffPrivateVideoCount = Number(privRow?.c ?? 0);
   }
+
+  let casioGuestPreviewCardCount = 0;
+  if (hasTable(db, "casio_skills")) {
+    const csCols = getCols(db, "casio_skills");
+    if (csCols.has("storefront_featured")) {
+      const actPred = csCols.has("is_active") ? "COALESCE(is_active, 1) = 1" : "1 = 1";
+      const r = runAll<{ c: number }>(
+        db,
+        sql.raw(`SELECT COUNT(*) AS c FROM casio_skills WHERE ${actPred} AND COALESCE(storefront_featured, 0) = 1`),
+      )[0];
+      casioGuestPreviewCardCount = Number(r?.c ?? 0);
+    }
+  }
+  if (casioGuestPreviewCardCount === 0 && unifiedVideos.casioCardCount > 0) {
+    casioGuestPreviewCardCount = Math.min(6, unifiedVideos.casioCardCount);
+  }
+
+  const staffVideoCardCount = unifiedVideos.totalPublicVideoCards + staffPrivateVideoCount;
+  const staffVideoClipCount = unifiedVideos.totalPublicVideos + staffPrivateVideoCount;
 
   return {
     bankQuestionCount,
@@ -268,9 +303,13 @@ export function getCanonicalPlatformCounts(db: unknown): CanonicalPlatformCounts
     videoCount: unifiedVideos.totalPublicVideos,
     videoCardCount: unifiedVideos.totalPublicVideoCards,
     videoClipCount: unifiedVideos.totalPublicVideos,
+    staffPrivateVideoCount,
+    staffVideoCardCount,
+    staffVideoClipCount,
     casioCardCount: unifiedVideos.casioCardCount,
     casioClipCount: unifiedVideos.casioClips,
     casioTwinBothCount: unifiedVideos.casioTwinBothCount,
+    casioGuestPreviewCardCount,
     publicSolutionVideos: unifiedVideos.publicSolutionVideos,
     publishedCourseLessonVideos: unifiedVideos.publishedCourseLessonVideos,
     sgkLessonVideoCount,

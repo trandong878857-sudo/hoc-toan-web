@@ -2100,7 +2100,16 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                   <button type="button" className="lib-row-title-col" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
                     <span className="lib-row-title">{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</span>
                     <span className="lib-row-sub">
-                      <span className="library-chip strong">{exam.examType}</span>
+                      <span className="library-chip strong">
+                        {(exam as { examTypeGroup?: string }).examTypeGroup === "unclassified" || !exam.examType?.trim()
+                          ? "Chưa phân loại"
+                          : exam.examType}
+                      </span>
+                      {(exam as { needsTeacherReview?: boolean }).needsTeacherReview ? (
+                        <span className="library-chip" style={{ background: "#fef3c7", color: "#92400e", borderColor: "#f59e0b" }}>
+                          Cần GV phân loại
+                        </span>
+                      ) : null}
                       {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
                       <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} />
                       {exam.isFork ? <span className="library-chip">Bản sao</span> : null}
@@ -2168,7 +2177,22 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                 <div className={`library-card-wrap bulk-lib-card-wrap${examSelectable(exam) && (selectAllFiltered || selectedExamIds.has(exam.id)) ? " bulk-lib-selected" : ""}`} role="listitem" data-exam-id={exam.id} key={exam.id}>
                   {examSelectable(exam) ? <label className="bulk-lib-card-check"><input type="checkbox" aria-label={`Chọn đề ${exam.title}`} checked={selectAllFiltered || selectedExamIds.has(exam.id)} onChange={(e) => toggleExamSelected(exam, e.target.checked)} /></label> : null}
                   <button type="button" className="library-card" onClick={() => openDetail(exam.id)} aria-label={`Mở đề ${exam.title}`}>
-                    <span className="library-chips"><span className="library-chip strong">{exam.examType}</span><span className="library-chip">{exam.schoolYear}</span><RankingChips exam={exam} />{mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}{exam.isFork ? <span className="library-chip">Bản sao</span> : null}</span>
+                    <span className="library-chips">
+                      <span className="library-chip strong">
+                        {(exam as { examTypeGroup?: string }).examTypeGroup === "unclassified" || !exam.examType?.trim()
+                          ? "Chưa phân loại"
+                          : exam.examType}
+                      </span>
+                      {mode === "teacher" && (exam as { needsTeacherReview?: boolean }).needsTeacherReview ? (
+                        <span className="library-chip" style={{ background: "#fef3c7", color: "#92400e", borderColor: "#f59e0b" }}>
+                          Cần GV phân loại
+                        </span>
+                      ) : null}
+                      <span className="library-chip">{exam.schoolYear}</span>
+                      <RankingChips exam={exam} />
+                      {mode === "teacher" ? <ExamStatusChip status={exam.status} visibility={examVisibilityOf(exam)} /> : null}
+                      {exam.isFork ? <span className="library-chip">Bản sao</span> : null}
+                    </span>
                     <b>{typeof exam.title === "string" && (exam.title.includes("$") || exam.title.includes("\\")) ? <MathText>{exam.title}</MathText> : exam.title}</b>
                     {exam.lessonSummary ? <span className="library-card-meta">{exam.lessonSummary}</span> : null}
                     {exam.school || exam.province ? <span className="library-card-meta">{[exam.school, exam.province].filter(Boolean).join(" · ")}</span> : null}

@@ -1012,9 +1012,77 @@ button.lineage-badge:hover { border-color: var(--accent); text-decoration: under
 :root[data-theme="dark"] .rail-mark-actions > button.saved { color: #ffc94d; border-color: #ffc94d; }
 
 /* Trình phát tùy biến cho video tải trực tiếp */
-.direct-player { position: relative; width: 100%; height: 100%; background: #071015; display: flex; flex-direction: column; }
+.direct-player { position: relative; width: 100%; height: 100%; min-height: 200px; background: #071015; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; }
 .direct-player video { flex: 1; width: 100%; min-height: 0; object-fit: contain; background: #071015; }
 .direct-player:fullscreen { background: #000; }
+.direct-player-poster {
+  flex: 1;
+  width: 100%;
+  min-height: 196px;
+  border: 0;
+  padding: 18px 16px;
+  background: radial-gradient(circle at 25% 20%, rgba(16, 185, 129, 0.28), transparent 58%),
+              linear-gradient(145deg, #0b241d 0%, #0d1720 62%, #111827 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  cursor: pointer;
+}
+.direct-player-poster:hover .direct-player-poster-play,
+.direct-player-poster:focus-visible .direct-player-poster-play {
+  transform: scale(1.06);
+  background: #10b981;
+}
+.direct-player-poster-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.direct-player-poster-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
+  font-size: .74rem;
+  font-weight: 700;
+}
+.direct-player-poster-play {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: rgba(11, 107, 79, 0.94);
+  color: #ffffff;
+  font-size: 1.35rem;
+  display: grid;
+  place-items: center;
+  padding-left: 3px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+  transition: transform .16s ease, background .16s ease;
+}
+.direct-player-poster-title {
+  max-width: 92%;
+  font-size: .88rem;
+  font-weight: 750;
+  line-height: 1.35;
+  color: #f1f5f9;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.direct-player-poster-cta {
+  font-size: .76rem;
+  color: #a7f3d0;
+  font-weight: 700;
+}
 .player-controls { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: rgba(7, 16, 21, .92); color: #e8f2ef; flex-wrap: wrap; }
 .player-btn { border: 0; background: transparent; color: #e8f2ef; font-size: 1rem; line-height: 1; padding: 6px; cursor: pointer; min-width: 34px; min-height: 34px; }
 .player-seek { flex: 1 1 120px; accent-color: var(--accent); min-width: 90px; }
@@ -1025,6 +1093,17 @@ button.lineage-badge:hover { border-color: var(--accent); text-decoration: under
 .player-note { margin: 8px 0 0; color: var(--dim); font-size: .8rem; }
 .like-count-line { margin: 10px 0 0; color: var(--dim); font-size: .85rem; }
 .like-count-line span { color: #d6455b; }
+/* Đợt 5.2 (C1 Hotfix): chừa vùng đệm đáy an toàn trên màn hình < 1024px để bottom-nav không đè nút Play/tua/Fullscreen của thẻ cuối */
+@media (max-width: 1023px) {
+  .video-manager,
+  .solution-videos,
+  .student-center .solution-videos,
+  .teacher-center .video-manager,
+  .teacher-center .solution-videos,
+  .video-feed-shell {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
 
 /* Luồng video dọc kiểu TikTok */
 .feed-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }

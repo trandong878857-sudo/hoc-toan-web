@@ -340,14 +340,28 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
   const [showDetail, setShowDetail] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [activated, setActivated] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerIdRef = useRef<string>(`casio-${item.code}-${Math.random().toString(36).slice(2, 9)}`);
 
   const activeUrl = model === "580" ? (item.video580Url || item.video880Url) : (item.video880Url || item.video580Url);
-  const effectiveUrl = activeUrl && retryNonce > 0 ? `${activeUrl}${activeUrl.includes("?") ? "&" : "?"}r=${retryNonce}` : activeUrl;
+  const rawEffectiveUrl = activeUrl && retryNonce > 0 ? `${activeUrl}${activeUrl.includes("?") ? "&" : "?"}r=${retryNonce}` : activeUrl;
+  const effectiveUrl = rawEffectiveUrl && !rawEffectiveUrl.includes("#") ? `${rawEffectiveUrl}#t=0.1` : rawEffectiveUrl;
   const activeSteps = model === "580" ? (item.steps580Tex || item.steps880Tex) : (item.steps880Tex || item.steps580Tex);
   const activeKeys = model === "580" ? (item.keys580.length ? item.keys580 : item.keys880) : (item.keys880.length ? item.keys880 : item.keys580);
   const yt = activeUrl ? youtubeEmbedUrl(activeUrl) : null;
   const clipCount = (item.video580Url ? 1 : 0) + (item.video880Url ? 1 : 0);
+
+  useEffect(() => {
+    const onOtherPlay = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id?: string }>).detail;
+      if (detail?.id && detail.id !== playerIdRef.current && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+    };
+    window.addEventListener("ht-video-exclusive-play", onOtherPlay);
+    return () => window.removeEventListener("ht-video-exclusive-play", onOtherPlay);
+  }, []);
 
   const switchModel = (next: CasioModel) => {
     setModel(next);
@@ -415,6 +429,26 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
               allowFullScreen
             />
+          ) : !activated ? (
+            <div className="direct-player direct-player-poster" role="region" aria-label={`Xem trước video ${item.title}`}>
+              <button
+                type="button"
+                className="direct-poster-btn"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } }));
+                  setActivated(true);
+                }}
+                aria-label={`Phát video ${item.title} (${model === "580" ? "fx-580VN X" : "fx-880BTG"})`}
+              >
+                <div className="direct-poster-badges">
+                  <span className="direct-poster-badge">🧮 Bấm máy Casio</span>
+                  <span className="direct-poster-badge">{model === "580" ? "fx-580VN X" : "fx-880BTG"}</span>
+                </div>
+                <span className="direct-poster-play" aria-hidden="true">▶</span>
+                <span className="direct-poster-title">{item.title}</span>
+                <span className="direct-poster-hint">Bấm để tải & phát clip hướng dẫn</span>
+              </button>
+            </div>
           ) : (
             <>
               <video
@@ -422,9 +456,13 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) {
                 key={`${item.code}-${model}-${retryNonce}`}
                 src={effectiveUrl ?? undefined}
                 controls
+                autoPlay
                 playsInline
                 preload="metadata"
                 className="casio-lab-video"
+                onPlay={() => {
+                  window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } }));
+                }}
                 onLoadedMetadata={() => setMediaError(false)}
                 onCanPlay={() => setMediaError(false)}
                 onError={() => setMediaError(true)}

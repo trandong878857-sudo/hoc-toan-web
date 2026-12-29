@@ -413,7 +413,7 @@ export function StorefrontShowcase({
       const isVact = grp === "VACT";
       const isHsca = grp === "HSCA";
       const isSat = grp === "SAT";
-      const canonicalLabel = (grp ? CANONICAL_EXAM_TYPE_LABEL_BY_GROUP[grp] : undefined) ?? `Học kỳ · Toán ${g}`;
+      const canonicalLabel = CANONICAL_EXAM_TYPE_LABEL_BY_GROUP[grp] ?? "Chưa phân loại";
       const badge = isGrad
         ? "🎓 Thi thử TN THPT"
         : isVact
@@ -422,7 +422,9 @@ export function StorefrontShowcase({
             ? "🏛️ Toán H-SCA"
             : isSat
               ? "🌐 Digital SAT"
-              : `🏫 ${canonicalLabel} · Toán ${g}`;
+              : grp === "unclassified"
+                ? `📄 Chưa phân loại · Toán ${g}`
+                : `🏫 ${canonicalLabel} · Toán ${g}`;
       return {
         key: `lib-${ex.id}`,
         tabGroup: (isVact || isHsca ? "dgnl" : g) as "10" | "11" | "12" | "dgnl",
@@ -649,7 +651,7 @@ export function StorefrontShowcase({
         tag: "GIẢI PHÁP KHỚP 100% KỲ THI ĐGNL ĐHQG TP.HCM (V-ACT)",
         pain: "Đề V-ACT dài 120 câu / 150 phút dễ làm em đuối giờ ở cụm Tư duy Logic và Bảng phân tích số liệu?",
         title: vact?.title ?? "Trọn Bộ 20 Đề ĐGNL V-ACT ĐHQG TP.HCM Thực Chiến",
-        meta: "20 đề sát cấu trúc thật (2.175 câu) + 134 video giảng chi tiết · 299.000đ",
+        meta: "20 đề sát cấu trúc thật (2.175 câu) + video giảng chi tiết · 299.000đ",
         courseId: vact?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "vact" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -1023,7 +1025,11 @@ export function StorefrontShowcase({
                       ? "Đang đồng bộ…"
                       : "Casio 580 & 880"}
                 </div>
-                <div className="sr-stat-lbl">Bấm máy Casio 580 &amp; 880 song song</div>
+                <div className="sr-stat-lbl">
+                  Bấm máy Casio 580 &amp; 880 ·{" "}
+                  {(canonicalStats as { casioGuestPreviewCardCount?: number } | undefined)?.casioGuestPreviewCardCount ?? 6} bài đôi (
+                  {(((canonicalStats as { casioGuestPreviewCardCount?: number } | undefined)?.casioGuestPreviewCardCount ?? 6) * 2)} tệp) xem thử
+                </div>
               </div>
             </div>
             <div
@@ -1381,7 +1387,7 @@ export function StorefrontShowcase({
                   {isLivingTn ? (
                     <span className="sr-ribbon is-live">🔥 Đề Trường &amp; Sở 2026–2027 · Cập nhật liên tục</span>
                   ) : isVact20 ? (
-                    <span className="sr-ribbon is-emerald">20 đề · 134 Video</span>
+                    <span className="sr-ribbon is-emerald">{totalExams || 20} đề · Video giải chi tiết</span>
                   ) : isHsca ? (
                     <span className="sr-ribbon">Đúng đề Toán 40 câu</span>
                   ) : null}
@@ -1446,8 +1452,8 @@ export function StorefrontShowcase({
                           <span style={{ opacity: 0.72 }}>2.175 câu độc lập</span>
                         </div>
                         <div className="sr-pipeline-col is-mid">
-                          <strong style={{ color: "#2563eb" }}>134 Video</strong>
-                          <span style={{ opacity: 0.72 }}>Giảng chi tiết từng bước</span>
+                          <strong style={{ color: "#2563eb" }}>Video giảng sâu</strong>
+                          <span style={{ opacity: 0.72 }}>Chữa chi tiết từng bước</span>
                         </div>
                         <div className="sr-pipeline-col">
                           <strong style={{ color: "#059669" }}>Đợt 1 &amp; Đợt 2</strong>
@@ -3209,7 +3215,7 @@ export function CourseCommercialWorkspacePanel({
             }}
           >
             <h3 style={{ margin: "0 0 4px", fontWeight: 900 }}>
-              Phòng luyện 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM (2.175 câu + 134 video)
+              Phòng luyện {data.examSlots.length || 20} Đề Đánh Giá Năng Lực ĐHQG TP.HCM (kèm video giải chi tiết)
             </h3>
             <p style={{ margin: 0, fontSize: 13.5, opacity: 0.86 }}>
               Lộ trình khuyến nghị: Luyện <b>Đề #01 – #10</b> cho Chặng Đợt 1 (28/03/2027) và{" "}

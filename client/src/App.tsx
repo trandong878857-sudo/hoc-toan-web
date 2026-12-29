@@ -4848,7 +4848,8 @@ function SalesCard({ courses, onOpenSales }: { courses: { id: number; title: str
       const paidCnt = courseOrders.filter((order) => order.status === "paid").length;
       const claimedCnt = courseOrders.filter((order) => order.status === "pending" && Boolean(order.claimedPaidAt)).length;
       const qrPreviewCnt = courseOrders.filter((order) => order.status === "pending" && !order.claimedPaidAt).length;
-      return <div key={course.id} className="sales-card-row"><div><b><MathText>{course.title}</MathText></b><small>{orders.isPending ? "Đang tải số đơn…" : orders.error ? "Không tải được số đơn" : `${paidCnt} đã thu${claimedCnt > 0 ? ` · ${claimedCnt} báo đã chuyển` : ""}${qrPreviewCnt > 0 ? ` · ${qrPreviewCnt} lượt xem QR` : ""}`}</small></div><strong>{money.format(course.priceVnd)}</strong></div>;
+      const expiredCnt = courseOrders.filter((order) => order.status === "expired").length;
+      return <div key={course.id} className="sales-card-row"><div><b><MathText>{course.title}</MathText></b><small>{orders.isPending ? "Đang tải số đơn…" : orders.error ? "Không tải được số đơn" : `${paidCnt} đã thu${claimedCnt > 0 ? ` · ${claimedCnt} báo đã chuyển` : ""}${qrPreviewCnt > 0 ? ` · ${qrPreviewCnt} lượt xem QR` : ""}${expiredCnt > 0 ? ` · ${expiredCnt} hết hạn` : ""}`}</small></div><strong>{money.format(course.priceVnd)}</strong></div>;
     })}</div>
   </section>;
 }
@@ -4903,12 +4904,14 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
   const [showQrDraftPreviewsV37, setShowQrDraftPreviewsV37] = useState(false);
   const [pruningDraftsV37, setPruningDraftsV37] = useState(false);
   const allCourseOrdersV37 = orders.data?.orders ?? [];
-  const realOrClaimedOrdersV37 = allCourseOrdersV37.filter((o) => o.status === "paid" || Boolean(o.claimedPaidAt));
-  const qrOnlyDraftCountV37 = allCourseOrdersV37.length - realOrClaimedOrdersV37.length;
+  const realOrClaimedOrdersV37 = allCourseOrdersV37.filter((o) => o.status === "paid" || (o.status === "pending" && Boolean(o.claimedPaidAt)));
+  const activeQrDraftCountV37 = allCourseOrdersV37.filter((o) => o.status === "pending" && !o.claimedPaidAt).length;
+  const expiredOrderCountV37 = allCourseOrdersV37.filter((o) => o.status === "expired").length;
+  const hiddenNonClaimedCountV37 = allCourseOrdersV37.length - realOrClaimedOrdersV37.length;
   const visibleCourseOrdersV37 = showQrDraftPreviewsV37 ? allCourseOrdersV37 : realOrClaimedOrdersV37;
 
   const pruneQrDraftsNowV37 = async () => {
-    if (!window.confirm(`Dọn sạch ${qrOnlyDraftCountV37} lượt chỉ mới mở xem mã VietQR (chưa chuyển khoản)? Các đơn đã thanh toán được giữ nguyên 100%.`)) return;
+    if (!window.confirm(`Đánh dấu hết hạn ${activeQrDraftCountV37} lượt chỉ mới mở xem mã VietQR (chưa chuyển khoản)? Mọi đơn đã thanh toán và dấu vết sổ cái được giữ nguyên.`)) return;
     setPruningDraftsV37(true);
     try {
       const tk = getTeacherToken();
@@ -4922,12 +4925,12 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
         },
         body: "{}",
       });
-      const data = (await res.json().catch(() => ({}))) as { deletedCount?: number };
+      const data = (await res.json().catch(() => ({}))) as { deletedCount?: number; expiredCount?: number };
       await queryClient.invalidateQueries({ queryKey: ["orders"] });
       await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-      toast.success("Đã dọn sạch lượt mở QR nháp", `Đã xóa ${data.deletedCount ?? qrOnlyDraftCountV37} mã QR xem thử chưa chuyển khoản.`);
+      toast.success("Đã chốt hết hạn QR nháp", `Đã chuyển ${data.expiredCount ?? data.deletedCount ?? activeQrDraftCountV37} đơn QR xem thử sang trạng thái hết hạn.`);
     } catch (err) {
-      toast.fromError(err, "Không thể dọn mã QR nháp");
+      toast.fromError(err, "Không thể chốt hết hạn QR nháp");
     } finally {
       setPruningDraftsV37(false);
     }
@@ -4942,18 +4945,18 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) {
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
             <button type="button" className="secondary" onClick={() => setShowQrDraftPreviewsV37((v) => !v)}>
-              {showQrDraftPreviewsV37 ? `Ẩn lượt chỉ mở xem QR (${qrOnlyDraftCountV37})` : `Xem cả lượt chỉ mở QR (${qrOnlyDraftCountV37})`}
+              {showQrDraftPreviewsV37 ? `Ẩn đơn QR nháp & hết hạn (${hiddenNonClaimedCountV37})` : `Xem cả QR nháp (${activeQrDraftCountV37}) & hết hạn (${expiredOrderCountV37})`}
             </button>
-            {qrOnlyDraftCountV37 > 0 ? (
+            {activeQrDraftCountV37 > 0 ? (
               <button type="button" className="secondary" disabled={pruningDraftsV37} onClick={() => { void pruneQrDraftsNowV37(); }}>
-                {pruningDraftsV37 ? "Đang dọn…" : `🧹 Dọn ${qrOnlyDraftCountV37} QR nháp`}
+                {pruningDraftsV37 ? "Đang xử lý…" : `🧹 Chốt hết hạn ${activeQrDraftCountV37} QR nháp`}
               </button>
             ) : null}
           </div>
         </div>
         {visibleCourseOrdersV37.length
-          ? <div className="order-list">{visibleCourseOrdersV37.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.status === "pending" ? (orderItem.claimedPaidAt ? <small style={{ color: "#b45309", fontWeight: 700 }}>🔔 Học sinh báo đã chuyển lúc {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : <small style={{ opacity: 0.78 }}>👁️ Mới mở xem mã QR · Chưa chuyển khoản (SePay tự duyệt khi tiền vào)</small>) : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b><MathText>{orderItem.courseTitle}</MathText></b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · duyệt thu tiền mặt"}</span> : <button type="button" className="secondary" disabled={markPaid.isPending} onClick={() => { if (window.confirm(`Chỉ dùng khi thu tiền mặt trực tiếp cho đơn ${orderItem.orderCode || "#" + orderItem.id} (chuyển khoản ngân hàng đã có SePay tự động mở khóa). Xác nhận cấp quyền học?`)) { markPaid.mutate(orderItem.id); } }}>Duyệt thu tiền mặt</button>}</div></article>)}</div>
-          : <div className="inline-empty"><b>{qrOnlyDraftCountV37 > 0 ? `Chưa có đơn chuyển khoản mới (đang ẩn ${qrOnlyDraftCountV37} lượt chỉ mở xem mã QR).` : "Chưa có đơn đăng ký khóa học."}</b><span>Khi học sinh chuyển khoản qua VietQR, đơn đã thanh toán sẽ tự động xuất hiện tại đây.</span></div>}
+          ? <div className="order-list">{visibleCourseOrdersV37.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.status === "expired" ? <small style={{ color: "#64748b", fontWeight: 700 }}>⏱️ Đã hết hạn thanh toán{orderItem.expiredAt ? ` lúc ${new Date(orderItem.expiredAt).toLocaleString("vi-VN")}` : ""}</small> : orderItem.status === "pending" ? (orderItem.claimedPaidAt ? <small style={{ color: "#b45309", fontWeight: 700 }}>🔔 Học sinh báo đã chuyển lúc {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : <small style={{ opacity: 0.78 }}>👁️ Mới mở xem mã QR · Chưa chuyển khoản (SePay tự duyệt khi tiền vào)</small>) : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b><MathText>{orderItem.courseTitle}</MathText></b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · duyệt thu tiền mặt"}</span> : orderItem.status === "expired" ? <span className="status-pill" style={{ background: "#f1f5f9", color: "#475569" }}>Hết hạn</span> : <button type="button" className="secondary" disabled={markPaid.isPending} onClick={() => { if (window.confirm(`Chỉ dùng khi thu tiền mặt trực tiếp cho đơn ${orderItem.orderCode || "#" + orderItem.id} (chuyển khoản ngân hàng đã có SePay tự động mở khóa). Xác nhận cấp quyền học?`)) { markPaid.mutate(orderItem.id); } }}>Duyệt thu tiền mặt</button>}</div></article>)}</div>
+          : <div className="inline-empty"><b>{hiddenNonClaimedCountV37 > 0 ? `Chưa có đơn chuyển khoản mới (đang ẩn ${activeQrDraftCountV37} lượt xem QR và ${expiredOrderCountV37} đơn hết hạn).` : "Chưa có đơn đăng ký khóa học."}</b><span>Khi học sinh chuyển khoản qua VietQR, đơn đã thanh toán sẽ tự động xuất hiện tại đây.</span></div>}
       </>;
 
   return <section className="orders">
@@ -7226,12 +7229,22 @@ export function App() {
   // Tổng hợp bao quát cho 3 khung giáo viên từ đúng các nguồn dữ liệu thật
   // (workspace, ngân hàng đề, hồ sơ học sinh, kho video) — không số liệu giả.
   const teacherSummary: TeacherSummary = (() => {
-    const canonical = siteShell.data?.stats;
+    const canonical = siteShell.data?.stats as
+      | (NonNullable<typeof siteShell.data>["stats"] & {
+          staffVideoCardCount?: number;
+          staffVideoClipCount?: number;
+        })
+      | undefined;
+    const isStaffFull = Boolean(data.isOwner || data.teacher);
     return {
       courses: data.courses.length,
       bankTotal: canonical?.bankQuestionCount ?? bankShell.data?.summary.canonicalApprovedCount ?? bankShell.data?.summary.approved ?? bankShell.data?.summary.total ?? 0,
-      videoCardCount: canonical?.videoCardCount ?? canonical?.videoCount ?? 0,
-      videoClipCount: canonical?.videoClipCount ?? canonical?.videoCount ?? 0,
+      videoCardCount: isStaffFull
+        ? (canonical?.staffVideoCardCount ?? canonical?.videoCardCount ?? canonical?.videoCount ?? 0)
+        : (canonical?.videoCardCount ?? canonical?.videoCount ?? 0),
+      videoClipCount: isStaffFull
+        ? (canonical?.staffVideoClipCount ?? canonical?.videoClipCount ?? canonical?.videoCount ?? 0)
+        : (canonical?.videoClipCount ?? canonical?.videoCount ?? 0),
       matrices: bankShell.data?.matrices.length ?? 0,
       exams: bankShell.data?.exams.length ?? 0,
       pendingOrders: data.pendingOrders,

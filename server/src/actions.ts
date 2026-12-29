@@ -351,7 +351,8 @@ import {
   seedFormulaCards,
   shouldEnrichFormulaSummary,
 } from "./adaptive/formulaService";
-import { createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService";
+import { courseHasFourStepContent, createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService";
+import { computeEffectiveOrderStatus, getOrderExpiredAtMapDb, normalizeCertaintyLevel } from "./sepayV34Extensions";
 import { DigitalSatExamService } from "./digitalSatExamService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import {
   allowedFormulaTiersForScore,
@@ -10842,6 +10843,7 @@ export const Actions = {
         teacherName: z.string(),
         productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]).optional(),
         targetSegment: z.string().optional(),
+        hasFourStepContent: z.boolean().optional(),
       })),
       pendingOrders: z.number(),
       paymentInstructions: z.string(),
@@ -10883,14 +10885,32 @@ export const Actions = {
         const courseId = lessonToCourse.get(question.lessonId);
         if (courseId !== undefined) questionCounts.set(courseId, (questionCounts.get(courseId) ?? 0) + 1);
       }
-      // Số đơn chờ xác nhận: chủ sở hữu thấy tất cả; giáo viên ngoài chỉ
-      // thấy đơn của khóa học thuộc về mình (nối orders → courses theo
-      // ownerId); khách vãng lai không thấy đơn nào.
-      // Giai đoạn 1: bán hàng chỉ của đơn vị vận hành — giáo viên thường
-      // không nhận số đơn chờ, mã lớp hay hướng dẫn thanh toán.
-      const pending = isOwner
-        ? await db.select({ id: schema.orders.id }).from(schema.orders).where(and(eq(schema.orders.status, "pending"), isNotNull(schema.orders.claimedPaidAt)))
+      // Số đơn chờ xác nhận: loại hoàn toàn các đơn đã hết hạn (expired_at != null hoặc expires_at < now chưa claim).
+      const pendingRaw = isOwner
+        ? await db
+            .select({
+              id: schema.orders.id,
+              status: schema.orders.status,
+              expiresAt: schema.orders.expiresAt,
+              claimedPaidAt: schema.orders.claimedPaidAt,
+            })
+            .from(schema.orders)
+            .where(and(eq(schema.orders.status, "pending"), isNotNull(schema.orders.claimedPaidAt)))
         : [];
+      const expiredAtByOrderId = pendingRaw.length ? getOrderExpiredAtMapDb(db, pendingRaw.map((o) => o.id)) : new Map<number, number | null>();
+      const nowMs = Date.now();
+      const pending = pendingRaw.filter(
+        (o) =>
+          computeEffectiveOrderStatus(
+            {
+              status: o.status,
+              expiresAt: o.expiresAt,
+              expiredAt: expiredAtByOrderId.get(o.id) ?? null,
+              claimedPaidAt: o.claimedPaidAt,
+            },
+            nowMs,
+          ) === "pending",
+      );
       return {
         isOwner,
         teacher: acting ? { id: acting.id, name: acting.name, email: acting.email, phone: acting.phone, subject: acting.subject, province: acting.province, school: acting.school, status: acting.status } : null,
@@ -10917,6 +10937,7 @@ export const Actions = {
             teacherName: course.ownerId === 0 ? "" : await ownerDisplayName(ctx, course.ownerId),
             productKind: cMeta?.productKind,
             targetSegment: cMeta?.targetSegment,
+            hasFourStepContent: courseHasFourStepContent(db, course.id),
           };
         })),
         pendingOrders: pending.length,
@@ -11564,6 +11585,7 @@ export const Actions = {
       // dựng mã VietQR chưa — panel mua dùng để ẩn form khi chưa có
       // ngân hàng (chỉ true/false, không lộ số tài khoản).
       bankConfigured: z.boolean(),
+      hasFourStepContent: z.boolean().optional(),
       lessons: z.array(z.object({
         id: z.number(), title: z.string(), summary: z.string(), durationMinutes: z.number(),
         videoUrl: z.string().nullable(), position: z.number(), hasVideo: z.boolean(),
@@ -11684,6 +11706,7 @@ export const Actions = {
         requiresActivation,
         paymentInstructions,
         bankConfigured: bankSettingsComplete(bankRow),
+        hasFourStepContent: courseHasFourStepContent(db, course.id),
         lessons: resolvedLessons,
         quizAttempts: attemptRows.map((row) => ({ lessonId: row.lessonId, score: row.score, total: row.total, createdAt: row.createdAt.toISOString() })),
       };
@@ -12109,10 +12132,22 @@ export const Actions = {
         discountAmountVnd = promoRes.discountAmountVnd;
         finalAmountVnd = promoRes.finalAmountVnd;
       }
+      const pendingExpiredMap = pendings.length
+        ? getOrderExpiredAtMapDb(db, pendings.map((row) => row.id))
+        : new Map<number, number | null>();
       const reusable = pendings.find(
         (row) =>
           row.orderCode &&
           normalizeEmail(row.learnerEmail) === learnerEmail &&
+          computeEffectiveOrderStatus(
+            {
+              status: row.status,
+              expiresAt: row.expiresAt,
+              expiredAt: pendingExpiredMap.get(row.id) ?? null,
+              claimedPaidAt: row.claimedPaidAt,
+            },
+            now.getTime(),
+          ) === "pending" &&
           row.expiresAt &&
           row.expiresAt.getTime() > now.getTime() &&
           (!appliedPromoCode || (row.promoCode === appliedPromoCode && row.amountVnd === finalAmountVnd)),
@@ -12163,8 +12198,17 @@ export const Actions = {
       const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, args.orderId)).limit(1);
       if (!order) throw new Error("Không tìm thấy đơn đăng ký.");
       if (normalizeEmail(order.learnerEmail) !== normalizeEmail(args.learnerEmail)) throw new Error("Email không khớp với đơn đăng ký.");
-      if (order.status !== "pending") throw new Error("Đơn này đã được xử lý.");
-      if (order.expiresAt && order.expiresAt.getTime() <= Date.now()) throw new Error("Đơn đã hết hạn 24 giờ — hãy tạo đơn mới.");
+      const expiredAtMs = getOrderExpiredAtMapDb(db, [order.id]).get(order.id) ?? null;
+      const eff = computeEffectiveOrderStatus({
+        status: order.status,
+        expiresAt: order.expiresAt,
+        expiredAt: expiredAtMs,
+        claimedPaidAt: order.claimedPaidAt,
+      });
+      if (eff === "paid") throw new Error("Đơn này đã được xử lý.");
+      if (eff === "expired" || (order.expiresAt && order.expiresAt.getTime() <= Date.now())) {
+        throw new Error("Đơn đã hết hạn 24 giờ — hãy tạo đơn mới.");
+      }
       if (!order.claimedPaidAt) {
         await db.update(schema.orders).set({ claimedPaidAt: new Date(), updatedAt: new Date() }).where(eq(schema.orders.id, args.orderId));
       }
@@ -12201,7 +12245,7 @@ export const Actions = {
   listOrders: defineAction({
     description: "Liệt kê các đơn đăng ký khóa học để giáo viên xác nhận thanh toán thủ công. Chủ sở hữu thấy tất cả đơn; giáo viên ngoài chỉ thấy đơn của khóa học thuộc về mình.",
     request: z.object({ teacherToken: z.string().optional() }),
-    response: z.object({ orders: z.array(z.object({ id: z.number(), courseId: z.number(), courseTitle: z.string(), learnerName: z.string(), learnerEmail: z.string(), amountVnd: z.number(), status: z.enum(["pending", "paid"]), createdAt: z.string(), orderCode: z.string().nullable(), expiresAt: z.string().nullable(), claimedPaidAt: z.string().nullable(), paidVia: z.enum(["manual", "sepay"]), activationCode: z.string().nullable() })) }),
+    response: z.object({ orders: z.array(z.object({ id: z.number(), courseId: z.number(), courseTitle: z.string(), learnerName: z.string(), learnerEmail: z.string(), amountVnd: z.number(), status: z.enum(["pending", "paid", "expired"]), createdAt: z.string(), orderCode: z.string().nullable(), expiresAt: z.string().nullable(), expiredAt: z.string().nullable().optional(), claimedPaidAt: z.string().nullable(), paidVia: z.enum(["manual", "sepay"]), activationCode: z.string().nullable() })) }),
     async handler(ctx, args) {
       requireOwner(ctx);
       const acting = await resolveActingTeacher(ctx, args);
@@ -12215,20 +12259,36 @@ export const Actions = {
         activationCodeId: schema.orders.activationCodeId,
         activationCode: schema.activationCodes.codePlain,
       };
-      // Lọc theo chủ khóa học và chỉ lấy đơn hợp lệ (pending | paid) để các đơn đã cách ly/đóng trùng (quarantined_unpaid_audit / expired_duplicate) không làm vỡ schema Zod.
+      // Lọc theo chủ khóa học; tính trạng thái hiệu lực (paid / expired / pending) dựa trên cột không phá hủy expired_at + expires_at.
       const rows = acting.isOwner
         ? await db.select(columns).from(schema.orders).innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id)).leftJoin(schema.activationCodes, eq(schema.activationCodes.id, schema.orders.activationCodeId)).where(inArray(schema.orders.status, ["pending", "paid"])).orderBy(desc(schema.orders.createdAt))
         : await db.select(columns).from(schema.orders).innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id)).leftJoin(schema.activationCodes, eq(schema.activationCodes.id, schema.orders.activationCodeId))
             .where(and(eq(schema.courses.ownerId, acting.teacherId), inArray(schema.orders.status, ["pending", "paid"]))).orderBy(desc(schema.orders.createdAt));
+      const expiredAtMap = rows.length ? getOrderExpiredAtMapDb(db, rows.map((r) => r.id)) : new Map<number, number | null>();
+      const nowMs = Date.now();
       return {
-        orders: rows.map(({ activationCodeId, ...row }) => ({
-          ...row,
-          paidVia: (row.paidVia === "manual" ? "manual" : "sepay") as "manual" | "sepay",
-          activationCode: resolveIssuedActivationPlain(activationCodeId, row.activationCode),
-          createdAt: row.createdAt.toISOString(),
-          expiresAt: row.expiresAt?.toISOString() ?? null,
-          claimedPaidAt: row.claimedPaidAt?.toISOString() ?? null,
-        })),
+        orders: rows.map(({ activationCodeId, ...row }) => {
+          const expiredAtMs = expiredAtMap.get(row.id) ?? null;
+          const effectiveStatus = computeEffectiveOrderStatus(
+            {
+              status: row.status,
+              expiresAt: row.expiresAt,
+              expiredAt: expiredAtMs,
+              claimedPaidAt: row.claimedPaidAt,
+            },
+            nowMs,
+          );
+          return {
+            ...row,
+            status: effectiveStatus,
+            paidVia: (row.paidVia === "manual" ? "manual" : "sepay") as "manual" | "sepay",
+            activationCode: resolveIssuedActivationPlain(activationCodeId, row.activationCode),
+            createdAt: row.createdAt.toISOString(),
+            expiresAt: row.expiresAt?.toISOString() ?? null,
+            expiredAt: expiredAtMs ? new Date(expiredAtMs).toISOString() : null,
+            claimedPaidAt: row.claimedPaidAt?.toISOString() ?? null,
+          };
+        }),
       };
     },
   }),
@@ -15301,7 +15361,12 @@ export const Actions = {
       const [courseRows, libraryRows, orderRows, generatedRows, matrixRows, bankRows, linkRows, videoRows, studentRows] = await Promise.all([
         db.select({ id: schema.courses.id }).from(schema.courses).where(eq(schema.courses.ownerId, teacherId)),
         db.select({ id: schema.libraryExams.id }).from(schema.libraryExams).where(eq(schema.libraryExams.ownerId, teacherId)),
-        db.select({ id: schema.orders.id }).from(schema.orders)
+        db.select({
+          id: schema.orders.id,
+          status: schema.orders.status,
+          expiresAt: schema.orders.expiresAt,
+          claimedPaidAt: schema.orders.claimedPaidAt,
+        }).from(schema.orders)
           .innerJoin(schema.courses, eq(schema.orders.courseId, schema.courses.id))
           .where(and(eq(schema.courses.ownerId, teacherId), eq(schema.orders.status, "pending"))),
         db.select({ id: schema.generatedExams.id }).from(schema.generatedExams).where(eq(schema.generatedExams.ownerId, teacherId)),
@@ -15311,8 +15376,18 @@ export const Actions = {
         db.select({ id: schema.solutionVideos.id }).from(schema.solutionVideos).where(eq(schema.solutionVideos.ownerId, teacherId)),
         db.select({ id: schema.students.id }).from(schema.students).where(eq(schema.students.ownerId, teacherId)),
       ]);
+      const expiredMap = orderRows.length ? getOrderExpiredAtMapDb(db, orderRows.map((o) => o.id)) : new Map<number, number | null>();
+      const activePendingOrders = orderRows.filter(
+        (o) =>
+          computeEffectiveOrderStatus({
+            status: o.status,
+            expiresAt: o.expiresAt,
+            expiredAt: expiredMap.get(o.id) ?? null,
+            claimedPaidAt: o.claimedPaidAt,
+          }) === "pending",
+      );
       const blockers = {
-        courses: courseRows.length, libraryExams: libraryRows.length, pendingOrders: orderRows.length,
+        courses: courseRows.length, libraryExams: libraryRows.length, pendingOrders: activePendingOrders.length,
         generatedExams: generatedRows.length, examMatrices: matrixRows.length, bankQuestions: bankRows.length,
         examShareLinks: linkRows.length, solutionVideos: videoRows.length, students: studentRows.length,
       };
@@ -16429,7 +16504,7 @@ export const Actions = {
           item.visibility === "public_free" || item.visibility === "enrolled" || item.visibility === "private"
             ? item.visibility
             : "public";
-        return [{ ...item, options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: normVisibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
+        return [{ ...item, certaintyLevel: normalizeCertaintyLevel(item.certaintyLevel, item.id), options: safeStringArray(item.optionsJson), casioSkillCodes: parseCasioSkillCodes(item.casioSkillCodes), auditCount: atMeta ? atMeta.auditCount : (item.auditCount ?? null), tierCode: atMeta?.tierCode ?? null, tierMetaJson: atMeta?.tierMetaJson ?? null, updatedAt: item.updatedAt.toISOString(), visibility: normVisibility, consistencyIssue, attempts: stat.attempts, correctRate, difficultyFlag, hasSolutionVideo: solutionVideoId !== null, solutionVideoId, solutionVideoTitle, solutionVideoUrl }];
       });
       const groups: { grade: string; chapter: string; lesson: string; count: number; approvedCount: number; draftCount: number }[] = lessonCatalog.map((lesson) => {
         const bucket = countByLesson.get(`${lesson.grade}\u0000${lesson.title}`) ?? { count: 0, approvedCount: 0, draftCount: 0 };
@@ -18819,7 +18894,9 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         recommendedForYou: z.boolean(),
         readinessCheck: readinessCheckSchema,
         allowJumpToAdvanced: z.boolean(),
-        outlineProgress: outlineProgressSchema.nullable() })),
+        outlineProgress: outlineProgressSchema.nullable(),
+        examTypeGroup: z.enum(["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "SAT", "DRILL", "unclassified"]).optional(),
+        needsTeacherReview: z.boolean().optional() })),
       // Ba thẻ "Gợi ý hôm nay" của học sinh (rỗng với giáo viên),
       // tier độ khó đích + thông tin phân trang danh sách dưới.
       dailyRecommendations: z.array(recommendationCardSchema),
@@ -19115,11 +19192,15 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           id: row.id, examType: row.examType, questionCount,
           levels: levelsByExam.get(row.id) ?? [], bestScore, attemptCount,
         });
+        const examTypeGroup = canonicalExamTypeGroup("", row.examType);
+        const needsTeacherReview = viewer.canManage && examTypeGroup === "unclassified";
         return { id: row.id, ownerId: row.ownerId, title: cleanPublicExamTitle(row.title), examType: row.examType, school: row.school, province: row.province, schoolYear: row.schoolYear, status: row.status, visibility: row.visibility, questionCount, subjects: subjectsForExamSections(sectionsByExam.get(row.id) ?? []), isFork: row.forkedFromExamId !== null, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), grade: gradeByExam.get(row.id) ?? (row.inferredGrade || null), levels: [...new Set(levelsByExam.get(row.id) ?? [])].sort((a, b) => a - b), attemptCount, bestScore, totalAttemptCount: totalAttemptByExam.get(row.id)?.count ?? 0, averageScore: (() => { const slot = totalAttemptByExam.get(row.id); return slot && slot.scored ? Math.round((slot.scoreSum / slot.scored) * 100) / 100 : null; })(), lessonSummary: lessonSummaryByExam.get(row.id) ?? null,
           difficulty: ranking.difficulty, difficultyLabel: ranking.difficultyLabel,
           lengthLabel: ranking.lengthLabel, rankScore: ranking.rankScore,
           group: ranking.group, statusLabel: ranking.statusLabel,
-          highLevelRatio: ranking.highLevelRatio };
+          highLevelRatio: ranking.highLevelRatio,
+          examTypeGroup,
+          needsTeacherReview };
       });
       if (args.lengthFilter) {
         const wanted: LengthLabel = args.lengthFilter;
@@ -20233,6 +20314,10 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       totalVideoCount: z.number().default(0),
       totalCardCount: z.number().default(0),
       totalClipCount: z.number().default(0),
+      publicCardCount: z.number().optional(),
+      publicClipCount: z.number().optional(),
+      privateCardCount: z.number().optional(),
+      isStaffFullCatalog: z.boolean().optional(),
       casioCardCount: z.number().default(0),
       casioClipCount: z.number().default(0),
       casioTwinBothCount: z.number().default(0),
@@ -20491,6 +20576,12 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         !isOwnerViewer && !actingTeacher
           ? unifiedVideoTotals.totalPublicVideos
           : totalClipCount;
+      const isStaffFullCatalog = Boolean(isOwnerViewer || actingTeacher);
+      const privateCardCount = isStaffFullCatalog
+        ? videos.filter((v) => v.visibility === "private" || v.ownerId !== 0).length
+        : 0;
+      const publicCardCount = Math.max(0, totalCardCount - privateCardCount);
+      const publicClipCount = Math.max(0, totalClipCount - privateCardCount);
       return {
         videos,
         casioVideos,
@@ -20498,6 +20589,10 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         totalVideoCount,
         totalCardCount,
         totalClipCount,
+        publicCardCount,
+        publicClipCount,
+        privateCardCount,
+        isStaffFullCatalog,
         casioCardCount,
         casioClipCount,
         casioTwinBothCount,
@@ -21994,9 +22089,13 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         graduationExamCount: z.number(), vactExamCount: z.number(), hscaExamCount: z.number(),
         videoCardCount: z.number().optional(),
         videoClipCount: z.number().optional(),
+        staffPrivateVideoCount: z.number().optional(),
+        staffVideoCardCount: z.number().optional(),
+        staffVideoClipCount: z.number().optional(),
         casioCardCount: z.number().optional(),
         casioClipCount: z.number().optional(),
         casioTwinBothCount: z.number().optional(),
+        casioGuestPreviewCardCount: z.number().optional(),
         kt2PassCount: z.number().optional(),
         kt1HoldCount: z.number().optional(),
         unauditedCount: z.number().optional(),
@@ -22053,9 +22152,17 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           hscaExamCount: canonical.hscaExamCount,
           videoCardCount: canonical.videoCardCount,
           videoClipCount: canonical.videoClipCount,
+          ...(isOwnerViewer
+            ? {
+                staffPrivateVideoCount: canonical.staffPrivateVideoCount,
+                staffVideoCardCount: canonical.staffVideoCardCount,
+                staffVideoClipCount: canonical.staffVideoClipCount,
+              }
+            : {}),
           casioCardCount: canonical.casioCardCount,
           casioClipCount: canonical.casioClipCount,
           casioTwinBothCount: canonical.casioTwinBothCount,
+          casioGuestPreviewCardCount: canonical.casioGuestPreviewCardCount,
           kt2PassCount: canonical.bankKt2PassCount,
           kt1HoldCount: canonical.bankKt1HoldCount,
           unauditedCount: canonical.bankUnauditedCount,
@@ -30616,7 +30723,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
             skillCode: canonicalCode, slug: row.slug, grade: inferredGrade,
             chapterTitle: row.chapterTitle, lessonTitle: row.lessonTitle,
-            showcaseModel: row.showcaseModel, certaintyLevel: row.certaintyLevel,
+            showcaseModel: row.showcaseModel, certaintyLevel: normalizeCertaintyLevel(row.certaintyLevel, row.id) ?? "exact",
             disclaimerShort: row.disclaimerShort, disclaimerTex: access.locked ? "" : row.disclaimerTex,
             durationSec: row.durationSec, sampleQuestionExternalCode: row.sampleQuestionExternalCode,
             sampleBankQuestionId: row.sampleBankQuestionId, isActive: row.isActive,

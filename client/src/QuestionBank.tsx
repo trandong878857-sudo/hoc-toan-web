@@ -644,29 +644,86 @@ const fmtClock = (seconds: number) => {
 // mượt, tăng/giảm âm lượng, tốc độ phát, toàn màn hình, chạm để phát/dừng.
 // Độ phân giải hiện đúng theo tệp thật (đọc từ metadata của chính tệp) —
 // không có nút chọn chất lượng giả vì chỉ có một bản tệp duy nhất.
-function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: string; onReach80?: () => void }) {
+// Đợt 5.2 (C1 Hotfix): hiện poster đồ họa sạch kèm nhãn loại video & khối lớp trước khi bấm phát
+// (tránh ô đen đặc 0:00), chỉ nạp luồng thật khi bấm Play và tự pause mọi video khác đang phát.
+let directPlayerSeq = 0;
+function DirectVideoPlayer({
+  src,
+  title,
+  onReach80,
+  posterBadges,
+  durationSec,
+  eager = false,
+}: {
+  src: string;
+  title: string;
+  onReach80?: () => void;
+  posterBadges?: string[];
+  durationSec?: number | null;
+  eager?: boolean;
+}) {
+  const playerIdRef = useRef<number>(++directPlayerSeq);
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const reached80Ref = useRef(false);
+  const [activated, setActivated] = useState(eager);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(() => (durationSec && durationSec > 0 ? durationSec : 0));
   const [volume, setVolume] = useState(1);
   const [rate, setRate] = useState(1);
   const [resolution, setResolution] = useState("");
   const [mediaError, setMediaError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
-  const effectiveSrc = retryNonce > 0 ? `${src}${src.includes("?") ? "&" : "?"}r=${retryNonce}` : src;
+  const baseSrc = retryNonce > 0 ? `${src}${src.includes("?") ? "&" : "?"}r=${retryNonce}` : src;
+  const effectiveSrc = baseSrc.includes("#") ? baseSrc : `${baseSrc}#t=0.1`;
+
   useEffect(() => {
     setMediaError(false);
-    setDuration(0);
+    setDuration(durationSec && durationSec > 0 ? durationSec : 0);
     setCurrent(0);
-  }, [src]);
+    setPlaying(false);
+    setActivated(eager);
+  }, [src, durationSec, eager]);
+
+  // Đảm bảo chỉ có tối đa 1 video phát cùng lúc trên toàn trang
+  useEffect(() => {
+    const onOtherPlay = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id?: number }>).detail;
+      if (detail?.id === playerIdRef.current) return;
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        vid.pause();
+      }
+    };
+    window.addEventListener("ht-video-exclusive-play", onOtherPlay);
+    return () => window.removeEventListener("ht-video-exclusive-play", onOtherPlay);
+  }, []);
+
+  const activateAndPlay = () => {
+    setActivated(true);
+    window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } }));
+    window.requestAnimationFrame(() => {
+      const v = videoRef.current;
+      if (v && v.paused) {
+        void v.play().catch(() => undefined);
+      }
+    });
+  };
+
   const toggle = () => {
+    if (!activated) {
+      activateAndPlay();
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) void video.play().catch(() => undefined);
-    else video.pause();
+    if (video.paused) {
+      window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } }));
+      void video.play().catch(() => undefined);
+    } else {
+      video.pause();
+    }
   };
   const onLoaded = () => {
     const video = videoRef.current;
@@ -715,8 +772,36 @@ function DirectVideoPlayer({ src, title, onReach80 }: { src: string; title: stri
       void wrap.requestFullscreen().catch(() => undefined);
     }
   };
+
+  if (!activated) {
+    const cleanBadges = (posterBadges ?? []).filter((b) => Boolean(b && b.trim()));
+    return (
+      <div className="direct-player" ref={wrapRef} data-poster-placeholder="1">
+        <button
+          type="button"
+          className="direct-player-poster"
+          aria-label={`Phát video ${title}`}
+          onClick={activateAndPlay}
+        >
+          {cleanBadges.length > 0 ? (
+            <span className="direct-player-poster-badges">
+              {cleanBadges.slice(0, 3).map((b, i) => (
+                <span key={i} className="direct-player-poster-badge">{b}</span>
+              ))}
+            </span>
+          ) : null}
+          <span className="direct-player-poster-play" aria-hidden="true">▶</span>
+          <span className="direct-player-poster-title">{title}</span>
+          <span className="direct-player-poster-cta">
+            Bấm để tải &amp; phát video{duration > 0 ? ` · ${fmtClock(duration)}` : ""}
+          </span>
+        </button>
+      </div>
+    );
+  }
+
   return <div className="direct-player" ref={wrapRef}>
-    <video ref={videoRef} key={effectiveSrc} src={effectiveSrc} preload="metadata" playsInline onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && Number.isFinite(video.duration) && video.duration > 0 && duration === 0) setDuration(video.duration); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded} onDurationChange={onLoaded} onCanPlay={onLoaded} onError={() => setMediaError(true)}>Trình duyệt không hỗ trợ video.</video>
+    <video ref={videoRef} key={effectiveSrc} src={effectiveSrc} preload="metadata" playsInline onClick={toggle} onPlay={() => { window.dispatchEvent(new CustomEvent("ht-video-exclusive-play", { detail: { id: playerIdRef.current } })); setPlaying(true); }} onPause={() => setPlaying(false)} onTimeUpdate={() => { const video = videoRef.current; const now = video?.currentTime ?? 0; setCurrent(now); if (video && Number.isFinite(video.duration) && video.duration > 0 && duration === 0) setDuration(video.duration); if (video && onReach80 && !reached80Ref.current && video.duration > 0 && now / video.duration >= 0.8) { reached80Ref.current = true; onReach80(); } }} onLoadedMetadata={onLoaded} onDurationChange={onLoaded} onCanPlay={onLoaded} onError={() => setMediaError(true)}>Trình duyệt không hỗ trợ video.</video>
     {mediaError ? (
       <div className="video-error-box" role="alert" style={{ margin: "8px auto" }}>
         <b>Không tải được video lúc này</b>
@@ -811,11 +896,25 @@ function TrackedEmbedPlayer({ src, title, onReach80 }: { src: string; title: str
   return <DirectVideoPlayer src={src} title={title} onReach80={onReach80} />;
 }
 
-function EmbedVideoPlayer({ src, title, onReach80 }: { src: string; title: string; onReach80?: () => void }) {
+function EmbedVideoPlayer({
+  src,
+  title,
+  onReach80,
+  posterBadges,
+  durationSec,
+  eager,
+}: {
+  src: string;
+  title: string;
+  onReach80?: () => void;
+  posterBadges?: string[];
+  durationSec?: number | null;
+  eager?: boolean;
+}) {
   if (onReach80 && embedKindOf(src) !== "direct") return <TrackedEmbedPlayer src={src} title={title} onReach80={onReach80} />;
   const embedUrl = embedUrlOf(src);
   if (embedUrl) return <iframe src={embedUrl} title={title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowFullScreen />;
-  return <DirectVideoPlayer src={src} title={title} onReach80={onReach80} />;
+  return <DirectVideoPlayer src={src} title={title} onReach80={onReach80} posterBadges={posterBadges} durationSec={durationSec} eager={eager} />;
 }
 
 function PlayerSourceNote({ src }: { src: string }) {
@@ -5675,27 +5774,48 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
             "Đang tải kho video…"
           ) : (
             <>
-              {totalCardCount} thẻ ({totalClipCount} tệp video)
+              {totalCardCount.toLocaleString("vi-VN")} thẻ ({totalClipCount.toLocaleString("vi-VN")} tệp video)
               {casioCardCount > 0 ? ` · ${casioCardCount} thẻ đôi (${casioClipCount} tệp 580/880)` : ""}
               {courseLessonList.length > 0 ? ` · ${courseLessonList.length} video bài giảng khóa học` : ""}
             </>
           )}
         </span>
+        {!isVideosLoading &&
+        ((videos.data as { privateCardCount?: number; publicCardCount?: number } | undefined)?.privateCardCount ?? 0) > 0 ? (
+          <p className="form-note" style={{ margin: "4px 0 0" }} data-staff-video-scope-note="true">
+            Đang xem toàn kho GV: <b>{totalCardCount.toLocaleString("vi-VN")} thẻ</b> (Công khai:{" "}
+            <b>
+              {(
+                (videos.data as { publicCardCount?: number } | undefined)?.publicCardCount ??
+                Math.max(
+                  0,
+                  totalCardCount -
+                    ((videos.data as { privateCardCount?: number } | undefined)?.privateCardCount ?? 0),
+                )
+              ).toLocaleString("vi-VN")}
+            </b>{" "}
+            · Nội bộ:{" "}
+            <b>
+              {((videos.data as { privateCardCount?: number } | undefined)?.privateCardCount ?? 0).toLocaleString("vi-VN")}
+            </b>
+            )
+          </p>
+        ) : null}
       </div>
       <button className="primary" onClick={() => setEditing("new")}>+ Thêm video</button>
     </header>
     <VideoManagerViewToggleBar /><div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
       <button type="button" role="tab" aria-selected={categoryFilter === "all"} className={categoryFilter === "all" ? "active" : ""} onClick={() => setCategoryFilter("all")}>
-        {isVideosLoading ? "Tất cả · đang tải…" : `Tất cả · ${totalCardCount} thẻ (${totalClipCount} tệp video)`}
+        {isVideosLoading ? "Tất cả · đang tải…" : `Tất cả · ${totalCardCount.toLocaleString("vi-VN")} thẻ (${totalClipCount.toLocaleString("vi-VN")} tệp video)`}
       </button>
       <button type="button" role="tab" aria-selected={categoryFilter === "casio"} className={categoryFilter === "casio" ? "active" : ""} onClick={() => setCategoryFilter("casio")}>
         {isVideosLoading ? "🧮 Bấm máy Casio · đang tải…" : `🧮 Bấm máy Casio · ${casioCardCount} thẻ đôi (${casioClipCount} tệp 580/880)`}
       </button>
       <button type="button" role="tab" aria-selected={categoryFilter === "solution"} className={categoryFilter === "solution" ? "active" : ""} onClick={() => setCategoryFilter("solution")}>
-        {isVideosLoading ? "📝 Video bài giải câu hỏi" : `📝 Video bài giải câu hỏi (${solutionOnlyCount})`}
+        {isVideosLoading ? "📝 Video bài giải câu hỏi" : `📝 Video bài giải câu hỏi (${solutionOnlyCount.toLocaleString("vi-VN")})`}
       </button>
       <button type="button" role="tab" aria-selected={categoryFilter === "lesson"} className={categoryFilter === "lesson" ? "active" : ""} onClick={() => setCategoryFilter("lesson")}>
-        {isVideosLoading ? "📘 Bài học chuyên đề" : `📘 Bài học chuyên đề (${lessonOnlyCount})`}
+        {isVideosLoading ? "📘 Bài học chuyên đề" : `📘 Bài học chuyên đề (${lessonOnlyCount.toLocaleString("vi-VN")})`}
       </button>
     </div>
     {categoryFilter === "solution" || categoryFilter === "lesson" ? (
@@ -5774,7 +5894,11 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
                         <span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span>
                       </div>
                       <div className="video-shell">
-                        <EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} />
+                        <EmbedVideoPlayer
+                          src={lv.url}
+                          title={`Video ${lv.title}`}
+                          posterBadges={["📘 Bài giảng khóa học", lv.grade]}
+                        />
                       </div>
                       <PlayerSourceNote src={lv.url} />
                       {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
@@ -5811,7 +5935,15 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
                     {video.url ? (
                       <>
                         <div className="video-shell">
-                          <EmbedVideoPlayer src={video.url} title={`Video ${video.title}`} />
+                          <EmbedVideoPlayer
+                            src={video.url}
+                            title={`Video ${video.title}`}
+                            posterBadges={[
+                              videoKindLabels[video.kind] ?? "Video bài giải",
+                              video.grade ?? "",
+                              videoExt(video).bankQuestionId ? `Q${videoExt(video).bankQuestionId}` : "",
+                            ]}
+                          />
                         </div>
                         <PlayerSourceNote src={video.url} />
                       </>
@@ -5958,7 +6090,7 @@ export function SolutionVideoLibrary({ accessCode, sessionToken, watchedIds, com
           <article key={`stu-course-lesson-${lv.id}`}>
             <div className="video-card-head"><b>{typeof lv.title === "string" && (lv.title.includes("$") || lv.title.includes("\\")) ? <MathText>{lv.title}</MathText> : lv.title}</b></div>
             <div className="question-badges"><span>{lv.grade}</span><span>{typeof lv.courseTitle === "string" && (lv.courseTitle.includes("$") || lv.courseTitle.includes("\\")) ? <MathText>{lv.courseTitle}</MathText> : lv.courseTitle}</span></div>
-            <div className="video-shell"><EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} /></div>
+            <div className="video-shell"><EmbedVideoPlayer src={lv.url} title={`Video ${lv.title}`} posterBadges={["📘 Bài giảng khóa học", lv.grade]} /></div>
             {lv.summary ? <p className="form-note" style={{ marginTop: 6 }}>{typeof lv.summary === "string" && (lv.summary.includes("$") || lv.summary.includes("\\")) ? <MathText>{lv.summary}</MathText> : lv.summary}</p> : null}
           </article>
         ))}
@@ -6056,7 +6188,7 @@ export function SolutionVideoCenterPlayer({ videoId, accessCode, sessionToken, w
     <span className="now-playing-label">Video đang xem</span>
     <h2 className="center-player-title">{typeof video.title === "string" && (video.title.includes("$") || video.title.includes("\\")) ? <MathText>{video.title}</MathText> : video.title}</h2>
     <p className="active-video-place">{videoKindLabels[video.kind]} · {videoPlaceLabel(video)}{done ? " · ✓ Đã xem xong" : watched ? " · Đã mở xem" : ""}</p>
-    {video.url ? <><div className="video-shell center-video-shell" ref={videoWrapRef}><EmbedVideoPlayer key={video.id} src={video.url} title={`Video ${video.title}`} onReach80={loggedIn && !done ? () => { if (!autoRecordedRef.current) { autoRecordedRef.current = true; record.mutate({ targetId: video.id, completed: true }); } } : undefined} /></div><PlayerSourceNote src={video.url} />{loggedIn ? <VideoStepTutorTrigger videoContainerRef={videoWrapRef} targetKind="video" targetId={video.id} accessCode={accessCode} sessionToken={sessionToken} /> : null}</> : <p className="form-note">Video chưa có nguồn phát.</p>}
+    {video.url ? <><div className="video-shell center-video-shell" ref={videoWrapRef}><EmbedVideoPlayer key={video.id} src={video.url} title={`Video ${video.title}`} posterBadges={[videoKindLabels[video.kind], videoPlaceLabel(video)]} eager onReach80={loggedIn && !done ? () => { if (!autoRecordedRef.current) { autoRecordedRef.current = true; record.mutate({ targetId: video.id, completed: true }); } } : undefined} /></div><PlayerSourceNote src={video.url} />{loggedIn ? <VideoStepTutorTrigger videoContainerRef={videoWrapRef} targetKind="video" targetId={video.id} accessCode={accessCode} sessionToken={sessionToken} /> : null}</> : <p className="form-note">Video chưa có nguồn phát.</p>}
     {loggedIn ? <div className="rail-mark-actions center-mark-actions">
       <button type="button" className={liked ? "liked" : ""} aria-pressed={liked} aria-label={liked ? `Bỏ thả tim video ${video.title}` : `Thả tim video ${video.title}`} onClick={() => toggleMark.mutate({ targetId: video.id, liked: !liked })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={heartPath} fill={liked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" /></svg>

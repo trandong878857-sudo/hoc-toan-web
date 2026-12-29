@@ -298,7 +298,7 @@ describe("UX Experience Round 2 — 13-Item Verification Suite", () => {
       "HK2", "HK2",
       "THPT", "THPT",
       "VACT", "VACT",
-      "HSCA", "SAT", "DRILL", "",
+      "HSCA", "SAT", "DRILL", "unclassified",
     ]);
     const base = {
       rowProvince: "", rowSchool: "", rowSchoolYear: "2026-2027", rowGrade: "12",

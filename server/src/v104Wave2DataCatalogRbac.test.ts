@@ -20,7 +20,10 @@ import * as schema from "./schema";
 import { Actions } from "./actions";
 import { createMigratedTestDb } from "./testDb";
 import type { Ctx } from "./standalone/shim";
-import { canonicalExamTypeGroup as serverCanonicalExamTypeGroup } from "./uxExperienceRound2Service";
+import {
+  canonicalExamTypeGroup as serverCanonicalExamTypeGroup,
+  inferLegacyExamGroupFromTitleForRemediation,
+} from "./uxExperienceRound2Service";
 import {
   classifyRpcHttpStatusV104,
   remediateWave2DataDb,
@@ -85,30 +88,31 @@ async function seedApprovedTeacherWithSession(
 }
 
 describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalog 39k/7d, Bộ đếm 3 nơi & RBAC (KT-W2-01 -> KT-W2-14)", () => {
-  test("KT-W2-01 (ADM-01 / P0): Thuật toán phân loại đề bóc sạch nhiễu 'Trường THPT' trước khi gán nhãn & Admin đổi nhãn/khối/ghim hàng loạt qua bulkUpdateLibraryExams", async () => {
-    // Đối chiếu client/src/examTypeTaxonomy.ts đã đồng bộ cùng bộ luật stripSchoolNameNoiseForExamTaxonomy
+  test("KT-W2-01 (ADM-01 / P0): Phân loại runtime chỉ dựa vào exam_type (không đoán từ title), công cụ offline bóc nhiễu 'Trường THPT' & Admin đổi nhãn/khối/ghim hàng loạt qua bulkUpdateLibraryExams", async () => {
+    // Đối chiếu client/src/examTypeTaxonomy.ts đã đồng bộ quy tắc B5 strict exam_type-only
     const clientTaxSrc = readFileSync(
       join(import.meta.dir, "..", "..", "client", "src", "examTypeTaxonomy.ts"),
       "utf8",
     );
-    expect(clientTaxSrc).toContain("stripSchoolNameNoiseForExamTaxonomy");
-    expect(clientTaxSrc).toContain("detectSemesterOrSpecializedGroup");
+    expect(clientTaxSrc).toContain("detectStrictGroupFromExamType");
+    expect(clientTaxSrc).toContain("unclassified");
 
-    const cases: Array<{ title: string; examType: string; expected: string }> = [
+    // 1) Runtime canonicalExamTypeGroup CHỈ đọc exam_type (exam_type rỗng -> 'unclassified', không đoán từ tiêu đề)
+    const runtimeCases: Array<{ title: string; examType: string; expected: string }> = [
       {
         title: "Đề kiểm tra cuối kỳ 1 Toán 12 Trường THPT Nguyễn Thượng Hiền 2026-2027",
         examType: "",
-        expected: "HK1",
+        expected: "unclassified",
       },
       {
         title: "Đề kiểm tra GK1 Toán 11 Trường THCS và THPT Đinh Thiện Lý",
         examType: "",
-        expected: "GK1",
+        expected: "unclassified",
       },
       {
         title: "Đề thi GHK2 Toán 10 THPT Chuyên Lê Hồng Phong",
         examType: "",
-        expected: "GK2",
+        expected: "unclassified",
       },
       {
         title: "Đề kiểm tra CK2 Toán 11 Trường THPT Gia Định",
@@ -126,10 +130,14 @@ describe("Hợp đồng v10.4-W2 — Dữ liệu Đơn nguồn, Taxonomy, Catalo
         expected: "HSCA",
       },
     ];
-
-    for (const c of cases) {
+    for (const c of runtimeCases) {
       expect(serverCanonicalExamTypeGroup(c.title, c.examType)).toBe(c.expected as any);
     }
+
+    // 2) Công cụ offline remediation vẫn bóc nhiễu 'Trường THPT' sạch sẽ
+    expect(inferLegacyExamGroupFromTitleForRemediation("Đề kiểm tra cuối kỳ 1 Toán 12 Trường THPT Nguyễn Thượng Hiền 2026-2027", "")).toBe("HK1");
+    expect(inferLegacyExamGroupFromTitleForRemediation("Đề kiểm tra GK1 Toán 11 Trường THCS và THPT Đinh Thiện Lý", "")).toBe("GK1");
+    expect(inferLegacyExamGroupFromTitleForRemediation("Đề thi GHK2 Toán 10 THPT Chuyên Lê Hồng Phong", "")).toBe("GK2");
 
     const { sqlite, db } = createMigratedTestDb({ foreignKeys: false, dbRole: "production_live" });
     const [e1] = await db

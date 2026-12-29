@@ -442,7 +442,7 @@ export function runShowroomV2CatalogMigration(db: unknown): void {
             grade = 'Lớp 12 (2K9) · Đủ cày Đợt 1 & Đợt 2',
             target_segment = 'vact_20',
             badge_text = 'ĐGNL ĐHQG TP.HCM · GÓI GỘP 20 ĐỀ THẬT',
-            description = 'Dành cho 2K9 xét tuyển khối ĐHQG TP.HCM & 100+ trường ĐH: 20 đề V-ACT độc lập hoàn toàn (2.175 câu: 13 đề chuẩn 120 câu + 7 đề trọng tâm 90 câu) kèm 134 video 16:9 hình TikZ & BBT động giải sâu Toán tham số, Tư duy Logic & Phân tích Số liệu.',
+            description = 'Dành cho 2K9 xét tuyển khối ĐHQG TP.HCM & 100+ trường ĐH: 20 đề V-ACT độc lập hoàn toàn (2.175 câu: 13 đề chuẩn 120 câu + 7 đề trọng tâm 90 câu) kèm video 16:9 hình TikZ & BBT động giải sâu Toán tham số, Tư duy Logic & Phân tích Số liệu.',
             list_price_vnd = 499000,
             price_vnd = 299000,
             duo_price_vnd = 518000,
@@ -566,7 +566,7 @@ export function runShowroomV2CatalogMigration(db: unknown): void {
       sql`
         UPDATE product_bundles
         SET title = 'Combo Toàn Diện 2K9 (Toán 12 SGK+SBT + 20 Đề TN + 20 Đề V-ACT)',
-            subtitle = 'Mở trọn khóa Toán 12 Nâng cao cả năm, 10+10 Đề Tốt nghiệp, Trọn Bộ 20 Đề V-ACT 134 video và 365 ngày Casio Plus.',
+            subtitle = 'Mở trọn khóa Toán 12 Nâng cao cả năm, 10+10 Đề Tốt nghiệp, Trọn Bộ 20 Đề V-ACT kèm video giải chi tiết và 365 ngày Casio Plus.',
             badge_text = 'TRỌN GÓI VIP 2K9 · TIẾT KIỆM 248.000Đ',
             storefront_order = 4,
             updated_at = ${now}
@@ -707,7 +707,7 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         grade: "Lớp 12 (2K9) · Ôn trọn cả Đợt 1 (28/03) & Đợt 2 (23/05)",
         badge: "ĐÁNH GIÁ NĂNG LỰC ĐHQG TP.HCM (V-ACT)",
         description:
-          "Gồm đủ 20 đề thi sát cấu trúc thật (2.175 câu hỏi) kèm 134 video thầy giảng chi tiết từng bước với hình vẽ và bảng biến thiên trực quan cho cả 3 phần khó nhất: Toán học, Tư duy Logic và Phân tích bảng số liệu.",
+          "Gồm đủ 20 đề thi sát cấu trúc thật (2.175 câu hỏi) kèm video thầy giảng chi tiết từng bước với hình vẽ và bảng biến thiên trực quan cho cả 3 phần khó nhất: Toán học, Tư duy Logic và Phân tích bảng số liệu.",
         price: 299000,
         list: 499000,
         duo: 518000,
@@ -831,7 +831,7 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         slug: "combo-kep-tn-dgnl",
         title: "Combo Tốt Nghiệp + V-ACT: Kho Đề Trường & Sở 2026–2027 + 20 Đề ĐHQG TP.HCM",
         subtitle:
-          "Gồm Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục suốt mùa thi và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM (V-ACT) kèm 134 video.",
+          "Gồm Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục suốt mùa thi và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM (V-ACT) kèm video giải chi tiết.",
         badge: "COMBO TỐT NGHIỆP + V-ACT",
         price: 399000,
         order: 1,
@@ -858,7 +858,7 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         slug: "combo-toan-dien-2k9",
         title: "Combo Toàn Diện 2K9: Toán 12 Cả Năm + Kho Đề Trường & Sở + 20 Đề V-ACT",
         subtitle:
-          "Gồm Khóa Toán 12 Kết Nối Tri Thức cả năm, Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM kèm 134 video.",
+          "Gồm Khóa Toán 12 Kết Nối Tri Thức cả năm, Kho Đề Thi Thử Trường & Sở 2026–2027 cập nhật liên tục và Trọn Bộ 20 Đề Đánh Giá Năng Lực ĐHQG TP.HCM kèm video giải chi tiết.",
         badge: "COMBO TOÀN DIỆN 2K9",
         price: 649000,
         order: 4,

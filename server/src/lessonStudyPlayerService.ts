@@ -892,6 +892,101 @@ function computeStepMastery(params: {
   };
 }
 
+function extractRawSqliteHandle(dbLike: unknown): SqliteDbLike | null {
+  if (!dbLike || typeof dbLike !== "object") return null;
+  const candidate = dbLike as {
+    prepare?: unknown;
+    $client?: SqliteDbLike;
+    session?: { client?: SqliteDbLike };
+  };
+  if (typeof candidate.prepare === "function") return candidate as unknown as SqliteDbLike;
+  if (candidate.$client && typeof candidate.$client.prepare === "function") return candidate.$client;
+  if (candidate.session?.client && typeof candidate.session.client.prepare === "function") {
+    return candidate.session.client;
+  }
+  return null;
+}
+
+function resolveGradeNumberFromHints(
+  targetSegment?: string | null,
+  courseGradeHint?: string | null,
+  studentGradeHint?: string | null,
+): 10 | 11 | 12 | null {
+  const segMatch = /sgk[_\s-]*(10|11|12)/i.exec(String(targetSegment ?? ""));
+  if (segMatch) return Number(segMatch[1]) as 10 | 11 | 12;
+  const courseMatch = /(10|11|12)/.exec(String(courseGradeHint ?? ""));
+  if (courseMatch) return Number(courseMatch[1]) as 10 | 11 | 12;
+  const studentMatch = /(10|11|12)/.exec(String(studentGradeHint ?? ""));
+  if (studentMatch) return Number(studentMatch[1]) as 10 | 11 | 12;
+  return null;
+}
+
+function isSgkFourStepFallbackEligible(
+  productKind?: string | null,
+  targetSegment?: string | null,
+): boolean {
+  const pk = String(productKind ?? "").trim().toLowerCase();
+  const seg = String(targetSegment ?? "").trim().toLowerCase();
+  if (pk === "exam_pack" || pk === "tripwire_pack") return false;
+  if (pk === "course_2tier") return true;
+  if (/^sgk_(10|11|12)$/.test(seg)) return true;
+  return false;
+}
+
+/**
+ * Đợt 5.2 (A5): Xác định khóa học có thực sự sở hữu nội dung Phòng học 4 bước hay không
+ * dựa trên cấu trúc dữ liệu (lessons, hoặc course_2tier/sgk_* có bank_lessons/lesson_study_assets khớp khối),
+ * tuyệt đối không đoán bằng regex tên khóa.
+ */
+export function courseHasFourStepContent(dbLike: unknown, courseId: number): boolean {
+  const db = extractRawSqliteHandle(dbLike);
+  if (!db || !Number.isFinite(courseId) || courseId <= 0) return false;
+  if (!tableExists(db, "courses")) return false;
+  const cCols = getTableColumns(db, "courses");
+  const selectParts = ["id", "grade"];
+  if (cCols.has("product_kind")) selectParts.push("product_kind");
+  if (cCols.has("target_segment")) selectParts.push("target_segment");
+  const courseRow = db
+    .prepare(`SELECT ${selectParts.join(", ")} FROM courses WHERE id = ? LIMIT 1`)
+    .get(courseId);
+  if (!courseRow) return false;
+
+  const productKind = String(courseRow.product_kind ?? "").trim().toLowerCase();
+  const targetSegment = String(courseRow.target_segment ?? "").trim().toLowerCase();
+  if (productKind === "exam_pack" || productKind === "tripwire_pack") {
+    return false;
+  }
+
+  if (tableExists(db, "lessons")) {
+    const cntRow = db
+      .prepare("SELECT COUNT(*) AS c FROM lessons WHERE course_id = ?")
+      .get(courseId);
+    if (Number(cntRow?.c ?? 0) > 0) return true;
+  }
+
+  if (!isSgkFourStepFallbackEligible(productKind, targetSegment)) {
+    return false;
+  }
+
+  const gradeNum = resolveGradeNumberFromHints(targetSegment, courseRow.grade, null);
+  if (!gradeNum) return false;
+  const gradeLabel = `Lớp ${gradeNum}`;
+
+  if (tableExists(db, "bank_lessons")) {
+    const blCnt = db
+      .prepare("SELECT COUNT(*) AS c FROM bank_lessons WHERE grade = ?")
+      .get(gradeLabel);
+    if (Number(blCnt?.c ?? 0) > 0) return true;
+  }
+  if (tableExists(db, "lesson_study_assets")) {
+    const aCnt = db
+      .prepare("SELECT COUNT(*) AS c FROM lesson_study_assets WHERE grade_number = ?")
+      .get(gradeNum);
+    if (Number(aCnt?.c ?? 0) > 0) return true;
+  }
+  return false;
+}
+
 function matchLessonContext(
   db: SqliteDbLike,
   params: {
@@ -899,9 +994,13 @@ function matchLessonContext(
     lessonId?: number;
     bankLessonId?: number;
     courseGradeHint?: string;
+    studentGradeHint?: string;
+    productKind?: string;
+    targetSegment?: string;
   }
 ): {
   courseLessons: any[];
+  fallbackSyllabusRows: any[];
   activeCourseLesson: any | null;
   bankLesson: any | null;
   studyAsset: any | null;
@@ -928,7 +1027,10 @@ function matchLessonContext(
     null;
 
   let bankLesson: any | null = null;
+  let fallbackSyllabusRows: any[] = [];
+  let studyAsset: any | null = null;
   const hasBankLessons = tableExists(db, "bank_lessons");
+  const hasStudyAssets = tableExists(db, "lesson_study_assets");
   const explicitBankId =
     params.bankLessonId ??
     activeCourseLesson?.bank_lesson_id ??
@@ -941,15 +1043,89 @@ function matchLessonContext(
       null;
   }
 
+  // Đợt 5.2 (A5): Khóa SGK thương mại (course_2tier hoặc sgk_10/11/12, kể cả linkedCourseId từ Vé 7 ngày nhánh sgk)
+  // có 0 dòng trong bảng lessons -> fallback nạp danh sách bài chuẩn theo đúng khối lớp từ bank_lessons + lesson_study_assets.
+  const canUseSgkFallback =
+    courseLessons.length === 0 &&
+    isSgkFourStepFallbackEligible(params.productKind, params.targetSegment);
+
+  if (canUseSgkFallback) {
+    const fallbackGradeNum = resolveGradeNumberFromHints(
+      params.targetSegment,
+      params.courseGradeHint,
+      params.studentGradeHint,
+    );
+    if (fallbackGradeNum) {
+      const fbGradeLabel = `Lớp ${fallbackGradeNum}`;
+      const gradeBankLessons = hasBankLessons
+        ? db
+            .prepare("SELECT * FROM bank_lessons WHERE grade = ? ORDER BY id ASC")
+            .all(fbGradeLabel)
+        : [];
+      const gradeStudyAssets = hasStudyAssets
+        ? db
+            .prepare(
+              "SELECT * FROM lesson_study_assets WHERE grade_number = ? ORDER BY chapter_number ASC, id ASC"
+            )
+            .all(fallbackGradeNum)
+        : [];
+
+      if (gradeBankLessons.length > 0) {
+        const assetByBankId = new Map<number, any>();
+        for (const a of gradeStudyAssets) {
+          if (a.bank_lesson_id) assetByBankId.set(Number(a.bank_lesson_id), a);
+        }
+        fallbackSyllabusRows = gradeBankLessons.map((bl: any) => {
+          const linkedAsset = assetByBankId.get(Number(bl.id));
+          return {
+            ...bl,
+            chapter: bl.chapter || linkedAsset?.chapter_title || "Lộ trình bài học",
+            title: linkedAsset?.display_title || bl.title,
+          };
+        });
+        if (!bankLesson) {
+          const wantedId = Number(params.bankLessonId ?? params.lessonId ?? 0);
+          bankLesson =
+            (wantedId > 0
+              ? gradeBankLessons.find((bl: any) => Number(bl.id) === wantedId)
+              : null) ??
+            gradeBankLessons[0] ??
+            null;
+        }
+      } else if (gradeStudyAssets.length > 0) {
+        fallbackSyllabusRows = gradeStudyAssets.map((a: any) => ({
+          id: Number(a.bank_lesson_id || a.id),
+          grade: a.grade_label || fbGradeLabel,
+          chapter: a.chapter_title || "Lộ trình bài học",
+          title: a.display_title || a.lesson_title || "Bài học",
+          studyAssetId: Number(a.id),
+        }));
+        const wantedId = Number(params.bankLessonId ?? params.lessonId ?? 0);
+        studyAsset =
+          (wantedId > 0
+            ? gradeStudyAssets.find(
+                (a: any) => Number(a.bank_lesson_id || a.id) === wantedId || Number(a.id) === wantedId
+              )
+            : null) ??
+          gradeStudyAssets[0] ??
+          null;
+      }
+    }
+  } else if (courseLessons.length === 0 && bankLesson && hasBankLessons) {
+    fallbackSyllabusRows = db
+      .prepare("SELECT * FROM bank_lessons WHERE grade = ? ORDER BY id ASC")
+      .all(bankLesson.grade);
+  }
+
   const gradeRaw = String(
-    bankLesson?.grade ?? params.courseGradeHint ?? activeCourseLesson?.grade ?? "Lớp 12"
+    bankLesson?.grade ?? params.courseGradeHint ?? activeCourseLesson?.grade ?? params.studentGradeHint ?? "Lớp 12"
   );
   const gradeNumMatch = /(10|11|12)/.exec(gradeRaw);
   const gradeNumber = gradeNumMatch ? Number(gradeNumMatch[1]) : 12;
   const gradeLabel = `Lớp ${gradeNumber}`;
 
   const targetTitle = String(
-    bankLesson?.title ?? activeCourseLesson?.title ?? ""
+    bankLesson?.title ?? activeCourseLesson?.title ?? studyAsset?.lesson_title ?? ""
   ).trim();
   const normTarget = normalizeViTitle(targetTitle);
   const targetNum = extractLessonNumber(targetTitle);
@@ -971,14 +1147,13 @@ function matchLessonContext(
   }
 
   // Match lesson_study_assets
-  let studyAsset: any | null = null;
-  if (bankLesson?.id) {
+  if (!studyAsset && bankLesson?.id && hasStudyAssets) {
     studyAsset =
       db
         .prepare("SELECT * FROM lesson_study_assets WHERE bank_lesson_id = ? LIMIT 1")
         .get(bankLesson.id) ?? null;
   }
-  if (!studyAsset && targetTitle) {
+  if (!studyAsset && targetTitle && hasStudyAssets) {
     const assetCandidates = db
       .prepare("SELECT * FROM lesson_study_assets WHERE grade_number = ?")
       .all(gradeNumber);
@@ -997,7 +1172,7 @@ function matchLessonContext(
         : null) ??
       null;
   }
-  if (!studyAsset && params.bankLessonId) {
+  if (!studyAsset && params.bankLessonId && hasStudyAssets) {
     studyAsset =
       db
         .prepare("SELECT * FROM lesson_study_assets WHERE id = ? LIMIT 1")
@@ -1021,6 +1196,7 @@ function matchLessonContext(
 
   return {
     courseLessons,
+    fallbackSyllabusRows,
     activeCourseLesson,
     bankLesson,
     studyAsset,
@@ -1491,15 +1667,71 @@ export function createLessonStudyPlayerActions(
         };
       }
 
+      let studentGradeHint = "";
+      if (auth.studentId && tableExists(db, "students")) {
+        const sCols = getTableColumns(db, "students");
+        if (sCols.has("grade")) {
+          const sRow = db
+            .prepare("SELECT grade FROM students WHERE id = ? LIMIT 1")
+            .get(auth.studentId);
+          if (sRow?.grade) studentGradeHint = String(sRow.grade);
+        }
+      }
+
       const ctx = matchLessonContext(db, {
         courseId,
         lessonId: input.lessonId,
         bankLessonId: input.bankLessonId,
         courseGradeHint: enrollInfo.courseRow?.grade,
+        studentGradeHint,
+        productKind: enrollInfo.productKind,
+        targetSegment: String(enrollInfo.courseRow?.target_segment ?? ""),
       });
 
+      const syllabusSource =
+        ctx.courseLessons.length > 0
+          ? ctx.courseLessons
+          : ctx.fallbackSyllabusRows.length > 0
+          ? ctx.fallbackSyllabusRows
+          : ctx.bankLesson && tableExists(db, "bank_lessons")
+          ? db
+              .prepare("SELECT * FROM bank_lessons WHERE grade = ? ORDER BY id ASC")
+              .all(ctx.bankLesson.grade)
+          : [];
+
+      if (syllabusSource.length === 0 && !ctx.activeCourseLesson && !ctx.bankLesson && !ctx.studyAsset) {
+        return {
+          locked: false,
+          empty: true,
+          hasFourStepContent: false,
+          enrolled: enrollInfo.enrolled,
+          enrolledTier: enrollInfo.enrolledTier,
+          productKind: enrollInfo.productKind,
+          tier,
+          lessonMeta: null,
+          step1Lecture: null,
+          step2QuickCheck: { score: 0, total: 0, passed: false, cards: [] },
+          step3Exercises: {
+            solvedCount: 0,
+            totalCount: 0,
+            twinSolvedCount: 0,
+            peekedPendingTwinCount: 0,
+            lockedAdvancedCount: 0,
+            items: [],
+          },
+          step4Summary: { masteryPct: 0, lessonCompleted: false, nextLesson: null },
+          syllabus: [],
+        };
+      }
+
       const resolvedLessonId = Number(
-        ctx.activeCourseLesson?.id ?? ctx.bankLesson?.id ?? input.lessonId ?? input.bankLessonId ?? 1
+        ctx.activeCourseLesson?.id ??
+          ctx.bankLesson?.id ??
+          ctx.studyAsset?.bank_lesson_id ??
+          ctx.studyAsset?.id ??
+          input.lessonId ??
+          input.bankLessonId ??
+          1
       );
       const resolvedBankLessonId = Number(
         ctx.bankLesson?.id ?? ctx.studyAsset?.bank_lesson_id ?? input.bankLessonId ?? 0
@@ -1645,7 +1877,7 @@ export function createLessonStudyPlayerActions(
         progRow.id
       );
 
-      // Build Syllabus Tree across course lessons (or grade bank_lessons when standalone)
+      // Build Syllabus Tree across course lessons (or grade bank_lessons / lesson_study_assets when standalone/SGK)
       const allProgressRows = db
         .prepare(
           `SELECT lesson_id, video_completed, quick_check_passed, exercises_solved_count,
@@ -1657,15 +1889,6 @@ export function createLessonStudyPlayerActions(
       const progByLesson = new Map<number, any>(
         allProgressRows.map((r: any) => [Number(r.lesson_id), r])
       );
-
-      const syllabusSource =
-        ctx.courseLessons.length > 0
-          ? ctx.courseLessons
-          : ctx.bankLesson && tableExists(db, "bank_lessons")
-          ? db
-              .prepare("SELECT * FROM bank_lessons WHERE grade = ? ORDER BY id ASC")
-              .all(ctx.bankLesson.grade)
-          : [];
 
       const syllabusItems = syllabusSource.map((item: any, idx: number) => {
         const lid = Number(item.id);
@@ -1709,6 +1932,8 @@ export function createLessonStudyPlayerActions(
 
       return {
         locked: false,
+        empty: syllabusItems.length === 0,
+        hasFourStepContent: syllabusItems.length > 0,
         enrolled: enrollInfo.enrolled,
         enrolledTier: enrollInfo.enrolledTier,
         productKind: enrollInfo.productKind,

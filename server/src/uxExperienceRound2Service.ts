@@ -232,11 +232,12 @@ export function inferCanonicalExamTerm(
 }
 
 export type CanonicalExamTypeGroup =
-  | CanonicalSchoolTerm
+  | Exclude<CanonicalSchoolTerm, "">
   | "SAT"
-  | "DRILL";
+  | "DRILL"
+  | "unclassified";
 
-export const CANONICAL_EXAM_TYPE_LABEL_BY_GROUP: Record<Exclude<CanonicalExamTypeGroup, "">, string> = {
+export const CANONICAL_EXAM_TYPE_LABEL_BY_GROUP: Record<CanonicalExamTypeGroup, string> = {
   GK1: "Giữa học kỳ I",
   HK1: "Cuối học kỳ I",
   GK2: "Giữa học kỳ II",
@@ -246,6 +247,7 @@ export const CANONICAL_EXAM_TYPE_LABEL_BY_GROUP: Record<Exclude<CanonicalExamTyp
   HSCA: "ĐGNL chuyên biệt (H-SCA)",
   SAT: "Digital SAT",
   DRILL: "Rèn luyện theo bài",
+  unclassified: "Chưa phân loại",
 };
 
 export function stripSchoolNameNoiseForExamTaxonomy(folded: string): string {
@@ -258,101 +260,117 @@ export function stripSchoolNameNoiseForExamTaxonomy(folded: string): string {
     .trim();
 }
 
-function detectSemesterOrSpecializedGroupServer(foldedText: string): CanonicalExamTypeGroup {
-  if (!foldedText) return "";
-  if (/\b(h sca|hsca)\b/.test(foldedText) || foldedText.includes("chuyen biet")) return "HSCA";
-  if (/\b(digital sat|sat math)\b/.test(foldedText) || /^sat\b|\bsat$/.test(foldedText)) return "SAT";
-  if (foldedText.includes("ren luyen")) return "DRILL";
+function foldExamTaxonomyText(raw: string): string {
+  return stripVietnameseDiacritics(String(raw ?? ""))
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function detectStrictGroupFromExamTypeField(foldedType: string): CanonicalExamTypeGroup {
+  if (!foldedType) return "unclassified";
+  if (/\b(h sca|hsca)\b/.test(foldedType) || foldedType.includes("chuyen biet")) return "HSCA";
+  if (/\b(digital sat|sat math)\b/.test(foldedType) || /^sat\b|\bsat$/.test(foldedType)) return "SAT";
+  if (foldedType.includes("ren luyen") || foldedType === "drill") return "DRILL";
   if (
-    /\b(gk2|ghk2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii|giua hoc ky ii|giua hoc ki ii|giua hoc ky 2|giua hoc ki 2)\b/.test(
-      foldedText,
+    /\b(gk2|ghk2|midterm 2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii|giua hoc ky ii|giua hoc ki ii|giua hoc ky 2|giua hoc ki 2)\b/.test(
+      foldedType,
     )
   ) {
     return "GK2";
   }
   if (
-    /\b(gk1|ghk1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i|giua hoc ky i|giua hoc ki i|giua hoc ky 1|giua hoc ki 1)\b/.test(
-      foldedText,
+    /\b(gk1|ghk1|midterm 1|giua hk1|giua ki 1|giua ky 1|giua ki i|giua ky i|giua hoc ky i|giua hoc ki i|giua hoc ky 1|giua hoc ki 1)\b/.test(
+      foldedType,
     )
   ) {
     return "GK1";
   }
   if (
-    /\b(hk2|ck2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii|cuoi hoc ky ii|cuoi hoc ki ii|cuoi hoc ky 2|cuoi hoc ki 2)\b/.test(
-      foldedText,
+    /\b(hk2|ck2|final 2|cuoi hk2|cuoi ki 2|cuoi ky 2|cuoi ki ii|cuoi ky ii|cuoi hoc ky ii|cuoi hoc ki ii|cuoi hoc ky 2|cuoi hoc ki 2)\b/.test(
+      foldedType,
     ) ||
-    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(2|ii)\b/.test(foldedText) ||
-    /^hoc\s+k[yi]\s+(2|ii)$/.test(foldedText)
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(2|ii)\b/.test(foldedType) ||
+    /^hoc\s+k[yi]\s+(2|ii)$/.test(foldedType)
   ) {
     return "HK2";
   }
   if (
-    /\b(hk1|ck1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i|cuoi hoc ky i|cuoi hoc ki i|cuoi hoc ky 1|cuoi hoc ki 1)\b/.test(
-      foldedText,
+    /\b(hk1|ck1|final 1|cuoi hk1|cuoi ki 1|cuoi ky 1|cuoi ki i|cuoi ky i|cuoi hoc ky i|cuoi hoc ki i|cuoi hoc ky 1|cuoi hoc ki 1)\b/.test(
+      foldedType,
     ) ||
-    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedText) ||
-    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedText)
+    /\b(kiem tra|de thi|thi)\s+hoc\s+k[yi]\s+(1|i)\b/.test(foldedType) ||
+    /^hoc\s+k[yi]\s+(1|i)$/.test(foldedType)
   ) {
     return "HK1";
   }
-  if (/\b(v act|vact|dgnl)\b/.test(foldedText) || foldedText.includes("danh gia nang luc")) return "VACT";
-  return "";
+  if (/\b(v act|vact|dgnl)\b/.test(foldedType) || foldedType.includes("danh gia nang luc")) return "VACT";
+  if (
+    foldedType.includes("tot nghiep") ||
+    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(foldedType) ||
+    foldedType === "thpt"
+  ) {
+    return "THPT";
+  }
+  return "unclassified";
 }
 
 /**
- * Taxonomy chuẩn cho bộ lọc Loại kỳ thi (Đợt 5.1):
- * Ưu tiên tuyệt đối cột exam_type chuẩn trong DB; chỉ suy diễn từ tiêu đề (đã bóc tên trường THPT)
- * hoặc inferred_term khi exam_type trống hoặc chưa thuộc nhóm chuẩn.
+ * Kiểm tra giá trị cột exam_type có thuộc nhóm kiểm tra thường xuyên / Giữa kỳ / Học kỳ hay không
+ * (dùng cho validator server chặn gắn đề HK/GK vào gói Tốt nghiệp THPT).
  */
-export function canonicalExamTypeGroup(
+export function isSemesterOrRegularExamType(examType: string): boolean {
+  const raw = String(examType ?? "").trim().toLowerCase();
+  if (!raw) return false;
+  if (/^(midterm|final|gk|hk|regular)[_\-\s0-9]*/i.test(raw)) return true;
+  const grp = canonicalExamTypeGroup("", examType);
+  return grp === "GK1" || grp === "HK1" || grp === "GK2" || grp === "HK2";
+}
+
+/**
+ * Helper dành RIÊNG cho công cụ đối soát/làm sạch dữ liệu cũ offline (w2DataAndCatalog / dot5DataHygiene)
+ * khi cần gợi ý sửa cột exam_type trống từ tiêu đề cũ — TUYỆT ĐỐI không dùng trong runtime canonicalExamTypeGroup.
+ */
+export function inferLegacyExamGroupFromTitleForRemediation(
   title: string,
   examType: string,
   inferredTerm?: string | null,
 ): CanonicalExamTypeGroup {
+  const fromType = canonicalExamTypeGroup("", examType);
+  if (fromType !== "unclassified") return fromType;
+  const titleFolded = foldExamTaxonomyText(title);
+  if (titleFolded) {
+    const strippedTitle = stripSchoolNameNoiseForExamTaxonomy(titleFolded);
+    const fromTitle = detectStrictGroupFromExamTypeField(strippedTitle);
+    if (fromTitle !== "unclassified") return fromTitle;
+  }
+  const term = inferCanonicalExamTerm("", "", inferredTerm);
+  return term || "unclassified";
+}
+
+/**
+ * Taxonomy chuẩn cho bộ lọc Loại kỳ thi (Đợt 5.2 - B5):
+ * CHỈ phân loại dựa trên cột `exam_type`. GỠ BỎ toàn bộ nhánh đoán loại đề từ tiêu đề,
+ * tên trường, chữ "THPT", "DĐGVT", hay "CK1/HK1/GK1" trong title.
+ * Nếu `exam_type` rỗng hoặc không thuộc danh mục chuẩn -> trả về `"unclassified"`.
+ */
+export function canonicalExamTypeGroup(
+  _title: string,
+  examType: string,
+  _inferredTerm?: string | null,
+): CanonicalExamTypeGroup {
   const rawType = String(examType ?? "").trim();
+  if (!rawType) return "unclassified";
   if (rawType.startsWith("TERM:")) {
     const code = rawType.slice(5).trim().toUpperCase();
+    if (code === "UNCLASSIFIED") return "unclassified";
     if (["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "SAT", "DRILL"].includes(code)) {
       return code as CanonicalExamTypeGroup;
     }
+    return "unclassified";
   }
-  const fold = (raw: string) =>
-    stripVietnameseDiacritics(String(raw ?? ""))
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim()
-      .replace(/\s+/g, " ");
-  const typeFolded = fold(rawType);
-  const titleFolded = fold(title);
-
-  // 1) Ưu tiên tuyệt đối cột exam_type chuẩn trong DB, không đoán từ tiêu đề khi exam_type đã xác định.
-  if (typeFolded) {
-    const explicitFromType = detectSemesterOrSpecializedGroupServer(typeFolded);
-    if (explicitFromType) return explicitFromType;
-    const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
-    if (
-      typeFolded.includes("tot nghiep") ||
-      /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedType) ||
-      strippedType === "thpt"
-    ) {
-      return "THPT";
-    }
-  }
-
-  // 2) Chỉ đoán từ tiêu đề khi exam_type trống hoặc chưa xác định nhóm chuẩn.
-  const fromTitleSemester = detectSemesterOrSpecializedGroupServer(titleFolded);
-  if (fromTitleSemester) return fromTitleSemester;
-
-  const strippedType = stripSchoolNameNoiseForExamTaxonomy(typeFolded);
-  const strippedTitle = stripSchoolNameNoiseForExamTaxonomy(titleFolded);
-  if (
-    /\b(thi thu thpt|thi thu tn|tn thpt|thpt quoc gia|kscl)\b/.test(strippedTitle) ||
-    strippedTitle.includes("tot nghiep")
-  ) {
-    return "THPT";
-  }
-
-  return inferCanonicalExamTerm(strippedTitle, strippedType, inferredTerm);
+  return detectStrictGroupFromExamTypeField(foldExamTaxonomyText(rawType));
 }
 
 export function termOrderRank(term: CanonicalSchoolTerm): number {
@@ -426,7 +444,9 @@ export function matchesStrictLibraryFilter(params: {
   const fType = (params.filterExamType ?? "").trim();
   if (fType) {
     if (fType.startsWith("TERM:")) {
-      const wantedGroup = fType.slice(5).trim().toUpperCase();
+      const code = fType.slice(5).trim().toUpperCase();
+      const wantedGroup: CanonicalExamTypeGroup =
+        code === "UNCLASSIFIED" ? "unclassified" : (code as CanonicalExamTypeGroup);
       const rowGroup = canonicalExamTypeGroup(params.rowTitle, params.rowExamType, params.inferredTerm);
       if (rowGroup !== wantedGroup) return false;
     } else {
@@ -434,7 +454,7 @@ export function matchesStrictLibraryFilter(params: {
       if (!exactMatch) {
         const wantedGroup = canonicalExamTypeGroup("", fType);
         const rowGroup = canonicalExamTypeGroup(params.rowTitle, params.rowExamType, params.inferredTerm);
-        if (!wantedGroup || wantedGroup !== rowGroup) return false;
+        if (wantedGroup === "unclassified" || wantedGroup !== rowGroup) return false;
       }
     }
   }

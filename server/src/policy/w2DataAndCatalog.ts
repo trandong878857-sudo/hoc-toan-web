@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import {
   CANONICAL_EXAM_TYPE_LABEL_BY_GROUP,
   canonicalExamTypeGroup,
+  inferLegacyExamGroupFromTitleForRemediation,
   type CanonicalExamTypeGroup,
 } from "../uxExperienceRound2Service";
 import { cleanPublicExamTitle, VERIFIED_SGK_VIDEO_COUNTS } from "../showroomV2MigrationAndPreviews";
@@ -644,11 +645,11 @@ export function remediateWave2DataDb(
       const prevGrade = hasInferredGrade ? String(ex.inferred_grade ?? "") : "";
 
       const cleanedTitle = cleanPublicExamTitle(prevTitle);
-      const titleGroup = canonicalExamTypeGroup(cleanedTitle, "");
+      const titleGroup = inferLegacyExamGroupFromTitleForRemediation(cleanedTitle, "");
       const group: CanonicalExamTypeGroup =
         titleGroup === "GK1" || titleGroup === "HK1" || titleGroup === "GK2" || titleGroup === "HK2"
           ? titleGroup
-          : canonicalExamTypeGroup(cleanedTitle, prevType);
+          : inferLegacyExamGroupFromTitleForRemediation(cleanedTitle, prevType);
 
       let nextType = prevType;
       const prevTypeFold = prevType.toLowerCase();
@@ -730,11 +731,11 @@ export function remediateWave2DataDb(
           .all(cid);
         for (const it of items) {
           const checkTitle = `${String(it.title_override ?? "")} ${String(it.lib_title ?? "")}`.trim();
-          const titleGrp = canonicalExamTypeGroup(checkTitle, "");
+          const titleGrp = inferLegacyExamGroupFromTitleForRemediation(checkTitle, "");
           const grp =
             titleGrp === "GK1" || titleGrp === "HK1" || titleGrp === "GK2" || titleGrp === "HK2"
               ? titleGrp
-              : canonicalExamTypeGroup(checkTitle, String(it.lib_type ?? ""));
+              : inferLegacyExamGroupFromTitleForRemediation(checkTitle, String(it.lib_type ?? ""));
           if (grp === "GK1" || grp === "HK1" || grp === "GK2" || grp === "HK2") {
             unlinkedCourse22Cnt += 1;
             if (!dryRun) {
