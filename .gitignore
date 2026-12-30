@@ -32,3 +32,4 @@ GoogleService-Info.plist
 # Runtime secrets (owner hash, sessions, FCM) — never commit
 server/config/
 server/cache/
+*.tsbuildinfo*
