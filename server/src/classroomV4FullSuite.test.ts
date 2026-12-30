@@ -674,4 +674,59 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     adminDeleteLessonV4Blueprint(db, { courseId: hscaCourseId, lessonCode: "HSCA_LES_ADMIN_1TO1" });
     adminDeleteChapterV4(db, { courseId: hscaCourseId, chapterCode: "HSCA_CH_CUSTOM" });
   });
+
+  test("V4.1.1 Live Audit Hotfix: V-ACT đủ 3/3 chuyên đề, tự dọn bài mẫu V4.0 mồ côi trong bảng lessons, nạp đủ câu hỏi Bước 2 & Bước 3 cho mọi gói Luyện thi + Học thử Bài 1 & nén payload < 120 KB", () => {
+    const db = createTestV4Db();
+    ensureLessonStudyPlayerSchema(db);
+    ensureClassroomV4SchemaAndSeed(db);
+
+    const vactId = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'vact_2027'").get()?.course_id,
+    );
+    const vactBpCount = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(vactId)?.cnt ?? 0,
+    );
+    expect(vactBpCount).toBe(3);
+
+    // Giả lập 2 dòng bài mẫu V4.0 cũ mồ côi còn sót trong bảng `lessons` của khóa Toán 11
+    const g11Id = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_11_kntt'").get()?.course_id,
+    );
+    db.prepare("INSERT INTO lessons (course_id, title, position) VALUES (?, 'Bài mẫu V4.0 cũ mồ côi #1', 1)").run(g11Id);
+    db.prepare("INSERT INTO lessons (course_id, title, position) VALUES (?, 'Bài mẫu V4.0 cũ mồ côi #2', 2)").run(g11Id);
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+
+    const g11LessonsCnt = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ?").get(g11Id)?.cnt ?? 0,
+    );
+    expect(g11LessonsCnt).toBe(54);
+
+    // Kiểm tra Bước 2 & Bước 3 có đủ câu hỏi trên khóa TN THPT, H-SCA, V-ACT, Digital SAT và Toán 10 Bài 1 + Học thử Bài 1 chấm bài trực tiếp được
+    const svc = createLessonStudyPlayerActions(db);
+    for (const key of ["toan_10_kntt", "tn_thpt_2027", "vact_2027", "hsca_2027", "digital_sat_800"]) {
+      const cid = Number(
+        db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = ?").get(key)?.course_id,
+      );
+      const room: any = svc.getLessonStudyRoom({
+        courseId: cid,
+        freeTrialFirstLesson: true,
+      });
+      expect(room.locked).toBe(false);
+      expect(room.step2QuickCheck.total).toBeGreaterThanOrEqual(1);
+      expect(room.step3Exercises.totalCount).toBeGreaterThanOrEqual(4);
+      expect(JSON.stringify(room).length).toBeLessThan(120_000);
+
+      // Học sinh chưa mua khóa vẫn nộp thử câu đầu tiên ở Bài 1 Học thử thành công!
+      const firstEx = room.step3Exercises.items[0];
+      const attemptRes: any = svc.submitLessonExerciseAttempt({
+        courseId: cid,
+        lessonId: room.lessonMeta.lessonId,
+        questionId: firstEx.questionId,
+        sourceKind: firstEx.sourceKind,
+        actionKind: "submit",
+        answer: { choiceIndex: 0 },
+      });
+      expect(typeof attemptRes.correct).toBe("boolean");
+    }
+  });
 });

@@ -1282,6 +1282,56 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
       }
     }
 
+      // Dọn các dòng bài mẫu V4.0 mồ côi trong bảng `lessons` (chưa có câu hỏi riêng & không còn gắn với lesson_v4_blueprints nào)
+      // để Toán 11 đúng chuẩn 54 bài, Toán 12 đúng 32 bài, TN THPT đúng 9 Chủ đề, và Bài 1 Học thử trỏ đúng Bài 1 thật!
+      if (hasLessonsTable && fullChapters.length > 0) {
+        try {
+          const hasQuestionsTbl = tableExists(db, "questions");
+          const hasQuizAttemptsTbl = tableExists(db, "quiz_attempts");
+          const activeBpLessonIds = new Set<number>(
+            db
+              .prepare("SELECT lesson_id FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_id > 0")
+              .all(courseId)
+              .map((r: any) => Number(r.lesson_id)),
+          );
+          if (activeBpLessonIds.size > 0) {
+            const allCourseLessons = db
+              .prepare("SELECT id FROM lessons WHERE course_id = ?")
+              .all(courseId);
+            for (const row of allCourseLessons) {
+              const lid = Number(row.id);
+              if (activeBpLessonIds.has(lid)) continue;
+              const qCnt = hasQuestionsTbl
+                ? Number(db.prepare("SELECT COUNT(*) AS cnt FROM questions WHERE lesson_id = ?").get(lid)?.cnt ?? 0)
+                : 0;
+              const attCnt = hasQuizAttemptsTbl
+                ? Number(db.prepare("SELECT COUNT(*) AS cnt FROM quiz_attempts WHERE lesson_id = ?").get(lid)?.cnt ?? 0)
+                : 0;
+              if (qCnt === 0 && attCnt === 0) {
+                db.prepare("DELETE FROM lessons WHERE id = ?").run(lid);
+              }
+            }
+            // Đồng bộ lại position trên bảng `lessons` theo đúng thứ tự blueprints V4.1
+            const orderedBps = db
+              .prepare("SELECT lesson_id, position, title, video_url FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_id > 0 ORDER BY position ASC, id ASC")
+              .all(courseId);
+            orderedBps.forEach((bpRow: any, idx: number) => {
+              if (lCols.has("video_url") && bpRow.video_url) {
+                db.prepare("UPDATE lessons SET position = ?, video_url = CASE WHEN COALESCE(video_url, '') = '' THEN ? ELSE video_url END WHERE id = ?").run(
+                  idx + 1,
+                  String(bpRow.video_url),
+                  Number(bpRow.lesson_id),
+                );
+              } else {
+                db.prepare("UPDATE lessons SET position = ? WHERE id = ?").run(idx + 1, Number(bpRow.lesson_id));
+              }
+            });
+          }
+        } catch {
+          // ignore cleanup on minimal test schemas
+        }
+      }
+
     for (const st of seed.pacingStations) {
       db.prepare(`
         INSERT OR IGNORE INTO course_v4_pacing_stations (
@@ -1426,6 +1476,7 @@ export function getCourseV4StudyPayload(
     lessonId?: number | null;
     lessonTitle?: string | null;
     studentKey?: string;
+    compactForPlayer?: boolean;
   },
 ) {
   ensureClassroomV4SchemaAndSeed(db);
@@ -1557,7 +1608,13 @@ export function getCourseV4StudyPayload(
     countableLessonCount: countableBlueprints.length,
     totalLessonCount: blueprints.length,
     chapters,
-    blueprints,
+    blueprints: opts.compactForPlayer
+      ? blueprints.map((b) =>
+          activeBp && b.id === activeBp.id
+            ? b
+            : { ...b, tier1SgkSummary: '', dangList: [], mandatoryPack: [], scaffoldEssayTemplates: [], keyFormulasTex: [], sceneTimeline: [] },
+        )
+      : blueprints,
     activeBlueprint: activeBp,
     activeEssayTwins,
     contextualFormulaCards,

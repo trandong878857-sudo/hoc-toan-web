@@ -1421,6 +1421,49 @@ function loadLessonExercisesForTier(
     }
   }
 
+  // V4.1 1-to-1 Blueprint Sync:
+  // Nếu Admin đã tùy biến bài học trong Trạm Thiết Kế Khóa Học 1–1 (adminCustomized = true)
+  // HOẶC bài học thuộc các khóa Luyện thi / bài chưa gắn bank_lesson_id cũ (rawQuestions.length === 0),
+  // nạp trực tiếp gói câu hỏi 4 dạng từ `v4ActiveBp.mandatoryPack` vào Bước 3!
+  const v4Bp = (params as any).v4ActiveBp;
+  const v4Pack: any[] = Array.isArray(v4Bp?.mandatoryPack) ? v4Bp.mandatoryPack : [];
+  if (v4Pack.length > 0 && (Boolean(v4Bp?.adminCustomized) || rawQuestions.length === 0)) {
+    if (Boolean(v4Bp?.adminCustomized)) {
+      rawQuestions.length = 0;
+    }
+    const bpIdNum = Math.max(1, Number(v4Bp?.id ?? 1));
+    const candidateRows = v4Pack.map((q: any, idx: number) => {
+      const linkedBankId = Number(q.bankQuestionId ?? q.questionId ?? 0);
+      const syntheticId = linkedBankId > 0 ? linkedBankId : 900_000_000 + bpIdNum * 100 + idx;
+      const lvl = Number(q.level ?? 2);
+      return {
+        id: syntheticId,
+        question_type: String(q.questionType ?? "multiple_choice"),
+        level: lvl,
+        prompt_tex: String(q.promptTex ?? ""),
+        options_json: JSON.stringify(Array.isArray(q.options) ? q.options : []),
+        answer_tex: String(q.answerTex ?? ""),
+        explanation_tex: String(q.explanationTex ?? ""),
+        hint_tex: String(q.hintTex ?? ""),
+        video_url: String(q.videoUrl ?? ""),
+        _v4VideoUrl: String(q.videoUrl ?? ""),
+        _sourceKind: linkedBankId > 0 && !v4Bp?.adminCustomized ? "bank" : "v4_blueprint",
+        _isSbtItem: lvl >= 4,
+      };
+    });
+    const filteredForTier =
+      params.tier === "sbt"
+        ? candidateRows.filter((r) => r._isSbtItem)
+        : candidateRows.filter((r) => !r._isSbtItem && !params.quickCheckIds.has(Number(r.id)));
+    const chosenV4Rows =
+      filteredForTier.length > 0
+        ? filteredForTier
+        : params.tier === "sgk"
+          ? candidateRows
+          : candidateRows.slice(-Math.min(3, candidateRows.length));
+    rawQuestions.push(...chosenV4Rows);
+  }
+
   // Also include course-specific questions attached directly to lessons table if bank_questions empty
   if (
     params.tier === "sgk" &&
@@ -1499,9 +1542,15 @@ function enrichQuestionForClient(
         .get(qId) ?? null;
   }
 
-  // Solution video lookup (direct OR inherited via parent_question_id!)
+  // Solution video lookup (direct V4 blueprint videoUrl OR bank solution_videos!)
   let solutionVideo: { id: number; title: string; videoUrl: string } | null = null;
-  if (sourceKind === "bank" && tableExists(db, "solution_videos")) {
+  if (qRow._v4VideoUrl && String(qRow._v4VideoUrl).trim()) {
+    solutionVideo = {
+      id: qId,
+      title: "Video thầy chữa chi tiết",
+      videoUrl: String(qRow._v4VideoUrl).trim(),
+    };
+  } else if (sourceKind === "bank" && tableExists(db, "solution_videos")) {
     const svCols = getTableColumns(db, "solution_videos");
     if (svCols.has("bank_question_id")) {
       const parentId = qRow.parent_question_id ? Number(qRow.parent_question_id) : null;
@@ -1816,6 +1865,7 @@ export function createLessonStudyPlayerActions(
             "",
         ),
         studentKey: auth.studentKey,
+        compactForPlayer: true,
       });
       const v4ActiveBp = v4Payload.activeBlueprint;
 
@@ -1884,8 +1934,24 @@ export function createLessonStudyPlayerActions(
           : safeJsonParse<string[]>(ctx.studyAsset?.key_formulas_json, [])
       ).map((f) => scrubBannedMathTokens(f));
 
-      // Step 2: Quick Check (2-3 concept cards)
+      // Step 2: Quick Check (2-3 concept cards; fallback sang câu MC của v4ActiveBp nếu chưa có thẻ sẵn)
       const quickDeckFull = buildQuickCheckDeck(db, ctx);
+      if (quickDeckFull.length === 0 && Array.isArray(v4ActiveBp?.mandatoryPack)) {
+        const mcFromBp = v4ActiveBp.mandatoryPack.filter(
+          (q: any) => q.questionType === "multiple_choice" && Array.isArray(q.options) && q.options.length >= 2,
+        );
+        mcFromBp.slice(0, 2).forEach((q: any, idx: number) => {
+          quickDeckFull.push({
+            id: `v4qc_${v4ActiveBp.id}_${idx}`,
+            source: "v4_blueprint",
+            promptTex: scrubBannedMathTokens(String(q.promptTex ?? "")),
+            options: q.options.map((o: any) => stripLeadingChoicePrefix(String(o ?? ""), false)),
+            correctIndex: parseMultipleChoiceIndex(String(q.answerTex ?? "A")),
+            formulaTex: "",
+            tipTex: scrubBannedMathTokens(String(q.explanationTex ?? q.hintTex ?? "")),
+          } as any);
+        });
+      }
       const quickCheckUsedBankIds = new Set<number>();
       for (const qc of quickDeckFull) {
         if (qc.id.startsWith("bq_")) {
@@ -1921,7 +1987,8 @@ export function createLessonStudyPlayerActions(
         tier,
         enrolledTier: enrollInfo.enrolledTier,
         quickCheckIds: quickCheckUsedBankIds,
-      });
+        v4ActiveBp,
+      } as any);
 
       const exercises = exBundle.items.map((q, idx) =>
         enrichQuestionForClient(
@@ -2219,19 +2286,25 @@ export function createLessonStudyPlayerActions(
     }) {
       boot();
       const quickAuth = resolveLearnerAuth(db, input);
-      if (!quickAuth.authenticated && !quickAuth.isTeacherPreview) {
+      const courseId = Number(input.courseId ?? 0);
+      const lessonId = Number(input.lessonId);
+      const v4ForQc = courseId > 0
+        ? getCourseV4StudyPayload(db, { courseId, lessonId, studentKey: quickAuth.studentKey, compactForPlayer: true })
+        : null;
+      const isFreePreviewLessonQc = Boolean(
+        v4ForQc?.activeBlueprint?.isFreePreview || v4ForQc?.activeBlueprint?.position === 1,
+      );
+      if (!quickAuth.authenticated && !quickAuth.isTeacherPreview && !isFreePreviewLessonQc) {
         throw new Error("Hãy đăng nhập tài khoản học sinh để làm phần Chốt nhanh lý thuyết.");
       }
-      if (Number(input.courseId ?? 0) > 0) {
-        const enrollInfo = resolveCourseEnrollmentTier(db, Number(input.courseId), quickAuth);
+      if (courseId > 0 && !isFreePreviewLessonQc) {
+        const enrollInfo = resolveCourseEnrollmentTier(db, courseId, quickAuth);
         if (enrollInfo.locked) {
           throw new Error("Khóa học này cần kích hoạt trước khi vào Phòng học 4 bước.");
         }
       }
-      const courseId = Number(input.courseId ?? 0);
-      const lessonId = Number(input.lessonId);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
-      const auth = resolveLearnerAuth(db, input);
+      const auth = quickAuth;
 
       const ctx = matchLessonContext(db, {
         courseId,
@@ -2239,6 +2312,23 @@ export function createLessonStudyPlayerActions(
         bankLessonId: input.bankLessonId,
       });
       const deck = buildQuickCheckDeck(db, ctx);
+      if (deck.length === 0 && Array.isArray(v4ForQc?.activeBlueprint?.mandatoryPack)) {
+        const bp = v4ForQc!.activeBlueprint!;
+        bp.mandatoryPack
+          .filter((q: any) => q.questionType === "multiple_choice" && Array.isArray(q.options) && q.options.length >= 2)
+          .slice(0, 2)
+          .forEach((q: any, idx: number) => {
+            deck.push({
+              id: `v4qc_${bp.id}_${idx}`,
+              source: "v4_blueprint",
+              promptTex: scrubBannedMathTokens(String(q.promptTex ?? "")),
+              options: q.options.map((o: any) => stripLeadingChoicePrefix(String(o ?? ""), false)),
+              correctIndex: parseMultipleChoiceIndex(String(q.answerTex ?? "A")),
+              formulaTex: "",
+              tipTex: scrubBannedMathTokens(String(q.explanationTex ?? q.hintTex ?? "")),
+            } as any);
+          });
+      }
       const answers = input.answers ?? {};
 
       let score = 0;
@@ -2327,7 +2417,7 @@ export function createLessonStudyPlayerActions(
       bankLessonId?: number;
       tier?: LessonTier;
       questionId: number;
-      sourceKind?: "bank" | "course";
+      sourceKind?: "bank" | "course" | "v4_blueprint";
       isTwin?: boolean;
       baseQuestionId?: number;
       actionKind: "submit" | "peek_solution";
@@ -2349,19 +2439,53 @@ export function createLessonStudyPlayerActions(
       const lessonId = Number(input.lessonId);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
       const auth = resolveLearnerAuth(db, input);
-      if (!auth.authenticated && !auth.isTeacherPreview) {
+      const v4ForEx = courseId > 0
+        ? getCourseV4StudyPayload(db, { courseId, lessonId, studentKey: auth.studentKey, compactForPlayer: true })
+        : null;
+      const isFreePreviewLessonEx = Boolean(
+        v4ForEx?.activeBlueprint?.isFreePreview || v4ForEx?.activeBlueprint?.position === 1,
+      );
+      if (!auth.authenticated && !auth.isTeacherPreview && !isFreePreviewLessonEx) {
         throw new Error("Hãy đăng nhập tài khoản học sinh để làm bài tập và xem lời giải.");
       }
-      if (courseId > 0) {
+      if (courseId > 0 && !isFreePreviewLessonEx) {
         const enrollInfo = resolveCourseEnrollmentTier(db, courseId, auth);
         if (enrollInfo.locked) {
           throw new Error("Khóa học này cần kích hoạt trước khi làm bài tập.");
         }
       }
       const qId = Number(input.questionId);
-      const sourceKind = input.sourceKind === "course" ? "course" : "bank";
+      const sourceKind =
+        (input.sourceKind as string) === "v4_blueprint"
+          ? "v4_blueprint"
+          : input.sourceKind === "course"
+            ? "course"
+            : "bank";
 
       let qRow: any | null = null;
+      if ((sourceKind === "v4_blueprint" || qId >= 900_000_000 || v4ForEx?.activeBlueprint?.adminCustomized) && v4ForEx?.activeBlueprint) {
+        const bp = v4ForEx.activeBlueprint;
+        const bpIdNum = Math.max(1, Number(bp.id ?? 1));
+        const matchedIdx = (bp.mandatoryPack ?? []).findIndex((q: any, idx: number) => {
+          const linkedBankId = Number(q.bankQuestionId ?? q.questionId ?? 0);
+          const synId = linkedBankId > 0 ? linkedBankId : 900_000_000 + bpIdNum * 100 + idx;
+          return synId === qId;
+        });
+        if (matchedIdx >= 0) {
+          const mq = bp.mandatoryPack[matchedIdx];
+          qRow = {
+            id: qId,
+            question_type: String(mq.questionType ?? "multiple_choice"),
+            level: Number(mq.level ?? 2),
+            prompt_tex: String(mq.promptTex ?? ""),
+            options_json: JSON.stringify(Array.isArray(mq.options) ? mq.options : []),
+            answer_tex: String(mq.answerTex ?? ""),
+            explanation_tex: String(mq.explanationTex ?? ""),
+            hint_tex: String(mq.hintTex ?? ""),
+          };
+        }
+      }
+      if (!qRow)
       if (sourceKind === "bank" && tableExists(db, "bank_questions")) {
         qRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(qId);
         if (qRow && !auth.isTeacherPreview) {
