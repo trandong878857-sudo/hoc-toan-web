@@ -1,3 +1,4 @@
+import { checkStructuralCsrfK1 } from "./standalone/staffAuthW2";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -1026,5 +1027,94 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     expect(adminPanelsSrc).toContain("v4-toggle-essay-mode");
     expect(mobLspSrc).toContain("essayModeEnabled");
     expect(mobStoreFlag).toContain("MOBILE_HIDE_COMMERCE = true");
+  });
+
+  test("V4.3.2 Mobile & Tab 4 Regression: x-hghd-client qua cổng CSRF, tự đồng bộ gói 39k theo email/đơn hàng lên Vùng 1 & chặn tuyệt đối rò video CK1 Toán 11 sang bài khác", () => {
+    // 1) APK Galaxy Tab 4 gửi x-hghd-client (chưa có x-request-id) vẫn qua cổng CSRF 200 OK
+    const fakeReq = new Request("https://hocgihocdi.online/actions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-hghd-client": "mobile-android-v4",
+      },
+      body: JSON.stringify({ action: "getClassroomLobbyV4", args: {} }),
+    });
+    const csrfRes = checkStructuralCsrfK1({
+      req: fakeReq,
+      url: new URL("https://hocgihocdi.online/actions"),
+      ip: "127.0.0.1",
+      sqlite: null,
+    });
+    expect(csrfRes.ok).toBe(true);
+
+    // 2) Học sinh mua gói 39k qua email trên Web (lưu trong orders/tripwire_credits) -> mở thẻ Trên lớp trên Tab 4 phải thấy ngay trong zone1ActiveCourses
+    const db = createTestV4Db();
+    ensureClassroomV4SchemaAndSeed(db);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS students (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        email TEXT,
+        grade TEXT DEFAULT '12'
+      );
+      CREATE TABLE IF NOT EXISTS course_enrollments (
+        student_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        UNIQUE(student_id, course_id)
+      );
+      CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        learner_email TEXT,
+        status TEXT NOT NULL DEFAULT 'paid'
+      );
+    `);
+    const twId = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tripwire_39k'").get()?.course_id,
+    );
+    const stuInfo = db
+      .prepare("INSERT INTO students (name, email, grade) VALUES ('HS Tab 4', 'tab4buyer@gmail.com', '12')")
+      .run();
+    const stuId = Number(stuInfo.lastInsertRowid);
+    db.prepare("INSERT INTO orders (course_id, learner_email, status) VALUES (?, '  TAB4BUYER@gmail.com ', 'paid')").run(
+      twId,
+    );
+
+    const lobbyAfter39k = getClassroomTwoZoneLobbyV4(db, { studentId: stuId, enrolledCourseIds: [] });
+    expect(lobbyAfter39k.zone1ActiveCourses.some((c: any) => Number(c.courseId) === twId)).toBe(true);
+
+    // 3) Dù trong solution_videos có video mới nhất là 'CK1 Toán 11 THPT Tây Ninh', Phòng Focus Mode Toán 12 / V-ACT tuyệt đối KHÔNG BAO GIỜ lấy nhầm video đó!
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS solution_videos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        kind TEXT DEFAULT 'solution',
+        track TEXT DEFAULT '',
+        visibility TEXT DEFAULT 'public',
+        video_url TEXT,
+        video_blob_key TEXT,
+        bank_lesson_id INTEGER,
+        bank_question_id INTEGER
+      );
+    `);
+    db.prepare(
+      "INSERT INTO solution_videos (title, kind, track, visibility, video_url, video_blob_key) VALUES ('CK1 Toán 11 THPT Tây Ninh - Đề số 1', 'solution', 'Toán 11', 'public', NULL, 'videos/ck1_t11_tayninh.mp4')",
+    ).run();
+
+    const g12Id = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_12_kntt'").get()?.course_id,
+    );
+    const vactId = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'vact_2027'").get()?.course_id,
+    );
+    const svc = createLessonStudyPlayerActions(db);
+    const g12Room: any = svc.getLessonStudyRoom({ courseId: g12Id, freeTrialFirstLesson: true });
+    const vactRoom: any = svc.getLessonStudyRoom({ courseId: vactId, freeTrialFirstLesson: true });
+
+    const g12Titles = (g12Room.step1Lecture.relatedVideos ?? []).map((v: any) => String(v.title));
+    const vactTitles = (vactRoom.step1Lecture.relatedVideos ?? []).map((v: any) => String(v.title));
+    expect(g12Titles.some((t: string) => t.includes("CK1 Toán 11"))).toBe(false);
+    expect(vactTitles.some((t: string) => t.includes("CK1 Toán 11"))).toBe(false);
+    expect(vactRoom.step1Lecture.videoUrl).toContain("1LFZkhoWinsvhkfYm6YcqyVS7X2Aw0Hqw");
   });
 });

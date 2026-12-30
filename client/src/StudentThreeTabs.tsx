@@ -1,3 +1,4 @@
+import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { ShowroomQuickCheckoutModalV34, invalidateAllEnrollmentAndClassroomQueriesV43, type V34CheckoutTarget } from "./CheckoutSepayV34";
 /* UX_R2_REVIEW_OTHER_SCHOOLS_HINT */
 import { useEffect, useMemo, useState } from "react";
@@ -686,6 +687,17 @@ export function StudentClassroomTab({
   const [activationCode, setActivationCode] = useState("");
   const [activationCourseId, setActivationCourseId] = useState<number>(courses[0]?.id ?? 0);
   const [quickCheckoutTarget, setQuickCheckoutTarget] = useState<V34CheckoutTarget | null>(null);
+  useEffect(() => {
+    if (!quickCheckoutTarget) return;
+    const onPop = () => {
+      const cur = readHistoryDetail();
+      if (!cur || cur.kind !== "student-checkout-modal") {
+        setQuickCheckoutTarget(null);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [quickCheckoutTarget]);
 
   useEffect(() => {
     if (!activationCourseId && courses[0]?.id) setActivationCourseId(courses[0].id);
@@ -868,6 +880,7 @@ export function StudentClassroomTab({
           const price = Number(cardMeta?.returningPriceVnd ?? cardMeta?.priceVnd ?? matchedCourse?.priceVnd ?? 0);
           const gradeDigits = String(data.profile?.grade || cardMeta?.grade || matchedCourse?.grade || "12").match(/10|11|12/)?.[0] ?? "12";
           if (price > 0) {
+            pushHistoryDetail({ kind: "student-checkout-modal", id: cid });
             setQuickCheckoutTarget({
               targetKind: "course",
               targetId: cid,
@@ -893,7 +906,12 @@ export function StudentClassroomTab({
           preferInlineQr
           accessCode={accessCode}
           sessionToken={sessionToken}
-          onClose={() => setQuickCheckoutTarget(null)}
+          onClose={() => {
+            const cid = quickCheckoutTarget.targetId;
+            if (!closeHistoryDetail({ kind: "student-checkout-modal", id: cid })) {
+              setQuickCheckoutTarget(null);
+            }
+          }}
           onUnlocked={async (_tok, unlockedCid) => {
             const destCid = unlockedCid || quickCheckoutTarget.targetId;
             setQuickCheckoutTarget(null);

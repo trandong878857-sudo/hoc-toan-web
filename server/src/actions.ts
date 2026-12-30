@@ -366,6 +366,7 @@ import {
   evaluateScaffoldEssayStepV4,
   generateDynamicScaffoldEssayBySeedV4,
   getClassroomTwoZoneLobbyV4,
+  reconcileAndCollectEnrolledCourseIdsV432,
   getCourseV4StudyPayload,
   getStoreSafePaymentConfigV4,
   reportQuestionErrorV4,
@@ -13810,8 +13811,15 @@ export const Actions = {
     async handler(ctx, args) {
       const student = await studentByCreds(ctx, args);
       const db = ctx.db<typeof schema>();
+      const rawDb = (db as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } }).$client
+        ?? (db as unknown as { session?: { client?: SqliteDbLike } }).session?.client;
       const rows = await db.select({ courseId: schema.courseEnrollments.courseId }).from(schema.courseEnrollments).where(eq(schema.courseEnrollments.studentId, student.id));
-      return { courseIds: rows.map((row) => row.courseId) };
+      const baseIds = rows.map((row) => row.courseId);
+      if (rawDb) {
+        const reconciled = reconcileAndCollectEnrolledCourseIdsV432(rawDb, student.id, baseIds);
+        return { courseIds: reconciled };
+      }
+      return { courseIds: baseIds };
     },
   }),
 

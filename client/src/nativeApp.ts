@@ -1,10 +1,4 @@
 // Nhận diện app native iOS/Android (Capacitor) so với web trên trình duyệt.
-// Dùng để ẩn mua bán trên bản native: quy tắc store bắt bán hàng số trong
-// app phải qua hệ thống thanh toán của Apple/Google; app này bán khóa bằng
-// chuyển khoản + mã kích hoạt do giáo viên cấp, nên bản native CHỈ giữ ô
-// nhập mã kích hoạt, ẩn hết giá/hướng dẫn thanh toán/link mua.
-// Web (platform "web") giữ nguyên 100% — mọi chỗ dùng helper này đều có
-// nhánh else giữ nội dung web cũ.
 import { Capacitor } from "@capacitor/core";
 
 export type AppPlatform = "ios" | "android" | "web";
@@ -22,9 +16,25 @@ export function nativePlatform(): AppPlatform {
 
 /**
  * true khi chạy trong app native iOS/Android (không phải trình duyệt).
- * Nhận platform làm tham số để test được logic ẩn/hiện mà không cần mock
- * Capacitor; gọi không tham số thì đọc platform thật.
  */
 export function isNativeApp(platform: AppPlatform = nativePlatform()): boolean {
   return platform !== "web";
+}
+
+/**
+ * V4.3.2: Trên trình duyệt Web (Safari iOS / Chrome Android / Desktop), trình duyệt đã có sẵn
+ * nút Quay lại (<) và cử chỉ vuốt cạnh trái của hệ thống => ẩn các nút "← Sảnh" / "← Quay lại"
+ * trùng lặp trong giao diện và thống nhất dùng 100% nút Quay lại của hệ thống/trình duyệt.
+ * Chỉ giữ nút Quay lại nội bộ khi chạy trong Native App hoặc PWA cài ra màn hình chính (standalone, không có thanh Safari).
+ */
+export function shouldShowInAppBackButton(): boolean {
+  if (isNativeApp()) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    const standaloneMedia = window.matchMedia?.("(display-mode: standalone)")?.matches === true;
+    const iosStandalone = Boolean((window.navigator as any)?.standalone === true);
+    return standaloneMedia || iosStandalone;
+  } catch {
+    return false;
+  }
 }

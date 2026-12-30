@@ -57,7 +57,7 @@ import {
 } from "./SiteBlocks";
 import LearningTree, { courseGradeCode } from "./LearningTree";
 import { resolveBuyPanelState } from "./buyFlow";
-import { isNativeApp } from "./nativeApp";
+import { isNativeApp, shouldShowInAppBackButton } from "./nativeApp";
 import { QrCodeImage } from "./QrCode";
 import { registerStudentPushToken } from "./pushNotifications";
 import { MAX_VIDEO_BYTES, uploadVideoFile, VIDEO_FORMAT_MESSAGE, VIDEO_TOO_BIG_MESSAGE } from "./videoUpload";
@@ -2620,6 +2620,16 @@ function LearnerCourse({
   const [lessonId, setLessonId] = useState<number | null>(initialLessonId ?? null);
   const [focusSubView, setFocusSubView] = useState<"lessons" | "exam_slots">("lessons");
   useEffect(() => {
+    if (focusSubView !== "exam_slots") return;
+    pushHistoryDetail({ kind: "student-focus-sublayer", id: courseId, subKey: "exam_slots" });
+    const onPopExam = () => {
+      const cur = readHistoryDetail();
+      if (cur?.subKey !== "exam_slots") setFocusSubView("lessons");
+    };
+    window.addEventListener("popstate", onPopExam);
+    return () => window.removeEventListener("popstate", onPopExam);
+  }, [focusSubView, courseId]);
+  useEffect(() => {
     setFocusSubView("lessons");
     setLessonId(initialLessonId ?? null);
   }, [courseId, initialLessonId]);
@@ -2714,9 +2724,11 @@ function LearnerCourse({
   return <section className={`learner-course${embeddedInStudentShell ? " is-embedded" : ""}${isUnlockedClassroom ? " is-classroom" : ""}`}>
     {isUnlockedClassroom && isExamOrTripwire ? (
       <header className="learner-classroom-bar" aria-label="Thanh tiêu đề phòng học">
-        <button type="button" className="secondary learner-back-btn" onClick={onBack}>
-          ← Quay lại
-        </button>
+        {shouldShowInAppBackButton() ? (
+          <button type="button" className="secondary learner-back-btn" onClick={onBack}>
+            ← Quay lại
+          </button>
+        ) : null}
         <div className="learner-classroom-title-wrap">
           <span className="learner-classroom-grade">
             {normalizePublicText(course.grade)}
@@ -2728,7 +2740,9 @@ function LearnerCourse({
       </header>
     ) : (
       <>
-        <FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton>
+        {shouldShowInAppBackButton() ? (
+          <FloatingBackButton onClick={onBack}>← Quay lại</FloatingBackButton>
+        ) : null}
         <header className="learner-hero">
           <div>
             <span>{normalizePublicText(course.grade)}{course.status === "published" && building && videoLessonCount > 0 ? ` · Đang cập nhật — ${videoLessonCount}/${lessons.length} bài có video` : ""}</span>
@@ -4538,6 +4552,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     setJoinClassPanelOpen(false);
     clearStaleTrialParam();
     syncStudentSectionUrl("classroom");
+    pushHistoryDetail({ kind: "student-embedded-course", id: courseId, lessonId: lessonId ?? null, subKey: mode ?? "study" });
     setEmbeddedCourse((prev) => ({
       courseId,
       lessonId: lessonId ?? null,
@@ -4549,6 +4564,10 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   };
   const closeCourseInsideShell = () => {
     clearStaleTrialParam();
+    const activeCid = embeddedCourse?.courseId ?? null;
+    if (activeCid !== null && closeHistoryDetail({ kind: "student-embedded-course", id: activeCid })) {
+      return;
+    }
     setEmbeddedCourse(null);
     onClearInitialCourse?.();
   };
@@ -4611,6 +4630,33 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     if (audience === "teacher" || initialAudience === "teacher") return;
     try { window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, ""); } catch { /* giữ trong phiên */ }
     const onPopState = (event: PopStateEvent) => {
+      const detail = readHistoryDetail(event.state);
+      if (detail?.kind === "student-focus-sublayer") {
+        // Đang lùi trong lớp con của Phòng học Focus Mode: giữ nguyên embeddedCourse
+        return;
+      }
+      if (detail?.kind === "student-embedded-course") {
+        setSection("classroom");
+        setEmbeddedCourse((prev) =>
+          prev && prev.courseId === detail.id
+            ? prev
+            : {
+                courseId: detail.id,
+                lessonId: detail.lessonId ?? null,
+                mode: (detail.subKey as "study" | "trial" | "checkout") || "study",
+                nonce: (prev?.nonce ?? 0) + 1,
+              },
+        );
+        return;
+      }
+      if (detail?.kind === "student-checkout-modal") {
+        return;
+      }
+      // Khi lùi từ Phòng học Focus Mode về Sảnh Trên lớp (state không còn detail student-embedded-course):
+      clearStaleTrialParam();
+      setEmbeddedCourse(null);
+      onClearInitialCourse?.();
+      setProfilePanelOpen(false);
       const fromState = normalizeStudentSection((event.state as { studentSection?: unknown } | null)?.studentSection);
       if (fromState) { pickSection(fromState, false); return; }
       const fromPath = studentSectionForPath(window.location.pathname);
@@ -4814,7 +4860,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const savedVideosList = (videoListNav.data?.items ?? []).filter((v) => v.cardKind === "solution_video" && savedVideoIds.has(v.id));
   const recentScoresRail = [...data.scores].sort((a, b) => b.takenOn.localeCompare(a.takenOn)).slice(0, 5);
 
-  return <div className="student-shell">
+  return <div className="student-shell" data-immersive-mobile={section === "video" || (section === "classroom" && Boolean(embeddedCourse)) ? "true" : undefined}>
     <div className="narrow-avatar-bar"><button type="button" className="narrow-avatar-launch" aria-haspopup="dialog" aria-label={`Mở panel hồ sơ của ${data.student.name}`} onClick={() => { if (!profileFormOpen) setProfilePanelOpen(true); }}><span className="student-avatar-halo" aria-hidden="true" /><TrangNguyenAvatar size={48} name={data.student.name} fallbackInitials="HS" /></button></div>
     <div className="student-layout">
       <nav className="student-nav student-nav-three" aria-label="5 mục học tập chính">

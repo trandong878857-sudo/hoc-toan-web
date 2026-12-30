@@ -1,3 +1,4 @@
+import { shouldShowInAppBackButton } from "./nativeApp";
 // Hệ thống Giao diện Phòng học Focus Mode V4.0, Ngăn kéo Sổ tay Công thức 48 trang,
 // Tự luận 3 Chốt Bước 0đ API (Sinh Song sinh Đổi số 1–1 theo Seed), Nút Báo đề/đáp án sai
 // và Sảnh Trên lớp 2 Vùng (Mở cho cả học sinh mới 0 khóa lẫn học sinh đã mua >= 1 khóa).
@@ -108,9 +109,10 @@ export function FocusModeTopBarV4({
         boxShadow: "0 4px 14px rgba(15, 36, 29, 0.16)",
       }}
     >
-      {/* TRÁI: Thoát nhanh về Sảnh */}
+      {/* TRÁI: Trên trình duyệt Web thống nhất dùng nút Quay lại (<) của hệ thống/trình duyệt; chỉ hiện nút nội bộ khi chạy App/PWA không thanh trình duyệt */}
+      {onExitFocusMode && shouldShowInAppBackButton() ? (
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-        {onExitFocusMode ? (
+        {(
           <button
             type="button"
             onClick={onExitFocusMode}
@@ -132,8 +134,9 @@ export function FocusModeTopBarV4({
           >
             ← Sảnh
           </button>
-        ) : null}
+        )}
       </div>
+      ) : null}
 
       {/* GIỮA: Tên bài học 1 dòng gọn — bấm mở nhanh Menu chọn bài */}
       <button

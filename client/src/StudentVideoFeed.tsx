@@ -1,3 +1,4 @@
+import { PinchZoomVideoBox } from "./PinchZoomVideoBox";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
@@ -482,7 +483,7 @@ function VideoSlideCard({
               </button>
             </div>
           ) : (
-            <div className="video-feed-video-wrap" onClick={handleTapStage}>
+            <PinchZoomVideoBox className="video-feed-video-wrap" onSingleTap={handleTapStage}>
               <video
                 ref={videoRef}
                 key={`${item.key}-${effectiveVideoUrl}`}
@@ -502,7 +503,7 @@ function VideoSlideCard({
               {pausedByUser ? (
                 <div className="video-feed-play-indicator" aria-hidden="true">▶</div>
               ) : null}
-            </div>
+            </PinchZoomVideoBox>
           )}
         </div>
 

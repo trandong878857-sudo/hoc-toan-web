@@ -946,7 +946,8 @@ export function checkStructuralCsrfK1(opts: {
     const contentType = (opts.req.headers.get("content-type") ?? "").trim().toLowerCase();
     const xRequestId = (opts.req.headers.get("x-request-id") ?? "").trim();
     const xRequestedWith = (opts.req.headers.get("x-requested-with") ?? "").trim();
-    const hasCustomHeader = xRequestId.length > 0 || xRequestedWith.length > 0;
+    const xHghdClient = (opts.req.headers.get("x-hghd-client") ?? "").trim();
+    const hasCustomHeader = xRequestId.length > 0 || xRequestedWith.length > 0 || xHghdClient.length > 0;
 
     const isMultipartShuffleUpload =
       pathname === "/api/docx-shuffle/analyze" ||

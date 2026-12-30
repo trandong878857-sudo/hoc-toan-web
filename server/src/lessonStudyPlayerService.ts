@@ -2164,27 +2164,52 @@ export function createLessonStudyPlayerActions(
             }
           }
 
-          // Ưu tiên D: Fallback an toàn trong cùng khối lớp để Phòng Focus Mode luôn có video phát mượt HTTP 206
-          if (found.length === 0 && hasBankQ && tableExists(db, "bank_questions")) {
+          // Ưu tiên A0: Video chữa trực tiếp các câu hỏi (bank_question_id) có trong mandatoryPack của bài học này
+          if (found.length < 5 && hasBankQ && Array.isArray(v4ActiveBp?.mandatoryPack)) {
+            const bpQids = v4ActiveBp.mandatoryPack
+              .map((q: any) => Number(q?.bankQuestionId ?? q?.id ?? 0))
+              .filter((n: number) => Number.isFinite(n) && n > 0);
+            if (bpQids.length > 0) {
+              const ph = bpQids.map(() => "?").join(", ");
+              const packVidRows = db
+                .prepare(
+                  `SELECT ${blobSelCols}
+                   FROM solution_videos sv
+                   WHERE sv.bank_question_id IN (${ph})
+                     AND ${mediaWhere} ${visWhere}
+                   ORDER BY sv.id DESC LIMIT 5`,
+                )
+                .all(...bpQids);
+              pushRows(packVidRows);
+            }
+          }
+
+          // Ưu tiên D: CHỈ khi bài học chưa có Video Lý thuyết chính riêng (v4ActiveBp.videoUrl) thì mới lấy đúng 1 video mẫu CÙNG KHỐI LỚP
+          // (TUYỆT ĐỐI cấm lấy video đề ôn CK1/CK2/GK1/GK2/THPT của trường và TUYỆT ĐỐI xóa bỏ fallback toàn cục khác khối lớp!)
+          const hasDedicatedBlueprintVideo = Boolean(
+            normalizeAndVerifyDirectVideoUrl(v4ActiveBp?.videoUrl) ||
+              normalizeAndVerifyDirectVideoUrl(ctx.activeCourseLesson?.video_url) ||
+              normalizeAndVerifyDirectVideoUrl(ctx.activeCourseLesson?.videoUrl),
+          );
+          if (found.length === 0 && !hasDedicatedBlueprintVideo && hasBankQ && tableExists(db, "bank_questions")) {
             const gradeFallbackRows = db
               .prepare(
                 `SELECT ${blobSelCols}
                  FROM solution_videos sv
                  JOIN bank_questions bq ON bq.id = sv.bank_question_id
                  WHERE bq.grade IN (?, ?)
+                   AND COALESCE(sv.title, '') NOT LIKE '%CK1%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%CK2%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%GK1%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%GK2%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%Cuối kỳ%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%Giữa kỳ%'
+                   AND COALESCE(sv.title, '') NOT LIKE '%THPT %'
                    AND ${mediaWhere} ${visWhere}
-                 ORDER BY sv.id DESC LIMIT 3`,
+                 ORDER BY sv.id DESC LIMIT 1`,
               )
               .all(gradeLabelExact, String(gradeNum));
             pushRows(gradeFallbackRows);
-          }
-          if (found.length === 0) {
-            const anyPublicRows = db
-              .prepare(
-                `SELECT ${blobSelCols} FROM solution_videos sv WHERE ${mediaWhere} ${visWhere} ORDER BY sv.id DESC LIMIT 2`,
-              )
-              .all();
-            pushRows(anyPublicRows);
           }
         } catch {
           // ignore fallback query issues on minimal test schemas
@@ -2192,7 +2217,7 @@ export function createLessonStudyPlayerActions(
         return found;
       };
 
-      const matchedLessonVideos = resolveMatchedRealVideosForLesson();
+      const rawMatchedLessonVideos = resolveMatchedRealVideosForLesson();
       const verifiedAdminBpVideo = normalizeAndVerifyDirectVideoUrl(v4ActiveBp?.videoUrl);
       const verifiedCourseLessonVideo =
         normalizeAndVerifyDirectVideoUrl(ctx.activeCourseLesson?.video_url) ||
@@ -2202,10 +2227,22 @@ export function createLessonStudyPlayerActions(
         : normalizeAndVerifyDirectVideoUrl(ctx.lectureVideoRow?.video_url);
       const verifiedAssetVideo = normalizeAndVerifyDirectVideoUrl(ctx.studyAsset?.video_url);
 
+      const primaryLectureUrl = String(
+        verifiedAdminBpVideo || verifiedCourseLessonVideo || verifiedLectureRowVideo || "",
+      );
+      const matchedLessonVideos = primaryLectureUrl
+        ? [
+            {
+              id: -1,
+              title: `Bài giảng chính: ${scrubBannedMathTokens(String(v4ActiveBp?.title ?? ctx.activeCourseLesson?.title ?? "Lý thuyết trọng tâm"))}`,
+              videoUrl: primaryLectureUrl,
+            },
+            ...rawMatchedLessonVideos.filter((v) => v.videoUrl && v.videoUrl !== primaryLectureUrl),
+          ]
+        : rawMatchedLessonVideos;
+
       const videoUrl = String(
-        verifiedAdminBpVideo ||
-          verifiedCourseLessonVideo ||
-          verifiedLectureRowVideo ||
+        primaryLectureUrl ||
           matchedLessonVideos[0]?.videoUrl ||
           verifiedAssetVideo ||
           ""

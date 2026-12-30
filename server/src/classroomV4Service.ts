@@ -1937,6 +1937,163 @@ function formatPersonalizedAudienceBadgeV42(
   };
 }
 
+export function reconcileAndCollectEnrolledCourseIdsV432(
+  db: SqliteDbLike,
+  studentId: number | null | undefined,
+  extraCourseIds?: number[],
+): number[] {
+  const enrolledSet = new Set<number>(
+    (extraCourseIds ?? []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0),
+  );
+  if (!studentId || studentId <= 0) return Array.from(enrolledSet);
+
+  try {
+    if (tableExists(db, "course_enrollments")) {
+      const eRows = db
+        .prepare("SELECT course_id FROM course_enrollments WHERE student_id = ?")
+        .all(studentId);
+      for (const r of eRows) {
+        if (Number(r.course_id) > 0) enrolledSet.add(Number(r.course_id));
+      }
+    }
+
+    let cleanEmail = "";
+    if (tableExists(db, "students")) {
+      const sCols = getCols(db, "students");
+      if (sCols.has("email")) {
+        const stu: any = db.prepare("SELECT email FROM students WHERE id = ? LIMIT 1").get(studentId);
+        cleanEmail = String(stu?.email ?? "").trim().toLowerCase();
+      }
+      // Gom cả course_enrollments trên các dòng student trùng email (nếu mua web trước rồi đăng ký mobile sau)
+      if (cleanEmail && sCols.has("email") && tableExists(db, "course_enrollments")) {
+        const sibRows = db
+          .prepare(
+            `SELECT ce.course_id
+             FROM course_enrollments ce
+             JOIN students s ON s.id = ce.student_id
+             WHERE LOWER(TRIM(COALESCE(s.email, ''))) = ?`,
+          )
+          .all(cleanEmail);
+        for (const r of sibRows) {
+          const cid = Number(r.course_id);
+          if (cid > 0) enrolledSet.add(cid);
+        }
+      }
+    }
+
+    const healEnrollment = (cid: number) => {
+      if (!Number.isFinite(cid) || cid <= 0) return;
+      enrolledSet.add(cid);
+      if (tableExists(db, "course_enrollments")) {
+        const ceCols = getCols(db, "course_enrollments");
+        try {
+          const ex = db
+            .prepare("SELECT 1 AS ok FROM course_enrollments WHERE student_id = ? AND course_id = ? LIMIT 1")
+            .get(studentId, cid);
+          if (!ex) {
+            if (ceCols.has("granted_tier") && ceCols.has("enrolled_at")) {
+              db.prepare(
+                "INSERT OR IGNORE INTO course_enrollments (student_id, course_id, granted_tier, enrolled_at) VALUES (?, ?, 'advanced', ?)",
+              ).run(studentId, cid, Date.now());
+            } else if (ceCols.has("created_at")) {
+              db.prepare(
+                "INSERT OR IGNORE INTO course_enrollments (student_id, course_id, created_at) VALUES (?, ?, ?)",
+              ).run(studentId, cid, Date.now());
+            } else {
+              db.prepare(
+                "INSERT OR IGNORE INTO course_enrollments (student_id, course_id) VALUES (?, ?)",
+              ).run(studentId, cid);
+            }
+          }
+        } catch {
+          // ignore schema variations
+        }
+      }
+    };
+
+    // Đối soát trực tiếp bảng orders (kể cả Vé 39k tripwire_pack, đơn mua lẻ, đơn đôi bạn & gói combo)
+    if (tableExists(db, "orders")) {
+      const oCols = getCols(db, "orders");
+      if (oCols.has("status") && oCols.has("course_id")) {
+        const whereParts: string[] = [];
+        const params: any[] = [];
+        if (oCols.has("student_id")) {
+          whereParts.push("student_id = ?");
+          params.push(studentId);
+        }
+        if (cleanEmail && oCols.has("learner_email")) {
+          whereParts.push("LOWER(TRIM(COALESCE(learner_email, ''))) = ?");
+          params.push(cleanEmail);
+        }
+        if (cleanEmail && oCols.has("partner_email")) {
+          whereParts.push("LOWER(TRIM(COALESCE(partner_email, ''))) = ?");
+          params.push(cleanEmail);
+        }
+        if (whereParts.length > 0) {
+          const selBundle = oCols.has("bundle_id") ? ", bundle_id" : "";
+          const paidOrders = db
+            .prepare(
+              `SELECT course_id${selBundle}
+               FROM orders
+               WHERE LOWER(COALESCE(status, '')) IN ('paid', 'fulfilled', 'completed')
+                 AND (${whereParts.join(" OR ")})`,
+            )
+            .all(...params);
+          for (const ord of paidOrders) {
+            const cid = Number(ord.course_id ?? 0);
+            if (cid > 0) healEnrollment(cid);
+            const bid = Number(ord.bundle_id ?? 0);
+            if (bid > 0 && tableExists(db, "product_bundle_items")) {
+              const bItems = db
+                .prepare("SELECT course_id FROM product_bundle_items WHERE bundle_id = ?")
+                .all(bid);
+              for (const bi of bItems) healEnrollment(Number(bi.course_id ?? 0));
+            }
+          }
+        }
+      }
+    }
+
+    // Đối soát bảng tripwire_credits (Vé Học & Thi Thử 7 Ngày 39.000đ đang còn hiệu lực)
+    if (tableExists(db, "tripwire_credits") && tableExists(db, "courses")) {
+      const tcCols = getCols(db, "tripwire_credits");
+      const nowMs = Date.now();
+      const tcWhere: string[] = [];
+      const tcParams: any[] = [];
+      if (tcCols.has("student_id")) {
+        tcWhere.push("student_id = ?");
+        tcParams.push(studentId);
+      }
+      if (cleanEmail && tcCols.has("buyer_email")) {
+        tcWhere.push("LOWER(TRIM(COALESCE(buyer_email, ''))) = ?");
+        tcParams.push(cleanEmail);
+      }
+      if (tcWhere.length > 0 && tcCols.has("expires_at")) {
+        const activeTw = db
+          .prepare(
+            `SELECT id FROM tripwire_credits
+             WHERE (${tcWhere.join(" OR ")})
+               AND expires_at > ?
+             LIMIT 1`,
+          )
+          .get(...tcParams, nowMs);
+        if (activeTw) {
+          const twCourse: any = db
+            .prepare(
+              "SELECT id FROM courses WHERE COALESCE(product_kind, '') = 'tripwire_pack' OR price_vnd = 39000 ORDER BY id ASC LIMIT 1",
+            )
+            .get();
+          if (twCourse?.id) healEnrollment(Number(twCourse.id));
+        }
+      }
+    }
+  } catch {
+    // best-effort reconciliation
+  }
+
+  return Array.from(enrolledSet);
+}
+
 export function getClassroomTwoZoneLobbyV4(
   db: SqliteDbLike,
   opts: {
@@ -1947,19 +2104,15 @@ export function getClassroomTwoZoneLobbyV4(
   },
 ) {
   ensureClassroomV4SchemaAndSeed(db);
-  const enrolledSet = new Set<number>((opts.enrolledCourseIds ?? []).map((n) => Number(n)));
+  const enrolledSet = new Set<number>(
+    reconcileAndCollectEnrolledCourseIdsV432(db, opts.studentId, opts.enrolledCourseIds),
+  );
 
   let personalizedGrade = extractStudentGradeCodeV42(opts.studentGrade);
   let examPreferenceBlob = String(opts.targetExamHint ?? "").toLowerCase();
   let learningMode = "roadmap";
 
   if (opts.studentId) {
-    if (tableExists(db, "course_enrollments")) {
-      const eRows = db
-        .prepare("SELECT course_id FROM course_enrollments WHERE student_id = ?")
-        .all(opts.studentId);
-      for (const r of eRows) enrolledSet.add(Number(r.course_id));
-    }
     if (tableExists(db, "students")) {
       const sCols = getCols(db, "students");
       const selectCols = ["grade"];

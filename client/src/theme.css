@@ -13111,3 +13111,140 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
     order: 3 !important;
   }
 }
+
+
+/* ==========================================================================
+   V4.3.2 — HỘP THANH TOÁN VIETQR TOÀN CỤC (.showroom-overlay) & KHUNG VIDEO 2X
+   ========================================================================== */
+.showroom-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  background: rgba(15, 23, 42, 0.66) !important;
+  backdrop-filter: blur(5px);
+  z-index: 2250 !important;
+  display: flex !important;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 16px 12px calc(32px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.showroom-modal {
+  background: var(--surface, var(--panel, #ffffff));
+  color: #0f172a;
+  width: min(720px, 100%);
+  margin: auto;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  border-radius: 24px;
+  padding: 22px;
+  box-shadow: 0 25px 65px rgba(15, 23, 42, 0.36);
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.28));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.showroom-modal-head { flex: none; }
+.showroom-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+.showroom-modal-foot { flex: none; }
+.sr-review-banner {
+  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  border-radius: 16px;
+  padding: 12px 15px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+@media (max-width: 768px) {
+  /* Tự động ẩn thanh Header linh vật ở đỉnh khi đang xem Video hoặc ở trong Phòng học Focus Mode, trả lại +72px chiều cao */
+  .student-shell[data-immersive-mobile="true"] .narrow-avatar-bar {
+    display: none !important;
+  }
+  .student-shell[data-immersive-mobile="true"] .student-center {
+    padding: 4px 4px calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  /* Khung Video Feed chiếm trọn 100% phần màn hình trên thanh 4 tab đáy (xóa hẳn khoảng đen thừa 88px cũ!) */
+  .video-feed-shell {
+    max-width: 100% !important;
+    height: calc(100dvh - 68px - env(safe-area-inset-bottom, 0px)) !important;
+    min-height: 480px !important;
+    padding-bottom: 0 !important;
+    border-radius: 12px !important;
+  }
+  .video-feed-topbar {
+    padding: 6px 8px 8px !important;
+  }
+  .video-feed-cat-tabs button {
+    padding: 5px 9px !important;
+    font-size: 0.75rem !important;
+  }
+  .video-feed-saved-chip {
+    padding: 5px 8px !important;
+    font-size: 0.73rem !important;
+  }
+  /* Hạ nhẹ đỉnh video 38px để thanh "Máy tính cầm tay | Bài giảng" không đè che đầu trang Casio */
+  .video-feed-media-slot {
+    padding-top: 38px !important;
+  }
+  /* Thu gọn Khay đáy từ 5 hàng xuống 2 hàng mỏng (~92px thay vì 240px) để video dọc 9:16 to gấp >2 lần! */
+  .video-feed-bottom-dock {
+    padding: 6px 10px 8px !important;
+    gap: 4px !important;
+  }
+  .video-feed-chips-row {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+    gap: 5px !important;
+    padding-bottom: 1px;
+  }
+  .video-feed-chips-row::-webkit-scrollbar { display: none; }
+  .video-feed-reason-pill,
+  .video-feed-model-chip,
+  .video-feed-detail-chip {
+    flex: 0 0 auto;
+    padding: 3px 8px !important;
+    font-size: 0.72rem !important;
+    white-space: nowrap;
+  }
+  .video-feed-title {
+    font-size: 0.87rem !important;
+    line-height: 1.26 !important;
+    -webkit-line-clamp: 1 !important;
+  }
+  .video-feed-subtitle {
+    display: none !important;
+  }
+  .video-feed-actions-bar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+    gap: 5px !important;
+    margin-top: 0 !important;
+  }
+  .video-feed-actions-bar::-webkit-scrollbar { display: none; }
+  .video-dock-action-btn {
+    flex: 0 0 auto;
+    padding: 4px 8px !important;
+    font-size: 0.75rem !important;
+  }
+
+  /* Khung Video Bước 1 trong Phòng học Focus Mode tràn sát mép thẻ trên điện thoại để nhìn công thức cực rõ */
+  .lsp-focus-mode-v4 .lsp-card[data-step-panel="1"] {
+    padding: 8px 8px 12px !important;
+  }
+  .lsp-focus-mode-v4 .lsp-video-frame {
+    border-radius: 10px !important;
+    min-height: 215px;
+  }
+}

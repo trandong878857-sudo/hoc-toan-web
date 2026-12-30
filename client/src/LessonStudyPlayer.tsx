@@ -1,3 +1,5 @@
+import { PinchZoomVideoBox } from "./PinchZoomVideoBox";
+import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "./MathText";
 import {
@@ -1133,6 +1135,16 @@ export function LessonStudyPlayer({
     }
   };
 
+  useEffect(() => {
+    const onPop = () => {
+      const cur = readHistoryDetail();
+      if (controlDrawerOpen && cur?.subKey !== "drawer") setControlDrawerOpen(false);
+      if (formulaDrawerOpen && cur?.subKey !== "formula") setFormulaDrawerOpen(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [controlDrawerOpen, formulaDrawerOpen]);
+
   void activeChapterOutline;
   const totalSyllabusCount = (room.syllabus ?? []).length;
   const completedSyllabusCount = (room.syllabus ?? []).filter((x: any) => x.lessonCompleted).length;
@@ -1148,8 +1160,14 @@ export function LessonStudyPlayer({
         nextActionLabel={focusNextActionLabel}
         onTriggerNextAction={triggerFocusNextAction}
         syllabusOpen={controlDrawerOpen}
-        onToggleSyllabus={() => setControlDrawerOpen(true)}
-        onOpenFormulaDrawer={() => setFormulaDrawerOpen(true)}
+        onToggleSyllabus={() => {
+          setControlDrawerOpen(true);
+          pushHistoryDetail({ kind: "student-focus-sublayer", id: courseId, subKey: "drawer" });
+        }}
+        onOpenFormulaDrawer={() => {
+          setFormulaDrawerOpen(true);
+          pushHistoryDetail({ kind: "student-focus-sublayer", id: courseId, subKey: "formula" });
+        }}
         onExitFocusMode={onExitFocusMode}
         onOpenExamSlotsView={onOpenExamSlotsView}
         isFreeTrialFirstLesson={Boolean(freeTrialFirstLesson || room?.isFreeTrialFirstLesson)}
@@ -1163,7 +1181,11 @@ export function LessonStudyPlayer({
 
       <FocusControlDrawerV4
         open={controlDrawerOpen}
-        onClose={() => setControlDrawerOpen(false)}
+        onClose={() => {
+          if (!closeHistoryDetail({ kind: "student-focus-sublayer", id: courseId, subKey: "drawer" })) {
+            setControlDrawerOpen(false);
+          }
+        }}
         meta={meta}
         tier={tier}
         enrolledTier={room?.enrolledTier}
@@ -1325,7 +1347,7 @@ export function LessonStudyPlayer({
                       allowFullScreen
                     />
                   ) : (
-                    <>
+                    <PinchZoomVideoBox style={{ width: "100%", height: "100%" }}>
                       <video
                         key={`${embedVideo.url}#${videoRetryNonce}`}
                         ref={videoElRef}
@@ -1387,7 +1409,7 @@ export function LessonStudyPlayer({
                           </div>
                         </div>
                       ) : null}
-                    </>
+                    </PinchZoomVideoBox>
                   )
                 ) : (
                   <div

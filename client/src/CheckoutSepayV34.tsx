@@ -1405,7 +1405,7 @@ export function ShowroomQuickCheckoutModalV34({
 
   if (inlineOrderCode) {
     return (
-      <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2250, background: "rgba(15, 23, 42, 0.66)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "16px 12px 32px", overflowY: "auto" }}>
         <div
           className="showroom-modal"
           style={{ width: "min(960px, 100%)", padding: 0, background: "#f8fafc" }}
@@ -1450,7 +1450,7 @@ export function ShowroomQuickCheckoutModalV34({
   const finalAmount = quote?.finalAmountVnd ?? target.basePriceVnd;
 
   return (
-    <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
+    <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2250, background: "rgba(15, 23, 42, 0.66)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "16px 12px 32px", overflowY: "auto" }}>
       <div
         className="showroom-modal"
         style={{
