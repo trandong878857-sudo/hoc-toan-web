@@ -2588,6 +2588,8 @@ function LearnerCourse({
   sessionToken,
   onSession,
   initialLessonId,
+  initialOpenMode,
+  studentGrade,
   embeddedInStudentShell = false,
   onGoReview,
   onPromoteToStudentShell,
@@ -2598,6 +2600,8 @@ function LearnerCourse({
   sessionToken?: string;
   onSession: (token: string) => void;
   initialLessonId?: number | null;
+  initialOpenMode?: "study" | "trial" | "checkout";
+  studentGrade?: string | null;
   embeddedInStudentShell?: boolean;
   onGoReview?: () => void;
   onPromoteToStudentShell?: (courseId: number, lessonId?: number | null) => void;
@@ -2605,9 +2609,24 @@ function LearnerCourse({
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ["course-learner", courseId, accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getCourse({ id: courseId, accessCode, sessionToken }) });
   const [lessonId, setLessonId] = useState<number | null>(initialLessonId ?? null);
+  const [focusSubView, setFocusSubView] = useState<"lessons" | "exam_slots">("lessons");
+  useEffect(() => {
+    setFocusSubView("lessons");
+    setLessonId(initialLessonId ?? null);
+  }, [courseId, initialLessonId]);
   const [freeTrialLesson1Open, setFreeTrialLesson1Open] = useState<boolean>(() => {
+    if (initialOpenMode === "trial") return true;
+    if (initialOpenMode === "checkout") return false;
     try { return new URLSearchParams(window.location.search).get('trialLesson1') === '1'; } catch { return false; }
   });
+  useEffect(() => {
+    if (initialOpenMode === "trial") setFreeTrialLesson1Open(true);
+    else if (initialOpenMode === "checkout") {
+      setFreeTrialLesson1Open(false);
+      const t = setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+      return () => clearTimeout(t);
+    }
+  }, [courseId, initialOpenMode]);
   const learningRef = useRef<HTMLDivElement | null>(null);
   const lessonVideoRef = useRef<HTMLDivElement | null>(null);
   const buyPanelRef = useRef<HTMLDivElement | null>(null);
@@ -2767,6 +2786,7 @@ function LearnerCourse({
             courseId={courseId}
             accessCode={accessCode}
             sessionToken={sessionToken}
+            studentGrade={studentGrade ?? undefined}
             api={api}
             freeTrialFirstLesson
             hideExternalUpgradeCta={native}
@@ -2782,17 +2802,17 @@ function LearnerCourse({
               setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
             }}
             onExitFocusMode={() => {
-              let cameDirectFromTrialParam = false;
+              let cameDirectFromTrial = initialOpenMode === "trial";
               try {
                 const url = new URL(window.location.href);
                 if (url.searchParams.get("trialLesson1") === "1") {
-                  cameDirectFromTrialParam = true;
+                  cameDirectFromTrial = true;
                   url.searchParams.delete("trialLesson1");
                   window.history.replaceState({}, "", url.pathname + url.search + url.hash);
                 }
               } catch { /* ignore */ }
               setFreeTrialLesson1Open(false);
-              if (cameDirectFromTrialParam) onBack();
+              if (cameDirectFromTrial) onBack();
             }}
             renderMath={(tex) => <MathText>{tex}</MathText>}
           />
@@ -2808,34 +2828,22 @@ function LearnerCourse({
       {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
       {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} originalPriceVnd={(course as any).originalPriceVnd} returningDiscountPct={(course as any).returningDiscountPct} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
     </div> : null}
-    {locked || isExamOrTripwire ? (
+    {locked ? (
       <CourseCommercialWorkspacePanel
         courseId={courseId}
         activeLessonId={activeLesson?.id ?? null}
         accessCode={accessCode}
         sessionToken={sessionToken}
         onGoReview={onGoReview}
-        renderSgkClassroom={(linkedSgkCourseId) => (
-          <LessonStudyPlayer
-            key={`tw-sgk-${linkedSgkCourseId}`}
-            courseId={linkedSgkCourseId}
-            accessCode={accessCode}
-            sessionToken={sessionToken}
-            api={api}
-            hideExternalUpgradeCta={native}
-            onExitFocusMode={onBack}
-            renderMath={(tex) => <MathText>{tex}</MathText>}
-          />
-        )}
       />
     ) : null}
     {treeGrade && !isUnlockedClassroom ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + V4.1 TRUE FULL-SCREEN FOCUS MODE */}
-    {!locked && !isExamOrTripwire ? (
+    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + V4.2 UNIFIED FULL-SCREEN FOCUS MODE (ZERO DUPLICATION) */}
+    {!locked ? (
       <div
         className="v4-fullscreen-focus-overlay"
         role="region"
-        aria-label="Phòng học Focus Mode V4 toàn màn hình"
+        aria-label="Phòng học Focus Mode V4.2 toàn màn hình"
         style={{
           position: "fixed",
           inset: 0,
@@ -2843,39 +2851,99 @@ function LearnerCourse({
           background: "var(--bg, #f8fafc)",
           overflowY: "auto",
           WebkitOverflowScrolling: "touch",
-          padding: "10px 14px 32px",
+          padding: "8px 10px 28px",
         }}
       >
         <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
-        <div style={{ maxWidth: 1320, margin: "0 auto" }}>
-          <LessonStudyPlayer
-            courseId={courseId}
-            initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
-            accessCode={accessCode}
-            sessionToken={sessionToken}
-            api={api}
-            hideExternalUpgradeCta={native}
-            onExitFocusMode={onBack}
-            onActiveLessonChange={(id) => setLessonId(id)}
-            renderMath={(tex) => <MathText>{tex}</MathText>}
-          />
+        <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+          {isExamOrTripwire && focusSubView === "exam_slots" ? (
+            <div style={{ display: "grid", gap: 12 }}>
+              <header
+                style={{
+                  height: 46,
+                  padding: "0 10px",
+                  borderRadius: 13,
+                  background: "#0f241d",
+                  color: "#f8fafc",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setFocusSubView("lessons")}
+                  style={{
+                    height: 32,
+                    background: "#10b981",
+                    color: "#052e16",
+                    border: "none",
+                    borderRadius: 9,
+                    padding: "0 11px",
+                    fontSize: 12,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                  }}
+                >
+                  ← Quay lại Video &amp; Bài giảng 4 bước
+                </button>
+                <strong style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {normalizePublicText(course.title)}
+                </strong>
+                <button
+                  type="button"
+                  onClick={onBack}
+                  style={{
+                    height: 32,
+                    background: "rgba(255,255,255,0.12)",
+                    color: "#fff",
+                    border: "1px solid rgba(255,255,255,0.22)",
+                    borderRadius: 9,
+                    padding: "0 10px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Thoát
+                </button>
+              </header>
+              <CourseCommercialWorkspacePanel
+                courseId={courseId}
+                activeLessonId={activeLesson?.id ?? null}
+                accessCode={accessCode}
+                sessionToken={sessionToken}
+                onGoReview={onGoReview}
+                renderSgkClassroom={() => (
+                  <div style={{ padding: 14, borderRadius: 14, background: "#f0fdf4", border: "1.5px solid #86efac", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                    <strong style={{ color: "#065f46", fontSize: 13.5 }}>
+                      Phòng học Video &amp; Bài tập SGK 4 bước đang sẵn sàng cho mục tiêu của em.
+                    </strong>
+                    <button type="button" className="primary" onClick={() => setFocusSubView("lessons")}>
+                      ▶ Vào học Video ngay
+                    </button>
+                  </div>
+                )}
+              />
+            </div>
+          ) : (
+            <LessonStudyPlayer
+              courseId={courseId}
+              initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
+              accessCode={accessCode}
+              sessionToken={sessionToken}
+              studentGrade={studentGrade ?? undefined}
+              api={api}
+              hideExternalUpgradeCta={native}
+              onExitFocusMode={onBack}
+              onOpenExamSlotsView={isExamOrTripwire ? () => setFocusSubView("exam_slots") : undefined}
+              onActiveLessonChange={(id) => setLessonId(id)}
+              renderMath={(tex) => <MathText>{tex}</MathText>}
+            />
+          )}
         </div>
       </div>
-    ) : !locked && isExamOrTripwire ? (
-      <>
-        <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
-        <LessonStudyPlayer
-          courseId={courseId}
-          initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
-          accessCode={accessCode}
-          sessionToken={sessionToken}
-          api={api}
-          hideExternalUpgradeCta={native}
-          onExitFocusMode={onBack}
-          onActiveLessonChange={(id) => setLessonId(id)}
-          renderMath={(tex) => <MathText>{tex}</MathText>}
-        />
-      </>
     ) : null}
     {!isExamOrTripwire ? (
       <div className="learning-layout" ref={learningRef} style={{ position: "relative" }}>
@@ -4336,8 +4404,13 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   const [deleteStudentPassword, setDeleteStudentPassword] = useState("");
   const [profilePanelOpen, setProfilePanelOpen] = useState(false);
   // K3-1: Phòng học đã mở khóa render ngay trong Shell 5 tab của Học sinh (không văng ra PublicHeader).
-  const [embeddedCourse, setEmbeddedCourse] = useState<{ courseId: number; lessonId?: number | null } | null>(
-    initialCourseId ? { courseId: initialCourseId, lessonId: initialCourseLessonId ?? null } : null,
+  const [embeddedCourse, setEmbeddedCourse] = useState<{
+    courseId: number;
+    lessonId?: number | null;
+    mode?: "study" | "trial" | "checkout";
+    nonce?: number;
+  } | null>(
+    initialCourseId ? { courseId: initialCourseId, lessonId: initialCourseLessonId ?? null, nonce: 1 } : null,
   );
   // K3-3: Tách riêng state mở hộp "Nhập mã vào lớp" khỏi state chế độ học "Lộ trình đầy đủ".
   const [joinClassPanelOpen, setJoinClassPanelOpen] = useState(false);
@@ -4370,24 +4443,46 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     } catch { /* giữ trong phiên */ }
     return "today";
   });
+  const clearStaleTrialParam = () => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("trialLesson1")) {
+        url.searchParams.delete("trialLesson1");
+        window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+      }
+    } catch { /* ignore */ }
+  };
   const pickSection = (next: StudentSection, pushUrl = true) => {
     setSection(next);
+    // Bấm lại thẻ "Trên lớp" khi đang mở khóa học -> quay thẳng về Sảnh Trên lớp sạch sẽ!
+    setEmbeddedCourse(null);
     if (next !== "classroom") {
-      setEmbeddedCourse(null);
       setJoinClassPanelOpen(false);
-      onClearInitialCourse?.();
     }
+    onClearInitialCourse?.();
+    clearStaleTrialParam();
     try { window.localStorage.setItem("ht-student-section", next); } catch { /* giữ trong phiên */ }
     if (pushUrl) syncStudentSectionUrl(next);
   };
-  const openCourseInsideShell = (courseId: number, lessonId?: number) => {
+  const openCourseInsideShell = (
+    courseId: number,
+    lessonId?: number,
+    mode?: "study" | "trial" | "checkout",
+  ) => {
     setJoinClassPanelOpen(false);
-    setEmbeddedCourse({ courseId, lessonId: lessonId ?? null });
+    clearStaleTrialParam();
+    syncStudentSectionUrl("classroom");
+    setEmbeddedCourse((prev) => ({
+      courseId,
+      lessonId: lessonId ?? null,
+      mode,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
     setSection("classroom");
     try { window.localStorage.setItem("ht-student-section", "classroom"); } catch { /* giữ trong phiên */ }
-    syncStudentSectionUrl("classroom");
   };
   const closeCourseInsideShell = () => {
+    clearStaleTrialParam();
     setEmbeddedCourse(null);
     onClearInitialCourse?.();
   };
@@ -4703,9 +4798,12 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
         ) : section === "classroom" ? (
           embeddedCourse ? (
             <LearnerCourse
+              key={`shell-course-${embeddedCourse.courseId}-${embeddedCourse.mode ?? "auto"}-${embeddedCourse.nonce ?? 0}`}
               embeddedInStudentShell
               courseId={embeddedCourse.courseId}
               initialLessonId={embeddedCourse.lessonId}
+              initialOpenMode={embeddedCourse.mode}
+              studentGrade={data.profile.grade}
               accessCode={accessCode || undefined}
               sessionToken={sessionToken || undefined}
               onSession={onSession}

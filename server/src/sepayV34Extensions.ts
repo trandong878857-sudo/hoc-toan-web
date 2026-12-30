@@ -2118,6 +2118,38 @@ export function authorizeDriveVideoAccessW3(
     }
   }
 
+  // 4) Kiểm tra bảng lesson_v4_blueprints (Video bài giảng Admin gắn trực tiếp trong Trạm CMS Đối xứng 1–1)
+  if (tableExists(db, "lesson_v4_blueprints") && tableExists(db, "courses")) {
+    const bpRows = dbAll<{
+      course_id: number;
+      position?: number;
+      is_free_preview?: number;
+      status?: string;
+    }>(
+      db,
+      sql`SELECT bp.course_id, bp.position, bp.is_free_preview, c.status
+          FROM lesson_v4_blueprints bp
+          INNER JOIN courses c ON c.id = bp.course_id
+          WHERE bp.video_url LIKE ${pattern}
+          LIMIT 10`,
+    );
+    for (const bp of bpRows) {
+      matchedAnyGatedResource = true;
+      const cid = Number(bp.course_id);
+      const isPublished = bp.status === "published" && !archivedIds.has(cid);
+      if (viewer.role === "owner" || viewer.role === "teacher") {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "STAFF_V4_BP_DRIVE" };
+      }
+      if (!isPublished) continue;
+      if (Number(bp.is_free_preview ?? 0) === 1 || Number(bp.position ?? 0) === 1) {
+        return { allowed: true, status: 200, isPublicSample: true, reason: "V4_BP_FREE_PREVIEW_DRIVE" };
+      }
+      if (viewer.role === "student" && viewer.studentId && (isStudentEnrolledInCourse(cid) || isStudentPlusActive())) {
+        return { allowed: true, status: 200, isPublicSample: false, reason: "STUDENT_ENTITLED_V4_BP_DRIVE" };
+      }
+    }
+  }
+
   if (matchedAnyGatedResource) {
     return {
       allowed: false,

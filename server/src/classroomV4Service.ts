@@ -194,6 +194,25 @@ export function generateDynamicScaffoldEssayBySeedV4(
     "Trình bày rõ điều kiện xác định và kết luận đầy đủ đơn vị để đạt trọn 10/10đ.",
   ];
 
+  const cleanPlaceholderPlain = (raw: string): string => {
+    const subDigits: Record<string, string> = {
+      "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+      "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+    };
+    return String(raw ?? "")
+      .replace(/\$/g, "")
+      .replace(/\\Delta_?\{?Q\}?/g, "ΔQ")
+      .replace(/Δ_Q/g, "ΔQ")
+      .replace(/\\vec\{([A-Za-z]+)\}/g, "$1")
+      .replace(/\\text\{([^{}]+)\}/g, "$1")
+      .replace(/_\{([0-9])\}/g, (_, d) => subDigits[d] ?? d)
+      .replace(/_([0-9])/g, (_, d) => subDigits[d] ?? d)
+      .replace(/_\{?(CT|CĐ|max|min|[A-Za-z])\}?/g, "($1)")
+      .replace(/\^2\b/g, "²")
+      .replace(/\^3\b/g, "³")
+      .trim();
+  };
+
   if (kind === "custom_static" || (Array.isArray(mergedMeta.customSteps) && mergedMeta.customSteps.length > 0)) {
     const rawSteps = Array.isArray(mergedMeta.customSteps) ? mergedMeta.customSteps : [];
     const normalizedSteps: ScaffoldStepDefV4[] = ([1, 2, 3] as const).map((idx) => {
@@ -201,7 +220,7 @@ export function generateDynamicScaffoldEssayBySeedV4(
       return {
         stepIndex: idx,
         promptLabel: String(st?.promptLabel || `Bước ${idx}: Điền kết quả trung gian bước ${idx}`),
-        placeholder: String(st?.placeholder || `Nhập kết quả bước ${idx}`),
+        placeholder: cleanPlaceholderPlain(String(st?.placeholder || `Nhập kết quả bước ${idx}`)),
         expectedAnswer: String(st?.expectedAnswer || "0"),
         acceptedAliases: Array.isArray(st?.acceptedAliases) ? st.acceptedAliases : [],
         hintTex: String(st?.hintTex || "Kiểm tra lại phép biến đổi và điều kiện xác định trên nháp."),
@@ -246,22 +265,22 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Bước 1: Tính tổng cỡ mẫu n = m_1 + m_2 + m_3",
+          promptLabel: "Bước 1: Tính tổng cỡ mẫu $n = m_1 + m_2 + m_3$",
           placeholder: "Nhập cỡ mẫu n (VD: 32)",
           expectedAnswer: String(n),
           hintTex: `Cộng trực tiếp 3 tần số ở dòng thứ hai: $n = ${m1} + ${m2} + ${m3}$ (không cần kẻ bảng tích lũy cf).`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Bước 2: Tính tứ phân vị thứ nhất Q_1 tương ứng mốc n/4",
-          placeholder: "Nhập giá trị Q_1",
+          promptLabel: "Bước 2: Tính tứ phân vị thứ nhất $Q_1$ tương ứng mốc $\\frac{n}{4}$",
+          placeholder: "Nhập giá trị Q₁",
           expectedAnswer: String(q1),
           hintTex: `Ta có $\\frac{n}{4} = ${m1}$, khớp đúng tần số nhóm đầu $[${u1}; ${u2})$ nên $Q_1$ rơi đúng vào đầu mút phải của nhóm đầu.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Bước 3: Tính Q_3 ứng với mốc 3n/4 rồi suy ra Δ_Q = Q_3 - Q_1",
-          placeholder: "Nhập kết quả Δ_Q",
+          promptLabel: "Bước 3: Tính $Q_3$ ứng với mốc $\\frac{3n}{4}$ rồi suy ra $\\Delta_Q = Q_3 - Q_1$",
+          placeholder: "Nhập kết quả ΔQ",
           expectedAnswer: String(iqr),
           hintTex: `Ta có $\\frac{3n}{4} = ${m1 + m2} = m_1 + m_2 \\Rightarrow Q_3 = ${u3}$, từ đó lấy $Q_3 - Q_1$.`,
         },
@@ -297,22 +316,22 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Bước 1: Đỉnh kề A có nhãn tạm nhỏ nhất được cố định đầu tiên có khoảng cách bằng bao nhiêu?",
-          placeholder: "Nhập nhãn d[C] nhỏ nhất bước 1",
+          promptLabel: "Bước 1: Đỉnh kề $A$ có nhãn tạm nhỏ nhất được cố định đầu tiên có khoảng cách bằng bao nhiêu?",
+          placeholder: "Nhập nhãn nhỏ nhất ở bước 1",
           expectedAnswer: String(wAC),
           hintTex: `Từ $A$ ($d[A]=0$) đi trực tiếp tới $C$ là $${wAC}$ và tới $B$ là $${wAB}$ nên cố định đỉnh $C$ với nhãn nhỏ nhất.`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Bước 2: Sau khi đi qua C, nhãn ngắn nhất mới của đỉnh B là d[B] = min(AB, d[C] + CB) bằng bao nhiêu?",
-          placeholder: "Nhập nhãn d[B] đã cập nhật",
+          promptLabel: "Bước 2: Sau khi đi qua $C$, nhãn ngắn nhất mới của đỉnh $B$ là $d[B] = \\min(AB,\\ d[C] + CB)$ bằng bao nhiêu?",
+          placeholder: "Nhập nhãn d[B] sau cập nhật",
           expectedAnswer: String(bestB),
           hintTex: `So sánh đường thẳng $AB = ${wAB}$ với đường vòng qua $C$: $d[C] + CB = ${wAC} + ${wCB}$.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Bước 3: Chốt độ dài đường đi ngắn nhất từ A đến D là d[D] bằng bao nhiêu?",
-          placeholder: "Nhập tổng độ dài ngắn nhất d[D]",
+          promptLabel: "Bước 3: Chốt độ dài đường đi ngắn nhất từ $A$ đến $D$ là $d[D]$ bằng bao nhiêu?",
+          placeholder: "Nhập tổng độ dài ngắn nhất",
           expectedAnswer: String(bestD),
           hintTex: `So sánh nhánh $A \\to C \\to D$ ($${wAC} + ${wCD}$) với nhánh $A \\to C \\to B \\to D$ ($d[B] + ${wBD}$).`,
         },
@@ -348,27 +367,27 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Bước 1: Tính xác suất lấy được bi đỏ từ riêng Hộp I là P(Đ | H_1) (dạng số thập phân)",
+          promptLabel: "Bước 1: Tính xác suất lấy được bi đỏ từ riêng Hộp I là $P(\\text{Đ} \\mid H_1)$ (số thập phân)",
           placeholder: "VD: 0,6",
           expectedAnswer: String(pBox1GivenRed).replace(".", ","),
           acceptedAliases: [`${r1}/5`],
-          hintTex: `Hộp I có $${r1}$ bi đỏ trên tổng số $5$ viên bi $\\Rightarrow P(Đ|H_1) = \\frac{${r1}}{5}$.`,
+          hintTex: `Hộp I có $${r1}$ bi đỏ trên tổng số $5$ viên bi $\\Rightarrow P(\\text{Đ} \\mid H_1) = \\frac{${r1}}{5}$.`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Bước 2: Áp dụng công thức xác suất toàn phần, tính P(Đ) của cả phép thử",
+          promptLabel: "Bước 2: Áp dụng công thức xác suất toàn phần, tính $P(\\text{Đ})$ của cả phép thử",
           placeholder: "VD: 0,5",
           expectedAnswer: "0,5",
           acceptedAliases: ["1/2", "50%", String(pRedPct / 100)],
-          hintTex: `$P(Đ) = P(H_1)P(Đ|H_1) + P(H_2)P(Đ|H_2) = 0,5\\cdot\\frac{${r1}}{5} + 0,5\\cdot\\frac{${r2}}{5}$.`,
+          hintTex: `$P(\\text{Đ}) = P(H_1)P(\\text{Đ} \\mid H_1) + P(H_2)P(\\text{Đ} \\mid H_2) = 0,5\\cdot\\frac{${r1}}{5} + 0,5\\cdot\\frac{${r2}}{5}$.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Bước 3: Áp dụng công thức Bayes tính P(H_1 | Đ) = [P(H_1)·P(Đ|H_1)] / P(Đ)",
-          placeholder: "Nhập kết quả P(H_1 | Đ)",
+          promptLabel: "Bước 3: Áp dụng công thức Bayes tính $P(H_1 \\mid \\text{Đ}) = \\frac{P(H_1)\\cdot P(\\text{Đ} \\mid H_1)}{P(\\text{Đ})}$",
+          placeholder: "Nhập xác suất (VD: 0,6)",
           expectedAnswer: String(pBox1GivenRed).replace(".", ","),
           acceptedAliases: [`${r1}/5`],
-          hintTex: `Lấy nhánh thuận $0,5 \\cdot \\frac{${r1}}{5}$ chia cho mẫu số $P(Đ) = 0,5$.`,
+          hintTex: `Lấy nhánh thuận $0,5 \\cdot \\frac{${r1}}{5}$ chia cho mẫu số $P(\\text{Đ}) = 0,5$.`,
         },
       ],
       fullModelSolutionTex:
@@ -402,22 +421,22 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Bước 1: Tính độ dài vectơ pháp tuyến |n_P| = √(2^2 + (-2)^2 + 1^2)",
-          placeholder: "Nhập |n_P|",
+          promptLabel: "Bước 1: Tính độ dài vectơ pháp tuyến $|\\vec{n}_P| = \\sqrt{2^2 + (-2)^2 + 1^2}$",
+          placeholder: "Nhập độ dài vectơ pháp tuyến",
           expectedAnswer: "3",
           hintTex: `$\\vec{n}_P = (2; -2; 1) \\Rightarrow |\\vec{n}_P| = \\sqrt{4 + 4 + 1}$.`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Bước 2: Tính giá trị tuyệt đối ở tử số |2·x_I - 2·y_I + z_I + d|",
+          promptLabel: "Bước 2: Tính giá trị tuyệt đối ở tử số $|2x_I - 2y_I + z_I + d|$",
           placeholder: "Nhập tử số dương",
           expectedAnswer: String(3 * targetDist),
           hintTex: `Thay tọa độ $I(${x0}; ${y0}; ${z0})$ vào vế trái phương trình $(P)$ rồi lấy trị tuyệt đối.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Bước 3: Chốt bán kính mặt cầu tiếp xúc R = d(I, (P))",
-          placeholder: "Nhập R",
+          promptLabel: "Bước 3: Chốt bán kính mặt cầu tiếp xúc $R = d(I, (P))$",
+          placeholder: "Nhập bán kính R",
           expectedAnswer: String(targetDist),
           hintTex: `Chia tử số vừa tìm ở Bước 2 cho mẫu số $|\\vec{n}_P| = 3$.`,
         },
@@ -453,22 +472,22 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Bước 1: Giải hệ giao điểm hai đường biên x + y = " + totalSum + " và 2x + y = " + bound2 + ", tìm hoành độ x_B",
-          placeholder: "Nhập x_B",
+          promptLabel: `Bước 1: Giải hệ giao điểm hai đường biên $x + y = ${totalSum}$ và $2x + y = ${bound2}$, tìm hoành độ $x_B$`,
+          placeholder: "Nhập hoành độ giao điểm",
           expectedAnswer: String(bx),
           hintTex: `Lấy phương trình thứ hai trừ phương trình thứ nhất vế theo vế được ngay $x_B = ${bound2} - ${totalSum}$.`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Bước 2: Suy ra tung độ y_B của đỉnh giao điểm B(x_B; y_B)",
-          placeholder: "Nhập y_B",
+          promptLabel: "Bước 2: Suy ra tung độ $y_B$ của đỉnh giao điểm $B(x_B; y_B)$",
+          placeholder: "Nhập tung độ giao điểm",
           expectedAnswer: String(by),
           hintTex: `Thay $x_B = ${bx}$ vào $x + y = ${totalSum} \\Rightarrow y_B = ${totalSum} - ${bx}$.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Bước 3: Đối chiếu F(x; y) = 4x + 3y tại các đỉnh và chốt lợi nhuận cực đại F_max",
-          placeholder: "Nhập F_max (triệu đồng)",
+          promptLabel: "Bước 3: Đối chiếu $F(x; y) = 4x + 3y$ tại các đỉnh và chốt lợi nhuận cực đại $F_{\\max}$",
+          placeholder: "Nhập lợi nhuận lớn nhất (triệu đồng)",
           expectedAnswer: String(maxF),
           hintTex: `Tính $F(${bx}; ${by}) = 4\\cdot ${bx} + 3\\cdot ${by}$ và so với hai đỉnh trên trục tọa độ.`,
         },
@@ -498,21 +517,21 @@ export function generateDynamicScaffoldEssayBySeedV4(
       steps: [
         {
           stepIndex: 1,
-          promptLabel: "Step 1: Find the x-coordinate of the vertex h = -b / (2a)",
+          promptLabel: "Step 1: Find the x-coordinate of the vertex $h = -\\frac{b}{2a}$",
           placeholder: "Enter h",
           expectedAnswer: String(h),
           hintTex: `Here $a = 1$ and $b = -${bCoef}$, so $h = \\frac{${bCoef}}{2}$.`,
         },
         {
           stepIndex: 2,
-          promptLabel: "Step 2: Evaluate the minimum value m = g(h)",
+          promptLabel: "Step 2: Evaluate the minimum value $m = g(h)$",
           placeholder: "Enter minimum value m",
           expectedAnswer: String(m),
           hintTex: `Substitute $x = ${h}$ into $g(x) = (x - ${h})^2 + ${m}$.`,
         },
         {
           stepIndex: 3,
-          promptLabel: "Step 3: Compute the requested SPR sum h + m",
+          promptLabel: "Step 3: Compute the requested SPR sum $h + m$",
           placeholder: "Enter h + m",
           expectedAnswer: String(h + m),
           hintTex: `Add Step 1 ($h = ${h}$) and Step 2 ($m = ${m}$).`,
@@ -541,26 +560,26 @@ export function generateDynamicScaffoldEssayBySeedV4(
     title,
     dangLabel,
     promptTex:
-      `Cho hàm số bậc ba $y = x^3 - ${3 * p}x^2 + ${c}$. Hãy trình bày ra giấy nháp để tìm hai điểm cực trị và tính tổng giá trị cực đại với giá trị cực tiểu $y_{\\text{CĐ}} + y_{\\text{CT}}$.`,
+      `Cho hàm số bậc ba $y = x^3 - ${3 * p}x^2 + ${c}$, hãy trình bày ra giấy nháp để tìm hai điểm cực trị và tính tổng giá trị cực đại với giá trị cực tiểu $y_{\\text{CĐ}} + y_{\\text{CT}}$.`,
     steps: [
       {
         stepIndex: 1,
-        promptLabel: `Bước 1: Giải phương trình y' = 3x^2 - ${6 * p}x = 0, nhập nghiệm dương x_2 (> 0)`,
-        placeholder: "Nhập nghiệm cực tiểu x_2 > 0",
+        promptLabel: `Bước 1: Giải phương trình $y' = 3x^2 - ${6 * p}x = 0$, tìm nghiệm dương $x_2 > 0$`,
+        placeholder: "Nhập nghiệm dương x₂ (VD: 4)",
         expectedAnswer: String(xMin),
         hintTex: `Đặt $3x(x - ${2 * p}) = 0 \\Rightarrow$ hai nghiệm là $x_1 = 0$ và $x_2 > 0$.`,
       },
       {
         stepIndex: 2,
-        promptLabel: `Bước 2: Tính giá trị cực tiểu y_CT = y(${xMin})`,
-        placeholder: "Nhập y_CT",
+        promptLabel: `Bước 2: Tính giá trị cực tiểu $y_{\\text{CT}} = y(${xMin})$`,
+        placeholder: "Nhập giá trị cực tiểu",
         expectedAnswer: String(yMin),
         hintTex: `Thay $x = ${xMin}$ vào hàm số gốc: $(${xMin})^3 - ${3 * p}\\cdot(${xMin})^2 + ${c}$.`,
       },
       {
         stepIndex: 3,
-        promptLabel: `Bước 3: Cộng với y_CĐ = y(${xMax}) = ${yMax} để chốt tổng y_CĐ + y_CT`,
-        placeholder: "Nhập tổng y_CĐ + y_CT",
+        promptLabel: `Bước 3: Cộng với $y_{\\text{CĐ}} = y(${xMax}) = ${yMax}$ để chốt tổng $y_{\\text{CĐ}} + y_{\\text{CT}}$`,
+        placeholder: "Nhập tổng hai giá trị cực trị",
         expectedAnswer: String(sumExtrema),
         hintTex: `Lấy $y_{\\text{CĐ}} = ${yMax}$ cộng với $y_{\\text{CT}} = ${yMin}$ vừa tính ở Bước 2.`,
       },
@@ -1309,6 +1328,8 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
                 : 0;
               if (qCnt === 0 && attCnt === 0) {
                 db.prepare("DELETE FROM lessons WHERE id = ?").run(lid);
+              } else if (lCols.has("position")) {
+                db.prepare("UPDATE lessons SET position = ? WHERE id = ?").run(900 + lid, lid);
               }
             }
             // Đồng bộ lại position trên bảng `lessons` theo đúng thứ tự blueprints V4.1
@@ -1358,10 +1379,21 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
 // ============================================================================
 // 4. TỰ ĐỘNG ÁNH XẠ KHÓA VÉ 39.000Đ (COURSE 21 / tripwire_pack) SANG KHÓA MỤC TIÊU
 // ============================================================================
+export function extractStudentGradeCodeV42(rawGrade?: string | null): "10" | "11" | "12" | null {
+  const g = String(rawGrade ?? "").trim();
+  if (!g) return null;
+  if (/(?:^|\D)10(?:\D|$)/.test(g) && !/(?:^|\D)(?:11|12)(?:\D|$)/.test(g)) return "10";
+  if (/(?:^|\D)11(?:\D|$)/.test(g) && !/(?:^|\D)(?:10|12)(?:\D|$)/.test(g)) return "11";
+  if (/(?:^|\D)12(?:\D|$)/.test(g) && !/(?:^|\D)(?:10|11)(?:\D|$)/.test(g)) return "12";
+  if (/^ôn\s*thi/i.test(g)) return "12";
+  return null;
+}
+
 export function resolveEffectiveStudyCourseIdV4(
   db: SqliteDbLike,
   requestedCourseId: number,
   studentId?: number | null,
+  studentGradeHint?: string | null,
 ): { effectiveCourseId: number; redirectedFromTripwire: boolean; tripwireCourseId: number | null } {
   ensureClassroomV4SchemaAndSeed(db);
   const cid = Number(requestedCourseId || 0);
@@ -1381,17 +1413,14 @@ export function resolveEffectiveStudyCourseIdV4(
     return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
   }
 
-  // Nếu khóa tripwire này đã tự có bài giảng riêng > 3 bài thì giữ nguyên; ngược lại chuyển thông suốt sang khóa mục tiêu!
-  if (tableExists(db, "lessons")) {
-    const directLessonCnt = Number(
-      db.prepare("SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ?").get(cid)?.cnt ?? 0,
-    );
-    if (directLessonCnt >= 4) {
-      return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
-    }
+  const directBpCnt = tableExists(db, "lesson_v4_blueprints")
+    ? Number(db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(cid)?.cnt ?? 0)
+    : 0;
+  if (directBpCnt >= 4) {
+    return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
   }
 
-  let prefTarget = "sgk";
+  let prefTarget = "";
   if (studentId && tableExists(db, "student_tripwire_preferences")) {
     const pref = db
       .prepare("SELECT target_key FROM student_tripwire_preferences WHERE student_id = ? LIMIT 1")
@@ -1399,48 +1428,48 @@ export function resolveEffectiveStudyCourseIdV4(
     if (pref?.target_key) prefTarget = String(pref.target_key);
   }
 
-  let studentGrade = "Lớp 12";
+  let gradeCode = extractStudentGradeCodeV42(studentGradeHint);
+  let studentExamBlob = "";
+  let studentLearningMode = "roadmap";
   if (studentId && tableExists(db, "students")) {
-    const s = db.prepare("SELECT grade FROM students WHERE id = ? LIMIT 1").get(studentId);
-    if (s?.grade) studentGrade = String(s.grade);
+    const sCols = getCols(db, "students");
+    const selectCols = ["grade"];
+    for (const optCol of ["exam_interests", "upcoming_exam_kind", "purpose", "learning_mode"]) {
+      if (sCols.has(optCol)) selectCols.push(optCol);
+    }
+    const s = db.prepare(`SELECT ${selectCols.join(", ")} FROM students WHERE id = ? LIMIT 1`).get(studentId);
+    if (s?.grade && !gradeCode) gradeCode = extractStudentGradeCodeV42(String(s.grade));
+    studentExamBlob = [s?.exam_interests, s?.upcoming_exam_kind, s?.purpose].filter(Boolean).join(" ").toLowerCase();
+    if (s?.learning_mode) studentLearningMode = String(s.learning_mode);
+  }
+  const effectiveGrade = gradeCode ?? "12";
+
+  if (!prefTarget) {
+    if (effectiveGrade === "12" && /h-?sca|đhsp|sư phạm/i.test(studentExamBlob)) prefTarget = "hsca";
+    else if (effectiveGrade === "12" && /v-?act|đgnl|đhqg/i.test(studentExamBlob)) prefTarget = "vact";
+    else if ((effectiveGrade === "11" || effectiveGrade === "12") && /\bsat\b|bluebook/i.test(studentExamBlob)) prefTarget = "sat";
+    else if (effectiveGrade === "12" && studentLearningMode === "exam_only") prefTarget = "tn";
+    else prefTarget = "sgk";
   }
 
   const desiredKey: CanonicalCourseSeedV4["canonicalKey"] =
-    prefTarget === "tn"
-      ? "tn_thpt_2027"
-      : prefTarget === "vact"
-        ? "vact_2027"
-        : prefTarget === "hsca"
-          ? "hsca_2027"
-          : prefTarget === "sat"
-            ? "digital_sat_800"
-            : studentGrade.includes("10")
-              ? "toan_10_kntt"
-              : studentGrade.includes("11")
-                ? "toan_11_kntt"
+    effectiveGrade === "10"
+      ? "toan_10_kntt"
+      : effectiveGrade === "11"
+        ? prefTarget === "sat"
+          ? "digital_sat_800"
+          : "toan_11_kntt"
+        : prefTarget === "tn"
+          ? "tn_thpt_2027"
+          : prefTarget === "vact"
+            ? "vact_2027"
+            : prefTarget === "hsca"
+              ? "hsca_2027"
+              : prefTarget === "sat"
+                ? "digital_sat_800"
                 : "toan_12_kntt";
 
-  if (prefTarget === "sgk" && tableExists(db, "lessons")) {
-    const richSgk = db
-      .prepare(`
-        SELECT c.id, COUNT(l.id) AS lcnt
-        FROM courses c
-        JOIN lessons l ON l.course_id = c.id
-        WHERE c.id != ? AND COALESCE(c.product_kind, '') = 'course_2tier' AND c.grade = ?
-        GROUP BY c.id
-        ORDER BY lcnt DESC, c.id ASC
-        LIMIT 1
-      `)
-      .get(cid, studentGrade);
-    if (richSgk?.id && Number(richSgk.lcnt) > 0) {
-      return {
-        effectiveCourseId: Number(richSgk.id),
-        redirectedFromTripwire: true,
-        tripwireCourseId: cid,
-      };
-    }
-  }
-
+  // Ưu tiên 1: Ánh xạ chính xác qua course_v4_meta (không bao giờ rơi nhầm vào lớp nháp 0đ như #18!)
   const meta = db
     .prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = ? LIMIT 1")
     .get(desiredKey);
@@ -1452,8 +1481,36 @@ export function resolveEffectiveStudyCourseIdV4(
     };
   }
 
+  // Ưu tiên 2: Khóa SGK thương mại (price_vnd > 0) đúng khối lớp
+  if (tableExists(db, "lessons")) {
+    const gradeLike = `%Lớp ${effectiveGrade}%`;
+    const richSgk = db
+      .prepare(`
+        SELECT c.id, COUNT(l.id) AS lcnt
+        FROM courses c
+        JOIN lessons l ON l.course_id = c.id
+        WHERE c.id != ?
+          AND COALESCE(c.product_kind, '') = 'course_2tier'
+          AND COALESCE(c.price_vnd, 0) > 0
+          AND c.grade LIKE ?
+        GROUP BY c.id
+        ORDER BY lcnt DESC, c.id DESC
+        LIMIT 1
+      `)
+      .get(cid, gradeLike);
+    if (richSgk?.id && Number(richSgk.lcnt) > 0) {
+      return {
+        effectiveCourseId: Number(richSgk.id),
+        redirectedFromTripwire: true,
+        tripwireCourseId: cid,
+      };
+    }
+  }
+
   const fallback = db
-    .prepare("SELECT id FROM courses WHERE id != ? AND COALESCE(product_kind, '') != 'tripwire_pack' ORDER BY id ASC LIMIT 1")
+    .prepare(
+      "SELECT id FROM courses WHERE id != ? AND COALESCE(product_kind, '') != 'tripwire_pack' AND COALESCE(price_vnd, 0) > 0 ORDER BY id DESC LIMIT 1",
+    )
     .get(cid);
   if (fallback?.id) {
     return {
@@ -1664,18 +1721,150 @@ export function setStoreSafePaymentConfigV4(
   return getStoreSafePaymentConfigV4(db);
 }
 
+export function classifyCourseEligibleGradesV42(course: {
+  canonicalKey?: string;
+  grade?: string;
+  title?: string;
+  productKind?: string;
+  targetSegment?: string;
+}): Array<"10" | "11" | "12"> {
+  const key = String(course.canonicalKey ?? "").trim();
+  const seg = String(course.targetSegment ?? "").trim().toLowerCase();
+  const pk = String(course.productKind ?? "").trim().toLowerCase();
+  const rawGrade = String(course.grade ?? "").trim();
+  const title = String(course.title ?? "").trim();
+
+  if (key === "tripwire_39k" || pk === "tripwire_pack" || /vé học.*7 ngày/i.test(title)) {
+    return ["10", "11", "12"];
+  }
+  if (key === "toan_10_kntt" || seg === "sgk_10") return ["10"];
+  if (key === "toan_11_kntt" || seg === "sgk_11") return ["11"];
+  if (key === "digital_sat_800" || seg === "sat_math" || /\bdigital sat\b|\bsat math\b/i.test(title)) {
+    return ["11", "12"];
+  }
+  if (
+    key === "toan_12_kntt" ||
+    key === "tn_thpt_2027" ||
+    key === "tn_85plus_2027" ||
+    key === "vact_2027" ||
+    key === "hsca_2027" ||
+    ["sgk_12", "tot_nghiep", "tn_7plus", "tn_85plus", "vact_20", "dgnl_vact", "hsca_10_10", "dgnl_hsca"].includes(seg)
+  ) {
+    return ["12"];
+  }
+
+  const hits: Array<"10" | "11" | "12"> = [];
+  const combined = `${rawGrade} ${title}`;
+  if (/(?:^|\D)10(?:\D|$)/.test(combined)) hits.push("10");
+  if (/(?:^|\D)11(?:\D|$)/.test(combined)) hits.push("11");
+  if (/(?:^|\D)12(?:\D|$)/.test(combined)) hits.push("12");
+  return hits.length > 0 ? hits : ["10", "11", "12"];
+}
+
+function formatPersonalizedAudienceBadgeV42(
+  gradeCode: "10" | "11" | "12",
+  card: { canonicalKey: string; productKind: string; rawGrade: string; title: string },
+): { personalizedGradeBadge: string; personalizedTitle: string; personalizedSummary?: string[] } {
+  const cohortTag =
+    gradeCode === "10" ? "Lớp 10 (2K11)" : gradeCode === "11" ? "Lớp 11 (2K10)" : "Lớp 12 (2K9)";
+
+  if (card.canonicalKey === "tripwire_39k" || card.productKind === "tripwire_pack") {
+    if (gradeCode === "10") {
+      return {
+        personalizedGradeBadge: `${cohortTag} · Vé học thử 7 ngày`,
+        personalizedTitle: "Vé Học Thử 7 Ngày — Lộ Trình Toán 10 Kết Nối Tri Thức",
+        personalizedSummary: [
+          "Mở ngay Phòng Focus Mode Toán 10 KNTT trong 7 ngày đúng tiến độ trên lớp.",
+          "Xem trọn Video bài giảng phân cảnh + Sổ tay công thức trượt bên cạnh.",
+          "Luyện Tự luận 3 chốt bước trên nháp & câu tương tự Đổi số 1–1.",
+          "Hoàn 100% phí vé vào Ví nâng cấp khi đăng ký khóa Toán 10 cả năm.",
+        ],
+      };
+    }
+    if (gradeCode === "11") {
+      return {
+        personalizedGradeBadge: `${cohortTag} · Vé học thử 7 ngày`,
+        personalizedTitle: "Vé Học Thử 7 Ngày — Lộ Trình Toán 11 KNTT & Digital SAT",
+        personalizedSummary: [
+          "Mở ngay Phòng Focus Mode Toán 11 KNTT hoặc Digital SAT trong 7 ngày.",
+          "Xem trọn Video bài giảng phân cảnh + Sổ tay công thức trượt bên cạnh.",
+          "Luyện Tự luận 3 chốt bước trên nháp & câu tương tự Đổi số 1–1.",
+          "Hoàn 100% phí vé vào Ví nâng cấp khi đăng ký khóa chính thức.",
+        ],
+      };
+    }
+    return {
+      personalizedGradeBadge: `${cohortTag} · Vé học & thi thử 7 ngày`,
+      personalizedTitle: "Vé Học & Thi Thử 7 Ngày — Đúng Kỳ Thi Mục Tiêu Lớp 12 Của Em",
+    };
+  }
+
+  if (
+    card.canonicalKey === "digital_sat_800" ||
+    /10\s*[–-]\s*11\s*[–-]\s*12|lớp\s*11\s*(?:&|và)\s*lớp\s*12/i.test(card.rawGrade)
+  ) {
+    const suffix = card.rawGrade.includes("·")
+      ? card.rawGrade.split("·").slice(1).join("·").trim()
+      : "Săn điểm SAT Math 750–800";
+    return {
+      personalizedGradeBadge: `${cohortTag} · ${suffix}`,
+      personalizedTitle: card.title,
+    };
+  }
+
+  return {
+    personalizedGradeBadge: card.rawGrade,
+    personalizedTitle: card.title,
+  };
+}
+
 export function getClassroomTwoZoneLobbyV4(
   db: SqliteDbLike,
-  opts: { studentId?: number | null; enrolledCourseIds?: number[] },
+  opts: {
+    studentId?: number | null;
+    enrolledCourseIds?: number[];
+    studentGrade?: string | null;
+    targetExamHint?: string | null;
+  },
 ) {
   ensureClassroomV4SchemaAndSeed(db);
   const enrolledSet = new Set<number>((opts.enrolledCourseIds ?? []).map((n) => Number(n)));
 
-  if (opts.studentId && tableExists(db, "course_enrollments")) {
-    const eRows = db
-      .prepare("SELECT course_id FROM course_enrollments WHERE student_id = ?")
-      .all(opts.studentId);
-    for (const r of eRows) enrolledSet.add(Number(r.course_id));
+  let personalizedGrade = extractStudentGradeCodeV42(opts.studentGrade);
+  let examPreferenceBlob = String(opts.targetExamHint ?? "").toLowerCase();
+  let learningMode = "roadmap";
+
+  if (opts.studentId) {
+    if (tableExists(db, "course_enrollments")) {
+      const eRows = db
+        .prepare("SELECT course_id FROM course_enrollments WHERE student_id = ?")
+        .all(opts.studentId);
+      for (const r of eRows) enrolledSet.add(Number(r.course_id));
+    }
+    if (tableExists(db, "students")) {
+      const sCols = getCols(db, "students");
+      const selectCols = ["grade"];
+      for (const col of ["purpose", "exam_interests", "upcoming_exam_kind", "learning_mode"]) {
+        if (sCols.has(col)) selectCols.push(col);
+      }
+      const stu = db
+        .prepare(`SELECT ${selectCols.join(", ")} FROM students WHERE id = ? LIMIT 1`)
+        .get(opts.studentId);
+      if (stu) {
+        const dbGrade = extractStudentGradeCodeV42(String(stu.grade ?? ""));
+        if (dbGrade) personalizedGrade = dbGrade;
+        examPreferenceBlob = [
+          examPreferenceBlob,
+          stu.exam_interests,
+          stu.upcoming_exam_kind,
+          stu.purpose,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (stu.learning_mode) learningMode = String(stu.learning_mode);
+      }
+    }
   }
 
   const metaRows = db.prepare("SELECT * FROM course_v4_meta").all();
@@ -1698,6 +1887,20 @@ export function getClassroomTwoZoneLobbyV4(
   for (const c of allCourses) {
     const cid = Number(c.id);
     const meta = metaByCourse.get(cid);
+    const canonicalKey = String(meta?.canonical_key ?? "");
+    const productKind = String(c.product_kind ?? "course_2tier");
+    const rawTitle = String(c.title ?? "");
+    const rawGrade = String(c.grade ?? "");
+    const targetSegment = String(c.target_segment ?? "");
+
+    const eligibleGrades = classifyCourseEligibleGradesV42({
+      canonicalKey,
+      grade: rawGrade,
+      title: rawTitle,
+      productKind,
+      targetSegment,
+    });
+
     const summaryLines = safeJson<string[]>(meta?.summary_four_lines_json, [
       String(c.description || "Lộ trình 2 tầng bám sát cấu trúc đề thi mới nhất."),
       "Học trong Phòng Focus Mode 1 việc rõ ràng, có Sổ tay công thức trượt bên cạnh.",
@@ -1710,20 +1913,30 @@ export function getClassroomTwoZoneLobbyV4(
     const v4BpCnt = Number(
       db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(cid)?.cnt ?? 0,
     );
-    const lessonCnt = Math.max(lessonCntRaw, v4BpCnt);
+    const lessonCnt = v4BpCnt > 0 ? v4BpCnt : lessonCntRaw;
     const priceVnd = Number(c.price_vnd ?? 0);
-    const isTripwire = String(c.product_kind ?? "") === "tripwire_pack";
+    const isTripwire = productKind === "tripwire_pack";
     const isPublishedStorefront =
       String(c.status ?? "published") === "published" &&
       Number(c.published ?? 1) !== 0 &&
       priceVnd > 0;
 
+    const rewritten = personalizedGrade
+      ? formatPersonalizedAudienceBadgeV42(personalizedGrade, {
+          canonicalKey,
+          productKind,
+          rawGrade,
+          title: rawTitle,
+        })
+      : { personalizedGradeBadge: rawGrade, personalizedTitle: rawTitle };
+
     const cardDto = {
       courseId: cid,
-      canonicalKey: String(meta?.canonical_key ?? ""),
-      title: String(c.title ?? ""),
-      grade: String(c.grade ?? ""),
-      productKind: String(c.product_kind ?? "course_2tier"),
+      canonicalKey,
+      title: rewritten.personalizedTitle,
+      grade: rewritten.personalizedGradeBadge,
+      eligibleGrades,
+      productKind,
       badgeText: String(c.badge_text ?? ""),
       priceVnd,
       listPriceVnd: Number(c.list_price_vnd ?? priceVnd),
@@ -1732,7 +1945,7 @@ export function getClassroomTwoZoneLobbyV4(
           ? Math.max(0, Math.round((priceVnd * (100 - payCfg.returningStudentDiscountPct)) / 100000) * 1000)
           : priceVnd,
       returningDiscountPct: isReturningBuyer && !isTripwire ? payCfg.returningStudentDiscountPct : 0,
-      summaryFourLines: summaryLines.slice(0, 4),
+      summaryFourLines: (rewritten.personalizedSummary ?? summaryLines).slice(0, 4),
       weeklyScheduleLabel: String(meta?.weekly_schedule_label ?? "3 buổi/tuần"),
       aiScanMonthlyQuota: Number(meta?.ai_scan_monthly_quota ?? 15),
       lessonCount: lessonCnt,
@@ -1743,14 +1956,50 @@ export function getClassroomTwoZoneLobbyV4(
     if (enrolledSet.has(cid)) {
       zone1ActiveCourses.push(cardDto);
     } else if (isPublishedStorefront) {
+      // Đã cá nhân hóa khối lớp (10 / 11 / 12) => CHỈ hiện khóa đúng đối tượng của học sinh đó!
+      if (personalizedGrade && !eligibleGrades.includes(personalizedGrade)) {
+        continue;
+      }
       zone2DiscoverCourses.push(cardDto);
     }
   }
+
+  // Sắp xếp ưu tiên đúng mục tiêu kỳ thi / chế độ học của học sinh trong cùng khối lớp
+  if (personalizedGrade) {
+    const scoreCourseRelevance = (card: any): number => {
+      const k = String(card.canonicalKey || "");
+      let score = 0;
+      if (k === `toan_${personalizedGrade}_kntt`) {
+        score += learningMode === "exam_only" ? 25 : 60;
+      }
+      if (k === "tn_thpt_2027" || k === "tn_85plus_2027") {
+        score += learningMode === "exam_only" ? 55 : 40;
+        if (/thpt|tốt nghiệp|tn_thpt/i.test(examPreferenceBlob)) score += 35;
+      }
+      if (k === "vact_2027" && /v-?act|đgnl|đhqg/i.test(examPreferenceBlob)) score += 90;
+      if (k === "hsca_2027" && /h-?sca|đhsp|sư phạm/i.test(examPreferenceBlob)) score += 90;
+      if (k === "digital_sat_800" && /\bsat\b|bluebook/i.test(examPreferenceBlob)) score += 90;
+      if (card.productKind === "tripwire_pack") score += isReturningBuyer ? -20 : 20;
+      return score;
+    };
+    zone2DiscoverCourses.sort((a, b) => scoreCourseRelevance(b) - scoreCourseRelevance(a));
+  }
+
+  const personalizedAudienceLabel =
+    personalizedGrade === "10"
+      ? "Lớp 10 (2K11)"
+      : personalizedGrade === "11"
+        ? "Lớp 11 (2K10)"
+        : personalizedGrade === "12"
+          ? "Lớp 12 (2K9)"
+          : null;
 
   return {
     isReturningBuyer,
     storeSafeMode: payCfg.storeSafeMode,
     returningStudentDiscountPct: payCfg.returningStudentDiscountPct,
+    personalizedGrade,
+    personalizedAudienceLabel,
     zone1ActiveCourses,
     zone2DiscoverCourses,
   };

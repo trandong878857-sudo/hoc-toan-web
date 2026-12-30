@@ -35,37 +35,326 @@ function splitCompoundFormulaTexForDrawer(rawTex: string): string[] {
   return parts.length > 1 ? parts : [clean];
 }
 
+function TwoLineMenuIconSvg({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <line x1="4" y1="8.5" x2="20" y2="8.5" />
+      <line x1="4" y1="15.5" x2="20" y2="15.5" />
+    </svg>
+  );
+}
+
 export function FocusModeTopBarV4({
   courseTitle,
   lessonTitle,
   activeStep,
-  nextActionLabel,
-  onTriggerNextAction,
-  syllabusOpen,
+  masteryPct = 0,
+  lessonCompleted = false,
   onToggleSyllabus,
   onOpenFormulaDrawer,
   onExitFocusMode,
   onRequestUnlockCourse,
+  onOpenExamSlotsView,
   isFreeTrialFirstLesson,
   tripwireWalletCreditVnd,
+}: {
+  courseTitle: string;
+  lessonTitle: string;
+  activeStep: 1 | 2 | 3 | 4;
+  nextActionLabel?: string;
+  onTriggerNextAction?: () => void;
+  syllabusOpen?: boolean;
+  masteryPct?: number;
+  lessonCompleted?: boolean;
+  onToggleSyllabus: () => void;
+  onOpenFormulaDrawer: () => void;
+  onExitFocusMode?: () => void;
+  onRequestUnlockCourse?: () => void;
+  onOpenExamSlotsView?: () => void;
+  isFreeTrialFirstLesson?: boolean;
+  tripwireWalletCreditVnd?: number;
+  v4Data?: any;
+  courseId?: number;
+  accessCode?: string;
+  sessionToken?: string;
+  onChuyenDeToggled?: (nextPayload: any) => void;
+}) {
+  return (
+    <header
+      aria-label="Thanh điều hướng Phòng học Focus Mode V4.2"
+      style={{
+        height: 46,
+        minHeight: 46,
+        maxHeight: 46,
+        padding: "0 10px",
+        borderRadius: 13,
+        background: "#0f241d",
+        color: "#f8fafc",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        flexWrap: "nowrap",
+        boxSizing: "border-box",
+        boxShadow: "0 4px 14px rgba(15, 36, 29, 0.16)",
+      }}
+    >
+      {/* TRÁI: Thoát nhanh về Sảnh */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        {onExitFocusMode ? (
+          <button
+            type="button"
+            onClick={onExitFocusMode}
+            style={{
+              height: 32,
+              background: "rgba(255,255,255,0.11)",
+              color: "#f8fafc",
+              border: "1px solid rgba(255,255,255,0.2)",
+              borderRadius: 9,
+              padding: "0 10px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            ← Sảnh
+          </button>
+        ) : null}
+      </div>
+
+      {/* GIỮA: Tên bài học 1 dòng gọn — bấm mở nhanh Menu chọn bài */}
+      <button
+        type="button"
+        onClick={onToggleSyllabus}
+        title={`${courseTitle} · ${lessonTitle} (Bấm để mở mục lục & cài đặt phòng học)`}
+        style={{
+          flex: "1 1 auto",
+          minWidth: 0,
+          background: "transparent",
+          border: "none",
+          color: "#f8fafc",
+          padding: "4px 6px",
+          cursor: "pointer",
+          textAlign: "left",
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          overflow: "hidden",
+        }}
+      >
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 800,
+            color: "#a7f3d0",
+            background: "rgba(16,185,129,0.2)",
+            padding: "2px 7px",
+            borderRadius: 999,
+            whiteSpace: "nowrap",
+            flexShrink: 0,
+          }}
+        >
+          B{activeStep}/4
+        </span>
+        <span
+          style={{
+            fontSize: 13,
+            fontWeight: 800,
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          {lessonTitle || courseTitle}
+        </span>
+      </button>
+
+      {/* PHẢI: Casio nhanh + Nút Menu Hai Gạch (=) góc trên phải */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        {isFreeTrialFirstLesson && onRequestUnlockCourse ? (
+          <button
+            type="button"
+            onClick={onRequestUnlockCourse}
+            style={{
+              height: 32,
+              background: "#fef3c7",
+              color: "#92400e",
+              border: "1px solid #fcd34d",
+              borderRadius: 9,
+              padding: "0 9px",
+              fontSize: 11.5,
+              fontWeight: 800,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            🔓 Mở khóa
+          </button>
+        ) : null}
+        {onOpenExamSlotsView ? (
+          <button
+            type="button"
+            onClick={onOpenExamSlotsView}
+            style={{
+              height: 32,
+              background: "rgba(16,185,129,0.2)",
+              color: "#a7f3d0",
+              border: "1px solid rgba(110,231,183,0.35)",
+              borderRadius: 9,
+              padding: "0 9px",
+              fontSize: 11.5,
+              fontWeight: 800,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            📝 Phòng đề
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="lsp-hide-on-phone"
+          onClick={onOpenFormulaDrawer}
+          style={{
+            height: 32,
+            background: "#ecfdf5",
+            color: "#065f46",
+            border: "1px solid #6ee7b7",
+            borderRadius: 9,
+            padding: "0 10px",
+            fontSize: 12,
+            fontWeight: 800,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          📐 Sổ tay
+        </button>
+        {tripwireWalletCreditVnd && tripwireWalletCreditVnd > 0 ? (
+          <span
+            className="lsp-hide-on-phone"
+            style={{
+              background: "#fef3c7",
+              color: "#92400e",
+              borderRadius: 999,
+              padding: "3px 8px",
+              fontSize: 11,
+              fontWeight: 800,
+              whiteSpace: "nowrap",
+            }}
+          >
+            Ví -{fmtVnd(tripwireWalletCreditVnd)}
+          </span>
+        ) : null}
+        <CasioOpenButton compact label="Casio" />
+        <button
+          type="button"
+          onClick={onToggleSyllabus}
+          aria-label="Mở menu điều khiển và mục lục bài học"
+          title="Mục lục bài học, Sổ tay công thức & Tùy chọn phòng học"
+          style={{
+            width: 36,
+            height: 34,
+            borderRadius: 10,
+            background: "rgba(255,255,255,0.14)",
+            color: "#ffffff",
+            border: "1px solid rgba(255,255,255,0.28)",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            position: "relative",
+            flexShrink: 0,
+          }}
+        >
+          <TwoLineMenuIconSvg size={18} />
+          <span
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              top: 4,
+              right: 4,
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              background: lessonCompleted ? "#10b981" : masteryPct > 0 ? "#fbbf24" : "#6ee7b7",
+            }}
+          />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+// ============================================================================
+// 1B. NGĂN TRƯỢT ĐIỀU KHIỂN PHÒNG HỌC ("=" MENU GÓC TRÊN PHẢI — GỌN SẠCH TRÊN ĐIỆN THOẠI)
+// ============================================================================
+export function FocusControlDrawerV4({
+  open,
+  onClose,
+  meta,
+  tier,
+  enrolledTier,
+  onSelectTier,
+  masteryPct,
+  lessonCompleted,
+  hasAttemptedLesson,
+  groupedSyllabus,
+  totalLessons,
+  completedLessons,
+  activeLessonId,
+  onSelectLesson,
+  onOpenFormulaDrawer,
+  onOpenOnePagePdf,
+  hasOnePagePdf,
+  onOpenCasioInline,
+  desktopPinnedSyllabus,
+  onToggleDesktopPin,
+  isFreeTrialFirstLesson,
+  onRequestUnlockCourse,
+  onOpenExamSlotsView,
   v4Data,
   courseId,
   accessCode,
   sessionToken,
   onChuyenDeToggled,
 }: {
-  courseTitle: string;
-  lessonTitle: string;
-  activeStep: 1 | 2 | 3 | 4;
-  nextActionLabel: string;
-  onTriggerNextAction: () => void;
-  syllabusOpen: boolean;
-  onToggleSyllabus: () => void;
+  open: boolean;
+  onClose: () => void;
+  meta: any;
+  tier: "sgk" | "sbt";
+  enrolledTier?: string;
+  onSelectTier: (t: "sgk" | "sbt") => void;
+  masteryPct: number;
+  lessonCompleted: boolean;
+  hasAttemptedLesson: boolean;
+  groupedSyllabus: Array<{ chapterTitle: string; lessons: any[] }>;
+  totalLessons: number;
+  completedLessons: number;
+  activeLessonId?: number;
+  onSelectLesson: (lessonId: number) => void;
   onOpenFormulaDrawer: () => void;
-  onExitFocusMode?: () => void;
-  onRequestUnlockCourse?: () => void;
+  onOpenOnePagePdf?: () => void;
+  hasOnePagePdf?: boolean;
+  onOpenCasioInline?: () => void;
+  desktopPinnedSyllabus?: boolean;
+  onToggleDesktopPin?: () => void;
   isFreeTrialFirstLesson?: boolean;
-  tripwireWalletCreditVnd?: number;
+  onRequestUnlockCourse?: () => void;
+  onOpenExamSlotsView?: () => void;
   v4Data?: any;
   courseId: number;
   accessCode?: string;
@@ -73,6 +362,21 @@ export function FocusModeTopBarV4({
   onChuyenDeToggled?: (nextPayload: any) => void;
 }) {
   const [togglingCd, setTogglingCd] = useState(false);
+  const [expandedChapters, setExpandedChapters] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    const init: Record<number, boolean> = {};
+    groupedSyllabus.forEach((grp, idx) => {
+      if (grp.lessons.some((l: any) => Number(l.lessonId) === Number(activeLessonId))) {
+        init[idx] = true;
+      }
+    });
+    if (Object.keys(init).length === 0) init[0] = true;
+    setExpandedChapters(init);
+  }, [open, activeLessonId, groupedSyllabus.length]);
+
+  if (!open) return null;
 
   const handleToggleChuyenDe = async () => {
     if (!v4Data || togglingCd) return;
@@ -86,233 +390,419 @@ export function FocusModeTopBarV4({
       });
       onChuyenDeToggled?.(updated);
     } catch {
-      // ignore transient toggle error
+      // ignore
     } finally {
       setTogglingCd(false);
     }
   };
 
-  const compactNextLabel =
-    activeStep === 1
-      ? "Bước 2: Lý thuyết"
-      : activeStep === 2
-        ? "Bước 3: Bài tập"
-        : activeStep === 3
-          ? "Bước 4: Tổng kết"
-          : nextActionLabel.startsWith("Qua bài kế:")
-            ? "Bài kế tiếp"
-            : "Ôn bài tập";
-
   return (
-    <div style={{ display: "grid", gap: 6, marginBottom: 8, minWidth: 0, maxWidth: "100%" }}>
-      <header
-        aria-label="Thanh điều hướng Focus Mode 48px"
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ngăn điều khiển và mục lục phòng học"
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1320,
+        background: "rgba(15, 23, 42, 0.52)",
+        display: "flex",
+        justifyContent: "flex-end",
+      }}
+    >
+      <aside
+        onClick={(e) => e.stopPropagation()}
         style={{
-          height: 48,
-          minHeight: 48,
-          maxHeight: 48,
-          padding: "0 10px",
-          borderRadius: 12,
-          background: "#0f241d",
-          color: "#f8fafc",
+          width: "min(400px, 92vw)",
+          height: "100%",
+          background: "#ffffff",
+          color: "#0f172a",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          flexWrap: "nowrap",
-          overflowX: "auto",
-          overflowY: "hidden",
-          boxSizing: "border-box",
-          boxShadow: "0 4px 14px rgba(15, 36, 29, 0.16)",
+          flexDirection: "column",
+          boxShadow: "-14px 0 38px rgba(15, 23, 42, 0.28)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: "1 1 auto" }}>
-          {onExitFocusMode ? (
-            <button
-              type="button"
-              onClick={onExitFocusMode}
-              style={{
-                background: "rgba(255,255,255,0.12)",
-                color: "#fff",
-                border: "1px solid rgba(255,255,255,0.22)",
-                borderRadius: 8,
-                padding: "4px 9px",
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-                flexShrink: 0,
-              }}
-            >
-              ← Sảnh
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={onToggleSyllabus}
-            style={{
-              background: syllabusOpen ? "#10b981" : "rgba(255,255,255,0.12)",
-              color: syllabusOpen ? "#052e16" : "#fff",
-              border: "1px solid rgba(255,255,255,0.2)",
-              borderRadius: 8,
-              padding: "4px 9px",
-              fontSize: 12,
-              fontWeight: 800,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
-          >
-            ☰ {syllabusOpen ? "Ẩn mục lục" : "Mục lục"}
-          </button>
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 800,
-              color: "#a7f3d0",
-              background: "rgba(16,185,129,0.18)",
-              padding: "3px 7px",
-              borderRadius: 999,
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
-          >
-            B{activeStep}/4
-          </span>
-          <div
-            style={{
-              minWidth: 90,
-              fontSize: 13,
-              fontWeight: 800,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-            title={`${courseTitle} · ${lessonTitle}`}
-          >
-            {lessonTitle || courseTitle}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
-          {tripwireWalletCreditVnd && tripwireWalletCreditVnd > 0 ? (
-            <span
-              style={{
-                background: "#fef3c7",
-                color: "#92400e",
-                borderRadius: 999,
-                padding: "3px 8px",
-                fontSize: 11,
-                fontWeight: 800,
-                whiteSpace: "nowrap",
-              }}
-            >
-              Ví: -{fmtVnd(tripwireWalletCreditVnd)}
-            </span>
-          ) : null}
-          {isFreeTrialFirstLesson && onRequestUnlockCourse ? (
-            <button
-              type="button"
-              onClick={onRequestUnlockCourse}
-              style={{
-                background: "#fef3c7",
-                color: "#92400e",
-                border: "1px solid #fcd34d",
-                borderRadius: 8,
-                padding: "4px 9px",
-                fontSize: 12,
-                fontWeight: 800,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
-            >
-              🔓 Mở trọn khóa
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={onOpenFormulaDrawer}
-            style={{
-              background: "#ecfdf5",
-              color: "#065f46",
-              border: "1px solid #6ee7b7",
-              borderRadius: 8,
-              padding: "4px 9px",
-              fontSize: 12,
-              fontWeight: 800,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-            }}
-          >
-            📐 Sổ tay
-          </button>
-          <CasioOpenButton compact label="Casio" />
-          <button
-            type="button"
-            onClick={onTriggerNextAction}
-            title={nextActionLabel}
-            style={{
-              background: "#10b981",
-              color: "#052e16",
-              border: "none",
-              borderRadius: 8,
-              padding: "5px 10px",
-              fontSize: 12,
-              fontWeight: 800,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {compactNextLabel} →
-          </button>
-        </div>
-      </header>
-
-      {/* Thanh ngữ cảnh gọn: Cảnh báo trễ buổi (nếu có) + Công tắc 3 Chuyên đề học tập (cho Toán 10, 11, 12) */}
-      {(v4Data?.pacingAlert?.bannerText || v4Data?.hasElectiveChuyenDe || v4Data?.canonicalKey === "tn_thpt_2027") ? (
+        {/* ĐẦU NGĂN KÉO */}
         <div
           style={{
+            padding: "14px 16px",
+            background: "#0f241d",
+            color: "#f8fafc",
             display: "flex",
-            alignItems: "center",
+            alignItems: "flex-start",
             justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-            padding: "7px 12px",
-            borderRadius: 10,
-            background: v4Data?.pacingAlert?.isLateForStudentBanner ? "#fffbeb" : "#f0fdf4",
-            border: `1px solid ${v4Data?.pacingAlert?.isLateForStudentBanner ? "#fcd34d" : "#bbf7d0"}`,
-            fontSize: 12.5,
-            color: "#1e293b",
+            gap: 10,
           }}
         >
-          <span>
-            {v4Data?.pacingAlert?.bannerText ||
-              (v4Data?.canonicalKey === "tn_thpt_2027"
-                ? "🎯 Lộ trình 9 Chủ đề sắp từ dễ ăn điểm trước tới 9+ cuối · Chủ đề 9B (Quy hoạch tuyến tính & Đồ thị Dijkstra) luôn mở sẵn."
-                : `📌 Tiến độ tính trên ${v4Data?.countableLessonCount ?? 0}/${v4Data?.totalLessonCount ?? 0} cụm bài trọng tâm.`)}
-          </span>
-          {v4Data?.hasElectiveChuyenDe ? (
-            <label
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 11.5, color: "#a7f3d0", fontWeight: 700 }}>
+              {meta?.gradeLabel}
+              {meta?.chapterTitle ? ` · ${meta.chapterTitle.replace(/\$|\\/g, "")}` : ""}
+              {meta?.sgkPages ? ` · SGK tr.${meta.sgkPages}` : ""}
+            </div>
+            <strong style={{ display: "block", fontSize: 14.5, lineHeight: 1.35, marginTop: 2 }}>
+              {meta?.displayTitle || meta?.title || "Điều khiển phòng học"}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              background: "rgba(255,255,255,0.14)",
+              color: "#fff",
+              border: "1px solid rgba(255,255,255,0.24)",
+              borderRadius: 9,
+              padding: "5px 10px",
+              fontSize: 12.5,
+              fontWeight: 800,
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            ✕ Đóng
+          </button>
+        </div>
+
+        <div style={{ flex: 1, overflowY: "auto", padding: "14px 15px 24px", display: "grid", gap: 14, alignContent: "start" }}>
+          {/* KHU 1: ĐỘ VỮNG BÀI HỌC & MỞ KHÓA */}
+          <div
+            style={{
+              padding: "11px 13px",
+              borderRadius: 12,
+              background: lessonCompleted ? "#ecfdf5" : "#f8fafc",
+              border: `1px solid ${lessonCompleted ? "#6ee7b7" : "#e2e8f0"}`,
+              display: "grid",
+              gap: 7,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, fontWeight: 800 }}>
+              <span style={{ color: lessonCompleted ? "#047857" : "#1e293b" }}>
+                {lessonCompleted
+                  ? `✓ Đã đạt chuẩn qua bài (${masteryPct}%)`
+                  : !hasAttemptedLesson
+                    ? "Tiến độ bài này: Chưa làm bài"
+                    : `Độ vững bài này: ${masteryPct}%`}
+              </span>
+              <small style={{ color: "#64748b" }}>Mục tiêu &ge; 70%</small>
+            </div>
+            <div style={{ height: 7, borderRadius: 999, background: "#e2e8f0", overflow: "hidden" }}>
+              <div
+                style={{
+                  height: "100%",
+                  width: `${hasAttemptedLesson ? Math.min(100, masteryPct) : 0}%`,
+                  background: lessonCompleted ? "#059669" : "#0b6b4f",
+                  borderRadius: 999,
+                }}
+              />
+            </div>
+            {isFreeTrialFirstLesson && onRequestUnlockCourse ? (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  onClose();
+                  onRequestUnlockCourse();
+                }}
+                style={{ marginTop: 4, width: "100%", justifyContent: "center", fontSize: 13 }}
+              >
+                🔓 Mở trọn khóa học này
+              </button>
+            ) : null}
+            {onOpenExamSlotsView ? (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  onClose();
+                  onOpenExamSlotsView();
+                }}
+                style={{ marginTop: 2, width: "100%", justifyContent: "center", fontSize: 12.5, fontWeight: 800 }}
+              >
+                📝 Chuyển sang Phòng 20 Đề thực chiến / Đổi mục tiêu Vé
+              </button>
+            ) : null}
+          </div>
+
+          {/* KHU 2: CÔNG CỤ TRA CỨU NHANH */}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenFormulaDrawer();
+              }}
               style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                cursor: "pointer",
-                fontWeight: 700,
+                padding: "10px 11px",
+                borderRadius: 12,
+                background: "#ecfdf5",
+                border: "1px solid #6ee7b7",
                 color: "#065f46",
+                fontWeight: 800,
+                fontSize: 12.5,
+                cursor: "pointer",
+                textAlign: "left",
               }}
             >
-              <input
-                type="checkbox"
-                checked={Boolean(v4Data.includeChuyenDe)}
-                disabled={togglingCd}
-                onChange={() => void handleToggleChuyenDe()}
-              />
-              <span>Lớp em có học 3 Chuyên đề trên trường (Tắt sẽ không tính vào % hoàn thành)</span>
-            </label>
-          ) : null}
+              📐 Sổ tay Công thức
+              <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#047857", marginTop: 2 }}>
+                Tra nhanh 12 chủ đề
+              </span>
+            </button>
+
+            {hasOnePagePdf && onOpenOnePagePdf ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOnePagePdf();
+                }}
+                style={{
+                  padding: "10px 11px",
+                  borderRadius: 12,
+                  background: "#eff6ff",
+                  border: "1px solid #bfdbfe",
+                  color: "#1e40af",
+                  fontWeight: 800,
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                📄 Phiếu PDF A4
+                <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#2563eb", marginTop: 2 }}>
+                  Tóm tắt 1 trang
+                </span>
+              </button>
+            ) : onOpenCasioInline ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenCasioInline();
+                }}
+                style={{
+                  padding: "10px 11px",
+                  borderRadius: 12,
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  color: "#0f172a",
+                  fontWeight: 800,
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                🖩 Bàn máy Casio
+                <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#475569", marginTop: 2 }}>
+                  fx-580VN X &amp; fx-880
+                </span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* KHU 3: CHUYỂN NGĂN SGK / SBT & CÔNG TẮC CHUYÊN ĐỀ */}
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
+              Chế độ bài tập &amp; lộ trình
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 11, background: "#f1f5f9" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTier("sgk");
+                  onClose();
+                }}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: tier === "sgk" ? "#0b6b4f" : "transparent",
+                  color: tier === "sgk" ? "#ffffff" : "#334155",
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                📘 Ngăn 1: SGK
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTier("sbt");
+                  onClose();
+                }}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: tier === "sbt" ? "#0b6b4f" : "transparent",
+                  color: tier === "sbt" ? "#ffffff" : "#334155",
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                🚀 Ngăn 2: Thực chiến{enrolledTier === "basic" ? " (Thử)" : ""}
+              </button>
+            </div>
+
+            {v4Data?.hasElectiveChuyenDe ? (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "9px 11px",
+                  borderRadius: 10,
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                }}
+              >
+                <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                  Lớp em có học 3 Chuyên đề trên trường
+                  <small style={{ display: "block", fontWeight: 500, color: "#64748b" }}>
+                    Tắt sẽ không tính Chuyên đề vào % hoàn thành ({v4Data.countableLessonCount}/{v4Data.totalLessonCount} bài)
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(v4Data.includeChuyenDe)}
+                  disabled={togglingCd}
+                  onChange={() => void handleToggleChuyenDe()}
+                />
+              </label>
+            ) : null}
+
+            {onToggleDesktopPin ? (
+              <button
+                type="button"
+                className="lsp-hide-on-phone secondary"
+                onClick={() => {
+                  onToggleDesktopPin();
+                  onClose();
+                }}
+                style={{ fontSize: 12, justifyContent: "center" }}
+              >
+                {desktopPinnedSyllabus ? "Ẩn cột mục lục bên trái màn hình" : "📌 Ghim cột mục lục bên trái (Màn hình rộng)"}
+              </button>
+            ) : null}
+          </div>
+
+          {/* KHU 4: MỤC LỤC CHƯƠNG & BÀI HỌC TOÀN KHÓA (ACCORDION GỌN) */}
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
+                Mục lục khóa học
+              </span>
+              <small style={{ fontSize: 12, fontWeight: 800, color: "#0b6b4f" }}>
+                {completedLessons}/{totalLessons} bài đạt
+              </small>
+            </div>
+
+            {groupedSyllabus.map((grp, gIdx) => {
+              const isExpanded = Boolean(expandedChapters[gIdx]);
+              const doneInGrp = grp.lessons.filter((l: any) => l.lessonCompleted).length;
+              return (
+                <div
+                  key={gIdx}
+                  style={{
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    overflow: "hidden",
+                    background: "#ffffff",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedChapters((p) => ({ ...p, [gIdx]: !isExpanded }))}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      background: isExpanded ? "#f0fdf4" : "#f8fafc",
+                      border: "none",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <strong style={{ fontSize: 12.5, color: "#0f172a", lineHeight: 1.35 }}>
+                      {typeof grp.chapterTitle === "string" && (grp.chapterTitle.includes("$") || grp.chapterTitle.includes("\\"))
+                        ? <MathText>{grp.chapterTitle}</MathText>
+                        : grp.chapterTitle}
+                    </strong>
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#0b6b4f", whiteSpace: "nowrap" }}>
+                      {doneInGrp}/{grp.lessons.length} {isExpanded ? "▾" : "▸"}
+                    </span>
+                  </button>
+
+                  {isExpanded ? (
+                    <div style={{ padding: "6px 8px", display: "grid", gap: 4 }}>
+                      {grp.lessons.map((les: any) => {
+                        const isCur = Number(les.lessonId) === Number(activeLessonId);
+                        return (
+                          <button
+                            key={les.lessonId}
+                            type="button"
+                            onClick={() => {
+                              onSelectLesson(Number(les.lessonId));
+                              onClose();
+                            }}
+                            style={{
+                              width: "100%",
+                              textAlign: "left",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 9,
+                              padding: "8px 10px",
+                              borderRadius: 9,
+                              border: `1px solid ${isCur ? "#0b6b4f" : "transparent"}`,
+                              background: isCur ? "#ecfdf5" : "transparent",
+                              color: "#0f172a",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 24,
+                                height: 24,
+                                borderRadius: 999,
+                                background: les.lessonCompleted ? "#059669" : isCur ? "#0b6b4f" : "#f1f5f9",
+                                color: les.lessonCompleted || isCur ? "#ffffff" : "#334155",
+                                fontSize: 11.5,
+                                fontWeight: 800,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {les.lessonCompleted ? "✓" : String(les.orderIndex).padStart(2, "0")}
+                            </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: 12.5, fontWeight: isCur ? 800 : 650, lineHeight: 1.32 }}>
+                                {typeof les.title === "string" && (les.title.includes("$") || les.title.includes("\\"))
+                                  ? <MathText>{les.title}</MathText>
+                                  : les.title}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      ) : null}
+      </aside>
     </div>
   );
 }
@@ -504,7 +994,7 @@ export function FormulaHandbookDrawerV4({
                     color: "#1e3a8a",
                   }}
                 >
-                  <b>🧮 Bấm nhanh Casio:</b> {card.casioTipTex}
+                  <b>🧮 Bấm nhanh Casio:</b> <MathText>{String(card.casioTipTex)}</MathText>
                 </div>
               ) : null}
 
@@ -519,7 +1009,7 @@ export function FormulaHandbookDrawerV4({
                     color: "#92400e",
                   }}
                 >
-                  <b>⚡ Mẹo tránh bẫy mất 0,25đ:</b> {card.fastTrickNote}
+                  <b>⚡ Mẹo tránh bẫy mất 0,25đ:</b> <MathText>{String(card.fastTrickNote)}</MathText>
                 </div>
               ) : null}
             </article>
@@ -636,8 +1126,8 @@ export function ScaffoldedEssayThreeStepsCardV4({
           >
             ✍️ Tự luận Chốt 3 Bước Trên Giấy Nháp · Đề #{twin.seed}
           </span>
-          <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>{twin.title}</h4>
-          <small style={{ color: "#047857", fontWeight: 700 }}>{twin.dangLabel}</small>
+          <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}><MathText>{String(twin.title ?? "")}</MathText></h4>
+          <small style={{ color: "#047857", fontWeight: 700 }}><MathText>{String(twin.dangLabel ?? "")}</MathText></small>
         </div>
         <button
           type="button"
@@ -673,9 +1163,9 @@ export function ScaffoldedEssayThreeStepsCardV4({
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
+                <strong style={{ fontSize: 13.5, color: "#0f172a", lineHeight: 1.5 }}>
                   {isPassed ? "✅ " : "⬜ "}
-                  {st.promptLabel}
+                  <MathText>{String(st.promptLabel ?? "")}</MathText>
                 </strong>
                 {isPassed ? (
                   <span style={{ fontSize: 12, fontWeight: 800, color: "#059669" }}>Đã khớp nháp</span>
@@ -769,7 +1259,7 @@ export function ScaffoldedEssayThreeStepsCardV4({
               <b>⚠️ Lưu ý barem trừ 0,25đ trên giấy thi:</b>
               <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
                 {twin.deductionWarnings.map((w: string, i: number) => (
-                  <li key={i}>{w}</li>
+                  <li key={i}><MathText>{String(w)}</MathText></li>
                 ))}
               </ul>
             </div>
@@ -918,6 +1408,7 @@ export function QuestionReportIssueButtonV4({
 export function TwoZoneClassroomLobbyV4({
   accessCode,
   sessionToken,
+  studentGrade,
   enrolledCourseIds,
   onOpenCourseStudy,
   onOpenCourseTrialLesson1,
@@ -927,6 +1418,7 @@ export function TwoZoneClassroomLobbyV4({
 }: {
   accessCode?: string;
   sessionToken?: string;
+  studentGrade?: string | null;
   enrolledCourseIds: number[];
   onOpenCourseStudy: (courseId: number) => void;
   onOpenCourseTrialLesson1?: (courseId: number) => void;
@@ -946,6 +1438,7 @@ export function TwoZoneClassroomLobbyV4({
     callV4Rpc("getClassroomLobbyV4", {
       accessCode,
       sessionToken,
+      studentGrade: studentGrade ?? undefined,
       enrolledCourseIds,
     })
       .then((res) => {
@@ -958,7 +1451,7 @@ export function TwoZoneClassroomLobbyV4({
     return () => {
       alive = false;
     };
-  }, [accessCode, sessionToken, enrolledCourseIds.join(",")]);
+  }, [accessCode, sessionToken, studentGrade ?? "", enrolledCourseIds.join(",")]);
 
   const handleClaimBackupOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1061,8 +1554,10 @@ export function TwoZoneClassroomLobbyV4({
             <div>
               <h2>
                 {lobby?.isReturningBuyer
-                  ? `🚀 Mở thêm Khóa học khác (Ưu đãi Học viên cũ -${lobby.returningStudentDiscountPct}%)`
-                  : "🌟 Chọn Lộ trình Khóa học hoặc Học thử ngay Bài 1 miễn phí"}
+                  ? `🚀 Lộ trình ${lobby?.personalizedAudienceLabel ? `${lobby.personalizedAudienceLabel} ` : ""}mở thêm cho em (Ưu đãi Học viên cũ -${lobby.returningStudentDiscountPct}%)`
+                  : lobby?.personalizedAudienceLabel
+                    ? `🎯 Lộ trình dành riêng cho Học sinh ${lobby.personalizedAudienceLabel} — Học thử Bài 1 miễn phí`
+                    : "🌟 Chọn Lộ trình Khóa học hoặc Học thử ngay Bài 1 miễn phí"}
               </h2>
               <span>
                 {hideDirectPrices

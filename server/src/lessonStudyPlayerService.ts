@@ -1051,9 +1051,46 @@ function matchLessonContext(
       : lCols.has("sort_order")
       ? "sort_order ASC, id ASC"
       : "id ASC";
-    courseLessons = db
+    const rawLessons = db
       .prepare(`SELECT * FROM lessons WHERE course_id = ? ORDER BY ${orderCol}`)
       .all(params.courseId);
+
+    // Nếu khóa học đã có cây blueprint V4 (Toán 10/11/12 KNTT, TN THPT, V-ACT, H-SCA, Digital SAT),
+    // chỉ lấy đúng các bài trong blueprint theo thứ tự chuẩn để không bao giờ bị bài mẫu showroom cũ (id=68/73/74/75) chiếm Bài 1!
+    if (tableExists(db, "lesson_v4_blueprints")) {
+      const bpRows = db
+        .prepare(
+          "SELECT lesson_id, position, title, chapter_code, is_elective_chuyen_de FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_id > 0 AND COALESCE(status, 'published') != 'archived' ORDER BY position ASC, id ASC",
+        )
+        .all(params.courseId);
+      if (bpRows.length > 0) {
+        const rawById = new Map<number, any>(rawLessons.map((r: any) => [Number(r.id), r]));
+        const chTitleMap = new Map<string, string>();
+        if (tableExists(db, "course_v4_chapters")) {
+          const chRows = db
+            .prepare("SELECT chapter_code, title FROM course_v4_chapters WHERE course_id = ?")
+            .all(params.courseId);
+          for (const ch of chRows) chTitleMap.set(String(ch.chapter_code), String(ch.title ?? ""));
+        }
+        const orderedFromBp: any[] = [];
+        for (const bp of bpRows) {
+          const found = rawById.get(Number(bp.lesson_id));
+          if (found) {
+            const bpChapterTitle = chTitleMap.get(String(bp.chapter_code ?? ""));
+            orderedFromBp.push({
+              ...found,
+              title: String(bp.title || found.title || ""),
+              chapter: bpChapterTitle || found.chapter,
+            });
+          }
+        }
+        courseLessons = orderedFromBp.length > 0 ? orderedFromBp : rawLessons;
+      } else {
+        courseLessons = rawLessons;
+      }
+    } else {
+      courseLessons = rawLessons;
+    }
   }
 
   const activeCourseLesson =
@@ -1553,24 +1590,33 @@ function enrichQuestionForClient(
   } else if (sourceKind === "bank" && tableExists(db, "solution_videos")) {
     const svCols = getTableColumns(db, "solution_videos");
     if (svCols.has("bank_question_id")) {
+      const hasBlobCol = svCols.has("video_blob_key");
+      const blobSel = hasBlobCol ? ", video_blob_key" : "";
+      const mediaCond = hasBlobCol
+        ? "AND (COALESCE(video_blob_key, '') != '' OR COALESCE(video_url, '') != '')"
+        : "AND COALESCE(video_url, '') != ''";
       const parentId = qRow.parent_question_id ? Number(qRow.parent_question_id) : null;
       const sv = parentId
         ? db
             .prepare(
-              "SELECT id, title, video_url FROM solution_videos WHERE bank_question_id IN (?, ?) ORDER BY CASE WHEN bank_question_id = ? THEN 0 ELSE 1 END LIMIT 1"
+              `SELECT id, title, video_url${blobSel} FROM solution_videos WHERE bank_question_id IN (?, ?) ${mediaCond} ORDER BY CASE WHEN bank_question_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 1`
             )
             .get(qId, parentId, qId)
         : db
             .prepare(
-              "SELECT id, title, video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1"
+              `SELECT id, title, video_url${blobSel} FROM solution_videos WHERE bank_question_id = ? ${mediaCond} ORDER BY id DESC LIMIT 1`
             )
             .get(qId);
-      if (sv && sv.video_url) {
-        solutionVideo = {
-          id: Number(sv.id),
-          title: scrubBannedMathTokens(sv.title ?? "Video thầy chữa chi tiết"),
-          videoUrl: String(sv.video_url),
-        };
+      if (sv && (sv.video_blob_key || sv.video_url)) {
+        const built = buildPlayableSolutionVideoUrlV42(sv, "step3-sol");
+        if (built.videoUrl) {
+          solutionVideo = {
+            id: Number(sv.id),
+            title: scrubBannedMathTokens(sv.title ?? "Video thầy chữa chi tiết"),
+            videoUrl: built.videoUrl,
+            ...(built.blobKey ? { _blobKey: built.blobKey } : {}),
+          } as any;
+        }
       }
     }
   }
@@ -1717,9 +1763,62 @@ function loadOrInitStepProgressRow(
 /**
  * Tạo tập 5 RPC Actions đóng gói trọn Phòng học 4 bước.
  */
+function buildPlayableSolutionVideoUrlV42(
+  sv: { id: number; video_blob_key?: unknown; video_url?: unknown },
+  viewerTag: string,
+  blobs?: { signPathQuery?: (key: string, expiresInSeconds?: number) => string },
+): { videoUrl: string; blobKey: string | null } {
+  const rawBlobKey = String(sv.video_blob_key ?? "").trim();
+  const rawDirectUrl = String(sv.video_url ?? "").trim();
+  const dm =
+    rawDirectUrl.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,64})/i) ||
+    rawDirectUrl.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{20,64})/i);
+  if (dm?.[1]) {
+    return { videoUrl: `/api/media/drive-mp4/${dm[1]}`, blobKey: null };
+  }
+  if (rawBlobKey) {
+    const cleanKey = rawBlobKey.replace(/^\/+/, "").replace(/^media\//, "");
+    const encodedPath = `/media/${cleanKey.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+    if (typeof blobs?.signPathQuery === "function") {
+      try {
+        const q = blobs.signPathQuery(cleanKey, 7200);
+        if (q) return { videoUrl: `${encodedPath}?${q}`, blobKey: cleanKey };
+      } catch {}
+    }
+    try {
+      return {
+        videoUrl: signSolutionVideoStreamUrl({ videoId: Number(sv.id), viewerTag }),
+        blobKey: cleanKey,
+      };
+    } catch {
+      return { videoUrl: encodedPath, blobKey: cleanKey };
+    }
+  }
+  if (rawDirectUrl) {
+    if (rawDirectUrl.startsWith("http://") || rawDirectUrl.startsWith("https://") || rawDirectUrl.startsWith("/api/media/drive-mp4/") || rawDirectUrl.startsWith("/media/")) {
+      return { videoUrl: rawDirectUrl, blobKey: null };
+    }
+    try {
+      return {
+        videoUrl: signSolutionVideoStreamUrl({ videoId: Number(sv.id), viewerTag }),
+        blobKey: null,
+      };
+    } catch {
+      return { videoUrl: rawDirectUrl.startsWith("/") ? rawDirectUrl : `/${rawDirectUrl}`, blobKey: null };
+    }
+  }
+  return { videoUrl: "", blobKey: null };
+}
+
 export function createLessonStudyPlayerActions(
   db: SqliteDbLike,
-  options?: { manifestPath?: string }
+  options?: {
+    manifestPath?: string;
+    blobs?: {
+      getUrl?: (key: string, opts?: { expiresInSeconds?: number }) => Promise<string>;
+      signPathQuery?: (key: string, expiresInSeconds?: number) => string;
+    };
+  }
 ) {
   const boot = () => ensureLessonStudyPlayerSchema(db, options?.manifestPath);
 
@@ -1745,10 +1844,13 @@ export function createLessonStudyPlayerActions(
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
       const auth = resolveLearnerAuth(db, input);
       const rawEnrollInfo = resolveCourseEnrollmentTier(db, rawRequestedCourseId, auth);
+      const inputStudentGradeHint =
+        typeof (input as any)?.studentGrade === "string" ? String((input as any).studentGrade) : null;
       const tripwireResolution = resolveEffectiveStudyCourseIdV4(
         db,
         rawRequestedCourseId,
         auth.studentId,
+        inputStudentGradeHint,
       );
       const courseId = tripwireResolution.effectiveCourseId;
       const targetEnrollInfo =
@@ -1869,15 +1971,206 @@ export function createLessonStudyPlayerActions(
       });
       const v4ActiveBp = v4Payload.activeBlueprint;
 
-      // Step 1: Video + SceneTimeline + One-Page PDF (ưu tiên 1–1 bản chỉnh sửa của Admin trong Studio V4!)
+      // Step 1: Video + SceneTimeline + One-Page PDF
+      // 1) Kiểm tra đường dẫn tĩnh /lesson-videos/... có tồn tại thật trên ổ đĩa không (tránh trả link 404 chết làm đen khung phát!)
+      const normalizeAndVerifyDirectVideoUrl = (rawCandidate?: unknown): string => {
+        const raw = String(rawCandidate ?? "").trim();
+        if (!raw) return "";
+        const dm =
+          raw.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,64})/i) ||
+          raw.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{20,64})/i);
+        if (dm?.[1]) return `/api/media/drive-mp4/${dm[1]}`;
+        if (raw.startsWith("/lesson-videos/") || raw.startsWith("lesson-videos/")) {
+          const rel = raw.replace(/^\/+/, "").replace(/^lesson-videos\//, "");
+          const baseName = path.basename(rel);
+          const diskCandidates = [
+            path.join("/srv/hoc-toan/blobs/lesson-videos", rel),
+            path.join("/srv/hoc-toan/blobs/lesson-videos", baseName),
+            path.resolve(process.cwd(), "blobs/lesson-videos", rel),
+            path.resolve(process.cwd(), "public/lesson-videos", rel),
+          ];
+          const existsOnDisk = diskCandidates.some((p) => {
+            try {
+              return fs.existsSync(p) && fs.statSync(p).isFile() && fs.statSync(p).size >= 10_000;
+            } catch {
+              return false;
+            }
+          });
+          return existsOnDisk ? (raw.startsWith("/") ? raw : `/${raw}`) : "";
+        }
+        return raw;
+      };
+
+      // 2) Tự động tìm video MP4 thực chiến (HTTP 206) từ kho 13.800+ solution_videos khớp đúng Bài học / Chủ đề / Kỳ thi
+      const resolveMatchedRealVideosForLesson = (): Array<{ id: number; title: string; videoUrl: string }> => {
+        if (!tableExists(db, "solution_videos")) return [];
+        const svCols = getTableColumns(db, "solution_videos");
+        const hasBlob = svCols.has("video_blob_key");
+        const hasVis = svCols.has("visibility");
+        const hasBankLesson = svCols.has("bank_lesson_id");
+        const hasBankQ = svCols.has("bank_question_id");
+        const hasKind = svCols.has("kind");
+        const hasTrack = svCols.has("track");
+        const mediaWhere = hasBlob
+          ? "(COALESCE(sv.video_blob_key, '') != '' OR COALESCE(sv.video_url, '') != '')"
+          : "COALESCE(sv.video_url, '') != ''";
+        const visWhere = hasVis ? "AND COALESCE(sv.visibility, 'public') = 'public'" : "";
+
+        const blobSelCols = hasBlob ? "sv.id, sv.title, sv.video_blob_key, sv.video_url" : "sv.id, sv.title, sv.video_url";
+        const found: Array<{ id: number; title: string; videoUrl: string; _blobKey?: string | null }> = [];
+        const seenIds = new Set<number>();
+        const pushRows = (rows: any[]) => {
+          for (const r of rows) {
+            const vid = Number(r?.id ?? 0);
+            if (!vid || seenIds.has(vid)) continue;
+            const built = buildPlayableSolutionVideoUrlV42(r, "lesson-study", options?.blobs);
+            if (!built.videoUrl) continue;
+            seenIds.add(vid);
+            found.push({
+              id: vid,
+              title: scrubBannedMathTokens(String(r.title || "Video bài giảng & chữa mẫu thực chiến")),
+              videoUrl: built.videoUrl,
+              _blobKey: built.blobKey,
+            });
+            if (found.length >= 5) break;
+          }
+        };
+
+        try {
+          // Ưu tiên A: Video gắn trực tiếp bank_lesson_id của bài học
+          if (resolvedBankLessonId > 0 && hasBankLesson) {
+            const orderByKind = hasKind
+              ? "CASE WHEN sv.kind = 'lesson_lecture' THEN 0 ELSE 1 END, sv.id DESC"
+              : "sv.id DESC";
+            const directRows = db
+              .prepare(
+                `SELECT ${blobSelCols} FROM solution_videos sv WHERE sv.bank_lesson_id = ? AND ${mediaWhere} ${visWhere} ORDER BY ${orderByKind} LIMIT 5`,
+              )
+              .all(resolvedBankLessonId);
+            pushRows(directRows);
+          }
+
+          // Ưu tiên B: Video khớp theo tên bài học & khối lớp qua bank_questions
+          const activeTitle = String(
+            v4ActiveBp?.title ??
+              ctx.activeCourseLesson?.title ??
+              ctx.studyAsset?.lesson_title ??
+              ctx.bankLesson?.title ??
+              "",
+          ).trim();
+          const coreTitle = activeTitle
+            .replace(/^(?:CĐ\d+\s*[-–·]\s*)?(?:Bài|Chủ đề|Chuyên đề|Module)\s*\d+[A-Za-z]?\s*[.:–-]\s*/i, "")
+            .trim();
+          const gradeNum =
+            resolveGradeNumberFromHints(
+              String(enrollInfo.courseRow?.target_segment ?? ""),
+              enrollInfo.courseRow?.grade,
+              studentGradeHint,
+            ) ?? 12;
+          const gradeLabelExact = `Lớp ${gradeNum}`;
+
+          if (found.length < 5 && hasBankQ && tableExists(db, "bank_questions")) {
+            if (activeTitle) {
+              const exactLessonRows = db
+                .prepare(
+                  `SELECT ${blobSelCols}
+                   FROM solution_videos sv
+                   JOIN bank_questions bq ON bq.id = sv.bank_question_id
+                   WHERE bq.grade IN (?, ?)
+                     AND bq.lesson = ?
+                     AND ${mediaWhere} ${visWhere}
+                   ORDER BY sv.id DESC LIMIT 5`,
+                )
+                .all(gradeLabelExact, String(gradeNum), activeTitle);
+              pushRows(exactLessonRows);
+            }
+            if (found.length < 5 && coreTitle.length >= 4) {
+              const likeRows = db
+                .prepare(
+                  `SELECT ${blobSelCols}
+                   FROM solution_videos sv
+                   JOIN bank_questions bq ON bq.id = sv.bank_question_id
+                   WHERE bq.grade IN (?, ?)
+                     AND (bq.lesson LIKE ? OR sv.title LIKE ?)
+                     AND ${mediaWhere} ${visWhere}
+                   ORDER BY sv.id DESC LIMIT 5`,
+                )
+                .all(gradeLabelExact, String(gradeNum), `%${coreTitle}%`, `%${coreTitle}%`);
+              pushRows(likeRows);
+            }
+          }
+
+          // Ưu tiên C: Khóa luyện đề chuyên biệt (TN THPT / V-ACT / H-SCA / Digital SAT) -> khớp theo track / từ khóa chủ đề
+          if (found.length < 5) {
+            const cKey = String(v4Payload.canonicalKey || "");
+            const trackKeyword =
+              cKey === "hsca_2027"
+                ? "%H-SCA%"
+                : cKey === "vact_2027"
+                  ? "%V-ACT%"
+                  : cKey === "digital_sat_800"
+                    ? "%SAT%"
+                    : cKey.startsWith("tn_")
+                      ? "%THPT%"
+                      : "";
+            if (trackKeyword && hasTrack) {
+              const trackRows = db
+                .prepare(
+                  `SELECT ${blobSelCols}
+                   FROM solution_videos sv
+                   WHERE (sv.track LIKE ? OR sv.title LIKE ?)
+                     AND ${mediaWhere} ${visWhere}
+                   ORDER BY sv.id DESC LIMIT 5`,
+                )
+                .all(trackKeyword, trackKeyword);
+              pushRows(trackRows);
+            }
+          }
+
+          // Ưu tiên D: Fallback an toàn trong cùng khối lớp để Phòng Focus Mode luôn có video phát mượt HTTP 206
+          if (found.length === 0 && hasBankQ && tableExists(db, "bank_questions")) {
+            const gradeFallbackRows = db
+              .prepare(
+                `SELECT ${blobSelCols}
+                 FROM solution_videos sv
+                 JOIN bank_questions bq ON bq.id = sv.bank_question_id
+                 WHERE bq.grade IN (?, ?)
+                   AND ${mediaWhere} ${visWhere}
+                 ORDER BY sv.id DESC LIMIT 3`,
+              )
+              .all(gradeLabelExact, String(gradeNum));
+            pushRows(gradeFallbackRows);
+          }
+          if (found.length === 0) {
+            const anyPublicRows = db
+              .prepare(
+                `SELECT ${blobSelCols} FROM solution_videos sv WHERE ${mediaWhere} ${visWhere} ORDER BY sv.id DESC LIMIT 2`,
+              )
+              .all();
+            pushRows(anyPublicRows);
+          }
+        } catch {
+          // ignore fallback query issues on minimal test schemas
+        }
+        return found;
+      };
+
+      const matchedLessonVideos = resolveMatchedRealVideosForLesson();
+      const verifiedAdminBpVideo = normalizeAndVerifyDirectVideoUrl(v4ActiveBp?.videoUrl);
+      const verifiedCourseLessonVideo =
+        normalizeAndVerifyDirectVideoUrl(ctx.activeCourseLesson?.video_url) ||
+        normalizeAndVerifyDirectVideoUrl(ctx.activeCourseLesson?.videoUrl);
+      const verifiedLectureRowVideo = ctx.lectureVideoRow?.id
+        ? buildPlayableSolutionVideoUrlV42(ctx.lectureVideoRow, "lesson-study", options?.blobs).videoUrl
+        : normalizeAndVerifyDirectVideoUrl(ctx.lectureVideoRow?.video_url);
+      const verifiedAssetVideo = normalizeAndVerifyDirectVideoUrl(ctx.studyAsset?.video_url);
+
       const videoUrl = String(
-        (v4ActiveBp?.videoUrl ? v4ActiveBp.videoUrl : null) ??
-          ctx.activeCourseLesson?.video_url ??
-          ctx.activeCourseLesson?.videoUrl ??
-          (ctx.lectureVideoRow?.id
-            ? signSolutionVideoStreamUrl({ videoId: Number(ctx.lectureVideoRow.id), viewerTag: "lesson-study" })
-            : ctx.lectureVideoRow?.video_url) ??
-          ctx.studyAsset?.video_url ??
+        verifiedAdminBpVideo ||
+          verifiedCourseLessonVideo ||
+          verifiedLectureRowVideo ||
+          matchedLessonVideos[0]?.videoUrl ||
+          verifiedAssetVideo ||
           ""
       );
       const rawTimeline: SceneTimelineItem[] =
@@ -2126,7 +2419,11 @@ export function createLessonStudyPlayerActions(
         },
         step1Lecture: {
           videoUrl,
-          lectureVideoId: ctx.lectureVideoRow?.id ? Number(ctx.lectureVideoRow.id) : null,
+          relatedVideos: matchedLessonVideos,
+          lectureVideoId:
+            ctx.lectureVideoRow?.id
+              ? Number(ctx.lectureVideoRow.id)
+              : matchedLessonVideos[0]?.id ?? null,
           durationSec,
           resumeSec: Number(progRow.last_video_sec ?? 0),
           maxWatchedPct: Number(progRow.max_video_pct ?? 0),
@@ -2445,7 +2742,8 @@ export function createLessonStudyPlayerActions(
       const isFreePreviewLessonEx = Boolean(
         v4ForEx?.activeBlueprint?.isFreePreview || v4ForEx?.activeBlueprint?.position === 1,
       );
-      if (!auth.authenticated && !auth.isTeacherPreview && !isFreePreviewLessonEx) {
+      const allowGuestFreeSubmit = isFreePreviewLessonEx && input.actionKind === "submit";
+      if (!auth.authenticated && !auth.isTeacherPreview && !allowGuestFreeSubmit) {
         throw new Error("Hãy đăng nhập tài khoản học sinh để làm bài tập và xem lời giải.");
       }
       if (courseId > 0 && !isFreePreviewLessonEx) {

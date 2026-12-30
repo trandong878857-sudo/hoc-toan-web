@@ -2348,6 +2348,34 @@ const server = Bun.serve({
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/casio-videos/")) {
       return handleCasioVideo(req, pathname);
     }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/lesson-videos/")) {
+      let relVid = "";
+      try {
+        relVid = decodeURIComponent(pathname.slice("/lesson-videos/".length)).replace(/\\/g, "/");
+      } catch {
+        return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      }
+      if (!relVid || relVid.includes("..") || relVid.startsWith("/")) {
+        return new Response("Invalid path", { status: 400, headers: { ...BASE_SECURITY_HEADERS, "cache-control": "no-store" } });
+      }
+      const baseVidName = relVid.split("/").pop() ?? relVid;
+      const vidCandidates = [
+        `/srv/hoc-toan/blobs/lesson-videos/${relVid}`,
+        `/srv/hoc-toan/blobs/lesson-videos/${baseVidName}`,
+        join(rt.blobsDir, "lesson-videos", relVid),
+        join(STANDALONE_DIR, "blobs", "lesson-videos", relVid),
+        join(process.cwd(), "blobs", "lesson-videos", relVid),
+        join(process.cwd(), "public", "lesson-videos", relVid),
+      ];
+      for (const cand of vidCandidates) {
+        try {
+          if (existsSync(cand) && statSync(cand).isFile() && statSync(cand).size > 0) {
+            return serveLocalMp4WithIosByteRange(req, cand, "video/mp4", "private, max-age=3600");
+          }
+        } catch {}
+      }
+      return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+    }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/lesson-pdfs/")) {
       /* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + W3-M4 */
       let relPdf = "";

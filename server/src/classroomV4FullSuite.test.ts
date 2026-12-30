@@ -25,6 +25,7 @@ import {
   setStoreSafePaymentConfigV4,
   toggleStudentChuyenDePrefV4,
   validateKnttContentAndAnswerKeyV4,
+  resolveEffectiveStudyCourseIdV4,
 } from "./classroomV4Service";
 import {
   createLessonStudyPlayerActions,
@@ -728,5 +729,149 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
       });
       expect(typeof attemptRes.correct).toBe("boolean");
     }
+  });
+
+  test("V4.2 Focus Mode Video HTTP-206 + Zero Raw TeX + Zero Duplication + Strict Grade Personalization (10/11/12)", () => {
+    const { readFileSync } = require("fs");
+    const { join } = require("path");
+    const db = createTestV4Db();
+    ensureLessonStudyPlayerSchema(db);
+    ensureClassroomV4SchemaAndSeed(db);
+
+    // 1) Quét 100% 8 generator Tự luận 3 bước: 0 rò TeX trần ngoài $...$, 0 dấu chấm mồ côi đầu câu, 0 ký tự _ ^ \ $ trong placeholder
+    const stripBalancedMath = (s: string) =>
+      String(s ?? "")
+        .replace(/\$\$[\s\S]*?\$\$/g, " ")
+        .replace(/\$[^$\n]+\$/g, " ");
+
+    const tplCodes = [
+      "TPL_G12_CUBIC_EXTREMA",
+      "TPL_G12_GROUPED_IQR",
+      "TPL_TN27_DIJKSTRA",
+      "TPL_TN27_BAYES",
+      "TPL_TN27_OXYZ_DIST",
+      "TPL_G10_LINEAR_OPT",
+      "TPL_SAT_DESMOS_VERTEX",
+    ];
+    for (const code of tplCodes) {
+      const twin = generateDynamicScaffoldEssayBySeedV4(code, 2, undefined, db);
+      expect(twin.promptTex.trim().startsWith(".")).toBe(false);
+      for (const field of [twin.promptTex, twin.fullModelSolutionTex, ...twin.steps.flatMap((s) => [s.promptLabel, s.hintTex])]) {
+        const outside = stripBalancedMath(field);
+        expect(outside).not.toMatch(/[A-Za-z0-9]_[A-Za-z0-9{]/);
+        expect(outside).not.toMatch(/[A-Za-z0-9]\^[0-9{]/);
+      }
+      for (const st of twin.steps) {
+        expect(st.placeholder).not.toMatch(/[_^$\\]/);
+      }
+    }
+
+    // 2) Phòng học Focus Mode: không trả link /lesson-videos/... 404 chết; tự động ký stream HTTP-206 từ solution_videos (kể cả video_blob_key V3.0 có video_url = NULL) cho cả Bước 1 & Bước 3
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS solution_videos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        kind TEXT DEFAULT 'solution',
+        track TEXT DEFAULT 'Lớp 12',
+        visibility TEXT DEFAULT 'public',
+        video_url TEXT,
+        video_blob_key TEXT,
+        bank_lesson_id INTEGER,
+        bank_question_id INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lesson_id INTEGER,
+        prompt_tex TEXT
+      );
+    `);
+
+    const g12Id = Number(db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_12_kntt'").get()?.course_id);
+    const hscaId = Number(db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'hsca_2027'").get()?.course_id);
+    const twId = Number(db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tripwire_39k'").get()?.course_id);
+
+    // Giả lập đường dẫn tĩnh /lesson-videos/... không tồn tại trên đĩa + bài mẫu showroom cũ position=1 có gắn câu hỏi
+    db.prepare("UPDATE lessons SET video_url = '/lesson-videos/12/non_existent_404_placeholder.mp4' WHERE course_id = ?").run(g12Id);
+    const dummyShowroomInfo = db
+      .prepare("INSERT INTO lessons (course_id, title, position, video_url) VALUES (?, 'Dummy Showroom Preview Row', 1, '')")
+      .run(hscaId);
+    db.prepare("INSERT INTO questions (lesson_id, prompt_tex) VALUES (?, 'Sample Q')").run(Number(dummyShowroomInfo.lastInsertRowid));
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+
+    const anyG12Bq: any = db.prepare("SELECT id, lesson FROM bank_questions WHERE grade = 'Lớp 12' LIMIT 1").get();
+    const bqId = Number(anyG12Bq?.id ?? 1);
+    db.prepare(
+      "INSERT INTO solution_videos (title, kind, track, visibility, video_url, video_blob_key, bank_question_id) VALUES (?, 'solution', 'H-SCA', 'public', NULL, 'videos/l234_v30/HGHD_V30_L2_Q28086.mp4', ?)",
+    ).run("Video V3.0 chữa mẫu thực chiến", bqId);
+
+    const svc = createLessonStudyPlayerActions(db);
+    const g12Room: any = svc.getLessonStudyRoom({ courseId: g12Id, freeTrialFirstLesson: true });
+    expect(g12Room.step1Lecture.videoUrl).not.toContain("/lesson-videos/");
+    expect(g12Room.step1Lecture.videoUrl).toMatch(/^\/(?:media\/videos\/|api\/media\/solution-stream\/)/);
+
+    // H-SCA Bài 1 phải vào đúng blueprint V4 (không bị Dummy Showroom Preview Row chiếm Bài 1) và có video stream ký hợp lệ
+    const hscaRoom: any = svc.getLessonStudyRoom({ courseId: hscaId, freeTrialFirstLesson: true });
+    expect(hscaRoom.lessonMeta.title).not.toBe("Dummy Showroom Preview Row");
+    expect(hscaRoom.step1Lecture.videoUrl).toMatch(/^\/(?:media\/videos\/|api\/media\/solution-stream\/)/);
+
+    // 3) Định tuyến Vé 7 ngày (#21) không bao giờ rơi vào lớp nháp 0đ nội bộ
+    db.prepare("INSERT INTO courses (title, grade, description, price_vnd, status, published, product_kind) VALUES ('TOÁN 12 NỘI BỘ 0Đ', 'Lớp 12', '', 0, 'published', 1, 'course_2tier')").run();
+    const resolvedG10 = resolveEffectiveStudyCourseIdV4(db, twId, null, "10");
+    const g10Id = Number(db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_10_kntt'").get()?.course_id);
+    expect(resolvedG10.effectiveCourseId).toBe(g10Id);
+    const resolvedG12 = resolveEffectiveStudyCourseIdV4(db, twId, null, "Lớp 12");
+    expect(resolvedG12.effectiveCourseId).toBe(g12Id);
+
+    // 4) Cá nhân hóa Sảnh Trên lớp: Học sinh Lớp 10 chỉ thấy khóa Lớp 10, Lớp 11 chỉ thấy Lớp 11 (+ SAT), Lớp 12 chỉ thấy Lớp 12, không bao giờ hiện nhãn "Lớp 10–11–12"
+    const lobby10 = getClassroomTwoZoneLobbyV4(db, { enrolledCourseIds: [], studentGrade: "10" });
+    expect(lobby10.personalizedGrade).toBe("10");
+    expect(lobby10.zone2DiscoverCourses.length).toBeGreaterThanOrEqual(2);
+    for (const c of lobby10.zone2DiscoverCourses) {
+      expect(c.eligibleGrades).toContain("10");
+      expect(c.grade).not.toContain("10–11–12");
+      expect(c.canonicalKey).not.toBe("toan_11_kntt");
+      expect(c.canonicalKey).not.toBe("toan_12_kntt");
+      expect(c.canonicalKey).not.toBe("digital_sat_800");
+    }
+
+    const lobby11 = getClassroomTwoZoneLobbyV4(db, { enrolledCourseIds: [], studentGrade: "Lớp 11" });
+    expect(lobby11.personalizedGrade).toBe("11");
+    for (const c of lobby11.zone2DiscoverCourses) {
+      expect(c.eligibleGrades).toContain("11");
+      expect(c.grade).not.toContain("10–11–12");
+      expect(c.grade).not.toMatch(/Lớp 11\s*&\s*Lớp 12/);
+      expect(c.canonicalKey).not.toBe("toan_10_kntt");
+      expect(c.canonicalKey).not.toBe("toan_12_kntt");
+      expect(c.canonicalKey).not.toBe("hsca_2027");
+    }
+
+    const lobby12Hsca = getClassroomTwoZoneLobbyV4(db, {
+      enrolledCourseIds: [],
+      studentGrade: "12",
+      targetExamHint: "hsca",
+    });
+    expect(lobby12Hsca.personalizedGrade).toBe("12");
+    expect(lobby12Hsca.zone2DiscoverCourses[0].canonicalKey).toBe("hsca_2027");
+    for (const c of lobby12Hsca.zone2DiscoverCourses) {
+      expect(c.eligibleGrades).toContain("12");
+      expect(c.canonicalKey).not.toBe("toan_10_kntt");
+      expect(c.canonicalKey).not.toBe("toan_11_kntt");
+    }
+
+    // 5) Kiểm tra tĩnh cấu trúc UI V4.2 (Web + Mobile): Video-First 0px scroll, Menu Hai Gạch (=), 0 nhân đôi danh sách khóa & 0 nhân đôi Focus Mode
+    const webRoot = join(__dirname, "../..");
+    const mobRoot = join(webRoot, "../hoc-toan-mobile");
+    const appSrc = readFileSync(join(webRoot, "client/src/App.tsx"), "utf8");
+    const lspSrc = readFileSync(join(webRoot, "client/src/LessonStudyPlayer.tsx"), "utf8");
+    const threeTabsSrc = readFileSync(join(webRoot, "client/src/StudentThreeTabs.tsx"), "utf8");
+    const mobLspSrc = readFileSync(join(mobRoot, "src/components/LessonStudyPlayerMobile.tsx"), "utf8");
+    const mobCoursesSrc = readFileSync(join(mobRoot, "src/app/(app)/(tabs)/courses.tsx"), "utf8");
+
+    expect(appSrc).toContain("initialOpenMode={embeddedCourse.mode}");
+    expect(lspSrc).toContain("<FocusControlDrawerV4");
+    expect(lspSrc).toContain('className="lsp-compact-stepper"');
+    expect(threeTabsSrc).not.toContain("🎬 Phòng học &amp; chuyên đề đã mở");
+    expect(mobCoursesSrc).not.toContain("📚 Phòng học &amp; chuyên đề đã mở");
+    expect(mobLspSrc).toContain("selectedRelatedVideoUrl");
   });
 });

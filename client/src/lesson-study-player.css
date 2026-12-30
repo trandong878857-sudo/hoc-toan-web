@@ -936,3 +936,71 @@
   border-radius: 12px;
   background: #0f172a;
 }
+
+/* V4.2 Video-First Mobile & Desktop Compact Stepper */
+.lsp-compact-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--lsp-surface);
+  border: 1px solid var(--lsp-border);
+}
+
+.lsp-compact-step-btn {
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--lsp-text);
+  font-size: 0.79rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.lsp-compact-step-btn.is-active {
+  background: var(--lsp-brand);
+  color: #ffffff;
+}
+
+.lsp-compact-step-btn.is-done:not(.is-active) {
+  color: var(--lsp-ok);
+  background: var(--lsp-ok-bg);
+}
+
+@media (max-width: 780px) {
+  .lsp-hide-on-phone {
+    display: none !important;
+  }
+  .lsp-root {
+    gap: 8px;
+    margin-top: 0;
+  }
+  .lsp-stage {
+    gap: 8px;
+  }
+  .lsp-card {
+    padding: 12px;
+    border-radius: 16px;
+    gap: 12px;
+  }
+  .lsp-scenes-grid {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .lsp-scene-chip {
+    flex-shrink: 0;
+  }
+}

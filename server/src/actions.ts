@@ -33615,8 +33615,8 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           resolvedStudentId = null;
         }
       }
-      const svc = createLessonStudyPlayerActions(rawDb);
-      return svc.getLessonStudyRoom({
+      const svc = createLessonStudyPlayerActions(rawDb, { blobs: ctx.blobs as any });
+      const roomPayload: any = svc.getLessonStudyRoom({
         ...(args as any),
         resolvedStudentId,
         ownerPreview: ctx.viewer?.isOwner === true,
@@ -33626,6 +33626,35 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
             hasActiveTripwireAccessToCourse(ctx.db(), resolvedStudentId, Number((args as any)?.courseId ?? 0)),
         ),
       });
+      if (roomPayload && typeof ctx.blobs?.getUrl === "function") {
+        const s1 = roomPayload.step1Lecture;
+        if (s1 && Array.isArray(s1.relatedVideos)) {
+          for (const rv of s1.relatedVideos) {
+            if (rv?._blobKey) {
+              const signedUrl = await ctx.blobs.getUrl(String(rv._blobKey), { expiresInSeconds: 7200 }).catch(() => "");
+              if (signedUrl) rv.videoUrl = signedUrl;
+              delete rv._blobKey;
+            }
+          }
+          if (s1.relatedVideos[0]?.videoUrl && (!s1.videoUrl || String(s1.videoUrl).startsWith("/media/") || String(s1.videoUrl).startsWith("/api/media/solution-stream/"))) {
+            // Keep explicit admin videoUrl if different from matchedLessonVideos[0], otherwise sync with resolved ctx.blobs.getUrl!
+            if (s1.lectureVideoId === s1.relatedVideos[0].id) {
+              s1.videoUrl = s1.relatedVideos[0].videoUrl;
+            }
+          }
+        }
+        const items = roomPayload.step3Exercises?.items;
+        if (Array.isArray(items)) {
+          for (const it of items) {
+            if (it?.solutionVideo?._blobKey) {
+              const signedSol = await ctx.blobs.getUrl(String(it.solutionVideo._blobKey), { expiresInSeconds: 7200 }).catch(() => "");
+              if (signedSol) it.solutionVideo.videoUrl = signedSol;
+              delete it.solutionVideo._blobKey;
+            }
+          }
+        }
+      }
+      return roomPayload;
     },
   }),
 
@@ -33774,7 +33803,16 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const enrolledCourseIds = Array.isArray((args as any)?.enrolledCourseIds)
         ? (args as any).enrolledCourseIds.map((n: any) => Number(n))
         : [];
-      return getClassroomTwoZoneLobbyV4(rawDb, { studentId, enrolledCourseIds });
+      const studentGrade =
+        typeof (args as any)?.studentGrade === "string" ? (args as any).studentGrade : null;
+      const targetExamHint =
+        typeof (args as any)?.targetExamHint === "string" ? (args as any).targetExamHint : null;
+      return getClassroomTwoZoneLobbyV4(rawDb, {
+        studentId,
+        enrolledCourseIds,
+        studentGrade,
+        targetExamHint,
+      });
     },
   }),
 

@@ -627,7 +627,7 @@ export function StudentClassroomTab({
   courses: CourseItem[];
   enrolledIds: Set<number>;
   enrolled: boolean;
-  onOpenCourse: (courseId: number, lessonId?: number) => void;
+  onOpenCourse: (courseId: number, lessonId?: number, mode?: "study" | "trial" | "checkout") => void;
   onOpenVideo: (videoId: number) => void;
   forceShowAddCode?: boolean;
   onCloseAddCode?: () => void;
@@ -851,18 +851,12 @@ export function StudentClassroomTab({
     <TwoZoneClassroomLobbyV4
       accessCode={accessCode}
       sessionToken={sessionToken}
+      studentGrade={data.profile?.grade}
       enrolledCourseIds={Array.from(enrolledIds)}
       isNativeShell={isNativeApp()}
-      onOpenCourseStudy={(cid) => onOpenCourse(cid)}
-      onOpenCourseTrialLesson1={(cid) => {
-        try {
-          const url = new URL(window.location.href);
-          url.searchParams.set("trialLesson1", "1");
-          window.history.replaceState({}, "", url.toString());
-        } catch {}
-        onOpenCourse(cid);
-      }}
-      onOpenCourseCheckout={(cid) => onOpenCourse(cid)}
+      onOpenCourseStudy={(cid) => onOpenCourse(cid, undefined, "study")}
+      onOpenCourseTrialLesson1={(cid) => onOpenCourse(cid, undefined, "trial")}
+      onOpenCourseCheckout={(cid) => onOpenCourse(cid, undefined, "checkout")}
       onBackupOrderClaimed={() => {
         void queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
         void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
@@ -988,40 +982,7 @@ export function StudentClassroomTab({
         )}
       </section>
 
-      {/* 3) Bài giảng / chuyên đề riêng của lớp */}
-      {myCourses.length > 0 ? (
-        <section className="data-panel classroom-block">
-          <div className="panel-head">
-            <h2>🎬 Phòng học &amp; chuyên đề đã mở</h2>
-            <span>{myCourses.length} khóa</span>
-          </div>
-          <div className="classroom-course-grid">
-            {myCourses.map((c) => {
-              const isTripwire = c.productKind === "tripwire_pack" || /vé học.*7 ngày|gói khởi động/i.test(c.title);
-              const isExam = c.productKind === "exam_pack" || /10\+10|2\+2|tổ hợp.*đề/i.test(c.title);
-              const cardSub = isTripwire
-                ? "Vé 7 ngày theo mục tiêu · Vào phòng học →"
-                : isExam
-                  ? "Phòng luyện đề thực chiến →"
-                  : c.lessonCount > 0
-                    ? `${c.lessonCount} bài học · Vào phòng học →`
-                    : "Vào phòng học →";
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className="classroom-course-card"
-                  onClick={() => onOpenCourse(c.id)}
-                >
-                  <span className="classroom-course-grade">{c.grade}</span>
-                  <b>{typeof c.title === "string" && (c.title.includes("$") || c.title.includes("\\")) ? <MathText>{c.title}</MathText> : c.title}</b>
-                  <small>{cardSub}</small>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+      {/* Đã hợp nhất toàn bộ Phòng học đã mở lên Vùng 1 của TwoZoneClassroomLobbyV4 ở ngay đầu thẻ Trên lớp (0 nhân đôi danh sách khóa) */}
 
       {/* 4) 3 bài vừa chấm gần nhất (xem điểm & lời phê Tự luận) */}
       {recentScores.length > 0 ? (
