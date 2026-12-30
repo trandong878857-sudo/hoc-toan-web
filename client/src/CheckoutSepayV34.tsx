@@ -1478,7 +1478,7 @@ export function ShowroomQuickCheckoutModalV34({
           </button>
         </div>
 
-        {false && target.duoAvailable && target.duoPriceVnd > 0 ? (
+        {target.duoAvailable && target.duoPriceVnd > 0 ? (
           <div className="sr-switch-track">
             <button
               type="button"

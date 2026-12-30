@@ -16,6 +16,14 @@ import {
   getStoreSafePaymentConfigV4,
   setStoreSafePaymentConfigV4,
 } from "./classroomV4Service";
+import {
+  adminBulkBindCourseVideosV5,
+  adminListUndoSnapshotsV5,
+  adminRestoreUndoSnapshotV5,
+  adminSearchVideoCatalogV5,
+  pauseCourseEntitlementV5,
+  resumeCourseEntitlementV5,
+} from "./courseDiagnosticV5Service";
 // Phân hệ mở rộng Toàn Quyền V3.6 cho Học Gì Học Đi (hocgihocdi.online):
 // - Trang thanh toán riêng /thanh-toan/:orderCode + Ẩn Thẻ tín dụng + Ẩn/Đổi tên Chủ tài khoản
 // - Universal SePay Webhook Pre-Auth Forensic Logger + Đa chuẩn xác thực (Apikey / HMAC / X-Secret-Key / SePay API)
@@ -6367,6 +6375,63 @@ export async function handleOwnerCmsApiV35(
       }
     } catch (err) {
       return jsonResp({ error: err instanceof Error ? err.message : "Lỗi xử lý dữ liệu V4 Admin." }, 400);
+    }
+  }
+
+  // ==================== V5.0 ADMIN 1-DOOR VIDEO PICKER, BULK MAPPER, 1-CLICK UNDO & PHASE 2A LEAVE ====================
+  if (rawSqliteV4 && pathname.startsWith("/api/docx-shuffle/admin/cms/v5-")) {
+    try {
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v5-video-catalog") {
+        return jsonResp(
+          adminSearchVideoCatalogV5(rawSqliteV4, {
+            query: url.searchParams.get("q") ?? "",
+            grade: url.searchParams.get("grade") ?? "",
+            limit: Number(url.searchParams.get("limit") ?? 45),
+          }),
+        );
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-bulk-bind-videos") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(
+          adminBulkBindCourseVideosV5(rawSqliteV4, {
+            courseId: Number(body?.courseId ?? 0),
+            bindings: Array.isArray(body?.bindings) ? body.bindings : [],
+          }),
+        );
+      }
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v5-undo-snapshots") {
+        const courseId = Number(url.searchParams.get("courseId") ?? 0);
+        return jsonResp(adminListUndoSnapshotsV5(rawSqliteV4, courseId));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-restore-snapshot") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminRestoreUndoSnapshotV5(rawSqliteV4, Number(body?.snapshotId ?? 0)));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-student-leave") {
+        const body: any = await req.json().catch(() => ({}));
+        const mode = String(body?.action ?? "pause");
+        if (mode === "resume") {
+          return jsonResp(
+            resumeCourseEntitlementV5(rawSqliteV4, {
+              courseId: Number(body?.courseId ?? 0),
+              studentId: Number(body?.studentId ?? 0) || null,
+              email: body?.email ? String(body.email) : null,
+            }),
+          );
+        }
+        return jsonResp(
+          pauseCourseEntitlementV5(rawSqliteV4, {
+            courseId: Number(body?.courseId ?? 0),
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email ? String(body.email) : null,
+            days: Number(body?.days ?? 15),
+            reason: body?.reason ? String(body.reason) : "Admin hỗ trợ bảo lưu tạm thời",
+            actorRole: "admin",
+          }),
+        );
+      }
+    } catch (err) {
+      return jsonResp({ error: err instanceof Error ? err.message : "Lỗi xử lý dữ liệu V5 Admin." }, 400);
     }
   }
 

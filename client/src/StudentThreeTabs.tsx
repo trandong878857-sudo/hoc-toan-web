@@ -1,3 +1,4 @@
+import { TodayTop3AdaptiveRadarV5, UnifiedMistakeNotebookV5 } from "./ClassroomV5AdaptiveComponents";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { ShowroomQuickCheckoutModalV34, invalidateAllEnrollmentAndClassroomQueriesV43, type V34CheckoutTarget } from "./CheckoutSepayV34";
 /* UX_R2_REVIEW_OTHER_SCHOOLS_HINT */
@@ -256,6 +257,19 @@ export function StudentTodayTab({
           </button>
         </div>
       </section>
+
+      <TodayTop3AdaptiveRadarV5
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        onOpenCourseTask={(cid) => {
+          try {
+            const u = new URL(window.location.href);
+            u.searchParams.set("classroomCourseId", String(cid));
+            window.history.replaceState({}, "", u.pathname + u.search);
+          } catch {}
+          onGoClassroom();
+        }}
+      />
 
       {/* BƯỚC 1: Khởi động công thức hôm nay (90 giây) — W8-5: đồng bộ 1-1 tiêu đề, nút xem trước và danh sách */}
       {(() => {
@@ -1415,6 +1429,9 @@ export function StudentReviewTab({
         />
         <CasioOpenButton compact label="Mở máy tính" />
       </div>
+
+      {/* KHỐI 0 (V5.0): 📕 Sổ Phục Thù Lỗi Sai Cá Nhân Hợp Nhất */}
+      <UnifiedMistakeNotebookV5 accessCode={accessCode} sessionToken={sessionToken} />
 
       {/* KHỐI 1: 🏛️ Đề thi trường & tỉnh em (mặc định thu gọn) */}
       <section className="data-panel review-section-card">

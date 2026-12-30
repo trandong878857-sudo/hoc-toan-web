@@ -1,3 +1,18 @@
+import {
+  ensureClassroomV5Schema,
+  getCourseAdaptiveDashboardV5,
+  getOrStartCourseDiagnosticV5,
+  getTop3AdaptiveTodayTasksV5,
+  getUnifiedMistakeNotebookV5,
+  markMistakeResolvedV5,
+  pauseCourseEntitlementV5,
+  recordTopicLearningEscalationV5,
+  resolveStudentContextFromAuthV5,
+  resumeCourseEntitlementV5,
+  saveCourseDiagnosticDraftV5,
+  submitCourseDiagnosticV5,
+} from "../courseDiagnosticV5Service";
+import { reconcileAndCollectEnrolledCourseIdsV432 } from "../classroomV4Service";
 // Server Bun độc lập cho app Học Toán Online (bản standalone).
 import { existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -179,6 +194,7 @@ ensureCommercialShowroomSchema(rt.db);
 ensureV34SchemaAndHygiene(rt.db);
 ensureWave2AuthSchema(rt.sqlite);
 ensureAuthAuditLogsSchema(rt.sqlite);
+ensureClassroomV5Schema(rt.sqlite);
 void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure, recordAuthAuditLog];
 
 const sepayPollerHealth = {
@@ -2004,6 +2020,254 @@ const server = Bun.serve({
       if (!detail) return json({ found: false }, 404);
       return json(detail, 200);
     }
+    // ==================== V5.0 COURSE DIAGNOSTIC, ADAPTIVE PROGRESSION & PHASE 2A LEAVE ROUTES ====================
+    if (pathname.startsWith("/api/classroom-v5/")) {
+      try {
+        const bearerTok = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+        const headerSess = (req.headers.get("x-student-session") ?? "").trim() || bearerTok;
+        const cookieHdr = req.headers.get("cookie") ?? "";
+
+        if (req.method === "GET" && pathname === "/api/classroom-v5/diagnostic/start") {
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(url.searchParams.get("studentId") ?? 0) || null,
+            email: url.searchParams.get("email"),
+            guestKey: url.searchParams.get("guestKey"),
+            sessionToken: url.searchParams.get("sessionToken") ?? headerSess,
+            accessCode: url.searchParams.get("accessCode"),
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            getOrStartCourseDiagnosticV5(rt.sqlite, {
+              courseId: Number(url.searchParams.get("courseId") ?? 0),
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              guestKey: authCtx.guestKey || null,
+              mode: url.searchParams.get("mode") === "mini6" ? "mini6" : "full",
+              forceNew: url.searchParams.get("forceNew") === "1",
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/start") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            guestKey: body?.guestKey,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            getOrStartCourseDiagnosticV5(rt.sqlite, {
+              courseId: Number(body?.courseId ?? 0),
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              guestKey: authCtx.guestKey || null,
+              mode: body?.mode === "mini6" ? "mini6" : "full",
+              forceNew: Boolean(body?.forceNew),
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/draft") {
+          const body: any = await req.json().catch(() => ({}));
+          return json(
+            saveCourseDiagnosticDraftV5(rt.sqlite, {
+              attemptId: Number(body?.attemptId ?? 0),
+              draftAnswers: body?.draftAnswers && typeof body.draftAnswers === "object" ? body.draftAnswers : {},
+              email: body?.email ? String(body.email) : null,
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/submit") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            guestKey: body?.guestKey,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            submitCourseDiagnosticV5(rt.sqlite, {
+              attemptId: Number(body?.attemptId ?? 0),
+              answers: body?.answers && typeof body.answers === "object" ? body.answers : {},
+              studentId: authCtx.studentId,
+              email: authCtx.email || (body?.email ? String(body.email) : null),
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "GET" && pathname === "/api/classroom-v5/course-dashboard") {
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(url.searchParams.get("studentId") ?? 0) || null,
+            email: url.searchParams.get("email"),
+            guestKey: url.searchParams.get("guestKey"),
+            sessionToken: url.searchParams.get("sessionToken") ?? headerSess,
+            accessCode: url.searchParams.get("accessCode"),
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            getCourseAdaptiveDashboardV5(rt.sqlite, {
+              courseId: Number(url.searchParams.get("courseId") ?? 0),
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              guestKey: authCtx.guestKey || null,
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/topic-escalate") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            guestKey: body?.guestKey,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            recordTopicLearningEscalationV5(rt.sqlite, {
+              courseId: Number(body?.courseId ?? 0),
+              lessonId: Number(body?.lessonId ?? 0) || null,
+              lessonCode: body?.lessonCode ? String(body.lessonCode) : null,
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              guestKey: authCtx.guestKey || null,
+              isCorrect: Boolean(body?.isCorrect),
+              isTwin1to1: Boolean(body?.isTwin1to1),
+              fromExam90m: Boolean(body?.fromExam90m),
+              questionMeta: body?.questionMeta,
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "GET" && pathname === "/api/classroom-v5/today-tasks") {
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(url.searchParams.get("studentId") ?? 0) || null,
+            email: url.searchParams.get("email"),
+            guestKey: url.searchParams.get("guestKey"),
+            sessionToken: url.searchParams.get("sessionToken") ?? headerSess,
+            accessCode: url.searchParams.get("accessCode"),
+            cookieHeader: cookieHdr,
+          });
+          const explicitIds = (url.searchParams.get("courseIds") ?? "")
+            .split(",")
+            .map((s) => Number(s.trim()))
+            .filter((n) => n > 0);
+          const enrolledIds = reconcileAndCollectEnrolledCourseIdsV432(
+            rt.sqlite as any,
+            authCtx.studentId,
+            explicitIds,
+          );
+          return json(
+            getTop3AdaptiveTodayTasksV5(rt.sqlite, {
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              enrolledCourseIds: enrolledIds,
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "GET" && pathname === "/api/classroom-v5/mistakes") {
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(url.searchParams.get("studentId") ?? 0) || null,
+            email: url.searchParams.get("email"),
+            guestKey: url.searchParams.get("guestKey"),
+            sessionToken: url.searchParams.get("sessionToken") ?? headerSess,
+            accessCode: url.searchParams.get("accessCode"),
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            getUnifiedMistakeNotebookV5(rt.sqlite, {
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              includeResolved: url.searchParams.get("includeResolved") === "1",
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/mistakes/resolve") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            guestKey: body?.guestKey,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            markMistakeResolvedV5(rt.sqlite, {
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              guestKey: authCtx.guestKey || null,
+              mistakeId: Number(body?.mistakeId ?? 0) || null,
+              questionUid: body?.questionUid ? String(body.questionUid) : null,
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/leave/pause") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            pauseCourseEntitlementV5(rt.sqlite, {
+              courseId: Number(body?.courseId ?? 0),
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+              days: Number(body?.days ?? 15),
+              reason: body?.reason ? String(body.reason) : "Học viên tạm bảo lưu ôn thi tại trường",
+              actorRole: "student",
+            }),
+            200,
+          );
+        }
+
+        if (req.method === "POST" && pathname === "/api/classroom-v5/leave/resume") {
+          const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            studentId: Number(body?.studentId ?? 0) || null,
+            email: body?.email,
+            sessionToken: body?.sessionToken ?? headerSess,
+            accessCode: body?.accessCode,
+            cookieHeader: cookieHdr,
+          });
+          return json(
+            resumeCourseEntitlementV5(rt.sqlite, {
+              courseId: Number(body?.courseId ?? 0),
+              studentId: authCtx.studentId,
+              email: authCtx.email || null,
+            }),
+            200,
+          );
+        }
+
+        return json({ error: "Không tìm thấy đường dẫn V5." }, 404);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : "Lỗi xử lý yêu cầu V5." }, 400);
+      }
+    }
+
     if (req.method === "GET" && pathname === "/api/showroom/ui-config") {
       return json(getStorefrontUiConfigV35(rt.db), 200);
     }

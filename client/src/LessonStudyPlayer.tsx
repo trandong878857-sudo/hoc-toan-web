@@ -1,3 +1,4 @@
+import { AdaptiveCourseGrowthBannerV5, CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents";
 import { PinchZoomVideoBox } from "./PinchZoomVideoBox";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -219,6 +220,9 @@ export function LessonStudyPlayer({
   const [videoLoadError, setVideoLoadError] = useState<boolean>(false);
   const [videoRetryNonce, setVideoRetryNonce] = useState<number>(0);
   const [selectedRelatedVideoUrl, setSelectedRelatedVideoUrl] = useState<string | null>(null);
+  const [diagModalOpenV5, setDiagModalOpenV5] = useState(false);
+  const [diagModalModeV5, setDiagModalModeV5] = useState<"full" | "mini6">("full");
+  const autoPromptedDiagCoursesRef = useRef<Set<number>>(new Set());
   const reported80Ref = useRef<boolean>(false);
   const lastSavedSecRef = useRef<number>(0);
 
@@ -288,6 +292,18 @@ export function LessonStudyPlayer({
       const resolvedLid = data?.lessonMeta?.lessonId ? Number(data.lessonMeta.lessonId) : reqLessonId;
       loadedKeyRef.current = `${courseId}:${resolvedLid ?? ""}:${reqTier}:${accessCode ?? ""}:${sessionToken ?? ""}`;
       setRoom(data);
+      const effCid = Number(data?.effectiveCourseId ?? courseId ?? 0);
+      if (
+        effCid > 0 &&
+        data?.v5Adaptive?.needsDiagnosticGate &&
+        !ownerPreview &&
+        !freeTrialFirstLesson &&
+        !autoPromptedDiagCoursesRef.current.has(effCid)
+      ) {
+        autoPromptedDiagCoursesRef.current.add(effCid);
+        setDiagModalModeV5("full");
+        setDiagModalOpenV5(true);
+      }
       if (data?.lessonMeta?.lessonId && Number(data.lessonMeta.lessonId) !== activeLessonId) {
         setActiveLessonId(Number(data.lessonMeta.lessonId));
         onActiveLessonChange?.(Number(data.lessonMeta.lessonId));
@@ -377,7 +393,23 @@ export function LessonStudyPlayer({
   }, [groupedSyllabus, room?.lessonMeta?.lessonId, room?.lessonMeta?.chapterTitle, room?.step1Lecture?.onePageSheet?.keyFormulasTex, activeLessonId]);
 
   // Active scene detection on video playback
-  const sceneTimeline: SceneTimelineItem[] = room?.step1Lecture?.sceneTimeline ?? [];
+  const sceneTimeline: SceneTimelineItem[] = useMemo(() => {
+    const s1Obj = room?.step1Lecture;
+    const activeUrl = selectedRelatedVideoUrl || s1Obj?.videoUrl || "";
+    if (activeUrl && Array.isArray(s1Obj?.partVideos)) {
+      const hitPart = s1Obj.partVideos.find((pv: any) => pv.videoUrl === activeUrl);
+      if (hitPart && Array.isArray(hitPart.sceneTimeline) && hitPart.sceneTimeline.length > 0) {
+        return hitPart.sceneTimeline;
+      }
+    }
+    if (activeUrl && Array.isArray(s1Obj?.relatedVideos)) {
+      const hitRel = s1Obj.relatedVideos.find((rv: any) => rv.videoUrl === activeUrl);
+      if (hitRel && Array.isArray(hitRel.sceneTimeline) && hitRel.sceneTimeline.length > 0) {
+        return hitRel.sceneTimeline;
+      }
+    }
+    return s1Obj?.sceneTimeline ?? [];
+  }, [room?.step1Lecture, selectedRelatedVideoUrl]);
   const currentSceneNumber = useMemo(() => {
     for (let i = sceneTimeline.length - 1; i >= 0; i--) {
       const item = sceneTimeline[i];
@@ -1227,6 +1259,54 @@ export function LessonStudyPlayer({
         onClose={() => setFormulaDrawerOpen(false)}
         contextualCards={v4Data?.contextualFormulaCards ?? []}
         allCards={v4Data?.allFormulaCards ?? []}
+      />
+
+      {Number(room?.effectiveCourseId ?? courseId ?? 0) > 0 && !ownerPreview ? (
+        <AdaptiveCourseGrowthBannerV5
+          courseId={Number(room?.effectiveCourseId ?? courseId)}
+          courseTitle={meta?.chapterTitle || meta?.gradeLabel}
+          v5Data={room?.v5Adaptive}
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          isFreeTrial={Boolean(freeTrialFirstLesson || room?.isFreeTrialFirstLesson)}
+          onOpenDiagnostic={(m) => {
+            setDiagModalModeV5(m);
+            setDiagModalOpenV5(true);
+          }}
+          onSelectLessonId={(lid) => {
+            if (lid > 0) {
+              desiredStepAfterFetchRef.current = 1;
+              setActiveLessonId(lid);
+            }
+          }}
+          onSeekVideoSec={(sec) => {
+            setActiveStep(1);
+            handleSeekScene(sec);
+          }}
+          onSetVideoSpeed={(spd) => {
+            setActiveStep(1);
+            handleChangeSpeed(spd);
+          }}
+          onRefreshRoom={() => void fetchRoom({ keepStep: true })}
+        />
+      ) : null}
+
+      <CourseDiagnosticModalV5
+        open={diagModalOpenV5}
+        courseId={Number(room?.effectiveCourseId ?? courseId ?? 0)}
+        courseTitle={meta?.chapterTitle || meta?.title}
+        mode={diagModalModeV5}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        onClose={() => setDiagModalOpenV5(false)}
+        onCompletedAndSelectTopic={({ lessonId: targetLid }) => {
+          if (targetLid && Number(targetLid) > 0 && Number(targetLid) !== Number(activeLessonId)) {
+            desiredStepAfterFetchRef.current = 1;
+            setActiveLessonId(Number(targetLid));
+          } else {
+            void fetchRoom({ keepStep: true });
+          }
+        }}
       />
 
       <div className={`lsp-workspace${!sidebarOpen ? " is-sidebar-collapsed" : ""}`}>

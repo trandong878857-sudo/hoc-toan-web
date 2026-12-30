@@ -1,4 +1,8 @@
 import {
+  getCourseAdaptiveDashboardV5,
+  recordTopicLearningEscalationV5,
+} from "./courseDiagnosticV5Service";
+import {
   ensureClassroomV4SchemaAndSeed,
   getCourseV4StudyPayload,
   resolveEffectiveStudyCourseIdV4,
@@ -2227,19 +2231,66 @@ export function createLessonStudyPlayerActions(
         : normalizeAndVerifyDirectVideoUrl(ctx.lectureVideoRow?.video_url);
       const verifiedAssetVideo = normalizeAndVerifyDirectVideoUrl(ctx.studyAsset?.video_url);
 
+      const v4PartVideosPlayable = Array.isArray((v4ActiveBp as any)?.partVideos)
+        ? ((v4ActiveBp as any).partVideos as any[])
+            .map((pv, idx, arr) => {
+              const playableUrl = normalizeAndVerifyDirectVideoUrl(pv?.videoUrl);
+              if (!playableUrl) return null;
+              return {
+                id: -(idx + 1),
+                partIndex: Number(pv.partIndex ?? idx + 1),
+                totalParts: Number(pv.totalParts ?? arr.length),
+                videoCode: String(pv.videoCode ?? `P${idx + 1}`),
+                title: scrubBannedMathTokens(
+                  String(pv.title || `Phần ${idx + 1}/${arr.length}: ${v4ActiveBp?.title ?? "Bài giảng"}`),
+                ),
+                videoUrl: playableUrl,
+                durationSec: Number(pv.durationSec ?? 0),
+                sceneTimeline: Array.isArray(pv.sceneTimeline) ? pv.sceneTimeline : [],
+              };
+            })
+            .filter(Boolean) as Array<{
+            id: number;
+            partIndex: number;
+            totalParts: number;
+            videoCode: string;
+            title: string;
+            videoUrl: string;
+            durationSec: number;
+            sceneTimeline: SceneTimelineItem[];
+          }>
+        : [];
+
       const primaryLectureUrl = String(
-        verifiedAdminBpVideo || verifiedCourseLessonVideo || verifiedLectureRowVideo || "",
+        v4PartVideosPlayable[0]?.videoUrl ||
+          verifiedAdminBpVideo ||
+          verifiedCourseLessonVideo ||
+          verifiedLectureRowVideo ||
+          "",
       );
-      const matchedLessonVideos = primaryLectureUrl
-        ? [
-            {
-              id: -1,
-              title: `Bài giảng chính: ${scrubBannedMathTokens(String(v4ActiveBp?.title ?? ctx.activeCourseLesson?.title ?? "Lý thuyết trọng tâm"))}`,
-              videoUrl: primaryLectureUrl,
-            },
-            ...rawMatchedLessonVideos.filter((v) => v.videoUrl && v.videoUrl !== primaryLectureUrl),
-          ]
-        : rawMatchedLessonVideos;
+      const partVideoUrlsSet = new Set(v4PartVideosPlayable.map((pv) => pv.videoUrl));
+      const matchedLessonVideos =
+        v4PartVideosPlayable.length > 0
+          ? [
+              ...v4PartVideosPlayable.map((pv) => ({
+                id: pv.id,
+                title: `Phần ${pv.partIndex}/${pv.totalParts}: ${pv.title}`,
+                videoUrl: pv.videoUrl,
+                durationSec: pv.durationSec,
+                sceneTimeline: pv.sceneTimeline,
+              })),
+              ...rawMatchedLessonVideos.filter((v) => v.videoUrl && !partVideoUrlsSet.has(v.videoUrl)),
+            ]
+          : primaryLectureUrl
+          ? [
+              {
+                id: -1,
+                title: `Bài giảng chính: ${scrubBannedMathTokens(String(v4ActiveBp?.title ?? ctx.activeCourseLesson?.title ?? "Lý thuyết trọng tâm"))}`,
+                videoUrl: primaryLectureUrl,
+              },
+              ...rawMatchedLessonVideos.filter((v) => v.videoUrl && v.videoUrl !== primaryLectureUrl),
+            ]
+          : rawMatchedLessonVideos;
 
       const videoUrl = String(
         primaryLectureUrl ||
@@ -2494,6 +2545,7 @@ export function createLessonStudyPlayerActions(
         },
         step1Lecture: {
           videoUrl,
+          partVideos: v4PartVideosPlayable,
           relatedVideos: matchedLessonVideos,
           lectureVideoId:
             ctx.lectureVideoRow?.id
@@ -2538,6 +2590,30 @@ export function createLessonStudyPlayerActions(
         requestedCourseId: rawRequestedCourseId,
         effectiveCourseId: courseId,
         v4: v4Payload,
+        v5Adaptive: (() => {
+          try {
+            if (courseId <= 0) return null;
+            const dash = getCourseAdaptiveDashboardV5(db, {
+              courseId,
+              studentId: auth.studentId,
+              guestKey: auth.studentKey,
+            });
+            const activeCode = String(v4ActiveBp?.lessonCode ?? ctx.studyAsset?.lesson_code ?? "");
+            const activeTopicAdaptive =
+              dash.topicsBySyllabusOrder.find(
+                (t: any) =>
+                  (activeCode && t.lessonCode === activeCode) ||
+                  (resolvedLessonId > 0 && t.lessonId === resolvedLessonId),
+              ) ?? null;
+            return {
+              ...dash,
+              needsDiagnosticGate: !dash.hasAnyDiagnostic && !isFreeTrialFirstLesson && !auth.isTeacherPreview,
+              activeTopicAdaptive,
+            };
+          } catch {
+            return null;
+          }
+        })(),
       };
     },
 
@@ -3150,7 +3226,39 @@ export function createLessonStudyPlayerActions(
         progRow.id
       );
 
+      let v5Escalation: any = null;
+      if (courseId > 0 && input.actionKind === "submit") {
+        try {
+          v5Escalation = recordTopicLearningEscalationV5(db, {
+            courseId,
+            lessonId,
+            studentId: auth.studentId,
+            guestKey: auth.studentKey,
+            isCorrect: correct,
+            isTwin1to1: Boolean(input.isTwin),
+            questionMeta: {
+              uid: `ex_${courseId}_${lessonId}_${qId}`,
+              questionType: qType,
+              promptTex: String(qRow.prompt_tex ?? ""),
+              options: rawOptions,
+              correctAnswerTex: correctAnswerDisplay,
+              studentAnswer: correct
+                ? correctAnswerDisplay
+                : qType === "multiple_choice"
+                  ? String.fromCharCode(65 + Math.max(0, Number(input.answer?.choiceIndex ?? 0)))
+                  : qType === "short_answer"
+                    ? String(input.answer?.shortText ?? "")
+                    : "Chưa đúng trọn vẹn",
+              explanationTex: String(qRow.explanation_tex ?? ""),
+            },
+          });
+        } catch {
+          // non-fatal on minimal schemas
+        }
+      }
+
       return {
+        v5Escalation,
         questionId: qId,
         trackQuestionId: Number(trackKey),
         isTwin: Boolean(input.isTwin),

@@ -1194,12 +1194,54 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         </div>
       ) : null}
 
-      {/* ==================== TAB 3: GẮN ĐỀ, NẠP TEX 0% AI, SỬA CÂU HỎI & DÁN VIDEO ==================== */}
+      {/* ==================== TAB 3 (V5.0 ADMIN 1 CỬA): 1 THANH CHỌN KHÓA DUY NHẤT CHO CẢ BÀI HỌC · VIDEO · KHO ĐỀ ==================== */}
+      {(tab === "lessons" || tab === "slots") && !bootQuery.isPending && !bootQuery.isError ? (
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 14,
+            background: "linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)",
+            border: "1.5px solid #34d399",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 14, flex: 1 }}>
+            <b style={{ color: "#064e3b" }}>🎛️ Khóa học đang chỉnh sửa (1 cửa duy nhất — Bài học · Video · Đề thi):</b>
+            <select
+              value={selected2TierId || selectedPackId || (bootQuery.data?.courses?.[0]?.id ?? 0)}
+              onChange={(e) => {
+                const cid = Number(e.target.value);
+                setSelected2TierId(cid);
+                setSelectedPackId(cid);
+                setActiveDrawerExam(null);
+              }}
+              style={{ minWidth: 320, fontWeight: 800, padding: "8px 12px", borderRadius: 10 }}
+            >
+              {(bootQuery.data?.courses ?? [])
+                .filter((c) => Number(c.priceVnd ?? 0) > 0 || c.productKind === "tripwire_pack")
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.id} · {c.title} ({c.grade})
+                  </option>
+                ))}
+            </select>
+          </label>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "#0f766e" }}>
+            ✓ Mọi thay đổi đồng bộ tức thì sang cả Web &amp; Mobile App
+          </span>
+        </div>
+      ) : null}
+
       {(tab === "slots" || (tab === "lessons" && (bootQuery.data?.courses ?? []).some((c) => c.id === (selected2TierId || selectedPackId) && c.productKind !== "course_2tier"))) && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{
-              padding: 14,
+              padding: 12,
               borderRadius: 14,
               background: "rgba(37,99,235,0.06)",
               border: "1px solid rgba(37,99,235,0.24)",
@@ -1210,23 +1252,9 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               gap: 10,
             }}
           >
-            <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13.5, flex: 1 }}>
-              <b>Đang quản lý kho đề của gói:</b>
-              <select
-                value={selectedPackId}
-                onChange={(e) => {
-                  setSelectedPackId(Number(e.target.value));
-                  setActiveDrawerExam(null);
-                }}
-                style={{ minWidth: 300, fontWeight: 800 }}
-              >
-                {examPacksList.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    #{p.id} · {p.title} ({p.originalExamCount + p.twinExamCount} đề)
-                  </option>
-                ))}
-              </select>
-            </label>
+            <strong style={{ fontSize: 13.5, color: "#1e40af" }}>
+              📝 Khu vực Kho Đề Luyện Thi &amp; Đề Song Sinh 1–1 của khóa đang chọn
+            </strong>
             <button
               type="button"
               className="primary"
@@ -1842,6 +1870,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
       {(tab === "lessons" || tab === "slots") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <AdminTab4CurriculumStudioV4
+            hideCourseSelectorBar
             selectedCourseIdProp={selected2TierId || selectedPackId || undefined}
             onSelectedCourseChange={(cid) => {
               setSelected2TierId(cid);

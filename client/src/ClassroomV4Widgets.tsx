@@ -1,3 +1,4 @@
+import { CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents";
 import { shouldShowInAppBackButton } from "./nativeApp";
 // Hệ thống Giao diện Phòng học Focus Mode V4.0, Ngăn kéo Sổ tay Công thức 48 trang,
 // Tự luận 3 Chốt Bước 0đ API (Sinh Song sinh Đổi số 1–1 theo Seed), Nút Báo đề/đáp án sai
@@ -1435,6 +1436,7 @@ export function TwoZoneClassroomLobbyV4({
   const [backupOrderCode, setBackupOrderCode] = useState("");
   const [claiming, setClaiming] = useState(false);
   const [claimMsg, setClaimMsg] = useState("");
+  const [diagModal, setDiagModal] = useState<{ courseId: number; title: string; mode: "full" | "mini6"; isTrialZone2?: boolean } | null>(null);
 
   useEffect(() => {
     const onRefresh = () => setRefreshNonce((n) => n + 1);
@@ -1543,14 +1545,79 @@ export function TwoZoneClassroomLobbyV4({
                   <small style={{ color: "#047857", fontWeight: 700 }}>{c.weeklyScheduleLabel}</small>
                 </div>
                 <strong style={{ fontSize: 15, color: "#0f172a" }}>{c.title}</strong>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => onOpenCourseStudy(c.courseId)}
-                  style={{ width: "100%", justifyContent: "center" }}
-                >
-                  Vào Phòng học Focus Mode →
-                </button>
+                {c.tier2IntegratedLabel ? (
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: "#0f766e" }}>
+                    ✨ {c.tier2IntegratedLabel}
+                  </div>
+                ) : null}
+                {c.v5AdaptiveSummary?.isPaused ? (
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "#1d4ed8", background: "#eff6ff", padding: "4px 8px", borderRadius: 8 }}>
+                    ⏸ Đang bảo lưu tạm thời (tự cộng bù hạn dùng)
+                  </div>
+                ) : null}
+                {c.v5AdaptiveSummary?.hasDiagnostic ? (
+                  <div
+                    style={{
+                      padding: "6px 9px",
+                      borderRadius: 9,
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      fontSize: 12,
+                      color: "#065f46",
+                      display: "grid",
+                      gap: 2,
+                    }}
+                  >
+                    <b>
+                      📈 Đầu khóa: {c.v5AdaptiveSummary.baselineScore10}đ ➔ Hiện tại: {c.v5AdaptiveSummary.currentProjectedScore10}đ (
+                      {c.v5AdaptiveSummary.deltaScore10 >= 0 ? `+${c.v5AdaptiveSummary.deltaScore10}` : c.v5AdaptiveSummary.deltaScore10}đ)
+                    </b>
+                    <span>
+                      🔴 {c.v5AdaptiveSummary.redCount} Đỏ · 🟡 {c.v5AdaptiveSummary.amberCount} Vàng · 🟢 {c.v5AdaptiveSummary.greenCount} Xanh
+                    </span>
+                  </div>
+                ) : c.productKind !== "tripwire_pack" ? (
+                  <div
+                    style={{
+                      padding: "5px 9px",
+                      borderRadius: 9,
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      fontSize: 11.5,
+                      color: "#92400e",
+                      fontWeight: 700,
+                    }}
+                  >
+                    🎯 Chưa làm Bài Test Chẩn Đoán Đầu Khóa — bấm Test để hệ thống xếp lộ trình tăng điểm
+                  </div>
+                ) : null}
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => onOpenCourseStudy(c.courseId)}
+                    style={{ flex: "1 1 165px", justifyContent: "center" }}
+                  >
+                    Vào Phòng học Focus Mode →
+                  </button>
+                  {c.productKind !== "tripwire_pack" ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        setDiagModal({
+                          courseId: c.courseId,
+                          title: c.title,
+                          mode: "full",
+                        })
+                      }
+                      style={{ fontSize: 12, fontWeight: 800 }}
+                      title="Làm Bài Test Chẩn Đoán bao phủ 100% chủ đề của khóa học"
+                    >
+                      🎯 {c.v5AdaptiveSummary?.hasDiagnostic ? "Test lại" : "Test Đầu Khóa"}
+                    </button>
+                  ) : null}
+                </div>
               </article>
             ))}
           </div>
@@ -1632,6 +1699,11 @@ export function TwoZoneClassroomLobbyV4({
                   </div>
 
                   <strong style={{ fontSize: 15, color: "#0f172a", lineHeight: 1.35 }}>{c.title}</strong>
+                  {c.tier2IntegratedLabel ? (
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#0f766e", background: "#f0fdfa", padding: "3px 8px", borderRadius: 8 }}>
+                      ✨ {c.tier2IntegratedLabel}
+                    </span>
+                  ) : null}
 
                   {/* Thẻ tóm tắt khóa 4 dòng đọc hiểu trong 5 giây */}
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "#475569", display: "grid", gap: 3 }}>
@@ -1669,6 +1741,23 @@ export function TwoZoneClassroomLobbyV4({
                     >
                       ▶ Học thử Bài 1
                     </button>
+                    {c.productKind !== "tripwire_pack" ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          setDiagModal({
+                            courseId: c.courseId,
+                            title: c.title,
+                            mode: "mini6",
+                            isTrialZone2: true,
+                          })
+                        }
+                        style={{ flex: 1, fontSize: 12, fontWeight: 800, borderColor: "#0f766e", color: "#0f766e" }}
+                      >
+                        🎯 Mini-Test 6 câu
+                      </button>
+                    ) : null}
                     {!hideDirectPrices ? (
                       <button
                         type="button"
@@ -1726,6 +1815,26 @@ export function TwoZoneClassroomLobbyV4({
             </form>
           ) : null}
         </section>
+      ) : null}
+      {diagModal ? (
+        <CourseDiagnosticModalV5
+          open={Boolean(diagModal)}
+          courseId={diagModal.courseId}
+          courseTitle={diagModal.title}
+          mode={diagModal.mode}
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          onClose={() => setDiagModal(null)}
+          onCompletedAndSelectTopic={() => {
+            setRefreshNonce((n) => n + 1);
+            if (diagModal.isTrialZone2) {
+              if (onOpenCourseTrialLesson1) onOpenCourseTrialLesson1(diagModal.courseId);
+              else onOpenCourseStudy(diagModal.courseId);
+            } else {
+              onOpenCourseStudy(diagModal.courseId);
+            }
+          }}
+        />
       ) : null}
     </div>
   );

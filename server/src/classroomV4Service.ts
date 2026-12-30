@@ -816,6 +816,9 @@ export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike, opts?: { force?
   if (!bpCols.has("admin_customized")) {
     db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN admin_customized INTEGER NOT NULL DEFAULT 0");
   }
+  if (!bpCols.has("part_videos_json")) {
+    db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN part_videos_json TEXT NOT NULL DEFAULT '[]'");
+  }
   const metaCols = getCols(db, "course_v4_meta");
   if (!metaCols.has("enable_essay_mode")) {
     db.exec("ALTER TABLE course_v4_meta ADD COLUMN enable_essay_mode INTEGER NOT NULL DEFAULT 1");
@@ -1297,9 +1300,9 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
               tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
               extra_filter_tags_json, scaffold_essay_templates_json, formula_card_codes_json,
               video_url, pdf_one_page_url, casio_skill_codes_json,
-              scene_timeline_json, key_formulas_tex_json, is_free_preview, admin_customized,
+              scene_timeline_json, part_videos_json, key_formulas_tex_json, is_free_preview, admin_customized,
               status, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)
           `).run(
             courseId,
             lessonRowId,
@@ -1318,6 +1321,7 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
             ls.pdfOnePageUrl ?? "",
             JSON.stringify(ls.casioSkillCodes),
             JSON.stringify(ls.sceneTimeline ?? []),
+            JSON.stringify(ls.partVideos ?? []),
             JSON.stringify(ls.keyFormulasTex ?? []),
             ls.isFreePreview || ls.position === 1 ? 1 : 0,
             now,
@@ -1328,7 +1332,7 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
             SET course_id = ?, lesson_id = ?, chapter_code = ?, position = ?, title = ?,
                 tier1_sgk_summary = ?, is_elective_chuyen_de = ?, dang_list_json = ?,
                 mandatory_pack_json = ?, scaffold_essay_templates_json = ?, formula_card_codes_json = ?,
-                video_url = ?, pdf_one_page_url = ?, scene_timeline_json = ?, key_formulas_tex_json = ?,
+                video_url = ?, pdf_one_page_url = ?, scene_timeline_json = ?, part_videos_json = ?, key_formulas_tex_json = ?,
                 is_free_preview = ?
             WHERE id = ?
           `).run(
@@ -1346,6 +1350,7 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
             ls.videoUrl ?? "",
             ls.pdfOnePageUrl ?? "",
             JSON.stringify(ls.sceneTimeline ?? []),
+            JSON.stringify(ls.partVideos ?? []),
             JSON.stringify(ls.keyFormulasTex ?? []),
             ls.isFreePreview || ls.position === 1 ? 1 : 0,
             Number(existingBp.id),
@@ -1689,6 +1694,17 @@ export function getCourseV4StudyPayload(
         bp.scene_timeline_json,
         [],
       ),
+      partVideos: safeJson<
+        Array<{
+          partIndex: number;
+          totalParts: number;
+          videoCode: string;
+          title: string;
+          videoUrl: string;
+          durationSec: number;
+          sceneTimeline: Array<{ scene: number; label: string; startSec: number; endSec: number; durationSec: number }>;
+        }>
+      >(bp.part_videos_json, []),
       keyFormulasTex: safeJson<string[]>(bp.key_formulas_tex_json, []),
       isFreePreview: Number(bp.is_free_preview ?? (Number(bp.position) === 1 ? 1 : 0)) === 1,
       adminCustomized: Number(bp.admin_customized ?? 0) === 1,
@@ -1788,7 +1804,7 @@ export function getCourseV4StudyPayload(
       ? blueprints.map((b) =>
           activeBp && b.id === activeBp.id
             ? b
-            : { ...b, tier1SgkSummary: '', dangList: [], mandatoryPack: [], scaffoldEssayTemplates: [], keyFormulasTex: [], sceneTimeline: [] },
+            : { ...b, tier1SgkSummary: '', dangList: [], mandatoryPack: [], scaffoldEssayTemplates: [], keyFormulasTex: [], sceneTimeline: [], partVideos: [] },
         )
       : blueprints,
     activeBlueprint: activeBp,
@@ -2087,6 +2103,27 @@ export function reconcileAndCollectEnrolledCourseIdsV432(
         }
       }
     }
+    // [V5.0-CONSOLIDATE-85PLUS] Nếu học sinh từng đăng ký gói lẻ tn_85plus cũ, tự động mở khóa luôn khóa hợp nhất tn_thpt_2027 Tầng 2 (8.5–10đ)
+    if (enrolledSet.size > 0 && tableExists(db, "courses") && tableExists(db, "course_v4_meta")) {
+      const tnMain: any = db
+        .prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tn_thpt_2027' LIMIT 1")
+        .get();
+      if (tnMain?.course_id && !enrolledSet.has(Number(tnMain.course_id))) {
+        for (const ecid of Array.from(enrolledSet)) {
+          const crow: any = db
+            .prepare("SELECT target_segment, title FROM courses WHERE id = ? LIMIT 1")
+            .get(ecid);
+          if (
+            crow &&
+            (String(crow.target_segment ?? "") === "tn_85plus" ||
+              /8\.5\+|bứt\s*phá\s*8/i.test(String(crow.title ?? "")))
+          ) {
+            healEnrollment(Number(tnMain.course_id));
+            break;
+          }
+        }
+      }
+    }
   } catch {
     // best-effort reconciliation
   }
@@ -2190,6 +2227,7 @@ export function getClassroomTwoZoneLobbyV4(
     const isTripwire = productKind === "tripwire_pack";
     const isPublishedStorefront =
       String(c.status ?? "published") === "published" &&
+      String(c.storefront_shelf ?? "") !== "none" &&
       Number(c.published ?? 1) !== 0 &&
       priceVnd > 0;
 
@@ -2223,6 +2261,80 @@ export function getClassroomTwoZoneLobbyV4(
       lessonCount: lessonCnt,
       freeTrialFirstLesson: true,
       enrolled: enrolledSet.has(cid),
+      tier2IntegratedLabel:
+        canonicalKey === "tn_thpt_2027"
+          ? "Tích hợp 2 tầng: Tầng 1 Chắc 8.0đ + Tầng 2 Chinh phục 8.5–10đ (20 Video 9 Chủ đề)"
+          : null,
+      v5AdaptiveSummary: (() => {
+        try {
+          if (!opts.studentId || !tableExists(db, "classroom_v5_diagnostic_attempts")) return null;
+          const sKeyV5 = `sid:${opts.studentId}`;
+          const diag: any = db
+            .prepare(
+              `SELECT baseline_score_10, mode, submitted_at
+               FROM classroom_v5_diagnostic_attempts
+               WHERE student_key = ? AND course_id = ? AND status = 'submitted'
+               ORDER BY submitted_at DESC LIMIT 1`,
+            )
+            .get(sKeyV5, cid);
+          const mRows = tableExists(db, "classroom_v5_topic_mastery")
+            ? db
+                .prepare(
+                  `SELECT lesson_id, lesson_code, topic_title, current_pct, band, position
+                   FROM classroom_v5_topic_mastery
+                   WHERE student_key = ? AND course_id = ?
+                   ORDER BY position ASC`,
+                )
+                .all(sKeyV5, cid)
+            : [];
+          const leaveRow: any = tableExists(db, "classroom_v5_entitlement_leaves")
+            ? db
+                .prepare(
+                  `SELECT status, paused_at, auto_resume_at, requested_days
+                   FROM classroom_v5_entitlement_leaves
+                   WHERE student_id = ? AND course_id = ? AND status = 'paused'
+                   ORDER BY id DESC LIMIT 1`,
+                )
+                .get(opts.studentId, cid)
+            : null;
+          if (!diag && mRows.length === 0 && !leaveRow) {
+            return {
+              hasDiagnostic: false,
+              needsDiagnosticGate: !isTripwire,
+              isPaused: false,
+            };
+          }
+          const avgPct =
+            mRows.length > 0
+              ? mRows.reduce((acc: number, r: any) => acc + Number(r.current_pct ?? 0), 0) / mRows.length
+              : Number(diag?.baseline_score_10 ?? 0) * 10;
+          const baseline10 = Number(Number(diag?.baseline_score_10 ?? avgPct / 10).toFixed(2));
+          const current10 = Number(Math.max(baseline10, avgPct / 10).toFixed(2));
+          const delta10 = Number((current10 - baseline10).toFixed(2));
+          const redTopics = mRows.filter((r: any) => r.band === "red");
+          const amberTopics = mRows.filter((r: any) => r.band === "amber");
+          const greenTopics = mRows.filter((r: any) => r.band === "green");
+          const priorityTopic = redTopics[0] ?? amberTopics[0] ?? mRows[0] ?? null;
+          return {
+            hasDiagnostic: Boolean(diag),
+            diagnosticMode: diag ? String(diag.mode ?? "full") : null,
+            needsDiagnosticGate: !diag && !isTripwire,
+            baselineScore10: baseline10,
+            currentProjectedScore10: current10,
+            deltaScore10: delta10,
+            redCount: redTopics.length,
+            amberCount: amberTopics.length,
+            greenCount: greenTopics.length,
+            totalTopics: mRows.length || lessonCnt,
+            nextPriorityLessonId: priorityTopic ? Number(priorityTopic.lesson_id ?? 0) : null,
+            nextPriorityTopicTitle: priorityTopic ? String(priorityTopic.topic_title ?? "") : null,
+            isPaused: Boolean(leaveRow),
+            autoResumeAt: leaveRow ? Number(leaveRow.auto_resume_at ?? 0) : null,
+          };
+        } catch {
+          return null;
+        }
+      })(),
     };
 
     if (enrolledSet.has(cid)) {
@@ -2543,6 +2655,15 @@ export function adminUpsertLessonV4Blueprint(
     videoUrl?: string;
     pdfOnePageUrl?: string;
     sceneTimeline?: Array<{ scene?: number; label: string; startSec: number; endSec?: number; durationSec?: number }>;
+    partVideos?: Array<{
+      partIndex?: number;
+      totalParts?: number;
+      videoCode?: string;
+      title: string;
+      videoUrl: string;
+      durationSec?: number;
+      sceneTimeline?: Array<{ scene?: number; label: string; startSec: number; endSec?: number; durationSec?: number }>;
+    }>;
     keyFormulasTex?: string[];
     publish?: boolean;
   },
@@ -2569,6 +2690,31 @@ export function adminUpsertLessonV4Blueprint(
         };
       })
     : [];
+  const normalizedPartVideos = Array.isArray(input.partVideos)
+    ? input.partVideos
+        .filter((pv) => String(pv?.videoUrl ?? "").trim().length > 0 || String(pv?.title ?? "").trim().length > 0)
+        .map((pv, idx, arr) => ({
+          partIndex: Number(pv.partIndex ?? idx + 1),
+          totalParts: Number(pv.totalParts ?? arr.length),
+          videoCode: String(pv.videoCode ?? `${input.lessonCode}_P${idx + 1}`).trim(),
+          title: String(pv.title ?? `Phần ${idx + 1}`).trim(),
+          videoUrl: String(pv.videoUrl ?? "").trim(),
+          durationSec: Math.max(0, Number(pv.durationSec ?? 0)),
+          sceneTimeline: Array.isArray(pv.sceneTimeline)
+            ? pv.sceneTimeline.map((sc, si) => {
+                const s0 = Math.max(0, Number(sc.startSec ?? 0));
+                const e0 = Math.max(s0, Number(sc.endSec ?? s0 + 60));
+                return {
+                  scene: Number(sc.scene ?? si + 1),
+                  label: String(sc.label ?? `Phân cảnh ${si + 1}`).trim(),
+                  startSec: s0,
+                  endSec: e0,
+                  durationSec: Math.max(0, e0 - s0),
+                };
+              })
+            : [],
+        }))
+    : undefined;
 
   // Chạy cổng kiểm duyệt KNTT (0 cf + đủ đáp án) trước khi cho phép xuất bản!
   const allErrors: string[] = [];
@@ -2716,14 +2862,56 @@ export function adminUpsertLessonV4Blueprint(
     }
   }
 
+  // [V5.0-UNDO-SNAPSHOT] Tự động chụp bản ghi Hoàn tác 1 chạm trước khi lưu thay đổi bài học
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS classroom_v5_admin_audit_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL DEFAULT 0,
+        action_kind TEXT NOT NULL,
+        summary_label TEXT NOT NULL,
+        target_code TEXT NOT NULL DEFAULT '',
+        before_json TEXT NOT NULL,
+        restored INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    const prevRows = db
+      .prepare("SELECT * FROM lesson_v4_blueprints WHERE course_id = ? ORDER BY position ASC, id ASC")
+      .all(cid);
+    if (prevRows.length > 0) {
+      db.prepare(
+        `INSERT INTO classroom_v5_admin_audit_snapshots (
+          course_id, action_kind, summary_label, target_code, before_json, restored, created_at
+        ) VALUES (?, 'upsert_lesson', ?, ?, ?, 0, ?)`,
+      ).run(cid, `Cập nhật bài: ${title}`, String(input.lessonCode).trim(), JSON.stringify(prevRows), now);
+    }
+  } catch {
+    // ignore snapshot failure on read-only/minimal test schemas
+  }
+
+  const prevPartJsonRow: any =
+    normalizedPartVideos === undefined
+      ? db
+          .prepare("SELECT part_videos_json FROM lesson_v4_blueprints WHERE lesson_code = ? LIMIT 1")
+          .get(String(input.lessonCode).trim())
+      : null;
+  const partVideosJsonToSave =
+    normalizedPartVideos !== undefined
+      ? JSON.stringify(normalizedPartVideos)
+      : String(prevPartJsonRow?.part_videos_json ?? "[]");
+  const effectivePrimaryVideoUrl =
+    String(input.videoUrl ?? "").trim() ||
+    (normalizedPartVideos && normalizedPartVideos[0]?.videoUrl ? normalizedPartVideos[0].videoUrl : "");
+
   db.prepare(`
     INSERT INTO lesson_v4_blueprints (
       course_id, lesson_id, lesson_code, chapter_code, position, title,
       tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
       scaffold_essay_templates_json, formula_card_codes_json, video_url, pdf_one_page_url,
-      scene_timeline_json, key_formulas_tex_json, is_free_preview, admin_customized,
+      scene_timeline_json, part_videos_json, key_formulas_tex_json, is_free_preview, admin_customized,
       status, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT(lesson_code) DO UPDATE SET
       course_id = excluded.course_id,
       lesson_id = excluded.lesson_id,
@@ -2739,6 +2927,7 @@ export function adminUpsertLessonV4Blueprint(
       video_url = excluded.video_url,
       pdf_one_page_url = excluded.pdf_one_page_url,
       scene_timeline_json = excluded.scene_timeline_json,
+      part_videos_json = excluded.part_videos_json,
       key_formulas_tex_json = excluded.key_formulas_tex_json,
       is_free_preview = excluded.is_free_preview,
       admin_customized = 1,
@@ -2757,9 +2946,10 @@ export function adminUpsertLessonV4Blueprint(
     JSON.stringify(syncedPack),
     JSON.stringify(templates),
     JSON.stringify(input.formulaCardCodes ?? []),
-    String(input.videoUrl ?? ""),
+    effectivePrimaryVideoUrl,
     String(input.pdfOnePageUrl ?? ""),
     JSON.stringify(timeline),
+    partVideosJsonToSave,
     JSON.stringify(formulas),
     input.isFreePreview ? 1 : 0,
     input.publish === false ? "draft" : "published",
@@ -3383,6 +3573,57 @@ export function adminGetRosterAndErrorInboxV4(
         expectedSessions,
         missedSessions,
         isLateCritical: missedSessions >= 3,
+        leaveStatus: (() => {
+          try {
+            if (!tableExists(db, "classroom_v5_entitlement_leaves")) return null;
+            const lv: any = db
+              .prepare(
+                `SELECT id, status, requested_days, reason, paused_at, auto_resume_at
+                 FROM classroom_v5_entitlement_leaves
+                 WHERE student_id = ? AND course_id = ? AND status = 'paused'
+                 ORDER BY id DESC LIMIT 1`,
+              )
+              .get(Number(row.student_id), Number(row.course_id));
+            return lv
+              ? {
+                  isPaused: true,
+                  requestedDays: Number(lv.requested_days ?? 15),
+                  reason: String(lv.reason ?? ""),
+                  pausedAt: Number(lv.paused_at ?? 0),
+                  autoResumeAt: Number(lv.auto_resume_at ?? 0),
+                }
+              : { isPaused: false };
+          } catch {
+            return null;
+          }
+        })(),
+        diagnosticSummary: (() => {
+          try {
+            if (!tableExists(db, "classroom_v5_diagnostic_attempts")) return null;
+            const sKey5 = `sid:${row.student_id}`;
+            const dg: any = db
+              .prepare(
+                `SELECT baseline_score_10 FROM classroom_v5_diagnostic_attempts
+                 WHERE student_key = ? AND course_id = ? AND status = 'submitted'
+                 ORDER BY submitted_at DESC LIMIT 1`,
+              )
+              .get(sKey5, Number(row.course_id));
+            if (!dg) return { hasDiagnostic: false };
+            const mAvg: any = tableExists(db, "classroom_v5_topic_mastery")
+              ? db
+                  .prepare(
+                    `SELECT AVG(current_pct) AS avg_pct FROM classroom_v5_topic_mastery
+                     WHERE student_key = ? AND course_id = ?`,
+                  )
+                  .get(sKey5, Number(row.course_id))
+              : null;
+            const b10 = Number(Number(dg.baseline_score_10 ?? 0).toFixed(2));
+            const c10 = mAvg?.avg_pct != null ? Number(Math.max(b10, Number(mAvg.avg_pct) / 10).toFixed(2)) : b10;
+            return { hasDiagnostic: true, baselineScore10: b10, currentScore10: c10 };
+          } catch {
+            return null;
+          }
+        })(),
       });
     }
   }

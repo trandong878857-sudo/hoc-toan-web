@@ -249,10 +249,6 @@ const OfflineClassAccessPanel = lazyWithChunkRecovery(
   () => import("./OfflineClassAccessPanel").then((m) => ({ default: m.OfflineClassAccessPanel })),
   "Cấp quyền lớp học thêm",
 );
-const CourseExamPackLinkerPanel = lazyWithChunkRecovery(
-  () => import("./CourseExamPackLinkerPanel").then((m) => ({ default: m.CourseExamPackLinkerPanel })),
-  "Gắn gói đề khóa học",
-);
 const AdminFeedbackPanel = lazyWithChunkRecovery(
   () => import("./StudentFeedbackModal").then((m) => ({ default: m.AdminFeedbackPanel })),
   "Quản lý góp ý",
@@ -2063,7 +2059,16 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
       <nav className="bank-tabs" aria-label="Các phần của khóa học">
         {courseTabs.map((tab) => <button key={tab.key} type="button" className={courseTab === tab.key ? "active" : ""} aria-pressed={courseTab === tab.key} onClick={() => setCourseTab(tab.key)}>{tab.label}</button>)}
       </nav>
-      {courseTab === "exam_pack" && !isTeacher ? <CourseExamPackLinkerPanel courseId={course.id} /> : null}
+      {courseTab === "exam_pack" && !isTeacher ? (
+        <div className="data-panel" style={{ border: "1.5px solid #86efac", background: "#f0fdf4", padding: 16 }}>
+          <strong style={{ color: "#065f46", fontSize: 15, display: "block", marginBottom: 6 }}>
+            🎛️ Đã hợp nhất Quản trị Đề thi · Video · Bài học về 1 Cửa Duy Nhất (Admin Studio V5.0)
+          </strong>
+          <p style={{ margin: 0, fontSize: 13.5, color: "#334155" }}>
+            Để tránh chỉnh sửa chồng chéo ở 2 nơi khác nhau, toàn bộ thao tác gắn Đề thi vào Khóa học, Nạp đề LaTeX 0% AI, chọn Video có xem thử trực quan và chỉnh Bài học 3 Ngăn đều được thực hiện tập trung tại mục <b>Quản trị Mặt tiền &amp; Học liệu 1–1 (Tab 3: Học liệu &amp; Đề thi Khóa học)</b>.
+          </p>
+        </div>
+      ) : null}
       {courseTab === "students" ? <><OfflineClassAccessPanel courseId={course.id} courseTitle={course.title} mode="bulk_first" /><ClassMembersPanel course={course} /></> : null}
       {courseTab === "codes" ? <><OfflineClassAccessPanel courseId={course.id} courseTitle={course.title} mode="codes_first" /><RegistrationLinkPanel course={course} /></> : null}
       {courseTab === "price" && !isTeacher ? <CourseForm initial={course} isTeacher={isTeacher} onDone={() => setCourseTab("lessons")} /> : null}

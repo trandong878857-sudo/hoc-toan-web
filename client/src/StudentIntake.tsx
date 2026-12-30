@@ -218,12 +218,36 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
   });
   return <div className="intake-step2">
     <RegisterStepper current={2} />
-    <p className="gate-note">Cho thầy/cô biết điểm gần nhất, phần mạnh/yếu và mục đích học của em để xếp đề đúng trình độ. Khoảng 1 phút.</p>
-    <p className="form-note">Khối lớp: <strong>Lớp {grade}</strong></p>
-    {config.isPending ? <p className="form-note">Đang tải mảng kiến thức lớp {grade}…</p>
-      : config.error ? <p className="error">{formatActionError(config.error)}</p>
-      : <><IntakeFields grade={grade} domains={config.data?.domains ?? []} value={value} onChange={setValue} />
-        <PurposeExamFields grade={grade} purpose={purpose} onPurpose={(next) => { setPurpose(next); setFormError(""); }} examInterests={examInterests} onExamInterests={setExamInterests} radioName="intake-purpose" /></>}
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 14,
+        background: "#f0fdf4",
+        border: "1.5px solid #86efac",
+        display: "grid",
+        gap: 8,
+        marginBottom: 10,
+      }}
+    >
+      <strong style={{ color: "#065f46", fontSize: 14.5 }}>
+        ⚡ Tài khoản Lớp {grade} của em đã sẵn sàng!
+      </strong>
+      <span style={{ fontSize: 13, color: "#334155" }}>
+        Em có thể vào học ngay lập tức — khi mở bất kỳ khóa luyện nào, hệ thống có sẵn <b>Bài Test Chẩn Đoán Đầu Khóa</b> khách quan để tự phân tích điểm mạnh/yếu chính xác mà không cần tự chấm cảm tính.
+      </span>
+      <button type="button" className="primary" onClick={onDone} style={{ fontWeight: 800 }}>
+        🚀 Vào thẳng Phòng học ngay (10 giây — Khuyên dùng) →
+      </button>
+    </div>
+
+    <PurposeExamFields grade={grade} purpose={purpose} onPurpose={(next) => { setPurpose(next); setFormError(""); }} examInterests={examInterests} onExamInterests={setExamInterests} radioName="intake-purpose" />
+
+    <details className="field">
+      <summary>Bổ sung điểm kiểm tra trên lớp gần nhất (tùy chọn — không bắt buộc)</summary>
+      {config.isPending ? <p className="form-note">Đang tải mảng kiến thức lớp {grade}…</p>
+        : config.error ? <p className="error">{formatActionError(config.error)}</p>
+        : <IntakeFields grade={grade} domains={config.data?.domains ?? []} value={value} onChange={setValue} />}
+    </details>
     <details className="field">
       <summary>Thông tin trường lớp (không bắt buộc — có thể bổ sung sau)</summary>
       <div className="field">

@@ -940,6 +940,7 @@ export function checkStructuralCsrfK1(opts: {
     pathname.startsWith("/api/auth/") ||
     pathname.startsWith("/api/mathtype/") ||
     pathname.startsWith("/api/showroom/") ||
+    pathname.startsWith("/api/classroom-v5/") ||
     pathname === "/auth/webauthn/approve-challenge";
 
   if (isStrictWriteRoute) {

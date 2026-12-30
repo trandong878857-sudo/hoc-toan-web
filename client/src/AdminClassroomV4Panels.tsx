@@ -72,10 +72,12 @@ export function AdminTab4CurriculumStudioV4({
   courses,
   selectedCourseIdProp,
   onSelectedCourseChange,
+  hideCourseSelectorBar = false,
 }: {
   courses: StudioCourseOptionV4[];
   selectedCourseIdProp?: number;
   onSelectedCourseChange?: (courseId: number) => void;
+  hideCourseSelectorBar?: boolean;
 }) {
   const [showInternalZeroVnd, setShowInternalZeroVnd] = useState(false);
 
@@ -109,6 +111,96 @@ export function AdminTab4CurriculumStudioV4({
   const [bankQuery, setBankQuery] = useState("");
   const [bankResults, setBankResults] = useState<any[]>([]);
   const [bankSearching, setBankSearching] = useState(false);
+
+  // [V5.0] Kho Video Trực Quan Xem Thử + Bảng Gắn Video Hàng Loạt + Hoàn Tác 1 Chạm
+  const [videoPickerOpen, setVideoPickerOpen] = useState(false);
+  const [videoPickerTargetPartIdx, setVideoPickerTargetPartIdx] = useState<number | null>(null);
+  const [videoCatalogQuery, setVideoCatalogQuery] = useState("");
+  const [videoCatalogItems, setVideoCatalogItems] = useState<any[]>([]);
+  const [videoCatalogLoading, setVideoCatalogLoading] = useState(false);
+  const [inlinePreviewVideoUrl, setInlinePreviewVideoUrl] = useState<string | null>(null);
+
+  const [bulkMapperOpen, setBulkMapperOpen] = useState(false);
+  const [bulkBindings, setBulkBindings] = useState<Record<string, string>>({});
+  const [bulkSaving, setBulkSaving] = useState(false);
+
+  const [undoDrawerOpen, setUndoDrawerOpen] = useState(false);
+  const [undoSnapshots, setUndoSnapshots] = useState<any[]>([]);
+  const [restoringSnapId, setRestoringSnapId] = useState<number | null>(null);
+
+  const searchVideoCatalogV5 = async (qOverride?: string) => {
+    setVideoCatalogLoading(true);
+    try {
+      const qVal = (qOverride ?? videoCatalogQuery).trim();
+      const res = await adminV4Fetch(`v5-video-catalog?q=${encodeURIComponent(qVal)}&limit=50`);
+      setVideoCatalogItems(Array.isArray(res?.videos) ? res.videos : []);
+    } catch (err: any) {
+      toast.fromError(err, "Không tải được danh mục Kho Video");
+    } finally {
+      setVideoCatalogLoading(false);
+    }
+  };
+
+  const loadUndoSnapshotsV5 = async () => {
+    if (!selectedCourseId) return;
+    try {
+      const res = await adminV4Fetch(`v5-undo-snapshots?courseId=${selectedCourseId}`);
+      setUndoSnapshots(Array.isArray(res?.snapshots) ? res.snapshots : []);
+    } catch (err: any) {
+      toast.fromError(err, "Không tải được lịch sử hoàn tác");
+    }
+  };
+
+  const handleRestoreSnapshotV5 = async (snapshotId: number) => {
+    setRestoringSnapId(snapshotId);
+    try {
+      await adminV4Fetch("v5-restore-snapshot", {
+        method: "POST",
+        body: JSON.stringify({ snapshotId }),
+      });
+      toast.success("Đã hoàn tác 1 chạm thành công!", "Toàn bộ cây bài học & video của khóa đã khôi phục về mốc đã chọn.");
+      await loadTree(selectedCourseId);
+      await loadUndoSnapshotsV5();
+    } catch (err: any) {
+      toast.fromError(err, "Chưa hoàn tác được");
+    } finally {
+      setRestoringSnapId(null);
+    }
+  };
+
+  const handleOpenBulkMapper = () => {
+    const map: Record<string, string> = {};
+    for (const bp of tree?.blueprints ?? []) {
+      map[bp.lessonCode] = String(bp.videoUrl ?? "");
+    }
+    setBulkBindings(map);
+    setBulkMapperOpen((v) => !v);
+  };
+
+  const handleSaveBulkMapper = async () => {
+    if (!selectedCourseId || bulkSaving) return;
+    setBulkSaving(true);
+    try {
+      const bindings = Object.entries(bulkBindings).map(([lessonCode, videoUrl]) => ({
+        lessonCode,
+        videoUrl: String(videoUrl ?? "").trim(),
+      }));
+      const res = await adminV4Fetch("v5-bulk-bind-videos", {
+        method: "POST",
+        body: JSON.stringify({ courseId: selectedCourseId, bindings }),
+      });
+      toast.success(
+        `Đã gắn video hàng loạt cho ${res.updatedCount} bài/chủ đề!`,
+        "Hệ thống đã tự động chụp mốc Hoàn tác 1 chạm an toàn.",
+      );
+      setBulkMapperOpen(false);
+      await loadTree(selectedCourseId);
+    } catch (err: any) {
+      toast.fromError(err, "Không lưu được bảng gắn video hàng loạt");
+    } finally {
+      setBulkSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (selectedCourseIdProp && selectedCourseIdProp !== selectedCourseId) {
@@ -336,6 +428,7 @@ export function AdminTab4CurriculumStudioV4({
       ...bp,
       isFreePreview: Boolean(bp.isFreePreview ?? bp.position === 1),
       sceneTimeline: Array.isArray(bp.sceneTimeline) ? bp.sceneTimeline : [],
+      partVideos: Array.isArray(bp.partVideos) ? bp.partVideos : [],
       keyFormulasTex: Array.isArray(bp.keyFormulasTex) ? bp.keyFormulasTex : [],
       dangList: Array.isArray(bp.dangList) ? bp.dangList : [],
       mandatoryPack: (Array.isArray(bp.mandatoryPack) ? bp.mandatoryPack : []).map((q: any) => ({
@@ -369,20 +462,26 @@ export function AdminTab4CurriculumStudioV4({
         }}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13.5 }}>
-            <b>📚 Khóa học đang thiết kế đối xứng 1–1:</b>
-            <select
-              value={selectedCourseId}
-              onChange={(e) => selectCourse(Number(e.target.value))}
-              style={{ minWidth: 310, fontWeight: 800, padding: "7px 10px", borderRadius: 9 }}
-            >
-              {visibleCourses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  #{c.id} · {c.title} ({c.grade})
-                </option>
-              ))}
-            </select>
-          </label>
+          {!hideCourseSelectorBar ? (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13.5 }}>
+              <b>📚 Khóa học đang thiết kế đối xứng 1–1:</b>
+              <select
+                value={selectedCourseId}
+                onChange={(e) => selectCourse(Number(e.target.value))}
+                style={{ minWidth: 310, fontWeight: 800, padding: "7px 10px", borderRadius: 9 }}
+              >
+                {visibleCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.id} · {c.title} ({c.grade})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <strong style={{ fontSize: 14, color: "#065f46" }}>
+              📐 Cấu trúc Chương · Bài học 3 Ngăn · Kho Video Đa Phần &amp; Sổ tay 48 trang
+            </strong>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", fontSize: 12, color: "#166534" }}>
             <span>
               Đang có <b>{tree?.chapters?.length ?? 0}</b> Chương/Chặng · <b>{tree?.totalLessonCount ?? 0}</b> Bài học 3 Ngăn ·{" "}
@@ -425,6 +524,26 @@ export function AdminTab4CurriculumStudioV4({
             }
           >
             👁 {previewLessonId !== null ? "Đóng Xem thử Focus Mode" : "Xem thử Focus Mode V4"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={handleOpenBulkMapper}
+            style={{ fontWeight: 800, color: "#0f766e", borderColor: "#5eead4" }}
+          >
+            🎬 Bảng Gắn Video Hàng Loạt
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              const next = !undoDrawerOpen;
+              setUndoDrawerOpen(next);
+              if (next) void loadUndoSnapshotsV5();
+            }}
+            style={{ fontWeight: 700 }}
+          >
+            ↺ Hoàn tác 1 chạm
           </button>
           <button
             type="button"
@@ -482,6 +601,129 @@ export function AdminTab4CurriculumStudioV4({
           </button>
         </div>
       </div>
+
+      {undoDrawerOpen ? (
+        <div style={{ padding: 14, borderRadius: 14, background: "#fffbeb", border: "1.5px solid #fcd34d", display: "grid", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong style={{ color: "#92400e", fontSize: 13.5 }}>
+              ↺ Lịch sử Hoàn tác 1 chạm (Tự động lưu trước mỗi lần sửa bài hoặc gắn video hàng loạt)
+            </strong>
+            <button type="button" className="secondary" onClick={() => setUndoDrawerOpen(false)} style={{ fontSize: 12 }}>
+              Đóng
+            </button>
+          </div>
+          {undoSnapshots.length === 0 ? (
+            <span style={{ fontSize: 12.5, color: "#78350f" }}>Chưa có bản ghi thay đổi nào cho khóa này.</span>
+          ) : (
+            <div style={{ display: "grid", gap: 6 }}>
+              {undoSnapshots.map((sn) => (
+                <div
+                  key={sn.id}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 10,
+                    background: "#ffffff",
+                    border: "1px solid #fde68a",
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span>
+                    <b>#{sn.id} · {sn.summaryLabel}</b>{" "}
+                    <small style={{ color: "#64748b" }}>
+                      ({new Date(sn.createdAt).toLocaleString("vi-VN")}) {sn.restored ? "· ✓ Đã khôi phục" : ""}
+                    </small>
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={restoringSnapId === sn.id}
+                    onClick={() => void handleRestoreSnapshotV5(sn.id)}
+                    style={{ fontSize: 12, fontWeight: 800 }}
+                  >
+                    {restoringSnapId === sn.id ? "Đang khôi phục…" : "↺ Khôi phục mốc này"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {bulkMapperOpen ? (
+        <div style={{ padding: 14, borderRadius: 14, background: "#f0fdfa", border: "1.5px solid #2dd4bf", display: "grid", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <strong style={{ color: "#0f766e", fontSize: 14 }}>
+                🎬 Bảng Gắn &amp; Kiểm Tra Video Hàng Loạt Trên 1 Màn Hình ({(tree?.blueprints ?? []).length} bài/chủ đề)
+              </strong>
+              <div style={{ fontSize: 12, color: "#334155" }}>
+                Dán nhanh link MP4 / Google Drive cho toàn bộ khóa học rồi bấm Lưu 1 lần (không cần mở lẻ từng bài).
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="secondary" onClick={() => setBulkMapperOpen(false)}>
+                Đóng
+              </button>
+              <button type="button" className="primary" disabled={bulkSaving} onClick={() => void handleSaveBulkMapper()}>
+                {bulkSaving ? "Đang lưu đồng loạt…" : "✓ Lưu toàn bộ bảng Video"}
+              </button>
+            </div>
+          </div>
+          <div style={{ display: "grid", gap: 6, maxHeight: 360, overflowY: "auto" }}>
+            {(tree?.blueprints ?? []).map((bp: any) => (
+              <div
+                key={bp.lessonCode}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(200px, 1.1fr) minmax(240px, 1.8fr) auto",
+                  gap: 8,
+                  alignItems: "center",
+                  padding: "6px 8px",
+                  borderRadius: 8,
+                  background: "#ffffff",
+                  border: "1px solid #ccfbf1",
+                  fontSize: 12.5,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                  #{bp.position} · {bp.title}
+                  {Array.isArray(bp.partVideos) && bp.partVideos.length > 1 ? (
+                    <span style={{ marginLeft: 6, fontSize: 11, color: "#0f766e" }}>
+                      ({bp.partVideos.length} video phần)
+                    </span>
+                  ) : null}
+                </div>
+                <input
+                  value={bulkBindings[bp.lessonCode] ?? ""}
+                  onChange={(e) => setBulkBindings((prev) => ({ ...prev, [bp.lessonCode]: e.target.value }))}
+                  placeholder="Link MP4 hoặc https://drive.google.com/file/d/..."
+                />
+                {bulkBindings[bp.lessonCode] ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    style={{ fontSize: 11.5, padding: "4px 8px" }}
+                    onClick={() => {
+                      const raw = bulkBindings[bp.lessonCode] || "";
+                      const dm = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw);
+                      setInlinePreviewVideoUrl(dm?.[1] ? `/api/media/drive-mp4/${dm[1]}` : raw);
+                    }}
+                  >
+                    ▶ Xem thử
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11, color: "#94a3b8" }}>Chưa gắn</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Chế độ Xem thử trực tiếp Phòng học Focus Mode V4 thật */}
       {previewLessonId !== null ? (
@@ -684,14 +926,44 @@ export function AdminTab4CurriculumStudioV4({
             ) : null}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
-              <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                <b>Link Video Bài giảng (MP4 / Google Drive / YouTube)</b>
+              <div style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <b>Link Video Bài giảng chính (MP4 / Google Drive)</b>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      style={{ fontSize: 11.5, padding: "2px 8px", fontWeight: 800, color: "#065f46" }}
+                      onClick={() => {
+                        setVideoPickerTargetPartIdx(null);
+                        setVideoPickerOpen(true);
+                        void searchVideoCatalogV5("");
+                      }}
+                    >
+                      🎬 Chọn từ Kho Video
+                    </button>
+                    {editingBp.videoUrl ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ fontSize: 11.5, padding: "2px 8px" }}
+                        onClick={() => {
+                          const raw = String(editingBp.videoUrl ?? "");
+                          const dm = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw);
+                          setInlinePreviewVideoUrl(dm?.[1] ? `/api/media/drive-mp4/${dm[1]}` : raw);
+                        }}
+                      >
+                        ▶ Xem thử
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
                 <input
                   value={editingBp.videoUrl ?? ""}
                   onChange={(e) => setEditingBp({ ...editingBp, videoUrl: e.target.value })}
-                  placeholder="/lesson-videos/... hoặc https://..."
+                  placeholder="/lesson-videos/... hoặc https://drive.google.com/file/d/..."
                 />
-              </label>
+              </div>
               <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
                 <b>Link Phiếu PDF Tóm tắt 1 trang A4</b>
                 <input
@@ -717,6 +989,220 @@ export function AdminTab4CurriculumStudioV4({
                 />
               </label>
             </div>
+
+            {/* [V5.0] Danh sách Video Đa Phần cho Chủ đề nặng (1, 2, 3+ video/chủ đề) */}
+            <div style={{ padding: 10, borderRadius: 10, background: "#ffffff", border: "1px solid #86efac", display: "grid", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                <b style={{ fontSize: 12.5, color: "#065f46" }}>
+                  🎞️ Chuỗi Video Đa Phần của Chủ đề ({(editingBp.partVideos ?? []).length} phần — dùng khi 1 chủ đề tách 2–3 video)
+                </b>
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ fontSize: 12 }}
+                  onClick={() => {
+                    const cur = Array.isArray(editingBp.partVideos) ? editingBp.partVideos : [];
+                    const nextIdx = cur.length + 1;
+                    setEditingBp({
+                      ...editingBp,
+                      partVideos: [
+                        ...cur,
+                        {
+                          partIndex: nextIdx,
+                          totalParts: nextIdx,
+                          videoCode: `${editingBp.lessonCode}_P${nextIdx}`,
+                          title: `Phần ${nextIdx}: Trọng tâm thực chiến`,
+                          videoUrl: "",
+                          durationSec: 210,
+                          sceneTimeline: [],
+                        },
+                      ],
+                    });
+                  }}
+                >
+                  + Thêm Video Phần {(editingBp.partVideos ?? []).length + 1}
+                </button>
+              </div>
+              {(editingBp.partVideos ?? []).map((pv: any, pIdx: number) => (
+                <div
+                  key={pIdx}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(150px, 1fr) minmax(200px, 1.5fr) auto",
+                    gap: 6,
+                    alignItems: "center",
+                    fontSize: 12,
+                  }}
+                >
+                  <input
+                    value={pv.title ?? ""}
+                    onChange={(e) => {
+                      const next = [...editingBp.partVideos];
+                      next[pIdx] = { ...pv, title: e.target.value };
+                      setEditingBp({ ...editingBp, partVideos: next });
+                    }}
+                    placeholder={`Tiêu đề Phần ${pIdx + 1}`}
+                  />
+                  <input
+                    value={pv.videoUrl ?? ""}
+                    onChange={(e) => {
+                      const next = [...editingBp.partVideos];
+                      next[pIdx] = { ...pv, videoUrl: e.target.value };
+                      setEditingBp({
+                        ...editingBp,
+                        partVideos: next,
+                        videoUrl: pIdx === 0 && e.target.value ? e.target.value : editingBp.videoUrl,
+                      });
+                    }}
+                    placeholder="Link MP4 / Google Drive của phần này"
+                  />
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      style={{ fontSize: 11.5, padding: "4px 8px" }}
+                      onClick={() => {
+                        setVideoPickerTargetPartIdx(pIdx);
+                        setVideoPickerOpen(true);
+                        void searchVideoCatalogV5("");
+                      }}
+                    >
+                      🎬 Kho
+                    </button>
+                    {pv.videoUrl ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ fontSize: 11.5, padding: "4px 8px" }}
+                        onClick={() => {
+                          const raw = String(pv.videoUrl ?? "");
+                          const dm = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(raw);
+                          setInlinePreviewVideoUrl(dm?.[1] ? `/api/media/drive-mp4/${dm[1]}` : raw);
+                        }}
+                      >
+                        ▶
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="secondary"
+                      style={{ fontSize: 11.5, padding: "4px 8px", color: "#dc2626" }}
+                      onClick={() =>
+                        setEditingBp({
+                          ...editingBp,
+                          partVideos: editingBp.partVideos.filter((_: any, j: number) => j !== pIdx),
+                        })
+                      }
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {videoPickerOpen ? (
+              <div style={{ padding: 12, borderRadius: 12, background: "#f8fafc", border: "2px solid #0f766e", display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ color: "#0f766e", fontSize: 13 }}>
+                    🎬 Kho Video Lý Thuyết Chưng Cất &amp; Chữa Bài Có Xem Thử Trực Quan
+                  </strong>
+                  <button type="button" className="secondary" style={{ fontSize: 12 }} onClick={() => setVideoPickerOpen(false)}>
+                    Đóng kho
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    value={videoCatalogQuery}
+                    onChange={(e) => setVideoCatalogQuery(e.target.value)}
+                    placeholder="Gõ tìm tên chủ đề (VD: Dijkstra, Bayes, Thống kê, Oxyz, V-ACT, SAT…)"
+                    style={{ flex: 1 }}
+                  />
+                  <button type="button" className="primary" onClick={() => void searchVideoCatalogV5()}>
+                    Tìm
+                  </button>
+                </div>
+                {videoCatalogLoading ? (
+                  <span style={{ fontSize: 12.5 }}>Đang tải Kho Video…</span>
+                ) : (
+                  <div style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+                    {videoCatalogItems.map((vid) => (
+                      <div
+                        key={vid.key}
+                        style={{
+                          padding: "7px 10px",
+                          borderRadius: 8,
+                          background: "#ffffff",
+                          border: "1px solid #cbd5e1",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ flex: "1 1 220px" }}>
+                          <b>{vid.title}</b>{" "}
+                          <small style={{ color: "#64748b" }}>
+                            (Lớp {vid.grade}{vid.durationSec ? ` · ${Math.round(vid.durationSec)}s` : ""}{vid.sceneCount ? ` · ${vid.sceneCount} mốc` : ""})
+                          </small>
+                        </div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="secondary"
+                            style={{ fontSize: 11.5, padding: "3px 8px" }}
+                            onClick={() => setInlinePreviewVideoUrl(vid.previewUrl)}
+                          >
+                            ▶ Xem thử
+                          </button>
+                          <button
+                            type="button"
+                            className="primary"
+                            style={{ fontSize: 11.5, padding: "3px 10px" }}
+                            onClick={() => {
+                              if (videoPickerTargetPartIdx !== null && Array.isArray(editingBp.partVideos)) {
+                                const next = [...editingBp.partVideos];
+                                const curP = next[videoPickerTargetPartIdx] ?? {};
+                                next[videoPickerTargetPartIdx] = {
+                                  ...curP,
+                                  title: curP.title || vid.title,
+                                  videoUrl: vid.rawUrl,
+                                  durationSec: vid.durationSec || curP.durationSec || 210,
+                                  sceneTimeline:
+                                    Array.isArray(vid.sceneTimeline) && vid.sceneTimeline.length > 0
+                                      ? vid.sceneTimeline
+                                      : curP.sceneTimeline ?? [],
+                                };
+                                setEditingBp({
+                                  ...editingBp,
+                                  partVideos: next,
+                                  videoUrl: videoPickerTargetPartIdx === 0 ? vid.rawUrl : editingBp.videoUrl,
+                                });
+                              } else {
+                                setEditingBp({
+                                  ...editingBp,
+                                  videoUrl: vid.rawUrl,
+                                  sceneTimeline:
+                                    Array.isArray(vid.sceneTimeline) && vid.sceneTimeline.length > 0
+                                      ? vid.sceneTimeline
+                                      : editingBp.sceneTimeline,
+                                });
+                              }
+                              setVideoPickerOpen(false);
+                              toast.success("Đã gắn Video chuẩn từ kho!");
+                            }}
+                          >
+                            ✓ Chọn gắn
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             {/* Mốc phân cảnh Video */}
             <div style={{ display: "grid", gap: 6 }}>
@@ -1849,6 +2335,50 @@ export function AdminTab4CurriculumStudioV4({
           </details>
         </div>
       ) : null}
+      {inlinePreviewVideoUrl ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9800,
+            background: "rgba(15,23,42,0.76)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setInlinePreviewVideoUrl(null)}
+        >
+          <div
+            style={{
+              width: "min(760px, 100%)",
+              background: "#0f172a",
+              borderRadius: 16,
+              padding: 14,
+              color: "#ffffff",
+              display: "grid",
+              gap: 10,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 14 }}>🎬 Xem thử trực tiếp Video bài giảng</strong>
+              <button type="button" className="secondary" onClick={() => setInlinePreviewVideoUrl(null)}>
+                Đóng ✕
+              </button>
+            </div>
+            <video
+              src={inlinePreviewVideoUrl}
+              controls
+              autoPlay
+              playsInline
+              style={{ width: "100%", maxHeight: "72dvh", borderRadius: 10, background: "#000" }}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -2292,6 +2822,16 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                     <td style={{ padding: 8 }}>
                       <b>{st.studentName}</b>
                       <div style={{ color: "#64748b", fontSize: 11.5 }}>{st.studentEmail}</div>
+                      {st.diagnosticSummary?.hasDiagnostic ? (
+                        <div style={{ fontSize: 11, fontWeight: 800, color: "#059669", marginTop: 2 }}>
+                          📈 Test: {st.diagnosticSummary.baselineScore10}đ ➔ {st.diagnosticSummary.currentScore10}đ
+                        </div>
+                      ) : null}
+                      {st.leaveStatus?.isPaused ? (
+                        <div style={{ fontSize: 11, fontWeight: 800, color: "#1d4ed8", marginTop: 2 }}>
+                          ⏸ Đang bảo lưu ({st.leaveStatus.requestedDays} ngày)
+                        </div>
+                      ) : null}
                     </td>
                     <td style={{ padding: 8 }}>{st.courseTitle}</td>
                     <td style={{ padding: 8 }}>
@@ -2320,6 +2860,36 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                       )}
                     </td>
                     <td style={{ padding: 8, textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ fontSize: 11.5, padding: "3px 8px", marginRight: 6, color: "#1d4ed8" }}
+                        onClick={async () => {
+                          try {
+                            const isPaused = Boolean(st.leaveStatus?.isPaused);
+                            await adminV4Fetch("v5-student-leave", {
+                              method: "POST",
+                              body: JSON.stringify({
+                                action: isPaused ? "resume" : "pause",
+                                courseId: st.courseId,
+                                studentId: st.studentId,
+                                email: st.studentEmail,
+                                days: 15,
+                              }),
+                            });
+                            toast.success(
+                              isPaused
+                                ? `Đã mở học lại & cộng bù hạn cho ${st.studentName}!`
+                                : `Đã bật bảo lưu 15 ngày cho ${st.studentName}!`,
+                            );
+                            await loadAll();
+                          } catch (err: any) {
+                            toast.fromError(err, "Chưa đổi được trạng thái bảo lưu");
+                          }
+                        }}
+                      >
+                        {st.leaveStatus?.isPaused ? "▶ Mở lại" : "⏸ Bảo lưu 15d"}
+                      </button>
                       <button
                         type="button"
                         className="secondary"
