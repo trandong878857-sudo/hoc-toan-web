@@ -709,6 +709,12 @@ export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike): void {
     CREATE INDEX IF NOT EXISTS idx_question_error_reports_status
       ON question_error_reports_v4(status, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS course_v4_store_config (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS course_v4_meta (
       course_id INTEGER PRIMARY KEY,
       canonical_key TEXT UNIQUE NOT NULL,
@@ -1309,11 +1315,9 @@ export function getStoreSafePaymentConfigV4(db: SqliteDbLike): {
   storeSafeMode: boolean;
   returningStudentDiscountPct: number;
 } {
-  if (!tableExists(db, "settings")) {
-    return { storeSafeMode: false, returningStudentDiscountPct: 15 };
-  }
+  ensureClassroomV4SchemaAndSeed(db);
   const row = db
-    .prepare("SELECT value FROM settings WHERE key = 'v4_store_payment_config' LIMIT 1")
+    .prepare("SELECT value FROM course_v4_store_config WHERE key = 'v4_store_payment_config' LIMIT 1")
     .get();
   const parsed = safeJson<{ storeSafeMode?: boolean; returningStudentDiscountPct?: number }>(row?.value, {});
   return {
@@ -1326,21 +1330,14 @@ export function setStoreSafePaymentConfigV4(
   db: SqliteDbLike,
   config: { storeSafeMode: boolean; returningStudentDiscountPct?: number },
 ) {
-  if (!tableExists(db, "settings")) return config;
+  ensureClassroomV4SchemaAndSeed(db);
   const payload = JSON.stringify({
     storeSafeMode: Boolean(config.storeSafeMode),
     returningStudentDiscountPct: Number(config.returningStudentDiscountPct ?? 15),
   });
-  const cols = getCols(db, "settings");
-  if (cols.has("updated_at")) {
-    db.prepare(
-      "INSERT INTO settings (key, value, updated_at) VALUES ('v4_store_payment_config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-    ).run(payload, Date.now());
-  } else {
-    db.prepare(
-      "INSERT INTO settings (key, value) VALUES ('v4_store_payment_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ).run(payload);
-  }
+  db.prepare(
+    "INSERT INTO course_v4_store_config (key, value, updated_at) VALUES ('v4_store_payment_config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+  ).run(payload, Date.now());
   return getStoreSafePaymentConfigV4(db);
 }
 

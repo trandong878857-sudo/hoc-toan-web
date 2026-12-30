@@ -96,9 +96,9 @@ function createTestV4Db(): SqliteDbLike {
       created_at INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at INTEGER NOT NULL DEFAULT 0
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      owner_theme_mode TEXT NOT NULL DEFAULT 'light'
     );
   `);
   // Giả lập ID khóa 21 là Vé 39k trên production
