@@ -22,3 +22,5 @@ backups/
 .git
 *.log
 .media-secret
+client/dist
+server/config
