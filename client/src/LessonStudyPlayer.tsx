@@ -91,9 +91,32 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
-function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"; url: string } {
+export function splitCompoundDisplayFormulaTex(rawTex: string): string[] {
+  const clean = String(rawTex ?? "").trim();
+  if (!clean) return [];
+  const stripped = clean
+    .replace(/^\$\$([\s\S]+)\$\$$/, "$1")
+    .replace(/^\$([^$]+)\$$/, "$1")
+    .trim();
+  const parts = stripped
+    .split(/;\s*\\q?quad\s*/g)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length > 1) return parts;
+  return [clean];
+}
+
+export function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"; url: string } {
+  const trimmed = String(rawUrl ?? "").trim();
+  if (!trimmed) return { kind: "video", url: "" };
+  const driveDirectMatch =
+    trimmed.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,64})/i) ||
+    trimmed.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{20,64})/i);
+  if (driveDirectMatch?.[1]) {
+    return { kind: "video", url: `/api/media/drive-mp4/${driveDirectMatch[1]}` };
+  }
   try {
-    const parsed = new URL(rawUrl, typeof window !== "undefined" ? window.location.origin : "https://hocgihocdi.online");
+    const parsed = new URL(trimmed, typeof window !== "undefined" ? window.location.origin : "https://hocgihocdi.online");
     if (parsed.hostname === "youtu.be") {
       const id = parsed.pathname.split("/").filter(Boolean)[0];
       if (id) return { kind: "iframe", url: `https://www.youtube.com/embed/${id}` };
@@ -107,9 +130,9 @@ function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"; url: 
       if (id && /^\d+$/.test(id)) return { kind: "iframe", url: `https://player.vimeo.com/video/${id}` };
     }
   } catch {
-    // relative path /lesson-videos/...
+    // relative path /lesson-videos/... or /api/media/drive-mp4/...
   }
-  return { kind: "video", url: rawUrl };
+  return { kind: "video", url: trimmed };
 }
 
 function FallbackMathRenderer({ tex }: { tex: string }) {
@@ -181,6 +204,8 @@ export function LessonStudyPlayer({
   const [currentSec, setCurrentSec] = useState<number>(0);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [showInlineFormulas, setShowInlineFormulas] = useState<boolean>(false);
+  const [videoLoadError, setVideoLoadError] = useState<boolean>(false);
+  const [videoRetryNonce, setVideoRetryNonce] = useState<number>(0);
   const reported80Ref = useRef<boolean>(false);
   const lastSavedSecRef = useRef<number>(0);
 
@@ -255,6 +280,8 @@ export function LessonStudyPlayer({
       }
       reported80Ref.current = Boolean(data?.step1Lecture?.videoCompleted);
       setCurrentSec(Number(data?.step1Lecture?.resumeSec ?? 0));
+      setVideoLoadError(false);
+      setVideoRetryNonce(0);
 
       // Initialize Quick Check saved selections
       const initQc: Record<string, number> = {};
@@ -1025,8 +1052,9 @@ export function LessonStudyPlayer({
               <div className="lsp-video-frame" style={{ marginTop: 4 }}>
                 <video
                   controls
+                  playsInline
                   preload="metadata"
-                  src={ex.solutionVideo.videoUrl}
+                  src={resolveEmbedVideoUrl(String(ex.solutionVideo.videoUrl ?? "")).url}
                 />
               </div>
             ) : null}
@@ -1089,6 +1117,8 @@ export function LessonStudyPlayer({
         onToggleSyllabus={() => setSidebarOpen((o) => !o)}
         onOpenFormulaDrawer={() => setFormulaDrawerOpen(true)}
         onExitFocusMode={onExitFocusMode}
+        isFreeTrialFirstLesson={Boolean(freeTrialFirstLesson || room?.isFreeTrialFirstLesson)}
+        onRequestUnlockCourse={!hideExternalUpgradeCta ? onRequestTierUpgrade : undefined}
         v4Data={v4Data}
         courseId={courseId}
         accessCode={accessCode}
@@ -1387,21 +1417,69 @@ export function LessonStudyPlayer({
                       allowFullScreen
                     />
                   ) : (
-                    <video
-                      ref={videoElRef}
-                      controls
-                      preload="metadata"
-                      src={embedVideo.url}
-                      onLoadedMetadata={() => {
-                        const v = videoElRef.current;
-                        if (v && s1?.resumeSec > 5 && s1.resumeSec < (v.duration || 99999) - 10) {
-                          v.currentTime = s1.resumeSec;
+                    <>
+                      <video
+                        key={`${embedVideo.url}#${videoRetryNonce}`}
+                        ref={videoElRef}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        src={
+                          videoRetryNonce > 0
+                            ? `${embedVideo.url}${embedVideo.url.includes("?") ? "&" : "?"}retry=${videoRetryNonce}`
+                            : embedVideo.url
                         }
-                      }}
-                      onTimeUpdate={handleVideoTimeUpdate}
-                    >
-                      Trình duyệt không hỗ trợ phát video trực tiếp.
-                    </video>
+                        onLoadedMetadata={() => {
+                          setVideoLoadError(false);
+                          const v = videoElRef.current;
+                          if (v && s1?.resumeSec > 5 && s1.resumeSec < (v.duration || 99999) - 10) {
+                            v.currentTime = s1.resumeSec;
+                          }
+                        }}
+                        onError={() => setVideoLoadError(true)}
+                        onTimeUpdate={handleVideoTimeUpdate}
+                      >
+                        Trình duyệt không hỗ trợ phát video trực tiếp.
+                      </video>
+                      {videoLoadError ? (
+                        <div
+                          style={{
+                            position: "absolute",
+                            inset: 0,
+                            background: "rgba(11, 17, 32, 0.88)",
+                            color: "#f8fafc",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 10,
+                            padding: 18,
+                            textAlign: "center",
+                          }}
+                        >
+                          <strong>Kết nối phát video đang chập chờn trên mạng hiện tại</strong>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+                            <button
+                              type="button"
+                              className="primary"
+                              onClick={() => {
+                                setVideoLoadError(false);
+                                setVideoRetryNonce((n) => n + 1);
+                              }}
+                            >
+                              ↻ Tải lại nguồn phát video
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => setShowInlineFormulas(true)}
+                            >
+                              📐 Mở ngay công thức bài này
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
                   )
                 ) : (
                   <div
@@ -1518,11 +1596,13 @@ export function LessonStudyPlayer({
 
                 {showInlineFormulas && (s1?.onePageSheet?.keyFormulasTex?.length ?? 0) > 0 && (
                   <div className="lsp-formula-list">
-                    {s1.onePageSheet.keyFormulasTex.map((fTex: string, idx: number) => (
-                      <div key={idx} className="lsp-formula-item">
-                        {MathOut(fTex.includes("$") ? fTex : `$$${fTex}$$`)}
-                      </div>
-                    ))}
+                    {s1.onePageSheet.keyFormulasTex
+                      .flatMap((fTex: string) => splitCompoundDisplayFormulaTex(fTex))
+                      .map((subTex: string, idx: number) => (
+                        <div key={idx} className="lsp-formula-item">
+                          {MathOut(subTex.includes("$") ? subTex : `$$${subTex}$$`)}
+                        </div>
+                      ))}
                   </div>
                 )}
               </div>

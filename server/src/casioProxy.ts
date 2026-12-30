@@ -102,6 +102,7 @@ export function rewriteCasioIndexHtml(
   // QUAN TRỌNG: bridge.js tách bitex-export-origins bằng .split(/\s+/) — chỉ ngăn cách bằng DẤU CÁCH (" "), tuyệt đối không dùng dấu phẩy!
   const originsSet = new Set<string>([
     "https://hocgihocdi.online",
+    "https://www.hocgihocdi.online",
     "http://localhost:5173",
     "http://localhost:3000",
   ]);

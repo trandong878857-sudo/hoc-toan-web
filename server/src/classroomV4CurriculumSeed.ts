@@ -37,14 +37,21 @@ export interface DynamicEssayTemplateSeedV4 {
     | "trig_root_count"
     | "geometry_dihedral"
     | "linear_opt_profit"
-    | "sat_desmos_vertex";
+    | "sat_desmos_vertex"
+    | "custom_static";
   deductionWarnings: string[];
+  enableNumberSwap?: boolean;
+  customPromptTex?: string;
+  customSteps?: ScaffoldStepDefV4[];
+  customSolutionTex?: string;
 }
 
 export interface MandatoryQuestionSeedV4 {
   code: string;
   questionType: "multiple_choice" | "true_false" | "short_answer" | "essay";
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4;
+  videoUrl?: string;
+  bankQuestionId?: number | null;
   dangLabel: string;
   promptTex: string;
   options: string[];
@@ -66,6 +73,9 @@ export interface LessonSeedV4 {
   casioSkillCodes: string[];
   videoUrl?: string;
   pdfOnePageUrl?: string;
+  sceneTimeline?: Array<{ scene: number; label: string; startSec: number; endSec: number; durationSec: number }>;
+  keyFormulasTex?: string[];
+  isFreePreview?: boolean;
   essayTemplates: DynamicEssayTemplateSeedV4[];
   mandatoryPack: MandatoryQuestionSeedV4[];
 }
@@ -109,6 +119,7 @@ export interface CanonicalCourseSeedV4 {
     | "toan_11_kntt"
     | "toan_12_kntt"
     | "tn_thpt_2027"
+    | "tn_85plus_2027"
     | "vact_2027"
     | "hsca_2027"
     | "digital_sat_800";
@@ -682,6 +693,102 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
               essayAnswer: "22",
               essayExplain: "Đỉnh giao điểm $B(4; 2)$ cho lợi nhuận cực đại $F(4; 2) = 4\\cdot 4 + 3\\cdot 2 = 22$ triệu đồng.",
               essayTemplateCode: "TPL_G10_LINEAR_OPT",
+            }),
+          },
+          {
+            lessonCode: "VACT27_B02_DAI_SO_TOI_UU",
+            position: 2,
+            title: "Chuyên đề V-ACT 02: Hàm số, Mô hình Tăng trưởng Mũ – Lôgarit & Tối ưu Kinh tế",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Xử lý cụm câu hỏi mô hình doanh thu – chi phí, điểm hòa vốn và tốc độ biến thiên tức thời $f'(t)$ trong Phần Toán học V-ACT.",
+            dangList: [
+              { code: "VACT_B2_D1", title: "Dạng 1: Điểm hòa vốn & Lợi nhuận biên cực đại", focusNote: "Lập L(x) = R(x) - C(x) và giải L'(x) = 0 trên miền nguyên dương." },
+              { code: "VACT_B2_D2", title: "Dạng 2: Quy hoạch tuyến tính 2 biến trong phân bổ nguồn lực V-ACT", focusNote: "Thử nhanh tọa độ các đỉnh miền nghiệm đa giác lồi." },
+            ],
+            formulaCardCodes: ["CD1_MU_LOGA", "CD4_KSHS", "CD10_TOI_UU_DIJKSTRA"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G10_LINEAR_OPT",
+                title: "Bài toán tối ưu lợi nhuận V-ACT 3 bước",
+                dangLabel: "Tối ưu ứng dụng V-ACT",
+                generatorKind: "linear_opt_profit",
+                deductionWarnings: ["Kiểm tra điều kiện nguyên của số sản phẩm khi đề yêu cầu."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "VACT27_B02",
+              formulaTopicCode: "CD4_KSHS",
+              dang1: "Mô hình hàm số kinh tế V-ACT",
+              dang2: "Quy hoạch tối ưu V-ACT",
+              mcPrompt: "Hàm lợi nhuận theo sản lượng $x$ là $L(x) = -x^2 + 40x - 100$ (triệu đồng). Lợi nhuận lớn nhất đạt được khi $x$ bằng:",
+              mcOptions: ["$20$", "$40$", "$300$", "$10$"],
+              mcAnswer: "A",
+              mcExplain: "$L'(x) = -2x + 40 = 0 \\Leftrightarrow x = 20$.",
+              tfPrompt: "Một hộ kinh doanh bán sản phẩm với giá $p(x) = 100 - x$ (nghìn đồng/SP) khi bán $x$ sản phẩm ($0 < x < 100$), chi phí nhập là $40$ nghìn đồng/SP.",
+              tfOptions: [
+                "Hàm doanh thu là $R(x) = 100x - x^2$ (nghìn đồng).",
+                "Hàm lợi nhuận là $L(x) = -x^2 + 60x$ (nghìn đồng).",
+                "Lợi nhuận đạt cực đại khi bán đúng $30$ sản phẩm.",
+                "Lợi nhuận cực đại đạt được là $1200$ nghìn đồng.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,S",
+              tfExplain: "$L(30) = -900 + 1800 = 900$ nghìn đồng $\\neq 1200$ nghìn đồng.",
+              saPrompt: "Với hàm lợi nhuận $L(x) = -x^2 + 60x$ (nghìn đồng), tính lợi nhuận cực đại (nghìn đồng).",
+              saAnswer: "900",
+              saExplain: "$L_{\\max} = L(30) = 900$.",
+              essayPrompt: "Tìm giá trị lớn nhất của biểu thức $F(x; y) = 3x + 2y$ với $x \\ge 0, y \\ge 0, x + y \\le 10$ và $x \\le 6$.",
+              essayAnswer: "26",
+              essayExplain: "Các đỉnh miền nghiệm là $(0;0), (6;0), (6;4), (0;10) \\Rightarrow F_{\\max} = F(6;4) = 18 + 8 = 26$.",
+              essayTemplateCode: "TPL_G10_LINEAR_OPT",
+            }),
+          },
+          {
+            lessonCode: "VACT27_B03_XAC_SUAT_HINH_HOC",
+            position: 3,
+            title: "Chuyên đề V-ACT 03: Tổ hợp – Xác suất Bayes, Thống kê 2 dòng KNTT & Hình học Tọa độ Oxyz",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Xác suất có điều kiện trong kiểm định chất lượng, thống kê ghép nhóm 2 dòng KNTT và khoảng cách – góc trong không gian $Oxyz$.",
+            dangList: [
+              { code: "VACT_B3_D1", title: "Dạng 1: Cụm 3 câu Xác suất có điều kiện & Công thức Bayes V-ACT", focusNote: "Kẻ bảng tần số chéo 2×2 giúp giải cả 3 câu chùm trong 60 giây." },
+              { code: "VACT_B3_D2", title: "Dạng 2: Hình tọa độ Oxy/Oxyz & Tích phân diện tích ứng dụng", focusNote: " Tận dụng tích vô hướng và công thức Parabol (4/3)Rh." },
+            ],
+            formulaCardCodes: ["CD8_OXYZ", "CD9_THONG_KE_XAC_SUAT_KNTT"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G12_BAYES_TREE",
+                title: "Sơ đồ cây Xác suất toàn phần & Bayes trong cụm câu hỏi V-ACT",
+                dangLabel: "Xác suất Bayes V-ACT",
+                generatorKind: "bayes_conditional",
+                deductionWarnings: ["Phân biệt P(A ∩ B) với xác suất có điều kiện P(A | B)."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "VACT27_B03",
+              formulaTopicCode: "CD8_OXYZ",
+              dang1: "Tổ hợp – Xác suất V-ACT",
+              dang2: "Hình học tọa độ Oxyz V-ACT",
+              mcPrompt: "Trong không gian $Oxyz$, khoảng cách từ điểm $M(1; -2; 2)$ đến gốc tọa độ $O$ bằng:",
+              mcOptions: ["$3$", "$5$", "$9$", "$\\sqrt{5}$"],
+              mcAnswer: "A",
+              mcExplain: "$OM = \\sqrt{1^2 + (-2)^2 + 2^2} = \\sqrt{9} = 3$.",
+              tfPrompt: "Một lớp có $40$ học sinh gồm $24$ nữ và $16$ nam; trong đó có $18$ nữ giỏi Tiếng Anh và $8$ nam giỏi Tiếng Anh.",
+              tfOptions: [
+                "Tổng số học sinh giỏi Tiếng Anh của lớp là $26$ em.",
+                "Chọn ngẫu nhiên $1$ học sinh, xác suất chọn được học sinh giỏi Tiếng Anh là $0,65$.",
+                "Biết học sinh được chọn là nam, xác suất em đó giỏi Tiếng Anh là $0,5$.",
+                "Biết học sinh được chọn giỏi Tiếng Anh, xác suất em đó là nữ bằng $\\frac{9}{20}$.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,S",
+              tfExplain: "Biết giỏi Tiếng Anh ($26$ em), xác suất là nữ bằng $\\frac{18}{26} = \\frac{9}{13} \\neq \\frac{9}{20}$.",
+              saPrompt: "Có bao nhiêu cách chọn $3$ học sinh từ nhóm $8$ học sinh đi dự trại hè?",
+              saAnswer: "56",
+              saExplain: "$C_8^3 = \\frac{8 \\cdot 7 \\cdot 6}{6} = 56$.",
+              essayPrompt: "Trong không gian $Oxyz$, tính bán kính mặt cầu tâm $I(1; 2; 2)$ tiếp xúc với mặt phẳng $(Oxy)$.",
+              essayAnswer: "2",
+              essayExplain: "Khoảng cách từ $I(1; 2; 2)$ đến $(Oxy): z = 0$ bằng $|z_I| = 2$.",
+              essayTemplateCode: "TPL_G12_BAYES_TREE",
             }),
           },
           {
@@ -1464,9 +1571,153 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             }),
           },
           {
-            lessonCode: "TN27_CD2_3_PT_CSC_THONGKE_TICHPHAN",
+            lessonCode: "TN27_CD2_PT_BPT_MU_LOGA",
             position: 2,
-            title: "Chủ đề 2–5: PT/BPT Mũ-Loga · CSC/CSN · Thống kê Ghép nhóm (0 cf) · Tích phân Chuyển động",
+            title: "Chủ đề 2: Phương trình, Bất phương trình Mũ – Lôgarit & Bài toán Lãi suất Thực tế",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Điều kiện xác định lôgarit $u(x) > 0$, quy tắc đổi chiều bất phương trình khi cơ số $0 < a < 1$ và công thức lãi kép – trả góp ngân hàng.",
+            dangList: [
+              { code: "TN_CD2_D1", title: "Dạng 1: Phương trình & Bất phương trình Mũ – Lôgarit cơ bản (Ăn chắc điểm Phần I)", focusNote: "Luôn đặt điều kiện biểu thức trong loga dương trước khi khử loga; chú ý đảo chiều khi 0 < a < 1." },
+              { code: "TN_CD2_D2", title: "Dạng 2: Toán thực tế Lãi kép, Tăng trưởng dân số & Định giá tài sản", focusNote: "Dùng A = P(1 + r)^n và loga để tìm thời gian hoàn vốn n." },
+            ],
+            formulaCardCodes: ["CD1_MU_LOGA", "CD2_PT_BPT"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G10_LINEAR_OPT",
+                title: "Bài toán tối ưu phân bổ vốn & lãi suất sản xuất",
+                dangLabel: "Ứng dụng thực tế Mũ – Lôgarit & Tối ưu",
+                generatorKind: "linear_opt_profit",
+                deductionWarnings: ["Đặt điều kiện xác định x > 0 trước khi biến đổi phương trình lôgarit."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "TN27_CD2",
+              formulaTopicCode: "CD1_MU_LOGA",
+              dang1: "Phương trình & Bất phương trình Mũ – Lôgarit",
+              dang2: "Bài toán Lãi kép & Tăng trưởng thực tế",
+              mcPrompt: "Nghiệm của phương trình $\\log_2 (x - 1) = 3$ là:",
+              mcOptions: ["$x = 9$", "$x = 7$", "$x = 8$", "$x = 10$"],
+              mcAnswer: "A",
+              mcExplain: "Điều kiện $x > 1$. Phương trình tương đương $x - 1 = 2^3 = 8 \\Leftrightarrow x = 9$ (thỏa mãn).",
+              tfPrompt: "Bác An gửi tiết kiệm $100$ triệu đồng kỳ hạn 1 năm với lãi suất kép $6\\%$/năm (lãi nhập gốc).",
+              tfOptions: [
+                "Sau $1$ năm, tổng số tiền cả gốc và lãi của bác An là $106$ triệu đồng.",
+                "Công thức tính tổng số tiền sau $n$ năm là $T_n = 100 \\cdot (1,06)^n$ (triệu đồng).",
+                "Sau đúng $5$ năm, số tiền bác An nhận được vượt quá $135$ triệu đồng.",
+                "Cần ít nhất $12$ năm để số tiền cả gốc lẫn lãi tăng gấp đôi số vốn ban đầu.",
+              ],
+              tfAnswer: "Đ,Đ,S,Đ",
+              tfExplain: "$T_5 = 100 \\cdot (1,06)^5 \\approx 133,82 < 135$ triệu; $1,06^n \\ge 2 \\Leftrightarrow n \\ge \\log_{1,06} 2 \\approx 11,90 \\Rightarrow$ ít nhất $12$ năm.",
+              saPrompt: "Tìm số nghiệm nguyên của bất phương trình $\\log_{0,5}(x - 2) \\ge -2$.",
+              saAnswer: "4",
+              saExplain: "ĐK: $x > 2$. Do cơ số $0,5 < 1$ nên $x - 2 \\le (0,5)^{-2} = 4 \\Leftrightarrow 2 < x \\le 6 \\Rightarrow x \\in \\{3; 4; 5; 6\\}$ có $4$ nghiệm nguyên.",
+              essayPrompt: "Giải phương trình $4^x - 5 \\cdot 2^x + 4 = 0$ và tính tổng các nghiệm của phương trình.",
+              essayAnswer: "2",
+              essayExplain: "Đặt $t = 2^x > 0$: $t^2 - 5t + 4 = 0 \\Leftrightarrow t = 1$ hoặc $t = 4 \\Leftrightarrow x = 0$ hoặc $x = 2$. Tổng các nghiệm bằng $0 + 2 = 2$.",
+              essayTemplateCode: "TPL_G10_LINEAR_OPT",
+            }),
+          },
+          {
+            lessonCode: "TN27_CD3_CSC_CSN_LUONGGIAC",
+            position: 3,
+            title: "Chủ đề 3: Cấp số cộng, Cấp số nhân & Phương trình Lượng giác Thực tiễn",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Số hạng tổng quát và tổng $n$ số hạng đầu của CSC – CSN, mô hình dao động điều hòa $h(t) = A\\cos(\\omega t + \\varphi) + c$ trong đề thi mới.",
+            dangList: [
+              { code: "TN_CD3_D1", title: "Dạng 1: Xếp tầng / Góp vốn theo Cấp số cộng & Cấp số nhân", focusNote: "Phân biệt rõ hiệu không đổi d (CSC) và tỉ số không đổi q (CSN)." },
+              { code: "TN_CD3_D2", title: "Dạng 2: Đếm nghiệm lượng giác trên đoạn & Bài toán mực nước thủy triều / vòng quay", focusNote: "Đánh giá -1 <= cos(...) <= 1 để chốt cực đại, cực tiểu tức thì." },
+            ],
+            formulaCardCodes: ["CD3_CSC_CSN", "CD2_PT_BPT"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G11_TRIG_ROOTS",
+                title: "Đếm nghiệm phương trình lượng giác trên đoạn cho trước",
+                dangLabel: "Chốt bước Lượng giác & Dãy số TN THPT",
+                generatorKind: "trig_root_count",
+                deductionWarnings: ["Đổi đồng nhất đơn vị radian trước khi chặn khoảng giá trị nguyên k."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "TN27_CD3",
+              formulaTopicCode: "CD3_CSC_CSN",
+              dang1: "Cấp số cộng & Cấp số nhân thực tế",
+              dang2: "Dao động lượng giác thực tiễn",
+              mcPrompt: "Cho cấp số cộng $(u_n)$ có $u_1 = 3$ và công sai $d = 4$. Số hạng $u_5$ bằng:",
+              mcOptions: ["$19$", "$15$", "$23$", "$16$"],
+              mcAnswer: "A",
+              mcExplain: "$u_5 = u_1 + 4d = 3 + 4 \\cdot 4 = 19$.",
+              tfPrompt: "Một rạp hát có $20$ hàng ghế: hàng đầu tiên có $15$ ghế, mỗi hàng sau nhiều hơn hàng liền trước $2$ ghế.",
+              tfOptions: [
+                "Số ghế ở mỗi hàng lập thành một cấp số cộng với $u_1 = 15, d = 2$.",
+                "Hàng ghế thứ $10$ có $33$ ghế.",
+                "Hàng ghế cuối cùng (hàng thứ $20$) có $55$ ghế.",
+                "Tổng số ghế trong toàn bộ rạp hát là $680$ ghế.",
+              ],
+              tfAnswer: "Đ,Đ,S,Đ",
+              tfExplain: "$u_{10} = 15 + 9\\cdot 2 = 33$; $u_{20} = 15 + 19\\cdot 2 = 53 \\neq 55$; tổng $S_{20} = \\frac{20(15 + 53)}{2} = 680$ ghế.",
+              saPrompt: "Cấp số nhân $(u_n)$ có $u_1 = 2$ và công bội $q = 3$. Tính số hạng thứ tư $u_4$.",
+              saAnswer: "54",
+              saExplain: "$u_4 = u_1 \\cdot q^3 = 2 \\cdot 27 = 54$.",
+              essayPrompt: "Độ cao $h$ (mét) của cabin đu quay theo thời gian $t$ (phút) là $h(t) = 15 - 12\\cos\\left(\\frac{\\pi t}{6}\\right)$. Tính độ cao lớn nhất của cabin (mét).",
+              essayAnswer: "27",
+              essayExplain: "Vì $\\cos\\left(\\frac{\\pi t}{6}\\right) \\ge -1$ nên $h(t) \\le 15 - 12(-1) = 27\\text{ m}$.",
+              essayTemplateCode: "TPL_G11_TRIG_ROOTS",
+            }),
+          },
+          {
+            lessonCode: "TN27_CD4_THONG_KE_2DONG_KNTT",
+            position: 4,
+            title: "Chủ đề 4: Thống kê Mẫu số liệu Ghép nhóm (Bảng 2 dòng chuẩn SGK Kết nối tri thức, 0 cf)",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Tính số trung bình $\\overline{x}$, trung vị $M_e$, khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$, phương sai $s^2$ và độ lệch chuẩn $s$ trực tiếp từ bảng 2 dòng Nhóm + Tần số chuẩn KNTT.",
+            dangList: [
+              { code: "TN_CD4_D1", title: "Dạng 1: Khoảng biến thiên R & Khoảng tứ phân vị ΔQ trên bảng 2 dòng KNTT", focusNote: "Cộng dồn tần số các nhóm đứng trước trực tiếp trên dòng tần số m_i." },
+              { code: "TN_CD4_D2", title: "Dạng 2: So sánh mức độ phân tán giữa 2 mẫu bằng độ lệch chuẩn s trên Casio 580/880", focusNote: "Mẫu nào có độ lệch chuẩn s nhỏ hơn thì dữ liệu đồng đều và ổn định hơn." },
+            ],
+            formulaCardCodes: ["CD9_THONG_KE_XAC_SUAT_KNTT"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G11_KNTT_IQR",
+                title: "Tính Khoảng tứ phân vị ΔQ trên bảng 2 dòng chuẩn SGK Kết nối tri thức",
+                dangLabel: "Chốt bước Thống kê ghép nhóm đề TN THPT",
+                generatorKind: "kntt_grouped_iqr",
+                deductionWarnings: ["Dùng đúng giá trị đại diện c_i = (a_i + a_{i+1})/2 khi tính phương sai và độ lệch chuẩn."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "TN27_CD4",
+              formulaTopicCode: "CD9_THONG_KE_XAC_SUAT_KNTT",
+              dang1: "Tứ phân vị & Khoảng tứ phân vị bảng 2 dòng KNTT",
+              dang2: "Phương sai & Độ lệch chuẩn mẫu số liệu ghép nhóm",
+              mcPrompt: "Cho mẫu số liệu ghép nhóm có các nhóm $[10; 20),\\ [20; 30),\\ [30; 40)$ với tần số đều lớn hơn $0$. Khoảng biến thiên $R$ của mẫu số liệu ghép nhóm này bằng:",
+              mcOptions: ["$30$", "$20$", "$10$", "$40$"],
+              mcAnswer: "A",
+              mcExplain: "$R = a_{k+1} - a_1 = 40 - 10 = 30$.",
+              tfPrompt: "Khảo sát thời gian tập thể dục mỗi ngày (phút) của $20$ học sinh theo bảng 2 dòng KNTT: nhóm $[0; 20)$ có $5$ em, nhóm $[20; 40)$ có $10$ em, nhóm $[40; 60)$ có $5$ em.",
+              tfOptions: [
+                "Cỡ mẫu của cuộc khảo sát là $n = 20$.",
+                "Giá trị đại diện của ba nhóm lần lượt là $10;\\ 30;\\ 50$.",
+                "Số trung bình của mẫu số liệu ghép nhóm là $\\overline{x} = 30$ phút.",
+                "Khoảng tứ phân vị của mẫu số liệu ghép nhóm là $\\Delta_Q = 20$ phút.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,Đ",
+              tfExplain: "$\\overline{x} = \\frac{5\\cdot 10 + 10\\cdot 30 + 5\\cdot 50}{20} = 30$; $\\frac{n}{4}=5 \\Rightarrow Q_1 = 20$, $\\frac{3n}{4}=15 = 5+10 \\Rightarrow Q_3 = 40 \\Rightarrow \\Delta_Q = 20$.",
+              saPrompt: "Với mẫu số liệu ghép nhóm ở trên ($5; 10; 5$ trên các nhóm $[0; 20), [20; 40), [40; 60)$), phương sai $s^2 = \\frac{1}{n}\\sum m_i(c_i - \\overline{x})^2$ bằng bao nhiêu?",
+              saAnswer: "200",
+              saExplain: "$s^2 = \\frac{5(10-30)^2 + 10(30-30)^2 + 5(50-30)^2}{20} = \\frac{2000 + 0 + 2000}{20} = 200$.",
+              essayPrompt: "Cho bảng 2 dòng KNTT gồm 3 nhóm $[0; 10), [10; 20), [20; 30)$ có tần số lần lượt $6;\\ 12;\\ 6$ ($n = 24$). Tính khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$.",
+              essayAnswer: "10",
+              essayExplain: "$\\frac{n}{4} = 6 \\Rightarrow Q_1 = 10$; $\\frac{3n}{4} = 18 = 6 + 12 \\Rightarrow Q_3 = 20 \\Rightarrow \\Delta_Q = 10$.",
+              essayTemplateCode: "TPL_G11_KNTT_IQR",
+            }),
+          },
+          {
+            lessonCode: "TN27_CD2_3_PT_CSC_THONGKE_TICHPHAN",
+            position: 5,
+            title: "Chủ đề 5: Nguyên hàm, Tích phân Chuyển động & Ứng dụng Diện tích Cơ bản",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Tổ hợp 4 chủ đề ăn điểm nhanh: giải PT mũ/lôgarit, tổng CSC/CSN, độ lệch chuẩn bảng 2 dòng KNTT và tích phân vận tốc $v(t)$.",
             dangList: [
@@ -1525,9 +1776,57 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
         weeklyDayPattern: "Ngày 1 Ôn Chủ đề · Ngày 2 Đề 90p · Ngày 3 Đề 1–1",
         lessons: [
           {
+            lessonCode: "TN27_CD6_HINH_KHONG_GIAN_GOC_KC",
+            position: 6,
+            title: "Chủ đề 6: Hình học Không gian Cổ điển — Thể tích Khối đa diện, Khoảng cách & Góc nhị diện",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Quy tắc đổi khoảng cách về chân đường cao $H$, xác định góc phẳng nhị diện $[P, d, Q]$ và thể tích chóp – lăng trụ – khối tròn xoay.",
+            dangList: [
+              { code: "TN_CD6_KG1", title: "Dạng 1: Đổi khoảng cách từ điểm bất kỳ về chân đường cao H & Khoảng cách 2 đường chéo nhau", focusNote: "Dựng mặt phẳng song song chứa 1 đường rồi hạ vuông góc từ chân đường cao." },
+              { code: "TN_CD6_KG2", title: "Dạng 2: Góc giữa đường với mặt & Số đo góc nhị diện [A, BC, S]", focusNote: "Kẻ HM vuông góc giao tuyến BC => góc nhị diện là góc SMH." },
+            ],
+            formulaCardCodes: ["CD7_HINH_KHONG_GIAN"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G11_DIHEDRAL",
+                title: "Tính khoảng cách và tan góc nhị diện trong hình chóp có cạnh bên vuông góc đáy",
+                dangLabel: "Chốt bước Hình không gian đề TN THPT",
+                generatorKind: "geometry_dihedral",
+                deductionWarnings: ["Chỉ rõ giao tuyến và hai đường cùng vuông góc với giao tuyến khi kết luận góc nhị diện."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "TN27_CD6KG",
+              formulaTopicCode: "CD7_HINH_KHONG_GIAN",
+              dang1: "Thể tích & Khoảng cách hình không gian",
+              dang2: "Góc nhị diện & Góc đường – mặt",
+              mcPrompt: "Cho hình chóp $S.ABC$ có $SA \\perp (ABC)$, $SA = 4$ và diện tích đáy $S_{\\triangle ABC} = 6$. Thể tích khối chóp $S.ABC$ bằng:",
+              mcOptions: ["$8$", "$24$", "$12$", "$6$"],
+              mcAnswer: "A",
+              mcExplain: "$V = \\frac{1}{3} \\cdot SA \\cdot S_{\\triangle ABC} = \\frac{1}{3} \\cdot 4 \\cdot 6 = 8$.",
+              tfPrompt: "Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a = 2$, $SA \\perp (ABCD)$ và $SA = 2\\sqrt{3}$.",
+              tfOptions: [
+                "Đường thẳng $BC$ vuông góc với mặt phẳng $(SAB)$.",
+                "Góc giữa đường thẳng $SC$ và mặt phẳng $(ABCD)$ là góc $\\widehat{SCA}$.",
+                "Số đo góc phẳng nhị diện $[S, BC, A]$ bằng $60^\\circ$.",
+                "Thể tích khối chóp $S.ABCD$ bằng $8\\sqrt{3}$.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,S",
+              tfExplain: "$\\tan [S, BC, A] = \\tan \\widehat{SBA} = \\frac{SA}{AB} = \\sqrt{3} \\Rightarrow 60^\\circ$; $V = \\frac{1}{3} \\cdot 2\\sqrt{3} \\cdot 4 = \\frac{8\\sqrt{3}}{3} \\neq 8\\sqrt{3}$.",
+              saPrompt: "Cho hình lập phương $ABCD.A'B'C'D'$ có cạnh bằng $3$. Tính thể tích khối lập phương đó.",
+              saAnswer: "27",
+              saExplain: "$V = a^3 = 3^3 = 27$.",
+              essayPrompt: "Cho hình chóp $S.ABC$ có $SA \\perp (ABC)$, tam giác $ABC$ vuông cân tại $B$ với $AB = BC = 3$ và $SA = 3$. Tính số đo (độ) của góc phẳng nhị diện $[S, BC, A]$.",
+              essayAnswer: "45",
+              essayExplain: "$BC \\perp AB$ và $BC \\perp SA \\Rightarrow BC \\perp SB$, suy ra $[S, BC, A] = \\widehat{SBA}$ với $\\tan \\widehat{SBA} = \\frac{SA}{AB} = 1 \\Rightarrow 45^\\circ$.",
+              essayTemplateCode: "TPL_G11_DIHEDRAL",
+            }),
+          },
+          {
             lessonCode: "TN27_CD6_7_8_OXYZ_KG_VATTHE",
-            position: 3,
-            title: "Chủ đề 6–8: Thực chiến Oxyz Radar/Bay · Góc nhị diện Không gian & Vật thể Giải nhanh CĐ11",
+            position: 7,
+            title: "Chủ đề 7: Phương pháp Tọa độ Oxyz (Radar/Quỹ đạo bay) & Vật thể Tích phân Giải nhanh",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Kết hợp tích có hướng che cột trong $Oxyz$, đổi khoảng cách chân đường cao và bộ công thức giải nhanh Parabol $\\frac{4}{3}Rh$, Chỏm cầu, Hình xuyến.",
             dangList: [
@@ -1603,8 +1902,8 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
         lessons: [
           {
             lessonCode: "TN27_CD9A_XAC_SUAT_BAYES_Q194",
-            position: 4,
-            title: "Chủ đề 9A (CĐ8 gốc): Tổ hợp & Xác suất Có điều kiện – Sơ đồ cây Bayes (30 câu thực chiến)",
+            position: 8,
+            title: "Chủ đề 8: Tổ hợp & Xác suất Có điều kiện – Sơ đồ cây Bayes (Đã vá chuẩn Câu 194 = 41/100)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Lập sơ đồ cây xác suất 2–3 tầng, tính xác suất toàn phần và công thức Bayes (đã kiểm toán và vá chuẩn Câu 194 xác suất có điều kiện bằng $\\frac{41}{100} = 0,41$).",
             dangList: [
@@ -1651,8 +1950,8 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
           },
           {
             lessonCode: "TN27_CD9B_TOI_UU_DO_THI_DIJKSTRA",
-            position: 5,
-            title: "Chủ đề 9B (Luôn mở bắt buộc): Quy hoạch Tuyến tính & Đồ thị Euler – Hamilton – Thuật toán Dijkstra",
+            position: 9,
+            title: "Chủ đề 9 (Luôn mở bắt buộc): Quy hoạch Tuyến tính & Đồ thị Euler – Hamilton – Thuật toán Dijkstra",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Trích xuất trọn vẹn mảng Tối ưu Quy hoạch tuyến tính và tìm đường đi ngắn nhất trên đồ thị có trọng số bằng bảng 4 bước Dijkstra vì xuất hiện trực tiếp ở Phần III đề thi TN THPT.",
             dangList: [
@@ -1927,6 +2226,102 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
               essayAnswer: "3",
               essayExplain: "Các nghiệm của $y' = 0$ là $x_{\\text{CĐ}} = m - 1$ và $x_{\\text{CT}} = m + 1$ (do $a = 1 > 0$). Để đạt cực đại tại $x = 2 \\Leftrightarrow m - 1 = 2 \\Leftrightarrow m = 3$.",
               essayTemplateCode: "TPL_G12_CUBIC_EXTREMA",
+                      }),
+          },
+          {
+            lessonCode: "HSCA27_B02_HINH_OXY_OXYZ",
+            position: 2,
+            title: "Chuyên đề H-SCA 02: Hình học Phẳng Oxy (Đường Conic) & Hình Tọa độ Không gian Oxyz Chuyên biệt",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Phương trình tiếp tuyến – tiêu điểm Elip/Hypebol/Parabol trong $Oxy$ và bài toán cực trị khoảng cách – góc trong không gian $Oxyz$ theo cấu trúc đề ĐHSP TP.HCM.",
+            dangList: [
+              { code: "HSCA_B2_D1", title: "Dạng 1: Tiêu cự, Tâm sai & Bán kính qua tiêu của Elip – Hypebol – Parabol", focusNote: "Nhớ chuẩn Elip c^2 = a^2 - b^2 còn Hypebol c^2 = a^2 + b^2." },
+              { code: "HSCA_B2_D2", title: "Dạng 2: Đường thẳng đi qua điểm & Cực trị tổng khoảng cách trong Oxyz", focusNote: "Lấy đối xứng điểm qua mặt phẳng hoặc chiếu vuông góc vectơ chỉ phương." },
+            ],
+            formulaCardCodes: ["CD6_OXY_CONIC", "CD8_OXYZ"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_G12_OXYZ_DIST",
+                title: "Trình bày tự luận mặt cầu tiếp xúc mặt phẳng trong Oxyz chuẩn ĐHSP",
+                dangLabel: "Hình tọa độ H-SCA",
+                generatorKind: "oxyz_plane_dist",
+                deductionWarnings: ["Ghi rõ vectơ pháp tuyến của mặt phẳng trước khi áp dụng công thức khoảng cách."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "HSCA27_B02",
+              formulaTopicCode: "CD6_OXY_CONIC",
+              dang1: " Ba đường Conic Oxy trong đề H-SCA",
+              dang2: "Cực trị tọa độ không gian Oxyz H-SCA",
+              mcPrompt: "Trong mặt phẳng $Oxy$, tiêu cự $2c$ của elip $(E): \\frac{x^2}{25} + \\frac{y^2}{9} = 1$ bằng:",
+              mcOptions: ["$8$", "$4$", "$16$", "$\\sqrt{34}$"],
+              mcAnswer: "A",
+              mcExplain: "$a^2 = 25, b^2 = 9 \\Rightarrow c = \\sqrt{25 - 9} = 4 \\Rightarrow$ tiêu cự $2c = 8$.",
+              tfPrompt: "Trong không gian $Oxyz$, cho mặt cầu $(S): (x - 1)^2 + (y + 2)^2 + (z - 2)^2 = 25$ và mặt phẳng $(P): 2x - 2y + z + 3 = 0$.",
+              tfOptions: [
+                "Mặt cầu $(S)$ có tâm $I(1; -2; 2)$ và bán kính $R = 5$.",
+                "Khoảng cách từ tâm $I$ đến mặt phẳng $(P)$ bằng $3$.",
+                "Mặt phẳng $(P)$ cắt mặt cầu $(S)$ theo giao tuyến là một đường tròn.",
+                "Bán kính đường tròn giao tuyến giữa $(P)$ và $(S)$ bằng $4$.",
+              ],
+              tfAnswer: "Đ,S,Đ,S",
+              tfExplain: "$d(I,(P)) = \\frac{|2 + 4 + 2 + 3|}{3} = \\frac{11}{3} < 5$ (không bằng $3$), nên $(P)$ cắt $(S)$ theo đường tròn bán kính $r = \\sqrt{25 - \\frac{121}{9}} = \\frac{\\sqrt{104}}{3} \\neq 4$.",
+              saPrompt: "Trong mặt phẳng $Oxy$, cho parabol $(P): y^2 = 12x$. Khoảng cách từ tiêu điểm $F$ đến đường chuẩn $\\Delta$ của $(P)$ bằng bao nhiêu?",
+              saAnswer: "6",
+              saExplain: "$y^2 = 2px = 12x \\Rightarrow p = 6$, khoảng cách từ tiêu điểm đến đường chuẩn chính bằng tham số tiêu $p = 6$.",
+              essayPrompt: "Trong không gian $Oxyz$, tính khoảng cách từ điểm $I(2; -1; 3)$ đến mặt phẳng $(P): 2x - 2y + z + 3 = 0$.",
+              essayAnswer: "4",
+              essayExplain: "$d(I,(P)) = \\frac{|2\\cdot 2 - 2(-1) + 3 + 3|}{\\sqrt{4 + 4 + 1}} = \\frac{12}{3} = 4$.",
+              essayTemplateCode: "TPL_G12_OXYZ_DIST",
+            }),
+          },
+          {
+            lessonCode: "HSCA27_B03_TO_HOP_XAC_SUAT_DO_THI",
+            position: 3,
+            title: "Chuyên đề H-SCA 03: Tổ hợp Đếm Nâng cao, Xác suất Bayes, Quy hoạch & Lý thuyết Đồ thị ĐHSP",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Nguyên lý bù trừ, chia kẹo Euler, xác suất toàn phần – Bayes, thống kê 2 dòng KNTT và thuật toán đồ thị rời rạc đặc trưng của đề H-SCA ĐHSP TP.HCM.",
+            dangList: [
+              { code: "HSCA_B3_D1", title: "Dạng 1: Bài toán đếm có ràng buộc & Hệ số Nhị thức Newton", focusNote: "Chia trường hợp rời nhau hoặc lấy phần bù để tránh đếm trùng." },
+              { code: "HSCA_B3_D2", title: "Dạng 2: Xác suất Bayes, Biến ngẫu nhiên rời rạc & Đường đi ngắn nhất Dijkstra", focusNote: "Viết rõ không gian mẫu và định nghĩa biến cố trước khi lập công thức." },
+            ],
+            formulaCardCodes: ["CD9_THONG_KE_XAC_SUAT_KNTT", "CD10_TOI_UU_DIJKSTRA"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_TN27_DIJKSTRA",
+                title: "Bài toán tối ưu mạng lưới đồ thị Dijkstra trong đề H-SCA",
+                dangLabel: "Toán rời rạc & Đồ thị H-SCA",
+                generatorKind: "dijkstra_shortest_path",
+                deductionWarnings: ["Ghi rõ thứ tự đỉnh cố định qua từng bước lặp Dijkstra."],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "HSCA27_B03",
+              formulaTopicCode: "CD9_THONG_KE_XAC_SUAT_KNTT",
+              dang1: "Tổ hợp – Nhị thức & Xác suất H-SCA",
+              dang2: "Toán rời rạc & Đồ thị tối ưu H-SCA",
+              mcPrompt: "Hệ số của $x^3$ trong khai triển nhị thức $(2x + 1)^5$ bằng:",
+              mcOptions: ["$80$", "$40$", "$10$", "$16$"],
+              mcAnswer: "A",
+              mcExplain: "Số hạng chứa $x^3$ là $C_5^3 (2x)^3 \\cdot 1^2 = 10 \\cdot 8 x^3 = 80x^3$.",
+              tfPrompt: "Gieo đồng thời hai con xúc xắc cân đối và đồng chất.",
+              tfOptions: [
+                "Số phần tử của không gian mẫu là $n(\\Omega) = 36$.",
+                "Xác suất để tổng số chấm xuất hiện bằng $7$ là $\\frac{1}{6}$.",
+                "Xác suất để cả hai con xúc xắc cùng ra mặt chẵn là $\\frac{1}{4}$.",
+                "Biết tổng số chấm bằng $7$, xác suất để có ít nhất một con xuất hiện mặt $1$ chấm là $\\frac{1}{6}$.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,S",
+              tfExplain: "Tổng bằng $7$ gồm $6$ cặp $(1,6),(6,1),(2,5),(5,2),(3,4),(4,3)$, trong đó có $2$ cặp chứa mặt $1$ chấm nên xác suất có điều kiện là $\\frac{2}{6} = \\frac{1}{3} \\neq \\frac{1}{6}$.",
+              saPrompt: "Có bao nhiêu số tự nhiên gồm $4$ chữ số đôi một khác nhau được lập từ các chữ số $1, 2, 3, 4, 5$?",
+              saAnswer: "120",
+              saExplain: "$A_5^4 = 5 \\cdot 4 \\cdot 3 \\cdot 2 = 120$.",
+              essayPrompt: "Tìm độ dài đường đi ngắn nhất từ $A$ đến $D$ trên đồ thị có trọng số dương: $AC = 3, CB = 2, AB = 7, BD = 4, CD = 8$.",
+              essayAnswer: "9",
+              essayExplain: "Đường đi ngắn nhất là $A \\to C \\to B \\to D$ với tổng trọng số $3 + 2 + 4 = 9$.",
+              essayTemplateCode: "TPL_TN27_DIJKSTRA",
             }),
           },
         ],
@@ -2041,6 +2436,54 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
               essayAnswer: "9",
               essayExplain: "$g(x) = (x - 4)^2 + 5$, so minimum $m = 5$ occurs at $h = 4 \\Rightarrow h + m = 4 + 5 = 9$.",
               essayTemplateCode: "TPL_SAT_QUAD_VERTEX",
+                      }),
+          },
+          {
+            lessonCode: "SAT800_B02_DATA_GEOMETRY_TRIG",
+            position: 2,
+            title: "SAT Domain 3–4: Data Analysis, Conditional Probability, Circle Theorems & Right-Triangle Trig",
+            isElectiveChuyenDe: false,
+            tier1SgkSummary: "Two-way frequency tables, margin of error, complementary trig identity $\\sin x^\\circ = \\cos(90^\\circ - x^\\circ)$, and arc/sector proportions.",
+            dangList: [
+              { code: "SAT_B2_D1", title: "Type 3: Two-Way Tables, Median/IQR & Margin of Error Traps", focusNote: "Larger sample size => smaller margin of error; outliers shift mean much more than median." },
+              { code: "SAT_B2_D2", title: "Type 4: Complementary Angles sin(A) = cos(90° - A) & Circle Tangent-Radius", focusNote: "In any right triangle ABC with C = 90°, sin A = cos B immediately." },
+            ],
+            formulaCardCodes: ["CD6_OXY_CONIC", "CD9_THONG_KE_XAC_SUAT_KNTT"],
+            casioSkillCodes: [],
+            essayTemplates: [
+              {
+                templateCode: "TPL_SAT_QUAD_VERTEX",
+                title: "SAT Hard Module 2 Grid-In: Circle & Parabola Vertex Parameters",
+                dangLabel: "SAT Geometry & Advanced Math SPR",
+                generatorKind: "sat_desmos_vertex",
+                deductionWarnings: ["Convert diameter to radius r = d/2 before squaring in circle area or equation!"],
+              },
+            ],
+            mandatoryPack: buildFourFormatPack({
+              prefix: "SAT800_B02",
+              formulaTopicCode: "CD6_OXY_CONIC",
+              dang1: "SAT Data Analysis & Probability",
+              dang2: "SAT Geometry & Trigonometry",
+              mcPrompt: "In right triangle $ABC$ with right angle at $C$, if $\\sin A = \\frac{4}{5}$, what is the value of $\\cos B$?",
+              mcOptions: ["$\\frac{4}{5}$", "$\\frac{3}{5}$", "$\\frac{4}{3}$", "$\\frac{5}{4}$"],
+              mcAnswer: "A",
+              mcExplain: "Since $A + B = 90^\\circ$, $\\cos B = \\sin(90^\\circ - B) = \\sin A = \\frac{4}{5}$.",
+              tfPrompt: "A data set consists of the $5$ integers $10, 12, 14, 16, 48$.",
+              tfOptions: [
+                "The median of the data set is $14$.",
+                "The mean of the data set is $20$.",
+                "If the outlier $48$ is removed, the mean decreases more than the median decreases.",
+                "If $5$ is added to every value in the data set, the standard deviation increases by $5$.",
+              ],
+              tfAnswer: "Đ,Đ,Đ,S",
+              tfExplain: "Adding a constant shifts every value equally so the standard deviation remains unchanged (does not increase by $5$).",
+              saPrompt: "A circle has circumference $16\\pi$. What is the radius of the circle?",
+              saAnswer: "8",
+              saExplain: "$2\\pi r = 16\\pi \\Rightarrow r = 8$.",
+              essayPrompt: "In the $xy$-plane, a parabola has vertex $(2, 6)$ and passes through $(0, 14)$. What is the $y$-coordinate when $x = 3$?",
+              essayAnswer: "8",
+              essayExplain: "$y = a(x - 2)^2 + 6$; $14 = 4a + 6 \\Rightarrow a = 2 \\Rightarrow y(3) = 2(1)^2 + 6 = 8$.",
+              essayTemplateCode: "TPL_SAT_QUAD_VERTEX",
             }),
           },
         ],
@@ -2072,3 +2515,47 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
     ],
   },
 ];
+
+
+// Khóa thương mại bổ sung trên Production (#23 Bộ 10+10 Đề Bứt Phá 8.5+ TN THPT 2027):
+// Khi bảng `courses` đã có sẵn khóa target_segment = 'tn_85plus' (ID 23), tự động khởi tạo trọn bộ cây 9 Chủ đề VDC 8.5+ đối xứng 1–1.
+export function buildExtraTn85PlusSeedV4(): CanonicalCourseSeedV4 {
+  const baseTn = CANONICAL_COURSES_V4_SEEDS.find((s) => s.canonicalKey === "tn_thpt_2027")!;
+  return {
+    ...baseTn,
+    canonicalKey: "tn_85plus_2027",
+    preferredId: 23,
+    title: "Bộ 10+10 Đề Bứt Phá 8.5+ TN THPT 2027 (Vận dụng – Vận dụng cao)",
+    targetSegment: "tn_85plus",
+    storefrontOrder: 3,
+    badgeText: "Chuyên sâu 8.5+ đến 10đ · Đúng/Sai & Trả lời ngắn VDC",
+    priceVnd: 249000,
+    listPriceVnd: 420000,
+    advancedPriceVnd: 349000,
+    summaryFourLines: [
+      "Tập trung 100% nhóm câu phân loại 8,5 – 10 điểm: Tối ưu hàm số, Vật thể tích phân, Oxyz quỹ đạo, Bayes & Đồ thị Dijkstra.",
+      "Bộ 10 Đề Chuẩn VDC + 10 Đề Tương tự Đổi số 1–1 khóa chặt toàn bộ bẫy Phần II (Đúng/Sai) và Phần III (Trả lời ngắn).",
+      "Mỗi chuyên đề tích hợp Khuôn Tự luận 3 Chốt Bước 0đ API rèn tư duy giải toán thực tiễn không đoán mò.",
+      "Đi kèm Sổ tay Công thức giải nhanh CĐ11 & Mẹo kiểm chứng Casio 580/880 trong 15 giây.",
+    ],
+    chapters: baseTn.chapters.map((ch) => ({
+      ...ch,
+      chapterCode: ch.chapterCode.replace(/^TN27_/, "TN85_"),
+      stageLabel: `${ch.stageLabel} · Nâng cao 8.5+`,
+      lessons: ch.lessons.map((ls) => ({
+        ...ls,
+        lessonCode: ls.lessonCode.replace(/^TN27_/, "TN85_"),
+        title: `[VDC 8.5+] ${ls.title}`,
+        mandatoryPack: ls.mandatoryPack.map((q) => ({
+          ...q,
+          code: q.code.replace(/^TN27_/, "TN85_"),
+        })),
+      })),
+    })),
+    pacingStations: baseTn.pacingStations.map((st) => ({
+      ...st,
+      stationCode: st.stationCode.replace(/^TN27_/, "TN85_"),
+      targetLessonCode: st.targetLessonCode.replace(/^TN27_/, "TN85_"),
+    })),
+  };
+}

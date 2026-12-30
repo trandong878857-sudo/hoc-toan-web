@@ -2206,7 +2206,7 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
 // không cấp mã. Đơn chờ hết hạn sau 24 giờ.
 type PlacedOrder = ApiResponse<typeof api, "placeOrder">;
 
-function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, accessCode, sessionToken, pendingCode, onCodeReceived, onSession }: { courseId: number; courseTitle: string; priceVnd: number; bankConfigured: boolean; accessCode?: string; sessionToken?: string; pendingCode?: string; onCodeReceived: (code: string) => void; onSession: (token: string) => void }) {
+function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceVnd, returningDiscountPct, bankConfigured, accessCode, sessionToken, pendingCode, onCodeReceived, onSession }: { courseId: number; courseTitle: string; priceVnd: number; originalPriceVnd?: number; returningDiscountPct?: number; bankConfigured: boolean; accessCode?: string; sessionToken?: string; pendingCode?: string; onCodeReceived: (code: string) => void; onSession: (token: string) => void }) {
   const queryClient = useQueryClient();
   const compliance = usePublicComplianceConfig();
   const commerceMode = compliance.data?.commerceMode ?? "review";
@@ -2394,6 +2394,16 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, bankConfigured, acces
         <>
           <s style={{ opacity: 0.55, marginRight: 8 }}>{money.format(appliedPromo.originalAmountVnd)}</s>
           {money.format(appliedPromo.finalAmountVnd)}
+        </>
+      ) : originalPriceVnd && originalPriceVnd > priceVnd ? (
+        <>
+          <s style={{ opacity: 0.55, marginRight: 8 }}>{money.format(originalPriceVnd)}</s>
+          {money.format(priceVnd)}
+          {returningDiscountPct ? (
+            <span style={{ marginLeft: 8, fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "#dcfce7", color: "#166534", verticalAlign: "middle" }}>
+              Ưu đãi học viên cũ -{returningDiscountPct}%
+            </span>
+          ) : null}
         </>
       ) : money.format(priceVnd)}
     </h2>
@@ -2698,7 +2708,22 @@ function LearnerCourse({
             <p>{course.description || "Khóa học Toán theo từng bài, có video và bài tập tự chấm."}</p>
           </div>
           <div className="price-panel">
-            {native ? null : <><strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>{course.priceVnd > 0 ? <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Xem Chính sách hoàn tiền &amp; hủy gói trước khi mua.</a> : <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Chính sách hoàn tiền &amp; hủy gói</a>}</>}
+            {native ? null : (
+              <>
+                {(course as any).originalPriceVnd && (course as any).originalPriceVnd > course.priceVnd ? (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: 999 }}>
+                      Ưu đãi HV cũ -{(course as any).returningDiscountPct ?? 15}%
+                    </span>
+                    <s style={{ fontSize: 13, opacity: 0.6 }}>{money.format((course as any).originalPriceVnd)}</s>
+                    <strong>{money.format(course.priceVnd)}</strong>
+                  </div>
+                ) : (
+                  <strong>{course.priceVnd ? money.format(course.priceVnd) : "Miễn phí"}</strong>
+                )}
+                {course.priceVnd > 0 ? <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Xem Chính sách hoàn tiền &amp; hủy gói trước khi mua.</a> : <a className="refund-link" href="/chinh-sach/hoan-tien-huy-goi" onClick={openRefundPolicySpa}>Chính sách hoàn tiền &amp; hủy gói</a>}
+              </>
+            )}
             {salesCountLabel ? <small>{salesCountLabel}</small> : null}
             {requiresActivation ? <small>Mở bằng mã kích hoạt</small> : null}
           </div>
@@ -2723,17 +2748,55 @@ function LearnerCourse({
       </div>
     ) : null}
     {locked && freeTrialLesson1Open ? (
-      <div style={{ marginBottom: 18 }}>
-        <LessonStudyPlayer
-          courseId={courseId}
-          accessCode={accessCode}
-          sessionToken={sessionToken}
-          api={api}
-          freeTrialFirstLesson
-          hideExternalUpgradeCta={native}
-          onExitFocusMode={() => setFreeTrialLesson1Open(false)}
-          renderMath={(tex) => <MathText>{tex}</MathText>}
-        />
+      <div
+        className="v4-fullscreen-focus-overlay"
+        role="region"
+        aria-label="Phòng học thử Bài 1 Focus Mode toàn màn hình"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 1120,
+          background: "var(--bg, #f8fafc)",
+          overflowY: "auto",
+          WebkitOverflowScrolling: "touch",
+          padding: "10px 14px 32px",
+        }}
+      >
+        <div style={{ maxWidth: 1320, margin: "0 auto" }}>
+          <LessonStudyPlayer
+            courseId={courseId}
+            accessCode={accessCode}
+            sessionToken={sessionToken}
+            api={api}
+            freeTrialFirstLesson
+            hideExternalUpgradeCta={native}
+            onRequestTierUpgrade={() => {
+              setFreeTrialLesson1Open(false);
+              try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has("trialLesson1")) {
+                  url.searchParams.delete("trialLesson1");
+                  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+                }
+              } catch { /* ignore */ }
+              setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+            }}
+            onExitFocusMode={() => {
+              let cameDirectFromTrialParam = false;
+              try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.get("trialLesson1") === "1") {
+                  cameDirectFromTrialParam = true;
+                  url.searchParams.delete("trialLesson1");
+                  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+                }
+              } catch { /* ignore */ }
+              setFreeTrialLesson1Open(false);
+              if (cameDirectFromTrialParam) onBack();
+            }}
+            renderMath={(tex) => <MathText>{tex}</MathText>}
+          />
+        </div>
       </div>
     ) : null}
     {locked ? <div className="order-panel activation-panel-public">
@@ -2743,29 +2806,62 @@ function LearnerCourse({
       {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
       {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
       {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
-      {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
+      {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} originalPriceVnd={(course as any).originalPriceVnd} returningDiscountPct={(course as any).returningDiscountPct} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
     </div> : null}
-    <CourseCommercialWorkspacePanel
-      courseId={courseId}
-      activeLessonId={activeLesson?.id ?? null}
-      accessCode={accessCode}
-      sessionToken={sessionToken}
-      onGoReview={onGoReview}
-      renderSgkClassroom={(linkedSgkCourseId) => (
-        <LessonStudyPlayer
-          key={`tw-sgk-${linkedSgkCourseId}`}
-          courseId={linkedSgkCourseId}
-          accessCode={accessCode}
-          sessionToken={sessionToken}
-          api={api}
-          hideExternalUpgradeCta={native}
-          renderMath={(tex) => <MathText>{tex}</MathText>}
-        />
-      )}
-    />
+    {locked || isExamOrTripwire ? (
+      <CourseCommercialWorkspacePanel
+        courseId={courseId}
+        activeLessonId={activeLesson?.id ?? null}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        onGoReview={onGoReview}
+        renderSgkClassroom={(linkedSgkCourseId) => (
+          <LessonStudyPlayer
+            key={`tw-sgk-${linkedSgkCourseId}`}
+            courseId={linkedSgkCourseId}
+            accessCode={accessCode}
+            sessionToken={sessionToken}
+            api={api}
+            hideExternalUpgradeCta={native}
+            onExitFocusMode={onBack}
+            renderMath={(tex) => <MathText>{tex}</MathText>}
+          />
+        )}
+      />
+    ) : null}
     {treeGrade && !isUnlockedClassroom ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + V4.0 FOCUS MODE FOR ALL 8 COURSES */}
-    {!locked ? (
+    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + V4.1 TRUE FULL-SCREEN FOCUS MODE */}
+    {!locked && !isExamOrTripwire ? (
+      <div
+        className="v4-fullscreen-focus-overlay"
+        role="region"
+        aria-label="Phòng học Focus Mode V4 toàn màn hình"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 1120,
+          background: "var(--bg, #f8fafc)",
+          overflowY: "auto",
+          WebkitOverflowScrolling: "touch",
+          padding: "10px 14px 32px",
+        }}
+      >
+        <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
+        <div style={{ maxWidth: 1320, margin: "0 auto" }}>
+          <LessonStudyPlayer
+            courseId={courseId}
+            initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
+            accessCode={accessCode}
+            sessionToken={sessionToken}
+            api={api}
+            hideExternalUpgradeCta={native}
+            onExitFocusMode={onBack}
+            onActiveLessonChange={(id) => setLessonId(id)}
+            renderMath={(tex) => <MathText>{tex}</MathText>}
+          />
+        </div>
+      </div>
+    ) : !locked && isExamOrTripwire ? (
       <>
         <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
         <LessonStudyPlayer
@@ -6046,22 +6142,25 @@ function teacherNavItems(s: TeacherSummary, isTeacher = false): TeacherNavItem[]
   // key "studio", label "Lớp học" cho MỌI vai trò). Huy hiệu "việc
   // chờ" của Tổng quan cũ mất theo — số chưa nộp vẫn xem được trong
   // tab Học sinh.
-  const items: TeacherNavItem[] = [
-    { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
-  { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
-    { key: "studio", label: "Khóa học", hint: "Soạn khóa học · bài học · mã kích hoạt", badge: s.courses ? `${s.courses} khóa` : undefined, icon: navIcons.book },
+  if (isTeacher) {
+    return [
+      { key: "matrices", label: "Đề", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
+      { key: "docx-shuffle", label: "Trộn đề Word", hint: "Tiền xử lý · trộn mã đề · xem trước · tải .docx", icon: navIcons.library },
+      { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", badge: s.videoCardCount ? `${s.videoCardCount} thẻ (${s.videoClipCount ?? s.videoCardCount} tệp)` : undefined, icon: navIcons.video },
+      { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal.toLocaleString("vi-VN")} câu` : undefined, icon: navIcons.questions },
+      { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
+    ];
+  }
+  const alertCount = Number(s.pendingOrders ?? 0) + Number(s.openFeedbackCount ?? 0);
+  const unifiedBadge = alertCount > 0 ? `${alertCount} cần xử lý` : s.courses ? `${s.courses} khóa` : undefined;
+  return [
+    { key: "studio", label: "Khóa học & Học viên", hint: "Đơn hàng · Báo lỗi · Kệ khóa · Studio 1–1", badge: unifiedBadge, icon: navIcons.book },
+    { key: "matrices", label: "Đề thi", hint: "Ma trận · đề đã tạo · thư viện đề · nhập đề", badge: s.matrices || s.exams ? `${s.matrices} ma trận · ${s.exams} đề` : undefined, icon: navIcons.matrix },
+    { key: "docx-shuffle", label: "Trộn đề Word", hint: "MathType Equation.DSMT4 · trộn mã đề · .docx", icon: navIcons.library },
     { key: "teacher-videos", label: "Video", hint: "Bài giảng SGK · Casio · Chữa đề", badge: s.videoCardCount ? `${s.videoCardCount} thẻ (${s.videoClipCount ?? s.videoCardCount} tệp)` : undefined, icon: navIcons.video },
-    { key: "bank-questions", label: "Ngân hàng", hint: "Câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal.toLocaleString("vi-VN")} câu` : undefined, icon: navIcons.questions },
+    { key: "bank-questions", label: "Ngân hàng", hint: "27.717 câu hỏi · danh mục bài học", badge: s.bankTotal ? `${s.bankTotal.toLocaleString("vi-VN")} câu` : undefined, icon: navIcons.questions },
     { key: "scores", label: "Điểm số", hint: "Tổng hợp theo lớp · học sinh", icon: navIcons.missions },
-    { key: "feedback", label: "📩 Góp ý & Báo lỗi", hint: "Báo lỗi câu hỏi · video · góp ý HS", badge: s.openFeedbackCount ? `${s.openFeedbackCount} mới` : undefined, icon: navIcons.chat },
   ];
-  // Dịch vụ cơ bản cho giáo viên tự đăng ký: Đề (gồm link thi trực
-  // tuyến), Video, Ngân hàng. Bỏ "Khóa học" (studio), "Điểm số" theo
-  // lớp (scores) và không có "Bán khóa học / Thanh toán" (sales).
-  // Quản trị (chủ sở hữu) giữ đủ, gồm sales ở đầu nav.
-  if (isTeacher) return items.filter((item) => item.key !== "studio" && item.key !== "scores");
-  items.unshift({ key: "sales", label: "Bán khóa học / Thanh toán", hint: "Đơn đăng ký · xác nhận thanh toán", badge: s.pendingOrders ? `${s.pendingOrders} đơn chờ` : undefined, icon: navIcons.storefront });
-  return items;
 }
 
 // ===== Panel admin quản lý giáo viên tự đăng ký (chỉ chủ sở hữu) =====
@@ -7337,21 +7436,27 @@ export function App() {
   // "Học sinh"; tab "Đề" sáng ở mọi tab con của mục gộp (Ma trận ·
   // Đề đã tạo · Thư viện đề · Nhập đề).
   const teacherNavByKey = new Map(navItems.map((item) => [item.key, item]));
-  const teacherBottomTabs: BottomNavItem[] = [
-    { key: "matrices", label: "Đề", icon: navIcons.matrix, badge: teacherNavByKey.get("matrices")?.badge, active: teacherSection === "matrices", onSelect: () => pickTeacherSection("matrices") },
-    { key: "docx-shuffle", label: "Trộn Word", icon: navIcons.library, active: teacherSection === "docx-shuffle", onSelect: () => pickTeacherSection("docx-shuffle") },
-    { key: "studio", label: "Khóa học", icon: navIcons.book, badge: teacherNavByKey.get("studio")?.badge, active: teacherSection === "studio" || teacherSection === "students", onSelect: () => pickTeacherSection("studio") },
-    { key: "teacher-videos", label: "Video", icon: navIcons.video, badge: teacherNavByKey.get("teacher-videos")?.badge, active: teacherSection === "teacher-videos", onSelect: () => pickTeacherSection("teacher-videos") },
-    { key: "bank-questions", label: "Ngân hàng", icon: navIcons.questions, badge: teacherNavByKey.get("bank-questions")?.badge, active: teacherSection === "bank-lessons" || teacherSection === "bank-questions", onSelect: () => pickTeacherSection("bank-questions") },
-  ];
-  // Dịch vụ cơ bản: giáo viên tự đăng ký không có tab Khóa học/Lớp học
-  // (studio) và Bán khóa học (sales) ở bottom nav; quản trị giữ đủ.
-  if (isTeacher) {
-    const studioIndex = teacherBottomTabs.findIndex((tab) => tab.key === "studio");
-    if (studioIndex >= 0) teacherBottomTabs.splice(studioIndex, 1);
-  } else {
-    teacherBottomTabs.unshift({ key: "sales", label: "Bán khóa học", icon: navIcons.storefront, badge: teacherNavByKey.get("sales")?.badge, active: teacherSection === "sales", onSelect: () => pickTeacherSection("sales") });
-  }
+  const teacherBottomTabs: BottomNavItem[] = isTeacher
+    ? [
+        { key: "matrices", label: "Đề", icon: navIcons.matrix, badge: teacherNavByKey.get("matrices")?.badge, active: teacherSection === "matrices", onSelect: () => pickTeacherSection("matrices") },
+        { key: "docx-shuffle", label: "Trộn Word", icon: navIcons.library, active: teacherSection === "docx-shuffle", onSelect: () => pickTeacherSection("docx-shuffle") },
+        { key: "teacher-videos", label: "Video", icon: navIcons.video, badge: teacherNavByKey.get("teacher-videos")?.badge, active: teacherSection === "teacher-videos", onSelect: () => pickTeacherSection("teacher-videos") },
+        { key: "bank-questions", label: "Ngân hàng", icon: navIcons.questions, badge: teacherNavByKey.get("bank-questions")?.badge, active: teacherSection === "bank-lessons" || teacherSection === "bank-questions", onSelect: () => pickTeacherSection("bank-questions") },
+      ]
+    : [
+        {
+          key: "studio",
+          label: "Khóa & HV",
+          icon: navIcons.book,
+          badge: teacherNavByKey.get("studio")?.badge,
+          active: teacherSection === "studio" || teacherSection === "students" || teacherSection === "sales" || teacherSection === "feedback",
+          onSelect: () => pickTeacherSection("studio"),
+        },
+        { key: "matrices", label: "Đề thi", icon: navIcons.matrix, badge: teacherNavByKey.get("matrices")?.badge, active: teacherSection === "matrices", onSelect: () => pickTeacherSection("matrices") },
+        { key: "docx-shuffle", label: "Trộn Word", icon: navIcons.library, active: teacherSection === "docx-shuffle", onSelect: () => pickTeacherSection("docx-shuffle") },
+        { key: "teacher-videos", label: "Video", icon: navIcons.video, badge: teacherNavByKey.get("teacher-videos")?.badge, active: teacherSection === "teacher-videos", onSelect: () => pickTeacherSection("teacher-videos") },
+        { key: "bank-questions", label: "Ngân hàng", icon: navIcons.questions, badge: teacherNavByKey.get("bank-questions")?.badge, active: teacherSection === "bank-lessons" || teacherSection === "bank-questions", onSelect: () => pickTeacherSection("bank-questions") },
+      ];
   // Tái cấu trúc nav (05/12): "Lớp học" + "Học sinh" gộp thành MỘT mục
   // khung trái (key "studio", label "Lớp học") — hàng tab phụ Lớp học |
   // Học sinh ở đầu khung, nội dung mỗi tab giữ nguyên như trước khi gộp.
@@ -7360,10 +7465,34 @@ export function App() {
   // "Xem trang học" đã bỏ; mục "Đề" / Video / Ngân hàng
   // render qua QuestionBank với variant riêng (xem map variant bên dưới).
   const centerContent = isTeacher && (teacherSection === "studio" || teacherSection === "students" || teacherSection === "sales" || teacherSection === "scores" || teacherSection === "teachers" || teacherSection === "ai-settings") ? <section className="studio-home"><header className="studio-heading"><div><span>Dịch vụ cơ bản</span><h1>Mục này không thuộc dịch vụ cơ bản.</h1></div></header><p className="gate-note">Giáo viên tự đăng ký dùng dịch vụ cơ bản: soạn đề (gồm gửi link / mã đề), ngân hàng câu hỏi và video. Bán khóa học, mở lớp, quản lý lớp và điểm số theo lớp không thuộc dịch vụ cơ bản.</p><div className="row-actions"><button type="button" className="primary" onClick={() => pickTeacherSection("matrices")}>Vào mục Đề →</button><button type="button" className="secondary" onClick={() => pickTeacherSection("bank-questions")}>Ngân hàng câu hỏi</button><button type="button" className="secondary" onClick={() => pickTeacherSection("teacher-videos")}>Video</button></div></section>
+    : !isTeacher && (teacherSection === "studio" || teacherSection === "sales" || teacherSection === "feedback" || teacherSection === "students") ? <div className="studio-home-wrap">
+    {teacherSection === "students" ? (
+      <>
+        <div style={{ marginBottom: 10 }}>
+          <button type="button" className="secondary" onClick={() => pickTeacherSection("studio")}>
+            ← Quay về Trạm Khóa học &amp; Học viên V4.1
+          </button>
+        </div>
+        <InsightsView tab={studentTab} onTabChange={setStudentTab} focusStudentId={studentFocusId} focusSignal={studentFocusSignal} isTeacher={isTeacher} />
+      </>
+    ) : selected ? (
+      <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openPreviewCourse(selected.id)} />
+    ) : creating ? (
+      <><button className="text-button" onClick={() => setCreating(false)}>← Quay lại</button><CourseForm isTeacher={isTeacher} onDone={(id) => { setCreating(false); openCourseDetail(id); }} /></>
+    ) : (
+      <AdminSovereignStudioV35
+        key={teacherSection === "sales" || teacherSection === "feedback" ? "v41-orders" : "v41-studio"}
+        initialTab={teacherSection === "sales" || teacherSection === "feedback" ? "orders" : "courses"}
+        onOpenLegacyCourseBuilder={openCourseDetail}
+        onOpenExamLibrarySection={() => {
+          setBankTab("library");
+          pickTeacherSection("matrices");
+          syncSectionUrl("matrices", "library");
+        }}
+      />
+    )}
+  </div>
     : teacherSection === "studio" || teacherSection === "students" ? <div className="studio-home-wrap">
-    {/* Mục 12: khi đang mở chi tiết một khóa học thì ẩn hàng tab Lớp học |
-        Học sinh — trang chi tiết đã có hàng tab con riêng của nó, tránh 2
-        hàng tab chồng nhau. */}
     {selected ? null : <nav className="bank-tabs cols-2" aria-label="Chọn Khóa học hoặc Học sinh">
       <button type="button" className={teacherSection === "studio" ? "active" : ""} aria-pressed={teacherSection === "studio"} onClick={() => pickTeacherSection("studio")}>Khóa học</button>
       <button type="button" className={teacherSection === "students" ? "active" : ""} aria-pressed={teacherSection === "students"} onClick={() => pickTeacherSection("students")}>Học sinh</button>
@@ -7371,7 +7500,6 @@ export function App() {
     {teacherSection === "students" ? <InsightsView tab={studentTab} onTabChange={setStudentTab} focusStudentId={studentFocusId} focusSignal={studentFocusSignal} isTeacher={isTeacher} />
     : selected ? <CourseBuilder course={selected} isTeacher={isTeacher} onBack={closeCourseDetail} onPreview={() => openPreviewCourse(selected.id)} />
     : creating ? <><button className="text-button" onClick={() => setCreating(false)}>← Quay lại</button><CourseForm isTeacher={isTeacher} onDone={(id) => { setCreating(false); openCourseDetail(id); }} /></>
-    : teacherSection === "studio" && !isTeacher ? <AdminSovereignStudioV35 initialTab="courses" onOpenLegacyCourseBuilder={openCourseDetail} />
     : data.courses.length === 0 ? <><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} /><EmptyState isTeacher={isTeacher} onCreate={() => setCreating(true)} /></>
         : <section className="studio-home"><header className="studio-heading"><div><span>{data.courses.filter((course) => course.status === "published").length} khóa đang mở bán</span><h1>Tiếp tục biên soạn</h1></div>{isTeacher ? null : <button className="primary" onClick={() => setCreating(true)}>+ Khóa học mới</button>}</header><TeacherStartChecklist summary={teacherSummary} onCreateClass={() => setCreating(true)} onNavigate={pickTeacherSection} isTeacher={isTeacher} />{isTeacher ? null : <SalesCard courses={data.courses} onOpenSales={() => pickTeacherSection("sales")} />}<div className="course-stack">{data.courses.map((course, index) => <article className="studio-course" key={course.id}><button className="course-open" onClick={() => openCourseDetail(course.id)}><span className="stack-index">{String(index + 1).padStart(2, "0")}</span><div><span className={`status ${course.status}`}>{course.status === "published" ? (course.priceVnd === 0 ? "Miễn phí" : "Đang mở bán") : "Bản nháp"}</span><h2>{typeof course.title === "string" && (course.title.includes("$") || course.title.includes("\\")) ? <MathText>{course.title}</MathText> : course.title}</h2><p>{course.grade} · {course.lessonCount} bài học · {course.questionCount} câu hỏi</p></div><strong>{isTeacher ? "" : money.format(course.priceVnd)}</strong><i aria-hidden="true">→</i></button><div className="course-row-actions">{isTeacher && course.classCode ? <button type="button" className="text-button" onClick={() => { void copyListCode(course.classCode ?? "", `list-${course.id}`); }}>{copiedListCode === `list-${course.id}` ? "Đã sao chép ✓" : "Sao chép mã lớp"}</button> : null}{deleteCourseId === course.id ? <><button className="danger" onClick={() => removeCourse.mutate(course.id)}>Xóa khóa học</button><button className="text-button" onClick={() => setDeleteCourseId(null)}>Hủy</button></> : <button className="text-button muted" onClick={() => setDeleteCourseId(course.id)}>Xóa</button>}</div></article>)}</div></section>}
   </div>
@@ -7389,7 +7517,7 @@ export function App() {
       <div className="narrow-avatar-bar"><TeacherAvatarLaunchButton displayName={data.teacher?.name ?? "Giáo viên"} onOpen={() => setTeacherPanelOpen(true)} /></div>
       <div className={`teacher-layout${rightRailCollapsed ? " teacher-layout--wide" : ""}`}>
         <nav className="teacher-nav" aria-label="Các mảng quản trị">
-          {navItems.map((item) => { const itemActive = teacherSection === item.key || (item.key === "bank-questions" && (teacherSection === "bank-lessons" || teacherSection === "bank-questions")) || (item.key === "studio" && teacherSection === "students"); return <div className="student-nav-group teacher-nav-group" key={`${item.key}-${item.label}`}>
+          {navItems.map((item) => { const itemActive = teacherSection === item.key || (item.key === "bank-questions" && (teacherSection === "bank-lessons" || teacherSection === "bank-questions")) || (item.key === "studio" && (teacherSection === "students" || teacherSection === "sales" || teacherSection === "feedback")); return <div className="student-nav-group teacher-nav-group" key={`${item.key}-${item.label}`}>
             <button type="button" className={itemActive ? "active" : ""} aria-pressed={itemActive} aria-current={itemActive ? "page" : undefined} title={item.label} onClick={() => pickTeacherSection(item.key)}><span className="nav-rail-icon" aria-hidden="true">{item.icon}</span><span className="student-nav-copy"><b>{item.label}</b><small>{item.hint}</small></span>{item.badge ? <span className="student-nav-badge">{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span> : null}{railBadgeCount(item.badge) ? <span className="nav-rail-count" aria-hidden="true">{railBadgeCount(item.badge)}</span> : null}</button>
           </div>; })}
         </nav>

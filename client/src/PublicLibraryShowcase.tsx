@@ -134,25 +134,38 @@ export function PublicLibraryShowcase({
       </header>
 
       <div className="public-showcase-filters" role="group" aria-label="Lọc đề thi công khai">
-        <div className="status-chips" role="group" aria-label="Lọc theo Khối lớp">
+        <div className="status-chips" role="group" aria-label="Lọc nhanh theo Khối lớp và Kỳ thi chuyên biệt">
           {(
             [
-              { id: "" as const, label: "Tất cả khối" },
-              { id: "10" as const, label: "Lớp 10" },
-              { id: "11" as const, label: "Lớp 11" },
-              { id: "12" as const, label: "Lớp 12 & TN/V-ACT" },
+              { key: "all", grade: "" as const, type: "", label: "Tất cả đề" },
+              { key: "10", grade: "10" as const, type: "", label: "Lớp 10" },
+              { key: "11", grade: "11" as const, type: "", label: "Lớp 11" },
+              { key: "12", grade: "12" as const, type: "", label: "Lớp 12" },
+              { key: "tn", grade: "" as const, type: "TERM:THPT", label: "🎓 Tốt nghiệp THPT" },
+              { key: "vact", grade: "" as const, type: "TERM:VACT", label: "🧭 ĐGNL V-ACT" },
+              { key: "hsca", grade: "" as const, type: "TERM:HSCA", label: "🏛️ ĐGNL H-SCA (ĐHSP)" },
+              { key: "sat", grade: "" as const, type: "TERM:SAT", label: "🌐 Digital SAT" },
             ]
-          ).map((g) => (
-            <button
-              key={g.id || "all"}
-              type="button"
-              className={gradeFilter === g.id ? "active" : ""}
-              aria-pressed={gradeFilter === g.id}
-              onClick={() => setGradeFilter(g.id)}
-            >
-              {g.label}
-            </button>
-          ))}
+          ).map((chip) => {
+            const isActive =
+              chip.type !== ""
+                ? examType === chip.type
+                : gradeFilter === chip.grade && !examType.startsWith("TERM:");
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                className={isActive ? "active" : ""}
+                aria-pressed={isActive}
+                onClick={() => {
+                  setGradeFilter(chip.grade);
+                  setExamType(chip.type);
+                }}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="public-showcase-filter-grid">

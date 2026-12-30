@@ -3,9 +3,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
+  adminDeleteChapterV4,
+  adminDeleteFormulaCardV4,
+  adminDeleteLessonV4Blueprint,
   adminGetCourseV4StudioTree,
   adminGetRosterAndErrorInboxV4,
+  adminManageStudentEnrollmentV4,
+  adminReorderChapterV4,
+  adminReorderLessonV4Blueprint,
   adminResolveQuestionErrorReportV4,
+  adminSearchBankQuestionsForV4Studio,
+  adminUpsertChapterV4,
   adminUpsertFormulaCardV4,
   adminUpsertLessonV4Blueprint,
   ensureClassroomV4SchemaAndSeed,
@@ -162,7 +170,12 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     const stage3 = tnPayload.chapters.find((c) => c.chapterCode === "TN27_STAGE3_9PLUS_BAYES_DIJKSTRA");
     expect(stage3?.alwaysEnabledForGraduation).toBe(true);
 
-    const cd9a = tnPayload.blueprints.find((b) => b.lessonCode === "TN27_CD9A_XAC_SUAT_BAYES_Q194");
+    expect(tnPayload.blueprints.length).toBeGreaterThanOrEqual(9);
+    const cd9a = tnPayload.blueprints.find(
+      (b) =>
+        b.lessonCode === "TN27_CD8_XAC_SUAT_BAYES_Q194" ||
+        b.lessonCode === "TN27_CD9A_XAC_SUAT_BAYES_Q194",
+    );
     const q194 = cd9a?.mandatoryPack.find((q: any) => String(q.promptTex).includes("Câu 194"));
     expect(q194).toBeTruthy();
     expect(q194.options[0]).toContain("41}{100");
@@ -430,5 +443,235 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     expect(mobUi).toContain("keyboardWillShow");
     expect(mobUi).toContain("keyboardDidShow");
     expect(mobUi).toContain("KeyboardSafeModalSheet");
+  });
+
+  test("V4.1: Nạp đủ 130/130 bài KNTT từ manifest, tự gỡ khóa nháp 0đ (#1) sang khóa thương mại (#28), ẩn lớp 0đ ở Vùng 2 & kích hoạt gói #23 (8.5+)", () => {
+    const db = createTestV4Db();
+    // Giả lập DB production có lớp nháp #1 (0đ) cũ + khóa thương mại #28 (249.000đ) + gói #23 (149.000đ) + lớp nháp #15 (0đ)
+    db.prepare(
+      "INSERT INTO courses (id, title, grade, price_vnd, list_price_vnd, product_kind, target_segment, status) VALUES (1, 'Lớp 10A1 nội bộ', 'Lớp 10', 0, 0, 'course_2tier', '', 'published')",
+    ).run();
+    db.prepare(
+      "INSERT INTO courses (id, title, grade, price_vnd, list_price_vnd, product_kind, target_segment, status) VALUES (15, 'Lớp 11B nháp 0đ', 'Lớp 11', 0, 0, 'course_2tier', '', 'published')",
+    ).run();
+    db.prepare(
+      "INSERT INTO courses (id, title, grade, price_vnd, list_price_vnd, product_kind, target_segment, status) VALUES (28, 'Khóa Toán 10 SGK & Chuyên sâu KNTT', 'Lớp 10', 249000, 399000, 'course_2tier', 'sgk_10', 'published')",
+    ).run();
+    db.prepare(
+      "INSERT INTO courses (id, title, grade, price_vnd, list_price_vnd, product_kind, target_segment, status) VALUES (23, 'Bộ 10+10 Đề Bứt Phá 8.5+ TN THPT 2027', 'Lớp 12', 149000, 299000, 'exam_pack', 'tn_85plus', 'published')",
+    ).run();
+    // Giả lập trước đây course_v4_meta gắn nhầm toan_10_kntt vào #1 (0đ)
+    ensureLessonStudyPlayerSchema(db);
+    ensureClassroomV4SchemaAndSeed(db);
+    db.prepare("UPDATE course_v4_meta SET course_id = 1 WHERE canonical_key = 'toan_10_kntt'").run();
+
+    // Chạy lại self-healing seed
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+
+    const g10Bound = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_10_kntt'").get()?.course_id,
+    );
+    expect(g10Bound).toBe(28);
+
+    const p85Bound = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tn_85plus_2027'").get()?.course_id,
+    );
+    expect(p85Bound).toBe(23);
+
+    // Đếm tổng số bài KNTT 10 + 11 + 12 = 44 + 54 + 32 = 130 bài!
+    const g11Bound = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_11_kntt'").get()?.course_id,
+    );
+    const g12Bound = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'toan_12_kntt'").get()?.course_id,
+    );
+    const cnt10 = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(g10Bound)?.cnt ?? 0,
+    );
+    const cnt11 = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(g11Bound)?.cnt ?? 0,
+    );
+    const cnt12 = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(g12Bound)?.cnt ?? 0,
+    );
+    expect(cnt10).toBe(44);
+    expect(cnt11).toBe(54);
+    expect(cnt12).toBe(32);
+    expect(cnt10 + cnt11 + cnt12).toBe(130);
+
+    // Sảnh Vùng 2 tuyệt đối không hiển thị bất kỳ lớp nháp 0đ nào (#1, #15)
+    const lobby = getClassroomTwoZoneLobbyV4(db, { enrolledCourseIds: [] });
+    expect(lobby.zone2DiscoverCourses.every((c: any) => Number(c.priceVnd) > 0)).toBe(true);
+    expect(lobby.zone2DiscoverCourses.some((c: any) => c.courseId === 1 || c.courseId === 15)).toBe(false);
+    expect(lobby.zone2DiscoverCourses.some((c: any) => c.courseId === 28)).toBe(true);
+    expect(lobby.zone2DiscoverCourses.some((c: any) => c.courseId === 23)).toBe(true);
+  });
+
+  test("V4.1 Hợp đồng Admin CMS Đối xứng 1–1 (8 điều khoản): CRUD Chương/Bài/Tự luận 3 bước tĩnh/Sổ tay, khóa admin_customized=1, Rút câu H-SCA & Cấp quyền Email 1 chạm", () => {
+    const db = createTestV4Db();
+    db.exec(`
+      CREATE TABLE library_exams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        exam_type TEXT NOT NULL DEFAULT 'Thi thử Tốt nghiệp THPT',
+        grade TEXT NOT NULL DEFAULT '12'
+      );
+      CREATE TABLE solution_videos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'thpt',
+        question_id INTEGER
+      );
+      CREATE TABLE student_feedback_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_kind TEXT NOT NULL DEFAULT 'bank_question',
+        target_id INTEGER NOT NULL DEFAULT 0,
+        student_name TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'wrong_answer',
+        message TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'new',
+        created_at INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    db.prepare(
+      "INSERT INTO library_exams (id, title, exam_type, grade) VALUES (1, 'Đề thi thử H-SCA ĐHSP TP.HCM Đợt 1 - 2027', 'Thi thử TN THPT', '12')",
+    ).run();
+    db.prepare(
+      "INSERT INTO bank_questions (id, grade, lesson, question_type, level, prompt_tex, options_json, answer_tex, explanation_tex, tags, status, audit_count) VALUES (501, '12', 'H-SCA Core', 'multiple_choice', 3, 'Câu H-SCA chuẩn ĐHSP: Tính $I = \\int_0^1 2x dx$.', '[\"1\",\"2\",\"3\",\"4\"]', 'A', 'Nguyên hàm $x^2|_0^1 = 1$.', 'hsca,dhsp,kt2', 'approved', 2)",
+    ).run();
+    db.prepare(
+      "INSERT INTO solution_videos (id, title, topic, kind, question_id) VALUES (901, 'Chữa câu H-SCA ĐHSP #501', 'H-SCA Core', 'thpt', 501)",
+    ).run();
+    db.prepare(
+      "INSERT INTO student_feedback_reports (id, target_kind, target_id, student_name, category, message, status, created_at) VALUES (77, 'bank_question', 501, 'HS Minh', 'typo', 'Góp ý từ luồng đề thi', 'new', 1700000000000)",
+    ).run();
+
+    ensureLessonStudyPlayerSchema(db);
+    ensureClassroomV4SchemaAndSeed(db);
+
+    // Kiểm tra tự động tách đề H-SCA và video H-SCA khỏi Tốt nghiệp THPT
+    const fixedExam: any = db.prepare("SELECT exam_type FROM library_exams WHERE id = 1").get();
+    expect(fixedExam?.exam_type).toBe("ĐGNL chuyên biệt (H-SCA)");
+    const fixedVid: any = db.prepare("SELECT kind FROM solution_videos WHERE id = 901").get();
+    expect(fixedVid?.kind).toBe("hsca");
+
+    // Tìm & Rút câu từ Ngân hàng theo bộ lọc riêng examTrack = 'hsca'
+    const hscaBank = adminSearchBankQuestionsForV4Studio(db, { examTrack: "hsca" });
+    expect(hscaBank.items.length).toBeGreaterThanOrEqual(1);
+    const picked501 = hscaBank.items.find((x: any) => x.bankQuestionId === 501);
+    expect(picked501).toBeTruthy();
+
+    const hscaCourseId = Number(
+      db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'hsca_2027'").get()?.course_id,
+    );
+
+    // Điều khoản 1: Thêm chương + Đổi thứ tự + Xóa chương nháp
+    adminUpsertChapterV4(db, {
+      courseId: hscaCourseId,
+      chapterCode: "HSCA_CH_CUSTOM",
+      position: 99,
+      title: "Chặng Bổ Sung ĐHSP TP.HCM",
+      summary: "Admin tự tạo 1-1",
+      isElectiveChuyenDe: false,
+      alwaysEnabledForGraduation: true,
+    });
+    adminReorderChapterV4(db, { courseId: hscaCourseId, chapterCode: "HSCA_CH_CUSTOM", direction: "up" });
+
+    // Điều khoản 2, 3, 4, 5, 7: Sửa bài học kèm mốc phân cảnh, công thức, câu rút từ bank & Tự luận 3 bước custom_static -> đồng bộ 1-1 sang Phòng học thật
+    const upserted = adminUpsertLessonV4Blueprint(db, {
+      courseId: hscaCourseId,
+      lessonCode: "HSCA_LES_ADMIN_1TO1",
+      chapterCode: "HSCA_CH_CUSTOM",
+      position: 1,
+      title: "Bài H-SCA Admin Thiết Kế 1–1",
+      isFreePreview: true,
+      videoUrl: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view",
+      pdfOnePageUrl: "/lesson-pdfs/hsca-admin.pdf",
+      sceneTimeline: [
+        { scene: 1, label: "Mở đầu phương pháp", startSec: 0, endSec: 90, durationSec: 90 },
+        { scene: 2, label: "Ví dụ thực chiến", startSec: 90, endSec: 240, durationSec: 150 },
+      ],
+      keyFormulasTex: ["I = \\int_a^b f(x)dx = F(b) - F(a)"],
+      tier1SgkSummary: "Lý thuyết chuẩn H-SCA không dùng cột tích lũy.",
+      dangList: [{ code: "D1", title: "Dạng 1: Tích phân cơ bản", focusNote: "Đổi biến nhanh (Mức 2-3)" }],
+      mandatoryPack: [
+        {
+          code: "BANK_501",
+          questionId: 501,
+          questionType: "multiple_choice",
+          promptTex: picked501!.promptTex,
+          options: picked501!.options,
+          answerTex: "A",
+          explanationTex: "Lời giải đồng bộ từ Ngân hàng.",
+        },
+      ],
+      scaffoldEssayTemplates: [
+        {
+          templateCode: "TPL_ADMIN_STATIC_1",
+          title: "Bài tự luận 3 bước Admin tự biên soạn",
+          dangLabel: "Dạng 1: Tích phân cơ bản",
+          generatorKind: "custom_static",
+          customPromptTex: "Tính tích phân $J = \\int_0^2 3x^2 dx$.",
+          customSteps: [
+            { stepIndex: 1, promptLabel: "Tìm nguyên hàm $F(x)$ của $3x^2$", placeholder: "Nhập F(x)", expectedAnswer: "x^3", acceptedAliases: ["x^3"], hintTex: "Nguyên hàm của $3x^2$ là $x^3$." },
+            { stepIndex: 2, promptLabel: "Tính giá trị $F(2)$", placeholder: "Nhập F(2)", expectedAnswer: "8", acceptedAliases: ["8"], hintTex: "$2^3 = 8$." },
+            { stepIndex: 3, promptLabel: "Kết luận $J = F(2) - F(0)$", placeholder: "Nhập J", expectedAnswer: "8", acceptedAliases: ["8"], hintTex: "$8 - 0 = 8$." },
+          ],
+          customSolutionTex: "$$J = x^3\\Big|_0^2 = 8 - 0 = 8.$$",
+          deductionWarnings: ["Thiếu cận 0 và 2 trừ 0,25đ."],
+        },
+      ],
+      publish: true,
+    });
+    expect(upserted.ok).toBe(true);
+
+    // Chạy lại seed -> admin_customized = 1 phải khóa cứng, không bị ghi đè!
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+    const svc = createLessonStudyPlayerActions(db);
+    const liveRoom: any = svc.getLessonStudyRoom({
+      courseId: hscaCourseId,
+      lessonId: upserted.lessonId,
+      ownerPreview: true,
+    });
+    expect(liveRoom.lessonMeta.title).toBe("Bài H-SCA Admin Thiết Kế 1–1");
+    expect(liveRoom.step1Lecture.sceneTimeline.length).toBe(2);
+    expect(liveRoom.step1Lecture.onePageSheet.keyFormulasTex[0]).toContain("F(b) - F(a)");
+
+    // Kiểm tra chấm Tự luận 3 bước custom_static
+    const evalCustom = evaluateScaffoldEssayStepV4({
+      templateCode: "TPL_ADMIN_STATIC_1",
+      seed: 1,
+      stepIndex: 2,
+      studentInput: "8",
+      db,
+    });
+    expect(evalCustom.passed).toBe(true);
+
+    // Điều khoản 6 & 8: Xóa thẻ công thức nháp, Cấp quyền học viên bằng Email & Hộp thư gộp cả question_feedback
+    adminUpsertFormulaCardV4(db, {
+      topicCode: "CD_TEMP_TEST",
+      topicNumber: 13,
+      title: "Chủ đề tạm",
+      formulasTex: [{ label: "CT1", tex: "a^2+b^2=c^2", note: "Pythagore" }],
+    });
+    adminDeleteFormulaCardV4(db, { topicCode: "CD_TEMP_TEST" });
+
+    const granted = adminManageStudentEnrollmentV4(db, {
+      action: "grant",
+      courseId: hscaCourseId,
+      email: "hocvienmoi@hghd.vn",
+      studentName: "Học Viên Mới",
+    });
+    expect(granted.ok).toBe(true);
+
+    const unifiedInbox = adminGetRosterAndErrorInboxV4(db, { courseId: hscaCourseId });
+    expect(unifiedInbox.roster.some((r: any) => r.studentEmail === "hocvienmoi@hghd.vn")).toBe(true);
+    expect(unifiedInbox.reports.some((e: any) => String(e.sourceTable || "") === "feedback" || Number(e.questionId) === 501)).toBe(true);
+
+    // Dọn thử bài & chương tạm
+    adminReorderLessonV4Blueprint(db, { courseId: hscaCourseId, lessonCode: "HSCA_LES_ADMIN_1TO1", direction: "down" });
+    adminDeleteLessonV4Blueprint(db, { courseId: hscaCourseId, lessonCode: "HSCA_LES_ADMIN_1TO1" });
+    adminDeleteChapterV4(db, { courseId: hscaCourseId, chapterCode: "HSCA_CH_CUSTOM" });
   });
 });

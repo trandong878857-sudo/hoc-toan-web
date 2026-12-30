@@ -192,8 +192,14 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
       isFreePreview: boolean;
     }) => {
       const seg = studio?.course.targetSegment ?? "tn_7plus";
-      const flavor: "tn_thpt" | "dgnl" | "sat_math" =
-        seg === "sat_math" ? "sat_math" : seg === "dgnl_vact_hsca" ? "dgnl" : "tn_thpt";
+      const flavor: "tn_thpt" | "dgnl" | "hsca" | "sat_math" =
+        seg === "sat_math"
+          ? "sat_math"
+          : seg === "hsca_10_10"
+            ? "hsca"
+            : seg === "vact_20" || seg === "dgnl_vact_hsca"
+              ? "dgnl"
+              : "tn_thpt";
       return api.linkExamToShowroomSlot({
         courseId,
         slotNumber: payload.slotNumber,
@@ -233,8 +239,14 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) {
   const cloneTwin = useMutation({
     mutationFn: (payload: { sourceGeneratedExamId: number; slotNumber: number; title: string }) => {
       const seg = studio?.course.targetSegment ?? "tn_7plus";
-      const flavor: "tn_thpt" | "dgnl" | "sat_math" =
-        seg === "sat_math" ? "sat_math" : seg === "dgnl_vact_hsca" ? "dgnl" : "tn_thpt";
+      const flavor: "tn_thpt" | "dgnl" | "hsca" | "sat_math" =
+        seg === "sat_math"
+          ? "sat_math"
+          : seg === "hsca_10_10"
+            ? "hsca"
+            : seg === "vact_20" || seg === "dgnl_vact_hsca"
+              ? "dgnl"
+              : "tn_thpt";
       return api.cloneExamWithNumberSwap({
         sourceGeneratedExamId: payload.sourceGeneratedExamId,
         targetTitle: `${payload.title} — Đề tương tự đổi số 1–1`,

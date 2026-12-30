@@ -1806,9 +1806,23 @@ export function createLessonStudyPlayerActions(
         tier,
       });
 
-      // Step 1: Video + SceneTimeline + One-Page PDF
+      const v4Payload = getCourseV4StudyPayload(db, {
+        courseId,
+        lessonId: resolvedLessonId,
+        lessonTitle: String(
+          ctx.activeCourseLesson?.title ??
+            ctx.studyAsset?.lesson_title ??
+            ctx.bankLesson?.title ??
+            "",
+        ),
+        studentKey: auth.studentKey,
+      });
+      const v4ActiveBp = v4Payload.activeBlueprint;
+
+      // Step 1: Video + SceneTimeline + One-Page PDF (ưu tiên 1–1 bản chỉnh sửa của Admin trong Studio V4!)
       const videoUrl = String(
-        ctx.activeCourseLesson?.video_url ??
+        (v4ActiveBp?.videoUrl ? v4ActiveBp.videoUrl : null) ??
+          ctx.activeCourseLesson?.video_url ??
           ctx.activeCourseLesson?.videoUrl ??
           (ctx.lectureVideoRow?.id
             ? signSolutionVideoStreamUrl({ videoId: Number(ctx.lectureVideoRow.id), viewerTag: "lesson-study" })
@@ -1816,10 +1830,10 @@ export function createLessonStudyPlayerActions(
           ctx.studyAsset?.video_url ??
           ""
       );
-      const rawTimeline = safeJsonParse<SceneTimelineItem[]>(
-        ctx.studyAsset?.scene_timeline_json,
-        []
-      );
+      const rawTimeline: SceneTimelineItem[] =
+        v4ActiveBp?.sceneTimeline && v4ActiveBp.sceneTimeline.length > 0
+          ? v4ActiveBp.sceneTimeline
+          : safeJsonParse<SceneTimelineItem[]>(ctx.studyAsset?.scene_timeline_json, []);
       const durationSec = Number(
         ctx.studyAsset?.duration_sec ??
           (ctx.activeCourseLesson?.duration_minutes
@@ -1855,10 +1869,19 @@ export function createLessonStudyPlayerActions(
             ]
           : [];
 
-      const pdfInfo = resolvePdfUrls(ctx.studyAsset);
-      const keyFormulasTex = safeJsonParse<string[]>(
-        ctx.studyAsset?.key_formulas_json,
-        []
+      const basePdfInfo = resolvePdfUrls(ctx.studyAsset);
+      const pdfInfo =
+        v4ActiveBp?.pdfOnePageUrl && v4ActiveBp.pdfOnePageUrl.trim()
+          ? {
+              ...basePdfInfo,
+              hasPdf: true,
+              pdfUrl: v4ActiveBp.pdfOnePageUrl.trim(),
+            }
+          : basePdfInfo;
+      const keyFormulasTex = (
+        v4ActiveBp?.keyFormulasTex && v4ActiveBp.keyFormulasTex.length > 0
+          ? v4ActiveBp.keyFormulasTex
+          : safeJsonParse<string[]>(ctx.studyAsset?.key_formulas_json, [])
       ).map((f) => scrubBannedMathTokens(f));
 
       // Step 2: Quick Check (2-3 concept cards)
@@ -2075,17 +2098,7 @@ export function createLessonStudyPlayerActions(
         redirectedFromTripwire: tripwireResolution.redirectedFromTripwire,
         requestedCourseId: rawRequestedCourseId,
         effectiveCourseId: courseId,
-        v4: getCourseV4StudyPayload(db, {
-          courseId,
-          lessonId: resolvedLessonId,
-          lessonTitle: String(
-            ctx.activeCourseLesson?.title ??
-              ctx.studyAsset?.lesson_title ??
-              ctx.bankLesson?.title ??
-              "",
-          ),
-          studentKey: auth.studentKey,
-        }),
+        v4: v4Payload,
       };
     },
 

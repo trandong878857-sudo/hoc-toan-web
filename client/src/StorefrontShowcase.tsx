@@ -287,7 +287,7 @@ export function StorefrontShowcase({
   const [compassGrade, setCompassGrade] = useState<CompassGrade>("all");
   const [filter, setFilter] = useState<TargetFilter>("all");
   const [tripwireTarget, setTripwireTarget] = useState<TripwireTargetKey>("vact");
-  const [freeLibTab, setFreeLibTab] = useState<"all" | "10" | "11" | "12" | "dgnl">("all");
+  const [freeLibTab, setFreeLibTab] = useState<"all" | "10" | "11" | "12" | "tn" | "vact" | "hsca" | "sat">("all");
   const [tierChoiceByCourse, setTierChoiceByCourse] = useState<Record<number, CourseTier>>({});
   const [previewState, setPreviewState] = useState<{
     courseId: number;
@@ -427,7 +427,7 @@ export function StorefrontShowcase({
                 : `🏫 ${canonicalLabel} · Toán ${g}`;
       return {
         key: `lib-${ex.id}`,
-        tabGroup: (isVact || isHsca ? "dgnl" : g) as "10" | "11" | "12" | "dgnl",
+        tabGroup: (isHsca ? "hsca" : isVact ? "vact" : isSat ? "sat" : isGrad ? "tn" : g) as "10" | "11" | "12" | "tn" | "vact" | "hsca" | "sat",
         badge,
         badgeCls: isGrad ? "sr-badge-indigo" : isHsca ? "sr-badge-amber" : "sr-badge-emerald",
         title: cleanFreeExamTitleClient(ex.title),
@@ -449,7 +449,7 @@ export function StorefrontShowcase({
     const dgnlSamples = [
       {
         key: "sample-vact-01",
-        tabGroup: "dgnl" as const,
+        tabGroup: "vact" as const,
         badge: "🧭 Đề mẫu V-ACT",
         badgeCls: "sr-badge-emerald",
         title: "Đề Mở Màn ĐGNL V-ACT ĐHQG TP.HCM (Toán · Logic · Số Liệu)",
@@ -462,7 +462,7 @@ export function StorefrontShowcase({
       },
       {
         key: "sample-hsca-01",
-        tabGroup: "dgnl" as const,
+        tabGroup: "hsca" as const,
         badge: "🏛️ Đề mẫu H-SCA",
         badgeCls: "sr-badge-amber",
         title: "Đề Minh Họa Toán Chuyên Biệt H-SCA ĐHSP TP.HCM (Mã HSCA-01)",
@@ -507,7 +507,7 @@ export function StorefrontShowcase({
             },
             {
               key: "fb-814",
-              tabGroup: "12" as const,
+              tabGroup: "tn" as const,
               badge: "🎓 Thi thử TN THPT",
               badgeCls: "sr-badge-indigo",
               title: "Đề Thi Thử Tốt Nghiệp THPT Môn Toán — Sở GD&ĐT Tây Ninh",
@@ -750,15 +750,16 @@ export function StorefrontShowcase({
     setFilter(gl);
     if (gl === "vact_20") {
       setTripwireTarget("vact");
-      setFreeLibTab("dgnl");
+      setFreeLibTab("vact");
     } else if (gl === "hsca_10_10") {
       setTripwireTarget("hsca");
-      setFreeLibTab("dgnl");
+      setFreeLibTab("hsca");
     } else if (gl === "tn_7plus") {
       setTripwireTarget("tn");
-      setFreeLibTab("12");
+      setFreeLibTab("tn");
     } else if (gl === "sat_math") {
       setTripwireTarget("sat");
+      setFreeLibTab("sat");
     } else if (gl === "sgk") {
       setTripwireTarget("sgk");
     }
@@ -1996,8 +1997,11 @@ export function StorefrontShowcase({
             {(
               [
                 ["all", "Tất cả đề miễn phí"],
-                ["dgnl", "Đề mẫu V-ACT & H-SCA"],
-                ["12", "Toán 12 & TN"],
+                ["tn", "🎓 TN THPT"],
+                ["vact", "🧭 V-ACT"],
+                ["hsca", "🏛️ H-SCA (ĐHSP)"],
+                ["sat", "🌐 Digital SAT"],
+                ["12", "Toán 12 (Học kỳ)"],
                 ["11", "Toán 11"],
                 ["10", "Toán 10"],
               ] as const

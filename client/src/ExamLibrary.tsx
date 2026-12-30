@@ -14,7 +14,7 @@ import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal";
 import { SolutionStepTutor } from "./SolutionStepTutor";
 import { StudentFeedbackButton } from "./StudentFeedbackModal";
 import { GENERIC_MILESTONES } from "./schoolYear";
-import { EXAM_TYPE_GROUP_OPTIONS, uncoveredExamTypes } from "./examTypeTaxonomy";
+import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup, EXAM_TYPE_GROUP_OPTIONS, uncoveredExamTypes } from "./examTypeTaxonomy";
 
 // Kỳ hiện tại suy từ mốc năm học (schoolYear.ts là nguồn mốc duy
 // nhất); gửi lên máy chủ để lọc ẩn kỳ đã qua cho học sinh.
@@ -60,7 +60,7 @@ type BankData = ApiResponse<typeof api, "listQuestionBank">;
 type BankLesson = BankData["lessons"][number];
 type QuestionType = LibraryQuestion["questionType"];
 
-const EXAM_TYPE_PRESETS = ["GK1", "HK1", "GK2", "HK2", "Rèn luyện theo bài", "Thi thử tốt nghiệp THPT", "V-ACT"];
+const EXAM_TYPE_PRESETS = ["GK1", "HK1", "GK2", "HK2", "Rèn luyện theo bài", "Thi thử tốt nghiệp THPT", "Đánh giá năng lực (V-ACT)", "ĐGNL chuyên biệt (H-SCA)", "Digital SAT"];
 const TYPE_LABELS: Record<QuestionType, string> = {
   multiple_choice: "Trắc nghiệm",
   true_false: "Đúng / Sai",
@@ -1624,8 +1624,11 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       // Hiển thị chỉ tính đề Hoàn thiện: đề Nháp không khớp Công khai
       // lẫn Riêng tư.
       if (mode === "teacher" && visibilityFilter && !(exam.status === "published" && examVisibilityOf(exam) === visibilityFilter)) continue;
-      let group = byType.get(exam.examType);
-      if (!group) { group = []; byType.set(exam.examType, group); groups.push({ examType: exam.examType, exams: group }); }
+      const canonGrp = canonicalExamTypeGroup(exam.title, exam.examType);
+      const displayGroupLabel =
+        canonGrp !== "unclassified" ? CANONICAL_EXAM_TYPE_LABEL_BY_GROUP[canonGrp] : (exam.examType || "Chưa phân loại");
+      let group = byType.get(displayGroupLabel);
+      if (!group) { group = []; byType.set(displayGroupLabel, group); groups.push({ examType: displayGroupLabel, exams: group }); }
       group.push(exam);
     }
     return groups;
@@ -1827,6 +1830,36 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
         <CasioOpenButton compact label="Mở máy tính" />
       </div>
     ) : null}
+    <div className="status-chips library-scope-chips" role="group" aria-label="Lọc nhanh kỳ thi" style={{ marginBottom: 10 }}>
+      {[
+        { val: "", label: "Tất cả kỳ thi" },
+        { val: "TERM:THPT", label: "🎓 Tốt nghiệp THPT" },
+        { val: "TERM:VACT", label: "🧭 ĐGNL V-ACT" },
+        { val: "TERM:HSCA", label: "🏛️ ĐGNL H-SCA (ĐHSP)" },
+        { val: "TERM:SAT", label: "🌐 Digital SAT" },
+        { val: "TERM:GK1", label: "GK1" },
+        { val: "TERM:HK1", label: "HK1" },
+        { val: "TERM:GK2", label: "GK2" },
+        { val: "TERM:HK2", label: "HK2" },
+      ].map((chip) => (
+        <button
+          key={chip.val || "all"}
+          type="button"
+          className={examType === chip.val ? "active" : ""}
+          aria-pressed={examType === chip.val}
+          onClick={() => {
+            setExamType(examType === chip.val ? "" : chip.val);
+            if (chip.val === "TERM:HSCA" || chip.val === "TERM:VACT" || chip.val === "TERM:SAT") {
+              setProvince("");
+              setSchool("");
+            }
+            clearSelection();
+          }}
+        >
+          {chip.label}
+        </button>
+      ))}
+    </div>
     <div className="library-filter-head">
       <h2>Tìm đề trong thư viện</h2>
       <span>{mode === "teacher" ? "Lọc theo Tỉnh → Trường → Năm học → Loại kỳ thi, hoặc gõ tên đề / tên trường ở ô cuối." : "Lọc theo Tỉnh → Trường → Năm học → Loại kỳ thi."}</span>

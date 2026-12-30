@@ -143,7 +143,9 @@ export function PurposeExamFields({ grade, purpose, onPurpose, examInterests, on
       <small className="gate-note">Chọn một hoặc nhiều kỳ thi — thư viện sẽ ưu tiên đề của kỳ thi đó.</small>
       <div className="profile-choice-group">
         <label><input type="checkbox" checked={examInterests.includes("tn")} onChange={() => toggleInterest("tn")} /> Tốt nghiệp THPT</label>
-        <label><input type="checkbox" checked={examInterests.includes("vact")} onChange={() => toggleInterest("vact")} /> V-ACT</label>
+        <label><input type="checkbox" checked={examInterests.includes("vact")} onChange={() => toggleInterest("vact")} /> ĐGNL V-ACT (ĐHQG)</label>
+        <label><input type="checkbox" checked={examInterests.includes("hsca")} onChange={() => toggleInterest("hsca")} /> ĐGNL H-SCA (ĐHSP)</label>
+        <label><input type="checkbox" checked={examInterests.includes("sat")} onChange={() => toggleInterest("sat")} /> Digital SAT</label>
         <label><input type="checkbox" checked={examInterests.includes("dgnl")} onChange={() => toggleInterest("dgnl")} /> Đánh giá năng lực (ĐGNL)</label>
       </div>
     </div> : null}

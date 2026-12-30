@@ -1,7 +1,15 @@
 import {
+  adminDeleteChapterV4,
+  adminDeleteFormulaCardV4,
+  adminDeleteLessonV4Blueprint,
   adminGetCourseV4StudioTree,
   adminGetRosterAndErrorInboxV4,
+  adminManageStudentEnrollmentV4,
+  adminReorderChapterV4,
+  adminReorderLessonV4Blueprint,
   adminResolveQuestionErrorReportV4,
+  adminSearchBankQuestionsForV4Studio,
+  adminUpsertChapterV4,
   adminUpsertFormulaCardV4,
   adminUpsertLessonV4Blueprint,
   getStoreSafePaymentConfigV4,
@@ -979,12 +987,16 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
           sql`
             UPDATE solution_videos
                SET kind = CASE
+                 WHEN lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE '%h-sca%' OR lower(trim(coalesce(kind, ''))) IN ('hsca', 'h-sca') THEN 'hsca'
+                 WHEN lower(coalesce(track, '')) LIKE 'sat%' OR lower(coalesce(track, '')) LIKE '%digital sat%' OR lower(trim(coalesce(kind, ''))) IN ('sat', 'sat_math') THEN 'sat'
                  WHEN lower(coalesce(track, '')) LIKE 'vact%' OR lower(trim(coalesce(kind, ''))) IN ('vact', 'dgnl', 'v-act') THEN 'vact'
-                 WHEN lower(coalesce(track, '')) LIKE 'hk1%' OR lower(coalesce(track, '')) LIKE 'thpt%' OR lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE 'sat%' OR lower(trim(coalesce(kind, ''))) IN ('exam_prep', 'luyen_de') THEN 'exam_prep'
+                 WHEN lower(coalesce(track, '')) LIKE 'hk1%' OR lower(coalesce(track, '')) LIKE 'hk2%' OR lower(coalesce(track, '')) LIKE 'thpt%' OR lower(trim(coalesce(kind, ''))) IN ('exam_prep', 'luyen_de') THEN 'exam_prep'
                  WHEN (bank_lesson_id IS NOT NULL AND bank_question_id IS NULL) OR lower(coalesce(track, '')) LIKE 'kntt%' OR lower(coalesce(track, '')) LIKE 'sgk%' OR lower(trim(coalesce(kind, ''))) IN ('lesson', 'bai_giang', 'sgk', 'chuyen_de') THEN 'lesson'
                  ELSE 'solution'
                END
-             WHERE kind IS NULL OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact')
+             WHERE kind IS NULL
+                OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact', 'hsca', 'sat')
+                OR (kind = 'exam_prep' AND (lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE '%h-sca%' OR lower(coalesce(track, '')) LIKE 'sat%'))
           `,
         );
       } catch {}
@@ -5305,7 +5317,7 @@ export async function handleOwnerCmsApiV35(
 
     const variantRole = body.variantRole === "twin" ? "twin" : "original";
     const durationMinutes = Math.max(10, Math.min(300, Math.round(Number(body.durationMinutes ?? 90))));
-    const examFlavor = ["tn_thpt", "dgnl", "sat_math"].includes(String(body.examFlavor))
+    const examFlavor = ["tn_thpt", "dgnl", "hsca", "sat_math"].includes(String(body.examFlavor))
       ? String(body.examFlavor)
       : "tn_thpt";
     const formulaGateMode = ["off", "recommended", "required"].includes(String(body.formulaGateMode))
@@ -6206,13 +6218,53 @@ export async function handleOwnerCmsApiV35(
         const courseId = Number(url.searchParams.get("courseId") ?? 0);
         return jsonResp(adminGetCourseV4StudioTree(rawSqliteV4, courseId));
       }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-chapter") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminUpsertChapterV4(rawSqliteV4, body));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-delete-chapter") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminDeleteChapterV4(rawSqliteV4, body));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-reorder-chapter") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminReorderChapterV4(rawSqliteV4, body));
+      }
       if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-lesson") {
         const body: any = await req.json().catch(() => ({}));
         return jsonResp(adminUpsertLessonV4Blueprint(rawSqliteV4, body));
       }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-delete-lesson") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminDeleteLessonV4Blueprint(rawSqliteV4, body));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-reorder-lesson") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminReorderLessonV4Blueprint(rawSqliteV4, body));
+      }
       if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-formula") {
         const body: any = await req.json().catch(() => ({}));
         return jsonResp(adminUpsertFormulaCardV4(rawSqliteV4, body));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-delete-formula") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminDeleteFormulaCardV4(rawSqliteV4, body));
+      }
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-search-bank") {
+        return jsonResp(
+          adminSearchBankQuestionsForV4Studio(rawSqliteV4, {
+            grade: url.searchParams.get("grade") ?? "all",
+            examTrack: (url.searchParams.get("examTrack") as any) ?? "all",
+            questionType: url.searchParams.get("questionType") ?? "all",
+            level: Number(url.searchParams.get("level") ?? 0),
+            q: url.searchParams.get("q") ?? "",
+            limit: Number(url.searchParams.get("limit") ?? 25),
+          }),
+        );
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-manage-student") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminManageStudentEnrollmentV4(rawSqliteV4, body));
       }
       if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-roster-inbox") {
         const courseId = Number(url.searchParams.get("courseId") ?? 0);

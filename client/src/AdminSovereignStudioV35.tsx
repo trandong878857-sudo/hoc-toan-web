@@ -84,20 +84,6 @@ interface CmsSlotItem {
   videoLinkedCount: number;
 }
 
-interface CmsLessonItem {
-  id: number;
-  position: number;
-  title: string;
-  summary: string;
-  durationMinutes: number;
-  videoUrl: string;
-  videoBlobKey: string;
-  advancedVideoUrl: string;
-  summaryPdfBlobKey: string;
-  basicQuestionCount: number;
-  advancedQuestionCount: number;
-}
-
 export interface StorefrontUiConfigClientV35 {
   announcementEnabled: boolean;
   announcementText: string;
@@ -403,7 +389,7 @@ type StudioTab =
   | "library"
   | "orders";
 
-export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLegacyCourseBuilder }: { initialTab?: StudioTab; onOpenLegacyCourseBuilder?: (courseId: number) => void } = {}) {
+export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCourseBuilder, onOpenExamLibrarySection }: { initialTab?: StudioTab; onOpenLegacyCourseBuilder?: (courseId: number) => void; onOpenExamLibrarySection?: () => void } = {}) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [selectedPackId, setSelectedPackId] = useState<number>(0);
@@ -449,16 +435,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
     explanationTex: string;
   } | null>(null);
 
-  // Tab Bài giảng Phòng học 4 bước (SGK & SBT)
-  const [editingLesson, setEditingLesson] = useState<{
-    lessonId: number;
-    position: number;
-    title: string;
-    summary: string;
-    durationMinutes: number;
-    videoUrl: string;
-    advancedVideoUrl: string;
-  } | null>(null);
+
 
   // Tab Gói Combo
   const [editingBundle, setEditingBundle] = useState<{
@@ -483,7 +460,6 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
   const [newReplaceTo, setNewReplaceTo] = useState("");
 
   // Tab Thư viện, Cấp quyền học viên, Voucher & Phễu
-  const [libSearch, setLibSearch] = useState("");
   const [grantEmail, setGrantEmail] = useState("");
   const [grantName, setGrantName] = useState("");
   const [grantTarget, setGrantTarget] = useState("");
@@ -552,15 +528,11 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
 
   const slotsQuery = useQuery({
     queryKey: ["owner-cms-slots-v35", selectedPackId],
-    enabled: selectedPackId > 0 && tab === "slots",
+    enabled: selectedPackId > 0 && (tab === "slots" || tab === "lessons"),
     queryFn: () => cmsFetch<{ courseId: number; slots: CmsSlotItem[] }>(`course-slots?courseId=${selectedPackId}`),
   });
 
-  const lessonsQuery = useQuery({
-    queryKey: ["owner-cms-lessons-v35", selected2TierId],
-    enabled: selected2TierId > 0 && tab === "lessons",
-    queryFn: () => cmsFetch<{ courseId: number; lessons: CmsLessonItem[] }>(`course-lessons?courseId=${selected2TierId}`),
-  });
+
 
   const examQuestionsQuery = useQuery({
     queryKey: ["owner-cms-exam-questions-v35", activeDrawerExam?.sourceKind, activeDrawerExam?.examId],
@@ -583,7 +555,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
 
   const alertFunnel = useQuery({
     queryKey: ["admin-exam-alert-funnel-v35"],
-    enabled: tab === "orders",
+    enabled: tab === "orders" || tab === "payment_sepay",
     queryFn: () =>
       (
         api as unknown as {
@@ -647,12 +619,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
     });
   }, [bootQuery.data, examSearch, examSourceFilter]);
 
-  const filteredLibraryOnly = useMemo(() => {
-    const all = (bootQuery.data?.availableExams ?? []).filter((e) => e.sourceKind === "library");
-    const q = libSearch.trim().toLowerCase();
-    if (!q) return all;
-    return all.filter((e) => `${e.examId} ${e.title} ${e.school} ${e.grade}`.toLowerCase().includes(q));
-  }, [bootQuery.data, libSearch]);
+
 
   const selectedExamItems = useMemo(() => {
     return Object.entries(pickedExamKeys)
@@ -717,30 +684,13 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div>
             <small style={{ color: "#93c5fd", fontWeight: 800, letterSpacing: "0.05em" }}>
-              HỆ QUẢN TRỊ TỰ CHỦ TOÀN DIỆN V3.6 · VẬN HÀNH 100% TRÊN WEB KHÔNG PHỤ THUỘC AI HAY CODE
+              TRẠM QUẢN TRỊ ĐỐI XỨNG 1–1 V4.1 · GỘP GỌN 4 PHÂN KHU · KHÔNG PHỤ THUỘC CODE HAY SQL
             </small>
-            <h3 style={{ margin: "2px 0 0", fontSize: 18.5, fontWeight: 900 }}>
-              Σ Trung Tâm Điều Hành Thanh Toán QR · Gmail · Kệ Hàng · Đề TeX · Video &amp; Sửa Chữ Toàn Trang
+            <h3 style={{ margin: "2px 0 0", fontSize: 17.5, fontWeight: 900 }}>
+              Khóa Học &amp; Học Viên · Kệ Hàng &amp; Combo · Trạm Thiết Kế Giáo Trình 1–1 · Mặt Tiền Web
             </h3>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <a
-              href="/thanh-toan/DEMO"
-              target="_blank"
-              rel="noreferrer"
-              style={{
-                textDecoration: "none",
-                border: "1px solid rgba(255,255,255,0.4)",
-                background: "rgba(37,99,235,0.45)",
-                color: "#ffffff",
-                fontWeight: 800,
-                padding: "9px 13px",
-                borderRadius: 11,
-                fontSize: 12,
-              }}
-            >
-              👁️ Xem thử Trang Thanh Toán Riêng
-            </a>
             <button
               type="button"
               onClick={() => {
@@ -752,13 +702,13 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
                 background: "#fbbf24",
                 color: "#0f172a",
                 fontWeight: 900,
-                padding: "9px 14px",
+                padding: "8px 13px",
                 borderRadius: 11,
                 cursor: "pointer",
                 fontSize: 12.5,
               }}
             >
-              + Tạo Gói Luyện Đề / Khóa Học Mới
+              + Tạo Khóa Học / Gói Đề Mới
             </button>
             <a
               href="/api/docx-shuffle/admin/cms/download-db-backup"
@@ -768,52 +718,65 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
                 background: "rgba(16,185,129,0.25)",
                 color: "#ffffff",
                 fontWeight: 800,
-                padding: "9px 13px",
+                padding: "8px 12px",
                 borderRadius: 11,
                 fontSize: 12,
               }}
             >
-              ⬇️ Sao lưu Database (.db)
+              ⬇️ Sao lưu (.db)
             </a>
           </div>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: 8 }}>
           {(
             [
-              ["payment_sepay", "1. 💳 Đèn LED SePay · Trang QR & Gmail"],
-              ["courses", "2. Khóa học & Gói đề"],
-              ["slots", "3. Gắn Đề · Sửa Câu · Video & TeX 0% AI"],
-              ["lessons", "4. Bài giảng SGK & SBT"],
-              ["bundles", "5. Gói Combo"],
-              ["storefront_text", "6. ✏️ Sửa chữ Toàn Web · Chính sách & Rút AI"],
-              ["library", "7. Thư viện đề"],
-              ["orders", "8. Học viên · Đơn hàng & Phễu"],
-            ] as const
-          ).map(([k, label]) => (
+              {
+                target: "orders" as StudioTab,
+                active: tab === "orders" || tab === "payment_sepay",
+                label: "1. 👥 Học viên · Đơn hàng & Báo lỗi",
+              },
+              {
+                target: "courses" as StudioTab,
+                active: tab === "courses" || tab === "bundles",
+                label: "2. 🏪 Kệ Khóa học & Gói Combo",
+              },
+              {
+                target: "lessons" as StudioTab,
+                active: tab === "lessons" || tab === "slots",
+                label: "3. 🎓 Trạm Thiết Kế Khóa Học 1–1",
+              },
+              {
+                target: "storefront_text" as StudioTab,
+                active: tab === "storefront_text",
+                label: "4. ✏️ Mặt tiền & Chính sách Web",
+              },
+            ]
+          ).map((item) => (
             <button
-              key={k}
+              key={item.target}
               type="button"
-              onClick={() => setTab(k)}
+              onClick={() => setTab(item.target)}
               style={{
-                border: tab === k ? "1px solid #fde047" : "1px solid rgba(255,255,255,0.22)",
-                background: tab === k ? "#ffffff" : "rgba(255,255,255,0.1)",
-                color: tab === k ? "#0f172a" : "#ffffff",
+                border: item.active ? "1.5px solid #fde047" : "1px solid rgba(255,255,255,0.22)",
+                background: item.active ? "#ffffff" : "rgba(255,255,255,0.1)",
+                color: item.active ? "#0f172a" : "#ffffff",
                 fontWeight: 800,
-                fontSize: 12,
-                padding: "7px 12px",
-                borderRadius: 10,
+                fontSize: 12.5,
+                padding: "9px 12px",
+                borderRadius: 11,
                 cursor: "pointer",
+                textAlign: "left",
               }}
             >
-              {label}
+              {item.label}
             </button>
           ))}
         </div>
       </div>
 
       {/* ==================== TAB 1: ĐÈN LED SEPAY · TRANG /thanh-toan & GMAIL ==================== */}
-      {tab === "payment_sepay" ? <AdminSepayAndEmailControlCenterV36 /> : null}
+      
 
       {/* W5-2 (R41-042): Trạng thái tải / lỗi rõ ràng cho các Tab 2..8, tuyệt đối không trắng trơn */}
       {tab !== "payment_sepay" && bootQuery.isPending ? (
@@ -866,7 +829,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 2: KHÓA HỌC & GÓI LUYỆN ĐỀ ==================== */}
-      {tab === "courses" && !bootQuery.isPending && !bootQuery.isError ? (
+      {(tab === "courses" || tab === "bundles") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {editingCourse ? (
             <div
@@ -1184,31 +1147,18 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
                       </div>
 
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        {c.productKind !== "course_2tier" ? (
-                          <button
-                            type="button"
-                            className="primary"
-                            style={{ background: "#059669" }}
-                            onClick={() => {
-                              setSelectedPackId(c.id);
-                              setTab("slots");
-                            }}
-                          >
-                            🗂️ Quản lý Đề · Câu hỏi &amp; Video ({c.originalExamCount + c.twinExamCount})
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="primary"
-                            style={{ background: "#0d9488" }}
-                            onClick={() => {
-                              setSelected2TierId(c.id);
-                              setTab("lessons");
-                            }}
-                          >
-                            🎬 Quản lý Bài giảng 4 bước ({c.lessonCount})
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="primary"
+                          style={{ background: "#0d9488" }}
+                          onClick={() => {
+                            setSelected2TierId(c.id);
+                            if (c.productKind !== "course_2tier") setSelectedPackId(c.id);
+                            setTab("lessons");
+                          }}
+                        >
+                          🎓 Mở Trạm Thiết Kế 1–1 ({c.productKind !== "course_2tier" ? `${c.originalExamCount + c.twinExamCount} đề & chuyên đề` : `${c.lessonCount} bài học`})
+                        </button>
                         {onOpenLegacyCourseBuilder ? (
                           <button
                             type="button"
@@ -1245,7 +1195,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 3: GẮN ĐỀ, NẠP TEX 0% AI, SỬA CÂU HỎI & DÁN VIDEO ==================== */}
-      {tab === "slots" && !bootQuery.isPending && !bootQuery.isError ? (
+      {(tab === "slots" || (tab === "lessons" && (bootQuery.data?.courses ?? []).some((c) => c.id === (selected2TierId || selectedPackId) && c.productKind !== "course_2tier"))) && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{
@@ -1888,215 +1838,32 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
         </div>
       ) : null}
 
-      {/* ==================== TAB 4: BÀI GIẢNG PHÒNG HỌC 4 BƯỚC (SGK & SBT 10-11-12) ==================== */}
-      {tab === "lessons" && !bootQuery.isPending && !bootQuery.isError ? (
+      {/* ==================== PHÂN KHU 3: TRẠM THIẾT KẾ KHÓA HỌC ĐỐI XỨNG 1–1 (ĐÃ XÓA FORM 2 TẦNG CŨ CHỒNG CHÉO) ==================== */}
+      {(tab === "lessons" || tab === "slots") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <AdminTab4CurriculumStudioV4
+            selectedCourseIdProp={selected2TierId || selectedPackId || undefined}
+            onSelectedCourseChange={(cid) => {
+              setSelected2TierId(cid);
+              const found = (bootQuery.data?.courses ?? []).find((x) => x.id === cid);
+              if (found && found.productKind !== "course_2tier") {
+                setSelectedPackId(cid);
+              }
+            }}
             courses={(bootQuery.data?.courses ?? []).map((c) => ({
               id: c.id,
               title: c.title,
               grade: c.grade,
               productKind: c.productKind,
+              priceVnd: c.priceVnd,
+              targetSegment: c.targetSegment,
             }))}
           />
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-            <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13.5 }}>
-              <b>Chọn Khóa bài giảng 2 tầng:</b>
-              <select
-                value={selected2TierId}
-                onChange={(e) => {
-                  setSelected2TierId(Number(e.target.value));
-                  setEditingLesson(null);
-                }}
-                style={{ minWidth: 280, fontWeight: 800 }}
-              >
-                {twoTierCoursesList.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    #{c.id} · {c.title} ({c.lessonCount} bài)
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="primary"
-              onClick={() =>
-                setEditingLesson({
-                  lessonId: 0,
-                  position: (lessonsQuery.data?.lessons.length ?? 0) + 1,
-                  title: "",
-                  summary: "",
-                  durationMinutes: 45,
-                  videoUrl: "",
-                  advancedVideoUrl: "",
-                })
-              }
-            >
-              + Thêm Bài Giảng Mới
-            </button>
-          </div>
-
-          {editingLesson ? (
-            <div
-              style={{
-                padding: 16,
-                borderRadius: 14,
-                border: "2px solid #0d9488",
-                background: "var(--surface, #fff)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <strong>
-                {editingLesson.lessonId ? `✏️ Sửa Bài giảng #${editingLesson.lessonId}` : "✨ Thêm Bài Giảng Mới Vào Khóa"}
-              </strong>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 8 }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                  <b>Tên bài giảng *</b>
-                  <input
-                    value={editingLesson.title}
-                    onChange={(e) => setEditingLesson({ ...editingLesson, title: e.target.value })}
-                    placeholder="VD: Bài 1. Tính đơn điệu và cực trị của hàm số"
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                  <b>Thứ tự bài (1, 2, 3...)</b>
-                  <input
-                    type="number"
-                    value={editingLesson.position}
-                    onChange={(e) => setEditingLesson({ ...editingLesson, position: Number(e.target.value) })}
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                  <b>Thời lượng (phút)</b>
-                  <input
-                    type="number"
-                    value={editingLesson.durationMinutes}
-                    onChange={(e) => setEditingLesson({ ...editingLesson, durationMinutes: Number(e.target.value) })}
-                  />
-                </label>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 8 }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                  <b>Link Video bài giảng SGK 16:9 (Google Drive hoặc MP4 — tự đệm MP4)</b>
-                  <input
-                    value={editingLesson.videoUrl}
-                    onChange={(e) => setEditingLesson({ ...editingLesson, videoUrl: e.target.value })}
-                    placeholder="https://drive.google.com/file/d/.../view"
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                  <b>Link Video chữa SBT nâng cao (tùy chọn)</b>
-                  <input
-                    value={editingLesson.advancedVideoUrl}
-                    onChange={(e) => setEditingLesson({ ...editingLesson, advancedVideoUrl: e.target.value })}
-                    placeholder="https://drive.google.com/file/d/.../view"
-                  />
-                </label>
-              </div>
-              <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
-                <b>Tóm tắt lý thuyết &amp; Công thức trọng tâm của bài (hỗ trợ LaTeX)</b>
-                <textarea
-                  rows={3}
-                  value={editingLesson.summary}
-                  onChange={(e) => setEditingLesson({ ...editingLesson, summary: e.target.value })}
-                />
-              </label>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                <button type="button" className="secondary" onClick={() => setEditingLesson(null)}>
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={async () => {
-                    await cmsFetch("upsert-lesson", {
-                      courseId: selected2TierId,
-                      ...editingLesson,
-                    });
-                    toast.success("Đã lưu bài giảng & xếp hàng đệm video MP4!");
-                    setEditingLesson(null);
-                    await refreshAll();
-                  }}
-                >
-                  ✓ Lưu Bài Giảng
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          <div style={{ display: "grid", gap: 8, maxHeight: 420, overflowY: "auto" }}>
-            {(lessonsQuery.data?.lessons ?? []).map((l) => (
-              <div
-                key={l.id}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 12,
-                  border: "1px solid rgba(148,163,184,0.28)",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                }}
-              >
-                <div>
-                  <b>
-                    Bài #{l.position} · {l.title}
-                  </b>
-                  <div style={{ fontSize: 12, opacity: 0.78 }}>
-                    {l.durationMinutes} phút ·{" "}
-                    {l.videoUrl || l.videoBlobKey ? (
-                      <b style={{ color: "#059669" }}>✓ Đã gắn Video bài giảng</b>
-                    ) : (
-                      "Chưa gắn video"
-                    )}{" "}
-                    · Bài tập SGK: <b>{l.basicQuestionCount}</b> · Bài tập SBT: <b>{l.advancedQuestionCount}</b>
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="secondary"
-                    style={{ fontSize: 12 }}
-                    onClick={() =>
-                      setEditingLesson({
-                        lessonId: l.id,
-                        position: l.position,
-                        title: l.title,
-                        summary: l.summary,
-                        durationMinutes: l.durationMinutes,
-                        videoUrl: l.videoUrl,
-                        advancedVideoUrl: l.advancedVideoUrl,
-                      })
-                    }
-                  >
-                    ✏️ Sửa bài &amp; Video
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    style={{ fontSize: 12, color: "#dc2626" }}
-                    onClick={async () => {
-                      if (!window.confirm(`Xóa bài giảng "${l.title}"?`)) return;
-                      await cmsFetch("delete-lesson", { lessonId: l.id });
-                      toast.success("Đã xóa bài giảng.");
-                      await refreshAll();
-                    }}
-                  >
-                    Xóa
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
       ) : null}
 
       {/* ==================== TAB 5: GÓI COMBO LỘ TRÌNH ==================== */}
-      {tab === "bundles" && !bootQuery.isPending && !bootQuery.isError ? (
+      {(tab === "courses" || tab === "bundles") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h4 style={{ margin: 0 }}>Danh sách các Gói Combo Lộ Trình Tiết Kiệm</h4>
@@ -2618,93 +2385,32 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       ) : null}
 
       {/* ==================== TAB 7: DỌN TÊN & ẨN/HIỆN KHO ĐỀ THƯ VIỆN CÔNG KHAI ==================== */}
-      {tab === "library" && !bootQuery.isPending && !bootQuery.isError ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
-            <input
-              value={libSearch}
-              onChange={(e) => setLibSearch(e.target.value)}
-              placeholder="Tìm đề trong Thư viện theo tên trường, sở, mã đề..."
-              style={{ flex: "1 1 280px" }}
-            />
-            <button
-              type="button"
-              className="primary"
-              onClick={async () => {
-                const r = await cmsFetch<{ cleanedCount: number }>("clean-all-library-titles", {});
-                toast.success(`Đã tự động làm sạch tên ${r.cleanedCount} đề trong Thư viện!`);
-                await refreshAll();
-              }}
-            >
-              ✨ Tự động làm sạch mã thừa toàn bộ tên đề
+      {tab === "library" ? (
+        <div style={{ padding: 18, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "#f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <b>Thư viện đề thi đã được gộp thống nhất về mục “Đề thi → Thư viện đề”</b>
+            <div style={{ fontSize: 13, color: "#475569" }}>Quản lý tập trung tại một nơi duy nhất với đầy đủ bộ lọc tách riêng TN THPT · V-ACT · H-SCA · Digital SAT.</div>
+          </div>
+          {onOpenExamLibrarySection ? (
+            <button type="button" className="primary" onClick={onOpenExamLibrarySection}>
+              Mở Thư viện đề →
             </button>
-          </div>
-
-          <div style={{ maxHeight: 420, overflowY: "auto", display: "grid", gap: 8 }}>
-            {filteredLibraryOnly.slice(0, 120).map((ex) => (
-              <div
-                key={ex.examId}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 12,
-                  border: "1px solid rgba(148,163,184,0.28)",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                }}
-              >
-                <div>
-                  <b>
-                    #{ex.examId} · {ex.title}
-                  </b>
-                  <div style={{ fontSize: 12, opacity: 0.75 }}>
-                    {ex.school ? `${ex.school} · ` : ""}
-                    {ex.grade} · {ex.questionCount} câu ·{" "}
-                    <b>{ex.visibility === "public" ? "Đang mở miễn phí ở Thư viện" : "Đang ẩn (Chỉ mở trong Gói trả phí)"}</b>
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="secondary"
-                    style={{ fontSize: 12, padding: "5px 9px" }}
-                    onClick={async () => {
-                      const nextT = window.prompt("Sửa tên đề:", ex.title);
-                      if (!nextT || !nextT.trim()) return;
-                      await cmsFetch("update-library-exam", { examId: ex.examId, title: nextT.trim() });
-                      toast.success("Đã cập nhật tên đề!");
-                      await refreshAll();
-                    }}
-                  >
-                    ✏️ Đổi tên
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    style={{ fontSize: 12, padding: "5px 9px" }}
-                    onClick={async () => {
-                      const nextVis = ex.visibility === "public" ? "private" : "public";
-                      await cmsFetch("update-library-exam", { examId: ex.examId, visibility: nextVis });
-                      toast.success(nextVis === "public" ? "Đã bật hiển thị công khai miễn phí!" : "Đã chuyển sang Riêng tư!");
-                      await refreshAll();
-                    }}
-                  >
-                    {ex.visibility === "public" ? "Ẩn sang Riêng tư" : "Mở Công khai"}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          ) : null}
         </div>
       ) : null}
 
       {/* ==================== TAB 8: CẤP QUYỀN HỌC VIÊN · ĐƠN HÀNG · VOUCHER & PHỄU ==================== */}
-      {tab === "orders" && !bootQuery.isPending && !bootQuery.isError ? (
+      {(tab === "orders" || tab === "payment_sepay") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <AdminTab8RosterAndErrorInboxV4 courses={(bootQuery.data?.courses ?? []).map((c) => ({ id: c.id, title: c.title }))} />
+          <AdminTab8RosterAndErrorInboxV4 courses={(bootQuery.data?.courses ?? []).map((c) => ({ id: c.id, title: c.title, priceVnd: c.priceVnd }))} />
+          <details open={tab === "payment_sepay"} style={{ border: "1.5px solid #93c5fd", borderRadius: 16, padding: 14, background: "#ffffff" }}>
+            <summary style={{ cursor: "pointer", fontWeight: 900, fontSize: 14.5, color: "#1e40af" }}>
+              💳 Bảng điều khiển Đèn LED SePay · Trang QR /thanh-toan &amp; Đối soát Gmail tự động
+            </summary>
+            <div style={{ marginTop: 12 }}>
+              <AdminSepayAndEmailControlCenterV36 />
+            </div>
+          </details>
           <div
             style={{
               padding: 16,

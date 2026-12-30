@@ -617,6 +617,13 @@
       "when": 1798344600000,
       "tag": "0088_v40_store_config",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1798430400000,
+      "tag": "0089_v41_cms_1to1_and_hsca_taxonomy",
+      "breakpoints": true
     }
   ]
 }

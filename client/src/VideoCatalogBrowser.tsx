@@ -15,7 +15,7 @@ import { runActionWithTimeout } from "./standalone/client-shim";
 export type VideoCatalogItem = ApiResponse<typeof api, "queryVideoCatalog">["items"][number];
 export type VideoCatalogFacets = ApiResponse<typeof api, "getVideoCatalogFacets">;
 
-type KindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact";
+type KindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact" | "hsca" | "sat";
 type GradeFilter = "all" | "10" | "11" | "12" | "unassigned";
 type VisibilityFilter = "all" | "public" | "private";
 type DurationFilter = "all" | "short" | "medium" | "long" | "xlong" | "unknown";
@@ -23,7 +23,7 @@ type CasioModelFilter = "all" | "580" | "880" | "both";
 type WatchStatusFilter = "all" | "watched" | "unwatched" | "saved";
 type SortBy = "newest" | "oldest" | "title_asc" | "title_desc" | "duration_asc" | "duration_desc" | "syllabus_order";
 
-const KIND_VALUES = new Set<KindFilter>(["all", "solution", "lesson", "casio", "exam_prep", "vact"]);
+const KIND_VALUES = new Set<KindFilter>(["all", "solution", "lesson", "casio", "exam_prep", "vact", "hsca", "sat"]);
 const GRADE_VALUES = new Set<GradeFilter>(["all", "10", "11", "12", "unassigned"]);
 const VIS_VALUES = new Set<VisibilityFilter>(["all", "public", "private"]);
 const DUR_VALUES = new Set<DurationFilter>(["all", "short", "medium", "long", "xlong", "unknown"]);
@@ -45,6 +45,8 @@ const KIND_LABELS: Record<string, string> = {
   casio: "🧮 Bấm máy Casio",
   exam_prep: "🎯 Luyện đề TN THPT",
   vact: "⚡ ĐGNL V-ACT",
+  hsca: "🏛️ ĐGNL H-SCA",
+  sat: "🌐 Digital SAT",
 };
 
 const SORT_LABELS: Record<SortBy, string> = {
@@ -460,6 +462,8 @@ export function VideoCatalogBrowser({
           { value: "lesson", label: "📘 Bài học chuyên đề", count: 0 },
           { value: "exam_prep", label: "🎯 Luyện đề TN THPT", count: 0 },
           { value: "vact", label: "⚡ ĐGNL V-ACT", count: 0 },
+          { value: "hsca", label: "🏛️ ĐGNL H-SCA", count: 0 },
+          { value: "sat", label: "🌐 Digital SAT", count: 0 },
         ]).map((opt) => {
           const val = opt.value as KindFilter;
           const isActive = kind === val;

@@ -960,12 +960,14 @@ type VideoKind = SolutionVideo["kind"];
 const videoKindLabels: Record<VideoKind, string> = {
   solution: "Bài giải một bài toán",
   lesson: "Nội dung bài học",
-  exam_prep: "Luyện thi tốt nghiệp",
-  vact: "Kỳ thi V-ACT",
+  exam_prep: "Luyện thi tốt nghiệp THPT",
+  vact: "ĐGNL V-ACT (ĐHQG)",
+  hsca: "ĐGNL chuyên biệt H-SCA (ĐHSP)",
+  sat: "Digital SAT Math",
 };
 
 // Phạm vi/chương trình của video — gợi ý gõ nhanh, người dùng gõ tự do được.
-const TRACK_SUGGESTIONS = ["Lớp 10", "Lớp 11", "Lớp 12", "Luyện thi tốt nghiệp", "V-ACT"];
+const TRACK_SUGGESTIONS = ["Lớp 10", "Lớp 11", "Lớp 12", "Luyện thi tốt nghiệp", "V-ACT", "H-SCA", "Digital SAT"];
 
 function videoPlaceLabel(video: SolutionVideo): string {
   if (video.lessonTitle) return `${video.grade ?? video.track} · ${video.lessonTitle}`;
@@ -5155,6 +5157,7 @@ function Exams({ data }: { data: BankData }) {
   };
 
   const [lineageFilter, setLineageFilter] = useState<"all" | "root" | "shuffled">("all");
+  const [genExamTrack, setGenExamTrack] = useState<"all" | "tn_thpt" | "vact" | "hsca" | "sat" | "school">("all");
   const [searchText, setSearchText] = useState("");
   const [highlightId, setHighlightId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -5233,7 +5236,16 @@ function Exams({ data }: { data: BankData }) {
   };
 
   const queryNorm = searchText.trim().toLocaleLowerCase("vi");
+  const classifyGenExamTrack = (exam: BankExam): "tn_thpt" | "vact" | "hsca" | "sat" | "school" => {
+    const t = `${exam.title} ${exam.versionCode} ${exam.grade}`.toLowerCase();
+    if (/h[\s\-_]*sca|đhsp|chuyên biệt/.test(t)) return "hsca";
+    if (/v[\s\-_]*act|đhqg|đgnl/.test(t)) return "vact";
+    if (/digital\s*sat|sat|bluebook/.test(t)) return "sat";
+    if (/tốt nghiệp|tn\s*thpt|thpt\s*202/.test(t) || exam.grade === "Ôn thi tốt nghiệp") return "tn_thpt";
+    return "school";
+  };
   const matchesSearch = (exam: BankExam) => {
+    if (genExamTrack !== "all" && classifyGenExamTrack(exam) !== genExamTrack) return false;
     if (!queryNorm) return true;
     const hay = `${exam.title} ${exam.versionCode} ${exam.grade} ${exam.sourceVersionCode ?? ""}`.toLocaleLowerCase("vi");
     return hay.includes(queryNorm);
@@ -5374,10 +5386,32 @@ function Exams({ data }: { data: BankData }) {
 
     {data.exams.length ? (
       <div className="exams-toolbar">
-        <div className="status-chips exam-lineage-filter" role="group" aria-label="Lọc đề theo dòng dõi">
-          <button type="button" className={lineageFilter === "all" ? "active" : ""} aria-pressed={lineageFilter === "all"} onClick={() => setLineageFilter("all")}>Tất cả ({data.exams.length})</button>
-          <button type="button" className={lineageFilter === "root" ? "active" : ""} aria-pressed={lineageFilter === "root"} onClick={() => setLineageFilter("root")}>Chỉ gốc ({rootCount})</button>
-          <button type="button" className={lineageFilter === "shuffled" ? "active" : ""} aria-pressed={lineageFilter === "shuffled"} onClick={() => setLineageFilter("shuffled")}>Chỉ trộn ({shuffledCount})</button>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <div className="status-chips exam-lineage-filter" role="group" aria-label="Lọc đề theo dòng dõi">
+            <button type="button" className={lineageFilter === "all" ? "active" : ""} aria-pressed={lineageFilter === "all"} onClick={() => setLineageFilter("all")}>Tất cả ({data.exams.length})</button>
+            <button type="button" className={lineageFilter === "root" ? "active" : ""} aria-pressed={lineageFilter === "root"} onClick={() => setLineageFilter("root")}>Chỉ gốc ({rootCount})</button>
+            <button type="button" className={lineageFilter === "shuffled" ? "active" : ""} aria-pressed={lineageFilter === "shuffled"} onClick={() => setLineageFilter("shuffled")}>Chỉ trộn ({shuffledCount})</button>
+          </div>
+          <div className="status-chips" role="group" aria-label="Lọc đề đã tạo theo kỳ thi">
+            {([
+              ["all", "Mọi kỳ thi"],
+              ["tn_thpt", "🎓 TN THPT"],
+              ["vact", "🧭 V-ACT"],
+              ["hsca", "🏛️ H-SCA"],
+              ["sat", "🌐 Digital SAT"],
+              ["school", "🏫 Học kỳ 10–12"],
+            ] as const).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={genExamTrack === k ? "active" : ""}
+                aria-pressed={genExamTrack === k}
+                onClick={() => setGenExamTrack(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="exams-toolbar-right">
@@ -6218,6 +6252,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const [videoFilter, setVideoFilter] = useState<"all" | "with" | "without">("all");
   const [auditStatusFilter, setAuditStatusFilter] = useState<AuditFilterValue>("");
   const [tierFilter, setTierFilter] = useState<string>("");
+  const [bankExamTrack, setBankExamTrack] = useState<"all" | "sgk" | "tn_thpt" | "vact" | "hsca" | "sat">("all");
   const [studentAskedOnly, setStudentAskedOnly] = useState(false);
   const [bankViewMode, setBankViewMode] = useState<BankViewMode>(() => {
     try {
@@ -6263,12 +6298,12 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     staleTime: 60_000,
   });
   const lessonFilterTitle = lessonFilter.split("\u0000")[1] ?? "";
-  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || chapterFilter || lessonFilter || statusFilter || visibilityFilter !== "all" || videoFilter !== "all" || auditStatusFilter || tierFilter || studentAskedOnly);
+  const filtersActive = Boolean(search.trim() || questionType || level || gradeFilter || chapterFilter || lessonFilter || statusFilter || visibilityFilter !== "all" || videoFilter !== "all" || auditStatusFilter || tierFilter || bankExamTrack !== "all" || studentAskedOnly);
   useEffect(() => {
     setBankPage(1);
-  }, [search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPageSize]);
+  }, [search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, bankExamTrack, studentAskedOnly, bankSortBy, bankPageSize]);
   const tablePage = useQuery({
-    queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
+    queryKey: ["question-bank", "table", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, bankExamTrack, studentAskedOnly, bankSortBy, bankPage, bankPageSize],
     retry: false,
     queryFn: () =>
       runActionWithTimeout(
@@ -6285,6 +6320,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
             hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
             auditStatus: auditStatusFilter || undefined,
             tierCode: tierFilter || undefined,
+            examTrack: bankExamTrack !== "all" ? bankExamTrack : undefined,
             sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
             sortBy: bankSortBy,
             limit: bankPageSize,
@@ -6298,7 +6334,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
     placeholderData: (prev) => prev,
   });
   const results = useInfiniteQuery({
-    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, studentAskedOnly],
+    queryKey: ["question-bank", "results", search, questionType, level, gradeFilter, chapterFilter, lessonFilter, statusFilter, visibilityFilter, videoFilter, auditStatusFilter, tierFilter, bankExamTrack, studentAskedOnly],
     retry: false,
     queryFn: ({ pageParam }) =>
       runActionWithTimeout(
@@ -6315,6 +6351,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
             hasSolutionVideo: videoFilter !== "all" ? videoFilter : undefined,
             auditStatus: auditStatusFilter || undefined,
             tierCode: tierFilter || undefined,
+            examTrack: bankExamTrack !== "all" ? bankExamTrack : undefined,
             sourceTag: studentAskedOnly ? "tu-hoc-sinh-hoi" : undefined,
             limit: PAGE_SIZE,
             offset: pageParam,
@@ -6355,7 +6392,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const data = bank.data;
   const draftCount = data.summary.draft;
   const studentAskedCount = data.summary.studentAskedCount ?? 0;
-  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setChapterFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); setVideoFilter("all"); setAuditStatusFilter(""); setTierFilter(""); setStudentAskedOnly(false); };
+  const clearFilters = () => { setSearch(""); setQuestionType(""); setLevel(""); setGradeFilter(""); setChapterFilter(""); setLessonFilter(""); setStatusFilter(""); setVisibilityFilter("all"); setVideoFilter("all"); setAuditStatusFilter(""); setTierFilter(""); setBankExamTrack("all"); setStudentAskedOnly(false); };
   const resultQuestions = results.data?.pages.flatMap((page) => page.questions) ?? [];
   const bulkFilter: BulkFilter | null = filtersActive ? {
     ...(search.trim() ? { search: search.trim() } : {}),
@@ -6381,7 +6418,28 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const lessonFilterOptions = chapterFilter
     ? gradeLessons.filter((item) => item.chapter === chapterFilter)
     : gradeLessons;
-  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Thư viện Video Toán</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Quản lý câu hỏi dạng bảng hàng ngang hoặc theo cây Khối → Chương → Bài học.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div><CasioOpenButton compact label="Mở máy tính" /></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button><button className={tab === "casio-skills" ? "active" : ""} onClick={() => setTab("casio-skills")}>🧮 Bài tập nền bấm máy</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <><button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
+  return <section ref={sectionRootRef} className="question-bank">{tab === "library" ? null : <header className="studio-heading"><div>{effectiveVariant === "exams" ? <><span>{data.matrices.length} ma trận · {data.exams.length} đề đã tạo</span><h1>Đề</h1><p>Soạn bảng đặc tả ở Ma trận, sinh và quản lý đề ở Đề đã tạo, xem thư viện đề và nhập đề mới.</p></> : effectiveVariant === "videos" ? <><span>Video bài giải, bài học, luyện thi & V-ACT</span><h1>Thư viện Video Toán</h1><p>Video bài giải gắn câu hỏi, video bài học, luyện thi tốt nghiệp và V-ACT.</p></> : <><span>{data.lessons.length} bài học{draftCount ? ` · ${draftCount} câu Nháp` : ""}</span><h1>Ngân hàng câu hỏi</h1><p>Quản lý câu hỏi dạng bảng hàng ngang hoặc theo cây Khối → Chương → Bài học.</p><details className="bank-help"><summary>Nhập từ đâu?</summary><p>{isTeacher ? "Soạn câu hỏi TeX trực tiếp tại đây; nhập đề bằng nguồn TeX (Cách 2 tách thuần code) thì mở mục Đề → Nhập đề." : "Soạn câu hỏi TeX trực tiếp tại đây; nhập từ ảnh/PDF/TeX thì mở mục Đề → Nhập đề."}</p></details></>}</div><CasioOpenButton compact label="Mở máy tính" /></header>}{effectiveVariant === "bank" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ngân hàng câu hỏi"><button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>Câu hỏi</button><button className={tab === "lessons" ? "active" : ""} onClick={() => setTab("lessons")}>Danh mục bài học</button><button className={tab === "casio-skills" ? "active" : ""} onClick={() => setTab("casio-skills")}>🧮 Bài tập nền bấm máy</button></nav> : effectiveVariant === "exams" ? <nav className="bank-tabs bank-main-tabs" aria-label="Khu vực ma trận và đề thi"><button className={tab === "matrices" ? "active" : ""} onClick={() => setTab("matrices")}>Ma trận ({data.matrices.length})</button><button className={tab === "exams" ? "active" : ""} onClick={() => setTab("exams")}>Đề đã tạo ({data.exams.length})</button><button className={tab === "library" ? "active" : ""} onClick={() => setTab("library")}>Thư viện đề</button><button className={tab === "import" ? "active" : ""} onClick={() => setTab("import")}>Nhập đề{draftCount ? ` (${draftCount})` : ""}</button></nav> : null}{(tab === "questions") ? <>
+    <div className="status-chips" role="group" aria-label="Lọc nhanh Ngân hàng theo Kỳ thi chuyên biệt" style={{ marginBottom: 10 }}>
+      {([
+        ["all", "Tất cả kho câu hỏi"],
+        ["sgk", "📘 SGK 10–11–12"],
+        ["tn_thpt", "🎓 Ôn thi TN THPT"],
+        ["vact", "🧭 ĐGNL V-ACT"],
+        ["hsca", "🏛️ ĐGNL H-SCA (ĐHSP)"],
+        ["sat", "🌐 Digital SAT"],
+      ] as const).map(([k, lbl]) => (
+        <button
+          key={k}
+          type="button"
+          className={bankExamTrack === k ? "active" : ""}
+          aria-pressed={bankExamTrack === k}
+          onClick={() => { setBankExamTrack(k); setBankPage(1); }}
+        >
+          {lbl}
+        </button>
+      ))}
+    </div>
+    <button type="button" className="secondary bank-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Lọc{filtersActive ? " • đang lọc" : ""}</button><div className={`bank-filters wide${filtersOpen ? " filters-open" : ""}`}>
     <input aria-label="Tìm câu hỏi" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm theo nội dung câu hỏi, bài, TeX hoặc thẻ…" />
     <select aria-label="Lọc theo khối" value={gradeFilter} onChange={(e) => { setGradeFilter(e.target.value); setChapterFilter(""); setLessonFilter(""); }}><option value="">Tất cả khối</option>{gradeOptions(data.lessons).map((item) => <option key={item} value={item}>{item}</option>)}</select>
     <select aria-label="Lọc theo chương hoặc chuyên đề" value={chapterFilter} onChange={(e) => { setChapterFilter(e.target.value); setLessonFilter(""); }}>

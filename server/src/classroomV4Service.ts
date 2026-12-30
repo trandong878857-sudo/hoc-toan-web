@@ -3,12 +3,18 @@
 // Kiểm duyệt chuẩn KNTT (chặn cột cf sách cũ & thiếu đáp án) và Quản trị Đối xứng 1–1 Admin Studio V4.
 
 import {
+  buildExtraTn85PlusSeedV4,
   CANONICAL_COURSES_V4_SEEDS,
   FORMULA_HANDBOOK_V4_SEEDS,
   type CanonicalCourseSeedV4,
   type DynamicEssayTemplateSeedV4,
   type ScaffoldStepDefV4,
 } from "./classroomV4CurriculumSeed";
+import {
+  buildKnttChaptersFrom130Manifest,
+  enrichMandatoryPackFromVerifiedBank,
+  remediateHscaExamTaxonomyV41,
+} from "./classroomV4KnttHydrator";
 import {
   isShortAnswerMatch,
   normalizeShortMathAnswer,
@@ -141,11 +147,30 @@ export function generateDynamicScaffoldEssayBySeedV4(
   templateCode: string,
   rawSeed = 1,
   customOverride?: Partial<DynamicEssayTemplateSeedV4>,
+  db?: SqliteDbLike,
 ): GeneratedScaffoldEssayTwinV4 {
   const seed = Math.max(1, Math.trunc(Number(rawSeed) || 1));
 
-  // Tìm khuôn trong bộ seed (hoặc mặc định khuôn hàm bậc ba)
+  // Tìm khuôn trong DB (nếu Admin tự tạo/chỉnh sửa trong Studio 1–1) hoặc trong bộ seed
   let foundMeta: DynamicEssayTemplateSeedV4 | null = null;
+  if (!customOverride && db && tableExists(db, "lesson_v4_blueprints")) {
+    try {
+      const rows = db
+        .prepare("SELECT scaffold_essay_templates_json FROM lesson_v4_blueprints WHERE scaffold_essay_templates_json LIKE ? LIMIT 5")
+        .all(`%${templateCode}%`);
+      for (const r of rows) {
+        const tpls = safeJson<DynamicEssayTemplateSeedV4[]>(r.scaffold_essay_templates_json, []);
+        const hit = tpls.find((t) => t.templateCode === templateCode);
+        if (hit) {
+          foundMeta = hit;
+          break;
+        }
+      }
+    } catch {
+      // fallback to static seed
+    }
+  }
+  if (!foundMeta) {
   for (const c of CANONICAL_COURSES_V4_SEEDS) {
     for (const ch of c.chapters) {
       for (const ls of ch.lessons) {
@@ -159,14 +184,40 @@ export function generateDynamicScaffoldEssayBySeedV4(
     }
     if (foundMeta) break;
   }
+  }
 
-  const kind = customOverride?.generatorKind ?? foundMeta?.generatorKind ?? "cubic_extrema";
-  const title = customOverride?.title ?? foundMeta?.title ?? "Bài tập Tự luận 3 Chốt Bước & Đổi số 1–1";
-  const dangLabel = customOverride?.dangLabel ?? foundMeta?.dangLabel ?? "Dạng thực chiến trọng tâm";
-  const warnings = customOverride?.deductionWarnings ??
-    foundMeta?.deductionWarnings ?? [
-      "Trình bày rõ điều kiện xác định và kết luận đầy đủ đơn vị để đạt trọn 10/10đ.",
-    ];
+  const mergedMeta: Partial<DynamicEssayTemplateSeedV4> = { ...(foundMeta ?? {}), ...(customOverride ?? {}) };
+  const kind = mergedMeta.generatorKind ?? "cubic_extrema";
+  const title = mergedMeta.title ?? "Bài tập Tự luận 3 Chốt Bước & Đổi số 1–1";
+  const dangLabel = mergedMeta.dangLabel ?? "Dạng thực chiến trọng tâm";
+  const warnings = mergedMeta.deductionWarnings ?? [
+    "Trình bày rõ điều kiện xác định và kết luận đầy đủ đơn vị để đạt trọn 10/10đ.",
+  ];
+
+  if (kind === "custom_static" || (Array.isArray(mergedMeta.customSteps) && mergedMeta.customSteps.length > 0)) {
+    const rawSteps = Array.isArray(mergedMeta.customSteps) ? mergedMeta.customSteps : [];
+    const normalizedSteps: ScaffoldStepDefV4[] = ([1, 2, 3] as const).map((idx) => {
+      const st = rawSteps[idx - 1];
+      return {
+        stepIndex: idx,
+        promptLabel: String(st?.promptLabel || `Bước ${idx}: Điền kết quả trung gian bước ${idx}`),
+        placeholder: String(st?.placeholder || `Nhập kết quả bước ${idx}`),
+        expectedAnswer: String(st?.expectedAnswer || "0"),
+        acceptedAliases: Array.isArray(st?.acceptedAliases) ? st.acceptedAliases : [],
+        hintTex: String(st?.hintTex || "Kiểm tra lại phép biến đổi và điều kiện xác định trên nháp."),
+      };
+    });
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex: String(mergedMeta.customPromptTex || title),
+      steps: normalizedSteps,
+      fullModelSolutionTex: String(mergedMeta.customSolutionTex || "Đối chiếu đủ 3 bước trình bày chuẩn ở trên."),
+      deductionWarnings: warnings,
+    };
+  }
 
   if (kind === "kntt_grouped_iqr") {
     const base = cleanSeedInt(seed, 1, 4, 1) * 10; // 10, 20, 30, 40
@@ -530,6 +581,8 @@ export function evaluateScaffoldEssayStepV4(input: {
   seed?: number;
   stepIndex: 1 | 2 | 3;
   studentInput: string;
+  customTemplate?: any;
+  db?: SqliteDbLike;
 }): {
   passed: boolean;
   stepIndex: 1 | 2 | 3;
@@ -537,7 +590,7 @@ export function evaluateScaffoldEssayStepV4(input: {
   stepHintTex: string | null;
   twin: GeneratedScaffoldEssayTwinV4;
 } {
-  const twin = generateDynamicScaffoldEssayBySeedV4(input.templateCode, input.seed ?? 1);
+  const twin = generateDynamicScaffoldEssayBySeedV4(input.templateCode, input.seed ?? 1, input.customTemplate, input.db);
   const stepDef = twin.steps.find((s) => s.stepIndex === input.stepIndex) ?? twin.steps[0]!;
   const cleanStudent = String(input.studentInput ?? "").trim();
 
@@ -581,8 +634,8 @@ export function evaluateScaffoldEssayStepV4(input: {
 // ============================================================================
 // 3. KHỞI TẠO LƯỢC ĐỒ SQLITE V4 & GIEO ĐẦY ĐỦ 8 KHÓA HỌC + SỔ TAY CÔNG THỨC 48 TRANG
 // ============================================================================
-export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike): void {
-  if (v4InitializedDbs.has(db as unknown as object)) return;
+export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike, opts?: { force?: boolean }): void {
+  if (!opts?.force && v4InitializedDbs.has(db as unknown as object)) return;
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS course_v4_chapters (
@@ -726,6 +779,28 @@ export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike): void {
     );
   `);
 
+  // Nâng cấp an toàn các cột V4.1 cho DB hiện hữu trên máy chủ Debian 2
+  const chCols = getCols(db, "course_v4_chapters");
+  if (!chCols.has("admin_customized")) {
+    db.exec("ALTER TABLE course_v4_chapters ADD COLUMN admin_customized INTEGER NOT NULL DEFAULT 0");
+  }
+  const bpCols = getCols(db, "lesson_v4_blueprints");
+  if (!bpCols.has("scene_timeline_json")) {
+    db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN scene_timeline_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!bpCols.has("key_formulas_tex_json")) {
+    db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN key_formulas_tex_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!bpCols.has("is_free_preview")) {
+    db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN is_free_preview INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!bpCols.has("admin_customized")) {
+    db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN admin_customized INTEGER NOT NULL DEFAULT 0");
+  }
+
+  // Tự động chuẩn hóa phân loại đề, slot và video H-SCA tách bạch khỏi Tốt nghiệp THPT
+  remediateHscaExamTaxonomyV41(db);
+
   const now = Date.now();
 
   // 1. Gieo 12 Chủ đề Sổ tay Công thức 48 trang (INSERT OR IGNORE để tôn trọng chỉnh sửa của Admin)
@@ -758,64 +833,100 @@ export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike): void {
   v4InitializedDbs.add(db as unknown as object);
 }
 
-function findMatchingExistingCourseId(db: SqliteDbLike, seed: CanonicalCourseSeedV4, usedIds: Set<number>): number | null {
+function matchesCourseRowForSeed(r: any, seed: CanonicalCourseSeedV4): boolean {
+  const title = String(r.title ?? "");
+  if (/rỗng|empty|0\s*video|không\s*học\s*liệu|test\s*empty|lớp\s*kt\s*0512/i.test(title)) return false;
+  const grade = String(r.grade ?? "");
+  const seg = String(r.target_segment ?? "");
+  const pk = String(r.product_kind ?? "");
+
+  if (seed.canonicalKey === "tripwire_39k") {
+    return pk === "tripwire_pack" || /vé học.*7 ngày|39\.?000|gói khởi động/i.test(title);
+  }
+  if (seed.canonicalKey === "toan_10_kntt") {
+    return seg === "sgk_10" || (/toán\s*10/i.test(title) && /10/.test(grade));
+  }
+  if (seed.canonicalKey === "toan_11_kntt") {
+    return seg === "sgk_11" || (/toán\s*11/i.test(title) && /11/.test(grade));
+  }
+  if (seed.canonicalKey === "toan_12_kntt") {
+    return seg === "sgk_12" || (/toán\s*12|sgk.*12|kết nối.*12/i.test(title) && !/thpt\s*quốc\s*gia|thi\s*thử/i.test(title));
+  }
+  if (seed.canonicalKey === "tn_85plus_2027") {
+    return seg === "tn_85plus" || /8\.5\+|bứt\s*phá\s*8/i.test(title);
+  }
+  if (seed.canonicalKey === "tn_thpt_2027") {
+    return (
+      seg === "tot_nghiep" ||
+      seg === "tn_7plus" ||
+      (/tốt nghiệp thpt|tn thpt|25 đề trường|kho đề thi thử tn/i.test(title) && !/8\.5\+/i.test(title))
+    );
+  }
+  if (seed.canonicalKey === "vact_2027") {
+    return seg === "dgnl_vact" || seg === "vact_20" || /v-act/i.test(title);
+  }
+  if (seed.canonicalKey === "hsca_2027") {
+    return seg === "dgnl_hsca" || seg === "hsca_10_10" || /h-sca|đhsp/i.test(title);
+  }
+  if (seed.canonicalKey === "digital_sat_800") {
+    return seg === "sat_math" || /digital sat|bluebook/i.test(title);
+  }
+  return false;
+}
+
+function findMatchingExistingCourseId(
+  db: SqliteDbLike,
+  seed: CanonicalCourseSeedV4,
+  usedIds: Set<number>,
+  commercialOnly = false,
+): number | null {
   const rows = db.prepare("SELECT * FROM courses ORDER BY id ASC").all();
-  // 1) Ưu tiên preferredId nếu đúng bản chất sản phẩm
+  const isCommercialRow = (r: any) =>
+    seed.canonicalKey === "tripwire_39k" ||
+    Number(r.price_vnd ?? 0) > 0 ||
+    ["sgk_10", "sgk_11", "sgk_12", "tn_7plus", "tn_85plus", "tot_nghiep", "vact_20", "dgnl_vact", "hsca_10_10", "dgnl_hsca", "sat_math"].includes(
+      String(r.target_segment ?? ""),
+    );
+
+  // Ưu tiên 1: preferredId đúng bản chất thương mại
   if (seed.preferredId && !usedIds.has(seed.preferredId)) {
     const exact = rows.find((r: any) => Number(r.id) === seed.preferredId);
-    if (exact) {
-      const t = String(exact.title ?? "").toLowerCase();
-      const pk = String(exact.product_kind ?? "");
-      if (
-        (seed.canonicalKey === "tripwire_39k" && (pk === "tripwire_pack" || /39|7 ngày|khởi động/i.test(t))) ||
-        (seed.canonicalKey === "tn_thpt_2027" && /tốt nghiệp|thpt|trường\/sở|25 đề/i.test(t)) ||
-        (seed.canonicalKey === "vact_2027" && /v-act|đhqg/i.test(t)) ||
-        (seed.canonicalKey === "toan_12_kntt" && (/toán 12|sgk.*12|lớp 12/i.test(t) || pk === "course_2tier"))
-      ) {
-        return Number(exact.id);
-      }
+    if (exact && matchesCourseRowForSeed(exact, seed) && isCommercialRow(exact)) {
+      return Number(exact.id);
     }
   }
 
-  // 2) Khớp theo target_segment / product_kind / tiêu đề
+  // Ưu tiên 2: Khóa thương mại mở bán (price_vnd > 0 hoặc có target_segment thương mại rõ ràng — vd #28 Toán 10 thay vì #1 toán 10 0đ!)
+  const commercialHits = rows.filter(
+    (r: any) => !usedIds.has(Number(r.id)) && isCommercialRow(r) && matchesCourseRowForSeed(r, seed),
+  );
+  if (commercialHits.length > 0) {
+    // Ưu tiên khóa có giá > 0 và ID mới hơn trên kệ thương mại
+    commercialHits.sort((a: any, b: any) => Number(b.price_vnd > 0) - Number(a.price_vnd > 0) || Number(b.id) - Number(a.id));
+    return Number(commercialHits[0].id);
+  }
+  if (commercialOnly) return null;
+
+  // Ưu tiên 3: Fallback cho môi trường test chỉ có khóa 0đ
   for (const r of rows) {
     const id = Number(r.id);
     if (usedIds.has(id)) continue;
-    const title = String(r.title ?? "");
-    if (/rỗng|empty|0\s*video|không\s*học\s*liệu|test\s*empty/i.test(title)) continue;
-    const grade = String(r.grade ?? "");
-    const seg = String(r.target_segment ?? "");
-    const pk = String(r.product_kind ?? "");
-
-    if (seed.canonicalKey === "tripwire_39k" && (pk === "tripwire_pack" || /vé học.*7 ngày|39\.?000/i.test(title))) {
-      return id;
-    }
-    if (seed.canonicalKey === "toan_10_kntt" && (seg === "sgk_10" || (/toán 10/i.test(title) && /10/.test(grade)))) {
-      return id;
-    }
-    if (seed.canonicalKey === "toan_11_kntt" && (seg === "sgk_11" || (/toán 11/i.test(title) && /11/.test(grade)))) {
-      return id;
-    }
-    if (
-      seed.canonicalKey === "toan_12_kntt" &&
-      (seg === "sgk_12" || /toán\s*12|sgk.*12|kết nối.*12/i.test(title))
-    ) {
-      return id;
-    }
-    if (seed.canonicalKey === "tn_thpt_2027" && (seg === "tot_nghiep" || /tốt nghiệp thpt|tn thpt|25 đề trường/i.test(title))) {
-      return id;
-    }
-    if (seed.canonicalKey === "vact_2027" && (seg === "dgnl_vact" || /v-act/i.test(title))) {
-      return id;
-    }
-    if (seed.canonicalKey === "hsca_2027" && (seg === "dgnl_hsca" || /h-sca|đhsp/i.test(title))) {
-      return id;
-    }
-    if (seed.canonicalKey === "digital_sat_800" && (seg === "sat_math" || /digital sat|bluebook/i.test(title))) {
-      return id;
-    }
+    if (matchesCourseRowForSeed(r, seed)) return id;
   }
   return null;
+}
+
+function resolveFullChaptersForSeed(seed: CanonicalCourseSeedV4): CanonicalCourseSeedV4["chapters"] {
+  if (seed.canonicalKey === "toan_10_kntt") {
+    return buildKnttChaptersFrom130Manifest(10, seed.chapters);
+  }
+  if (seed.canonicalKey === "toan_11_kntt") {
+    return buildKnttChaptersFrom130Manifest(11, seed.chapters);
+  }
+  if (seed.canonicalKey === "toan_12_kntt") {
+    return buildKnttChaptersFrom130Manifest(12, seed.chapters);
+  }
+  return seed.chapters;
 }
 
 function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
@@ -825,22 +936,64 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
   const hasBankQuestions = tableExists(db, "bank_questions");
   const bqCols = getCols(db, "bank_questions");
 
+  // Nếu DB production đã có khóa #23 (tn_85plus) thì nạp luôn cây 9 chủ đề VDC 8.5+ cho khóa đó!
+  const allCourseRows = db.prepare("SELECT * FROM courses ORDER BY id ASC").all();
+  const hasExisting85Plus = allCourseRows.some(
+    (r: any) =>
+      String(r.target_segment ?? "") === "tn_85plus" ||
+      (/8\.5\+|bứt\s*phá\s*8/i.test(String(r.title ?? "")) && Number(r.price_vnd ?? 0) > 0),
+  );
+  const seedsToProcess: CanonicalCourseSeedV4[] = hasExisting85Plus
+    ? [...CANONICAL_COURSES_V4_SEEDS, buildExtraTn85PlusSeedV4()]
+    : [...CANONICAL_COURSES_V4_SEEDS];
+
   const usedIds = new Set<number>();
   const existingMetaRows = db.prepare("SELECT course_id, canonical_key FROM course_v4_meta").all();
   const metaKeyToCourseId = new Map<string, number>();
+
   for (const m of existingMetaRows) {
+    const key = String(m.canonical_key);
     const cid = Number(m.course_id);
-    if (cid > 0) {
-      const existsInCourses = db.prepare("SELECT id FROM courses WHERE id = ? LIMIT 1").get(cid);
-      if (existsInCourses) {
-        metaKeyToCourseId.set(String(m.canonical_key), cid);
-        usedIds.add(cid);
+    if (cid <= 0) continue;
+    const courseRow: any = db.prepare("SELECT * FROM courses WHERE id = ? LIMIT 1").get(cid);
+    if (!courseRow) continue;
+
+    // Tự động sửa lỗi trên Production: nếu khóa thương mại (vd toan_10_kntt) từng bị gắn nhầm vào lớp nháp 0đ (#1)
+    // trong khi đã có khóa thương mại mở bán (#28 price_vnd > 0), tự chuyển sang đúng khóa thương mại!
+    const seedDef = seedsToProcess.find((s) => s.canonicalKey === key);
+    if (seedDef && key !== "tripwire_39k" && Number(courseRow.price_vnd ?? 0) <= 0) {
+      const betterCommercialId = findMatchingExistingCourseId(db, seedDef, usedIds, true);
+      if (betterCommercialId && betterCommercialId !== cid) {
+        db.prepare("UPDATE course_v4_meta SET course_id = ?, updated_at = ? WHERE canonical_key = ?").run(
+          betterCommercialId,
+          now,
+          key,
+        );
+        db.prepare("UPDATE course_v4_chapters SET course_id = ? WHERE course_id = ? AND COALESCE(admin_customized, 0) = 0").run(
+          betterCommercialId,
+          cid,
+        );
+        db.prepare("UPDATE lesson_v4_blueprints SET course_id = ? WHERE course_id = ? AND COALESCE(admin_customized, 0) = 0").run(
+          betterCommercialId,
+          cid,
+        );
+        db.prepare("UPDATE course_v4_pacing_stations SET course_id = ? WHERE course_id = ?").run(
+          betterCommercialId,
+          cid,
+        );
+        metaKeyToCourseId.set(key, betterCommercialId);
+        usedIds.add(betterCommercialId);
+        continue;
       }
     }
+
+    metaKeyToCourseId.set(key, cid);
+    usedIds.add(cid);
   }
 
-  for (const seed of CANONICAL_COURSES_V4_SEEDS) {
-    let courseId: number | null = metaKeyToCourseId.get(seed.canonicalKey) ?? findMatchingExistingCourseId(db, seed, usedIds);
+  for (const seed of seedsToProcess) {
+    let courseId: number | null =
+      metaKeyToCourseId.get(seed.canonicalKey) ?? findMatchingExistingCourseId(db, seed, usedIds);
 
     if (!courseId) {
       const colNames: string[] = ["title", "grade", "description", "price_vnd"];
@@ -889,41 +1042,95 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
       now,
     );
 
-    // Gieo Chapters, Lessons, Study Assets, Bank Questions cho khóa học này
+    const fullChapters = resolveFullChaptersForSeed(seed);
+    const expectedLessonCodes = new Set<string>();
+    const expectedChapterCodes = new Set<string>();
+    for (const ch of fullChapters) {
+      expectedChapterCodes.add(ch.chapterCode);
+      for (const ls of ch.lessons) expectedLessonCodes.add(ls.lessonCode);
+    }
+
+    // Dọn các dòng chương/bài mẫu cũ (4–5 bài mẫu V4.0 chưa được Admin sửa tay) khi nâng cấp lên đủ 130 bài KNTT & 9 Chủ đề TN THPT!
+    if (fullChapters.length > 0) {
+      const oldChapters = db
+        .prepare("SELECT id, chapter_code, COALESCE(admin_customized, 0) AS cust FROM course_v4_chapters WHERE course_id = ?")
+        .all(courseId);
+      for (const oc of oldChapters) {
+        if (Number(oc.cust) === 0 && !expectedChapterCodes.has(String(oc.chapter_code))) {
+          db.prepare("DELETE FROM course_v4_chapters WHERE id = ?").run(Number(oc.id));
+        }
+      }
+      const oldBps = db
+        .prepare("SELECT id, lesson_code, COALESCE(admin_customized, 0) AS cust FROM lesson_v4_blueprints WHERE course_id = ?")
+        .all(courseId);
+      for (const ob of oldBps) {
+        if (Number(ob.cust) === 0 && !expectedLessonCodes.has(String(ob.lesson_code))) {
+          db.prepare("DELETE FROM lesson_v4_blueprints WHERE id = ?").run(Number(ob.id));
+        }
+      }
+    }
+
     const existingLessonsInCourse = hasLessonsTable
       ? db.prepare("SELECT id, title, position FROM lessons WHERE course_id = ? ORDER BY position ASC, id ASC").all(courseId)
       : [];
 
-    for (const ch of seed.chapters) {
-      db.prepare(`
-        INSERT OR IGNORE INTO course_v4_chapters (
-          course_id, chapter_code, position, stage_label, title, summary,
-          is_elective_chuyen_de, always_enabled_for_graduation,
-          formula_topic_codes_json, weekly_day_pattern, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        courseId,
-        ch.chapterCode,
-        ch.position,
-        ch.stageLabel,
-        ch.title,
-        ch.summary,
-        ch.isElectiveChuyenDe ? 1 : 0,
-        ch.alwaysEnabledForGraduation ? 1 : 0,
-        JSON.stringify(ch.formulaTopicCodes),
-        ch.weeklyDayPattern,
-        now,
-      );
+    for (const ch of fullChapters) {
+      const existingCh: any = db
+        .prepare("SELECT id, COALESCE(admin_customized, 0) AS cust FROM course_v4_chapters WHERE chapter_code = ? LIMIT 1")
+        .get(ch.chapterCode);
+      if (!existingCh) {
+        db.prepare(`
+          INSERT INTO course_v4_chapters (
+            course_id, chapter_code, position, stage_label, title, summary,
+            is_elective_chuyen_de, always_enabled_for_graduation,
+            formula_topic_codes_json, weekly_day_pattern, admin_customized, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        `).run(
+          courseId,
+          ch.chapterCode,
+          ch.position,
+          ch.stageLabel,
+          ch.title,
+          ch.summary,
+          ch.isElectiveChuyenDe ? 1 : 0,
+          ch.alwaysEnabledForGraduation ? 1 : 0,
+          JSON.stringify(ch.formulaTopicCodes),
+          ch.weeklyDayPattern,
+          now,
+        );
+      } else if (Number(existingCh.cust) === 0) {
+        db.prepare(`
+          UPDATE course_v4_chapters
+          SET course_id = ?, position = ?, stage_label = ?, title = ?, summary = ?,
+              is_elective_chuyen_de = ?, always_enabled_for_graduation = ?,
+              formula_topic_codes_json = ?, weekly_day_pattern = ?
+          WHERE id = ?
+        `).run(
+          courseId,
+          ch.position,
+          ch.stageLabel,
+          ch.title,
+          ch.summary,
+          ch.isElectiveChuyenDe ? 1 : 0,
+          ch.alwaysEnabledForGraduation ? 1 : 0,
+          JSON.stringify(ch.formulaTopicCodes),
+          ch.weeklyDayPattern,
+          Number(existingCh.id),
+        );
+      }
 
       for (const ls of ch.lessons) {
         let lessonRowId = 0;
-        const matchedExistingLesson = existingLessonsInCourse.find(
-          (el: any) => String(el.title ?? "").trim().toLowerCase() === ls.title.trim().toLowerCase(),
-        );
+        const normSeedTitle = ls.title.trim().toLowerCase();
+        const shortSeedPrefix = normSeedTitle.split("—")[0]?.trim() ?? normSeedTitle;
+        const matchedExistingLesson = existingLessonsInCourse.find((el: any) => {
+          const et = String(el.title ?? "").trim().toLowerCase();
+          return et === normSeedTitle || (shortSeedPrefix.length >= 6 && et.startsWith(shortSeedPrefix));
+        });
+
         if (matchedExistingLesson) {
           lessonRowId = Number(matchedExistingLesson.id);
-        } else if (hasLessonsTable && existingLessonsInCourse.length === 0) {
-          // Khóa học chưa có bài giảng nào -> khởi tạo bài giảng chuẩn vào bảng lessons
+        } else if (hasLessonsTable) {
           const lNames = ["course_id", "title", "position"];
           const lVals: any[] = [courseId, ls.title, ls.position];
           if (lCols.has("summary")) {
@@ -950,7 +1157,18 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
             .prepare(`INSERT INTO lessons (${lNames.join(", ")}) VALUES (${lNames.map(() => "?").join(", ")})`)
             .run(...lVals);
           lessonRowId = Number(lInfo.lastInsertRowid);
+          existingLessonsInCourse.push({ id: lessonRowId, title: ls.title, position: ls.position });
         }
+
+        const enrichedPack = enrichMandatoryPackFromVerifiedBank(db, {
+          gradeLabel: seed.grade,
+          lessonCode: ls.lessonCode,
+          lessonTitle: ls.title,
+          formulaTopicCode: ls.formulaCardCodes[0] ?? "CD0_NEN_TANG",
+          essayTemplateCode: ls.essayTemplates[0]?.templateCode,
+          fallbackPack: ls.mandatoryPack,
+          validateFn: validateKnttContentAndAnswerKeyV4,
+        });
 
         if (hasBankQuestions) {
           const existingQCount = Number(
@@ -959,7 +1177,8 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
               .get(seed.grade, ls.title)?.cnt ?? 0,
           );
           if (existingQCount === 0) {
-            for (const q of ls.mandatoryPack) {
+            for (const q of enrichedPack) {
+              if (q.bankQuestionId && q.bankQuestionId > 0) continue;
               const qNames = ["grade", "lesson", "question_type", "level", "prompt_tex", "options_json", "answer_tex", "explanation_tex"];
               const qVals: any[] = [
                 seed.grade,
@@ -989,38 +1208,77 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
                   ...qVals,
                 );
               } catch {
-                // ignore schema conflict on legacy minimal test db
+                // ignore minimal test db schema conflict
               }
             }
           }
         }
 
-        db.prepare(`
-          INSERT OR IGNORE INTO lesson_v4_blueprints (
-            course_id, lesson_id, lesson_code, chapter_code, position, title,
-            tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
-            extra_filter_tags_json, scaffold_essay_templates_json, formula_card_codes_json,
-            video_url, pdf_one_page_url, casio_skill_codes_json, status, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
-        `).run(
-          courseId,
-          lessonRowId,
-          ls.lessonCode,
-          ch.chapterCode,
-          ls.position,
-          ls.title,
-          ls.tier1SgkSummary,
-          ls.isElectiveChuyenDe ? 1 : 0,
-          JSON.stringify(ls.dangList),
-          JSON.stringify(ls.mandatoryPack),
-          JSON.stringify([seed.grade, ls.lessonCode, ...ls.formulaCardCodes]),
-          JSON.stringify(ls.essayTemplates),
-          JSON.stringify(ls.formulaCardCodes),
-          ls.videoUrl ?? "",
-          ls.pdfOnePageUrl ?? "",
-          JSON.stringify(ls.casioSkillCodes),
-          now,
-        );
+        const existingBp: any = db
+          .prepare("SELECT id, COALESCE(admin_customized, 0) AS cust FROM lesson_v4_blueprints WHERE lesson_code = ? LIMIT 1")
+          .get(ls.lessonCode);
+
+        if (!existingBp) {
+          db.prepare(`
+            INSERT INTO lesson_v4_blueprints (
+              course_id, lesson_id, lesson_code, chapter_code, position, title,
+              tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
+              extra_filter_tags_json, scaffold_essay_templates_json, formula_card_codes_json,
+              video_url, pdf_one_page_url, casio_skill_codes_json,
+              scene_timeline_json, key_formulas_tex_json, is_free_preview, admin_customized,
+              status, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)
+          `).run(
+            courseId,
+            lessonRowId,
+            ls.lessonCode,
+            ch.chapterCode,
+            ls.position,
+            ls.title,
+            ls.tier1SgkSummary,
+            ls.isElectiveChuyenDe ? 1 : 0,
+            JSON.stringify(ls.dangList),
+            JSON.stringify(enrichedPack),
+            JSON.stringify([seed.grade, ls.lessonCode, ...ls.formulaCardCodes]),
+            JSON.stringify(ls.essayTemplates),
+            JSON.stringify(ls.formulaCardCodes),
+            ls.videoUrl ?? "",
+            ls.pdfOnePageUrl ?? "",
+            JSON.stringify(ls.casioSkillCodes),
+            JSON.stringify(ls.sceneTimeline ?? []),
+            JSON.stringify(ls.keyFormulasTex ?? []),
+            ls.isFreePreview || ls.position === 1 ? 1 : 0,
+            now,
+          );
+        } else if (Number(existingBp.cust) === 0) {
+          db.prepare(`
+            UPDATE lesson_v4_blueprints
+            SET course_id = ?, lesson_id = ?, chapter_code = ?, position = ?, title = ?,
+                tier1_sgk_summary = ?, is_elective_chuyen_de = ?, dang_list_json = ?,
+                mandatory_pack_json = ?, scaffold_essay_templates_json = ?, formula_card_codes_json = ?,
+                video_url = ?, pdf_one_page_url = ?, scene_timeline_json = ?, key_formulas_tex_json = ?,
+                is_free_preview = ?
+            WHERE id = ?
+          `).run(
+            courseId,
+            lessonRowId,
+            ch.chapterCode,
+            ls.position,
+            ls.title,
+            ls.tier1SgkSummary,
+            ls.isElectiveChuyenDe ? 1 : 0,
+            JSON.stringify(ls.dangList),
+            JSON.stringify(enrichedPack),
+            JSON.stringify(ls.essayTemplates),
+            JSON.stringify(ls.formulaCardCodes),
+            ls.videoUrl ?? "",
+            ls.pdfOnePageUrl ?? "",
+            JSON.stringify(ls.sceneTimeline ?? []),
+            JSON.stringify(ls.keyFormulasTex ?? []),
+            ls.isFreePreview || ls.position === 1 ? 1 : 0,
+            Number(existingBp.id),
+          );
+        }
       }
     }
 
@@ -1194,6 +1452,7 @@ export function getCourseV4StudyPayload(
       alwaysEnabledForGraduation: Number(ch.always_enabled_for_graduation) === 1,
       formulaTopicCodes: safeJson<string[]>(ch.formula_topic_codes_json, []),
       weeklyDayPattern: String(ch.weekly_day_pattern ?? ""),
+      adminCustomized: Number(ch.admin_customized ?? 0) === 1,
     }));
 
   const blueprints = db
@@ -1214,6 +1473,13 @@ export function getCourseV4StudyPayload(
       formulaCardCodes: safeJson<string[]>(bp.formula_card_codes_json, []),
       videoUrl: String(bp.video_url ?? ""),
       pdfOnePageUrl: String(bp.pdf_one_page_url ?? ""),
+      sceneTimeline: safeJson<Array<{ scene: number; label: string; startSec: number; endSec: number; durationSec: number }>>(
+        bp.scene_timeline_json,
+        [],
+      ),
+      keyFormulasTex: safeJson<string[]>(bp.key_formulas_tex_json, []),
+      isFreePreview: Number(bp.is_free_preview ?? (Number(bp.position) === 1 ? 1 : 0)) === 1,
+      adminCustomized: Number(bp.admin_customized ?? 0) === 1,
       status: String(bp.status ?? "published"),
     }));
 
@@ -1260,7 +1526,7 @@ export function getCourseV4StudyPayload(
       : allFormulaCards.slice(0, 3);
 
   const activeEssayTwins = (activeBp?.scaffoldEssayTemplates ?? []).map((tpl) =>
-    generateDynamicScaffoldEssayBySeedV4(tpl.templateCode, 1, tpl),
+    generateDynamicScaffoldEssayBySeedV4(tpl.templateCode, 1, tpl, db),
   );
 
   const pacingStations = db
@@ -1381,11 +1647,19 @@ export function getClassroomTwoZoneLobbyV4(
       "Tự luận 3 chốt bước trên nháp + Sinh câu Đổi số 1–1 khóa chặt lỗi sai.",
       "Mở học thử ngay Bài 1 miễn phí trước khi quyết định đăng ký.",
     ]);
-    const lessonCnt = tableExists(db, "lessons")
+    const lessonCntRaw = tableExists(db, "lessons")
       ? Number(db.prepare("SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ?").get(cid)?.cnt ?? 0)
       : 0;
+    const v4BpCnt = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(cid)?.cnt ?? 0,
+    );
+    const lessonCnt = Math.max(lessonCntRaw, v4BpCnt);
     const priceVnd = Number(c.price_vnd ?? 0);
     const isTripwire = String(c.product_kind ?? "") === "tripwire_pack";
+    const isPublishedStorefront =
+      String(c.status ?? "published") === "published" &&
+      Number(c.published ?? 1) !== 0 &&
+      priceVnd > 0;
 
     const cardDto = {
       courseId: cid,
@@ -1411,7 +1685,7 @@ export function getClassroomTwoZoneLobbyV4(
 
     if (enrolledSet.has(cid)) {
       zone1ActiveCourses.push(cardDto);
-    } else {
+    } else if (isPublishedStorefront) {
       zone2DiscoverCourses.push(cardDto);
     }
   }
@@ -1493,16 +1767,153 @@ export function toggleStudentChuyenDePrefV4(
 }
 
 // ============================================================================
-// 6. QUẢN TRỊ ĐỐI XỨNG 1–1 ADMIN STUDIO V4 (TAB 4 HỌC LIỆU & TAB 8 HỌC SINH + BÁO LỖI)
+// 6. QUẢN TRỊ ĐỐI XỨNG 1–1 ADMIN STUDIO V4.1 ("MUSE LÀM GÌ – ADMIN CHỈNH ĐƯỢC CÁI ĐÓ")
 // ============================================================================
 export function adminGetCourseV4StudioTree(db: SqliteDbLike, courseId: number) {
   ensureClassroomV4SchemaAndSeed(db);
   const payload = getCourseV4StudyPayload(db, { courseId, studentKey: "owner_preview" });
   const payCfg = getStoreSafePaymentConfigV4(db);
+  const courseRow: any = tableExists(db, "courses")
+    ? db.prepare("SELECT id, title, grade, product_kind, target_segment, price_vnd, list_price_vnd FROM courses WHERE id = ? LIMIT 1").get(Number(courseId))
+    : null;
   return {
     ...payload,
+    courseMeta: courseRow
+      ? {
+          id: Number(courseRow.id),
+          title: String(courseRow.title ?? ""),
+          grade: String(courseRow.grade ?? "Lớp 12"),
+          productKind: String(courseRow.product_kind ?? "course_2tier"),
+          targetSegment: String(courseRow.target_segment ?? ""),
+          priceVnd: Number(courseRow.price_vnd ?? 0),
+          listPriceVnd: Number(courseRow.list_price_vnd ?? 0),
+        }
+      : null,
     paymentConfig: payCfg,
   };
+}
+
+export function adminUpsertChapterV4(
+  db: SqliteDbLike,
+  input: {
+    courseId: number;
+    chapterCode?: string;
+    position?: number;
+    stageLabel?: string;
+    title: string;
+    summary?: string;
+    isElectiveChuyenDe?: boolean;
+    alwaysEnabledForGraduation?: boolean;
+    formulaTopicCodes?: string[];
+    weeklyDayPattern?: string;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  const title = String(input.title ?? "").trim();
+  if (!cid || !title) throw new Error("Vui lòng chọn khóa học và nhập tên Chương / Chặng.");
+
+  const check = validateKnttContentAndAnswerKeyV4({
+    questionType: "essay",
+    promptTex: `${title}\n${input.summary ?? ""}`,
+    answerTex: "ok",
+    hasEssayScaffold: true,
+  });
+  if (!check.ok) {
+    throw new Error(`Chặn lưu Chương do vi phạm chuẩn KNTT: ${check.errors.join(" | ")}`);
+  }
+
+  const existingCount = Number(
+    db.prepare("SELECT COUNT(*) AS cnt FROM course_v4_chapters WHERE course_id = ?").get(cid)?.cnt ?? 0,
+  );
+  const chapterCode =
+    String(input.chapterCode ?? "").trim() || `C${cid}_CH${existingCount + 1}_${Date.now().toString().slice(-4)}`;
+  const position = Number(input.position ?? existingCount + 1);
+  const now = Date.now();
+
+  db.prepare(`
+    INSERT INTO course_v4_chapters (
+      course_id, chapter_code, position, stage_label, title, summary,
+      is_elective_chuyen_de, always_enabled_for_graduation,
+      formula_topic_codes_json, weekly_day_pattern, admin_customized, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(chapter_code) DO UPDATE SET
+      course_id = excluded.course_id,
+      position = excluded.position,
+      stage_label = excluded.stage_label,
+      title = excluded.title,
+      summary = excluded.summary,
+      is_elective_chuyen_de = excluded.is_elective_chuyen_de,
+      always_enabled_for_graduation = excluded.always_enabled_for_graduation,
+      formula_topic_codes_json = excluded.formula_topic_codes_json,
+      weekly_day_pattern = excluded.weekly_day_pattern,
+      admin_customized = 1,
+      updated_at = excluded.updated_at
+  `).run(
+    cid,
+    chapterCode,
+    position,
+    String(input.stageLabel ?? `Chương ${position}`),
+    title,
+    String(input.summary ?? ""),
+    input.isElectiveChuyenDe ? 1 : 0,
+    input.alwaysEnabledForGraduation ? 1 : 0,
+    JSON.stringify(input.formulaTopicCodes ?? []),
+    String(input.weeklyDayPattern ?? "3 buổi/tuần"),
+    now,
+  );
+
+  return { ok: true, chapterCode, position };
+}
+
+export function adminDeleteChapterV4(
+  db: SqliteDbLike,
+  input: { courseId: number; chapterCode: string },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  const code = String(input.chapterCode ?? "").trim();
+  if (!cid || !code) throw new Error("Thiếu mã Chương cần xóa.");
+
+  const lessonsInChapter = Number(
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ? AND chapter_code = ?")
+      .get(cid, code)?.cnt ?? 0,
+  );
+  if (lessonsInChapter > 0) {
+    throw new Error(`Chương này đang có ${lessonsInChapter} bài học — vui lòng chuyển hoặc xóa các bài trong chương trước.`);
+  }
+  db.prepare("DELETE FROM course_v4_chapters WHERE course_id = ? AND chapter_code = ?").run(cid, code);
+  return { ok: true, deletedChapterCode: code };
+}
+
+export function adminReorderChapterV4(
+  db: SqliteDbLike,
+  input: { courseId: number; chapterCode: string; direction: "up" | "down" },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  const rows = db
+    .prepare("SELECT id, chapter_code, position FROM course_v4_chapters WHERE course_id = ? ORDER BY position ASC, id ASC")
+    .all(cid);
+  const idx = rows.findIndex((r: any) => String(r.chapter_code) === String(input.chapterCode));
+  if (idx < 0) return { ok: false };
+  const swapIdx = input.direction === "up" ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= rows.length) return { ok: true };
+
+  const copy = [...rows];
+  const tmp = copy[idx];
+  copy[idx] = copy[swapIdx];
+  copy[swapIdx] = tmp;
+
+  copy.forEach((r: any, i) => {
+    db.prepare("UPDATE course_v4_chapters SET position = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(
+      i + 1,
+      Date.now(),
+      Number(r.id),
+    );
+  });
+  return { ok: true };
 }
 
 export function adminUpsertLessonV4Blueprint(
@@ -1516,12 +1927,15 @@ export function adminUpsertLessonV4Blueprint(
     title: string;
     tier1SgkSummary: string;
     isElectiveChuyenDe?: boolean;
+    isFreePreview?: boolean;
     dangList?: Array<{ code: string; title: string; focusNote: string }>;
     mandatoryPack?: any[];
     scaffoldEssayTemplates?: DynamicEssayTemplateSeedV4[];
     formulaCardCodes?: string[];
     videoUrl?: string;
     pdfOnePageUrl?: string;
+    sceneTimeline?: Array<{ scene?: number; label: string; startSec: number; endSec?: number; durationSec?: number }>;
+    keyFormulasTex?: string[];
     publish?: boolean;
   },
 ) {
@@ -1531,12 +1945,28 @@ export function adminUpsertLessonV4Blueprint(
 
   const pack = Array.isArray(input.mandatoryPack) ? input.mandatoryPack : [];
   const templates = Array.isArray(input.scaffoldEssayTemplates) ? input.scaffoldEssayTemplates : [];
+  const formulas = Array.isArray(input.keyFormulasTex)
+    ? input.keyFormulasTex.map((s) => String(s ?? "").trim()).filter(Boolean)
+    : [];
+  const timeline = Array.isArray(input.sceneTimeline)
+    ? input.sceneTimeline.map((sc, i) => {
+        const startSec = Math.max(0, Number(sc.startSec ?? 0));
+        const endSec = Math.max(startSec, Number(sc.endSec ?? startSec + 60));
+        return {
+          scene: Number(sc.scene ?? i + 1),
+          label: String(sc.label ?? `Phân cảnh ${i + 1}`).trim(),
+          startSec,
+          endSec,
+          durationSec: Math.max(0, endSec - startSec),
+        };
+      })
+    : [];
 
   // Chạy cổng kiểm duyệt KNTT (0 cf + đủ đáp án) trước khi cho phép xuất bản!
   const allErrors: string[] = [];
   const summaryCheck = validateKnttContentAndAnswerKeyV4({
     questionType: "essay",
-    promptTex: `${title}\n${input.tier1SgkSummary ?? ""}`,
+    promptTex: `${title}\n${input.tier1SgkSummary ?? ""}\n${formulas.join("\n")}`,
     answerTex: "ok",
     hasEssayScaffold: true,
   });
@@ -1566,6 +1996,7 @@ export function adminUpsertLessonV4Blueprint(
   const cid = Number(input.courseId);
   let lessonRowId = Number(input.lessonId ?? 0);
 
+  // Đồng bộ 1–1 trực tiếp sang bảng `lessons` để mọi luồng học sinh Web & Mobile đều thấy ngay tức khắc
   if (tableExists(db, "lessons")) {
     const lCols = getCols(db, "lessons");
     if (lessonRowId > 0) {
@@ -1578,6 +2009,10 @@ export function adminUpsertLessonV4Blueprint(
       if (lCols.has("video_url")) {
         sets.push("video_url = ?");
         vals.push(String(input.videoUrl ?? ""));
+      }
+      if (lCols.has("updated_at")) {
+        sets.push("updated_at = ?");
+        vals.push(now);
       }
       vals.push(lessonRowId);
       db.prepare(`UPDATE lessons SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
@@ -1607,13 +2042,80 @@ export function adminUpsertLessonV4Blueprint(
     }
   }
 
+  // Đồng bộ câu hỏi trong mandatoryPack vào bank_questions (nếu Admin sửa hoặc thêm mới trực tiếp trong bài)
+  const syncedPack = [...pack];
+  if (tableExists(db, "bank_questions")) {
+    const bqCols = getCols(db, "bank_questions");
+    const courseRow: any = tableExists(db, "courses")
+      ? db.prepare("SELECT grade FROM courses WHERE id = ? LIMIT 1").get(cid)
+      : null;
+    const courseGrade = String(courseRow?.grade ?? "Lớp 12");
+
+    for (let i = 0; i < syncedPack.length; i++) {
+      const q = { ...syncedPack[i] };
+      const bqId = Number(q.bankQuestionId ?? 0);
+      if (bqId > 0) {
+        try {
+          db.prepare(
+            "UPDATE bank_questions SET question_type = ?, level = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE id = ?",
+          ).run(
+            String(q.questionType ?? "multiple_choice"),
+            Number(q.level ?? 2),
+            String(q.promptTex ?? ""),
+            JSON.stringify(Array.isArray(q.options) ? q.options : []),
+            String(q.answerTex ?? ""),
+            String(q.explanationTex ?? ""),
+            bqId,
+          );
+        } catch {
+          // ignore
+        }
+      } else if (String(q.promptTex ?? "").trim()) {
+        try {
+          const qNames = ["grade", "lesson", "question_type", "level", "prompt_tex", "options_json", "answer_tex", "explanation_tex"];
+          const qVals: any[] = [
+            courseGrade,
+            title,
+            String(q.questionType ?? "multiple_choice"),
+            Number(q.level ?? 2),
+            String(q.promptTex ?? ""),
+            JSON.stringify(Array.isArray(q.options) ? q.options : []),
+            String(q.answerTex ?? ""),
+            String(q.explanationTex ?? ""),
+          ];
+          const addOpt = (c: string, v: any) => {
+            if (bqCols.has(c)) {
+              qNames.push(c);
+              qVals.push(v);
+            }
+          };
+          addOpt("tags", `${input.lessonCode},${q.dangLabel ?? "Dạng 1"}`);
+          addOpt("status", "approved");
+          addOpt("visibility", "public");
+          addOpt("owner_id", 0);
+          addOpt("audit_count", 2);
+          addOpt("created_at", now);
+          addOpt("updated_at", now);
+          const qInfo = db
+            .prepare(`INSERT INTO bank_questions (${qNames.join(", ")}) VALUES (${qNames.map(() => "?").join(", ")})`)
+            .run(...qVals);
+          q.bankQuestionId = Number(qInfo.lastInsertRowid);
+        } catch {
+          // ignore
+        }
+      }
+      syncedPack[i] = q;
+    }
+  }
+
   db.prepare(`
     INSERT INTO lesson_v4_blueprints (
       course_id, lesson_id, lesson_code, chapter_code, position, title,
       tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
       scaffold_essay_templates_json, formula_card_codes_json, video_url, pdf_one_page_url,
+      scene_timeline_json, key_formulas_tex_json, is_free_preview, admin_customized,
       status, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT(lesson_code) DO UPDATE SET
       course_id = excluded.course_id,
       lesson_id = excluded.lesson_id,
@@ -1628,6 +2130,10 @@ export function adminUpsertLessonV4Blueprint(
       formula_card_codes_json = excluded.formula_card_codes_json,
       video_url = excluded.video_url,
       pdf_one_page_url = excluded.pdf_one_page_url,
+      scene_timeline_json = excluded.scene_timeline_json,
+      key_formulas_tex_json = excluded.key_formulas_tex_json,
+      is_free_preview = excluded.is_free_preview,
+      admin_customized = 1,
       status = excluded.status,
       updated_at = excluded.updated_at
   `).run(
@@ -1640,14 +2146,56 @@ export function adminUpsertLessonV4Blueprint(
     String(input.tier1SgkSummary ?? ""),
     input.isElectiveChuyenDe ? 1 : 0,
     JSON.stringify(input.dangList ?? []),
-    JSON.stringify(pack),
+    JSON.stringify(syncedPack),
     JSON.stringify(templates),
     JSON.stringify(input.formulaCardCodes ?? []),
     String(input.videoUrl ?? ""),
     String(input.pdfOnePageUrl ?? ""),
+    JSON.stringify(timeline),
+    JSON.stringify(formulas),
+    input.isFreePreview ? 1 : 0,
     input.publish === false ? "draft" : "published",
     now,
   );
+
+  // Nếu bảng lesson_study_assets có dòng tương ứng thì cập nhật đồng bộ 1–1 luôn
+  if (tableExists(db, "lesson_study_assets")) {
+    try {
+      const aCols = getCols(db, "lesson_study_assets");
+      const sets: string[] = [];
+      const vals: any[] = [];
+      if (aCols.has("display_title")) {
+        sets.push("display_title = ?");
+        vals.push(title);
+      }
+      if (aCols.has("summary")) {
+        sets.push("summary = ?");
+        vals.push(String(input.tier1SgkSummary ?? ""));
+      }
+      if (aCols.has("video_url") && input.videoUrl !== undefined) {
+        sets.push("video_url = ?");
+        vals.push(String(input.videoUrl ?? ""));
+      }
+      if (aCols.has("pdf_local_url") && input.pdfOnePageUrl !== undefined) {
+        sets.push("pdf_local_url = ?");
+        vals.push(String(input.pdfOnePageUrl ?? ""));
+      }
+      if (aCols.has("scene_timeline_json") && input.sceneTimeline !== undefined) {
+        sets.push("scene_timeline_json = ?");
+        vals.push(JSON.stringify(timeline));
+      }
+      if (aCols.has("key_formulas_json") && input.keyFormulasTex !== undefined) {
+        sets.push("key_formulas_json = ?");
+        vals.push(JSON.stringify(formulas));
+      }
+      if (sets.length > 0) {
+        vals.push(String(input.lessonCode).trim());
+        db.prepare(`UPDATE lesson_study_assets SET ${sets.join(", ")} WHERE lesson_code = ?`).run(...vals);
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   return {
     ok: true,
@@ -1655,6 +2203,75 @@ export function adminUpsertLessonV4Blueprint(
     lessonCode: input.lessonCode,
     validationWarnings: allErrors,
   };
+}
+
+export function adminDeleteLessonV4Blueprint(
+  db: SqliteDbLike,
+  input: { courseId: number; lessonCode: string },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  const code = String(input.lessonCode ?? "").trim();
+  if (!cid || !code) throw new Error("Thiếu mã bài học cần xóa.");
+
+  const bp: any = db
+    .prepare("SELECT id, lesson_id FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_code = ? LIMIT 1")
+    .get(cid, code);
+  db.prepare("DELETE FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_code = ?").run(cid, code);
+  if (bp?.lesson_id && Number(bp.lesson_id) > 0 && tableExists(db, "lessons")) {
+    try {
+      db.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").run(Number(bp.lesson_id), cid);
+    } catch {
+      // ignore FK constraints if attempts exist
+    }
+  }
+  return { ok: true, deletedLessonCode: code };
+}
+
+export function adminReorderLessonV4Blueprint(
+  db: SqliteDbLike,
+  input: { courseId: number; lessonCode: string; direction: "up" | "down" },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  const target: any = db
+    .prepare("SELECT id, chapter_code FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_code = ? LIMIT 1")
+    .get(cid, String(input.lessonCode ?? ""));
+  if (!target) return { ok: false };
+
+  const rows = db
+    .prepare(
+      "SELECT id, lesson_id, lesson_code, position FROM lesson_v4_blueprints WHERE course_id = ? AND chapter_code = ? ORDER BY position ASC, id ASC",
+    )
+    .all(cid, String(target.chapter_code));
+  const idx = rows.findIndex((r: any) => String(r.lesson_code) === String(input.lessonCode));
+  const swapIdx = input.direction === "up" ? idx - 1 : idx + 1;
+  if (idx < 0 || swapIdx < 0 || swapIdx >= rows.length) return { ok: true };
+
+  const posA = Number(rows[idx].position || idx + 1);
+  const posB = Number(rows[swapIdx].position || swapIdx + 1);
+  const newPosA = posA === posB ? swapIdx + 1 : posB;
+  const newPosB = posA === posB ? idx + 1 : posA;
+
+  db.prepare("UPDATE lesson_v4_blueprints SET position = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(
+    newPosA,
+    Date.now(),
+    Number(rows[idx].id),
+  );
+  db.prepare("UPDATE lesson_v4_blueprints SET position = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(
+    newPosB,
+    Date.now(),
+    Number(rows[swapIdx].id),
+  );
+  if (tableExists(db, "lessons")) {
+    if (Number(rows[idx].lesson_id) > 0) {
+      db.prepare("UPDATE lessons SET position = ? WHERE id = ?").run(newPosA, Number(rows[idx].lesson_id));
+    }
+    if (Number(rows[swapIdx].lesson_id) > 0) {
+      db.prepare("UPDATE lessons SET position = ? WHERE id = ?").run(newPosB, Number(rows[swapIdx].lesson_id));
+    }
+  }
+  return { ok: true };
 }
 
 export function adminUpsertFormulaCardV4(
@@ -1665,16 +2282,22 @@ export function adminUpsertFormulaCardV4(
     title: string;
     subtitle?: string;
     gradeScope?: string;
+    chapterTags?: string[];
     formulasTex: Array<{ label: string; tex: string; note?: string }>;
     casioTipTex?: string;
     fastTrickNote?: string;
   },
 ) {
   ensureClassroomV4SchemaAndSeed(db);
-  const combined = input.formulasTex.map((f) => `${f.label} ${f.tex} ${f.note ?? ""}`).join("\n");
+  const topicCode = String(input.topicCode ?? "").trim() || `CD_CUSTOM_${Date.now().toString().slice(-4)}`;
+  const title = String(input.title ?? "").trim();
+  if (!title) throw new Error("Tiêu đề thẻ công thức không được để trống.");
+
+  const formulas = Array.isArray(input.formulasTex) ? input.formulasTex : [];
+  const combined = formulas.map((f) => `${f.label} ${f.tex} ${f.note ?? ""}`).join("\n");
   const check = validateKnttContentAndAnswerKeyV4({
     questionType: "essay",
-    promptTex: `${input.title}\n${combined}`,
+    promptTex: `${title}\n${combined}\n${input.casioTipTex ?? ""}\n${input.fastTrickNote ?? ""}`,
     answerTex: "ok",
     hasEssayScaffold: true,
   });
@@ -1685,30 +2308,283 @@ export function adminUpsertFormulaCardV4(
   db.prepare(`
     INSERT INTO formula_handbook_v4_cards (
       topic_code, topic_number, title, subtitle, grade_scope,
-      formulas_tex_json, casio_tip_tex, fast_trick_note, is_kntt_verified, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      chapter_tags_json, formulas_tex_json, casio_tip_tex, fast_trick_note, is_kntt_verified, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     ON CONFLICT(topic_code) DO UPDATE SET
       topic_number = excluded.topic_number,
       title = excluded.title,
       subtitle = excluded.subtitle,
       grade_scope = excluded.grade_scope,
+      chapter_tags_json = excluded.chapter_tags_json,
       formulas_tex_json = excluded.formulas_tex_json,
       casio_tip_tex = excluded.casio_tip_tex,
       fast_trick_note = excluded.fast_trick_note,
       updated_at = excluded.updated_at
   `).run(
-    String(input.topicCode).trim(),
-    Number(input.topicNumber ?? 0),
-    String(input.title).trim(),
+    topicCode,
+    Number(input.topicNumber ?? 13),
+    title,
     String(input.subtitle ?? ""),
-    String(input.gradeScope ?? ""),
-    JSON.stringify(input.formulasTex),
+    String(input.gradeScope ?? "Lớp 10–11–12"),
+    JSON.stringify(input.chapterTags ?? []),
+    JSON.stringify(formulas),
     String(input.casioTipTex ?? ""),
     String(input.fastTrickNote ?? ""),
     Date.now(),
   );
 
-  return { ok: true, topicCode: input.topicCode };
+  return { ok: true, topicCode };
+}
+
+export function adminDeleteFormulaCardV4(db: SqliteDbLike, input: { topicCode: string }) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const code = String(input.topicCode ?? "").trim();
+  if (!code) throw new Error("Thiếu mã thẻ công thức.");
+  db.prepare("DELETE FROM formula_handbook_v4_cards WHERE topic_code = ?").run(code);
+  return { ok: true, deletedTopicCode: code };
+}
+
+/**
+ * Tìm & Rút/Thay câu hỏi trực tiếp từ Ngân hàng 27.717 câu ngay trong Trạm Thiết Kế Khóa Học 1–1
+ * (Hỗ trợ lọc tách biệt Lớp 10 / Lớp 11 / Lớp 12 / TN THPT / V-ACT / H-SCA / Digital SAT!).
+ */
+export function adminSearchBankQuestionsForV4Studio(
+  db: SqliteDbLike,
+  opts: {
+    grade?: string;
+    examTrack?: "all" | "sgk" | "tn_thpt" | "vact" | "hsca" | "sat";
+    questionType?: string;
+    level?: number;
+    q?: string;
+    limit?: number;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  if (!tableExists(db, "bank_questions")) return { items: [], total: 0 };
+
+  const bqCols = getCols(db, "bank_questions");
+  const hasVideos = tableExists(db, "solution_videos");
+  const where: string[] = ["1 = 1"];
+  const params: any[] = [];
+
+  if (bqCols.has("status")) {
+    where.push("COALESCE(status, 'approved') = 'approved'");
+  }
+  if (opts.grade && opts.grade !== "all") {
+    where.push("grade = ?");
+    params.push(opts.grade);
+  }
+  if (opts.questionType && opts.questionType !== "all") {
+    where.push("question_type = ?");
+    params.push(opts.questionType);
+  }
+  if (opts.level && Number(opts.level) > 0) {
+    where.push("level = ?");
+    params.push(Number(opts.level));
+  }
+  if (opts.q && opts.q.trim()) {
+    const kw = `%${opts.q.trim()}%`;
+    if (bqCols.has("tags")) {
+      where.push("(prompt_tex LIKE ? OR lesson LIKE ? OR COALESCE(tags, '') LIKE ?)");
+      params.push(kw, kw, kw);
+    } else {
+      where.push("(prompt_tex LIKE ? OR lesson LIKE ?)");
+      params.push(kw, kw);
+    }
+  }
+
+  const track = opts.examTrack ?? "all";
+  const tagExpr = bqCols.has("tags") ? "LOWER(COALESCE(tags, ''))" : "''";
+  if (track === "hsca") {
+    where.push(`(LOWER(lesson) LIKE '%h-sca%' OR LOWER(lesson) LIKE '%hsca%' OR LOWER(lesson) LIKE '%đhsp%' OR ${tagExpr} LIKE '%hsca%' OR LOWER(grade) LIKE '%h-sca%')`);
+  } else if (track === "vact") {
+    where.push(`(LOWER(lesson) LIKE '%v-act%' OR LOWER(lesson) LIKE '%vact%' OR LOWER(lesson) LIKE '%đgnl%' OR ${tagExpr} LIKE '%vact%' OR LOWER(grade) LIKE '%v-act%')`);
+  } else if (track === "sat") {
+    where.push(`(LOWER(lesson) LIKE '%sat%' OR LOWER(lesson) LIKE '%bluebook%' OR ${tagExpr} LIKE '%sat%' OR LOWER(grade) LIKE '%sat%')`);
+  } else if (track === "tn_thpt") {
+    where.push(
+      `(LOWER(grade) LIKE '%tốt nghiệp%' OR LOWER(lesson) LIKE '%tốt nghiệp%' OR LOWER(lesson) LIKE '%chủ đề%' OR ${tagExpr} LIKE '%tn27%')` +
+        ` AND LOWER(lesson) NOT LIKE '%h-sca%' AND LOWER(lesson) NOT LIKE '%hsca%' AND LOWER(lesson) NOT LIKE '%v-act%' AND ${tagExpr} NOT LIKE '%hsca%'`,
+    );
+  } else if (track === "sgk") {
+    where.push(`grade IN ('Lớp 10', 'Lớp 11', 'Lớp 12')`);
+  }
+
+  const lim = Math.min(60, Math.max(5, Number(opts.limit ?? 25)));
+  const rows = db
+    .prepare(
+      `SELECT id, grade, lesson, question_type, level, prompt_tex, options_json, answer_tex, explanation_tex
+       FROM bank_questions
+       WHERE ${where.join(" AND ")}
+       ORDER BY id DESC
+       LIMIT ?`,
+    )
+    .all(...params, lim);
+
+  const items = rows.map((r: any) => {
+    let videoUrl = "";
+    if (hasVideos) {
+      try {
+        const v: any = db
+          .prepare("SELECT video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1")
+          .get(Number(r.id));
+        if (v?.video_url) videoUrl = String(v.video_url);
+      } catch {
+        // ignore
+      }
+    }
+    let options: string[] = [];
+    try {
+      const parsed = JSON.parse(String(r.options_json || "[]"));
+      if (Array.isArray(parsed)) options = parsed.map((o) => String(o ?? ""));
+    } catch {
+      options = [];
+    }
+    let ans = String(r.answer_tex ?? "").trim();
+    if (r.question_type === "true_false" && /^[ĐS]{4}$/i.test(ans)) {
+      ans = ans.toUpperCase().split("").join(",");
+    }
+    return {
+      bankQuestionId: Number(r.id),
+      code: `BQ_${r.id}`,
+      grade: String(r.grade ?? ""),
+      lesson: String(r.lesson ?? ""),
+      questionType: String(r.question_type ?? "multiple_choice"),
+      level: Number(r.level ?? 2),
+      promptTex: String(r.prompt_tex ?? ""),
+      options,
+      answerTex: ans,
+      explanationTex: String(r.explanation_tex ?? ""),
+      videoUrl,
+    };
+  });
+
+  return { items, total: items.length };
+}
+
+/**
+ * Thao tác Quản trị Học viên 1–1 ngay trên bảng Học viên (Cấp quyền theo Email, Thu hồi, Đổi công tắc SCĐ, Reset tiến độ).
+ */
+export function adminManageStudentEnrollmentV4(
+  db: SqliteDbLike,
+  input: {
+    action: "grant" | "revoke" | "toggle_chuyen_de" | "reset_progress";
+    email?: string;
+    studentName?: string;
+    studentGrade?: string;
+    studentId?: number;
+    courseId: number;
+    includeChuyenDe?: boolean;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  if (!cid) throw new Error("Vui lòng chọn khóa học.");
+  const now = Date.now();
+
+  let sid = Number(input.studentId || 0);
+  const cleanEmail = String(input.email ?? "").trim().toLowerCase();
+
+  if (input.action === "grant") {
+    if (!cleanEmail && sid <= 0) throw new Error("Vui lòng nhập Email của học sinh để cấp quyền.");
+    if (sid <= 0 && tableExists(db, "students")) {
+      const found: any = db
+        .prepare("SELECT id FROM students WHERE LOWER(TRIM(email)) = ? LIMIT 1")
+        .get(cleanEmail);
+      if (found?.id) {
+        sid = Number(found.id);
+      } else {
+        const sCols = getCols(db, "students");
+        const names = ["name", "email", "grade"];
+        const vals: any[] = [
+          String(input.studentName || cleanEmail.split("@")[0] || "Học sinh").trim(),
+          cleanEmail,
+          String(input.studentGrade || "Lớp 12"),
+        ];
+        if (sCols.has("access_code")) {
+          names.push("access_code");
+          vals.push(`HS${Date.now().toString().slice(-6)}`);
+        }
+        if (sCols.has("created_at")) {
+          names.push("created_at");
+          vals.push(now);
+        }
+        const info = db
+          .prepare(`INSERT INTO students (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`)
+          .run(...vals);
+        sid = Number(info.lastInsertRowid);
+      }
+    }
+
+    if (sid > 0 && tableExists(db, "course_enrollments")) {
+      const exists = db
+        .prepare("SELECT id FROM course_enrollments WHERE student_id = ? AND course_id = ? LIMIT 1")
+        .get(sid, cid);
+      if (!exists) {
+        const ceCols = getCols(db, "course_enrollments");
+        const names = ["course_id", "student_id", "created_at"];
+        const vals: any[] = [cid, sid, now];
+        if (ceCols.has("enrolled_tier")) {
+          names.push("enrolled_tier");
+          vals.push("advanced");
+        }
+        db.prepare(`INSERT INTO course_enrollments (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(
+          ...vals,
+        );
+      }
+    }
+    if (cleanEmail && tableExists(db, "offline_course_email_grants")) {
+      try {
+        db.prepare(`
+          INSERT OR REPLACE INTO offline_course_email_grants (email, course_id, student_id, status, created_at)
+          VALUES (?, ?, ?, 'active', ?)
+        `).run(cleanEmail, cid, sid || null, now);
+      } catch {
+        // ignore optional columns
+      }
+    }
+    return { ok: true, action: "grant", studentId: sid, courseId: cid };
+  }
+
+  if (sid <= 0) throw new Error("Thiếu mã học sinh.");
+
+  if (input.action === "revoke") {
+    if (tableExists(db, "course_enrollments")) {
+      db.prepare("DELETE FROM course_enrollments WHERE student_id = ? AND course_id = ?").run(sid, cid);
+    }
+    if (tableExists(db, "class_memberships")) {
+      try {
+        db.prepare("DELETE FROM class_memberships WHERE student_id = ? AND course_id = ?").run(sid, cid);
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true, action: "revoke", studentId: sid, courseId: cid };
+  }
+
+  if (input.action === "toggle_chuyen_de") {
+    const sKey = `stu:${sid}`;
+    db.prepare(`
+      INSERT INTO student_course_v4_prefs (student_key, course_id, include_chuyen_de, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(student_key, course_id)
+      DO UPDATE SET include_chuyen_de = excluded.include_chuyen_de, updated_at = excluded.updated_at
+    `).run(sKey, cid, input.includeChuyenDe ? 1 : 0, now);
+    return { ok: true, action: "toggle_chuyen_de", studentId: sid, courseId: cid, includeChuyenDe: Boolean(input.includeChuyenDe) };
+  }
+
+  if (input.action === "reset_progress") {
+    const sKey = `stu:${sid}`;
+    if (tableExists(db, "student_lesson_step_progress")) {
+      db.prepare("DELETE FROM student_lesson_step_progress WHERE student_key = ? AND course_id = ?").run(sKey, cid);
+    }
+    db.prepare(
+      "UPDATE student_course_v4_prefs SET completed_sessions = 0, updated_at = ? WHERE student_key = ? AND course_id = ?",
+    ).run(now, sKey, cid);
+    return { ok: true, action: "reset_progress", studentId: sid, courseId: cid };
+  }
+
+  throw new Error("Hành động quản trị học viên không hợp lệ.");
 }
 
 export function adminGetRosterAndErrorInboxV4(
@@ -1717,37 +2593,137 @@ export function adminGetRosterAndErrorInboxV4(
 ) {
   ensureClassroomV4SchemaAndSeed(db);
   const filterCid = Number(opts?.courseId ?? 0);
+  const hasBank = tableExists(db, "bank_questions");
+  const hasLibQ = tableExists(db, "library_exam_questions");
+  const hasVideos = tableExists(db, "solution_videos");
 
-  const reports = db
+  const enrichQuestionSnapshot = (qId: number, targetKind = "bank_question") => {
+    if (!qId || qId <= 0) return null;
+    if (targetKind !== "library_question" && hasBank) {
+      const q: any = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(qId);
+      if (q) {
+        let videoUrl = "";
+        if (hasVideos) {
+          try {
+            const v: any = db
+              .prepare("SELECT video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1")
+              .get(qId);
+            if (v?.video_url) videoUrl = String(v.video_url);
+          } catch {}
+        }
+        return {
+          questionType: String(q.question_type ?? "multiple_choice"),
+          promptTex: String(q.prompt_tex ?? ""),
+          options: safeJson<string[]>(q.options_json, []),
+          answerTex: String(q.answer_tex ?? ""),
+          explanationTex: String(q.explanation_tex ?? ""),
+          videoUrl,
+        };
+      }
+    }
+    if (hasLibQ) {
+      try {
+        const lq: any = db.prepare("SELECT * FROM library_exam_questions WHERE id = ? LIMIT 1").get(qId);
+        if (lq) {
+          return {
+            questionType: String(lq.question_type ?? "multiple_choice"),
+            promptTex: String(lq.prompt_tex ?? ""),
+            options: safeJson<string[]>(lq.options_json ?? lq.options, []),
+            answerTex: String(lq.answer_tex ?? ""),
+            explanationTex: String(lq.explanation_tex ?? ""),
+            videoUrl: "",
+          };
+        }
+      } catch {}
+    }
+    return null;
+  };
+
+  const v4Reports = db
     .prepare(
       opts?.errorStatus && opts.errorStatus !== "all"
         ? "SELECT * FROM question_error_reports_v4 WHERE status = ? ORDER BY created_at DESC LIMIT 100"
         : "SELECT * FROM question_error_reports_v4 ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC LIMIT 100",
     )
     .all(...(opts?.errorStatus && opts.errorStatus !== "all" ? [opts.errorStatus] : []))
-    .map((r: any) => ({
-      id: Number(r.id),
-      studentId: r.student_id ? Number(r.student_id) : null,
-      studentEmail: String(r.student_email ?? ""),
-      courseId: Number(r.course_id ?? 0),
-      lessonId: Number(r.lesson_id ?? 0),
-      questionId: Number(r.question_id ?? 0),
-      questionCode: String(r.question_code ?? ""),
-      questionSource: String(r.question_source ?? ""),
-      reasonCode: String(r.reason_code ?? ""),
-      note: String(r.note ?? ""),
-      promptSnapshotTex: String(r.prompt_snapshot_tex ?? ""),
-      status: String(r.status ?? "open"),
-      adminReply: String(r.admin_reply ?? ""),
-      createdAt: Number(r.created_at ?? 0),
-      resolvedAt: Number(r.resolved_at ?? 0),
-    }));
+    .map((r: any) => {
+      const qId = Number(r.question_id ?? 0);
+      const liveQ = enrichQuestionSnapshot(qId, "bank_question");
+      return {
+        id: Number(r.id),
+        sourceTable: "v4" as const,
+        targetKind: "bank_question",
+        studentId: r.student_id ? Number(r.student_id) : null,
+        studentEmail: String(r.student_email ?? ""),
+        courseId: Number(r.course_id ?? 0),
+        lessonId: Number(r.lesson_id ?? 0),
+        questionId: qId,
+        questionCode: String(r.question_code ?? ""),
+        questionSource: String(r.question_source ?? ""),
+        reasonCode: String(r.reason_code ?? ""),
+        note: String(r.note ?? ""),
+        promptSnapshotTex: liveQ?.promptTex || String(r.prompt_snapshot_tex ?? ""),
+        liveQuestion: liveQ,
+        status: String(r.status ?? "open"),
+        adminReply: String(r.admin_reply ?? ""),
+        createdAt: Number(r.created_at ?? 0),
+        resolvedAt: Number(r.resolved_at ?? 0),
+      };
+    });
+
+  // Hợp nhất cả hộp thư `student_feedback_reports` (mục 📩 Góp ý & Báo lỗi cũ) vào chung 1 hộp thư duy nhất!
+  const legacyReports: any[] = [];
+  if (tableExists(db, "student_feedback_reports")) {
+    try {
+      const fRows = db
+        .prepare("SELECT * FROM student_feedback_reports ORDER BY created_at DESC LIMIT 60")
+        .all();
+      for (const fr of fRows) {
+        const rawSt = String(fr.status ?? "open");
+        const mappedSt = rawSt === "new" || rawSt === "open" ? "open" : rawSt;
+        if (opts?.errorStatus && opts.errorStatus !== "all" && mappedSt !== opts.errorStatus) continue;
+        const tKind = String(fr.target_kind ?? "general");
+        const tId = Number(fr.target_id ?? 0);
+        const liveQ =
+          tKind === "bank_question" || tKind === "library_question" ? enrichQuestionSnapshot(tId, tKind) : null;
+        legacyReports.push({
+          id: Number(fr.id),
+          sourceTable: "feedback" as const,
+          targetKind: tKind,
+          studentId: fr.student_id ? Number(fr.student_id) : null,
+          studentEmail: String(fr.student_name ?? fr.student_email ?? "Học sinh"),
+          courseId: 0,
+          lessonId: 0,
+          questionId: tId,
+          questionCode: String(fr.target_label ?? (tId ? `#${tId}` : "Góp ý chung")),
+          questionSource: tKind,
+          reasonCode: String(fr.category ?? tKind),
+          note: String(fr.message ?? fr.note ?? ""),
+          promptSnapshotTex: liveQ?.promptTex || String(fr.context_excerpt ?? ""),
+          liveQuestion: liveQ,
+          status: mappedSt,
+          adminReply: String(fr.teacher_note ?? fr.admin_reply ?? ""),
+          createdAt: Number(fr.created_at ?? 0),
+          resolvedAt: Number(fr.resolved_at ?? 0),
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const reports = [...v4Reports, ...legacyReports].sort((a, b) => {
+    const aOpen = a.status === "open" ? 0 : 1;
+    const bOpen = b.status === "open" ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    return Number(b.createdAt) - Number(a.createdAt);
+  });
 
   const roster: any[] = [];
   if (tableExists(db, "course_enrollments") && tableExists(db, "students") && tableExists(db, "courses")) {
     const rows = db
       .prepare(`
-        SELECT ce.course_id, ce.student_id, ce.created_at AS enrolled_at,
+        SELECT ce.id AS enrollment_id, ce.course_id, ce.student_id, ce.created_at AS enrolled_at,
                s.name AS student_name, s.email AS student_email, s.grade AS student_grade,
                c.title AS course_title
         FROM course_enrollments ce
@@ -1787,6 +2763,7 @@ export function adminGetRosterAndErrorInboxV4(
       if (opts?.onlyLateGte3 && missedSessions < 3) continue;
 
       roster.push({
+        enrollmentId: Number(row.enrollment_id ?? 0),
         studentId: Number(row.student_id),
         studentName: String(row.student_name ?? "Học sinh"),
         studentEmail: String(row.student_email ?? ""),
@@ -1817,58 +2794,170 @@ export function adminResolveQuestionErrorReportV4(
   db: SqliteDbLike,
   input: {
     reportId: number;
+    sourceTable?: "v4" | "feedback";
     status: "fixed" | "dismissed";
     adminReply?: string;
     updatedPromptTex?: string;
+    updatedOptions?: string[];
     updatedAnswerTex?: string;
     updatedExplanationTex?: string;
+    updatedVideoUrl?: string;
   },
 ) {
   ensureClassroomV4SchemaAndSeed(db);
-  const report = db
-    .prepare("SELECT * FROM question_error_reports_v4 WHERE id = ? LIMIT 1")
-    .get(Number(input.reportId));
-  if (!report) throw new Error("Không tìm thấy báo lỗi câu hỏi này.");
+  const srcTable = input.sourceTable ?? "v4";
 
-  // Nếu Admin sửa trực tiếp nội dung/đáp án câu hỏi trong bank_questions thì kiểm duyệt KNTT & cập nhật luôn 1 chạm!
-  if (
-    Number(report.question_id) > 0 &&
-    tableExists(db, "bank_questions") &&
-    (input.updatedPromptTex !== undefined || input.updatedAnswerTex !== undefined || input.updatedExplanationTex !== undefined)
-  ) {
-    const qRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(Number(report.question_id));
-    if (qRow) {
-      const nextPrompt = input.updatedPromptTex !== undefined ? String(input.updatedPromptTex) : String(qRow.prompt_tex ?? "");
-      const nextAns = input.updatedAnswerTex !== undefined ? String(input.updatedAnswerTex) : String(qRow.answer_tex ?? "");
-      const nextExp = input.updatedExplanationTex !== undefined ? String(input.updatedExplanationTex) : String(qRow.explanation_tex ?? "");
-      const opts = safeJson<string[]>(qRow.options_json, []);
-      const check = validateKnttContentAndAnswerKeyV4({
-        questionType: String(qRow.question_type ?? "multiple_choice"),
-        promptTex: nextPrompt,
-        options: opts,
-        answerTex: nextAns,
-        explanationTex: nextExp,
-        hasEssayScaffold: true,
-      });
-      if (!check.ok) {
-        throw new Error(`Không thể lưu bản sửa câu hỏi do vi phạm chuẩn KNTT: ${check.errors.join(" | ")}`);
+  let targetQuestionId = 0;
+  let targetKind = "bank_question";
+
+  if (srcTable === "feedback" && tableExists(db, "student_feedback_reports")) {
+    const fRep: any = db
+      .prepare("SELECT * FROM student_feedback_reports WHERE id = ? LIMIT 1")
+      .get(Number(input.reportId));
+    if (!fRep) throw new Error("Không tìm thấy góp ý / báo lỗi này.");
+    targetQuestionId = Number(fRep.target_id ?? 0);
+    targetKind = String(fRep.target_kind ?? "general");
+  } else {
+    const report: any = db
+      .prepare("SELECT * FROM question_error_reports_v4 WHERE id = ? LIMIT 1")
+      .get(Number(input.reportId));
+    if (!report) throw new Error("Không tìm thấy báo lỗi câu hỏi này.");
+    targetQuestionId = Number(report.question_id ?? 0);
+  }
+
+  const hasEdits =
+    input.updatedPromptTex !== undefined ||
+    input.updatedOptions !== undefined ||
+    input.updatedAnswerTex !== undefined ||
+    input.updatedExplanationTex !== undefined ||
+    input.updatedVideoUrl !== undefined;
+
+  if (targetQuestionId > 0 && hasEdits) {
+    if (targetKind !== "library_question" && tableExists(db, "bank_questions")) {
+      const qRow: any = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(targetQuestionId);
+      if (qRow) {
+        const nextPrompt = input.updatedPromptTex !== undefined ? String(input.updatedPromptTex) : String(qRow.prompt_tex ?? "");
+        const nextOpts = Array.isArray(input.updatedOptions)
+          ? input.updatedOptions.map((o) => String(o ?? ""))
+          : safeJson<string[]>(qRow.options_json, []);
+        const nextAns = input.updatedAnswerTex !== undefined ? String(input.updatedAnswerTex) : String(qRow.answer_tex ?? "");
+        const nextExp = input.updatedExplanationTex !== undefined ? String(input.updatedExplanationTex) : String(qRow.explanation_tex ?? "");
+        const check = validateKnttContentAndAnswerKeyV4({
+          questionType: String(qRow.question_type ?? "multiple_choice"),
+          promptTex: nextPrompt,
+          options: nextOpts,
+          answerTex: nextAns,
+          explanationTex: nextExp,
+          hasEssayScaffold: true,
+        });
+        if (!check.ok) {
+          throw new Error(`Không thể lưu bản sửa câu hỏi do vi phạm chuẩn KNTT: ${check.errors.join(" | ")}`);
+        }
+        db.prepare(
+          "UPDATE bank_questions SET prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE id = ?",
+        ).run(nextPrompt, JSON.stringify(nextOpts), nextAns, nextExp, targetQuestionId);
+
+        // Đồng bộ luôn sang library_exam_questions & lesson_v4_blueprints nếu câu hỏi này đang được dùng trong Đề hoặc Bài học!
+        if (tableExists(db, "library_exam_questions")) {
+          try {
+            const lqCols = getCols(db, "library_exam_questions");
+            if (lqCols.has("bank_question_id")) {
+              const optCol = lqCols.has("options_json") ? "options_json" : "options";
+              db.prepare(
+                `UPDATE library_exam_questions SET prompt_tex = ?, ${optCol} = ?, answer_tex = ?, explanation_tex = ? WHERE bank_question_id = ?`,
+              ).run(nextPrompt, JSON.stringify(nextOpts), nextAns, nextExp, targetQuestionId);
+            }
+          } catch {}
+        }
+
+        try {
+          const bpHits = db
+            .prepare("SELECT id, mandatory_pack_json FROM lesson_v4_blueprints WHERE mandatory_pack_json LIKE ?")
+            .all(`%${targetQuestionId}%`);
+          for (const bp of bpHits) {
+            const pack = safeJson<any[]>(bp.mandatory_pack_json, []);
+            let changed = false;
+            const nextPack = pack.map((pq) => {
+              if (Number(pq.bankQuestionId) === targetQuestionId) {
+                changed = true;
+                return {
+                  ...pq,
+                  promptTex: nextPrompt,
+                  options: nextOpts,
+                  answerTex: nextAns,
+                  explanationTex: nextExp,
+                  ...(input.updatedVideoUrl !== undefined ? { videoUrl: input.updatedVideoUrl } : {}),
+                };
+              }
+              return pq;
+            });
+            if (changed) {
+              db.prepare("UPDATE lesson_v4_blueprints SET mandatory_pack_json = ?, updated_at = ? WHERE id = ?").run(
+                JSON.stringify(nextPack),
+                Date.now(),
+                Number(bp.id),
+              );
+            }
+          }
+        } catch {}
+
+        if (input.updatedVideoUrl && input.updatedVideoUrl.trim() && tableExists(db, "solution_videos")) {
+          try {
+            const exVid: any = db
+              .prepare("SELECT id FROM solution_videos WHERE bank_question_id = ? LIMIT 1")
+              .get(targetQuestionId);
+            if (exVid?.id) {
+              db.prepare("UPDATE solution_videos SET video_url = ? WHERE id = ?").run(
+                input.updatedVideoUrl.trim(),
+                Number(exVid.id),
+              );
+            }
+          } catch {}
+        }
       }
-      db.prepare(
-        "UPDATE bank_questions SET prompt_tex = ?, answer_tex = ?, explanation_tex = ? WHERE id = ?",
-      ).run(nextPrompt, nextAns, nextExp, Number(report.question_id));
+    } else if (targetKind === "library_question" && tableExists(db, "library_exam_questions")) {
+      try {
+        const lqCols = getCols(db, "library_exam_questions");
+        const optCol = lqCols.has("options_json") ? "options_json" : "options";
+        const lq: any = db.prepare("SELECT * FROM library_exam_questions WHERE id = ? LIMIT 1").get(targetQuestionId);
+        if (lq) {
+          const nextPrompt = input.updatedPromptTex !== undefined ? String(input.updatedPromptTex) : String(lq.prompt_tex ?? "");
+          const nextOpts = Array.isArray(input.updatedOptions)
+            ? input.updatedOptions
+            : safeJson<string[]>(lq[optCol], []);
+          const nextAns = input.updatedAnswerTex !== undefined ? String(input.updatedAnswerTex) : String(lq.answer_tex ?? "");
+          const nextExp = input.updatedExplanationTex !== undefined ? String(input.updatedExplanationTex) : String(lq.explanation_tex ?? "");
+          db.prepare(
+            `UPDATE library_exam_questions SET prompt_tex = ?, ${optCol} = ?, answer_tex = ?, explanation_tex = ? WHERE id = ?`,
+          ).run(nextPrompt, JSON.stringify(nextOpts), nextAns, nextExp, targetQuestionId);
+        }
+      } catch {}
     }
   }
 
-  db.prepare(`
-    UPDATE question_error_reports_v4
-    SET status = ?, admin_reply = ?, resolved_at = ?
-    WHERE id = ?
-  `).run(
-    input.status,
-    String(input.adminReply ?? "Đã kiểm tra và cập nhật chuẩn xác."),
-    Date.now(),
-    Number(input.reportId),
-  );
+  const replyMsg = String(input.adminReply ?? "Đã kiểm tra và cập nhật chuẩn xác.");
+  const now = Date.now();
+
+  if (srcTable === "feedback" && tableExists(db, "student_feedback_reports")) {
+    const fCols = getCols(db, "student_feedback_reports");
+    const nextStatus = input.status === "fixed" ? "resolved" : "dismissed";
+    if (fCols.has("teacher_note") && fCols.has("resolved_at")) {
+      db.prepare("UPDATE student_feedback_reports SET status = ?, teacher_note = ?, resolved_at = ? WHERE id = ?").run(
+        nextStatus,
+        replyMsg,
+        now,
+        Number(input.reportId),
+      );
+    } else {
+      db.prepare("UPDATE student_feedback_reports SET status = ? WHERE id = ?").run(nextStatus, Number(input.reportId));
+    }
+  } else {
+    db.prepare(`
+      UPDATE question_error_reports_v4
+      SET status = ?, admin_reply = ?, resolved_at = ?
+      WHERE id = ?
+    `).run(input.status, replyMsg, now, Number(input.reportId));
+  }
 
   return { ok: true, reportId: Number(input.reportId), status: input.status };
 }

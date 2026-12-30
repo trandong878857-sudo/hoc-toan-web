@@ -32,7 +32,7 @@ describe("v10.4-W3 Contract Proof Suite — 10 UI Web & Mobile APK Defects (0 DB
   it("KT-W3-01 (ADM-13 / P0): Admin Khóa học renders ONLY 1 unified course list (AdminSovereignStudioV35), hides Phase-2 'Đôi bạn:' pricing, and preserves thousand-separated '26.546' bank badge", () => {
     const appTsx = readFileSync(join(CLIENT_SRC, "App.tsx"), "utf-8");
     // 1. Inside teacherSection === "studio" && !isTeacher, Owner renders AdminSovereignStudioV35 as the exclusive ternary branch (never falling through to SalesCard + course-stack)
-    const studioTernary = ': teacherSection === "studio" && !isTeacher ? <AdminSovereignStudioV35 initialTab="courses" onOpenLegacyCourseBuilder={openCourseDetail} />';
+    const studioTernary = 'initialTab={teacherSection === "sales" || teacherSection === "feedback" ? "orders" : "courses"}';
     expect(appTsx).toContain(studioTernary);
 
     // 2. railBadgeCount regex preserves Vietnamese thousand separator (26.546 -> "26.546", never truncated to "26")

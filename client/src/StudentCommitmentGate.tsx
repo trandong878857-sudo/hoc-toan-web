@@ -285,6 +285,8 @@ export function BlueprintCaptureModal({
               <option value="GK2">Giữa học kỳ II</option>
               <option value="HK2">Cuối học kỳ II</option>
               <option value="THPT">Thi thử Tốt nghiệp THPT</option>
+              <option value="VACT">Đánh giá năng lực V-ACT</option>
+              <option value="HSCA">ĐGNL chuyên biệt (H-SCA)</option>
             </select>
           </label>
           <label className="field">
@@ -664,6 +666,8 @@ export function StudentCommitmentGate({
                 {[
                   { id: "tn", label: "Tốt nghiệp THPT" },
                   { id: "vact", label: "Đánh giá năng lực V-ACT" },
+                  { id: "hsca", label: "ĐGNL chuyên biệt H-SCA (ĐHSP)" },
+                  { id: "sat", label: "Digital SAT Math" },
                 ].map((opt) => {
                   const active = interests.includes(opt.id);
                   return (

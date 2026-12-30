@@ -25,6 +25,16 @@ const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-V
 // ============================================================================
 // 1. THANH ĐỈNH 48PX FOCUS MODE + 1 NÚT VIỆC CẦN LÀM TIẾP THEO + CÔNG TẮC CHUYÊN ĐỀ
 // ============================================================================
+function splitCompoundFormulaTexForDrawer(rawTex: string): string[] {
+  const clean = String(rawTex ?? "").trim();
+  if (!clean) return [];
+  const parts = clean
+    .split(/;\s*\\q?quad\s*/g)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts : [clean];
+}
+
 export function FocusModeTopBarV4({
   courseTitle,
   lessonTitle,
@@ -35,6 +45,8 @@ export function FocusModeTopBarV4({
   onToggleSyllabus,
   onOpenFormulaDrawer,
   onExitFocusMode,
+  onRequestUnlockCourse,
+  isFreeTrialFirstLesson,
   tripwireWalletCreditVnd,
   v4Data,
   courseId,
@@ -51,6 +63,8 @@ export function FocusModeTopBarV4({
   onToggleSyllabus: () => void;
   onOpenFormulaDrawer: () => void;
   onExitFocusMode?: () => void;
+  onRequestUnlockCourse?: () => void;
+  isFreeTrialFirstLesson?: boolean;
   tripwireWalletCreditVnd?: number;
   v4Data?: any;
   courseId: number;
@@ -78,25 +92,41 @@ export function FocusModeTopBarV4({
     }
   };
 
+  const compactNextLabel =
+    activeStep === 1
+      ? "Bước 2: Lý thuyết"
+      : activeStep === 2
+        ? "Bước 3: Bài tập"
+        : activeStep === 3
+          ? "Bước 4: Tổng kết"
+          : nextActionLabel.startsWith("Qua bài kế:")
+            ? "Bài kế tiếp"
+            : "Ôn bài tập";
+
   return (
-    <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
+    <div style={{ display: "grid", gap: 6, marginBottom: 8, minWidth: 0, maxWidth: "100%" }}>
       <header
         aria-label="Thanh điều hướng Focus Mode 48px"
         style={{
+          height: 48,
           minHeight: 48,
-          padding: "6px 12px",
+          maxHeight: 48,
+          padding: "0 10px",
           borderRadius: 12,
           background: "#0f241d",
           color: "#f8fafc",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 10,
-          flexWrap: "wrap",
+          gap: 8,
+          flexWrap: "nowrap",
+          overflowX: "auto",
+          overflowY: "hidden",
+          boxSizing: "border-box",
           boxShadow: "0 4px 14px rgba(15, 36, 29, 0.16)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: "1 1 240px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: "1 1 auto" }}>
           {onExitFocusMode ? (
             <button
               type="button"
@@ -106,14 +136,15 @@ export function FocusModeTopBarV4({
                 color: "#fff",
                 border: "1px solid rgba(255,255,255,0.22)",
                 borderRadius: 8,
-                padding: "5px 10px",
-                fontSize: 12.5,
+                padding: "4px 9px",
+                fontSize: 12,
                 fontWeight: 700,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
+                flexShrink: 0,
               }}
             >
-              ← Sảnh lớp
+              ← Sảnh
             </button>
           ) : null}
           <button
@@ -124,48 +155,79 @@ export function FocusModeTopBarV4({
               color: syllabusOpen ? "#052e16" : "#fff",
               border: "1px solid rgba(255,255,255,0.2)",
               borderRadius: 8,
-              padding: "5px 10px",
-              fontSize: 12.5,
+              padding: "4px 9px",
+              fontSize: 12,
               fontWeight: 800,
               cursor: "pointer",
               whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
-            ☰ {syllabusOpen ? "Ẩn mục lục" : "Mục lục bài"}
+            ☰ {syllabusOpen ? "Ẩn mục lục" : "Mục lục"}
           </button>
-          <div style={{ minWidth: 0, overflow: "hidden" }}>
-            <div
-              style={{
-                fontSize: 13.5,
-                fontWeight: 800,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-              title={`${courseTitle} · ${lessonTitle}`}
-            >
-              {lessonTitle || courseTitle}
-            </div>
-            <div style={{ fontSize: 11, color: "#a7f3d0" }}>
-              Bước {activeStep}/4 · {v4Data?.weeklyScheduleLabel || "Nhịp 3 buổi/tuần"}
-            </div>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 800,
+              color: "#a7f3d0",
+              background: "rgba(16,185,129,0.18)",
+              padding: "3px 7px",
+              borderRadius: 999,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
+            B{activeStep}/4
+          </span>
+          <div
+            style={{
+              minWidth: 90,
+              fontSize: 13,
+              fontWeight: 800,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+            title={`${courseTitle} · ${lessonTitle}`}
+          >
+            {lessonTitle || courseTitle}
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
           {tripwireWalletCreditVnd && tripwireWalletCreditVnd > 0 ? (
             <span
               style={{
                 background: "#fef3c7",
                 color: "#92400e",
                 borderRadius: 999,
-                padding: "4px 10px",
-                fontSize: 11.5,
+                padding: "3px 8px",
+                fontSize: 11,
                 fontWeight: 800,
+                whiteSpace: "nowrap",
               }}
             >
-              Ví nâng cấp: -{fmtVnd(tripwireWalletCreditVnd)}
+              Ví: -{fmtVnd(tripwireWalletCreditVnd)}
             </span>
+          ) : null}
+          {isFreeTrialFirstLesson && onRequestUnlockCourse ? (
+            <button
+              type="button"
+              onClick={onRequestUnlockCourse}
+              style={{
+                background: "#fef3c7",
+                color: "#92400e",
+                border: "1px solid #fcd34d",
+                borderRadius: 8,
+                padding: "4px 9px",
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              🔓 Mở trọn khóa
+            </button>
           ) : null}
           <button
             type="button"
@@ -175,32 +237,33 @@ export function FocusModeTopBarV4({
               color: "#065f46",
               border: "1px solid #6ee7b7",
               borderRadius: 8,
-              padding: "5px 10px",
-              fontSize: 12.5,
+              padding: "4px 9px",
+              fontSize: 12,
               fontWeight: 800,
               cursor: "pointer",
               whiteSpace: "nowrap",
             }}
           >
-            📐 Sổ tay Công thức
+            📐 Sổ tay
           </button>
           <CasioOpenButton compact label="Casio" />
           <button
             type="button"
             onClick={onTriggerNextAction}
+            title={nextActionLabel}
             style={{
               background: "#10b981",
               color: "#052e16",
               border: "none",
               borderRadius: 8,
-              padding: "6px 12px",
-              fontSize: 12.5,
+              padding: "5px 10px",
+              fontSize: 12,
               fontWeight: 800,
               cursor: "pointer",
               whiteSpace: "nowrap",
             }}
           >
-            {nextActionLabel} →
+            {compactNextLabel} →
           </button>
         </div>
       </header>
@@ -401,7 +464,7 @@ export function FormulaHandbookDrawerV4({
                 {card.subtitle ? <small style={{ color: "#64748b" }}>{card.subtitle}</small> : null}
               </div>
 
-              <div style={{ display: "grid", gap: 8 }}>
+              <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
                 {(card.formulasTex ?? []).map((f: any, idx: number) => (
                   <div
                     key={idx}
@@ -410,12 +473,19 @@ export function FormulaHandbookDrawerV4({
                       borderRadius: 10,
                       background: "#f8fafc",
                       border: "1px solid #e2e8f0",
+                      minWidth: 0,
+                      maxWidth: "100%",
+                      overflowX: "auto",
                     }}
                   >
                     <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
                       {f.label}
                     </div>
-                    <MathText>{`$$${f.tex}$$`}</MathText>
+                    {splitCompoundFormulaTexForDrawer(String(f.tex ?? "")).map((subTex, sIdx) => (
+                      <div key={sIdx} style={{ maxWidth: "100%", overflowX: "auto" }}>
+                        <MathText>{subTex.includes("$") ? subTex : `$$${subTex}$$`}</MathText>
+                      </div>
+                    ))}
                     {f.note ? (
                       <div style={{ fontSize: 11.5, color: "#047857", marginTop: 4 }}>💡 {f.note}</div>
                     ) : null}

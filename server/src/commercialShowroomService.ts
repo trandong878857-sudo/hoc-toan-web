@@ -1,3 +1,4 @@
+import { remediateHscaExamTaxonomyV41 } from "./classroomV4KnttHydrator";
 // Phân hệ Thương mại Giai đoạn 1–2–3 cho Học Gì Học Đi (hocgihocdi.online):
 // - Kiến trúc Gói Đề Thực Chiến 10+10 nối ExamLink + Video chọn lọc từng câu + Kế thừa video sang Đề Song Sinh đổi số 1-1
 // - Khóa Học Ghi Sẵn 2 Tầng: Cơ bản SGK (249k) -> Chuyển gói bù chênh lệch (+150k trong 14 ngày / +179k sau 14 ngày) lên Nâng cao (+SBT) giữ 100% tiến độ
@@ -60,7 +61,7 @@ export type TargetSegment =
   | "sgk_12";
 export type StorefrontShelf = "none" | "tripwire" | "exam_10_10" | "sgk_sbt";
 export type CourseTier = "basic" | "advanced";
-export type ExamFlavor = "tn_thpt" | "dgnl" | "sat_math";
+export type ExamFlavor = "tn_thpt" | "dgnl" | "hsca" | "sat_math";
 export type StudentLearningMode = "roadmap" | "exam_only";
 
 type AnyDrizzleDb = {
@@ -159,6 +160,8 @@ export function verifySolutionVideoStreamSignature(opts: {
 }
 
 export function ensureCommercialShowroomSchema(db: unknown): void {
+  const rawSq = (db as any)?.$client ?? (db as any)?.session?.client;
+  if (rawSq && typeof rawSq.prepare === 'function') { try { remediateHscaExamTaxonomyV41(rawSq); } catch {} }
   if (!db || typeof db !== "object") return;
   if (initializedShowroomDbs.has(db)) return;
   const d = db as AnyDrizzleDb;

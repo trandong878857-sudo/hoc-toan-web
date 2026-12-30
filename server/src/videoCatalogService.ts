@@ -14,7 +14,7 @@ import {
 } from "./casioSkillsService";
 import { getStudentPlusSettings, getStudentPlusStatus } from "./studentPlusService";
 
-export type VideoCatalogKindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact";
+export type VideoCatalogKindFilter = "all" | "solution" | "lesson" | "casio" | "exam_prep" | "vact" | "hsca" | "sat";
 export type VideoCatalogGradeFilter = "all" | "10" | "11" | "12" | "unassigned";
 export type VideoCatalogVisibilityScope = "all" | "public" | "private";
 export type VideoCatalogDurationBucket = "all" | "short" | "medium" | "long" | "xlong" | "unknown";
@@ -63,7 +63,7 @@ export interface VideoCatalogItem {
   cardKind: "solution_video" | "course_lesson" | "casio_twin";
   id: number;
   title: string;
-  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact";
+  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact" | "hsca" | "sat";
   grade: "10" | "11" | "12" | "unassigned";
   gradeLabel: string;
   chapterTitle: string;
@@ -200,23 +200,45 @@ function normalizeSolutionVideoKindInternal(
   track?: string | null,
   bankLessonId?: number | null,
   bankQuestionId?: number | null,
-): "solution" | "lesson" | "exam_prep" | "vact" {
+  title?: string | null,
+): "solution" | "lesson" | "exam_prep" | "vact" | "hsca" | "sat" {
   const k = String(rawKind ?? "").trim().toLowerCase();
-  if (k === "solution" || k === "lesson" || k === "exam_prep" || k === "vact") return k;
   const t = String(track ?? "").trim().toLowerCase();
-  if (t.startsWith("vact") || t.includes("v-act") || t.includes("dgnl") || k === "dgnl" || k === "v-act") {
+  const ttl = String(title ?? "").trim().toLowerCase();
+  // Ưu tiên kiểm tra H-SCA và Digital SAT TRƯỚC để không bị gộp nhầm vào exam_prep (TN THPT) hay dgnl (V-ACT)
+  if (
+    k === "hsca" ||
+    k === "h-sca" ||
+    t.startsWith("hsca") ||
+    t.includes("h-sca") ||
+    t.includes("dhsp") ||
+    t.includes("đhsp") ||
+    /h[\s\-_]*sca|đhsp/.test(ttl)
+  ) {
+    return "hsca";
+  }
+  if (
+    k === "sat" ||
+    k === "sat_math" ||
+    t.startsWith("sat") ||
+    t.includes("digital sat") ||
+    /digital\s*sat|sat\s*math/.test(ttl)
+  ) {
+    return "sat";
+  }
+  if (k === "vact" || t.startsWith("vact") || t.includes("v-act") || t.includes("dgnl") || k === "dgnl" || k === "v-act") {
     return "vact";
   }
   if (
+    k === "exam_prep" ||
     t.startsWith("hk1") ||
     t.startsWith("hk2") ||
     t.startsWith("thpt") ||
-    t.startsWith("hsca") ||
-    t.startsWith("sat") ||
     k === "luyen_de"
   ) {
     return "exam_prep";
   }
+  if (k === "solution" || k === "lesson") return k;
   if (
     (bankLessonId != null && bankQuestionId == null) ||
     t.startsWith("kntt") ||
@@ -315,15 +337,15 @@ function gradeLabelOf(g: "10" | "11" | "12" | "unassigned"): string {
 
 function extractCanonicalExamTrack(
   cardKind: "solution_video" | "course_lesson" | "casio_twin",
-  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact",
+  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact" | "hsca" | "sat",
   track: string,
   title: string,
 ): string {
   if (cardKind === "casio_twin" || kind === "casio") return "Casio";
   const combined = stripDiacriticsLower(`${track} ${title}`);
+  if (kind === "hsca" || /\b(h-?sca|chuyen biet|dhsp)\b/.test(combined)) return "H-SCA";
+  if (kind === "sat" || /\b(digital sat|sat math|sat)\b/.test(combined)) return "Digital SAT";
   if (kind === "vact" || /\b(v-?act|dgnl)\b/.test(combined)) return "V-ACT";
-  if (/\b(h-?sca|chuyen biet)\b/.test(combined)) return "H-SCA";
-  if (/\b(digital sat|sat math|sat)\b/.test(combined)) return "Digital SAT";
   if (
     kind === "exam_prep" ||
     /\b(tn thpt|tot nghiep|thi thu thpt|thpt|hk1|hk2|gk1|gk2)\b/.test(combined)
@@ -350,7 +372,7 @@ interface LightweightCatalogEntry {
   cardKind: "solution_video" | "course_lesson" | "casio_twin";
   id: number;
   title: string;
-  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact";
+  kind: "solution" | "lesson" | "casio" | "exam_prep" | "vact" | "hsca" | "sat";
   grade: "10" | "11" | "12" | "unassigned";
   chapterTitle: string;
   chapterKey: string;
@@ -1223,7 +1245,7 @@ export function getVideoCatalogFacetsDb(
 
   // 1) Kind facet (bỏ lọc kind)
   const forKind = bundle.entries.filter((e) => matchesFilters(e, args, "kind", isStaff));
-  const kindCounts: Record<string, number> = { all: forKind.length, solution: 0, lesson: 0, casio: 0, exam_prep: 0, vact: 0 };
+  const kindCounts: Record<string, number> = { all: forKind.length, solution: 0, lesson: 0, casio: 0, exam_prep: 0, vact: 0, hsca: 0, sat: 0 };
   for (const e of forKind) {
     kindCounts[e.kind] = (kindCounts[e.kind] ?? 0) + 1;
   }
@@ -1326,6 +1348,8 @@ export function getVideoCatalogFacetsDb(
       { value: "lesson", label: "📘 Bài học chuyên đề", count: kindCounts.lesson! },
       { value: "exam_prep", label: "🎯 Luyện đề TN THPT", count: kindCounts.exam_prep! },
       { value: "vact", label: "⚡ ĐGNL V-ACT", count: kindCounts.vact! },
+      { value: "hsca", label: "🏛️ ĐGNL H-SCA", count: kindCounts.hsca! },
+      { value: "sat", label: "🌐 Digital SAT", count: kindCounts.sat! },
     ],
     grades: [
       { value: "all", label: "Tất cả khối", count: gradeCounts.all! },

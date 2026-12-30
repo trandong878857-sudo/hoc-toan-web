@@ -396,7 +396,7 @@ export const solutionVideos = sqliteTable("solution_videos", {
   title: text("title").notNull(),
   // Loại video: chữa một bài toán cụ thể, nội dung bài học, luyện thi tốt
   // nghiệp hoặc liên quan kỳ thi V-ACT. Video cũ mặc định là bài giải.
-  kind: text("kind", { enum: ["solution", "lesson", "exam_prep", "vact"] }).notNull().default("solution"),
+  kind: text("kind", { enum: ["solution", "lesson", "exam_prep", "vact", "hsca", "sat"] }).notNull().default("solution"),
   // Chương trình / phạm vi của video khi không gắn một bài học cụ thể
   // (ví dụ "Lớp 10", "Luyện thi tốt nghiệp", "V-ACT") — chữ tự do.
   track: text("track").notNull().default(""),

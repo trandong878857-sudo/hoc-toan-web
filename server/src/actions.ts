@@ -367,9 +367,50 @@ import {
   generateDynamicScaffoldEssayBySeedV4,
   getClassroomTwoZoneLobbyV4,
   getCourseV4StudyPayload,
+  getStoreSafePaymentConfigV4,
   reportQuestionErrorV4,
   toggleStudentChuyenDePrefV4,
 } from "./classroomV4Service";
+
+function resolveReturningStudentCoursePricingV41(
+  db: any,
+  opts: {
+    studentId?: number | null;
+    basePriceVnd: number;
+    productKind?: string | null;
+    alreadyEnrolledInThisCourse?: boolean;
+  },
+): { effectivePriceVnd: number; originalPriceVnd?: number; returningDiscountPct?: number } {
+  const base = Number(opts.basePriceVnd ?? 0);
+  if (
+    !opts.studentId ||
+    base <= 0 ||
+    opts.alreadyEnrolledInThisCourse ||
+    opts.productKind === "tripwire_pack"
+  ) {
+    return { effectivePriceVnd: base };
+  }
+  try {
+    const rawDb = (db as any)?.$client ?? (db as any)?.session?.client ?? null;
+    if (!rawDb || typeof rawDb.prepare !== "function") return { effectivePriceVnd: base };
+    const row = rawDb
+      .prepare("SELECT COUNT(*) AS cnt FROM course_enrollments WHERE student_id = ?")
+      .get(Number(opts.studentId)) as { cnt?: number } | undefined;
+    if (Number(row?.cnt ?? 0) <= 0) return { effectivePriceVnd: base };
+    const cfg = getStoreSafePaymentConfigV4(rawDb);
+    const pct = Math.max(0, Math.min(50, Number(cfg.returningStudentDiscountPct ?? 15)));
+    if (pct <= 0) return { effectivePriceVnd: base };
+    const discounted = Math.max(1000, Math.round((base * (100 - pct)) / 100000) * 1000);
+    if (discounted >= base) return { effectivePriceVnd: base };
+    return {
+      effectivePriceVnd: discounted,
+      originalPriceVnd: base,
+      returningDiscountPct: pct,
+    };
+  } catch {
+    return { effectivePriceVnd: base };
+  }
+}
 import { computeEffectiveOrderStatus, getOrderExpiredAtMapDb, normalizeCertaintyLevel } from "./sepayV34Extensions";
 import { DigitalSatExamService } from "./digitalSatExamService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import {
@@ -6580,7 +6621,7 @@ const loginEventResponse = z.object({
 });
 
 const videoProgressResponse = z.object({
-  videoId: z.number(), title: z.string(), kind: z.enum(["solution", "lesson", "exam_prep", "vact"]),
+  videoId: z.number(), title: z.string(), kind: z.enum(["solution", "lesson", "exam_prep", "vact", "hsca", "sat"]),
   track: z.string(), lessonTitle: z.string().nullable(),
   watchCount: z.number(), completed: z.boolean(), lastWatchedAt: z.string(),
 });
@@ -6653,17 +6694,22 @@ export function normalizeSolutionVideoKind(
   rawTrack?: unknown,
   bankLessonId?: number | null,
   bankQuestionId?: number | null,
-): "solution" | "lesson" | "exam_prep" | "vact" {
+): "solution" | "lesson" | "exam_prep" | "vact" | "hsca" | "sat" {
   const k = String(rawKind ?? "").trim().toLowerCase();
   const tr = String(rawTrack ?? "").trim().toLowerCase();
+  if (k === "hsca" || k === "h-sca" || tr.startsWith("hsca") || tr.includes("h-sca") || tr.includes("dhsp") || tr.includes("đhsp")) {
+    return "hsca";
+  }
+  if (k === "sat" || k === "sat_math" || tr.startsWith("sat") || tr.includes("digital sat")) {
+    return "sat";
+  }
   if (k === "vact" || tr.startsWith("vact") || tr.startsWith("v-act") || k === "dgnl" || k === "v-act") return "vact";
   if (
     k === "exam_prep" ||
     k === "luyen_de" ||
     tr.startsWith("hk1") ||
-    tr.startsWith("thpt") ||
-    tr.startsWith("hsca") ||
-    tr.startsWith("sat")
+    tr.startsWith("hk2") ||
+    tr.startsWith("thpt")
   ) {
     return "exam_prep";
   }
@@ -11581,6 +11627,8 @@ export const Actions = {
         grade: z.string(),
         description: z.string(),
         priceVnd: z.number(),
+        originalPriceVnd: z.number().optional(),
+        returningDiscountPct: z.number().optional(),
         status: z.enum(["draft", "published"]),
         productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]).optional(),
         targetSegment: z.string().optional(),
@@ -11704,13 +11752,21 @@ export const Actions = {
         cMeta?.targetSegment === "dgnl_vact_hsca" ||
         /\bv-?act\b/i.test(String(course.title ?? ""));
       const liveVactVideoCount = isVactCourse ? countLiveVactVideosDb(db) : 0;
+      const returningPricing = resolveReturningStudentCoursePricingV41(db, {
+        studentId: student?.id ?? null,
+        basePriceVnd: course.priceVnd,
+        productKind: cMeta?.productKind ?? null,
+        alreadyEnrolledInThisCourse: access.enrolled,
+      });
       return {
         course: {
           id: course.id,
           title: sanitizeVactLegacyVideoCountText(course.title, liveVactVideoCount, isVactCourse),
           grade: course.grade,
           description: sanitizeVactLegacyVideoCountText(course.description, liveVactVideoCount, isVactCourse),
-          priceVnd: course.priceVnd,
+          priceVnd: returningPricing.effectivePriceVnd,
+          ...(returningPricing.originalPriceVnd ? { originalPriceVnd: returningPricing.originalPriceVnd } : {}),
+          ...(returningPricing.returningDiscountPct ? { returningDiscountPct: returningPricing.returningDiscountPct } : {}),
           status: course.status,
           productKind: cMeta?.productKind,
           targetSegment: cMeta?.targetSegment,
@@ -12128,10 +12184,19 @@ export const Actions = {
         .where(and(eq(schema.orders.courseId, args.courseId), eq(schema.orders.status, "pending")))
         .orderBy(desc(schema.orders.createdAt));
       const cleanPromoInput = (args.promoCode ?? "").trim();
+      const cMetaForOrder = getCourseCommercialMetaMap(db, [course.id]).get(course.id);
+      const returningOrderPricing = resolveReturningStudentCoursePricingV41(db, {
+        studentId: loggedStudent?.id ?? null,
+        basePriceVnd: course.priceVnd,
+        productKind: cMetaForOrder?.productKind ?? null,
+        alreadyEnrolledInThisCourse: false,
+      });
       let appliedPromoCode = "";
       let originalAmountVnd = course.priceVnd;
-      let discountAmountVnd = 0;
-      let finalAmountVnd = course.priceVnd;
+      let discountAmountVnd = returningOrderPricing.originalPriceVnd
+        ? Math.max(0, course.priceVnd - returningOrderPricing.effectivePriceVnd)
+        : 0;
+      let finalAmountVnd = returningOrderPricing.effectivePriceVnd;
       if (cleanPromoInput) {
         const promoRes = validatePromoCodeForAmount(db, {
           code: cleanPromoInput,
@@ -12164,7 +12229,8 @@ export const Actions = {
           ) === "pending" &&
           row.expiresAt &&
           row.expiresAt.getTime() > now.getTime() &&
-          (!appliedPromoCode || (row.promoCode === appliedPromoCode && row.amountVnd === finalAmountVnd)),
+          row.amountVnd === finalAmountVnd &&
+          (!appliedPromoCode || row.promoCode === appliedPromoCode),
       );
       if (reusable) {
         if (isGuest && claimTokenHash) {
@@ -16022,6 +16088,7 @@ export const Actions = {
       hasSolutionVideo: z.enum(["all", "with", "without"]).optional(),
       auditStatus: z.enum(["kt2_pass", "kt1_hold", "unaudited"]).optional(),
       tierCode: z.string().trim().max(120).optional(),
+      examTrack: z.enum(["all", "sgk", "tn_thpt", "vact", "hsca", "sat"]).optional(),
       sortBy: z.enum(["newest", "draft_first", "grade_lesson", "level"]).default("newest"),
       // Lọc đúng một câu theo ID — báo cáo kiểm tra nhất quán dùng để mở
       // khung sửa của đúng câu bị flagged mà không phải tải cả thư viện.
@@ -16275,6 +16342,27 @@ export const Actions = {
           whereConds.push(sql`COALESCE(TRIM(tier_code), '') = ''`);
         } else {
           whereConds.push(sql`TRIM(COALESCE(tier_code, '')) = ${args.tierCode}`);
+        }
+      }
+      if (args.examTrack && args.examTrack !== "all") {
+        if (args.examTrack === "hsca") {
+          whereConds.push(
+            sql`(LOWER(${schema.bankQuestions.lesson}) LIKE '%h-sca%' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%hsca%' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%đhsp%' OR LOWER(${schema.bankQuestions.tags}) LIKE '%hsca%' OR LOWER(COALESCE(tier_code, '')) LIKE '%hsca%')`,
+          );
+        } else if (args.examTrack === "vact") {
+          whereConds.push(
+            sql`(LOWER(${schema.bankQuestions.lesson}) LIKE '%v-act%' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%vact%' OR LOWER(${schema.bankQuestions.tags}) LIKE '%vact%' OR LOWER(COALESCE(tier_code, '')) LIKE '%vact%')`,
+          );
+        } else if (args.examTrack === "sat") {
+          whereConds.push(
+            sql`(LOWER(${schema.bankQuestions.lesson}) LIKE '%sat%' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%bluebook%' OR LOWER(${schema.bankQuestions.tags}) LIKE '%sat%' OR LOWER(COALESCE(tier_code, '')) LIKE '%sat%')`,
+          );
+        } else if (args.examTrack === "tn_thpt") {
+          whereConds.push(
+            sql`(${schema.bankQuestions.grade} = 'Ôn thi tốt nghiệp' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%tốt nghiệp%' OR LOWER(${schema.bankQuestions.lesson}) LIKE '%chủ đề%' OR LOWER(${schema.bankQuestions.tags}) LIKE '%tn27%' OR LOWER(COALESCE(tier_code, '')) LIKE '%thpt%') AND LOWER(${schema.bankQuestions.lesson}) NOT LIKE '%h-sca%' AND LOWER(${schema.bankQuestions.lesson}) NOT LIKE '%hsca%' AND LOWER(${schema.bankQuestions.lesson}) NOT LIKE '%v-act%' AND LOWER(${schema.bankQuestions.tags}) NOT LIKE '%hsca%' AND LOWER(${schema.bankQuestions.tags}) NOT LIKE '%vact%'`,
+          );
+        } else if (args.examTrack === "sgk") {
+          whereConds.push(inArray(schema.bankQuestions.grade, ["Lớp 10", "Lớp 11", "Lớp 12"]));
         }
       }
       const trimmedSearch = args.search.trim();
@@ -20270,7 +20358,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     request: z.object({
       id: z.number().int().positive().optional(),
       title: z.string().trim().min(3).max(160),
-      kind: z.enum(["solution", "lesson", "exam_prep", "vact"]).default("solution"),
+      kind: z.enum(["solution", "lesson", "exam_prep", "vact", "hsca", "sat"]).default("solution"),
       track: z.string().trim().max(60).default(""),
       summary: z.string().trim().max(2000).default(""),
       questionTex: z.string().trim().max(8000).default(""),
@@ -20447,7 +20535,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     response: z.object({
       videos: z.array(z.object({
         id: z.number(), title: z.string(),
-        kind: z.enum(["solution", "lesson", "exam_prep", "vact"]),
+        kind: z.enum(["solution", "lesson", "exam_prep", "vact", "hsca", "sat"]),
         track: z.string(), summary: z.string(), questionTex: z.string(),
         lessonId: z.number().nullable(), grade: z.string().nullable(), lessonTitle: z.string().nullable(),
         visibility: z.enum(["public", "private"]), bankQuestionId: z.number().nullable(), ownerId: z.number(),
@@ -20779,7 +20867,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       cursor: z.string().trim().max(40).optional(),
       limit: z.number().int().min(1).max(48).optional(),
       videoId: z.number().int().positive().optional(),
-      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact"]).optional(),
+      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact", "hsca", "sat"]).optional(),
       grade: z.enum(["all", "10", "11", "12", "unassigned"]).optional(),
       chapterId: z.string().trim().max(240).optional(),
       lessonId: z.number().int().positive().optional(),
@@ -20803,7 +20891,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           cardKind: z.enum(["solution_video", "course_lesson", "casio_twin"]),
           id: z.number(),
           title: z.string(),
-          kind: z.enum(["solution", "lesson", "casio", "exam_prep", "vact"]),
+          kind: z.enum(["solution", "lesson", "casio", "exam_prep", "vact", "hsca", "sat"]),
           grade: z.enum(["10", "11", "12", "unassigned"]),
           gradeLabel: z.string(),
           chapterTitle: z.string(),
@@ -20902,7 +20990,7 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
     description:
       "Đợt 5.3 (C1 + B7): Trả số đếm chính xác cho từng chip bộ lọc kho video theo đúng quyền xem (RBAC) của người gọi.",
     request: z.object({
-      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact"]).optional(),
+      kind: z.enum(["all", "solution", "lesson", "casio", "exam_prep", "vact", "hsca", "sat"]).optional(),
       grade: z.enum(["all", "10", "11", "12", "unassigned"]).optional(),
       chapterId: z.string().trim().max(240).optional(),
       lessonId: z.number().int().positive().optional(),
@@ -29028,7 +29116,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
         videos: z.array(z.object({
           id: z.number(),
           title: z.string(),
-          kind: z.enum(["solution", "lesson", "exam_prep", "vact"]),
+          kind: z.enum(["solution", "lesson", "exam_prep", "vact", "hsca", "sat"]),
           summary: z.string(),
           lessonTitle: z.string().nullable(),
           url: z.string().nullable(),
@@ -29264,8 +29352,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       ];
       if (grade === "12") {
         termOrder.push({ term: "THPT", label: "Thi thử Tốt nghiệp THPT" });
-        if (stuProfile.examInterests.some((i) => i === "vact" || i === "dgnl")) {
+        if (stuProfile.examInterests.some((i) => i === "vact" || i === "dgnl") || safeExams.some((e) => e.term === "VACT")) {
           termOrder.push({ term: "VACT", label: "Đánh giá năng lực V-ACT" });
+        }
+        if (stuProfile.examInterests.some((i) => i === "hsca" || i === "h-sca") || safeExams.some((e) => e.term === "HSCA")) {
+          termOrder.push({ term: "HSCA", label: "Đánh giá năng lực chuyên biệt (H-SCA)" });
         }
       }
 
@@ -33714,10 +33805,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     description: "Sinh động đề bài & khung 3 chốt bước tự luận Đổi số 1–1 theo seed (0đ API, 0 rác bộ nhớ).",
     request: z.record(z.string(), z.any()),
     response: z.any(),
-    async handler(_ctx, args) {
+    async handler(ctx, args) {
       const templateCode = String((args as any)?.templateCode ?? "TPL_G12_CUBIC_EXTREMA");
       const seed = Number((args as any)?.seed ?? 1);
-      return generateDynamicScaffoldEssayBySeedV4(templateCode, seed);
+      const rawDb = (ctx.db<typeof schema>() as any)?.$client ?? (ctx.db<typeof schema>() as any)?.session?.client;
+      return generateDynamicScaffoldEssayBySeedV4(templateCode, seed, undefined, rawDb);
     },
   }),
 
@@ -34296,7 +34388,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       examId: z.number().int().positive(),
       titleOverride: z.string().trim().max(200).optional(),
       durationMinutes: z.number().int().min(10).max(240).default(90),
-      examFlavor: z.enum(["tn_thpt", "dgnl", "sat_math"]).default("tn_thpt"),
+      examFlavor: z.enum(["tn_thpt", "dgnl", "hsca", "sat_math"]).default("tn_thpt"),
       isFreePreview: z.boolean().default(false),
     }),
     response: z.any(),
@@ -34315,7 +34407,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     request: z.object({
       sourceGeneratedExamId: z.number().int().positive(),
       targetTitle: z.string().trim().max(200).optional(),
-      examFlavor: z.enum(["tn_thpt", "dgnl", "sat_math"]).default("tn_thpt"),
+      examFlavor: z.enum(["tn_thpt", "dgnl", "hsca", "sat_math"]).default("tn_thpt"),
       autoLinkCourseId: z.number().int().positive().optional(),
       slotNumber: z.number().int().min(1).max(500).optional(),
       approveImmediately: z.boolean().default(false),
