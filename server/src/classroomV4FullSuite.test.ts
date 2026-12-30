@@ -11,6 +11,7 @@ import {
   adminManageStudentEnrollmentV4,
   adminReorderChapterV4,
   adminReorderLessonV4Blueprint,
+  adminSetCourseEssayModeV4,
   adminResolveQuestionErrorReportV4,
   adminSearchBankQuestionsForV4Studio,
   adminUpsertChapterV4,
@@ -687,7 +688,7 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     const vactBpCount = Number(
       db.prepare("SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ?").get(vactId)?.cnt ?? 0,
     );
-    expect(vactBpCount).toBe(3);
+    expect(vactBpCount).toBe(6);
 
     // Giả lập 2 dòng bài mẫu V4.0 cũ mồ côi còn sót trong bảng `lessons` của khóa Toán 11
     const g11Id = Number(
@@ -873,5 +874,148 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     expect(threeTabsSrc).not.toContain("🎬 Phòng học &amp; chuyên đề đã mở");
     expect(mobCoursesSrc).not.toContain("📚 Phòng học &amp; chuyên đề đã mở");
     expect(mobLspSrc).toContain("selectedRelatedVideoUrl");
+  });
+
+  test("V4.3 Full Contract: Toán 12 & 4 gói thi 100% Trắc nghiệm (0% Tự luận), Toán 10/11 bật Tự luận + nút Admin 1 chạm, 6 V-ACT + 5 H-SCA + 5 SAT (20 đề + lọc video SAT > 0), & sửa dứt điểm đua lệnh VietQR", async () => {
+    const db = createTestV4Db();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS library_exams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        exam_type TEXT NOT NULL DEFAULT 'Digital SAT Math',
+        grade TEXT NOT NULL DEFAULT '12',
+        pair_key TEXT,
+        variant TEXT
+      );
+      CREATE TABLE IF NOT EXISTS course_exam_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        slot_number INTEGER NOT NULL,
+        variant_role TEXT NOT NULL DEFAULT 'original',
+        title_override TEXT NOT NULL DEFAULT '',
+        generated_exam_id INTEGER,
+        library_exam_id INTEGER,
+        share_link_id INTEGER,
+        duration_minutes INTEGER NOT NULL DEFAULT 90,
+        exam_flavor TEXT NOT NULL DEFAULT 'tn_thpt',
+        is_free_preview INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(course_id, slot_number, variant_role)
+      );
+      CREATE TABLE IF NOT EXISTS solution_videos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        track TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'solution',
+        visibility TEXT NOT NULL DEFAULT 'public',
+        video_url TEXT,
+        video_blob_key TEXT,
+        question_id INTEGER,
+        bank_question_id INTEGER
+      );
+    `);
+
+    // Giả lập 10 cặp đề gốc + đề tương tự Digital SAT (20 đề) & video SAT từng bị gán kind='solution'
+    for (let p = 1; p <= 10; p++) {
+      db.prepare(
+        "INSERT INTO library_exams (title, exam_type, grade, pair_key, variant) VALUES (?, 'Digital SAT Math', '12', ?, 'original')",
+      ).run(`Digital SAT Math Practice Test #${p} (Original)`, `SAT_PAIR_${p}`);
+      db.prepare(
+        "INSERT INTO library_exams (title, exam_type, grade, pair_key, variant) VALUES (?, 'Digital SAT Math', '12', ?, 'twin')",
+      ).run(`Digital SAT Math Practice Test #${p}B (Twin)`, `SAT_PAIR_${p}`);
+    }
+    db.prepare(
+      "INSERT INTO solution_videos (id, title, topic, track, kind, video_blob_key) VALUES (1901, '[SAT Math 800] Desmos Regression & Vertex Mastery', 'Algebra & Advanced Math', 'Digital SAT', 'solution', 'videos/l234_v30/SAT_DESMOS_01.mp4')",
+    ).run();
+
+    ensureLessonStudyPlayerSchema(db);
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+
+    const getCourseId = (key: string) =>
+      Number(db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = ?").get(key)?.course_id ?? 0);
+
+    const g10Id = getCourseId("toan_10_kntt");
+    const g11Id = getCourseId("toan_11_kntt");
+    const g12Id = getCourseId("toan_12_kntt");
+    const tnId = getCourseId("tn_thpt_2027");
+    const vactId = getCourseId("vact_2027");
+    const hscaId = getCourseId("hsca_2027");
+    const satId = getCourseId("digital_sat_800");
+
+    // 1) Kiểm tra phân hóa Tự luận vs 100% Trắc nghiệm theo đúng thực tế trường THPT
+    const svc = createLessonStudyPlayerActions(db);
+    for (const objectiveCid of [g12Id, tnId, vactId, hscaId, satId]) {
+      const payload = getCourseV4StudyPayload(db, { courseId: objectiveCid });
+      expect(payload.enableEssayMode).toBe(false);
+      expect(payload.activeEssayTwins.length).toBe(0);
+
+      const room: any = svc.getLessonStudyRoom({ courseId: objectiveCid, ownerPreview: true });
+      expect(room.v4.enableEssayMode).toBe(false);
+      expect(room.v4.activeEssayTwins.length).toBe(0);
+      expect(room.step3Exercises.items.every((it: any) => it.questionType !== "essay")).toBe(true);
+    }
+
+    for (const essayCid of [g10Id, g11Id]) {
+      const payload = getCourseV4StudyPayload(db, { courseId: essayCid });
+      expect(payload.enableEssayMode).toBe(true);
+    }
+
+    // 2) Kiểm tra 4 Trạm Kiểm tra Định kỳ 90 phút (Giữa HK1, Cuối HK1, Giữa HK2, Cuối HK2)
+    for (const sgkCid of [g10Id, g11Id, g12Id]) {
+      const stations = db
+        .prepare("SELECT station_code, title FROM course_v4_pacing_stations WHERE course_id = ? AND station_kind IN ('midterm', 'final') ORDER BY week_number ASC, session_index ASC")
+        .all(sgkCid);
+      expect(stations.length).toBe(4);
+    }
+
+    // 3) Kiểm tra Admin bật/tắt Tự luận 1 chạm và bảo toàn qua seed force
+    adminSetCourseEssayModeV4(db, { courseId: g12Id, enableEssayMode: true });
+    ensureClassroomV4SchemaAndSeed(db, { force: true });
+    expect(getCourseV4StudyPayload(db, { courseId: g12Id }).enableEssayMode).toBe(true);
+    adminSetCourseEssayModeV4(db, { courseId: g12Id, enableEssayMode: false });
+    expect(getCourseV4StudyPayload(db, { courseId: g12Id }).enableEssayMode).toBe(false);
+
+    // 4) Kiểm tra đủ 16 Chuyên đề Luyện thi mới (6 V-ACT + 5 H-SCA máy tính + 5 Digital SAT Desmos), 20/20 đề SAT & video SAT kind='sat'
+    const vactPayload = getCourseV4StudyPayload(db, { courseId: vactId });
+    const hscaPayload = getCourseV4StudyPayload(db, { courseId: hscaId });
+    const satPayload = getCourseV4StudyPayload(db, { courseId: satId });
+    expect(vactPayload.blueprints.length).toBe(6);
+    expect(hscaPayload.blueprints.length).toBe(5);
+    expect(satPayload.blueprints.length).toBe(5);
+    expect(JSON.stringify(hscaPayload)).not.toContain("Tự luận barem ĐHSP");
+
+    for (const bp of [...vactPayload.blueprints, ...hscaPayload.blueprints, ...satPayload.blueprints]) {
+      expect(bp.sceneTimeline.length).toBe(4);
+      expect(bp.keyFormulasTex.length).toBeGreaterThanOrEqual(2);
+    }
+
+    const satVidKind = db.prepare("SELECT kind FROM solution_videos WHERE id = 1901").get() as any;
+    expect(satVidKind?.kind).toBe("sat");
+    const satSlotsCnt = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ?").get(satId)?.cnt ?? 0,
+    );
+    expect(satSlotsCnt).toBe(20);
+
+    const { normalizeSolutionVideoKindInternal } = await import("./videoCatalogService");
+    expect(normalizeSolutionVideoKindInternal("solution", "Digital SAT", null, 1, "Digital SAT Math Module 2")).toBe("sat");
+    expect(normalizeSolutionVideoKindInternal("solution", "Lớp 12", null, 2, "[SAT Math 800] Bluebook SPR")).toBe("sat");
+
+    // 5) Kiểm tra tĩnh 5 bản vá VietQR & đồng bộ Mobile Store-Safe
+    const webRoot = resolve(import.meta.dir, "../..");
+    const mobRoot = resolve(webRoot, "../hoc-toan-mobile");
+    const checkoutSrc = readFileSync(resolve(webRoot, "client/src/CheckoutSepayV34.tsx"), "utf8");
+    const appSrc = readFileSync(resolve(webRoot, "client/src/App.tsx"), "utf8");
+    const adminPanelsSrc = readFileSync(resolve(webRoot, "client/src/AdminClassroomV4Panels.tsx"), "utf8");
+    const mobLspSrc = readFileSync(resolve(mobRoot, "src/components/LessonStudyPlayerMobile.tsx"), "utf8");
+    const mobStoreFlag = readFileSync(resolve(mobRoot, "src/lib/api.ts"), "utf8");
+
+    expect(checkoutSrc).toContain("InlineClassroomVietQrPanelV43");
+    expect(checkoutSrc).toContain("invalidateAllEnrollmentAndClassroomQueriesV43");
+    expect(appSrc).toContain("<InlineClassroomVietQrPanelV43");
+    expect(adminPanelsSrc).toContain("v4-toggle-essay-mode");
+    expect(mobLspSrc).toContain("essayModeEnabled");
+    expect(mobStoreFlag).toContain("MOBILE_HIDE_COMMERCE = true");
   });
 });

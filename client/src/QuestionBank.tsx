@@ -5240,7 +5240,7 @@ function Exams({ data }: { data: BankData }) {
     const t = `${exam.title} ${exam.versionCode} ${exam.grade}`.toLowerCase();
     if (/h[\s\-_]*sca|đhsp|chuyên biệt/.test(t)) return "hsca";
     if (/v[\s\-_]*act|đhqg|đgnl/.test(t)) return "vact";
-    if (/digital\s*sat|sat|bluebook/.test(t)) return "sat";
+    if (/digital\s*sat|\bsat\b|bluebook/.test(t)) return "sat";
     if (/tốt nghiệp|tn\s*thpt|thpt\s*202/.test(t) || exam.grade === "Ôn thi tốt nghiệp") return "tn_thpt";
     return "school";
   };

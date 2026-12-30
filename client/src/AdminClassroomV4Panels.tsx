@@ -176,6 +176,32 @@ export function AdminTab4CurriculumStudioV4({
     }
   }, [bankPickerOpen, bankTrack, bankGrade, bankQType]);
 
+  const handleToggleEssayMode = async () => {
+    if (!selectedCourseId || saving) return;
+    const currentEnabled = tree?.enableEssayMode !== false;
+    const nextEnabled = !currentEnabled;
+    setSaving(true);
+    try {
+      await adminV4Fetch("v4-toggle-essay-mode", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId: selectedCourseId,
+          enableEssayMode: nextEnabled,
+        }),
+      });
+      toast.success(
+        nextEnabled
+          ? "Đã BẬT Tự luận 3 bước cho khóa học này!"
+          : "Đã TẮT Tự luận (chuyển khóa học sang 100% Trắc nghiệm khách quan)!",
+      );
+      await loadTree(selectedCourseId);
+    } catch (err: any) {
+      toast.fromError(err, "Không đổi được chế độ Tự luận của khóa học");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveChapter = async () => {
     if (!editingChapter || saving) return;
     setSaving(true);
@@ -373,7 +399,24 @@ export function AdminTab4CurriculumStudioV4({
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={saving || !tree}
+            onClick={() => void handleToggleEssayMode()}
+            title="Bật Tự luận 3 bước (Lớp 10/11) hoặc Tắt 100% sang Trắc nghiệm khách quan (Lớp 12, TN THPT, V-ACT, H-SCA, Digital SAT)"
+            style={{
+              borderColor: tree?.enableEssayMode !== false ? "#059669" : "#2563eb",
+              background: tree?.enableEssayMode !== false ? "#ecfdf5" : "#eff6ff",
+              color: tree?.enableEssayMode !== false ? "#065f46" : "#1d4ed8",
+              fontWeight: 800,
+            }}
+          >
+            {tree?.enableEssayMode !== false
+              ? "✍️ Tự luận 3 bước: ĐANG BẬT"
+              : "🎯 Chế độ thi: 100% TRẮC NGHIỆM (0% Tự luận)"}
+          </button>
           <button
             type="button"
             className="secondary"

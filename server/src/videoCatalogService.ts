@@ -195,7 +195,7 @@ function stripDiacriticsLower(raw: string): string {
     .trim();
 }
 
-function normalizeSolutionVideoKindInternal(
+export function normalizeSolutionVideoKindInternal(
   rawKind: unknown,
   track?: string | null,
   bankLessonId?: number | null,
@@ -213,7 +213,7 @@ function normalizeSolutionVideoKindInternal(
     t.includes("h-sca") ||
     t.includes("dhsp") ||
     t.includes("đhsp") ||
-    /h[\s\-_]*sca|đhsp/.test(ttl)
+    /\bh[\s\-_]*sca\b|đhsp/.test(ttl)
   ) {
     return "hsca";
   }
@@ -222,7 +222,9 @@ function normalizeSolutionVideoKindInternal(
     k === "sat_math" ||
     t.startsWith("sat") ||
     t.includes("digital sat") ||
-    /digital\s*sat|sat\s*math/.test(ttl)
+    t.includes("sat_math") ||
+    t.includes("sat math") ||
+    /\bdigital\s*sat\b|\bsat\s*math\b|\bbluebook\b|\[sat\b/i.test(ttl)
   ) {
     return "sat";
   }

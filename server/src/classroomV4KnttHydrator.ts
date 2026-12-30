@@ -476,6 +476,7 @@ function buildFallbackFourFormatPackForLesson(
 export function buildKnttChaptersFrom130Manifest(
   gradeNumber: 10 | 11 | 12,
   staticSeedChapters: ChapterSeedV4[],
+  enableEssayMode: boolean = gradeNumber !== 12,
 ): ChapterSeedV4[] {
   const all = loadKntt130ManifestLessons().filter((it) => Number(it.gradeNumber) === gradeNumber);
   if (all.length === 0) return staticSeedChapters;
@@ -549,7 +550,7 @@ export function buildKnttChaptersFrom130Manifest(
               },
             ];
 
-      const fallbackPack =
+      const rawFallbackPack =
         matchedHand && matchedHand.mandatoryPack.length >= 4
           ? matchedHand.mandatoryPack
           : buildFallbackFourFormatPackForLesson(
@@ -557,6 +558,19 @@ export function buildKnttChaptersFrom130Manifest(
               fMeta.formulaCodes[0] ?? "CD0_NEN_TANG",
               fMeta.template.templateCode,
             );
+      const fallbackPack = enableEssayMode
+        ? rawFallbackPack
+        : rawFallbackPack.map((qItem, qIdx) =>
+            qItem.questionType === "essay"
+              ? {
+                  ...qItem,
+                  code: `${item.lessonCode}_Q${qIdx + 1}_SA_V43`,
+                  questionType: "short_answer" as const,
+                  options: [],
+                  essayTemplateCode: undefined,
+                }
+              : qItem,
+          );
 
       return {
         lessonCode: item.lessonCode,
@@ -578,7 +592,11 @@ export function buildKnttChaptersFrom130Manifest(
           durationSec: Number(sc.durationSec ?? 0),
         })),
         keyFormulasTex: (item.keyFormulasTex ?? []).map((f) => scrubLegacyCf(f)),
-        essayTemplates: matchedHand?.essayTemplates?.length ? matchedHand.essayTemplates : [fMeta.template],
+        essayTemplates: !enableEssayMode
+          ? []
+          : matchedHand?.essayTemplates?.length
+            ? matchedHand.essayTemplates
+            : [fMeta.template],
         mandatoryPack: fallbackPack,
       };
     });
@@ -592,7 +610,7 @@ export function buildKnttChaptersFrom130Manifest(
       title: isCd ? cleanChTitle : `Chương ${first.chapterNumber}. ${cleanChTitle.replace(/^chương\s*[ivxlcdm0-9]+[.:]\s*/i, "")}`,
       summary: isCd
         ? `Cụm Chuyên đề học tập Toán ${gradeNumber} KNTT (${lessons.length} bài) — học sinh không học chuyên đề này ở trường có thể tắt khỏi mẫu số % tiến độ.`
-        : `Trọn bộ ${lessons.length} bài giảng, phiếu tóm tắt A4, các dạng toán thực chiến và bài tập 4 định dạng chuẩn SGK Toán ${gradeNumber} KNTT.`,
+        : enableEssayMode ? `Trọn bộ ${lessons.length} bài giảng, phiếu tóm tắt A4, các dạng toán thực chiến và bài tập 4 định dạng chuẩn SGK Toán ${gradeNumber} KNTT.` : `Trọn bộ ${lessons.length} bài giảng, phiếu tóm tắt A4 và bài tập 100% Trắc nghiệm 3 định dạng (4 phương án · Đúng/Sai · Trả lời ngắn) chuẩn Toán ${gradeNumber} KNTT.`,
       isElectiveChuyenDe: isCd,
       alwaysEnabledForGraduation: false,
       formulaTopicCodes: inferred.formulaCodes,
@@ -617,14 +635,33 @@ export function enrichMandatoryPackFromVerifiedBank(
     lessonTitle: string;
     formulaTopicCode: string;
     essayTemplateCode?: string;
+    enableEssayMode?: boolean;
     fallbackPack: MandatoryQuestionSeedV4[];
     validateFn: (q: any) => { ok: boolean };
   },
 ): MandatoryQuestionSeedV4[] {
+  const allowEssay = opts.enableEssayMode !== false;
+  const cleanFallback = allowEssay
+    ? opts.fallbackPack
+    : opts.fallbackPack.map((q, idx) => {
+        if (q.questionType !== "essay") return q;
+        const rawAns = String(q.answerTex ?? "").trim();
+        const numMatch = rawAns.match(/-?\d+(?:[.,/]\d+)?/);
+        return {
+          ...q,
+          code: `${q.code}_SA_V43_${idx + 1}`,
+          questionType: "short_answer" as const,
+          options: [],
+          answerTex: numMatch ? numMatch[0] : "1",
+          essayTemplateCode: undefined,
+        };
+      });
+  const effectiveFallback = cleanFallback.length > 0 ? cleanFallback : opts.fallbackPack;
+
   const hasBank = Boolean(
     db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='bank_questions' LIMIT 1").get(),
   );
-  if (!hasBank) return opts.fallbackPack;
+  if (!hasBank) return effectiveFallback;
 
   const bqColsRows = db.prepare('PRAGMA table_info("bank_questions")').all() as Array<{ name: string }>;
   const bqCols = new Set(bqColsRows.map((c) => String(c.name)));
@@ -632,51 +669,124 @@ export function enrichMandatoryPackFromVerifiedBank(
     db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='solution_videos' LIMIT 1").get(),
   );
 
-  // Tìm tên bài trong bank_lessons từ manifest (ví dụ "Bài 1: Mệnh đề")
-  const manifestHit = loadKntt130ManifestLessons().find((m) => m.lessonCode === opts.lessonCode);
-  const candidateLessonNames = Array.from(
-    new Set(
-      [
-        manifestHit?.bankLessonTitle,
-        opts.lessonTitle,
-        opts.lessonTitle.split("—")[0]?.trim(),
-      ].filter((s): s is string => Boolean(s && s.trim())),
-    ),
-  );
-
-  if (candidateLessonNames.length === 0) return opts.fallbackPack;
-
   const auditFilter = bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "";
   const statusFilter = bqCols.has("status") ? "AND COALESCE(status, 'approved') = 'approved'" : "";
-  const placeholders = candidateLessonNames.map(() => "?").join(", ");
+  const visFilter = bqCols.has("visibility") ? "AND COALESCE(visibility, 'public') = 'public'" : "";
+  const nonTwinFilter = bqCols.has("parent_question_id") ? "AND parent_question_id IS NULL" : "";
+  const tagsExpr = bqCols.has("tags") ? "LOWER(COALESCE(bq.tags, ''))" : "''";
 
   let rows: any[] = [];
+  const codeUpper = String(opts.lessonCode ?? "").toUpperCase();
+
   try {
-    rows = db
-      .prepare(
-        `SELECT id, question_type, level, prompt_tex, options_json, answer_tex, explanation_tex
-         FROM bank_questions
-         WHERE grade = ? AND lesson IN (${placeholders}) ${statusFilter} ${auditFilter}
-         ORDER BY level ASC, id ASC
-         LIMIT 48`,
-      )
-      .all(opts.gradeLabel, ...candidateLessonNames);
+    // Nhánh A: Các chuyên đề Luyện thi V-ACT (6 bài), H-SCA (5 bài), Digital SAT (5 bài) -> rút trực tiếp câu hỏi thật có gắn video V3.0 trong kho!
+    if (
+      (codeUpper.startsWith("VACT27_") || codeUpper.startsWith("HSCA27_") || codeUpper.startsWith("SAT800_")) &&
+      hasVideos
+    ) {
+      const svColsRows = db.prepare('PRAGMA table_info("solution_videos")').all() as Array<{ name: string }>;
+      const svCols = new Set(svColsRows.map((c) => String(c.name)));
+      if (svCols.has("bank_question_id")) {
+        const trackCond = codeUpper.startsWith("VACT27_")
+          ? "(LOWER(COALESCE(sv.kind, '')) = 'vact' OR LOWER(COALESCE(sv.track, '')) LIKE '%vact%' OR LOWER(COALESCE(sv.track, '')) LIKE '%v-act%' OR LOWER(COALESCE(sv.title, '')) LIKE '%v-act%' OR LOWER(COALESCE(sv.title, '')) LIKE '%vact%')"
+          : codeUpper.startsWith("HSCA27_")
+            ? "(LOWER(COALESCE(sv.kind, '')) = 'hsca' OR LOWER(COALESCE(sv.track, '')) LIKE '%hsca%' OR LOWER(COALESCE(sv.track, '')) LIKE '%h-sca%' OR LOWER(COALESCE(sv.title, '')) LIKE '%h-sca%' OR LOWER(COALESCE(sv.title, '')) LIKE '%hsca%' OR LOWER(COALESCE(sv.title, '')) LIKE '%đhsp%')"
+            : "(LOWER(COALESCE(sv.kind, '')) = 'sat' OR LOWER(COALESCE(sv.track, '')) LIKE '%sat%' OR LOWER(COALESCE(sv.title, '')) LIKE '%digital sat%' OR LOWER(COALESCE(sv.title, '')) LIKE '%[sat%')";
+
+        const topicKeywords: Record<string, string[]> = {
+          VACT27_B01_LOGIC_SAP_XEP: ["logic", "mệnh đề", "sắp xếp", "thứ tự", "chia nhóm"],
+          VACT27_B02_PHAN_TICH_SO_LIEU: ["số liệu", "biểu đồ", "phần trăm", "doanh thu", "sản lượng"],
+          VACT27_B03_DAI_SO_MU_LOGA: ["lôgarit", "log", "lãi", "cấp số", "mũ"],
+          VACT27_B04_DAO_HAM_QUY_HOACH: ["đạo hàm", "cực trị", "lớn nhất", "nhỏ nhất", "lợi nhuận"],
+          VACT27_B05_TICH_PHAN_OXY_OXYZ: ["tích phân", "nguyên hàm", "oxyz", "mặt phẳng", "mặt cầu", "vận tốc"],
+          VACT27_B06_XAC_SUAT_THONG_KE_2DONG: ["xác suất", "tổ hợp", "tứ phân vị", "trung vị", "độ lệch chuẩn"],
+          HSCA27_B01_GIAI_TICH_CHUYEN_SAU: ["đạo hàm", "cực trị", "tích phân", "nguyên hàm", "tiệm cận"],
+          HSCA27_B02_HINH_CONIC_KHONG_GIAN_OXYZ: ["elip", "parabol", "oxyz", "mặt phẳng", "hình chóp", "lăng trụ"],
+          HSCA27_B03_TO_HOP_BAYES_THONG_KE_DO_THI: ["xác suất", "tổ hợp", "nhị thức", "tứ phân vị", "đồ thị"],
+          HSCA27_B04_MO_HINH_NGU_LIEU_TONG_HOP: ["mô hình", "thời gian", "vận tốc", "nồng độ", "chi phí"],
+          HSCA27_B05_NHIEU_DAP_AN_VA_DIEN_SO: ["tham số", "làm tròn", "giá trị", "nghiệm"],
+          SAT800_B01_DOMAIN1_ALGEBRA: ["linear", "system", "no solution", "slope", "inequality", "line"],
+          SAT800_B02_DOMAIN2_ADVANCED_MATH: ["quadratic", "parabola", "vertex", "exponential", "equivalent"],
+          SAT800_B03_DOMAIN3_DATA_ANALYSIS: ["percent", "mean", "median", "probability", "table", "margin"],
+          SAT800_B04_DOMAIN4_GEOMETRY_TRIG: ["circle", "triangle", "angle", "radius", "volume", "sin", "cos"],
+          SAT800_B05_DESMOS_BLUEBOOK_SPR: ["constant", "function", "graph", "intersect", "value of"],
+        };
+        const kws = topicKeywords[codeUpper] ?? [];
+        const allTrackRows = db
+          .prepare(
+            `SELECT bq.id, bq.question_type, bq.level, bq.prompt_tex, bq.options_json, bq.answer_tex, bq.explanation_tex,
+                    sv.video_url AS sv_video_url
+             FROM bank_questions bq
+             INNER JOIN solution_videos sv ON sv.bank_question_id = bq.id
+             WHERE ${trackCond} ${statusFilter.replace(/status/g, "bq.status")} ${auditFilter.replace(/audit_count/g, "bq.audit_count")} ${visFilter.replace(/visibility/g, "bq.visibility")} ${nonTwinFilter.replace(/parent_question_id/g, "bq.parent_question_id")}
+             ORDER BY bq.id DESC
+             LIMIT 140`,
+          )
+          .all();
+
+        if (allTrackRows.length > 0) {
+          if (kws.length > 0) {
+            const matched = allTrackRows.filter((r: any) => {
+              const hay = `${r.prompt_tex ?? ""} ${r.explanation_tex ?? ""}`.toLowerCase();
+              return kws.some((k) => hay.includes(k));
+            });
+            rows = matched.length >= 4 ? matched.slice(0, 36) : allTrackRows.slice(0, 36);
+          } else {
+            rows = allTrackRows.slice(0, 36);
+          }
+        }
+      }
+    }
+
+    // Nhánh B: Bài học SGK / TN THPT khớp theo tên bài trong bank_lessons / manifest 130 bài
+    if (rows.length === 0) {
+      const manifestHit = loadKntt130ManifestLessons().find((m) => m.lessonCode === opts.lessonCode);
+      const candidateLessonNames = Array.from(
+        new Set(
+          [
+            manifestHit?.bankLessonTitle,
+            opts.lessonTitle,
+            opts.lessonTitle.split("—")[0]?.trim(),
+          ].filter((s): s is string => Boolean(s && s.trim())),
+        ),
+      );
+      if (candidateLessonNames.length > 0) {
+        const placeholders = candidateLessonNames.map(() => "?").join(", ");
+        rows = db
+          .prepare(
+            `SELECT id, question_type, level, prompt_tex, options_json, answer_tex, explanation_tex
+             FROM bank_questions
+             WHERE grade = ? AND lesson IN (${placeholders}) ${statusFilter} ${auditFilter}
+             ORDER BY level ASC, id ASC
+             LIMIT 48`,
+          )
+          .all(opts.gradeLabel, ...candidateLessonNames);
+      }
+      void tagsExpr;
+    }
   } catch {
-    return opts.fallbackPack;
+    return effectiveFallback;
   }
 
-  if (rows.length === 0) return opts.fallbackPack;
+  if (rows.length === 0) return effectiveFallback;
 
   const pickedByType = new Map<string, MandatoryQuestionSeedV4[]>();
-  const quotas: Record<string, number> = {
-    multiple_choice: 4,
-    true_false: 2,
-    short_answer: 2,
-    essay: 2,
-  };
+  const quotas: Record<string, number> = allowEssay
+    ? {
+        multiple_choice: 4,
+        true_false: 2,
+        short_answer: 2,
+        essay: 2,
+      }
+    : {
+        multiple_choice: 5,
+        true_false: 2,
+        short_answer: 3,
+      };
 
   for (const r of rows) {
     const qt = String(r.question_type ?? "multiple_choice") as MandatoryQuestionSeedV4["questionType"];
+    if (!allowEssay && qt === "essay") continue;
     if (!quotas[qt]) continue;
     const bucket = pickedByType.get(qt) ?? [];
     if (bucket.length >= quotas[qt]) continue;
@@ -704,17 +814,19 @@ export function enrichMandatoryPackFromVerifiedBank(
           ? "Dạng 3: Vận dụng thực chiến"
           : Number(r.level) === 2
             ? "Dạng 2: Thông hiểu & Giải nhanh"
-            : "Dạng 1: Nhận diện cốt lõi SGK",
+            : "Dạng 1: Nhận diện cốt lõi",
       promptTex: String(r.prompt_tex ?? "").trim(),
       options: parsedOpts,
       answerTex: qt === "essay" && !rawAns ? "Đối chiếu 3 bước chuẩn" : rawAns,
       explanationTex: String(r.explanation_tex ?? "").trim() || "Xem lời giải chi tiết & đối chiếu từng bước.",
-      hintTex: "Áp dụng đúng công thức trọng tâm Ngăn 1 và kiểm tra điều kiện xác định.",
+      hintTex: "Áp dụng đúng công thức trọng tâm và kiểm tra điều kiện xác định.",
       formulaTopicCode: opts.formulaTopicCode,
-      essayTemplateCode: qt === "essay" ? opts.essayTemplateCode : undefined,
+      essayTemplateCode: allowEssay && qt === "essay" ? opts.essayTemplateCode : undefined,
     };
 
-    if (hasVideos) {
+    if (r.sv_video_url) {
+      candidate.videoUrl = String(r.sv_video_url);
+    } else if (hasVideos) {
       try {
         const vRow: any = db
           .prepare("SELECT video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1")
@@ -739,28 +851,34 @@ export function enrichMandatoryPackFromVerifiedBank(
     pickedByType.set(qt, bucket);
   }
 
+  const orderedTypes: ReadonlyArray<MandatoryQuestionSeedV4["questionType"]> = allowEssay
+    ? ["multiple_choice", "true_false", "short_answer", "essay"]
+    : ["multiple_choice", "true_false", "short_answer"];
+
   const finalPack: MandatoryQuestionSeedV4[] = [];
-  for (const qt of ["multiple_choice", "true_false", "short_answer", "essay"] as const) {
+  for (const qt of orderedTypes) {
     const fromBank = pickedByType.get(qt) ?? [];
     if (fromBank.length > 0) {
       finalPack.push(...fromBank);
     } else {
-      const fb = opts.fallbackPack.find((q) => q.questionType === qt);
-      if (fb) finalPack.push(fb);
+      const fbs = effectiveFallback.filter((q) => q.questionType === qt);
+      if (fbs.length > 0) finalPack.push(...fbs);
     }
   }
 
-  return finalPack.length >= 4 ? finalPack : opts.fallbackPack;
+  return finalPack.length >= (allowEssay ? 4 : 3) ? finalPack : effectiveFallback;
 }
 
 /**
- * Chuẩn hóa tự động dữ liệu DB để toàn bộ đề, slot gói đề và video H-SCA tách bạch 100% khỏi Tốt nghiệp THPT.
+ * V4.3: Chuẩn hóa phân loại H-SCA & Digital SAT (kể cả video đang mang kind='solution')
+ * và tự động gắn đủ 20/20 đề thực chiến từ library_exams vào các gói H-SCA (#30), Digital SAT (#25), V-ACT (#24)
+ * mà không bao giờ xóa hay ghi đè các slot đã được Admin cấu hình.
  */
 export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void {
   const hasTable = (name: string) =>
     Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=? LIMIT 1").get(name));
 
-  // 1. Bảng library_exams: đề có tiêu đề H-SCA / HSCA / ĐHSP / ĐGNL chuyên biệt đang bị gắn nhầm 'Thi thử tốt nghiệp THPT'
+  // 1. Bảng library_exams: tách bạch rõ exam_type cho H-SCA và Digital SAT
   if (hasTable("library_exams")) {
     try {
       const cols = new Set(
@@ -792,30 +910,42 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void {
     }
   }
 
-  // 2. Bảng course_exam_pack_slots: gói H-SCA (#30 / target_segment = 'hsca_10_10' / 'dgnl_hsca') bị lưu nhầm exam_flavor = 'tn_thpt'
-  if (hasTable("course_exam_pack_slots") && hasTable("courses")) {
-    try {
-      const slotCols = new Set(
-        (db.prepare('PRAGMA table_info("course_exam_pack_slots")').all() as Array<{ name: string }>).map((c) => c.name),
-      );
-      if (slotCols.has("exam_flavor")) {
-        db.prepare(`
-          UPDATE course_exam_pack_slots
-          SET exam_flavor = 'hsca'
-          WHERE exam_flavor = 'tn_thpt'
-            AND course_id IN (
-              SELECT id FROM courses
-              WHERE COALESCE(target_segment, '') IN ('hsca_10_10', 'dgnl_hsca')
-                 OR title LIKE '%H-SCA%' OR title LIKE '%HSCA%' OR title LIKE '%ĐHSP%'
-            )
-        `).run();
+  // 2. Bảng course_exam_pack_slots & course_exam_items: sửa exam_flavor cho H-SCA và Digital SAT
+  for (const slotTbl of ["course_exam_pack_slots", "course_exam_items"]) {
+    if (hasTable(slotTbl) && hasTable("courses")) {
+      try {
+        const slotCols = new Set(
+          (db.prepare(`PRAGMA table_info("${slotTbl}")`).all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        if (slotCols.has("exam_flavor")) {
+          db.prepare(`
+            UPDATE ${slotTbl}
+            SET exam_flavor = 'hsca'
+            WHERE exam_flavor = 'tn_thpt'
+              AND course_id IN (
+                SELECT id FROM courses
+                WHERE COALESCE(target_segment, '') IN ('hsca_10_10', 'dgnl_hsca')
+                   OR title LIKE '%H-SCA%' OR title LIKE '%HSCA%' OR title LIKE '%ĐHSP%'
+              )
+          `).run();
+          db.prepare(`
+            UPDATE ${slotTbl}
+            SET exam_flavor = 'sat_math'
+            WHERE exam_flavor != 'sat_math'
+              AND course_id IN (
+                SELECT id FROM courses
+                WHERE COALESCE(target_segment, '') IN ('sat_math')
+                   OR title LIKE '%Digital SAT%'
+              )
+          `).run();
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   }
 
-  // 3. Bảng solution_videos: video có track/title thuộc H-SCA đang bị gán kind = 'exam_prep' -> cập nhật sang kind = 'hsca'
+  // 3. Bảng solution_videos: cập nhật kind = 'hsca' và kind = 'sat' (kể cả khi dòng cũ đang mang kind = 'solution')
   if (hasTable("solution_videos")) {
     try {
       const vCols = new Set(
@@ -828,17 +958,172 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void {
           UPDATE solution_videos
           SET kind = 'hsca'
           WHERE (${trackExpr} LIKE 'hsca%' OR ${trackExpr} LIKE '%h-sca%' OR ${topicExpr} LIKE '%h-sca%' OR ${topicExpr} LIKE '%hsca%' OR title LIKE '%H-SCA%' OR title LIKE '%[HSCA%' OR title LIKE '%HSCA%')
-            AND COALESCE(kind, '') IN ('exam_prep', 'luyen_de', 'thpt', '')
+            AND COALESCE(kind, '') IN ('solution', 'exam_prep', 'luyen_de', 'thpt', '')
         `).run();
         db.prepare(`
           UPDATE solution_videos
           SET kind = 'sat'
-          WHERE (${trackExpr} LIKE 'sat%' OR ${trackExpr} LIKE '%digital sat%' OR ${topicExpr} LIKE '%digital sat%' OR title LIKE '%Digital SAT%' OR title LIKE '%[SAT%')
-            AND COALESCE(kind, '') IN ('exam_prep', 'luyen_de', 'thpt', '')
+          WHERE (${trackExpr} LIKE 'sat%' OR ${trackExpr} LIKE '%digital sat%' OR ${topicExpr} LIKE '%digital sat%' OR title LIKE '%Digital SAT%' OR title LIKE '%SAT Math%' OR title LIKE '%[SAT%')
+            AND COALESCE(kind, '') IN ('solution', 'exam_prep', 'luyen_de', 'thpt', '')
         `).run();
       }
     } catch {
       // ignore
+    }
+  }
+
+  // 4. V4.3: Tự động điền đủ tối đa 20/20 slot đề từ library_exams cho các gói H-SCA (#30), Digital SAT (#25), V-ACT (#24)
+  //    khi số slot hiện tại đang ít hơn 20 (ví dụ chỉ mới gắn 10/20 đề) mà trong library_exams đã có sẵn đề tương ứng!
+  if (hasTable("courses") && hasTable("course_exam_items") && hasTable("library_exams")) {
+    try {
+      const itemCols = new Set(
+        (db.prepare('PRAGMA table_info("course_exam_items")').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      const libCols = new Set(
+        (db.prepare('PRAGMA table_info("library_exams")').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      if (itemCols.has("course_id") && itemCols.has("slot_number") && itemCols.has("library_exam_id")) {
+        const packSpecs: Array<{
+          flavor: "hsca" | "sat_math" | "dgnl";
+          duration: number;
+          courseMatch: (c: any) => boolean;
+          examMatch: (e: any) => boolean;
+        }> = [
+          {
+            flavor: "hsca",
+            duration: 90,
+            courseMatch: (c) =>
+              ["hsca_10_10", "dgnl_hsca"].includes(String(c.target_segment ?? "")) ||
+              /\bh[\s\-_]*sca\b|đhsp/i.test(String(c.title ?? "")),
+            examMatch: (e) =>
+              /\bh[\s\-_]*sca\b|đhsp|dhsp|chuyên\s*biệt/i.test(`${e.title ?? ""} ${e.exam_type ?? ""}`),
+          },
+          {
+            flavor: "sat_math",
+            duration: 70,
+            courseMatch: (c) =>
+              String(c.target_segment ?? "") === "sat_math" || /digital\s*sat/i.test(String(c.title ?? "")),
+            examMatch: (e) =>
+              /digital\s*sat|\bsat\s*math\b|\bsat\b|bluebook/i.test(`${e.title ?? ""} ${e.exam_type ?? ""}`),
+          },
+          {
+            flavor: "dgnl",
+            duration: 150,
+            courseMatch: (c) =>
+              ["vact_20", "dgnl_vact"].includes(String(c.target_segment ?? "")) ||
+              /\bv[\s\-_]*act\b|đhqg/i.test(String(c.title ?? "")),
+            examMatch: (e) =>
+              /\bv[\s\-_]*act\b|đhqg|dhqg/i.test(`${e.title ?? ""} ${e.exam_type ?? ""}`) &&
+              !/\bh[\s\-_]*sca\b|đhsp/i.test(`${e.title ?? ""} ${e.exam_type ?? ""}`),
+          },
+        ];
+
+        const coursesRows = db
+          .prepare("SELECT id, title, target_segment, product_kind, price_vnd FROM courses WHERE COALESCE(price_vnd, 0) > 0")
+          .all();
+        const statusWhere = libCols.has("status") ? "WHERE COALESCE(LOWER(status), 'published') = 'published'" : "";
+        const allLibExams = db
+          .prepare(`SELECT id, title, COALESCE(exam_type, '') AS exam_type FROM library_exams ${statusWhere} ORDER BY id ASC`)
+          .all();
+        const hasShareTbl = hasTable("exam_share_links");
+        const shareCols = hasShareTbl
+          ? new Set((db.prepare('PRAGMA table_info("exam_share_links")').all() as Array<{ name: string }>).map((c) => c.name))
+          : new Set<string>();
+        const now = Date.now();
+
+        for (const spec of packSpecs) {
+          const targetCourses = coursesRows.filter(spec.courseMatch);
+          const candidateExams = allLibExams.filter(spec.examMatch);
+          if (targetCourses.length === 0) continue;
+
+          for (const crs of targetCourses) {
+            const cid = Number(crs.id);
+            const existingItems = db
+              .prepare("SELECT id, slot_number, variant_role, library_exam_id, generated_exam_id, title_override, share_link_id FROM course_exam_items WHERE course_id = ? ORDER BY slot_number ASC, id ASC")
+              .all(cid) as any[];
+            const usedSlots = new Set<number>(existingItems.map((x) => Number(x.slot_number)));
+            const linkedLibIds = new Set<number>(
+              existingItems.map((x) => Number(x.library_exam_id ?? 0)).filter((n) => n > 0),
+            );
+
+            // Trường hợp A: Nếu đang có 10 cặp (10 original + 10 twin gộp chung trong slot 1..10 => hiển thị chỉ có 10 dòng slot thay vì 20 đề),
+            // và không còn đề lẻ ngoài library_exams chưa gắn, tách 10 đề Twin/Đợt 2 sang slot 11..20 khi khóa là "Bộ 20 Đề" để học sinh thấy rõ đủ 20/20 Đề độc lập!
+            const unlinkedCandidates = candidateExams.filter((e: any) => !linkedLibIds.has(Number(e.id)));
+
+            let nextSlot = 1;
+            for (const cand of unlinkedCandidates) {
+              if (usedSlots.size >= 20) break;
+              while (usedSlots.has(nextSlot)) nextSlot += 1;
+              if (nextSlot > 20) break;
+
+              let shareLinkId: number | null = null;
+              if (hasShareTbl && shareCols.has("token") && shareCols.has("library_exam_id")) {
+                const tok = `v43_${spec.flavor}_c${cid}_s${nextSlot}_e${cand.id}`;
+                const existingLink: any = db
+                  .prepare("SELECT id FROM exam_share_links WHERE token = ? LIMIT 1")
+                  .get(tok);
+                if (existingLink?.id) {
+                  shareLinkId = Number(existingLink.id);
+                } else {
+                  const sCols = ["token", "library_exam_id"];
+                  const sVals: any[] = [tok, Number(cand.id)];
+                  if (shareCols.has("enabled")) { sCols.push("enabled"); sVals.push(1); }
+                  if (shareCols.has("required_course_id")) { sCols.push("required_course_id"); sVals.push(cid); }
+                  if (shareCols.has("duration_minutes")) { sCols.push("duration_minutes"); sVals.push(spec.duration); }
+                  if (shareCols.has("created_at")) { sCols.push("created_at"); sVals.push(now); }
+                  try {
+                    const info = db
+                      .prepare(`INSERT INTO exam_share_links (${sCols.join(", ")}) VALUES (${sCols.map(() => "?").join(", ")})`)
+                      .run(...sVals);
+                    shareLinkId = Number(info.lastInsertRowid);
+                  } catch {
+                    shareLinkId = null;
+                  }
+                }
+              }
+
+              const insCols = ["course_id", "slot_number", "variant_role", "library_exam_id"];
+              const insVals: any[] = [cid, nextSlot, "original", Number(cand.id)];
+              if (itemCols.has("title_override")) { insCols.push("title_override"); insVals.push(String(cand.title ?? "")); }
+              if (itemCols.has("share_link_id")) { insCols.push("share_link_id"); insVals.push(shareLinkId); }
+              if (itemCols.has("duration_minutes")) { insCols.push("duration_minutes"); insVals.push(spec.duration); }
+              if (itemCols.has("exam_flavor")) { insCols.push("exam_flavor"); insVals.push(spec.flavor); }
+              if (itemCols.has("is_free_preview")) { insCols.push("is_free_preview"); insVals.push(nextSlot === 1 ? 1 : 0); }
+              if (itemCols.has("created_at")) { insCols.push("created_at"); insVals.push(now); }
+              if (itemCols.has("updated_at")) { insCols.push("updated_at"); insVals.push(now); }
+
+              db.prepare(
+                `INSERT OR IGNORE INTO course_exam_items (${insCols.join(", ")}) VALUES (${insCols.map(() => "?").join(", ")})`,
+              ).run(...insVals);
+
+              usedSlots.add(nextSlot);
+              linkedLibIds.add(Number(cand.id));
+            }
+
+            // Nếu sau khi gắn hết đề lẻ trong library_exams mà khóa "20 Đề" đang có đúng 10 slot gốc + 10 đề twin nằm chung slot 1..10
+            // (tổng = 20 bài thi thật trong course_exam_items nhưng bị dồn thành 10 dòng), mở rộng 10 đề Twin sang Đề #11..#20!
+            if (usedSlots.size === 10 && /20\s*đề/i.test(String(crs.title ?? ""))) {
+              const twinRows = existingItems.filter((x) => String(x.variant_role) === "twin");
+              if (twinRows.length === 10) {
+                twinRows.forEach((tw, idx) => {
+                  const targetSlot = 11 + idx;
+                  if (!usedSlots.has(targetSlot)) {
+                    const cleanTwinTitle =
+                      String(tw.title_override || "").trim() ||
+                      `Đề Thực Chiến Đổi Số #${String(targetSlot).padStart(2, "0")}`;
+                    db.prepare(
+                      "UPDATE course_exam_items SET slot_number = ?, variant_role = 'original', title_override = ? WHERE id = ?",
+                    ).run(targetSlot, cleanTwinTitle, Number(tw.id));
+                    usedSlots.add(targetSlot);
+                  }
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore on minimal test schema
     }
   }
 }

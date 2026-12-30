@@ -1929,7 +1929,14 @@ export async function fulfillShowroomOrderSideEffects(
  */
 export function claimPaidShowroomOrderSession(
   db: unknown,
-  opts: { orderCode: string; claimToken: string; deviceHint?: string; nowMs?: number },
+  opts: {
+    orderCode: string;
+    claimToken: string;
+    deviceHint?: string;
+    nowMs?: number;
+    currentSessionToken?: string | null;
+    peekOnly?: boolean;
+  },
 ): {
   claimed: boolean;
   requiresEmailLogin: boolean;
@@ -1954,15 +1961,6 @@ export function claimPaidShowroomOrderSession(
   if (!order.claim_token_hash || order.claim_token_hash !== providedHash) {
     throw new Error("Mã xác nhận phiên thanh toán không hợp lệ.");
   }
-  if (order.claimed_session_at) {
-    return {
-      claimed: false,
-      requiresEmailLogin: true,
-      sessionToken: null,
-      learnerEmail: order.learner_email,
-      learningMode: "exam_only",
-    };
-  }
 
   const stu = dbAll<{
     id: number;
@@ -1975,8 +1973,56 @@ export function claimPaidShowroomOrderSession(
   if (!stu) {
     throw new Error("Chưa tìm thấy hồ sơ học sinh tương ứng với đơn hàng.");
   }
+  const resolvedLearningMode: StudentLearningMode =
+    stu.learning_mode === "exam_only" ? "exam_only" : "roadmap";
 
-  // Bảo mật chống chiếm tài khoản: nếu email này đã từng đặt mật khẩu riêng -> gói vẫn đã được mở cho chủ email, nhưng yêu cầu đăng nhập đúng chủ!
+  // V4.3: Nếu trình duyệt ĐÃ ĐĂNG NHẬP SẴN đúng tài khoản học sinh của đơn này -> mở thẳng 100%,
+  // không bao giờ bắt xác thực lại OTP/mật khẩu kể cả khi mua gói thứ 2, thứ 3 hay khi tài khoản đã đặt mật khẩu!
+  const cleanCurrentToken = String(opts.currentSessionToken ?? "").trim();
+  if (cleanCurrentToken && tableExists(db, "student_sessions")) {
+    try {
+      const currentHash = sha256HexSync(cleanCurrentToken);
+      const activeMatch = dbAll<{ id: number }>(
+        db,
+        sql`SELECT id FROM student_sessions WHERE student_id = ${stu.id} AND token_hash = ${currentHash} AND expires_at > ${now} LIMIT 1`,
+      )[0];
+      if (activeMatch) {
+        if (!opts.peekOnly && !order.claimed_session_at) {
+          dbRun(db, sql`UPDATE orders SET claimed_session_at = ${now} WHERE id = ${order.id}`);
+        }
+        return {
+          claimed: true,
+          requiresEmailLogin: false,
+          sessionToken: cleanCurrentToken,
+          learnerEmail: order.learner_email,
+          learningMode: resolvedLearningMode,
+        };
+      }
+    } catch {}
+  }
+
+  // V4.3: GET /api/showroom/public-order chỉ kiểm tra trạng thái (peekOnly = true) chứ TUYỆT ĐỐI KHÔNG đốt claimed_session_at trước khi check-transfer nhận sessionToken!
+  if (opts.peekOnly) {
+    return {
+      claimed: false,
+      requiresEmailLogin: Boolean(stu.password_hash),
+      sessionToken: null,
+      learnerEmail: order.learner_email,
+      learningMode: resolvedLearningMode,
+    };
+  }
+
+  if (order.claimed_session_at) {
+    return {
+      claimed: false,
+      requiresEmailLogin: true,
+      sessionToken: null,
+      learnerEmail: order.learner_email,
+      learningMode: resolvedLearningMode,
+    };
+  }
+
+  // Bảo mật chống chiếm tài khoản cho khách chưa đăng nhập: nếu email này đã từng đặt mật khẩu riêng -> yêu cầu đăng nhập đúng chủ
   if (stu.password_hash) {
     dbRun(db, sql`UPDATE orders SET claimed_session_at = ${now} WHERE id = ${order.id}`);
     return {
@@ -1984,7 +2030,7 @@ export function claimPaidShowroomOrderSession(
       requiresEmailLogin: true,
       sessionToken: null,
       learnerEmail: order.learner_email,
-      learningMode: stu.learning_mode === "exam_only" ? "exam_only" : "roadmap",
+      learningMode: resolvedLearningMode,
     };
   }
 

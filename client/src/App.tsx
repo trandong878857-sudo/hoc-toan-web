@@ -241,6 +241,10 @@ const DedicatedOrderCheckoutPageV36 = lazyWithChunkRecovery(
   () => import("./CheckoutSepayV34").then((m) => ({ default: m.DedicatedOrderCheckoutPageV36 })),
   "Trang thanh toán",
 );
+const InlineClassroomVietQrPanelV43 = lazyWithChunkRecovery(
+  () => import("./CheckoutSepayV34").then((m) => ({ default: m.InlineClassroomVietQrPanelV43 })),
+  "Thanh toán VietQR khóa học",
+);
 const OfflineClassAccessPanel = lazyWithChunkRecovery(
   () => import("./OfflineClassAccessPanel").then((m) => ({ default: m.OfflineClassAccessPanel })),
   "Cấp quyền lớp học thêm",
@@ -2206,7 +2210,7 @@ function CourseAuthBox({ courseId, pendingCode, initialTab = "register", onSessi
 // không cấp mã. Đơn chờ hết hạn sau 24 giờ.
 type PlacedOrder = ApiResponse<typeof api, "placeOrder">;
 
-function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceVnd, returningDiscountPct, bankConfigured, accessCode, sessionToken, pendingCode, onCodeReceived, onSession }: { courseId: number; courseTitle: string; priceVnd: number; originalPriceVnd?: number; returningDiscountPct?: number; bankConfigured: boolean; accessCode?: string; sessionToken?: string; pendingCode?: string; onCodeReceived: (code: string) => void; onSession: (token: string) => void }) {
+export function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceVnd, returningDiscountPct, bankConfigured, accessCode, sessionToken, pendingCode, onCodeReceived, onSession }: { courseId: number; courseTitle: string; priceVnd: number; originalPriceVnd?: number; returningDiscountPct?: number; bankConfigured: boolean; accessCode?: string; sessionToken?: string; pendingCode?: string; onCodeReceived: (code: string) => void; onSession: (token: string) => void }) {
   const queryClient = useQueryClient();
   const compliance = usePublicComplianceConfig();
   const commerceMode = compliance.data?.commerceMode ?? "review";
@@ -2446,25 +2450,30 @@ function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceVnd, ret
   </div>;
   // Tới đây panelState chỉ còn "qr" hoặc "paid" nên chắc chắn đã có đơn.
   if (!order) return null;
-  if (order.status === "paid" && order.activationCode) return <div className="order-panel buy-panel buy-panel-paid">
-    <h2>Đơn này đã thanh toán</h2>
-    <p>Mã kích hoạt của khóa “{courseTitle}”:</p>
-    <p className="buy-code"><code>{order.activationCode}</code><button type="button" className="secondary" onClick={() => copyText(order.activationCode ?? "", "code")}>{copied === "code" ? "Đã sao chép" : "Sao chép"}</button></p>
-    <button className="primary" onClick={() => onCodeReceived(order.activationCode ?? "")}>Nhập mã này — mở khóa học</button>
-    <p className="gate-note">Mã cũng đã gửi về email {order.learnerEmail}.</p>
-  </div>;
-  return <div className="order-panel buy-panel">
-    <h2>Chuyển khoản theo mã đơn</h2>
-    {order.sepayPgCheckout ? (
-      <form action={order.sepayPgCheckout.checkoutUrl} method="POST" style={{ marginBottom: 12 }}>
-        {Object.entries(order.sepayPgCheckout.fields).map(([field, val]) => (
-          <input key={field} type="hidden" name={field} value={String(val)} />
-        ))}
-        <button type="submit" className="primary" style={{ width: "100%", padding: "11px 16px", fontWeight: 800 }}>
-          💳 Thanh toán ngay qua cổng SePay ({money.format(order.amountVnd)})
-        </button>
-      </form>
-    ) : null}
+  if (order.status === "paid") {
+    const isMaskedCode = !order.activationCode || order.activationCode.includes("*");
+    return <div className="order-panel buy-panel buy-panel-paid" style={{ overflowWrap: "anywhere" }}>
+      <h2>✓ Thanh toán thành công — Đã mở khóa tự động</h2>
+      <p>Khóa “{courseTitle}” đã được kích hoạt trực tiếp cho tài khoản <b>{order.learnerEmail}</b>.</p>
+      {!isMaskedCode && order.activationCode ? (
+        <p className="buy-code"><code>{order.activationCode}</code><button type="button" className="secondary" onClick={() => copyText(order.activationCode ?? "", "code")}>{copied === "code" ? "Đã sao chép" : "Sao chép"}</button></p>
+      ) : null}
+      <button
+        className="primary"
+        onClick={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
+          await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+          await queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
+          await queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] });
+          if (!isMaskedCode && order.activationCode) onCodeReceived(order.activationCode);
+        }}
+      >
+        Vào Phòng học Focus Mode ngay →
+      </button>
+    </div>;
+  }
+  return <div className="order-panel buy-panel" style={{ overflowWrap: "anywhere" }}>
+    <h2>Chuyển khoản VietQR theo mã đơn</h2>
     {order.qrPayload ? <QrCodeImage payload={order.qrPayload} alt={`Mã QR chuyển khoản ${money.format(order.amountVnd)} cho khóa ${courseTitle}`} /> : <p className="error">Hãy chuyển khoản theo thông tin bên dưới và ghi đúng mã đơn; đơn vị vận hành sẽ đối chiếu, xác nhận thủ công rồi gửi mã kích hoạt qua email.</p>}
     <dl className="buy-details">
       <div><dt>Số tiền</dt><dd><b>{money.format(order.amountVnd)}</b></dd></div>
@@ -2757,9 +2766,9 @@ function LearnerCourse({
     {!isUnlockedClassroom && !native && course.priceVnd > 0 && !detail.data.bankConfigured ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
     {locked ? (
       <div style={{ marginBottom: 14, padding: 14, borderRadius: 14, background: '#f0fdf4', border: '2px solid #0b6b4f', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <strong style={{ color: '#065f46', fontSize: 15 }}>🎁 Học thử miễn phí trọn vẹn Bài 1 trong Phòng Focus Mode V4</strong>
-          <div style={{ fontSize: 13, color: '#334155' }}>Trải nghiệm ngay Video phân cảnh, Tự luận 3 chốt bước trên nháp & Sổ tay công thức trượt nhanh trước khi đăng ký.</div>
+        <div style={{ flex: '1 1 min(260px, 100%)', minWidth: 0 }}>
+          <strong style={{ color: '#065f46', fontSize: 15 }}>🎁 Học thử miễn phí trọn vẹn Bài 1 trong Phòng Focus Mode V4.3</strong>
+          <div style={{ fontSize: 13, color: '#334155' }}>Trải nghiệm ngay Video phân cảnh, Khay bài tập chấm tự động &amp; Sổ tay công thức trượt nhanh trước khi đăng ký.</div>
         </div>
         <button type="button" className="primary" onClick={() => setFreeTrialLesson1Open((v) => !v)}>
           {freeTrialLesson1Open ? 'Thu gọn Phòng học thử' : '▶ Vào học thử Bài 1 ngay'}
@@ -2819,15 +2828,72 @@ function LearnerCourse({
         </div>
       </div>
     ) : null}
-    {locked ? <div className="order-panel activation-panel-public">
-      {!native && course.priceVnd > 0 ? <CoursePreviewFiveQuestions courseId={courseId} onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} /> : null}
-      <h2>Mở khóa học bằng mã kích hoạt</h2>
-      {!native ? <p>{detail.data.bankConfigured ? "Khóa học này bán bằng mã kích hoạt: tạo đơn và chuyển khoản đúng mã đơn bên dưới, đơn vị vận hành đối chiếu và xác nhận tự động qua SePay rồi mở thẳng khóa học. Trang này không thu thập thông tin thẻ ngân hàng." : "Khóa học này bán bằng mã kích hoạt: liên hệ giáo viên để mua khóa học rồi nhập mã vào đây. Trang này không thu thập thông tin thẻ ngân hàng."}</p> : <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>}
-      {!native && paymentInstructions ? <p className="activation-instructions"><b>Hướng dẫn thanh toán:</b> {paymentInstructions}</p> : null}
-      {native && !loggedIn ? <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p> : <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}><Field required label="Mã kích hoạt của khóa này"><input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" /></Field>{redeem.error ? <p className="error">{String(redeem.error)}</p> : null}<button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button></form>}
-      {!native && !loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — đăng nhập hoặc đăng ký ở ô mua khóa học bên dưới, mã sẽ tự nhập sau khi đăng nhập xong.</p> : null}
-      {!native && course.priceVnd > 0 ? <div ref={buyPanelRef}><BuyCoursePanel courseId={courseId} courseTitle={course.title} priceVnd={course.priceVnd} originalPriceVnd={(course as any).originalPriceVnd} returningDiscountPct={(course as any).returningDiscountPct} bankConfigured={detail.data.bankConfigured} accessCode={accessCode} sessionToken={sessionToken} pendingCode={pendingCode || undefined} onCodeReceived={(code) => { setActivationCode(code); redeem.mutate(code); }} onSession={onSession} /></div> : null}
-    </div> : null}
+    {locked ? (
+      <div className="order-panel activation-panel-public" style={{ maxWidth: "100%", boxSizing: "border-box", overflowWrap: "anywhere" }}>
+        {!native && course.priceVnd > 0 ? (
+          <CoursePreviewFiveQuestions
+            courseId={courseId}
+            onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+        ) : null}
+        {!native && course.priceVnd > 0 ? (
+          <div ref={buyPanelRef}>
+            <LazySlot>
+              <InlineClassroomVietQrPanelV43
+                courseId={courseId}
+                courseTitle={course.title}
+                priceVnd={course.priceVnd}
+                originalPriceVnd={(course as any).originalPriceVnd}
+                returningDiscountPct={(course as any).returningDiscountPct}
+                gradeHint={studentGrade ?? course.grade}
+                bankConfigured={detail.data.bankConfigured}
+                accessCode={accessCode}
+                sessionToken={sessionToken}
+                onSession={onSession}
+                onUnlockedCourse={() => {
+                  setFreeTrialLesson1Open(false);
+                  void detail.refetch();
+                }}
+              />
+            </LazySlot>
+          </div>
+        ) : null}
+        {native ? (
+          <>
+            <h2>Mở khóa học bằng mã kích hoạt</h2>
+            <p>Nhập mã kích hoạt giáo viên đã cấp cho bạn để mở khóa học này.</p>
+            {!loggedIn ? (
+              <p className="gate-note">Hãy đăng nhập ở cổng học sinh (bằng email hoặc mã học sinh) trước, rồi quay lại khóa này để nhập mã kích hoạt.</p>
+            ) : (
+              <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; redeem.mutate(code); }}>
+                <Field required label="Mã kích hoạt của khóa này">
+                  <input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" />
+                </Field>
+                {redeem.error ? <p className="error">{String(redeem.error)}</p> : null}
+                <button className="primary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã — mở khóa học"}</button>
+              </form>
+            )}
+          </>
+        ) : (
+          <details className="classroom-activation-details" style={{ marginTop: 12 }}>
+            <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 13.5, color: "#334155" }}>
+              🔑 Đã có mã kích hoạt riêng do thầy/cô cấp (HT-XXXXXX-XXXXXX)?
+            </summary>
+            <div style={{ marginTop: 10 }}>
+              {paymentInstructions ? <p className="activation-instructions"><b>Ghi chú:</b> {paymentInstructions}</p> : null}
+              <form onSubmit={(event) => { event.preventDefault(); const code = activationCode.trim(); if (code.length < 6) return; if (loggedIn) redeem.mutate(code); else setPendingCode(code); }}>
+                <Field required label="Mã kích hoạt của khóa này">
+                  <input value={activationCode} onChange={(e) => setActivationCode(e.target.value)} required minLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ví dụ: HT-XXXXXX-XXXXXX" />
+                </Field>
+                {redeem.error ? <p className="error">{String(redeem.error)}</p> : null}
+                <button className="secondary" disabled={redeem.isPending || activationCode.trim().length < 6}>{redeem.isPending ? "Đang kiểm tra mã…" : "Nhập mã kích hoạt"}</button>
+              </form>
+              {!loggedIn && pendingCode ? <p className="gate-note">Đã lưu mã <code>{pendingCode}</code> — hãy đăng nhập tài khoản học sinh để áp mã này.</p> : null}
+            </div>
+          </details>
+        )}
+      </div>
+    ) : null}
     {locked ? (
       <CourseCommercialWorkspacePanel
         courseId={courseId}
@@ -7280,11 +7346,29 @@ export function App() {
         <LazySlot>
           <DedicatedOrderCheckoutPageV36
             orderCode={dedicatedCheckoutCodeV36}
+            sessionTokenProp={studentSession || undefined}
             onNavigate={navigatePublicRoute}
-            onUnlockedSession={(tok, cid) => {
-              if (tok) onStudentSession(tok);
-              navigatePublicRoute("/");
-              if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
+            onUnlockedSession={async (tok, cid) => {
+              if (tok && tok !== studentSession) onStudentSession(tok);
+              try {
+                window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { courseId: cid } }));
+              } catch {}
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["my-enrollments"] }),
+                cid > 0
+                  ? queryClient.invalidateQueries({ queryKey: ["course-learner", cid] })
+                  : queryClient.invalidateQueries({ queryKey: ["course-learner"] }),
+                queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+                queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
+                queryClient.invalidateQueries({ queryKey: ["workspace"] }),
+              ]);
+              const hasActiveStudentAuth = Boolean(tok || studentSession || studentCode);
+              if (hasActiveStudentAuth && cid > 0) {
+                promoteToStudentShell(cid);
+              } else {
+                navigatePublicRoute("/");
+                if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150);
+              }
             }}
           />
         </LazySlot>

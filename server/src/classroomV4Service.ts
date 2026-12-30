@@ -816,6 +816,13 @@ export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike, opts?: { force?
   if (!bpCols.has("admin_customized")) {
     db.exec("ALTER TABLE lesson_v4_blueprints ADD COLUMN admin_customized INTEGER NOT NULL DEFAULT 0");
   }
+  const metaCols = getCols(db, "course_v4_meta");
+  if (!metaCols.has("enable_essay_mode")) {
+    db.exec("ALTER TABLE course_v4_meta ADD COLUMN enable_essay_mode INTEGER NOT NULL DEFAULT 1");
+  }
+  if (!metaCols.has("essay_mode_customized")) {
+    db.exec("ALTER TABLE course_v4_meta ADD COLUMN essay_mode_customized INTEGER NOT NULL DEFAULT 0");
+  }
 
   // Tự động chuẩn hóa phân loại đề, slot và video H-SCA tách bạch khỏi Tốt nghiệp THPT
   remediateHscaExamTaxonomyV41(db);
@@ -935,15 +942,33 @@ function findMatchingExistingCourseId(
   return null;
 }
 
-function resolveFullChaptersForSeed(seed: CanonicalCourseSeedV4): CanonicalCourseSeedV4["chapters"] {
+function resolveDefaultEssayModeForCanonicalKeyV43(canonicalKey: string, seedFlag?: boolean): boolean {
+  if (typeof seedFlag === "boolean") return seedFlag;
+  if (canonicalKey === "toan_11_kntt" || canonicalKey === "toan_10_kntt") return true;
+  if (
+    canonicalKey === "toan_12_kntt" ||
+    canonicalKey.startsWith("tn_") ||
+    canonicalKey === "vact_2027" ||
+    canonicalKey === "hsca_2027" ||
+    canonicalKey === "digital_sat_800"
+  ) {
+    return false;
+  }
+  return false;
+}
+
+function resolveFullChaptersForSeed(
+  seed: CanonicalCourseSeedV4,
+  enableEssayMode: boolean,
+): CanonicalCourseSeedV4["chapters"] {
   if (seed.canonicalKey === "toan_10_kntt") {
-    return buildKnttChaptersFrom130Manifest(10, seed.chapters);
+    return buildKnttChaptersFrom130Manifest(10, seed.chapters, enableEssayMode);
   }
   if (seed.canonicalKey === "toan_11_kntt") {
-    return buildKnttChaptersFrom130Manifest(11, seed.chapters);
+    return buildKnttChaptersFrom130Manifest(11, seed.chapters, enableEssayMode);
   }
   if (seed.canonicalKey === "toan_12_kntt") {
-    return buildKnttChaptersFrom130Manifest(12, seed.chapters);
+    return buildKnttChaptersFrom130Manifest(12, seed.chapters, enableEssayMode);
   }
   return seed.chapters;
 }
@@ -1047,21 +1072,48 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
 
     usedIds.add(courseId);
 
+    const defaultEssayInt = resolveDefaultEssayModeForCanonicalKeyV43(
+      seed.canonicalKey,
+      seed.defaultEnableEssayMode,
+    )
+      ? 1
+      : 0;
+
     db.prepare(`
       INSERT OR IGNORE INTO course_v4_meta (
         course_id, canonical_key, summary_four_lines_json, ai_scan_monthly_quota,
-        weekly_schedule_label, default_include_chuyen_de, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 1, ?)
+        weekly_schedule_label, default_include_chuyen_de, enable_essay_mode, essay_mode_customized, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?)
     `).run(
       courseId,
       seed.canonicalKey,
       JSON.stringify(seed.summaryFourLines),
       seed.aiScanMonthlyQuota,
       seed.weeklyScheduleLabel,
+      defaultEssayInt,
       now,
     );
 
-    const fullChapters = resolveFullChaptersForSeed(seed);
+    // Nếu Admin chưa bấm tùy chỉnh tay công tắc Tự luận của khóa này, đồng bộ chuẩn V4.3 (Toán 12 & Gói thi = 0% Tự luận; Toán 11 = Bật)
+    db.prepare(`
+      UPDATE course_v4_meta
+      SET enable_essay_mode = ?, summary_four_lines_json = ?, weekly_schedule_label = ?
+      WHERE course_id = ? AND COALESCE(essay_mode_customized, 0) = 0
+    `).run(
+      defaultEssayInt,
+      JSON.stringify(seed.summaryFourLines),
+      seed.weeklyScheduleLabel,
+      courseId,
+    );
+
+    const currentMetaRow: any = db
+      .prepare("SELECT enable_essay_mode FROM course_v4_meta WHERE course_id = ? LIMIT 1")
+      .get(courseId);
+    const effectiveSeedEssayMode = currentMetaRow
+      ? Number(currentMetaRow.enable_essay_mode ?? defaultEssayInt) === 1
+      : defaultEssayInt === 1;
+
+    const fullChapters = resolveFullChaptersForSeed(seed, effectiveSeedEssayMode);
     const expectedLessonCodes = new Set<string>();
     const expectedChapterCodes = new Set<string>();
     for (const ch of fullChapters) {
@@ -1184,7 +1236,8 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
           lessonCode: ls.lessonCode,
           lessonTitle: ls.title,
           formulaTopicCode: ls.formulaCardCodes[0] ?? "CD0_NEN_TANG",
-          essayTemplateCode: ls.essayTemplates[0]?.templateCode,
+          essayTemplateCode: effectiveSeedEssayMode ? ls.essayTemplates[0]?.templateCode : undefined,
+          enableEssayMode: effectiveSeedEssayMode,
           fallbackPack: ls.mandatoryPack,
           validateFn: validateKnttContentAndAnswerKeyV4,
         });
@@ -1353,27 +1406,52 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
         }
       }
 
-    for (const st of seed.pacingStations) {
-      db.prepare(`
-        INSERT OR IGNORE INTO course_v4_pacing_stations (
-          course_id, station_code, week_number, session_index, station_kind,
-          domain_tag, title, duration_minutes, target_lesson_code, mandatory, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        courseId,
-        st.stationCode,
-        st.weekNumber,
-        st.sessionIndex,
-        st.stationKind,
-        st.domainTag,
-        st.title,
-        st.durationMinutes,
-        st.targetLessonCode,
-        st.mandatory ? 1 : 0,
-        now,
-      );
+    if (seed.pacingStations.length > 0) {
+      const expectedStationCodes = new Set(seed.pacingStations.map((s) => s.stationCode));
+      const existingStations = db
+        .prepare("SELECT id, station_code FROM course_v4_pacing_stations WHERE course_id = ?")
+        .all(courseId) as Array<{ id: number; station_code: string }>;
+      for (const es of existingStations) {
+        if (!expectedStationCodes.has(String(es.station_code))) {
+          db.prepare("DELETE FROM course_v4_pacing_stations WHERE id = ?").run(Number(es.id));
+        }
+      }
+      for (const st of seed.pacingStations) {
+        db.prepare(`
+          INSERT INTO course_v4_pacing_stations (
+            course_id, station_code, week_number, session_index, station_kind,
+            domain_tag, title, duration_minutes, target_lesson_code, mandatory, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(station_code) DO UPDATE SET
+            course_id = excluded.course_id,
+            week_number = excluded.week_number,
+            session_index = excluded.session_index,
+            station_kind = excluded.station_kind,
+            domain_tag = excluded.domain_tag,
+            title = excluded.title,
+            duration_minutes = excluded.duration_minutes,
+            target_lesson_code = excluded.target_lesson_code,
+            mandatory = excluded.mandatory,
+            updated_at = excluded.updated_at
+        `).run(
+          courseId,
+          st.stationCode,
+          st.weekNumber,
+          st.sessionIndex,
+          st.stationKind,
+          st.domainTag,
+          st.title,
+          st.durationMinutes,
+          st.targetLessonCode,
+          st.mandatory ? 1 : 0,
+          now,
+        );
+      }
     }
   }
+
+  // Chạy đồng bộ gắn đủ 20/20 đề vào course_exam_items sau khi 8 khóa đã được đảm bảo tồn tại
+  remediateHscaExamTaxonomyV41(db);
 }
 
 // ============================================================================
@@ -1633,9 +1711,22 @@ export function getCourseV4StudyPayload(
       ? allFormulaCards.filter((f) => activeFormulaCodes.has(f.topicCode))
       : allFormulaCards.slice(0, 3);
 
-  const activeEssayTwins = (activeBp?.scaffoldEssayTemplates ?? []).map((tpl) =>
-    generateDynamicScaffoldEssayBySeedV4(tpl.templateCode, 1, tpl, db),
-  );
+  const canonicalKeyStr = String(metaRow?.canonical_key ?? "");
+  const fallbackEssayDefault = resolveDefaultEssayModeForCanonicalKeyV43(canonicalKeyStr);
+  const enableEssayMode = metaRow
+    ? Number(metaRow.enable_essay_mode ?? (fallbackEssayDefault ? 1 : 0)) === 1
+    : fallbackEssayDefault;
+
+  if (!enableEssayMode && activeBp && !activeBp.adminCustomized) {
+    activeBp.mandatoryPack = activeBp.mandatoryPack.filter((q: any) => String(q?.questionType ?? "") !== "essay");
+    activeBp.scaffoldEssayTemplates = [];
+  }
+
+  const activeEssayTwins = enableEssayMode
+    ? (activeBp?.scaffoldEssayTemplates ?? []).map((tpl) =>
+        generateDynamicScaffoldEssayBySeedV4(tpl.templateCode, 1, tpl, db),
+      )
+    : [];
 
   const pacingStations = db
     .prepare("SELECT * FROM course_v4_pacing_stations WHERE course_id = ? ORDER BY week_number ASC, session_index ASC")
@@ -1657,7 +1748,9 @@ export function getCourseV4StudyPayload(
   const missedSessions = Math.max(0, expectedSessions - completedSessions);
 
   return {
-    canonicalKey: String(metaRow?.canonical_key ?? ""),
+    canonicalKey: canonicalKeyStr,
+    enableEssayMode,
+    essayModeCustomized: Number(metaRow?.essay_mode_customized ?? 0) === 1,
     weeklyScheduleLabel: String(metaRow?.weekly_schedule_label ?? "3 buổi/tuần"),
     aiScanMonthlyQuota: Number(metaRow?.ai_scan_monthly_quota ?? 15),
     includeChuyenDe,
@@ -2096,6 +2189,36 @@ export function adminGetCourseV4StudioTree(db: SqliteDbLike, courseId: number) {
         }
       : null,
     paymentConfig: payCfg,
+  };
+}
+
+export function adminSetCourseEssayModeV4(
+  db: SqliteDbLike,
+  input: { courseId: number; enableEssayMode: boolean },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(input.courseId || 0);
+  if (cid <= 0) throw new Error("Thiếu mã khóa học cần bật/tắt chế độ Tự luận.");
+  const flag = input.enableEssayMode ? 1 : 0;
+  const now = Date.now();
+  const existing = db.prepare("SELECT course_id FROM course_v4_meta WHERE course_id = ? LIMIT 1").get(cid);
+  if (existing) {
+    db.prepare(
+      "UPDATE course_v4_meta SET enable_essay_mode = ?, essay_mode_customized = 1, updated_at = ? WHERE course_id = ?",
+    ).run(flag, now, cid);
+  } else {
+    db.prepare(`
+      INSERT INTO course_v4_meta (
+        course_id, canonical_key, summary_four_lines_json, ai_scan_monthly_quota,
+        weekly_schedule_label, default_include_chuyen_de, enable_essay_mode, essay_mode_customized, updated_at
+      ) VALUES (?, ?, '[]', 15, '3 buổi/tuần', 1, ?, 1, ?)
+    `).run(cid, `custom_course_${cid}`, flag, now);
+  }
+  return {
+    ok: true,
+    courseId: cid,
+    enableEssayMode: Boolean(flag),
+    essayModeCustomized: true,
   };
 }
 

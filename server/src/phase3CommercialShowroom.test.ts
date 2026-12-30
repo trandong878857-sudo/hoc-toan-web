@@ -797,4 +797,82 @@ describe("Commercial Showroom V3 — 4 kỳ thi và khóa học cả năm", () =
     expect(goodUnsub.ok).toBe(true);
     expect(getExamAlertSubscribersOverviewAdmin(db).totalActive).toBe(0);
   });
+
+  test("9. V4.3 Chống đua lệnh VietQR (GET public-order peekOnly không đốt claimed_session_at) & Học viên đã đăng nhập mua thêm khóa thứ 2 mở thẳng 0 hỏi lại OTP", async () => {
+    const { db, sqlite } = createTestDb();
+    ensureCommercialShowroomSchema(db);
+    saveSiteComplianceConfig(db, {
+      commerceMode: "live",
+      enableCourseSales: true,
+      legalName: "HKD Học Gì Học Đi",
+      registrationNumber: "41Q8045123",
+      taxCode: "8123456789",
+      registeredAddress: "TP.HCM",
+      representativeName: "Trần Vương Lập Đông",
+      contactPhone: "0900000000",
+      contactEmail: "hotro@hocgihocdi.online",
+      bankBin: "970422",
+      bankName: "MB Bank",
+      bankAccountNumber: "0123456789",
+      bankAccountHolder: "TRAN VUONG LAP DONG",
+    });
+    const { getPublicCheckoutOrderDetailsV36 } = await import("./sepayV34Extensions");
+
+    const catalog = getPublicShowroomCatalog(db, { ownerPreview: true });
+    const tw = catalog.tripwireCard!;
+
+    // Case A: Khách mới mua lần đầu — GET public-order chạy trước POST check-transfer KHÔNG đốt mất phiên claim!
+    const guestOrd = createShowroomOrder(db, {
+      targetKind: "course",
+      targetId: tw.id,
+      learnerName: "Khách Mới V43",
+      learnerEmail: "khachmoi.v43@example.com",
+    });
+    sqlite.exec(`UPDATE orders SET status = 'paid' WHERE id = ${guestOrd.orderId}`);
+    await fulfillShowroomOrderSideEffects(db, guestOrd.orderId);
+
+    const peeked = getPublicCheckoutOrderDetailsV36(
+      db,
+      guestOrd.orderCode,
+      guestOrd.claimToken,
+      "https://hocgihocdi.online",
+      null,
+    );
+    expect(peeked?.status).toBe("paid");
+    const ordRowAfterPeek = sqlite
+      .query(`SELECT claimed_session_at FROM orders WHERE id = ${guestOrd.orderId}`)
+      .get() as { claimed_session_at: number | null };
+    expect(ordRowAfterPeek.claimed_session_at).toBeNull();
+
+    const claimedGuest = claimPaidShowroomOrderSession(db, {
+      orderCode: guestOrd.orderCode,
+      claimToken: guestOrd.claimToken,
+    });
+    expect(claimedGuest.claimed).toBe(true);
+    expect(typeof claimedGuest.sessionToken).toBe("string");
+    expect((claimedGuest.sessionToken ?? "").length).toBeGreaterThan(20);
+
+    // Case B: Học viên cũ ĐÃ đặt mật khẩu & ĐANG đăng nhập mua tiếp khóa thứ 2 -> mở khóa thẳng bằng currentSessionToken (0 đòi OTP/mật khẩu)
+    const activeToken = claimedGuest.sessionToken!;
+    sqlite.exec(`UPDATE students SET password_hash = 'pbkdf2_dummy_hash' WHERE email = 'khachmoi.v43@example.com'`);
+
+    const secondCourseId = (catalog as any).examPacks?.[0]?.id ?? tw.id;
+    const repeatOrd = createShowroomOrder(db, {
+      targetKind: "course",
+      targetId: secondCourseId,
+      learnerName: "Khách Mới V43",
+      learnerEmail: "khachmoi.v43@example.com",
+    });
+    sqlite.exec(`UPDATE orders SET status = 'paid' WHERE id = ${repeatOrd.orderId}`);
+    await fulfillShowroomOrderSideEffects(db, repeatOrd.orderId);
+
+    const claimedLoggedIn = claimPaidShowroomOrderSession(db, {
+      orderCode: repeatOrd.orderCode,
+      claimToken: repeatOrd.claimToken,
+      currentSessionToken: activeToken,
+    });
+    expect(claimedLoggedIn.claimed).toBe(true);
+    expect(claimedLoggedIn.requiresEmailLogin).toBe(false);
+    expect(claimedLoggedIn.sessionToken).toBe(activeToken);
+  });
 });

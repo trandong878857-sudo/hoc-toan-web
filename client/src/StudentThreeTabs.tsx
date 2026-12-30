@@ -1,3 +1,4 @@
+import { ShowroomQuickCheckoutModalV34, invalidateAllEnrollmentAndClassroomQueriesV43, type V34CheckoutTarget } from "./CheckoutSepayV34";
 /* UX_R2_REVIEW_OTHER_SCHOOLS_HINT */
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -684,6 +685,7 @@ export function StudentClassroomTab({
   const [lookedUp, setLookedUp] = useState(false);
   const [activationCode, setActivationCode] = useState("");
   const [activationCourseId, setActivationCourseId] = useState<number>(courses[0]?.id ?? 0);
+  const [quickCheckoutTarget, setQuickCheckoutTarget] = useState<V34CheckoutTarget | null>(null);
 
   useEffect(() => {
     if (!activationCourseId && courses[0]?.id) setActivationCourseId(courses[0].id);
@@ -848,21 +850,59 @@ export function StudentClassroomTab({
 
   // Chưa vào lớp nào: CHỈ hiện đúng 1 thẻ sạch sẽ nhập mã lớp / mã kích hoạt
   const lobbyElementV4 = (
-    <TwoZoneClassroomLobbyV4
-      accessCode={accessCode}
-      sessionToken={sessionToken}
-      studentGrade={data.profile?.grade}
-      enrolledCourseIds={Array.from(enrolledIds)}
-      isNativeShell={isNativeApp()}
-      onOpenCourseStudy={(cid) => onOpenCourse(cid, undefined, "study")}
-      onOpenCourseTrialLesson1={(cid) => onOpenCourse(cid, undefined, "trial")}
-      onOpenCourseCheckout={(cid) => onOpenCourse(cid, undefined, "checkout")}
-      onBackupOrderClaimed={() => {
-        void queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
-        void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
-        void queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] });
-      }}
-    />
+    <>
+      <TwoZoneClassroomLobbyV4
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        studentGrade={data.profile?.grade}
+        enrolledCourseIds={Array.from(enrolledIds)}
+        isNativeShell={isNativeApp()}
+        onOpenCourseStudy={(cid) => onOpenCourse(cid, undefined, "study")}
+        onOpenCourseTrialLesson1={(cid) => onOpenCourse(cid, undefined, "trial")}
+        onOpenCourseCheckout={(cid, cardMeta) => {
+          if (isNativeApp()) {
+            onOpenCourse(cid, undefined, "trial");
+            return;
+          }
+          const matchedCourse = courses.find((x) => x.id === cid);
+          const price = Number(cardMeta?.returningPriceVnd ?? cardMeta?.priceVnd ?? matchedCourse?.priceVnd ?? 0);
+          const gradeDigits = String(data.profile?.grade || cardMeta?.grade || matchedCourse?.grade || "12").match(/10|11|12/)?.[0] ?? "12";
+          if (price > 0) {
+            setQuickCheckoutTarget({
+              targetKind: "course",
+              targetId: cid,
+              title: String(cardMeta?.title ?? matchedCourse?.title ?? `Khóa học #${cid}`),
+              tier: "advanced",
+              orderPurpose: "new_purchase",
+              duoAvailable: false,
+              basePriceVnd: price,
+              duoPriceVnd: 0,
+              gradeHint: gradeDigits,
+            });
+          } else {
+            onOpenCourse(cid, undefined, "checkout");
+          }
+        }}
+        onBackupOrderClaimed={() => {
+          void invalidateAllEnrollmentAndClassroomQueriesV43(queryClient);
+        }}
+      />
+      {quickCheckoutTarget ? (
+        <ShowroomQuickCheckoutModalV34
+          target={quickCheckoutTarget}
+          preferInlineQr
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          onClose={() => setQuickCheckoutTarget(null)}
+          onUnlocked={async (_tok, unlockedCid) => {
+            const destCid = unlockedCid || quickCheckoutTarget.targetId;
+            setQuickCheckoutTarget(null);
+            await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, undefined, destCid);
+            onOpenCourse(destCid, undefined, "study");
+          }}
+        />
+      ) : null}
+    </>
   );
 
   if (!isInClass) {

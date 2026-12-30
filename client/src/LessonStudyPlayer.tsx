@@ -535,8 +535,19 @@ export function LessonStudyPlayer({
     }
   };
 
+  const essayModeEnabled = (v4Override ?? room?.v4)?.enableEssayMode !== false;
+
+  useEffect(() => {
+    if (!essayModeEnabled && step3SubMode === "essay3step") {
+      setStep3SubMode("exercises");
+    }
+  }, [essayModeEnabled, step3SubMode]);
+
   const filteredExercises = useMemo(() => {
-    const items: any[] = room?.step3Exercises?.items ?? [];
+    const rawItems: any[] = room?.step3Exercises?.items ?? [];
+    const items = essayModeEnabled
+      ? rawItems
+      : rawItems.filter((i) => String(i?.questionType || "") !== "essay");
     if (exFilter === "core") return items.filter((i) => i.roleTag === "core");
     if (exFilter === "application") return items.filter((i) => i.roleTag === "application");
     if (exFilter === "retry") {
@@ -546,7 +557,7 @@ export function LessonStudyPlayer({
       });
     }
     return items;
-  }, [room?.step3Exercises?.items, exFilter, exFeedbackMap]);
+  }, [room?.step3Exercises?.items, exFilter, exFeedbackMap, essayModeEnabled]);
 
   const activeExercise = useMemo(() => {
     const all: any[] = room?.step3Exercises?.items ?? [];
@@ -1100,7 +1111,9 @@ export function LessonStudyPlayer({
     activeStep === 1
       ? "Việc tiếp theo: Chốt lý thuyết (Bước 2)"
       : activeStep === 2
-        ? "Việc tiếp theo: Bài tập & Tự luận 3 bước (Bước 3)"
+        ? essayModeEnabled
+          ? "Việc tiếp theo: Bài tập & Tự luận 3 bước (Bước 3)"
+          : "Việc tiếp theo: Khay bài tập trắc nghiệm (Bước 3)"
         : activeStep === 3
           ? "Việc tiếp theo: Tổng kết qua bài (Bước 4)"
           : s4?.nextLesson
@@ -1752,8 +1765,8 @@ export function LessonStudyPlayer({
                 </div>
               ) : null}
 
-              {/* Dải chọn câu hỏi + Tab Tự luận 3 Chốt Bước gộp chung 1 hàng gọn */}
-              {filteredExercises.length > 0 || (v4Data?.activeEssayTwins?.length ?? 0) > 0 ? (
+              {/* Dải chọn câu hỏi + Tab Tự luận 3 Chốt Bước (ẩn hoàn toàn khi enableEssayMode = false ở Toán 12 & Gói Thi) */}
+              {filteredExercises.length > 0 || (essayModeEnabled && (v4Data?.activeEssayTwins?.length ?? 0) > 0) ? (
                 <div className="lsp-ex-number-strip">
                   {filteredExercises.map((item: any, idx: number) => {
                     const st =
@@ -1786,7 +1799,7 @@ export function LessonStudyPlayer({
                       </button>
                     );
                   })}
-                  {(v4Data?.activeEssayTwins?.length ?? 0) > 0 ? (
+                  {essayModeEnabled && (v4Data?.activeEssayTwins?.length ?? 0) > 0 ? (
                     <button
                       type="button"
                       className={`lsp-ex-pill${step3SubMode === "essay3step" ? " is-current" : ""}`}
@@ -1803,8 +1816,9 @@ export function LessonStudyPlayer({
                 </div>
               )}
 
-              {/* Khu Tự luận 3 Chốt Bước — chỉ mở khi chọn tab Tự luận 3 bước (0 trùng lặp!) */}
-              {step3SubMode === "essay3step" &&
+              {/* Khu Tự luận 3 Chốt Bước — chỉ mở khi khóa bật enableEssayMode và chọn tab Tự luận 3 bước */}
+              {essayModeEnabled &&
+                step3SubMode === "essay3step" &&
                 (v4Data?.activeEssayTwins ?? []).map((tw: any) => (
                   <ScaffoldedEssayThreeStepsCardV4
                     key={tw.templateCode}
@@ -2039,7 +2053,9 @@ export function LessonStudyPlayer({
                       ? `Đã khóa chắc ${s3.twinSolvedCount} câu bằng Đổi số 1–1`
                       : s3?.peekedPendingTwinCount > 0
                       ? `Còn ${s3.peekedPendingTwinCount} câu xem giải mẫu chờ khóa Đổi số 1–1`
-                      : "Chấm tự động cả 4 dạng câu hỏi"}
+                      : essayModeEnabled
+                        ? "Chấm tự động cả 4 dạng câu hỏi"
+                        : "Chấm tự động 3 dạng trắc nghiệm chuẩn thi"}
                   </small>
                 </div>
               </div>

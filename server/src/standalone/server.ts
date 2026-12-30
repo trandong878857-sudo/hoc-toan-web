@@ -1999,6 +1999,7 @@ const server = Bun.serve({
         publicOrderMatchV36[1] ?? "",
         url.searchParams.get("claim") ?? "",
         reqOrigin,
+        url.searchParams.get("session") ?? req.headers.get("x-student-session") ?? null,
       );
       if (!detail) return json({ found: false }, 404);
       return json(detail, 200);
@@ -2150,6 +2151,10 @@ const server = Bun.serve({
             orderCode,
             claimToken,
             deviceHint: String(body?.deviceHint ?? ""),
+            currentSessionToken:
+              typeof body?.sessionToken === "string" && body.sessionToken.trim()
+                ? body.sessionToken.trim()
+                : req.headers.get("x-student-session") ?? null,
           });
         } catch {}
       }

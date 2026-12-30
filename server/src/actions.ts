@@ -27051,6 +27051,7 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       orderType: z.enum(["student_plus", "course"]),
       orderCode: z.string().trim().min(4).max(40),
       checkoutClaimToken: z.string().trim().min(16).max(128),
+      sessionToken: z.string().trim().optional(),
     }),
     response: z.object({
       paid: z.boolean(),
@@ -27177,6 +27178,37 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
       const email = normalizeEmail(order.learnerEmail);
       const [student] = await db.select().from(schema.students).where(eq(schema.students.email, email)).limit(1);
       if (!student) throw new Error("Không tìm thấy tài khoản học sinh gắn với đơn này.");
+
+      if (args.sessionToken) {
+        const curHash = sha256HexSync(args.sessionToken);
+        const [activeSess] = await db
+          .select({ id: schema.studentSessions.id })
+          .from(schema.studentSessions)
+          .where(
+            and(
+              eq(schema.studentSessions.studentId, student.id),
+              eq(schema.studentSessions.tokenHash, curHash),
+            ),
+          )
+          .limit(1);
+        if (activeSess) {
+          return {
+            paid: true,
+            status: "paid" as const,
+            requiresAuthVerification: false,
+            sessionToken: args.sessionToken,
+            email: student.email ?? email,
+            student: {
+              id: student.id,
+              name: student.name,
+              className: student.className,
+              email: student.email,
+              hasPassword: Boolean(student.passwordHash),
+            },
+            notice: "Khóa học đã mở trực tiếp trên tài khoản đang đăng nhập của em!",
+          };
+        }
+      }
 
       if (Number(order.emailExistedAtCreate ?? 0) === 1) {
         let loginCodeSent = false;

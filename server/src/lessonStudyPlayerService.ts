@@ -1533,8 +1533,14 @@ function loadLessonExercisesForTier(
     }
   }
 
-  // Select a balanced pedagogic tray (up to 12 items covering core + application & all 4 types)
-  const selected = rawQuestions.slice(0, 12);
+  const allowEssayInTray = (params as any).enableEssayMode !== false;
+  const filteredByEssayPolicy = allowEssayInTray
+    ? rawQuestions
+    : rawQuestions.filter((q) => String(q.question_type ?? "").trim().toLowerCase() !== "essay");
+  const effectivePool = filteredByEssayPolicy.length > 0 ? filteredByEssayPolicy : rawQuestions.filter((q) => String(q.question_type ?? "").trim().toLowerCase() !== "essay");
+
+  // Select a balanced pedagogic tray (up to 12 items; 0% essay for Toán 12 & Exam Packs)
+  const selected = effectivePool.slice(0, 12);
   let lockedAdvancedCount = 0;
 
   if (params.tier === "sbt" && params.enrolledTier === "basic") {
@@ -2100,30 +2106,61 @@ export function createLessonStudyPlayerActions(
             }
           }
 
-          // Ưu tiên C: Khóa luyện đề chuyên biệt (TN THPT / V-ACT / H-SCA / Digital SAT) -> khớp theo track / từ khóa chủ đề
+          // Ưu tiên C: Khóa luyện đề chuyên biệt (TN THPT / V-ACT / H-SCA / Digital SAT) -> khớp theo track + từ khóa chuyên đề con
           if (found.length < 5) {
             const cKey = String(v4Payload.canonicalKey || "");
-            const trackKeyword =
+            const bpCode = String(v4ActiveBp?.lessonCode || "").toUpperCase();
+            const trackCondSql =
               cKey === "hsca_2027"
-                ? "%H-SCA%"
+                ? "(LOWER(COALESCE(sv.kind, '')) = 'hsca' OR sv.track LIKE '%H-SCA%' OR sv.track LIKE '%HSCA%' OR sv.title LIKE '%H-SCA%' OR sv.title LIKE '%HSCA%' OR sv.title LIKE '%ĐHSP%')"
                 : cKey === "vact_2027"
-                  ? "%V-ACT%"
+                  ? "(LOWER(COALESCE(sv.kind, '')) = 'vact' OR sv.track LIKE '%V-ACT%' OR sv.track LIKE '%VACT%' OR sv.title LIKE '%V-ACT%' OR sv.title LIKE '%VACT%')"
                   : cKey === "digital_sat_800"
-                    ? "%SAT%"
+                    ? "(LOWER(COALESCE(sv.kind, '')) = 'sat' OR sv.track LIKE '%SAT%' OR sv.title LIKE '%Digital SAT%' OR sv.title LIKE '%SAT Math%' OR sv.title LIKE '%[SAT%')"
                     : cKey.startsWith("tn_")
-                      ? "%THPT%"
+                      ? "(sv.track LIKE '%THPT%' OR sv.title LIKE '%THPT%')"
                       : "";
-            if (trackKeyword && hasTrack) {
-              const trackRows = db
+            if (trackCondSql && (hasTrack || hasKind)) {
+              const subKwMap: Record<string, string[]> = {
+                VACT27_B01_LOGIC_SAP_XEP: ["logic", "sắp xếp", "mệnh đề", "chia nhóm"],
+                VACT27_B02_PHAN_TICH_SO_LIEU: ["số liệu", "biểu đồ", "phần trăm", "sản lượng"],
+                VACT27_B03_DAI_SO_MU_LOGA: ["lôgarit", "mũ", "lãi", "cấp số"],
+                VACT27_B04_DAO_HAM_QUY_HOACH: ["đạo hàm", "cực trị", "lợi nhuận", "lớn nhất"],
+                VACT27_B05_TICH_PHAN_OXY_OXYZ: ["tích phân", "oxyz", "mặt cầu", "vận tốc"],
+                VACT27_B06_XAC_SUAT_THONG_KE_2DONG: ["xác suất", "tổ hợp", "tứ phân vị", "trung vị"],
+                HSCA27_B01_GIAI_TICH_CHUYEN_SAU: ["đạo hàm", "cực trị", "tích phân", "nguyên hàm"],
+                HSCA27_B02_HINH_CONIC_KHONG_GIAN_OXYZ: ["elip", "parabol", "oxyz", "chóp", "mặt phẳng"],
+                HSCA27_B03_TO_HOP_BAYES_THONG_KE_DO_THI: ["xác suất", "tổ hợp", "nhị thức", "tứ phân vị"],
+                HSCA27_B04_MO_HINH_NGU_LIEU_TONG_HOP: ["mô hình", "thời gian", "nồng độ", "vận tốc"],
+                HSCA27_B05_NHIEU_DAP_AN_VA_DIEN_SO: ["tham số", "nghiệm", "giá trị"],
+                SAT800_B01_DOMAIN1_ALGEBRA: ["linear", "system", "slope", "inequality"],
+                SAT800_B02_DOMAIN2_ADVANCED_MATH: ["quadratic", "parabola", "vertex", "exponential"],
+                SAT800_B03_DOMAIN3_DATA_ANALYSIS: ["percent", "mean", "median", "probability"],
+                SAT800_B04_DOMAIN4_GEOMETRY_TRIG: ["circle", "triangle", "angle", "radius"],
+                SAT800_B05_DESMOS_BLUEBOOK_SPR: ["desmos", "constant", "equivalent", "function"],
+              };
+              const subKws = subKwMap[bpCode] ?? [];
+              const poolRows = db
                 .prepare(
-                  `SELECT ${blobSelCols}
+                  `SELECT ${blobSelCols}${hasBankQ && tableExists(db, "bank_questions") ? ", (SELECT bq.prompt_tex FROM bank_questions bq WHERE bq.id = sv.bank_question_id LIMIT 1) AS q_prompt" : ""}
                    FROM solution_videos sv
-                   WHERE (sv.track LIKE ? OR sv.title LIKE ?)
+                   WHERE ${trackCondSql}
                      AND ${mediaWhere} ${visWhere}
-                   ORDER BY sv.id DESC LIMIT 5`,
+                   ORDER BY sv.id DESC LIMIT 60`,
                 )
-                .all(trackKeyword, trackKeyword);
-              pushRows(trackRows);
+                .all();
+              if (subKws.length > 0 && poolRows.length > 5) {
+                const subMatched = poolRows.filter((r: any) => {
+                  const hay = `${r.title ?? ""} ${r.q_prompt ?? ""}`.toLowerCase();
+                  return subKws.some((k) => hay.includes(k));
+                });
+                if (subMatched.length > 0) pushRows(subMatched.slice(0, 5));
+              }
+              if (found.length < 5) {
+                const offset = (Number(v4ActiveBp?.position ?? 1) - 1) * 3;
+                pushRows(poolRows.slice(offset, offset + 5));
+                if (found.length < 5) pushRows(poolRows.slice(0, 5));
+              }
             }
           }
 
@@ -2281,6 +2318,7 @@ export function createLessonStudyPlayerActions(
         enrolledTier: enrollInfo.enrolledTier,
         quickCheckIds: quickCheckUsedBankIds,
         v4ActiveBp,
+        enableEssayMode: v4Payload.enableEssayMode !== false,
       } as any);
 
       const exercises = exBundle.items.map((q, idx) =>

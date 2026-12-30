@@ -1422,15 +1422,22 @@ export function TwoZoneClassroomLobbyV4({
   enrolledCourseIds: number[];
   onOpenCourseStudy: (courseId: number) => void;
   onOpenCourseTrialLesson1?: (courseId: number) => void;
-  onOpenCourseCheckout?: (courseId: number) => void;
+  onOpenCourseCheckout?: (courseId: number, cardMeta?: any) => void;
   isNativeShell?: boolean;
   onBackupOrderClaimed?: () => void;
 }) {
   const [lobby, setLobby] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [backupOrderCode, setBackupOrderCode] = useState("");
   const [claiming, setClaiming] = useState(false);
   const [claimMsg, setClaimMsg] = useState("");
+
+  useEffect(() => {
+    const onRefresh = () => setRefreshNonce((n) => n + 1);
+    window.addEventListener("ht-v4-lobby-refresh", onRefresh);
+    return () => window.removeEventListener("ht-v4-lobby-refresh", onRefresh);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -1451,7 +1458,7 @@ export function TwoZoneClassroomLobbyV4({
     return () => {
       alive = false;
     };
-  }, [accessCode, sessionToken, studentGrade ?? "", enrolledCourseIds.join(",")]);
+  }, [accessCode, sessionToken, studentGrade ?? "", enrolledCourseIds.join(","), refreshNonce]);
 
   const handleClaimBackupOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1665,7 +1672,7 @@ export function TwoZoneClassroomLobbyV4({
                         className="primary"
                         onClick={() =>
                           onOpenCourseCheckout
-                            ? onOpenCourseCheckout(c.courseId)
+                            ? onOpenCourseCheckout(c.courseId, c)
                             : onOpenCourseStudy(c.courseId)
                         }
                         style={{ flex: 1, fontSize: 12.5, fontWeight: 800 }}

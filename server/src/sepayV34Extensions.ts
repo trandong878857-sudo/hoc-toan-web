@@ -3,6 +3,7 @@ import {
   adminDeleteFormulaCardV4,
   adminDeleteLessonV4Blueprint,
   adminGetCourseV4StudioTree,
+  adminSetCourseEssayModeV4,
   adminGetRosterAndErrorInboxV4,
   adminManageStudentEnrollmentV4,
   adminReorderChapterV4,
@@ -2521,6 +2522,7 @@ export function getPublicCheckoutOrderDetailsV36(
   rawOrderCode: string,
   claimToken: string,
   originUrl: string,
+  currentSessionToken?: string | null,
 ): Record<string, unknown> | null {
   ensureV34SchemaAndHygiene(db);
   const orderCode = String(rawOrderCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
@@ -2609,7 +2611,12 @@ export function getPublicCheckoutOrderDetailsV36(
       let claimResult = null;
       if (ord.status === "paid" && hasValidClaim) {
         try {
-          claimResult = claimPaidShowroomOrderSession(db, { orderCode, claimToken: claimToken.trim() });
+          claimResult = claimPaidShowroomOrderSession(db, {
+            orderCode,
+            claimToken: claimToken.trim(),
+            currentSessionToken: currentSessionToken ?? null,
+            peekOnly: true,
+          });
         } catch {}
       }
       return {
@@ -6249,6 +6256,15 @@ export async function handleOwnerCmsApiV35(
       if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-course-tree") {
         const courseId = Number(url.searchParams.get("courseId") ?? 0);
         return jsonResp(adminGetCourseV4StudioTree(rawSqliteV4, courseId));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-toggle-essay-mode") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(
+          adminSetCourseEssayModeV4(rawSqliteV4, {
+            courseId: Number(body?.courseId ?? 0),
+            enableEssayMode: Boolean(body?.enableEssayMode),
+          }),
+        );
       }
       if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-chapter") {
         const body: any = await req.json().catch(() => ({}));

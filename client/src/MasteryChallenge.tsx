@@ -62,10 +62,10 @@ function topicGroup(topic: string): "format" | "lesson" {
 function topicDisplayName(topic: string): string {
   if (!topic.startsWith("Thư viện ·")) return topic;
   const section = topic.slice("Thư viện ·".length).trim();
-  if (/PHẦN I/i.test(section) && !/PHẦN II/i.test(section)) return "Trắc nghiệm";
-  if (/PHẦN II/i.test(section) && !/PHẦN III/i.test(section)) return "Đúng / Sai";
-  if (/PHẦN III/i.test(section)) return "Trả lời ngắn";
-  if (/PHẦN IV/i.test(section)) return "Tự luận";
+  if (/PHẦN I\b/i.test(section) && !/PHẦN II/i.test(section)) return "Trắc nghiệm";
+  if (/PHẦN II\b/i.test(section) && !/PHẦN III/i.test(section)) return "Đúng / Sai";
+  if (/PHẦN III\b/i.test(section)) return "Trả lời ngắn";
+  if (/PHẦN IV\b/i.test(section)) return "Tự luận";
   if (!section || /chưa rõ/i.test(section)) return "Chưa phân loại";
   return section;
 }

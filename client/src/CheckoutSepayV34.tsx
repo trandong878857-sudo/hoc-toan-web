@@ -22,6 +22,38 @@ function readCachedEmail(): string {
   }
 }
 
+function readActiveStudentSessionTokenV43(explicitToken?: string): string {
+  if (explicitToken && explicitToken.trim()) return explicitToken.trim();
+  try {
+    return (window.localStorage.getItem("ht-student-session") ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export async function invalidateAllEnrollmentAndClassroomQueriesV43(
+  queryClient: ReturnType<typeof useQueryClient>,
+  orderCode?: string,
+  courseId?: number,
+): Promise<void> {
+  try {
+    window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { orderCode, courseId } }));
+  } catch {}
+  await Promise.all([
+    orderCode
+      ? queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] })
+      : Promise.resolve(),
+    queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-enrollments"] }),
+    courseId
+      ? queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] })
+      : queryClient.invalidateQueries({ queryKey: ["course-learner"] }),
+    queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }),
+    queryClient.invalidateQueries({ queryKey: ["workspace"] }),
+  ]);
+}
+
 function writeCachedEmail(email: string): void {
   try {
     if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase());
@@ -157,13 +189,18 @@ export function DedicatedOrderCheckoutPageV36({
   orderCode,
   onNavigate,
   onUnlockedSession,
+  embeddedCompact = false,
+  sessionTokenProp,
 }: {
   orderCode: string;
   onNavigate: (path: string) => void;
   onUnlockedSession?: (claimedSessionToken: string | null, courseId: number) => void;
+  embeddedCompact?: boolean;
+  sessionTokenProp?: string;
 }) {
   const queryClient = useQueryClient();
   const claimToken = readOrderClaimTokenLocalV36(orderCode);
+  const activeSessionTok = readActiveStudentSessionTokenV43(sessionTokenProp);
   const [qrStep, setQrStep] = useState<0 | 1 | 2>(0);
   const [paymentMethod, setPaymentMethod] = useState<"vietqr" | "card">("vietqr");
   const [copiedKey, setCopiedKey] = useState<string>("");
@@ -183,10 +220,15 @@ export function DedicatedOrderCheckoutPageV36({
   const unlockedHandledRef = useRef(false);
 
   const orderQuery = useQuery({
-    queryKey: ["public-checkout-order-v36", orderCode, claimToken],
+    queryKey: ["public-checkout-order-v36", orderCode, claimToken, activeSessionTok],
     queryFn: async () => {
+      const qs = new URLSearchParams({ claim: claimToken });
+      if (activeSessionTok) qs.set("session", activeSessionTok);
       const r = await fetch(
-        `/api/showroom/public-order/${encodeURIComponent(orderCode)}?claim=${encodeURIComponent(claimToken)}`,
+        `/api/showroom/public-order/${encodeURIComponent(orderCode)}?${qs.toString()}`,
+        {
+          headers: activeSessionTok ? { "x-student-session": activeSessionTok } : undefined,
+        },
       );
       if (!r.ok) return null;
       return (await r.json()) as PublicCheckoutOrderPayloadV36;
@@ -200,14 +242,61 @@ export function DedicatedOrderCheckoutPageV36({
     if (data?.claimedPaidAt) setBuyerClaimedPaidV38(true);
   }, [data?.claimedPaidAt]);
 
-    useEffect(() => {
+  useEffect(() => {
     if (data?.buyerEmailDisplay && !emailDraft && !data.buyerEmailDisplay.includes("•")) {
       setEmailDraft(data.buyerEmailDisplay);
       setInvEmail(data.buyerEmailDisplay);
     }
   }, [data?.buyerEmailDisplay, emailDraft]);
 
-  // Đối soát định kỳ 3 giây/lần + gọi SePay API dự phòng mỗi 12 giây
+  // V4.3 RACE-PROOF AUTO-UNLOCK: Dù GET public-order hay POST check-transfer thấy "paid" trước,
+  // đều đảm bảo claim phiên học sinh (0 hỏi lại OTP nếu đã đăng nhập) + làm tươi toàn bộ cache + tự mở Phòng học!
+  useEffect(() => {
+    if (!data || data.isDemoPreview || data.status !== "paid" || unlockedHandledRef.current) return;
+    unlockedHandledRef.current = true;
+    let alive = true;
+    void (async () => {
+      let claimedTok: string | null = data.claim?.sessionToken ?? (activeSessionTok || null);
+      if (!claimedTok && claimToken) {
+        try {
+          const r = await fetch("/api/showroom/check-transfer", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-requested-with": "XMLHttpRequest",
+              ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}),
+            },
+            body: JSON.stringify({
+              orderCode: data.orderCode,
+              claimToken,
+              sessionToken: activeSessionTok || undefined,
+              deviceHint: navigator.userAgent.slice(0, 100),
+            }),
+          });
+          if (r.ok) {
+            const j = (await r.json()) as { claim?: { sessionToken?: string | null } | null };
+            if (j.claim?.sessionToken) claimedTok = j.claim.sessionToken;
+          }
+        } catch {}
+      }
+      if (claimedTok) {
+        try {
+          window.localStorage.setItem("ht-student-session", claimedTok);
+        } catch {}
+      }
+      await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, data.courseId);
+      if (!alive) return;
+      toast.success("Thanh toán thành công!", "Hệ thống đã mở khóa tự động — đang chuyển thẳng vào Phòng học.");
+      if (onUnlockedSession && data.courseId) {
+        setTimeout(() => onUnlockedSession(claimedTok, data.courseId), 1100);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [data, claimToken, activeSessionTok, onUnlockedSession, orderCode, queryClient]);
+
+  // Đối soát định kỳ 3.5 giây/lần + gọi SePay API dự phòng mỗi 14 giây
   useEffect(() => {
     if (!data || data.isDemoPreview || data.status === "paid") return;
     let alive = true;
@@ -217,10 +306,15 @@ export function DedicatedOrderCheckoutPageV36({
       try {
         const r = await fetch("/api/showroom/check-transfer", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-requested-with": "XMLHttpRequest",
+            ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}),
+          },
           body: JSON.stringify({
             orderCode: data.orderCode,
             claimToken,
+            sessionToken: activeSessionTok || undefined,
             deviceHint: navigator.userAgent.slice(0, 100),
             force: ticks % 4 === 0,
           }),
@@ -234,18 +328,19 @@ export function DedicatedOrderCheckoutPageV36({
         };
         if (j.status === "paid") {
           clearInterval(timer);
-          await queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] });
-          await queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] });
+          const resolvedCid = j.courseId || data.courseId;
+          const resolvedTok = j.claim?.sessionToken ?? (activeSessionTok || null);
+          if (resolvedTok) {
+            try {
+              window.localStorage.setItem("ht-student-session", resolvedTok);
+            } catch {}
+          }
+          await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, resolvedCid);
           if (!unlockedHandledRef.current) {
             unlockedHandledRef.current = true;
             toast.success("Thanh toán thành công!", "Hệ thống đã kích hoạt gói học tự động.");
-            if (j.claim?.sessionToken) {
-              try {
-                window.localStorage.setItem("ht-student-session", j.claim.sessionToken);
-              } catch {}
-            }
-            if (onUnlockedSession && j.courseId) {
-              setTimeout(() => onUnlockedSession(j.claim?.sessionToken ?? null, j.courseId!), 1400);
+            if (onUnlockedSession && resolvedCid) {
+              setTimeout(() => onUnlockedSession(resolvedTok, resolvedCid), 1100);
             }
           }
         }
@@ -255,7 +350,7 @@ export function DedicatedOrderCheckoutPageV36({
       alive = false;
       clearInterval(timer);
     };
-  }, [data, claimToken, onUnlockedSession, orderCode, queryClient]);
+  }, [data, claimToken, activeSessionTok, onUnlockedSession, orderCode, queryClient]);
 
   const copyField = (val: string, key: string, label: string) => {
     navigator.clipboard
@@ -356,13 +451,16 @@ export function DedicatedOrderCheckoutPageV36({
   return (
     <main
       style={{
-        background: "#f8fafc",
-        minHeight: "calc(100vh - 140px)",
-        padding: "28px 16px 56px",
+        background: embeddedCompact ? "transparent" : "#f8fafc",
+        minHeight: embeddedCompact ? undefined : "calc(100vh - 140px)",
+        padding: embeddedCompact ? "4px 0 12px" : "clamp(14px, 3.5vw, 28px) clamp(10px, 3vw, 16px) 56px",
         color: "#0f172a",
+        maxWidth: "100%",
+        boxSizing: "border-box",
+        overflowX: "hidden",
       }}
     >
-      <div style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 22 }}>
+      <div style={{ maxWidth: 960, width: "100%", minWidth: 0, margin: "0 auto", display: "flex", flexDirection: "column", gap: embeddedCompact ? 14 : 22 }}>
         {data.isDemoPreview ? (
           <div
             style={{
@@ -392,14 +490,18 @@ export function DedicatedOrderCheckoutPageV36({
           </div>
         ) : null}
 
-        {/* KHỐI 1: THÔNG TIN ĐƠN HÀNG & TRẠNG THÁI (CHUẨN GIAO DIỆN MẪU HÌNH SỐ 2) */}
+        {/* KHỐI 1: THÔNG TIN ĐƠN HÀNG & TRẠNG THÁI (CHUẨN GIAO DIỆN MẪU HÌNH SỐ 2 — CHỐNG TRÀN 100% TRÊN ĐIỆN THOẠI) */}
         <section
           style={{
             background: "#ffffff",
             border: "1px solid #e2e8f0",
             borderRadius: 16,
-            padding: "28px 30px",
+            padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
             boxShadow: "0 6px 24px rgba(15,23,42,0.04)",
+            maxWidth: "100%",
+            minWidth: 0,
+            boxSizing: "border-box",
+            overflowWrap: "anywhere",
           }}
         >
           <div
@@ -463,20 +565,20 @@ export function DedicatedOrderCheckoutPageV36({
               fontSize: baseFs,
             }}
           >
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "baseline" }}>
-              <div style={{ flex: "1 1 360px" }}>
-                <div style={{ fontWeight: 800, fontSize: baseFs + 1.5, color: "#0f172a", lineHeight: 1.4 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "baseline", minWidth: 0 }}>
+              <div style={{ flex: "1 1 min(340px, 100%)", minWidth: 0 }}>
+                <div style={{ fontWeight: 800, fontSize: baseFs + 1.5, color: "#0f172a", lineHeight: 1.4, overflowWrap: "anywhere", wordBreak: "break-word" }}>
                   {data.productTitle}
                 </div>
-                <div style={{ marginTop: 6, color: "#475569", fontSize: baseFs - 1, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                  <span>
+                <div style={{ marginTop: 6, color: "#475569", fontSize: baseFs - 1, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", minWidth: 0 }}>
+                  <span style={{ overflowWrap: "anywhere" }}>
                     Mã đơn hàng: <strong style={{ color: "#0f172a" }}>#{data.orderCode}</strong>
                   </span>
                   {data.buyerEmailDisplay ? (
                     <>
                       <span>·</span>
                       {!editingEmail ? (
-                        <span>
+                        <span style={{ minWidth: 0, overflowWrap: "anywhere", wordBreak: "break-word" }}>
                           Tài khoản nhận gói: <strong style={{ color: "#1d4ed8" }}>{data.buyerEmailDisplay}</strong>{" "}
                           {data.canEditEmail ? (
                             <button
@@ -709,10 +811,15 @@ export function DedicatedOrderCheckoutPageV36({
                   try {
                     const r = await fetch("/api/showroom/check-transfer", {
                       method: "POST",
-                      headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
+                      headers: {
+                        "Content-Type": "application/json",
+                        "x-requested-with": "XMLHttpRequest",
+                        ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}),
+                      },
                       body: JSON.stringify({
                         orderCode: data.orderCode,
                         claimToken,
+                        sessionToken: activeSessionTok || undefined,
                         deviceHint: navigator.userAgent.slice(0, 100),
                         force: true,
                         markClaimed: true,
@@ -724,15 +831,18 @@ export function DedicatedOrderCheckoutPageV36({
                       claim?: { sessionToken?: string | null } | null;
                     };
                     if (j.status === "paid") {
-                      await queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] });
-                      toast.success("Đã xác nhận khoản chuyển — Đang mở phòng học!");
-                      if (j.claim?.sessionToken) {
+                      const resolvedCid = j.courseId || data.courseId;
+                      const resolvedTok = j.claim?.sessionToken ?? (activeSessionTok || null);
+                      unlockedHandledRef.current = true;
+                      if (resolvedTok) {
                         try {
-                          window.localStorage.setItem("ht-student-session", j.claim.sessionToken);
+                          window.localStorage.setItem("ht-student-session", resolvedTok);
                         } catch {}
                       }
-                      if (onUnlockedSession && j.courseId) {
-                        onUnlockedSession(j.claim?.sessionToken ?? null, j.courseId);
+                      await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, resolvedCid);
+                      toast.success("Đã xác nhận khoản chuyển — Đang mở phòng học!");
+                      if (onUnlockedSession && resolvedCid) {
+                        onUnlockedSession(resolvedTok, resolvedCid);
                       }
                     } else {
                       setBuyerClaimedPaidV38(true);
@@ -760,15 +870,19 @@ export function DedicatedOrderCheckoutPageV36({
           </div>
         </section>
 
-        {/* KHỐI 2: MÃ VIETQR & THÔNG TIN CHUYỂN KHOẢN 2 CỘT RỘNG RÃI (CHUẨN HÌNH SỐ 2) */}
+        {/* KHỐI 2: MÃ VIETQR & THÔNG TIN CHUYỂN KHOẢN 2 CỘT RỘNG RÃI (CHUẨN HÌNH SỐ 2 — CHỐNG TRÀN MOBILE) */}
         {!isPaid ? (
           <section
             style={{
               background: "#ffffff",
               border: "1px solid #e2e8f0",
               borderRadius: 16,
-              padding: "28px 30px",
+              padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
               boxShadow: "0 6px 24px rgba(15,23,42,0.04)",
+              maxWidth: "100%",
+              minWidth: 0,
+              boxSizing: "border-box",
+              overflowWrap: "anywhere",
             }}
           >
             {/* QUY TẮC VÀNG: KHI ẨN THẺ TÍN DỤNG -> ẨN LUÔN CẢ KHUNG RADIO ĐỂ KHÔNG BAO GIỜ NHẢY SANG TRANG TRẮNG PAY.SEPAY.VN */}
@@ -828,9 +942,10 @@ export function DedicatedOrderCheckoutPageV36({
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))",
-                    gap: 36,
+                    gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
+                    gap: "clamp(18px, 4vw, 36px)",
                     alignItems: "center",
+                    minWidth: 0,
                   }}
                 >
                   {/* Cột trái: Ảnh QR qronly sắc nét không dính chữ nhỏ li ti + Nút Tải ảnh QR */}
@@ -895,7 +1010,7 @@ export function DedicatedOrderCheckoutPageV36({
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "142px 1fr",
+                        gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)",
                         gap: 12,
                         alignItems: "center",
                         paddingBottom: 12,
@@ -911,7 +1026,7 @@ export function DedicatedOrderCheckoutPageV36({
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "142px 1fr",
+                        gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)",
                         gap: 12,
                         alignItems: "center",
                         paddingBottom: 12,
@@ -953,7 +1068,7 @@ export function DedicatedOrderCheckoutPageV36({
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "142px 1fr",
+                          gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)",
                           gap: 12,
                           alignItems: "center",
                           paddingBottom: 12,
@@ -968,7 +1083,7 @@ export function DedicatedOrderCheckoutPageV36({
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "142px 1fr",
+                        gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)",
                         gap: 12,
                         alignItems: "center",
                         paddingBottom: 12,
@@ -1013,7 +1128,7 @@ export function DedicatedOrderCheckoutPageV36({
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "142px 1fr",
+                        gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)",
                         gap: 12,
                         alignItems: "center",
                       }}
@@ -1168,6 +1283,7 @@ export function ShowroomQuickCheckoutModalV34({
   onClose,
   onEmailEntered,
   onUnlocked,
+  preferInlineQr = false,
 }: {
   target: V34CheckoutTarget;
   accessCode?: string;
@@ -1175,6 +1291,7 @@ export function ShowroomQuickCheckoutModalV34({
   onClose: () => void;
   onEmailEntered?: (email: string) => void;
   onUnlocked: (claimedSessionToken: string | null, courseId: number) => void;
+  preferInlineQr?: boolean;
 }) {
   useEscapeDismiss(true, onClose);
   const compliance = usePublicComplianceConfig();
@@ -1267,7 +1384,8 @@ export function ShowroomQuickCheckoutModalV34({
       if (usedEm) onEmailEntered?.(usedEm);
       saveOrderClaimTokenLocalV36(res.orderCode, res.claimToken);
 
-      const useDedicatedPage = uiConfigQuery.data?.checkoutUi?.openDedicatedPage !== false;
+      const useDedicatedPage =
+        !preferInlineQr && uiConfigQuery.data?.checkoutUi?.openDedicatedPage !== false;
       if (useDedicatedPage) {
         const nextUrl = `/thanh-toan/${encodeURIComponent(res.orderCode)}`;
         onClose();
@@ -1295,6 +1413,7 @@ export function ShowroomQuickCheckoutModalV34({
         >
           <DedicatedOrderCheckoutPageV36
             orderCode={inlineOrderCode}
+            sessionTokenProp={sessionToken}
             onNavigate={() => onClose()}
             onUnlockedSession={(tok, cid) => {
               onClose();
@@ -1336,9 +1455,12 @@ export function ShowroomQuickCheckoutModalV34({
         className="showroom-modal"
         style={{
           width: "min(580px, 100%)",
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          overflowWrap: "anywhere",
           background: "#ffffff",
           color: "#0f172a",
-          padding: "26px 28px",
+          padding: "clamp(18px, 4vw, 26px) clamp(16px, 4vw, 28px)",
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1535,6 +1657,392 @@ export function ShowroomQuickCheckoutModalV34({
         </button>
       </div>
     </div>
+  );
+}
+
+// ==============================================================================
+// V4.3: KHUNG THANH TOÁN VIETQR LOGO ĐỎ NHÚNG TRỰC TIẾP TRONG PHÒNG KHÓA HỌC & TRÊN LỚP
+// (0 nút Thẻ SePay lỗi đầu khung · 0 màn đòi nhập mã HT-****** · Tự mở thẳng Focus Mode)
+// ==============================================================================
+export function InlineClassroomVietQrPanelV43({
+  courseId,
+  courseTitle,
+  priceVnd,
+  originalPriceVnd,
+  returningDiscountPct,
+  gradeHint = "12",
+  bankConfigured,
+  accessCode,
+  sessionToken,
+  onSession,
+  onUnlockedCourse,
+}: {
+  courseId: number;
+  courseTitle: string;
+  priceVnd: number;
+  originalPriceVnd?: number;
+  returningDiscountPct?: number;
+  gradeHint?: string;
+  bankConfigured: boolean;
+  accessCode?: string;
+  sessionToken?: string;
+  onSession: (token: string) => void;
+  onUnlockedCourse?: (courseId: number) => void;
+}) {
+  const queryClient = useQueryClient();
+  const compliance = usePublicComplianceConfig();
+  const loggedIn = Boolean(accessCode || sessionToken);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState(() => readCachedEmail());
+  const [grade, setGrade] = useState(() => {
+    const m = String(gradeHint || "").match(/10|11|12/);
+    return m?.[0] ?? "12";
+  });
+  const [promoDraft, setPromoDraft] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [reviewNoticed, setReviewNoticed] = useState(false);
+  const [activeOrderCode, setActiveOrderCode] = useState<string | null>(null);
+
+  const courseSalesDisabled =
+    (compliance.data?.commerceMode ?? "review") === "hidden" ||
+    compliance.data?.enableCourseSales === false;
+
+  const quoteQuery = useQuery({
+    queryKey: [
+      "classroom-inline-quote-v43",
+      courseId,
+      email.trim().toLowerCase(),
+      appliedPromo,
+      accessCode ?? "",
+      sessionToken ?? "",
+    ],
+    queryFn: () =>
+      api.previewShowroomOrder({
+        targetKind: "course",
+        targetId: courseId,
+        tier: "advanced",
+        orderPurpose: "new_purchase",
+        isDuo: false,
+        buyerEmail: email.trim() || undefined,
+        promoCode: appliedPromo || undefined,
+        accessCode,
+        sessionToken,
+      }),
+    enabled: bankConfigured && !courseSalesDisabled && !activeOrderCode,
+  });
+
+  const deriveCleanName = (rawName: string, rawEm: string) => {
+    const t = rawName.trim();
+    if (t.length >= 2) return t;
+    const p = rawEm.trim().split("@")[0]?.replace(/[._-]+/g, " ").trim() ?? "";
+    return p.length >= 2 ? p.slice(0, 60) : "Học viên";
+  };
+
+  const createOrderMut = useMutation({
+    mutationFn: () =>
+      (
+        api as unknown as {
+          placeShowroomOrder: (args: Record<string, unknown>) => Promise<{
+            orderId: number;
+            orderCode: string;
+            amountVnd: number;
+            claimToken: string;
+          }>;
+        }
+      ).placeShowroomOrder({
+        targetKind: "course",
+        targetId: courseId,
+        tier: "advanced",
+        orderPurpose: "new_purchase",
+        isDuo: false,
+        learnerName: deriveCleanName(name, email),
+        learnerEmail: email.trim() || undefined,
+        buyerGrade: grade,
+        promoCode: appliedPromo || undefined,
+        accessCode,
+        sessionToken,
+      }),
+    onSuccess: (res) => {
+      if (email.trim()) writeCachedEmail(email.trim());
+      saveOrderClaimTokenLocalV36(res.orderCode, res.claimToken);
+      setActiveOrderCode(res.orderCode);
+    },
+    onError: (err) => toast.fromError(err, "Chưa tạo được mã VietQR thanh toán"),
+  });
+
+  if (courseSalesDisabled) return null;
+
+  if (!bankConfigured) {
+    return (
+      <div className="order-panel buy-panel" style={{ maxWidth: "100%", boxSizing: "border-box", overflowWrap: "anywhere" }}>
+        <h2>Đăng ký mở khóa học</h2>
+        <p>
+          Khóa học này hiện chưa bật thanh toán tự động trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để được hỗ trợ mở khóa nhé.
+        </p>
+      </div>
+    );
+  }
+
+  if (activeOrderCode) {
+    return (
+      <div style={{ maxWidth: "100%", minWidth: 0, boxSizing: "border-box" }}>
+        <DedicatedOrderCheckoutPageV36
+          orderCode={activeOrderCode}
+          embeddedCompact
+          sessionTokenProp={sessionToken}
+          onNavigate={() => setActiveOrderCode(null)}
+          onUnlockedSession={async (tok, unlockedCid) => {
+            if (tok && tok !== sessionToken) {
+              onSession(tok);
+            }
+            await invalidateAllEnrollmentAndClassroomQueriesV43(
+              queryClient,
+              activeOrderCode,
+              unlockedCid || courseId,
+            );
+            onUnlockedCourse?.(unlockedCid || courseId);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const quote = quoteQuery.data as
+    | {
+        basePriceVnd: number;
+        tripwireDiscountVnd?: number;
+        tripwireCreditDiscountVnd?: number;
+        priorEnrollmentDeductionVnd?: number;
+        priorPaidDeductionVnd?: number;
+        promoDiscountVnd: number;
+        promoError?: string | null;
+        promoMessage?: string | null;
+        finalAmountVnd: number;
+      }
+    | undefined;
+
+  const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live";
+  const emailValid = loggedIn || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const basePrice = quote?.basePriceVnd ?? originalPriceVnd ?? priceVnd;
+  const finalAmount = quote?.finalAmountVnd ?? priceVnd;
+  const totalDiscount = Math.max(
+    0,
+    (quote
+      ? (quote.priorEnrollmentDeductionVnd ?? quote.priorPaidDeductionVnd ?? 0) +
+        (quote.tripwireDiscountVnd ?? quote.tripwireCreditDiscountVnd ?? 0) +
+        (quote.promoDiscountVnd ?? 0)
+      : (originalPriceVnd && originalPriceVnd > priceVnd ? originalPriceVnd - priceVnd : 0)),
+  );
+
+  return (
+    <section
+      aria-label="Đăng ký & mở khóa tự động qua VietQR"
+      style={{
+        background: "#ffffff",
+        border: "1.5px solid #cbd5e1",
+        borderRadius: 16,
+        padding: "clamp(16px, 4vw, 24px)",
+        boxShadow: "0 6px 22px rgba(15,23,42,0.05)",
+        display: "grid",
+        gap: 14,
+        maxWidth: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
+        overflowWrap: "anywhere",
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ flex: "1 1 min(260px, 100%)", minWidth: 0 }}>
+          <span
+            style={{
+              display: "inline-block",
+              fontSize: 11.5,
+              fontWeight: 800,
+              letterSpacing: "0.04em",
+              color: "#be123c",
+              background: "#ffe4e6",
+              padding: "3px 9px",
+              borderRadius: 999,
+              marginBottom: 6,
+            }}
+          >
+            VIETQR TỰ ĐỘNG · MỞ THẲNG PHÒNG HỌC SAU ~3 GIÂY
+          </span>
+          <h2 style={{ margin: 0, fontSize: "clamp(18px, 4.4vw, 21px)", fontWeight: 900, color: "#0f172a", lineHeight: 1.35 }}>
+            Đăng ký trọn bộ: {courseTitle}
+          </h2>
+        </div>
+
+        <div style={{ textAlign: "right" }}>
+          {totalDiscount > 0 && basePrice > finalAmount ? (
+            <div style={{ fontSize: 13.5, color: "#64748b", textDecoration: "line-through" }}>
+              {fmtVnd(basePrice)}
+            </div>
+          ) : null}
+          <div style={{ fontSize: "clamp(20px, 5vw, 24px)", fontWeight: 900, color: "#0b6b4f" }}>
+            {fmtVnd(finalAmount)}
+          </div>
+          {returningDiscountPct && returningDiscountPct > 0 ? (
+            <span style={{ fontSize: 11.5, fontWeight: 800, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: 999 }}>
+              Ưu đãi học viên cũ -{returningDiscountPct}%
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <p style={{ margin: 0, fontSize: 14, color: "#475569", lineHeight: 1.5 }}>
+        Quét mã <b>VietQR chính thức</b> bằng ứng dụng ngân hàng — hệ thống tự động đối soát qua SePay, mở thẳng Phòng học Focus Mode trên tài khoản của em (không cần nhập lại mã kích hoạt thủ công) và gửi biên lai về Gmail.
+      </p>
+
+      {loggedIn ? (
+        <div
+          style={{
+            padding: "10px 14px",
+            borderRadius: 11,
+            background: "#f0fdf4",
+            border: "1px solid #86efac",
+            color: "#166534",
+            fontSize: 13.5,
+            fontWeight: 700,
+          }}
+        >
+          ✓ Đang gắn trực tiếp với tài khoản học sinh đang đăng nhập của em — thanh toán xong khóa học tự mở ngay lập tức.
+        </div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 12 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14, minWidth: 0 }}>
+            <b style={{ color: "#0f172a" }}>
+              Email nhận khóa học &amp; biên lai <span style={{ color: "#dc2626" }}>*</span>
+            </b>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                writeCachedEmail(e.target.value);
+              }}
+              placeholder="VD: hocsinh@gmail.com"
+              style={{
+                fontSize: 16,
+                padding: "10px 12px",
+                borderRadius: 10,
+                border: `1px solid ${email && !emailValid ? "#dc2626" : "#cbd5e1"}`,
+                background: "#f8fafc",
+                color: "#0f172a",
+                maxWidth: "100%",
+                boxSizing: "border-box",
+              }}
+            />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14, minWidth: 0 }}>
+            <b style={{ color: "#334155" }}>Họ và tên học sinh</b>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Để trống tự lấy theo email"
+              style={{
+                fontSize: 16,
+                padding: "10px 12px",
+                borderRadius: 10,
+                border: "1px solid #cbd5e1",
+                background: "#f8fafc",
+                color: "#0f172a",
+                maxWidth: "100%",
+                boxSizing: "border-box",
+              }}
+            />
+          </label>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14 }}>
+            <b style={{ color: "#334155" }}>Khối lớp đang học</b>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {(["10", "11", "12"] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  className={grade === g ? "primary" : "secondary"}
+                  style={{ padding: "7px 13px", fontSize: 13.5, fontWeight: 700 }}
+                  onClick={() => setGrade(g)}
+                >
+                  Lớp {g}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <input
+          value={promoDraft}
+          onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
+          placeholder="Mã ưu đãi / Mã thầy cô (nếu có)"
+          style={{
+            flex: "1 1 180px",
+            minWidth: 0,
+            fontSize: 15,
+            padding: "9px 12px",
+            borderRadius: 10,
+            border: "1px solid #cbd5e1",
+            background: "#f8fafc",
+            color: "#0f172a",
+          }}
+        />
+        <button
+          type="button"
+          className="secondary"
+          style={{ fontSize: 14, fontWeight: 700 }}
+          onClick={() => setAppliedPromo(promoDraft.trim().toUpperCase())}
+        >
+          Áp dụng
+        </button>
+      </div>
+      {quote?.promoMessage || quote?.promoError ? (
+        <small style={{ fontSize: 13.5, color: quote.promoDiscountVnd > 0 ? "#15803d" : "#b45309", fontWeight: 700 }}>
+          {quote.promoMessage || quote.promoError}
+        </small>
+      ) : null}
+
+      <PersonalDataConsentCheckbox
+        id={`v43-inline-vietqr-consent-${courseId}`}
+        checked={consent}
+        onChange={(next) => {
+          setConsent(next);
+          if (!next) setReviewNoticed(false);
+        }}
+      />
+
+      {reviewNoticed ? (
+        <div className="compliance-review-alert" role="status">
+          {compliance.data?.reviewBlockMessage || REVIEW_BLOCK_FALLBACK_MESSAGE}
+        </div>
+      ) : null}
+
+      <button
+        type="button"
+        className="primary"
+        disabled={!consent || !emailValid || createOrderMut.isPending}
+        style={{
+          width: "100%",
+          padding: "13px 18px",
+          fontSize: 15.5,
+          fontWeight: 800,
+          justifyContent: "center",
+          opacity: !consent || !emailValid ? 0.6 : 1,
+        }}
+        onClick={() => {
+          if (isReviewMode) {
+            setReviewNoticed(true);
+            return;
+          }
+          createOrderMut.mutate();
+        }}
+      >
+        {createOrderMut.isPending
+          ? "Đang tạo mã VietQR chính thức…"
+          : `Hiện mã VietQR chuyển khoản (${fmtVnd(finalAmount)}) →`}
+      </button>
+    </section>
   );
 }
 
