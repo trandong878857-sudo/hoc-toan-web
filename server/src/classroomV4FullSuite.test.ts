@@ -813,7 +813,7 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     // H-SCA Bài 1 phải vào đúng blueprint V4 (không bị Dummy Showroom Preview Row chiếm Bài 1) và có video stream ký hợp lệ
     const hscaRoom: any = svc.getLessonStudyRoom({ courseId: hscaId, freeTrialFirstLesson: true });
     expect(hscaRoom.lessonMeta.title).not.toBe("Dummy Showroom Preview Row");
-    expect(hscaRoom.step1Lecture.videoUrl).toMatch(/^\/(?:media\/videos\/|api\/media\/solution-stream\/)/);
+    expect(hscaRoom.step1Lecture.videoUrl).toMatch(/^\/(?:media\/videos\/|api\/media\/solution-stream\/|api\/media\/drive-mp4\/)/);
 
     // 3) Định tuyến Vé 7 ngày (#21) không bao giờ rơi vào lớp nháp 0đ nội bộ
     db.prepare("INSERT INTO courses (title, grade, description, price_vnd, status, published, product_kind) VALUES ('TOÁN 12 NỘI BỘ 0Đ', 'Lớp 12', '', 0, 'published', 1, 'course_2tier')").run();
@@ -986,10 +986,19 @@ describe("Học Gì Học Đi V4.0 — Phòng học Focus Mode, 8 Khóa học, T
     expect(satPayload.blueprints.length).toBe(5);
     expect(JSON.stringify(hscaPayload)).not.toContain("Tự luận barem ĐHSP");
 
+    const seenDriveIds = new Set<string>();
     for (const bp of [...vactPayload.blueprints, ...hscaPayload.blueprints, ...satPayload.blueprints]) {
       expect(bp.sceneTimeline.length).toBe(4);
       expect(bp.keyFormulasTex.length).toBeGreaterThanOrEqual(2);
+      const dm = /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{25,})\/view$/.exec(bp.videoUrl);
+      expect(dm).not.toBeNull();
+      seenDriveIds.add(dm![1]!);
+      expect(bp.sceneTimeline[0]!.startSec).toBe(0);
+      expect(bp.sceneTimeline[3]!.endSec).toBeGreaterThan(200);
+      const lessonRow = db.prepare("SELECT video_url FROM lessons WHERE id = ?").get(bp.lessonId) as any;
+      expect(lessonRow?.video_url).toBe(`/api/media/drive-mp4/${dm![1]!}`);
     }
+    expect(seenDriveIds.size).toBe(16);
 
     const satVidKind = db.prepare("SELECT kind FROM solution_videos WHERE id = 1901").get() as any;
     expect(satVidKind?.kind).toBe("sat");

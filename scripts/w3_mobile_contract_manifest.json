@@ -10,17 +10,17 @@
   "teacherBankHasRetryAndApprovedSummary": true,
   "taxonomySyncedWithWeb": true,
   "files": {
-    "src/lib/api.ts": "39404bb72acfc729901464df91e8cd894003b18be4fb992d518d7b57bdbd5861",
+    "src/lib/api.ts": "083d7cc32a0eb42b274972927a3edd293b72afbe41992465b0ea222c1740af0f",
     "src/lib/examTypeTaxonomy.ts": "5348e2fe34547c2e62cb9bb2cf346ad3943eb40a2aa2a068af1be12833668897",
     "src/components/VietQrBox.tsx": "831c1b17d16afa991f74d49d79a7d6dc13b265530ec801578e250f11c6c36332",
     "src/components/StudentPlusModal.tsx": "4bde6961b1ef4c4f5bff94f4bbf74c63e849384d704b40fe03a043a383cc2686",
-    "src/app/(teacher)/more.tsx": "92b252c183ec55af6c57e24bf545f927d21767357ec8b6d9b61feb54e11f25e5",
+    "src/app/(teacher)/more.tsx": "a17727bcefd82fb71a6936ef90495e57afb43227e66999cb750a2cf3bdaacbda",
     "src/app/(teacher)/orders.tsx": "8fe43921813f26dd9a7d2e6c791dd10493b3b12083f690cfdd73a85fc0b65307",
     "src/app/(teacher)/payment.tsx": "0f5f4fbb1ab44333a712ca4c8f9b1084a4c0cc83179866c01febc4977f82ac0b",
     "src/app/(teacher)/(tabs)/courses.tsx": "3667108f63307ec104509cf639f94c0d204f28ed05ceb933dbf9b17132b67fb3",
     "src/app/(teacher)/course/[id].tsx": "933d037e8893efdbe337c3447fe75628777c00d13fe542cb97ea51d6c2ad8de5",
     "src/app/(teacher)/shuffle.tsx": "928c22d2cdf1f45a10075e98ed43938a48eeec3d1f178f7e4f4f6283bb5679c8",
-    "src/app/(teacher)/bank.tsx": "af6c257d70673114a8ed96143c5561bf6114cf42b10f422be8f8be32e48406a0",
+    "src/app/(teacher)/bank.tsx": "26b1de9a25180b29c8d0d629b47e1c80bec24af8c5226e80291cb19e270a2c27",
     "src/app/(app)/exam/take/[token].tsx": "ce543687453c07af95c1ec31fca53c191960988c9bbc0763b586dd58877c869c"
   }
 }

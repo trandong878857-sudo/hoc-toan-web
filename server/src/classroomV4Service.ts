@@ -1351,6 +1351,32 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
             Number(existingBp.id),
           );
         }
+
+        // [V4.3-VIDEO-SYNC] Đồng bộ video_url xuống bảng lessons & lesson_v10_assets khi admin_customized = 0
+        if ((!existingBp || Number(existingBp.cust) === 0) && lessonRowId > 0 && ls.videoUrl) {
+          if (hasLessonsTable && lCols.has("video_url")) {
+            const dm = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,60})/.exec(ls.videoUrl);
+            const normalizedLessonVideoUrl = dm?.[1] ? `/api/media/drive-mp4/${dm[1]}` : ls.videoUrl;
+            db.prepare("UPDATE lessons SET video_url = ? WHERE id = ?").run(normalizedLessonVideoUrl, lessonRowId);
+          }
+          if (tableExists(db, "lesson_v10_assets")) {
+            const aCols = getCols(db, "lesson_v10_assets");
+            if (aCols.has("lesson_id") && aCols.has("video_local_url")) {
+              const exAsset = db.prepare("SELECT lesson_id FROM lesson_v10_assets WHERE lesson_id = ? LIMIT 1").get(lessonRowId);
+              if (exAsset) {
+                if (aCols.has("scene_timeline_json")) {
+                  db.prepare("UPDATE lesson_v10_assets SET video_local_url = ?, scene_timeline_json = ? WHERE lesson_id = ?").run(
+                    ls.videoUrl,
+                    JSON.stringify(ls.sceneTimeline ?? []),
+                    lessonRowId,
+                  );
+                } else {
+                  db.prepare("UPDATE lesson_v10_assets SET video_local_url = ? WHERE lesson_id = ?").run(ls.videoUrl, lessonRowId);
+                }
+              }
+            }
+          }
+        }
       }
     }
 

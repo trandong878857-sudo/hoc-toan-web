@@ -1799,6 +1799,25 @@ function isValidMediaHeaderBufferW4(buf: Buffer): boolean {
   return false;
 }
 
+const V43_THEORY_DRIVE_FILENAME_MAP: Record<string, string> = {
+  "1LFZkhoWinsvhkfYm6YcqyVS7X2Aw0Hqw": "HGHD_V43_01_VACT27_B01_LOGIC_SAP_XEP_V30.mp4",
+  "1iJ7LMgdHVqQqMMkx3asBl_AM8iQ999Ac": "HGHD_V43_02_VACT27_B02_PHAN_TICH_SO_LIEU_V30.mp4",
+  "13lq-u7U41lkdbParTF6kKtOpYagHZZE9": "HGHD_V43_03_VACT27_B03_DAI_SO_MU_LOGA_V30.mp4",
+  "1Hks7-JAJPxOpsQ8nKO--zcPciwXyi6Ow": "HGHD_V43_04_VACT27_B04_DAO_HAM_QUY_HOACH_V30.mp4",
+  "1JzXgsG01ft4tK5K4q_6ivZDMPGrH4KsB": "HGHD_V43_05_VACT27_B05_TICH_PHAN_OXY_OXYZ_V30.mp4",
+  "1Hlqv8O_aQHFSnghMQ0Fn6XU14kx4G064": "HGHD_V43_06_VACT27_B06_XAC_SUAT_THONG_KE_2DONG_V30.mp4",
+  "1xfCuRacif2tv5R2jmlaedTCPCIXCpxUT": "HGHD_V43_07_HSCA27_B01_GIAI_TICH_CHUYEN_SAU_V30.mp4",
+  "19e4JTHds4WFTWaqIa3xoQCt2dB3JfzU8": "HGHD_V43_08_HSCA27_B02_HINH_CONIC_KHONG_GIAN_OXYZ_V30.mp4",
+  "1Q8qo6Z5vtKIAzR_ZcxSNst8bbd-DtRPs": "HGHD_V43_09_HSCA27_B03_TO_HOP_BAYES_THONG_KE_DO_THI_V30.mp4",
+  "1QiYmvBKih2Q8lorWtbRlKNBzEZ_0OwXc": "HGHD_V43_10_HSCA27_B04_MO_HINH_NGU_LIEU_TONG_HOP_V30.mp4",
+  "1eyei7H_MqPQR4n5IA-cUId6rstIJqlGr": "HGHD_V43_11_HSCA27_B05_NHIEU_DAP_AN_VA_DIEN_SO_V30.mp4",
+  "1rWMpR3Von8fOjD1sJJSizZeQaRrPH1vg": "HGHD_V43_12_SAT800_B01_DOMAIN1_ALGEBRA_V30.mp4",
+  "1fWXcEOJ3ZPg-pZYecQ7C5jPKdnEYRGEf": "HGHD_V43_13_SAT800_B02_DOMAIN2_ADVANCED_MATH_V30.mp4",
+  "1NHiti2zAImWlLI82MRByZ59-9AJkVthu": "HGHD_V43_14_SAT800_B03_DOMAIN3_DATA_ANALYSIS_V30.mp4",
+  "1bT3Z7wU-BtJnmAzbyl2ji2yaeUS1MxMX": "HGHD_V43_15_SAT800_B04_DOMAIN4_GEOMETRY_TRIG_V30.mp4",
+  "10hKCYescREDIaeXA69l9oarpYgm2Nbkr": "HGHD_V43_16_SAT800_B05_DESMOS_BLUEBOOK_SPR_V30.mp4",
+};
+
 export async function ensureGoogleDriveMp4CachedOnDisk(
   standaloneDir: string,
   driveFileId: string,
@@ -1819,6 +1838,21 @@ export async function ensureGoogleDriveMp4CachedOnDisk(
       }
       // Tự dọn tệp cache lỗi/0-byte để tải lại sạch
       try { unlinkSync(destPath); } catch {}
+    }
+    const mappedTheoryName = V43_THEORY_DRIVE_FILENAME_MAP[driveFileId];
+    if (mappedTheoryName) {
+      const altCandidates = [
+        join(cacheDir, mappedTheoryName),
+        join(standaloneDir, "blobs", "lesson-videos", mappedTheoryName),
+        join("/srv/hoc-toan/blobs/drive-mp4-cache", mappedTheoryName),
+        join("/srv/hoc-toan/blobs/lesson-videos", mappedTheoryName),
+      ];
+      for (const altP of altCandidates) {
+        if (existsSync(altP) && statSync(altP).size >= 50_000) {
+          const probe = readFileSync(altP).subarray(0, 1024);
+          if (isValidMediaHeaderBufferW4(probe)) return altP;
+        }
+      }
     }
   } catch {}
 

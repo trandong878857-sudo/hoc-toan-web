@@ -400,7 +400,7 @@ export const FORMULA_HANDBOOK_V4_SEEDS: FormulaCardSeedV4[] = [
 // ============================================================================
 // 2. HÀM TẠO LỊCH 3 BUỔI/TUẦN + 6 TRẠM KIỂM TRA BẮT BUỘC CHO KHÓA HỌC THÊM 10, 11, 12
 // ============================================================================
-function buildStandardFourScenesV43(labels: [string, string, string, string]): Array<{
+export function buildStandardFourScenesV43(labels: [string, string, string, string]): Array<{
   scene: number;
   label: string;
   startSec: number;
@@ -2067,12 +2067,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 1: Tư duy Logic Mệnh đề & Bài toán Sắp xếp – Chia nhóm Có Ràng Buộc",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Tách bạch Sơ đồ gốc cố định (chỉ điền dữ kiện chắc chắn 100%) với dữ kiện giả định 'Nếu...' của từng câu lẻ; giải câu thử nghiệm đáp án trong 25 giây.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Hai mô hình chùm Logic V-ACT & Khung Sơ đồ gốc",
-              "Chiến thuật 25s gạch đáp án & Bẫy Phải đúng / Có thể đúng",
-              "Giải mẫu thực chiến chùm xếp giải & chia nhóm",
-              "Chốt 3 quy tắc vàng không nhầm dữ kiện Nếu",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1LFZkhoWinsvhkfYm6YcqyVS7X2Aw0Hqw/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Giải mã 2 mô hình Logic V-ACT & Quy tắc mệnh đề", startSec: 0.0, endSec: 78.9, durationSec: 78.9 },
+              { scene: 2, label: "Phân cảnh 2: Chiến thuật 25 giây & Cảnh báo 2 bẫy mất điểm", startSec: 78.9, endSec: 140.6, durationSec: 61.7 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu thực chiến chùm xếp giải A, B, C, D, E", startSec: 140.6, endSec: 217.0, durationSec: 76.4 },
+              { scene: 4, label: "Phân cảnh 4: Chốt sổ 3 quy tắc vàng Logic V-ACT", startSec: 217.0, endSec: 257.2, durationSec: 40.2 },
+            ],
             keyFormulasTex: [
               "(P \\Rightarrow Q) \\Leftrightarrow (\\overline{Q} \\Rightarrow \\overline{P})",
               "\\overline{A \\Rightarrow B} \\Leftrightarrow A \\land \\overline{B}",
@@ -2122,12 +2123,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 2: Phân tích Bảng biểu, Biểu đồ Cơ cấu & Tốc độ Tăng trưởng Số liệu",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Ba công thức gốc giải gọn mọi bảng biểu & biểu đồ tròn/cột V-ACT: Tỷ trọng thành phần, Tốc độ tăng giảm % (mẫu số sau chữ 'so với') và Giá trị sau biến động.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Ba loại biểu đồ V-ACT & 3 công thức tính nhanh",
-              "Phân biệt % tăng tương đối với Điểm phần trăm",
-              "Giải mẫu chùm 3 câu biểu đồ cơ cấu sản lượng",
-              "Mẹo lưu tổng bảng tái sử dụng cho cả chùm câu",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1iJ7LMgdHVqQqMMkx3asBl_AM8iQ999Ac/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 3 công thức gốc thống trị mọi bảng & biểu đồ V-ACT", startSec: 0.0, endSec: 64.0, durationSec: 64.0 },
+              { scene: 2, label: "Phân cảnh 2: Hai bẫy phần trăm kinh điển trong đề V-ACT", startSec: 64.0, endSec: 125.7, durationSec: 61.7 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu thực chiến chùm 3 câu sản lượng nhà máy", startSec: 125.7, endSec: 203.4, durationSec: 77.7 },
+              { scene: 4, label: "Phân cảnh 4: Chốt kỹ năng nháp 1 dòng ăn trọn 6/6 câu Số liệu", startSec: 203.4, endSec: 238.1, durationSec: 34.7 },
+            ],
             keyFormulasTex: [
               "p\\% = \\frac{A}{T} \\cdot 100\\%",
               "\\Delta\\% = \\frac{A_{\\text{mới}} - A_{\\text{cũ}}}{A_{\\text{cũ}}} \\cdot 100\\%",
@@ -2186,12 +2188,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 3: Đại số, Phương trình, Hàm số Mũ – Lôgarit & Toán Tài chính Thực tế",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Mô hình lãi kép, gửi góp ngân hàng, khấu hao tài sản, dãy số cấp số cộng – cấp số nhân và bẫy đổi chiều bất phương trình mũ – lôgarit cơ số $0 < a < 1$.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Ba mô hình CSC, CSN & Lãi kép – Khấu hao V-ACT",
-              "Bẫy cơ số 0 < a < 1 & Đổi kỳ hạn lãi suất tháng/năm",
-              "Giải mẫu bài toán năm khấu hao thiết bị bằng Lôgarit",
-              "Bảng nhận diện nhanh CSC (cộng d) vs CSN (nhân q)",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/13lq-u7U41lkdbParTF6kKtOpYagHZZE9/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 3 mô hình thực tế CSC, Lãi kép & Lôgarit trong V-ACT", startSec: 0.0, endSec: 63.9, durationSec: 63.9 },
+              { scene: 2, label: "Phân cảnh 2: Hai bẫy sai dấu Lôgarit & Kỳ ghép lãi suất", startSec: 63.9, endSec: 116.4, durationSec: 52.6 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bài toán khấu hao thiết bị y tế 800 triệu", startSec: 116.4, endSec: 185.5, durationSec: 69.1 },
+              { scene: 4, label: "Phân cảnh 4: Bảng phân biệt nhanh mô hình CSC – CSN – Lôgarit", startSec: 185.5, endSec: 218.3, durationSec: 32.8 },
+            ],
             keyFormulasTex: [
               "A_n = A_0(1 + r)^n \\implies n = \\log_{1+r}\\left(\\frac{A_n}{A_0}\\right)",
               "u_n = u_1 + (n - 1)d,\\quad S_n = \\frac{n(u_1 + u_n)}{2}",
@@ -2237,12 +2240,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 4: Đạo hàm, Cực trị Hàm số & Quy hoạch Tuyến tính Tối ưu",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Đọc nhanh đồ thị $f(x)$ và $f'(x)$, bài toán tối ưu doanh thu – lợi nhuận biên $L'(x) = 0$ và tìm cực trị hàm mục tiêu trên các đỉnh miền đa giác quy hoạch tuyến tính.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Phân biệt tức thì đồ thị f(x) và đồ thị đạo hàm f'(x)",
-              "Tối ưu lợi nhuận L(x) = R(x) - C(x) & Đỉnh đa giác",
-              "Giải mẫu bài toán phân bổ nguyên liệu tối đa lợi nhuận",
-              "Mẹo quét Casio TABLE kiểm chứng GTLN – GTNN trên đoạn",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1Hks7-JAJPxOpsQ8nKO--zcPciwXyi6Ow/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Phân biệt đồ thị f(x) vs f'(x) & Bài toán tối ưu biên", startSec: 0.0, endSec: 70.2, durationSec: 70.2 },
+              { scene: 2, label: "Phân cảnh 2: Quy trình 3 bước tối ưu giá bán & Quy hoạch tuyến tính", startSec: 70.2, endSec: 120.1, durationSec: 49.9 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bài toán xưởng pha chế nước trái cây A & B", startSec: 120.1, endSec: 200.3, durationSec: 80.2 },
+              { scene: 4, label: "Phân cảnh 4: Mẹo Casio TABLE kiểm chứng nhanh GTLN / GTNN", startSec: 200.3, endSec: 227.6, durationSec: 27.3 },
+            ],
             keyFormulasTex: [
               "L(x) = R(x) - C(x) \\implies L'(x) = 0 \\Leftrightarrow R'(x) = C'(x)",
               "F(x, y) = \\alpha x + \\beta y \\to \\max / \\min \\text{ tại các đỉnh miền đa giác lồi}",
@@ -2287,12 +2291,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 5: Nguyên hàm – Tích phân Chuyển động & Hình học Tọa độ Oxy – Oxyz",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Tích phân vận tốc tính quãng đường xe phanh dừng hẳn, diện tích cổng Parabol $\\frac{2}{3}Lh$ và tọa độ mặt phẳng – đường thẳng – mặt cầu vùng phủ sóng $Oxyz$.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Liên hệ s(t), v(t), a(t) & Bẫy cận dừng hẳn v(t) = 0",
-              "Mô hình radar mặt cầu & Quỹ đạo bay thẳng trong Oxyz",
-              "Giải mẫu bài toán quãng đường xe đạp phanh dừng hẳn",
-              "Chốt 3 công thức khoảng cách, tiếp xúc & cổng Parabol",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1JzXgsG01ft4tK5K4q_6ivZDMPGrH4KsB/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Liên kết s(t), v(t), a(t) & Diện tích cổng Parabol", startSec: 0.0, endSec: 58.4, durationSec: 58.4 },
+              { scene: 2, label: "Phân cảnh 2: Mô hình trạm phát sóng / Radar mặt cầu trong Oxyz", startSec: 58.4, endSec: 113.0, durationSec: 54.5 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bài toán ô tô đạp phanh v(t) = 20 - 4t", startSec: 113.0, endSec: 177.9, durationSec: 64.9 },
+              { scene: 4, label: "Phân cảnh 4: Chốt 3 công thức hình học tọa độ Oxyz bỏ túi", startSec: 177.9, endSec: 210.5, durationSec: 32.6 },
+            ],
             keyFormulasTex: [
               "s = \\int_{t_1}^{t_2} |v(t)|\\,\\mathrm{d}t",
               "d(M_0, (P)) = \\frac{|Ax_0 + By_0 + Cz_0 + D|}{\\sqrt{A^2 + B^2 + C^2}}",
@@ -2338,12 +2343,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 6: Tổ hợp Đếm, Xác suất Có điều kiện – Bayes & Thống kê Bảng 2 dòng KNTT",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Sơ đồ cây 4 nhánh giải nhanh Xác suất toàn phần & Công thức Bayes; tính Tứ phân vị, Khoảng tứ phân vị $\\Delta_Q$ và Độ lệch chuẩn trên Bảng 2 dòng chuẩn SGK Kết nối tri thức (0 dùng cột cf).",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Sơ đồ cây 4 nhánh cho Xác suất toàn phần & Bayes",
-              "Nội suy Tứ phân vị & Độ lệch chuẩn Bảng 2 dòng KNTT",
-              "Giải mẫu bài toán xét nghiệm dương tính thật / giả",
-              "Ý nghĩa thực tế của ΔQ và s khi so sánh độ đồng đều",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1Hlqv8O_aQHFSnghMQ0Fn6XU14kx4G064/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Sơ đồ cây 4 nhánh Xác suất toàn phần & Công thức Bayes", startSec: 0.0, endSec: 65.4, durationSec: 65.4 },
+              { scene: 2, label: "Phân cảnh 2: Thống kê ghép nhóm Bảng 2 dòng chuẩn SGK Kết nối tri thức", startSec: 65.4, endSec: 124.7, durationSec: 59.2 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bài toán Bayes xét nghiệm y khoa dương tính", startSec: 124.7, endSec: 187.1, durationSec: 62.5 },
+              { scene: 4, label: "Phân cảnh 4: Ý nghĩa độ phân tán & Tổng kết trọn bộ 6 chuyên đề V-ACT", startSec: 187.1, endSec: 215.1, durationSec: 28.0 },
+            ],
             keyFormulasTex: [
               "P(A \\mid B) = \\frac{P(A)P(B \\mid A)}{P(A)P(B \\mid A) + P(\\overline{A})P(B \\mid \\overline{A})}",
               "Q_k = u_m + \\frac{\\frac{kn}{4} - C}{n_m}\\cdot (u_{m+1} - u_m)",
@@ -2466,12 +2472,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 1: Giải tích Chuyên sâu — Khảo sát Hàm số, Tham số Cực trị, Mũ – Lôgarit & Tích phân",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Cô lập tham số tương giao $m = g(x)$, đếm cực trị hàm hợp $f(u(x))$ qua nghiệm bội lẻ và kỹ thuật tích phân hàm ẩn đối xứng đặc trưng của đề H-SCA.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Cấu trúc 40 câu máy tính H-SCA & Trọng tâm Giải tích",
-              "Cô lập tham số m = g(x) & Đếm nhanh cực trị hàm hợp",
-              "Giải mẫu tích phân hàm chẵn f(x)/(a^x + 1) trong 25 giây",
-              "Chốt 3 hằng đẳng thức tích phân hàm ẩn đặc sản ĐHSP",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1xfCuRacif2tv5R2jmlaedTCPCIXCpxUT/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Toàn cảnh 14–16 câu Giải tích trong đề thi máy tính H-SCA", startSec: 0.0, endSec: 57.4, durationSec: 57.4 },
+              { scene: 2, label: "Phân cảnh 2: Đếm nhanh cực trị hàm hợp 45 giây & Đạo hàm ngược", startSec: 57.4, endSec: 111.7, durationSec: 54.3 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu 25 giây tích phân hàm chẵn đặc sản H-SCA", startSec: 111.7, endSec: 169.9, durationSec: 58.2 },
+              { scene: 4, label: "Phân cảnh 4: Bảng chốt 3 đòn bẩy Giải tích H-SCA", startSec: 169.9, endSec: 204.6, durationSec: 34.7 },
+            ],
             keyFormulasTex: [
               "f(x, m) = 0 \\Leftrightarrow m = g(x)",
               "\\int_{-m}^{m} \\frac{f(x)}{a^x + 1}\\,\\mathrm{d}x = \\int_{0}^{m} f(x)\\,\\mathrm{d}x\\ (f(-x) = f(x))",
@@ -2516,12 +2523,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 2: Hình học Phẳng Oxy (Ba đường Conic), Hình Không gian & Tọa độ Oxyz",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Tiêu điểm – tâm sai Elip/Hypebol/Parabol, thể tích chóp cụt đều – góc nhị diện $[P, d, Q]$ và phương pháp gắn hệ trục tọa độ $Oxyz$ giải nhanh hình không gian.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Ba đường Conic Lớp 10 & Khối chóp cụt đều Lớp 11 trong H-SCA",
-              "Kỹ thuật gắn hệ trục Oxyz tại chân đường cao trong 60 giây",
-              "Giải mẫu thể tích khối chóp cụt tứ giác đều",
-              "Bảng đối chiếu Elip (c² = a² - b²) và Hypebol (c² = a² + b²)",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/19e4JTHds4WFTWaqIa3xoQCt2dB3JfzU8/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Ba mảng Hình học liên thông Lớp 10 – 11 – 12 của đề H-SCA", startSec: 0.0, endSec: 67.5, durationSec: 67.5 },
+              { scene: 2, label: "Phân cảnh 2: Tọa độ hóa hình không gian trong 60 giây tại chân đường cao", startSec: 67.5, endSec: 126.7, durationSec: 59.3 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu thể tích khối chóp cụt tứ giác đều ABCD.A'B'C'D'", startSec: 126.7, endSec: 198.9, durationSec: 72.2 },
+              { scene: 4, label: "Phân cảnh 4: Bảng đối chiếu nhanh 3 đường Conic (Elip – Hypebol – Parabol)", startSec: 198.9, endSec: 235.1, durationSec: 36.2 },
+            ],
             keyFormulasTex: [
               "V_{\\text{chóp cụt}} = \\frac{h}{3}\\left(S_1 + S_2 + \\sqrt{S_1 S_2}\\right)",
               "e_{\\text{Elip}} = \\frac{\\sqrt{a^2 - b^2}}{a} < 1,\\quad e_{\\text{Hypebol}} = \\frac{\\sqrt{a^2 + b^2}}{a} > 1",
@@ -2566,12 +2574,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 3: Tổ hợp Đếm, Xác suất Bayes, Thống kê Bảng 2 dòng KNTT & Đồ thị Tối ưu",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Khai triển Nhị thức Newton, nguyên lý bù trừ, xác suất có điều kiện – Bayes, tứ phân vị mẫu ghép nhóm 2 dòng KNTT và đường đi ngắn nhất Dijkstra.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Bốn kỹ thuật đếm không sót & Nhị thức Newton (n <= 5)",
-              "Bẫy chia nhóm cùng cỡ & Rút không hoàn lại trong Bayes",
-              "Giải mẫu bài toán chuyển bi giữa 2 hộp bằng Bayes",
-              "Chốt quy tắc làm tròn đáp số Tổ hợp – Xác suất trên máy",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1Q8qo6Z5vtKIAzR_ZcxSNst8bbd-DtRPs/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 4 trụ cột: Nhị thức Newton, Đếm bù trừ, Bayes & Lý thuyết đồ thị", startSec: 0.0, endSec: 72.2, durationSec: 72.2 },
+              { scene: 2, label: "Phân cảnh 2: 2 bẫy mất trắng điểm câu điền số Tổ hợp – Xác suất", startSec: 72.2, endSec: 126.4, durationSec: 54.2 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bài toán Bayes chuyển bi giữa Hộp I và Hộp II", startSec: 126.4, endSec: 202.4, durationSec: 75.9 },
+              { scene: 4, label: "Phân cảnh 4: 3 quy tắc bỏ túi & Chuẩn làm tròn câu điền đáp số H-SCA", startSec: 202.4, endSec: 238.9, durationSec: 36.6 },
+            ],
             keyFormulasTex: [
               "T_{k+1} = C_n^k a^{n-k} b^k",
               "|A \\cup B| = |A| + |B| - |A \\cap B|",
@@ -2629,12 +2638,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 4: Mô hình Hóa Thực tế & Chùm 5 Câu Khai Thác Ngữ Liệu Tổng Hợp (Câu 26–30)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Phương pháp 'Đọc bóc lõi 60 giây' rút hàm gốc $f(t)$, đơn vị và miền biến số từ đoạn ngữ liệu 15 dòng (dao động điều hòa, dược động học, tăng trưởng Logistic, tối ưu chi phí).",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Giải phẫu cấu trúc Chùm 5 câu Ngữ liệu Câu 26–30",
-              "Chiến thuật bóc 3 thông số lõi trong 60 giây đầu",
-              "Giải mẫu chùm ngữ liệu nồng độ thuốc C(t) = 12t/(t²+4)",
-              "Phân biệt 'thời điểm đạt ngưỡng' và 'khoảng thời gian duy trì'",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1QiYmvBKih2Q8lorWtbRlKNBzEZ_0OwXc/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Giải phẫu chùm Câu 26–30 & 3 mô hình hàm số thực tế", startSec: 0.0, endSec: 62.0, durationSec: 62.0 },
+              { scene: 2, label: "Phân cảnh 2: Chiến thuật Đọc bóc lõi 60 giây & Dồn khối 12 phút", startSec: 62.0, endSec: 114.2, durationSec: 52.2 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu chùm dược động học C(t) = 12t / (t² + 4)", startSec: 114.2, endSec: 190.3, durationSec: 76.1 },
+              { scene: 4, label: "Phân cảnh 4: Cảnh báo bẫy câu 30 cuối chùm: Khoảng Δt khác Thời điểm t2", startSec: 190.3, endSec: 223.8, durationSec: 33.5 },
+            ],
             keyFormulasTex: [
               "h(t) = A\\cos(\\omega t + \\varphi) + B \\implies T = \\frac{2\\pi}{\\omega},\\ h_{\\max} = B + |A|",
               "N(t) = \\frac{K}{1 + C e^{-rt}} \\implies \\lim_{t \\to +\\infty} N(t) = K",
@@ -2679,12 +2689,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 5: Chiến thuật 5 Câu Nhiều Phương Án Đúng (Câu 21–25) & 10 Câu Điền Đáp Số Khó (Câu 31–40)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Phân bổ chuẩn 90 phút trên phần mềm thi H-SCA, kỹ thuật tách từng phương án Checkbox thành mệnh đề Đúng/Sai độc lập và lưu biến STO chống sai số làm tròn khi gõ đáp số.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Chiến thuật phân bổ 90 phút không làm tuần tự 1 -> 40",
-              "Rà cặp mệnh đề đối lập / kéo theo ở Câu 21–25 Checkbox",
-              "Giải mẫu bài toán 2 chất điểm dao động nhiều đáp án đúng",
-              "Quy tắc lưu biến STO Casio & Kiểm tra làm tròn Câu 31–40",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1eyei7H_MqPQR4n5IA-cUId6rstIJqlGr/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Cơ chế ô vuông Checkbox & Lộ trình phân bổ 90 phút H-SCA", startSec: 0.0, endSec: 61.7, durationSec: 61.7 },
+              { scene: 2, label: "Phân cảnh 2: 3 vũ khí tăng tốc: Mệnh đề đối lập, Phản ví dụ & Biến nhớ STO", startSec: 61.7, endSec: 117.1, durationSec: 55.5 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu câu Nhiều phương án đúng: Hai chất điểm dao động", startSec: 117.1, endSec: 209.5, durationSec: 92.3 },
+              { scene: 4, label: "Phân cảnh 4: Quy trình 5 phút cuối rà cờ Flag & Khép lại bộ H-SCA", startSec: 209.5, endSec: 240.5, durationSec: 31.1 },
+            ],
             keyFormulasTex: [
               "d(t) = |x_1(t) - x_2(t)|",
               "\\text{Thứ tự tối ưu 90p: Câu 1–20 } \\to \\text{ Câu 31–40 } \\to \\text{ Câu 21–25 } \\to \\text{ Câu 26–30}",
@@ -2812,12 +2823,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 1 — Domain 1: Algebra (Phương trình, Hệ Tuyến tính & Bất phương trình — 35% đề thi)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Slope-intercept form $y = mx + b$, điều kiện hệ vô nghiệm (*no solution*) $\\frac{a_1}{a_2} = \\frac{b_1}{b_2} \\neq \\frac{c_1}{c_2}$, vô số nghiệm (*infinitely many solutions*) và miền nghiệm bất phương trình trên Desmos.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Cơ chế Adaptive 2 Modules & Từ vựng cốt lõi SAT Algebra",
-              "Tỉ số hệ số No Solution & Mẹo tìm nhanh tổ hợp 6x - 3y",
-              "Giải mẫu song ngữ hệ chứa hằng số k & kiểm chứng Desmos",
-              "Bảng dịch nhanh Word Problems: Fixed Fee (b) & Rate (m)",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1rWMpR3Von8fOjD1sJJSizZeQaRrPH1vg/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Cơ chế Adaptive 2 Modules & Khung công thức SAT Algebra", startSec: 0.0, endSec: 75.7, durationSec: 75.7 },
+              { scene: 2, label: "Phân cảnh 2: 2 bẫy tốc độ SAT Algebra: Tổ hợp ẩn & Tỉ số hệ số lẻ", startSec: 75.7, endSec: 137.6, durationSec: 61.9 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu song ngữ SAT: Hệ phương trình Has No Solution", startSec: 137.6, endSec: 202.6, durationSec: 65.0 },
+              { scene: 4, label: "Phân cảnh 4: Từ điển dịch nhanh Word Problems sang y = mx + b", startSec: 202.6, endSec: 233.7, durationSec: 31.1 },
+            ],
             keyFormulasTex: [
               "y = mx + b,\\quad m = \\frac{y_2 - y_1}{x_2 - x_1}",
               "\\text{No solution: } \\frac{a_1}{a_2} = \\frac{b_1}{b_2} \\neq \\frac{c_1}{c_2}",
@@ -2863,12 +2875,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 2 — Domain 2: Advanced Math (Hàm Bậc hai Parabol, Hàm Mũ & Biểu thức Phi tuyến — 35% đề thi)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Ba dạng phương trình Parabol (*Standard, Vertex, Factored*), biệt thức $\\Delta = b^2 - 4ac$, định lý Viète, hàm mũ theo chu kỳ $a(1 \\pm r)^{t/T}$ và khử nghiệm ngoại lai phương trình căn.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Nhận diện Standard, Vertex & Factored Form của Parabol",
-              "Bẫy chu kỳ hàm mũ t/T & Nghiệm ngoại lai phương trình căn",
-              "Giải mẫu bài tiếp xúc trục hoành Δ = 0 trên Hard Module 2",
-              "Mẹo đối xứng f(x₁) = f(x₂) => hoành độ đỉnh h = (x₁+x₂)/2",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1fWXcEOJ3ZPg-pZYecQ7C5jPKdnEYRGEf/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 3 dạng Parabol SAT, Discriminant Δ & Hàm mũ chu kỳ T", startSec: 0.0, endSec: 76.8, durationSec: 76.8 },
+              { scene: 2, label: "Phân cảnh 2: 2 bẫy Hard Module 2: Số mũ t/T & Nghiệm ngoại lai căn thức", startSec: 76.8, endSec: 132.1, durationSec: 55.3 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu Hard Module 2: Parabol tiếp xúc trục hoành (Δ = 0)", startSec: 132.1, endSec: 191.7, durationSec: 59.6 },
+              { scene: 4, label: "Phân cảnh 4: Mẹo trục đối xứng 3 giây: f(x1) = f(x2) => h = (x1 + x2)/2", startSec: 191.7, endSec: 217.1, durationSec: 25.4 },
+            ],
             keyFormulasTex: [
               "f(x) = a(x - h)^2 + k,\\quad h = -\\frac{b}{2a}",
               "\\Delta = b^2 - 4ac = 0 \\iff \\text{exactly 1 real solution}",
@@ -2937,12 +2950,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 3 — Domain 3: Problem-Solving & Data Analysis (Tỉ lệ, Phần trăm, Thống kê & Xác suất — 15% đề thi)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Phân biệt *'p% of B'* với *'p% greater than B'*, tác động của giá trị ngoại lai (*outlier*) lên Mean/Median, nhận diện độ lệch chuẩn (*standard deviation*), bảng 2 chiều và *margin of error*.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Bốn chủ điểm Domain 3 & Đổi đơn vị diện tích / thể tích",
-              "Mean vs Median khi có Outlier & Câu lý thuyết Margin of Error",
-              "Giải mẫu bẫy '150% greater than' trên Hard Module 2",
-              "Lệnh Desmos mean([..., x₁]) ~ M tìm nhanh số liệu khuyết",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1NHiti2zAImWlLI82MRByZ59-9AJkVthu/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 4 mảnh ghép Domain 3: Câu chữ Phần trăm, Đơn vị, Thống kê & Xác suất", startSec: 0.0, endSec: 62.1, durationSec: 62.1 },
+              { scene: 2, label: "Phân cảnh 2: 3 câu lý thuyết ăn điểm 15 giây: Outlier, Standard Deviation & Margin of Error", startSec: 62.1, endSec: 124.2, durationSec: 62.0 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu bẫy Module 2: 150% greater than B", startSec: 124.2, endSec: 187.4, durationSec: 63.2 },
+              { scene: 4, label: "Phân cảnh 4: Tuyệt chiêu hàm mean() & median() trên Desmos Bluebook", startSec: 187.4, endSec: 216.2, durationSec: 28.9 },
+            ],
             keyFormulasTex: [
               "A \\text{ is } p\\% \\text{ greater than } B \\iff A = \\left(1 + \\frac{p}{100}\\right)B",
               "\\text{Sample size } n \\uparrow \\implies \\text{Margin of error } \\downarrow",
@@ -2992,12 +3006,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 4 — Domain 4: Geometry & Trigonometry (Hình học, Thể tích, Lượng giác vuông & Đường tròn — 15% đề thi)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Phương trình đường tròn $(x - h)^2 + (y - k)^2 = r^2$, hệ thức góc phụ nhau $\\sin x^\\circ = \\cos(90^\\circ - x^\\circ)$, bảo toàn tỉ số lượng giác qua tam giác đồng dạng và cách lấy đường kính trên Desmos.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Tờ Reference Sheet Bluebook & 3 công thức bắt buộc tự nhớ",
-              "Bẫy tam giác đồng dạng: cạnh gấp 3 nhưng sin/cos giữ nguyên!",
-              "Giải mẫu bán kính đường tròn bằng Đại số & Chấm xám Desmos",
-              "Kiểm tra chế độ Degrees vs Radians trên góc phải Desmos",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/1bT3Z7wU-BtJnmAzbyl2ji2yaeUS1MxMX/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: Tờ Reference Sheet Bluebook & 3 công thức bắt buộc thuộc lòng", startSec: 0.0, endSec: 64.8, durationSec: 64.8 },
+              { scene: 2, label: "Phân cảnh 2: Bẫy bất biến tỉ số lượng giác trong Tam giác đồng dạng", startSec: 64.8, endSec: 121.1, durationSec: 56.3 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu Đường tròn & Tuyệt chiêu bấm 2 chấm cực trị Desmos", startSec: 121.1, endSec: 186.5, durationSec: 65.4 },
+              { scene: 4, label: "Phân cảnh 4: Thao tác 1 giây kiểm tra cờ lê Radians vs Degrees trên Desmos", startSec: 186.5, endSec: 211.7, durationSec: 25.2 },
+            ],
             keyFormulasTex: [
               "(x - h)^2 + (y - k)^2 = r^2",
               "\\sin(x^\\circ) = \\cos(90^\\circ - x^\\circ)",
@@ -3043,12 +3058,13 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 5 — Tuyệt kỹ Máy tính Đồ thị Desmos Bluebook & Điền đáp số SPR Module 2 Khó (750–800)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Năm tuyệt kỹ Desmos giải nhanh 45–60% câu SAT Math: tách `y = LHS` / `y = RHS`, hồi quy bảng `table` với dấu `~`, danh sách `x₁ = [1...5]` cho biểu thức tương đương, `Element List` và quy tắc nhập SPR 5–6 ký tự.",
-            sceneTimeline: buildStandardFourScenesV43([
-              "Khi nào dùng Desmos 20s & Khi nào giải tay nhanh hơn",
-              "Tuyệt kỹ x₁ = [1...5] + dấu ~ tìm hằng số biểu thức tương đương",
-              "Giải mẫu Hard Module 2 & Quy tắc sống còn nhập ô SPR Bluebook",
-              "Chu trình luyện 20 đề Adaptive Bluebook bứt phá 750–800",
-            ]),
+            videoUrl: "https://drive.google.com/file/d/10hKCYescREDIaeXA69l9oarpYgm2Nbkr/view",
+            sceneTimeline: [
+              { scene: 1, label: "Phân cảnh 1: 3 cú pháp Desmos chủ lực giải 45–60% đề SAT trong 20 giây", startSec: 0.0, endSec: 59.5, durationSec: 59.5 },
+              { scene: 2, label: "Phân cảnh 2: 2 đòn đánh cuối Hard Module 2: x1 = [1...5] & Element List", startSec: 59.5, endSec: 123.8, durationSec: 64.3 },
+              { scene: 3, label: "Phân cảnh 3: Giải mẫu P(1) = a + b + c & 3 luật sắt nhập ô SPR Bluebook", startSec: 123.8, endSec: 202.6, durationSec: 78.7 },
+              { scene: 4, label: "Phân cảnh 4: Lộ trình khép kín về đích 750–800 SAT Math trên Học Gì Học Đi", startSec: 202.6, endSec: 233.1, durationSec: 30.5 },
+            ],
             keyFormulasTex: [
               "x_1 = [1\\dots 5],\\quad f(x_1) \\sim a x_1^2 + b x_1 + c",
               "[f(2),\\ f(5),\\ -b/(2a)] \\sim [7,\\ 13,\\ 8]",
