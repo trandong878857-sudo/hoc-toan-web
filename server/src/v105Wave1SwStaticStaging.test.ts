@@ -63,7 +63,7 @@ function createServiceWorkerHarness(swCode: string, origin: string) {
             const full = new URL(u, origin).toString();
             const res = await fetch(full);
             if (!res.ok) throw new Error(`cache.addAll failed on ${full}: ${res.status}`);
-            bucket.set(full, res.clone());
+            bucket.set(full, res.clone() as any);
           }
         },
         async match(reqOrUrl: Request | string) {
@@ -73,7 +73,7 @@ function createServiceWorkerHarness(swCode: string, origin: string) {
         },
         async put(reqOrUrl: Request | string, response: Response) {
           const key = typeof reqOrUrl === "string" ? new URL(reqOrUrl, origin).toString() : reqOrUrl.url;
-          bucket.set(key, response.clone());
+          bucket.set(key, response.clone() as any);
         },
         async delete(reqOrUrl: Request | string) {
           const key = typeof reqOrUrl === "string" ? new URL(reqOrUrl, origin).toString() : reqOrUrl.url;

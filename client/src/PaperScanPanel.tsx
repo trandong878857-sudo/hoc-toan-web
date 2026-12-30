@@ -10,8 +10,53 @@ import { MathText } from "./MathText";
 
 type ScanResult = ApiResponse<typeof api, "adaptiveAnalyzePaperScan">;
 
+function computeLaplacianSharpness(ctx: CanvasRenderingContext2D, w: number, h: number): { sharpness: number; contrast: number } {
+  const sampleW = Math.min(w, 320);
+  const sampleH = Math.min(h, 320);
+  const sx = Math.max(0, Math.floor((w - sampleW) / 2));
+  const sy = Math.max(0, Math.floor((h - sampleH) / 2));
+  const img = ctx.getImageData(sx, sy, sampleW, sampleH).data;
+  const gray = new Float32Array(sampleW * sampleH);
+  let sumG = 0;
+  for (let i = 0, p = 0; i < img.length; i += 4, p++) {
+    const g = 0.299 * (img[i] ?? 0) + 0.587 * (img[i + 1] ?? 0) + 0.114 * (img[i + 2] ?? 0);
+    gray[p] = g;
+    sumG += g;
+  }
+  const meanG = sumG / Math.max(1, gray.length);
+  let varG = 0;
+  for (let p = 0; p < gray.length; p++) {
+    const d = (gray[p] ?? 0) - meanG;
+    varG += d * d;
+  }
+  const contrast = Math.sqrt(varG / Math.max(1, gray.length));
+  let lapSum = 0;
+  let lapSq = 0;
+  let count = 0;
+  for (let y = 1; y < sampleH - 1; y++) {
+    for (let x = 1; x < sampleW - 1; x++) {
+      const idx = y * sampleW + x;
+      const lap =
+        4 * (gray[idx] ?? 0) -
+        (gray[idx - 1] ?? 0) -
+        (gray[idx + 1] ?? 0) -
+        (gray[idx - sampleW] ?? 0) -
+        (gray[idx + sampleW] ?? 0);
+      lapSum += lap;
+      lapSq += lap * lap;
+      count++;
+    }
+  }
+  const lapMean = lapSum / Math.max(1, count);
+  const sharpness = Math.max(0, lapSq / Math.max(1, count) - lapMean * lapMean);
+  return { sharpness, contrast };
+}
+
 async function fileToJpegBase64(file: File): Promise<{ base64: string; previewUrl: string }> {
   const bitmap = await createImageBitmap(file);
+  if (Math.min(bitmap.width, bitmap.height) < 320) {
+    throw new Error("Ảnh quá nhỏ (dưới 320px) nên AI dễ đọc nhầm số mũ/dấu trừ — em chụp lại gần và rõ nét hơn nhé.");
+  }
   const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -19,6 +64,12 @@ async function fileToJpegBase64(file: File): Promise<{ base64: string; previewUr
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Trình duyệt không đọc được ảnh này — em thử ảnh JPG/PNG khác nhé.");
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const { sharpness, contrast } = computeLaplacianSharpness(context, canvas.width, canvas.height);
+  if (sharpness < 18 || contrast < 14) {
+    throw new Error(
+      "Ảnh bài giấy hơi mờ hoặc thiếu sáng — hệ thống chặn gửi sớm để không làm mất lượt chấm AI của em. Em giữ chắc tay, chụp thẳng góc dưới ánh sáng rõ và viết tách dòng nhé!",
+    );
+  }
   const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
   return { base64: dataUrl.split(",")[1] ?? "", previewUrl: dataUrl };
 }

@@ -83,6 +83,18 @@ def _convert_doc_to_docx_sync(data: bytes) -> bytes:
     with tempfile.TemporaryDirectory(prefix="tronde_doc2docx_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         lo_prof = tmp_path / "profile"
+        lo_user_dir = lo_prof / "user"
+        lo_user_dir.mkdir(parents=True, exist_ok=True)
+        (lo_user_dir / "registrymodifications.xcu").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema">'
+            '<item oor:path="/org.openoffice.Office.Common/Filter/Microsoft/Import">'
+            '<prop oor:name="MathTypeToMath" oor:op="fuse"><value>false</value></prop></item>'
+            '<item oor:path="/org.openoffice.Office.Common/Filter/Microsoft/Export">'
+            '<prop oor:name="MathToMathType" oor:op="fuse"><value>false</value></prop></item>'
+            '</oor:items>',
+            encoding="utf-8",
+        )
         in_path = tmp_path / "input.doc"
         out_path = tmp_path / "input.docx"
         in_path.write_bytes(data)

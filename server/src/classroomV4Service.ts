@@ -1,0 +1,1877 @@
+// Dịch vụ Lõi Phòng học Focus Mode, Sảnh Trên lớp 2 Vùng, Tự luận 3 Chốt Bước 0đ API,
+// Sinh Câu Song Sinh 1–1 theo Seed (~1 KB/khuôn, 0 rác DB), Sổ tay Công thức trượt ngữ cảnh,
+// Kiểm duyệt chuẩn KNTT (chặn cột cf sách cũ & thiếu đáp án) và Quản trị Đối xứng 1–1 Admin Studio V4.
+
+import {
+  CANONICAL_COURSES_V4_SEEDS,
+  FORMULA_HANDBOOK_V4_SEEDS,
+  type CanonicalCourseSeedV4,
+  type DynamicEssayTemplateSeedV4,
+  type ScaffoldStepDefV4,
+} from "./classroomV4CurriculumSeed";
+import {
+  isShortAnswerMatch,
+  normalizeShortMathAnswer,
+  type SqliteDbLike,
+} from "./lessonStudyPlayerService";
+
+const v4InitializedDbs = new WeakSet<object>();
+
+function safeJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function tableExists(db: SqliteDbLike, name: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=? LIMIT 1")
+    .get(name);
+  return Boolean(row);
+}
+
+function getCols(db: SqliteDbLike, table: string): Set<string> {
+  if (!tableExists(db, table)) return new Set();
+  const rows = db.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all();
+  return new Set(rows.map((r: any) => String(r.name)));
+}
+
+// ============================================================================
+// 1. BỘ KIỂM DUYỆT SƯ PHẠM KNTT (CHẶN CỘT TẦN SỐ TÍCH LŨY cf & CÂU THIẾU ĐÁP ÁN)
+// ============================================================================
+export interface KnttValidationResultV4 {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+const BANNED_LEGACY_CF_PATTERNS: Array<{ re: RegExp; reason: string }> = [
+  {
+    re: /tần\s*số\s*tích\s*lũy/i,
+    reason: "Phát hiện thuật ngữ 'tần số tích lũy' (sách cũ) — SGK Kết nối tri thức chỉ dùng bảng 2 dòng (Nhóm + Tần số).",
+  },
+  {
+    re: /(?:cột|dòng|bảng)\s*(?:cf|c_f)\b|\\text\{\s*cf\s*\}|\bcf_i\b/i,
+    reason: "Phát hiện ký hiệu cột/dòng tần số tích lũy 'cf' — bắt buộc chuyển sang bảng 2 dòng KNTT trước khi xuất bản.",
+  },
+];
+
+export function validateKnttContentAndAnswerKeyV4(input: {
+  questionType?: string;
+  promptTex?: string;
+  options?: string[];
+  answerTex?: string;
+  explanationTex?: string;
+  hasEssayScaffold?: boolean;
+}): KnttValidationResultV4 {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const prompt = String(input.promptTex ?? "").trim();
+  const answer = String(input.answerTex ?? "").trim();
+  const explain = String(input.explanationTex ?? "").trim();
+  const qType = String(input.questionType ?? "multiple_choice").trim();
+  const opts = Array.isArray(input.options) ? input.options.map((o) => String(o ?? "").trim()).filter(Boolean) : [];
+
+  if (!prompt) {
+    errors.push("Nội dung đề bài (promptTex) đang để trống.");
+  }
+
+  const combinedText = `${prompt}\n${opts.join("\n")}\n${explain}`;
+  for (const rule of BANNED_LEGACY_CF_PATTERNS) {
+    if (rule.re.test(combinedText)) {
+      errors.push(rule.reason);
+    }
+  }
+
+  if (qType === "multiple_choice") {
+    if (opts.length < 4) {
+      errors.push("Câu trắc nghiệm 4 lựa chọn phải có đủ 4 phương án A, B, C, D.");
+    }
+    if (!answer) {
+      errors.push("Câu trắc nghiệm đang thiếu đáp án đúng (A/B/C/D).");
+    }
+  } else if (qType === "true_false") {
+    if (opts.length !== 4) {
+      errors.push("Câu Đúng/Sai chuẩn cấu trúc mới phải có đúng 4 mệnh đề a), b), c), d).");
+    }
+    if (!answer || answer.split(/[,;\s]+/).filter(Boolean).length < 4) {
+      errors.push("Câu Đúng/Sai phải có đủ chuỗi 4 đáp án (VD: Đ,Đ,S,Đ).");
+    }
+  } else if (qType === "short_answer") {
+    if (!answer) {
+      errors.push("Câu Trả lời ngắn bắt buộc phải có đáp số chuẩn để hệ thống tự chấm.");
+    }
+  } else if (qType === "essay") {
+    if (!answer && !input.hasEssayScaffold) {
+      errors.push("Câu Tự luận phải có đáp số chốt cuối hoặc gắn Khuôn 3 Chốt Bước để học sinh tự đối chiếu.");
+    }
+  }
+
+  if (!explain) {
+    warnings.push("Nên bổ sung lời giải chi tiết để học sinh xem sau khi hoàn thành.");
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+// ============================================================================
+// 2. BỘ SINH ĐỔI SỐ 1–1 ĐỘNG THEO SEED (~1 KB/KHUÔN, 0 RÁC DB, 0Đ API)
+//    & CHẤM TỰ LUẬN 3 CHỐT BƯỚC TRÊN NHÁP
+// ============================================================================
+export interface GeneratedScaffoldEssayTwinV4 {
+  templateCode: string;
+  seed: number;
+  title: string;
+  dangLabel: string;
+  promptTex: string;
+  steps: ScaffoldStepDefV4[];
+  fullModelSolutionTex: string;
+  deductionWarnings: string[];
+}
+
+function cleanSeedInt(seed: number, min: number, max: number, salt = 0): number {
+  const s = Math.abs(Math.trunc(Number(seed) || 1) * 1103515245 + 12345 + salt * 7919);
+  return min + (s % (max - min + 1));
+}
+
+export function generateDynamicScaffoldEssayBySeedV4(
+  templateCode: string,
+  rawSeed = 1,
+  customOverride?: Partial<DynamicEssayTemplateSeedV4>,
+): GeneratedScaffoldEssayTwinV4 {
+  const seed = Math.max(1, Math.trunc(Number(rawSeed) || 1));
+
+  // Tìm khuôn trong bộ seed (hoặc mặc định khuôn hàm bậc ba)
+  let foundMeta: DynamicEssayTemplateSeedV4 | null = null;
+  for (const c of CANONICAL_COURSES_V4_SEEDS) {
+    for (const ch of c.chapters) {
+      for (const ls of ch.lessons) {
+        const hit = ls.essayTemplates.find((t) => t.templateCode === templateCode);
+        if (hit) {
+          foundMeta = hit;
+          break;
+        }
+      }
+      if (foundMeta) break;
+    }
+    if (foundMeta) break;
+  }
+
+  const kind = customOverride?.generatorKind ?? foundMeta?.generatorKind ?? "cubic_extrema";
+  const title = customOverride?.title ?? foundMeta?.title ?? "Bài tập Tự luận 3 Chốt Bước & Đổi số 1–1";
+  const dangLabel = customOverride?.dangLabel ?? foundMeta?.dangLabel ?? "Dạng thực chiến trọng tâm";
+  const warnings = customOverride?.deductionWarnings ??
+    foundMeta?.deductionWarnings ?? [
+      "Trình bày rõ điều kiện xác định và kết luận đầy đủ đơn vị để đạt trọn 10/10đ.",
+    ];
+
+  if (kind === "kntt_grouped_iqr") {
+    const base = cleanSeedInt(seed, 1, 4, 1) * 10; // 10, 20, 30, 40
+    const width = 10;
+    const m1 = cleanSeedInt(seed, 4, 10, 2) * 2; // chẵn để n = 4*m1 chia hết cho 4!
+    const m2 = m1 * 2;
+    const m3 = m1;
+    const n = m1 + m2 + m3; // 4 * m1 => n/4 = m1, 3n/4 = 3*m1 = m1 + m2 => Q1, Q3 nguyên tuyệt đẹp!
+    const u1 = base;
+    const u2 = base + width;
+    const u3 = base + width * 2;
+    const u4 = base + width * 3;
+    const q1 = u2;
+    const q3 = u3;
+    const iqr = q3 - q1;
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `Cho mẫu số liệu ghép nhóm theo **bảng 2 dòng chuẩn SGK Kết nối tri thức**: ` +
+        `Nhóm $[${u1}; ${u2}),\\ [${u2}; ${u3}),\\ [${u3}; ${u4})$ với tần số lần lượt là $${m1};\\ ${m2};\\ ${m3}$. ` +
+        `Hãy trình bày ra nháp và tìm cỡ mẫu $n$, tứ phân vị thứ nhất $Q_1$ và khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Bước 1: Tính tổng cỡ mẫu n = m_1 + m_2 + m_3",
+          placeholder: "Nhập cỡ mẫu n (VD: 32)",
+          expectedAnswer: String(n),
+          hintTex: `Cộng trực tiếp 3 tần số ở dòng thứ hai: $n = ${m1} + ${m2} + ${m3}$ (không cần kẻ bảng tích lũy cf).`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Bước 2: Tính tứ phân vị thứ nhất Q_1 tương ứng mốc n/4",
+          placeholder: "Nhập giá trị Q_1",
+          expectedAnswer: String(q1),
+          hintTex: `Ta có $\\frac{n}{4} = ${m1}$, khớp đúng tần số nhóm đầu $[${u1}; ${u2})$ nên $Q_1$ rơi đúng vào đầu mút phải của nhóm đầu.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Bước 3: Tính Q_3 ứng với mốc 3n/4 rồi suy ra Δ_Q = Q_3 - Q_1",
+          placeholder: "Nhập kết quả Δ_Q",
+          expectedAnswer: String(iqr),
+          hintTex: `Ta có $\\frac{3n}{4} = ${m1 + m2} = m_1 + m_2 \\Rightarrow Q_3 = ${u3}$, từ đó lấy $Q_3 - Q_1$.`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Bài trình bày mẫu chuẩn 10/10đ (SGK Kết nối tri thức):**\n` +
+        `- Cỡ mẫu: $n = ${m1} + ${m2} + ${m3} = ${n}$.\n` +
+        `- Vì $\\frac{n}{4} = ${m1}$ bằng đúng tần số nhóm $[${u1}; ${u2})$ nên $Q_1 = ${q1}$.\n` +
+        `- Vì $\\frac{3n}{4} = ${m1 + m2} = ${m1} + ${m2}$ bằng tổng tần số hai nhóm đầu nên $Q_3 = ${q3}$.\n` +
+        `- Vậy khoảng tứ phân vị là $\\Delta_Q = Q_3 - Q_1 = ${q3} - ${q1} = ${iqr}$.`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  if (kind === "dijkstra_shortest_path") {
+    const wAC = cleanSeedInt(seed, 2, 5, 1);
+    const wCB = cleanSeedInt(seed, 1, 3, 2);
+    const wAB = wAC + wCB + cleanSeedInt(seed, 1, 3, 3); // đường trực tiếp A->B dài hơn A->C->B!
+    const wBD = cleanSeedInt(seed, 3, 6, 4);
+    const wCD = wCB + wBD + cleanSeedInt(seed, 2, 4, 5);
+    const bestB = wAC + wCB;
+    const bestD = bestB + wBD;
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `Cho mạng lưới giao thông gồm 4 đỉnh $A, B, C, D$ với trọng số các cạnh hai chiều: ` +
+        `$AC = ${wAC},\\ CB = ${wCB},\\ AB = ${wAB},\\ BD = ${wBD},\\ CD = ${wCD}$. ` +
+        `Dùng bảng thuật toán **Dijkstra** trên giấy nháp để tìm độ dài đường đi ngắn nhất từ $A$ đến $D$.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Bước 1: Đỉnh kề A có nhãn tạm nhỏ nhất được cố định đầu tiên có khoảng cách bằng bao nhiêu?",
+          placeholder: "Nhập nhãn d[C] nhỏ nhất bước 1",
+          expectedAnswer: String(wAC),
+          hintTex: `Từ $A$ ($d[A]=0$) đi trực tiếp tới $C$ là $${wAC}$ và tới $B$ là $${wAB}$ nên cố định đỉnh $C$ với nhãn nhỏ nhất.`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Bước 2: Sau khi đi qua C, nhãn ngắn nhất mới của đỉnh B là d[B] = min(AB, d[C] + CB) bằng bao nhiêu?",
+          placeholder: "Nhập nhãn d[B] đã cập nhật",
+          expectedAnswer: String(bestB),
+          hintTex: `So sánh đường thẳng $AB = ${wAB}$ với đường vòng qua $C$: $d[C] + CB = ${wAC} + ${wCB}$.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Bước 3: Chốt độ dài đường đi ngắn nhất từ A đến D là d[D] bằng bao nhiêu?",
+          placeholder: "Nhập tổng độ dài ngắn nhất d[D]",
+          expectedAnswer: String(bestD),
+          hintTex: `So sánh nhánh $A \\to C \\to D$ ($${wAC} + ${wCD}$) với nhánh $A \\to C \\to B \\to D$ ($d[B] + ${wBD}$).`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Bài trình bày mẫu chuẩn 10/10đ (Thuật toán Dijkstra):**\n` +
+        `- Khởi tạo: $d[A] = 0,\\ d[B] = +\\infty,\\ d[C] = +\\infty,\\ d[D] = +\\infty$.\n` +
+        `- **Bước 1**: Từ $A$, cập nhật $d[C] = ${wAC},\\ d[B] = ${wAB}$. Chọn đỉnh nhãn nhỏ nhất $C$ ($d[C] = ${wAC}$).\n` +
+        `- **Bước 2**: Từ $C$, cập nhật $d[B] = \\min(${wAB},\\ ${wAC} + ${wCB}) = ${bestB}$ và $d[D] = ${wAC} + ${wCD} = ${wAC + wCD}$. Cố định $B$ ($d[B] = ${bestB}$).\n` +
+        `- **Bước 3**: Từ $B$, cập nhật $d[D] = \\min(${wAC + wCD},\\ ${bestB} + ${wBD}) = ${bestD}$.\n` +
+        `- **Kết luận**: Đường đi ngắn nhất từ $A$ đến $D$ là $A \\to C \\to B \\to D$ với tổng độ dài bằng $${bestD}$.`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  if (kind === "bayes_conditional") {
+    const r1 = cleanSeedInt(seed, 2, 4, 1);
+    const b1 = 5 - r1; // tổng hộp 1 = 5
+    const r2 = 5 - r1; // để P(Đỏ) = 0.5*(r1/5) + 0.5*(r2/5) = 0.5 luôn tròn đẹp!
+    const b2 = 5 - r2;
+    const pRedPct = 50;
+    const pBox1GivenRed = Number((r1 / 5).toFixed(2));
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `Hộp I có $${r1}$ viên bi đỏ và $${b1}$ viên bi xanh; Hộp II có $${r2}$ viên bi đỏ và $${b2}$ viên bi xanh. ` +
+        `Chọn ngẫu nhiên $1$ hộp (đồng khả năng) rồi lấy ngẫu nhiên $1$ viên bi từ hộp đó. ` +
+        `Biết viên bi lấy ra có màu đỏ, tính xác suất để viên bi đó được lấy từ Hộp I.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Bước 1: Tính xác suất lấy được bi đỏ từ riêng Hộp I là P(Đ | H_1) (dạng số thập phân)",
+          placeholder: "VD: 0,6",
+          expectedAnswer: String(pBox1GivenRed).replace(".", ","),
+          acceptedAliases: [`${r1}/5`],
+          hintTex: `Hộp I có $${r1}$ bi đỏ trên tổng số $5$ viên bi $\\Rightarrow P(Đ|H_1) = \\frac{${r1}}{5}$.`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Bước 2: Áp dụng công thức xác suất toàn phần, tính P(Đ) của cả phép thử",
+          placeholder: "VD: 0,5",
+          expectedAnswer: "0,5",
+          acceptedAliases: ["1/2", "50%", String(pRedPct / 100)],
+          hintTex: `$P(Đ) = P(H_1)P(Đ|H_1) + P(H_2)P(Đ|H_2) = 0,5\\cdot\\frac{${r1}}{5} + 0,5\\cdot\\frac{${r2}}{5}$.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Bước 3: Áp dụng công thức Bayes tính P(H_1 | Đ) = [P(H_1)·P(Đ|H_1)] / P(Đ)",
+          placeholder: "Nhập kết quả P(H_1 | Đ)",
+          expectedAnswer: String(pBox1GivenRed).replace(".", ","),
+          acceptedAliases: [`${r1}/5`],
+          hintTex: `Lấy nhánh thuận $0,5 \\cdot \\frac{${r1}}{5}$ chia cho mẫu số $P(Đ) = 0,5$.`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Bài trình bày mẫu chuẩn 10/10đ (Công thức Bayes):**\n` +
+        `- Gọi $H_1, H_2$ là biến cố chọn Hộp I, Hộp II ($P(H_1) = P(H_2) = 0,5$) và $Đ$ là biến cố lấy được bi đỏ.\n` +
+        `- Ta có $P(Đ|H_1) = \\frac{${r1}}{5} = ${String(pBox1GivenRed).replace(".", ",")}$ và $P(Đ|H_2) = \\frac{${r2}}{5}$.\n` +
+        `- Theo công thức xác suất toàn phần: $P(Đ) = 0,5\\cdot\\frac{${r1}}{5} + 0,5\\cdot\\frac{${r2}}{5} = 0,5$.\n` +
+        `- Theo công thức Bayes: $P(H_1|Đ) = \\frac{P(H_1)P(Đ|H_1)}{P(Đ)} = \\frac{0,5 \\cdot ${String(pBox1GivenRed).replace(".", ",")}}{0,5} = ${String(pBox1GivenRed).replace(".", ",")}$.`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  if (kind === "oxyz_plane_dist") {
+    const x0 = cleanSeedInt(seed, 1, 4, 1);
+    const y0 = -cleanSeedInt(seed, 1, 3, 2);
+    const z0 = cleanSeedInt(seed, 1, 4, 3);
+    const targetDist = cleanSeedInt(seed, 2, 6, 4);
+    // Vector pháp tuyến (2; -2; 1) có độ dài đúng bằng sqrt(4 + 4 + 1) = 3!
+    const baseVal = 2 * x0 - 2 * y0 + z0;
+    const dConst = 3 * targetDist - baseVal;
+    const signStr = dConst >= 0 ? `+ ${dConst}` : `- ${Math.abs(dConst)}`;
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `Trong không gian $Oxyz$, cho điểm $I(${x0};\\ ${y0};\\ ${z0})$ và mặt phẳng $(P): 2x - 2y + z ${signStr} = 0$. ` +
+        `Tính bán kính $R$ của mặt cầu tâm $I$ tiếp xúc với mặt phẳng $(P)$.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Bước 1: Tính độ dài vectơ pháp tuyến |n_P| = √(2^2 + (-2)^2 + 1^2)",
+          placeholder: "Nhập |n_P|",
+          expectedAnswer: "3",
+          hintTex: `$\\vec{n}_P = (2; -2; 1) \\Rightarrow |\\vec{n}_P| = \\sqrt{4 + 4 + 1}$.`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Bước 2: Tính giá trị tuyệt đối ở tử số |2·x_I - 2·y_I + z_I + d|",
+          placeholder: "Nhập tử số dương",
+          expectedAnswer: String(3 * targetDist),
+          hintTex: `Thay tọa độ $I(${x0}; ${y0}; ${z0})$ vào vế trái phương trình $(P)$ rồi lấy trị tuyệt đối.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Bước 3: Chốt bán kính mặt cầu tiếp xúc R = d(I, (P))",
+          placeholder: "Nhập R",
+          expectedAnswer: String(targetDist),
+          hintTex: `Chia tử số vừa tìm ở Bước 2 cho mẫu số $|\\vec{n}_P| = 3$.`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Bài trình bày mẫu chuẩn 10/10đ (Hình tọa độ Oxyz):**\n` +
+        `- Mặt phẳng $(P)$ có vectơ pháp tuyến $\\vec{n}_P = (2; -2; 1)$ với $|\\vec{n}_P| = \\sqrt{2^2 + (-2)^2 + 1^2} = 3$.\n` +
+        `- Vì mặt cầu tâm $I$ tiếp xúc với $(P)$ nên bán kính mặt cầu là:\n` +
+        `$$R = d(I, (P)) = \\frac{|2\\cdot(${x0}) - 2\\cdot(${y0}) + (${z0}) ${signStr}|}{3} = \\frac{${3 * targetDist}}{3} = ${targetDist}.$$`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  if (kind === "linear_opt_profit") {
+    const k = cleanSeedInt(seed, 2, 5, 1);
+    const totalSum = 2 * k + 2; // VD k=2 -> x+y <= 6, 2x+y <= 10 => đỉnh B(4; 2)
+    const bound2 = 3 * k + 4;
+    const bx = bound2 - totalSum; // k + 2
+    const by = totalSum - bx; // k
+    const pA = 4;
+    const pB = 3;
+    const maxF = pA * bx + pB * by;
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `Một xưởng sản xuất $x$ sản phẩm loại I (lãi $${pA}$ triệu/SP) và $y$ sản phẩm loại II (lãi $${pB}$ triệu/SP) mỗi ngày ` +
+        `với hệ ràng buộc $\\begin{cases} x \\ge 0,\\ y \\ge 0 \\\\ x + y \\le ${totalSum} \\\\ 2x + y \\le ${bound2} \\end{cases}$. ` +
+        `Tìm lợi nhuận lớn nhất $F_{\\max}$ (triệu đồng) trong ngày.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Bước 1: Giải hệ giao điểm hai đường biên x + y = " + totalSum + " và 2x + y = " + bound2 + ", tìm hoành độ x_B",
+          placeholder: "Nhập x_B",
+          expectedAnswer: String(bx),
+          hintTex: `Lấy phương trình thứ hai trừ phương trình thứ nhất vế theo vế được ngay $x_B = ${bound2} - ${totalSum}$.`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Bước 2: Suy ra tung độ y_B của đỉnh giao điểm B(x_B; y_B)",
+          placeholder: "Nhập y_B",
+          expectedAnswer: String(by),
+          hintTex: `Thay $x_B = ${bx}$ vào $x + y = ${totalSum} \\Rightarrow y_B = ${totalSum} - ${bx}$.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Bước 3: Đối chiếu F(x; y) = 4x + 3y tại các đỉnh và chốt lợi nhuận cực đại F_max",
+          placeholder: "Nhập F_max (triệu đồng)",
+          expectedAnswer: String(maxF),
+          hintTex: `Tính $F(${bx}; ${by}) = 4\\cdot ${bx} + 3\\cdot ${by}$ và so với hai đỉnh trên trục tọa độ.`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Bài trình bày mẫu chuẩn 10/10đ (Quy hoạch tuyến tính):**\n` +
+        `- Miền nghiệm $\\Omega$ là tứ giác lồi $OABC$ với các đỉnh: $O(0; 0),\\ A(${bound2 / 2}; 0)$ (hoặc giao trục hoành), $B(${bx}; ${by}),\\ C(0; ${totalSum})$.\n` +
+        `- Hàm mục tiêu lợi nhuận $F(x; y) = 4x + 3y$ đạt giá trị lớn nhất tại đỉnh $B(${bx}; ${by})$ với $F_{\\max} = 4\\cdot ${bx} + 3\\cdot ${by} = ${maxF}$ (triệu đồng).`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  if (kind === "sat_desmos_vertex") {
+    const h = cleanSeedInt(seed, 2, 7, 1);
+    const m = cleanSeedInt(seed, 3, 9, 2);
+    const bCoef = 2 * h;
+    const cCoef = h * h + m;
+
+    return {
+      templateCode,
+      seed,
+      title,
+      dangLabel,
+      promptTex:
+        `For the quadratic function $g(x) = x^2 - ${bCoef}x + ${cCoef}$, the minimum value is $m$ achieved at $x = h$. ` +
+        `Solve step-by-step to find $h + m$.`,
+      steps: [
+        {
+          stepIndex: 1,
+          promptLabel: "Step 1: Find the x-coordinate of the vertex h = -b / (2a)",
+          placeholder: "Enter h",
+          expectedAnswer: String(h),
+          hintTex: `Here $a = 1$ and $b = -${bCoef}$, so $h = \\frac{${bCoef}}{2}$.`,
+        },
+        {
+          stepIndex: 2,
+          promptLabel: "Step 2: Evaluate the minimum value m = g(h)",
+          placeholder: "Enter minimum value m",
+          expectedAnswer: String(m),
+          hintTex: `Substitute $x = ${h}$ into $g(x) = (x - ${h})^2 + ${m}$.`,
+        },
+        {
+          stepIndex: 3,
+          promptLabel: "Step 3: Compute the requested SPR sum h + m",
+          placeholder: "Enter h + m",
+          expectedAnswer: String(h + m),
+          hintTex: `Add Step 1 ($h = ${h}$) and Step 2 ($m = ${m}$).`,
+        },
+      ],
+      fullModelSolutionTex:
+        `**Full 800-Level Solution:**\n` +
+        `- Complete the square: $g(x) = (x - ${h})^2 + ${m} \\ge ${m}$ for all real $x$.\n` +
+        `- Thus the minimum value $m = ${m}$ occurs at $h = ${h}$, giving $h + m = ${h + m}$.`,
+      deductionWarnings: warnings,
+    };
+  }
+
+  // Mặc định & cubic_extrema / trig_root_count / geometry_dihedral: Khuôn hàm số bậc ba y = x^3 - 3*p*x^2 + c
+  const p = cleanSeedInt(seed, 1, 4, 1);
+  const c = cleanSeedInt(seed, 5, 15, 2);
+  const xMax = 0;
+  const xMin = 2 * p;
+  const yMax = c;
+  const yMin = xMin ** 3 - 3 * p * xMin ** 2 + c; // 8p^3 - 12p^3 + c = c - 4p^3
+  const sumExtrema = yMax + yMin;
+
+  return {
+    templateCode,
+    seed,
+    title,
+    dangLabel,
+    promptTex:
+      `Cho hàm số bậc ba $y = x^3 - ${3 * p}x^2 + ${c}$. Hãy trình bày ra giấy nháp để tìm hai điểm cực trị và tính tổng giá trị cực đại với giá trị cực tiểu $y_{\\text{CĐ}} + y_{\\text{CT}}$.`,
+    steps: [
+      {
+        stepIndex: 1,
+        promptLabel: `Bước 1: Giải phương trình y' = 3x^2 - ${6 * p}x = 0, nhập nghiệm dương x_2 (> 0)`,
+        placeholder: "Nhập nghiệm cực tiểu x_2 > 0",
+        expectedAnswer: String(xMin),
+        hintTex: `Đặt $3x(x - ${2 * p}) = 0 \\Rightarrow$ hai nghiệm là $x_1 = 0$ và $x_2 > 0$.`,
+      },
+      {
+        stepIndex: 2,
+        promptLabel: `Bước 2: Tính giá trị cực tiểu y_CT = y(${xMin})`,
+        placeholder: "Nhập y_CT",
+        expectedAnswer: String(yMin),
+        hintTex: `Thay $x = ${xMin}$ vào hàm số gốc: $(${xMin})^3 - ${3 * p}\\cdot(${xMin})^2 + ${c}$.`,
+      },
+      {
+        stepIndex: 3,
+        promptLabel: `Bước 3: Cộng với y_CĐ = y(${xMax}) = ${yMax} để chốt tổng y_CĐ + y_CT`,
+        placeholder: "Nhập tổng y_CĐ + y_CT",
+        expectedAnswer: String(sumExtrema),
+        hintTex: `Lấy $y_{\\text{CĐ}} = ${yMax}$ cộng với $y_{\\text{CT}} = ${yMin}$ vừa tính ở Bước 2.`,
+      },
+    ],
+    fullModelSolutionTex:
+      `**Bài trình bày mẫu chuẩn 10/10đ:**\n` +
+      `- Tập xác định: $D = \\mathbb{R}$.\n` +
+      `- Đạo hàm: $y' = 3x^2 - ${6 * p}x$; $y' = 0 \\Leftrightarrow x = 0$ hoặc $x = ${xMin}$.\n` +
+      `- Xét dấu $y'$: hàm số đồng biến trên $(-\\infty; 0)$ và $(${xMin}; +\\infty)$; nghịch biến trên $(0; ${xMin})$.\n` +
+      `- Hàm số đạt cực đại tại $x = 0 \\Rightarrow y_{\\text{CĐ}} = ${yMax}$; đạt cực tiểu tại $x = ${xMin} \\Rightarrow y_{\\text{CT}} = ${yMin}$.\n` +
+      `- Vậy $y_{\\text{CĐ}} + y_{\\text{CT}} = ${yMax} + (${yMin}) = ${sumExtrema}$.`,
+    deductionWarnings: warnings,
+  };
+}
+
+export function evaluateScaffoldEssayStepV4(input: {
+  templateCode: string;
+  seed?: number;
+  stepIndex: 1 | 2 | 3;
+  studentInput: string;
+}): {
+  passed: boolean;
+  stepIndex: 1 | 2 | 3;
+  feedbackText: string;
+  stepHintTex: string | null;
+  twin: GeneratedScaffoldEssayTwinV4;
+} {
+  const twin = generateDynamicScaffoldEssayBySeedV4(input.templateCode, input.seed ?? 1);
+  const stepDef = twin.steps.find((s) => s.stepIndex === input.stepIndex) ?? twin.steps[0]!;
+  const cleanStudent = String(input.studentInput ?? "").trim();
+
+  if (!cleanStudent) {
+    return {
+      passed: false,
+      stepIndex: stepDef.stepIndex,
+      feedbackText: "Em hãy tính trên nháp rồi điền kết quả của bước này trước nhé.",
+      stepHintTex: stepDef.hintTex,
+      twin,
+    };
+  }
+
+  const candidates = [stepDef.expectedAnswer, ...(stepDef.acceptedAliases ?? [])];
+  const matched = candidates.some((ans) => {
+    if (isShortAnswerMatch(cleanStudent, ans)) return true;
+    const nStu = normalizeShortMathAnswer(cleanStudent);
+    const nAns = normalizeShortMathAnswer(ans);
+    return Boolean(nStu.normalizedText && nStu.normalizedText === nAns.normalizedText);
+  });
+
+  if (matched) {
+    return {
+      passed: true,
+      stepIndex: stepDef.stepIndex,
+      feedbackText: `✓ Chính xác Bước ${stepDef.stepIndex}! Em chuyển sang chốt bước kế tiếp.`,
+      stepHintTex: null,
+      twin,
+    };
+  }
+
+  return {
+    passed: false,
+    stepIndex: stepDef.stepIndex,
+    feedbackText: `Chưa khớp ở Bước ${stepDef.stepIndex} — em xem gợi ý nhỏ bên dưới để tự chỉnh lại trên nháp nhé (hệ thống không giải hộ ngay để em nhớ sâu).`,
+    stepHintTex: stepDef.hintTex,
+    twin,
+  };
+}
+
+// ============================================================================
+// 3. KHỞI TẠO LƯỢC ĐỒ SQLITE V4 & GIEO ĐẦY ĐỦ 8 KHÓA HỌC + SỔ TAY CÔNG THỨC 48 TRANG
+// ============================================================================
+export function ensureClassroomV4SchemaAndSeed(db: SqliteDbLike): void {
+  if (v4InitializedDbs.has(db as unknown as object)) return;
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS course_v4_chapters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      chapter_code TEXT UNIQUE NOT NULL,
+      position INTEGER NOT NULL DEFAULT 1,
+      stage_label TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      is_elective_chuyen_de INTEGER NOT NULL DEFAULT 0,
+      always_enabled_for_graduation INTEGER NOT NULL DEFAULT 0,
+      formula_topic_codes_json TEXT NOT NULL DEFAULT '[]',
+      weekly_day_pattern TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_course_v4_chapters_course
+      ON course_v4_chapters(course_id, position);
+
+    CREATE TABLE IF NOT EXISTS lesson_v4_blueprints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      lesson_id INTEGER NOT NULL DEFAULT 0,
+      lesson_code TEXT UNIQUE NOT NULL,
+      chapter_code TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 1,
+      title TEXT NOT NULL,
+      tier1_sgk_summary TEXT NOT NULL DEFAULT '',
+      is_elective_chuyen_de INTEGER NOT NULL DEFAULT 0,
+      dang_list_json TEXT NOT NULL DEFAULT '[]',
+      mandatory_pack_json TEXT NOT NULL DEFAULT '[]',
+      extra_filter_tags_json TEXT NOT NULL DEFAULT '[]',
+      scaffold_essay_templates_json TEXT NOT NULL DEFAULT '[]',
+      formula_card_codes_json TEXT NOT NULL DEFAULT '[]',
+      video_url TEXT NOT NULL DEFAULT '',
+      pdf_one_page_url TEXT NOT NULL DEFAULT '',
+      casio_skill_codes_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'published',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_lesson_v4_blueprints_course
+      ON lesson_v4_blueprints(course_id, position);
+
+    CREATE TABLE IF NOT EXISTS course_v4_pacing_stations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      station_code TEXT UNIQUE NOT NULL,
+      week_number INTEGER NOT NULL DEFAULT 1,
+      session_index INTEGER NOT NULL DEFAULT 1,
+      station_kind TEXT NOT NULL DEFAULT 'lesson',
+      domain_tag TEXT NOT NULL DEFAULT 'algebra',
+      title TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL DEFAULT 45,
+      target_lesson_code TEXT NOT NULL DEFAULT '',
+      mandatory INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_course_v4_pacing_course
+      ON course_v4_pacing_stations(course_id, week_number, session_index);
+
+    CREATE TABLE IF NOT EXISTS formula_handbook_v4_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      topic_code TEXT UNIQUE NOT NULL,
+      topic_number INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      grade_scope TEXT NOT NULL DEFAULT '',
+      chapter_tags_json TEXT NOT NULL DEFAULT '[]',
+      formulas_tex_json TEXT NOT NULL DEFAULT '[]',
+      casio_tip_tex TEXT NOT NULL DEFAULT '',
+      fast_trick_note TEXT NOT NULL DEFAULT '',
+      is_kntt_verified INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS student_course_v4_prefs (
+      student_key TEXT NOT NULL,
+      course_id INTEGER NOT NULL,
+      include_chuyen_de INTEGER NOT NULL DEFAULT 1,
+      current_week INTEGER NOT NULL DEFAULT 1,
+      completed_sessions INTEGER NOT NULL DEFAULT 0,
+      expected_sessions INTEGER NOT NULL DEFAULT 3,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (student_key, course_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS student_essay_step_attempts_v4 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_key TEXT NOT NULL,
+      course_id INTEGER NOT NULL DEFAULT 0,
+      lesson_id INTEGER NOT NULL DEFAULT 0,
+      template_code TEXT NOT NULL,
+      seed INTEGER NOT NULL DEFAULT 1,
+      step1_passed INTEGER NOT NULL DEFAULT 0,
+      step2_passed INTEGER NOT NULL DEFAULT 0,
+      step3_passed INTEGER NOT NULL DEFAULT 0,
+      completed INTEGER NOT NULL DEFAULT 0,
+      attempts_count INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(student_key, course_id, lesson_id, template_code, seed)
+    );
+
+    CREATE TABLE IF NOT EXISTS question_error_reports_v4 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER,
+      student_email TEXT NOT NULL DEFAULT '',
+      course_id INTEGER NOT NULL DEFAULT 0,
+      lesson_id INTEGER NOT NULL DEFAULT 0,
+      question_id INTEGER NOT NULL DEFAULT 0,
+      question_code TEXT NOT NULL DEFAULT '',
+      question_source TEXT NOT NULL DEFAULT 'lesson_pack',
+      reason_code TEXT NOT NULL DEFAULT 'wrong_answer',
+      note TEXT NOT NULL DEFAULT '',
+      prompt_snapshot_tex TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      admin_reply TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL DEFAULT 0,
+      resolved_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_question_error_reports_status
+      ON question_error_reports_v4(status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS course_v4_meta (
+      course_id INTEGER PRIMARY KEY,
+      canonical_key TEXT UNIQUE NOT NULL,
+      summary_four_lines_json TEXT NOT NULL DEFAULT '[]',
+      ai_scan_monthly_quota INTEGER NOT NULL DEFAULT 15,
+      weekly_schedule_label TEXT NOT NULL DEFAULT '',
+      default_include_chuyen_de INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
+  const now = Date.now();
+
+  // 1. Gieo 12 Chủ đề Sổ tay Công thức 48 trang (INSERT OR IGNORE để tôn trọng chỉnh sửa của Admin)
+  const insertFormula = db.prepare(`
+    INSERT OR IGNORE INTO formula_handbook_v4_cards (
+      topic_code, topic_number, title, subtitle, grade_scope,
+      chapter_tags_json, formulas_tex_json, casio_tip_tex, fast_trick_note, is_kntt_verified, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+  `);
+  for (const fc of FORMULA_HANDBOOK_V4_SEEDS) {
+    insertFormula.run(
+      fc.topicCode,
+      fc.topicNumber,
+      fc.title,
+      fc.subtitle,
+      fc.gradeScope,
+      JSON.stringify(fc.chapterTags),
+      JSON.stringify(fc.formulasTex),
+      fc.casioTipTex,
+      fc.fastTrickNote,
+      now,
+    );
+  }
+
+  // 2. Đồng bộ / Khởi tạo đủ 8 Khóa học chuẩn vào bảng courses (nếu bảng courses đã có)
+  if (tableExists(db, "courses")) {
+    seedEightCanonicalCoursesIntoDb(db, now);
+  }
+
+  v4InitializedDbs.add(db as unknown as object);
+}
+
+function findMatchingExistingCourseId(db: SqliteDbLike, seed: CanonicalCourseSeedV4, usedIds: Set<number>): number | null {
+  const rows = db.prepare("SELECT * FROM courses ORDER BY id ASC").all();
+  // 1) Ưu tiên preferredId nếu đúng bản chất sản phẩm
+  if (seed.preferredId && !usedIds.has(seed.preferredId)) {
+    const exact = rows.find((r: any) => Number(r.id) === seed.preferredId);
+    if (exact) {
+      const t = String(exact.title ?? "").toLowerCase();
+      const pk = String(exact.product_kind ?? "");
+      if (
+        (seed.canonicalKey === "tripwire_39k" && (pk === "tripwire_pack" || /39|7 ngày|khởi động/i.test(t))) ||
+        (seed.canonicalKey === "tn_thpt_2027" && /tốt nghiệp|thpt|trường\/sở|25 đề/i.test(t)) ||
+        (seed.canonicalKey === "vact_2027" && /v-act|đhqg/i.test(t)) ||
+        (seed.canonicalKey === "toan_12_kntt" && (/toán 12|sgk.*12|lớp 12/i.test(t) || pk === "course_2tier"))
+      ) {
+        return Number(exact.id);
+      }
+    }
+  }
+
+  // 2) Khớp theo target_segment / product_kind / tiêu đề
+  for (const r of rows) {
+    const id = Number(r.id);
+    if (usedIds.has(id)) continue;
+    const title = String(r.title ?? "");
+    if (/rỗng|empty|0\s*video|không\s*học\s*liệu|test\s*empty/i.test(title)) continue;
+    const grade = String(r.grade ?? "");
+    const seg = String(r.target_segment ?? "");
+    const pk = String(r.product_kind ?? "");
+
+    if (seed.canonicalKey === "tripwire_39k" && (pk === "tripwire_pack" || /vé học.*7 ngày|39\.?000/i.test(title))) {
+      return id;
+    }
+    if (seed.canonicalKey === "toan_10_kntt" && (seg === "sgk_10" || (/toán 10/i.test(title) && /10/.test(grade)))) {
+      return id;
+    }
+    if (seed.canonicalKey === "toan_11_kntt" && (seg === "sgk_11" || (/toán 11/i.test(title) && /11/.test(grade)))) {
+      return id;
+    }
+    if (
+      seed.canonicalKey === "toan_12_kntt" &&
+      (seg === "sgk_12" || /toán\s*12|sgk.*12|kết nối.*12/i.test(title))
+    ) {
+      return id;
+    }
+    if (seed.canonicalKey === "tn_thpt_2027" && (seg === "tot_nghiep" || /tốt nghiệp thpt|tn thpt|25 đề trường/i.test(title))) {
+      return id;
+    }
+    if (seed.canonicalKey === "vact_2027" && (seg === "dgnl_vact" || /v-act/i.test(title))) {
+      return id;
+    }
+    if (seed.canonicalKey === "hsca_2027" && (seg === "dgnl_hsca" || /h-sca|đhsp/i.test(title))) {
+      return id;
+    }
+    if (seed.canonicalKey === "digital_sat_800" && (seg === "sat_math" || /digital sat|bluebook/i.test(title))) {
+      return id;
+    }
+  }
+  return null;
+}
+
+function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
+  const cCols = getCols(db, "courses");
+  const hasLessonsTable = tableExists(db, "lessons");
+  const lCols = getCols(db, "lessons");
+  const hasBankQuestions = tableExists(db, "bank_questions");
+  const bqCols = getCols(db, "bank_questions");
+
+  const usedIds = new Set<number>();
+  const existingMetaRows = db.prepare("SELECT course_id, canonical_key FROM course_v4_meta").all();
+  const metaKeyToCourseId = new Map<string, number>();
+  for (const m of existingMetaRows) {
+    const cid = Number(m.course_id);
+    if (cid > 0) {
+      const existsInCourses = db.prepare("SELECT id FROM courses WHERE id = ? LIMIT 1").get(cid);
+      if (existsInCourses) {
+        metaKeyToCourseId.set(String(m.canonical_key), cid);
+        usedIds.add(cid);
+      }
+    }
+  }
+
+  for (const seed of CANONICAL_COURSES_V4_SEEDS) {
+    let courseId: number | null = metaKeyToCourseId.get(seed.canonicalKey) ?? findMatchingExistingCourseId(db, seed, usedIds);
+
+    if (!courseId) {
+      const colNames: string[] = ["title", "grade", "description", "price_vnd"];
+      const colVals: any[] = [seed.title, seed.grade, seed.summaryFourLines.join(" "), seed.priceVnd];
+
+      const addOpt = (col: string, val: any) => {
+        if (cCols.has(col)) {
+          colNames.push(col);
+          colVals.push(val);
+        }
+      };
+      addOpt("status", "published");
+      addOpt("published", 1);
+      addOpt("product_kind", seed.productKind);
+      addOpt("target_segment", seed.targetSegment);
+      addOpt("storefront_shelf", seed.storefrontShelf);
+      addOpt("storefront_order", seed.storefrontOrder);
+      addOpt("badge_text", seed.badgeText);
+      addOpt("list_price_vnd", seed.listPriceVnd);
+      addOpt("advanced_price_vnd", seed.advancedPriceVnd);
+      addOpt("audience_text", seed.summaryFourLines[0]);
+      addOpt("tripwire_credit_eligible", seed.canonicalKey === "tripwire_39k" ? 0 : 1);
+      addOpt("created_at", now);
+      addOpt("updated_at", now);
+
+      const placeholders = colNames.map(() => "?").join(", ");
+      const info = db
+        .prepare(`INSERT INTO courses (${colNames.join(", ")}) VALUES (${placeholders})`)
+        .run(...colVals);
+      courseId = Number(info.lastInsertRowid);
+    }
+
+    usedIds.add(courseId);
+
+    db.prepare(`
+      INSERT OR IGNORE INTO course_v4_meta (
+        course_id, canonical_key, summary_four_lines_json, ai_scan_monthly_quota,
+        weekly_schedule_label, default_include_chuyen_de, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?)
+    `).run(
+      courseId,
+      seed.canonicalKey,
+      JSON.stringify(seed.summaryFourLines),
+      seed.aiScanMonthlyQuota,
+      seed.weeklyScheduleLabel,
+      now,
+    );
+
+    // Gieo Chapters, Lessons, Study Assets, Bank Questions cho khóa học này
+    const existingLessonsInCourse = hasLessonsTable
+      ? db.prepare("SELECT id, title, position FROM lessons WHERE course_id = ? ORDER BY position ASC, id ASC").all(courseId)
+      : [];
+
+    for (const ch of seed.chapters) {
+      db.prepare(`
+        INSERT OR IGNORE INTO course_v4_chapters (
+          course_id, chapter_code, position, stage_label, title, summary,
+          is_elective_chuyen_de, always_enabled_for_graduation,
+          formula_topic_codes_json, weekly_day_pattern, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        courseId,
+        ch.chapterCode,
+        ch.position,
+        ch.stageLabel,
+        ch.title,
+        ch.summary,
+        ch.isElectiveChuyenDe ? 1 : 0,
+        ch.alwaysEnabledForGraduation ? 1 : 0,
+        JSON.stringify(ch.formulaTopicCodes),
+        ch.weeklyDayPattern,
+        now,
+      );
+
+      for (const ls of ch.lessons) {
+        let lessonRowId = 0;
+        const matchedExistingLesson = existingLessonsInCourse.find(
+          (el: any) => String(el.title ?? "").trim().toLowerCase() === ls.title.trim().toLowerCase(),
+        );
+        if (matchedExistingLesson) {
+          lessonRowId = Number(matchedExistingLesson.id);
+        } else if (hasLessonsTable && existingLessonsInCourse.length === 0) {
+          // Khóa học chưa có bài giảng nào -> khởi tạo bài giảng chuẩn vào bảng lessons
+          const lNames = ["course_id", "title", "position"];
+          const lVals: any[] = [courseId, ls.title, ls.position];
+          if (lCols.has("summary")) {
+            lNames.push("summary");
+            lVals.push(ls.tier1SgkSummary);
+          }
+          if (lCols.has("duration_minutes")) {
+            lNames.push("duration_minutes");
+            lVals.push(45);
+          }
+          if (lCols.has("video_url")) {
+            lNames.push("video_url");
+            lVals.push(ls.videoUrl ?? "");
+          }
+          if (lCols.has("created_at")) {
+            lNames.push("created_at");
+            lVals.push(now);
+          }
+          if (lCols.has("updated_at")) {
+            lNames.push("updated_at");
+            lVals.push(now);
+          }
+          const lInfo = db
+            .prepare(`INSERT INTO lessons (${lNames.join(", ")}) VALUES (${lNames.map(() => "?").join(", ")})`)
+            .run(...lVals);
+          lessonRowId = Number(lInfo.lastInsertRowid);
+        }
+
+        if (hasBankQuestions) {
+          const existingQCount = Number(
+            db
+              .prepare("SELECT COUNT(*) AS cnt FROM bank_questions WHERE grade = ? AND lesson = ?")
+              .get(seed.grade, ls.title)?.cnt ?? 0,
+          );
+          if (existingQCount === 0) {
+            for (const q of ls.mandatoryPack) {
+              const qNames = ["grade", "lesson", "question_type", "level", "prompt_tex", "options_json", "answer_tex", "explanation_tex"];
+              const qVals: any[] = [
+                seed.grade,
+                ls.title,
+                q.questionType,
+                q.level,
+                q.promptTex,
+                JSON.stringify(q.options),
+                q.answerTex,
+                q.explanationTex,
+              ];
+              const addQOpt = (c: string, v: any) => {
+                if (bqCols.has(c)) {
+                  qNames.push(c);
+                  qVals.push(v);
+                }
+              };
+              addQOpt("tags", `${ls.lessonCode},${q.dangLabel},${q.formulaTopicCode}`);
+              addQOpt("status", "approved");
+              addQOpt("visibility", "public");
+              addQOpt("owner_id", 0);
+              addQOpt("audit_count", 2);
+              addQOpt("created_at", now);
+              addQOpt("updated_at", now);
+              try {
+                db.prepare(`INSERT INTO bank_questions (${qNames.join(", ")}) VALUES (${qNames.map(() => "?").join(", ")})`).run(
+                  ...qVals,
+                );
+              } catch {
+                // ignore schema conflict on legacy minimal test db
+              }
+            }
+          }
+        }
+
+        db.prepare(`
+          INSERT OR IGNORE INTO lesson_v4_blueprints (
+            course_id, lesson_id, lesson_code, chapter_code, position, title,
+            tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
+            extra_filter_tags_json, scaffold_essay_templates_json, formula_card_codes_json,
+            video_url, pdf_one_page_url, casio_skill_codes_json, status, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
+        `).run(
+          courseId,
+          lessonRowId,
+          ls.lessonCode,
+          ch.chapterCode,
+          ls.position,
+          ls.title,
+          ls.tier1SgkSummary,
+          ls.isElectiveChuyenDe ? 1 : 0,
+          JSON.stringify(ls.dangList),
+          JSON.stringify(ls.mandatoryPack),
+          JSON.stringify([seed.grade, ls.lessonCode, ...ls.formulaCardCodes]),
+          JSON.stringify(ls.essayTemplates),
+          JSON.stringify(ls.formulaCardCodes),
+          ls.videoUrl ?? "",
+          ls.pdfOnePageUrl ?? "",
+          JSON.stringify(ls.casioSkillCodes),
+          now,
+        );
+      }
+    }
+
+    for (const st of seed.pacingStations) {
+      db.prepare(`
+        INSERT OR IGNORE INTO course_v4_pacing_stations (
+          course_id, station_code, week_number, session_index, station_kind,
+          domain_tag, title, duration_minutes, target_lesson_code, mandatory, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        courseId,
+        st.stationCode,
+        st.weekNumber,
+        st.sessionIndex,
+        st.stationKind,
+        st.domainTag,
+        st.title,
+        st.durationMinutes,
+        st.targetLessonCode,
+        st.mandatory ? 1 : 0,
+        now,
+      );
+    }
+  }
+}
+
+// ============================================================================
+// 4. TỰ ĐỘNG ÁNH XẠ KHÓA VÉ 39.000Đ (COURSE 21 / tripwire_pack) SANG KHÓA MỤC TIÊU
+// ============================================================================
+export function resolveEffectiveStudyCourseIdV4(
+  db: SqliteDbLike,
+  requestedCourseId: number,
+  studentId?: number | null,
+): { effectiveCourseId: number; redirectedFromTripwire: boolean; tripwireCourseId: number | null } {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(requestedCourseId || 0);
+  if (cid <= 0 || !tableExists(db, "courses")) {
+    return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
+  }
+
+  const row = db.prepare("SELECT * FROM courses WHERE id = ? LIMIT 1").get(cid);
+  if (!row) {
+    return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
+  }
+
+  const isTripwire =
+    String(row.product_kind ?? "") === "tripwire_pack" ||
+    /vé học.*7 ngày|gói khởi động|39\.?000/i.test(String(row.title ?? ""));
+  if (!isTripwire) {
+    return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
+  }
+
+  // Nếu khóa tripwire này đã tự có bài giảng riêng > 3 bài thì giữ nguyên; ngược lại chuyển thông suốt sang khóa mục tiêu!
+  if (tableExists(db, "lessons")) {
+    const directLessonCnt = Number(
+      db.prepare("SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ?").get(cid)?.cnt ?? 0,
+    );
+    if (directLessonCnt >= 4) {
+      return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
+    }
+  }
+
+  let prefTarget = "sgk";
+  if (studentId && tableExists(db, "student_tripwire_preferences")) {
+    const pref = db
+      .prepare("SELECT target_key FROM student_tripwire_preferences WHERE student_id = ? LIMIT 1")
+      .get(studentId);
+    if (pref?.target_key) prefTarget = String(pref.target_key);
+  }
+
+  let studentGrade = "Lớp 12";
+  if (studentId && tableExists(db, "students")) {
+    const s = db.prepare("SELECT grade FROM students WHERE id = ? LIMIT 1").get(studentId);
+    if (s?.grade) studentGrade = String(s.grade);
+  }
+
+  const desiredKey: CanonicalCourseSeedV4["canonicalKey"] =
+    prefTarget === "tn"
+      ? "tn_thpt_2027"
+      : prefTarget === "vact"
+        ? "vact_2027"
+        : prefTarget === "hsca"
+          ? "hsca_2027"
+          : prefTarget === "sat"
+            ? "digital_sat_800"
+            : studentGrade.includes("10")
+              ? "toan_10_kntt"
+              : studentGrade.includes("11")
+                ? "toan_11_kntt"
+                : "toan_12_kntt";
+
+  if (prefTarget === "sgk" && tableExists(db, "lessons")) {
+    const richSgk = db
+      .prepare(`
+        SELECT c.id, COUNT(l.id) AS lcnt
+        FROM courses c
+        JOIN lessons l ON l.course_id = c.id
+        WHERE c.id != ? AND COALESCE(c.product_kind, '') = 'course_2tier' AND c.grade = ?
+        GROUP BY c.id
+        ORDER BY lcnt DESC, c.id ASC
+        LIMIT 1
+      `)
+      .get(cid, studentGrade);
+    if (richSgk?.id && Number(richSgk.lcnt) > 0) {
+      return {
+        effectiveCourseId: Number(richSgk.id),
+        redirectedFromTripwire: true,
+        tripwireCourseId: cid,
+      };
+    }
+  }
+
+  const meta = db
+    .prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = ? LIMIT 1")
+    .get(desiredKey);
+  if (meta?.course_id && Number(meta.course_id) !== cid) {
+    return {
+      effectiveCourseId: Number(meta.course_id),
+      redirectedFromTripwire: true,
+      tripwireCourseId: cid,
+    };
+  }
+
+  const fallback = db
+    .prepare("SELECT id FROM courses WHERE id != ? AND COALESCE(product_kind, '') != 'tripwire_pack' ORDER BY id ASC LIMIT 1")
+    .get(cid);
+  if (fallback?.id) {
+    return {
+      effectiveCourseId: Number(fallback.id),
+      redirectedFromTripwire: true,
+      tripwireCourseId: cid,
+    };
+  }
+
+  return { effectiveCourseId: cid, redirectedFromTripwire: false, tripwireCourseId: null };
+}
+
+// ============================================================================
+// 5. TRUY VẤN DỮ LIỆU V4 CHO FOCUS MODE PLAYER, SẢNH TRÊN LỚP 2 VÙNG & ADMIN 1-1
+// ============================================================================
+export function getCourseV4StudyPayload(
+  db: SqliteDbLike,
+  opts: {
+    courseId: number;
+    lessonId?: number | null;
+    lessonTitle?: string | null;
+    studentKey?: string;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const cid = Number(opts.courseId || 0);
+  const sKey = opts.studentKey || "guest";
+
+  const metaRow = db.prepare("SELECT * FROM course_v4_meta WHERE course_id = ? LIMIT 1").get(cid);
+  const prefRow = db
+    .prepare("SELECT * FROM student_course_v4_prefs WHERE student_key = ? AND course_id = ? LIMIT 1")
+    .get(sKey, cid);
+  const includeChuyenDe = prefRow ? Number(prefRow.include_chuyen_de) === 1 : true;
+
+  const chapters = db
+    .prepare("SELECT * FROM course_v4_chapters WHERE course_id = ? ORDER BY position ASC, id ASC")
+    .all(cid)
+    .map((ch: any) => ({
+      id: Number(ch.id),
+      chapterCode: String(ch.chapter_code),
+      position: Number(ch.position),
+      stageLabel: String(ch.stage_label ?? ""),
+      title: String(ch.title),
+      summary: String(ch.summary ?? ""),
+      isElectiveChuyenDe: Number(ch.is_elective_chuyen_de) === 1,
+      alwaysEnabledForGraduation: Number(ch.always_enabled_for_graduation) === 1,
+      formulaTopicCodes: safeJson<string[]>(ch.formula_topic_codes_json, []),
+      weeklyDayPattern: String(ch.weekly_day_pattern ?? ""),
+    }));
+
+  const blueprints = db
+    .prepare("SELECT * FROM lesson_v4_blueprints WHERE course_id = ? ORDER BY position ASC, id ASC")
+    .all(cid)
+    .map((bp: any) => ({
+      id: Number(bp.id),
+      lessonId: Number(bp.lesson_id),
+      lessonCode: String(bp.lesson_code),
+      chapterCode: String(bp.chapter_code),
+      position: Number(bp.position),
+      title: String(bp.title),
+      tier1SgkSummary: String(bp.tier1_sgk_summary ?? ""),
+      isElectiveChuyenDe: Number(bp.is_elective_chuyen_de) === 1,
+      dangList: safeJson<Array<{ code: string; title: string; focusNote: string }>>(bp.dang_list_json, []),
+      mandatoryPack: safeJson<any[]>(bp.mandatory_pack_json, []),
+      scaffoldEssayTemplates: safeJson<DynamicEssayTemplateSeedV4[]>(bp.scaffold_essay_templates_json, []),
+      formulaCardCodes: safeJson<string[]>(bp.formula_card_codes_json, []),
+      videoUrl: String(bp.video_url ?? ""),
+      pdfOnePageUrl: String(bp.pdf_one_page_url ?? ""),
+      status: String(bp.status ?? "published"),
+    }));
+
+  const activeBp =
+    blueprints.find((b) => opts.lessonId && b.lessonId === Number(opts.lessonId)) ??
+    blueprints.find(
+      (b) =>
+        opts.lessonTitle &&
+        b.title.trim().toLowerCase() === String(opts.lessonTitle).trim().toLowerCase(),
+    ) ??
+    blueprints[0] ??
+    null;
+
+  // Khử lỗi chia mẫu số % tiến độ cho học sinh Ban Xã hội khi tắt Chuyên đề học tập
+  // (Riêng Chủ đề 9B TN THPT có alwaysEnabledForGraduation = true luôn tính!)
+  const chapterMap = new Map(chapters.map((c) => [c.chapterCode, c]));
+  const countableBlueprints = blueprints.filter((b) => {
+    const ch = chapterMap.get(b.chapterCode);
+    if (ch?.alwaysEnabledForGraduation) return true;
+    if (!includeChuyenDe && (b.isElectiveChuyenDe || ch?.isElectiveChuyenDe)) return false;
+    return true;
+  });
+
+  // Thẻ công thức ngữ cảnh của bài đang học + toàn bộ cuốn 48 trang
+  const allFormulaCards = db
+    .prepare("SELECT * FROM formula_handbook_v4_cards ORDER BY topic_number ASC")
+    .all()
+    .map((f: any) => ({
+      topicCode: String(f.topic_code),
+      topicNumber: Number(f.topic_number),
+      title: String(f.title),
+      subtitle: String(f.subtitle ?? ""),
+      gradeScope: String(f.grade_scope ?? ""),
+      chapterTags: safeJson<string[]>(f.chapter_tags_json, []),
+      formulasTex: safeJson<Array<{ label: string; tex: string; note?: string }>>(f.formulas_tex_json, []),
+      casioTipTex: String(f.casio_tip_tex ?? ""),
+      fastTrickNote: String(f.fast_trick_note ?? ""),
+    }));
+
+  const activeFormulaCodes = new Set(activeBp?.formulaCardCodes ?? []);
+  const contextualFormulaCards =
+    activeFormulaCodes.size > 0
+      ? allFormulaCards.filter((f) => activeFormulaCodes.has(f.topicCode))
+      : allFormulaCards.slice(0, 3);
+
+  const activeEssayTwins = (activeBp?.scaffoldEssayTemplates ?? []).map((tpl) =>
+    generateDynamicScaffoldEssayBySeedV4(tpl.templateCode, 1, tpl),
+  );
+
+  const pacingStations = db
+    .prepare("SELECT * FROM course_v4_pacing_stations WHERE course_id = ? ORDER BY week_number ASC, session_index ASC")
+    .all(cid)
+    .map((st: any) => ({
+      stationCode: String(st.station_code),
+      weekNumber: Number(st.week_number),
+      sessionIndex: Number(st.session_index),
+      stationKind: String(st.station_kind),
+      domainTag: String(st.domain_tag),
+      title: String(st.title),
+      durationMinutes: Number(st.duration_minutes),
+      targetLessonCode: String(st.target_lesson_code),
+      mandatory: Number(st.mandatory) === 1,
+    }));
+
+  const completedSessions = Number(prefRow?.completed_sessions ?? 0);
+  const expectedSessions = Number(prefRow?.expected_sessions ?? 0);
+  const missedSessions = Math.max(0, expectedSessions - completedSessions);
+
+  return {
+    canonicalKey: String(metaRow?.canonical_key ?? ""),
+    weeklyScheduleLabel: String(metaRow?.weekly_schedule_label ?? "3 buổi/tuần"),
+    aiScanMonthlyQuota: Number(metaRow?.ai_scan_monthly_quota ?? 15),
+    includeChuyenDe,
+    hasElectiveChuyenDe: blueprints.some((b) => b.isElectiveChuyenDe) || chapters.some((c) => c.isElectiveChuyenDe),
+    countableLessonCount: countableBlueprints.length,
+    totalLessonCount: blueprints.length,
+    chapters,
+    blueprints,
+    activeBlueprint: activeBp,
+    activeEssayTwins,
+    contextualFormulaCards,
+    allFormulaCards,
+    pacingStations,
+    pacingAlert: {
+      completedSessions,
+      expectedSessions,
+      missedSessions,
+      isLateForStudentBanner: missedSessions >= 1,
+      isCriticalForAdminAlert: missedSessions >= 3,
+      bannerText:
+        missedSessions >= 1
+          ? `⏰ Em đang chậm ${missedSessions} buổi so với lộ trình vượt trường 2 tuần — hôm nay ưu tiên hoàn thành bài này nhé!`
+          : null,
+    },
+  };
+}
+
+export function getStoreSafePaymentConfigV4(db: SqliteDbLike): {
+  storeSafeMode: boolean;
+  returningStudentDiscountPct: number;
+} {
+  if (!tableExists(db, "settings")) {
+    return { storeSafeMode: false, returningStudentDiscountPct: 15 };
+  }
+  const row = db
+    .prepare("SELECT value FROM settings WHERE key = 'v4_store_payment_config' LIMIT 1")
+    .get();
+  const parsed = safeJson<{ storeSafeMode?: boolean; returningStudentDiscountPct?: number }>(row?.value, {});
+  return {
+    storeSafeMode: Boolean(parsed.storeSafeMode ?? false),
+    returningStudentDiscountPct: Number(parsed.returningStudentDiscountPct ?? 15),
+  };
+}
+
+export function setStoreSafePaymentConfigV4(
+  db: SqliteDbLike,
+  config: { storeSafeMode: boolean; returningStudentDiscountPct?: number },
+) {
+  if (!tableExists(db, "settings")) return config;
+  const payload = JSON.stringify({
+    storeSafeMode: Boolean(config.storeSafeMode),
+    returningStudentDiscountPct: Number(config.returningStudentDiscountPct ?? 15),
+  });
+  const cols = getCols(db, "settings");
+  if (cols.has("updated_at")) {
+    db.prepare(
+      "INSERT INTO settings (key, value, updated_at) VALUES ('v4_store_payment_config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    ).run(payload, Date.now());
+  } else {
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('v4_store_payment_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(payload);
+  }
+  return getStoreSafePaymentConfigV4(db);
+}
+
+export function getClassroomTwoZoneLobbyV4(
+  db: SqliteDbLike,
+  opts: { studentId?: number | null; enrolledCourseIds?: number[] },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const enrolledSet = new Set<number>((opts.enrolledCourseIds ?? []).map((n) => Number(n)));
+
+  if (opts.studentId && tableExists(db, "course_enrollments")) {
+    const eRows = db
+      .prepare("SELECT course_id FROM course_enrollments WHERE student_id = ?")
+      .all(opts.studentId);
+    for (const r of eRows) enrolledSet.add(Number(r.course_id));
+  }
+
+  const metaRows = db.prepare("SELECT * FROM course_v4_meta").all();
+  const metaByCourse = new Map<number, any>(metaRows.map((m: any) => [Number(m.course_id), m]));
+
+  const allCourses = tableExists(db, "courses")
+    ? db
+        .prepare(
+          "SELECT * FROM courses WHERE COALESCE(status, 'published') != 'archived' ORDER BY COALESCE(storefront_order, 99) ASC, id ASC",
+        )
+        .all()
+    : [];
+
+  const isReturningBuyer = Array.from(enrolledSet).length > 0;
+  const payCfg = getStoreSafePaymentConfigV4(db);
+
+  const zone1ActiveCourses: any[] = [];
+  const zone2DiscoverCourses: any[] = [];
+
+  for (const c of allCourses) {
+    const cid = Number(c.id);
+    const meta = metaByCourse.get(cid);
+    const summaryLines = safeJson<string[]>(meta?.summary_four_lines_json, [
+      String(c.description || "Lộ trình 2 tầng bám sát cấu trúc đề thi mới nhất."),
+      "Học trong Phòng Focus Mode 1 việc rõ ràng, có Sổ tay công thức trượt bên cạnh.",
+      "Tự luận 3 chốt bước trên nháp + Sinh câu Đổi số 1–1 khóa chặt lỗi sai.",
+      "Mở học thử ngay Bài 1 miễn phí trước khi quyết định đăng ký.",
+    ]);
+    const lessonCnt = tableExists(db, "lessons")
+      ? Number(db.prepare("SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ?").get(cid)?.cnt ?? 0)
+      : 0;
+    const priceVnd = Number(c.price_vnd ?? 0);
+    const isTripwire = String(c.product_kind ?? "") === "tripwire_pack";
+
+    const cardDto = {
+      courseId: cid,
+      canonicalKey: String(meta?.canonical_key ?? ""),
+      title: String(c.title ?? ""),
+      grade: String(c.grade ?? ""),
+      productKind: String(c.product_kind ?? "course_2tier"),
+      badgeText: String(c.badge_text ?? ""),
+      priceVnd,
+      listPriceVnd: Number(c.list_price_vnd ?? priceVnd),
+      returningPriceVnd:
+        isReturningBuyer && !isTripwire
+          ? Math.max(0, Math.round((priceVnd * (100 - payCfg.returningStudentDiscountPct)) / 100000) * 1000)
+          : priceVnd,
+      returningDiscountPct: isReturningBuyer && !isTripwire ? payCfg.returningStudentDiscountPct : 0,
+      summaryFourLines: summaryLines.slice(0, 4),
+      weeklyScheduleLabel: String(meta?.weekly_schedule_label ?? "3 buổi/tuần"),
+      aiScanMonthlyQuota: Number(meta?.ai_scan_monthly_quota ?? 15),
+      lessonCount: lessonCnt,
+      freeTrialFirstLesson: true,
+      enrolled: enrolledSet.has(cid),
+    };
+
+    if (enrolledSet.has(cid)) {
+      zone1ActiveCourses.push(cardDto);
+    } else {
+      zone2DiscoverCourses.push(cardDto);
+    }
+  }
+
+  return {
+    isReturningBuyer,
+    storeSafeMode: payCfg.storeSafeMode,
+    returningStudentDiscountPct: payCfg.returningStudentDiscountPct,
+    zone1ActiveCourses,
+    zone2DiscoverCourses,
+  };
+}
+
+export function reportQuestionErrorV4(
+  db: SqliteDbLike,
+  input: {
+    studentId?: number | null;
+    studentEmail?: string;
+    courseId?: number;
+    lessonId?: number;
+    questionId?: number;
+    questionCode?: string;
+    questionSource?: string;
+    reasonCode?: string;
+    note?: string;
+    promptSnapshotTex?: string;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const now = Date.now();
+  const note = String(input.note ?? "").trim();
+  const reason = String(input.reasonCode ?? "wrong_answer").trim() || "wrong_answer";
+
+  const info = db
+    .prepare(`
+      INSERT INTO question_error_reports_v4 (
+        student_id, student_email, course_id, lesson_id, question_id, question_code,
+        question_source, reason_code, note, prompt_snapshot_tex, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+    `)
+    .run(
+      input.studentId ?? null,
+      String(input.studentEmail ?? "").trim(),
+      Number(input.courseId ?? 0),
+      Number(input.lessonId ?? 0),
+      Number(input.questionId ?? 0),
+      String(input.questionCode ?? ""),
+      String(input.questionSource ?? "lesson_pack"),
+      reason,
+      note || "Học sinh báo kiểm tra lại đề/đáp án câu này.",
+      String(input.promptSnapshotTex ?? "").slice(0, 2000),
+      now,
+    );
+
+  return {
+    ok: true,
+    reportId: Number(info.lastInsertRowid),
+    message: "Đã gửi báo lỗi đề/đáp án trực tiếp về hộp thư Thầy Đông. Cảm ơn em đã phản hồi!",
+  };
+}
+
+export function toggleStudentChuyenDePrefV4(
+  db: SqliteDbLike,
+  input: { studentKey: string; courseId: number; includeChuyenDe: boolean },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO student_course_v4_prefs (student_key, course_id, include_chuyen_de, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(student_key, course_id)
+    DO UPDATE SET include_chuyen_de = excluded.include_chuyen_de, updated_at = excluded.updated_at
+  `).run(input.studentKey, Number(input.courseId), input.includeChuyenDe ? 1 : 0, now);
+
+  return getCourseV4StudyPayload(db, {
+    courseId: Number(input.courseId),
+    studentKey: input.studentKey,
+  });
+}
+
+// ============================================================================
+// 6. QUẢN TRỊ ĐỐI XỨNG 1–1 ADMIN STUDIO V4 (TAB 4 HỌC LIỆU & TAB 8 HỌC SINH + BÁO LỖI)
+// ============================================================================
+export function adminGetCourseV4StudioTree(db: SqliteDbLike, courseId: number) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const payload = getCourseV4StudyPayload(db, { courseId, studentKey: "owner_preview" });
+  const payCfg = getStoreSafePaymentConfigV4(db);
+  return {
+    ...payload,
+    paymentConfig: payCfg,
+  };
+}
+
+export function adminUpsertLessonV4Blueprint(
+  db: SqliteDbLike,
+  input: {
+    courseId: number;
+    lessonCode: string;
+    chapterCode: string;
+    lessonId?: number;
+    position?: number;
+    title: string;
+    tier1SgkSummary: string;
+    isElectiveChuyenDe?: boolean;
+    dangList?: Array<{ code: string; title: string; focusNote: string }>;
+    mandatoryPack?: any[];
+    scaffoldEssayTemplates?: DynamicEssayTemplateSeedV4[];
+    formulaCardCodes?: string[];
+    videoUrl?: string;
+    pdfOnePageUrl?: string;
+    publish?: boolean;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const title = String(input.title ?? "").trim();
+  if (!title) throw new Error("Tên bài học không được để trống.");
+
+  const pack = Array.isArray(input.mandatoryPack) ? input.mandatoryPack : [];
+  const templates = Array.isArray(input.scaffoldEssayTemplates) ? input.scaffoldEssayTemplates : [];
+
+  // Chạy cổng kiểm duyệt KNTT (0 cf + đủ đáp án) trước khi cho phép xuất bản!
+  const allErrors: string[] = [];
+  const summaryCheck = validateKnttContentAndAnswerKeyV4({
+    questionType: "essay",
+    promptTex: `${title}\n${input.tier1SgkSummary ?? ""}`,
+    answerTex: "ok",
+    hasEssayScaffold: true,
+  });
+  if (!summaryCheck.ok) {
+    allErrors.push(...summaryCheck.errors);
+  }
+  for (let i = 0; i < pack.length; i++) {
+    const q = pack[i];
+    const res = validateKnttContentAndAnswerKeyV4({
+      questionType: q?.questionType,
+      promptTex: q?.promptTex,
+      options: q?.options,
+      answerTex: q?.answerTex,
+      explanationTex: q?.explanationTex,
+      hasEssayScaffold: Boolean(q?.essayTemplateCode) || templates.length > 0,
+    });
+    if (!res.ok) {
+      allErrors.push(`Câu #${i + 1}: ${res.errors.join(" | ")}`);
+    }
+  }
+
+  if (input.publish !== false && allErrors.length > 0) {
+    throw new Error(`Chặn xuất bản do vi phạm chuẩn KNTT / thiếu đáp án:\n- ${allErrors.join("\n- ")}`);
+  }
+
+  const now = Date.now();
+  const cid = Number(input.courseId);
+  let lessonRowId = Number(input.lessonId ?? 0);
+
+  if (tableExists(db, "lessons")) {
+    const lCols = getCols(db, "lessons");
+    if (lessonRowId > 0) {
+      const sets = ["title = ?", "position = ?"];
+      const vals: any[] = [title, Number(input.position ?? 1)];
+      if (lCols.has("summary")) {
+        sets.push("summary = ?");
+        vals.push(String(input.tier1SgkSummary ?? ""));
+      }
+      if (lCols.has("video_url")) {
+        sets.push("video_url = ?");
+        vals.push(String(input.videoUrl ?? ""));
+      }
+      vals.push(lessonRowId);
+      db.prepare(`UPDATE lessons SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+    } else {
+      const names = ["course_id", "title", "position"];
+      const vals: any[] = [cid, title, Number(input.position ?? 1)];
+      if (lCols.has("summary")) {
+        names.push("summary");
+        vals.push(String(input.tier1SgkSummary ?? ""));
+      }
+      if (lCols.has("video_url")) {
+        names.push("video_url");
+        vals.push(String(input.videoUrl ?? ""));
+      }
+      if (lCols.has("duration_minutes")) {
+        names.push("duration_minutes");
+        vals.push(45);
+      }
+      if (lCols.has("created_at")) {
+        names.push("created_at");
+        vals.push(now);
+      }
+      const info = db
+        .prepare(`INSERT INTO lessons (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`)
+        .run(...vals);
+      lessonRowId = Number(info.lastInsertRowid);
+    }
+  }
+
+  db.prepare(`
+    INSERT INTO lesson_v4_blueprints (
+      course_id, lesson_id, lesson_code, chapter_code, position, title,
+      tier1_sgk_summary, is_elective_chuyen_de, dang_list_json, mandatory_pack_json,
+      scaffold_essay_templates_json, formula_card_codes_json, video_url, pdf_one_page_url,
+      status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(lesson_code) DO UPDATE SET
+      course_id = excluded.course_id,
+      lesson_id = excluded.lesson_id,
+      chapter_code = excluded.chapter_code,
+      position = excluded.position,
+      title = excluded.title,
+      tier1_sgk_summary = excluded.tier1_sgk_summary,
+      is_elective_chuyen_de = excluded.is_elective_chuyen_de,
+      dang_list_json = excluded.dang_list_json,
+      mandatory_pack_json = excluded.mandatory_pack_json,
+      scaffold_essay_templates_json = excluded.scaffold_essay_templates_json,
+      formula_card_codes_json = excluded.formula_card_codes_json,
+      video_url = excluded.video_url,
+      pdf_one_page_url = excluded.pdf_one_page_url,
+      status = excluded.status,
+      updated_at = excluded.updated_at
+  `).run(
+    cid,
+    lessonRowId,
+    String(input.lessonCode).trim(),
+    String(input.chapterCode).trim(),
+    Number(input.position ?? 1),
+    title,
+    String(input.tier1SgkSummary ?? ""),
+    input.isElectiveChuyenDe ? 1 : 0,
+    JSON.stringify(input.dangList ?? []),
+    JSON.stringify(pack),
+    JSON.stringify(templates),
+    JSON.stringify(input.formulaCardCodes ?? []),
+    String(input.videoUrl ?? ""),
+    String(input.pdfOnePageUrl ?? ""),
+    input.publish === false ? "draft" : "published",
+    now,
+  );
+
+  return {
+    ok: true,
+    lessonId: lessonRowId,
+    lessonCode: input.lessonCode,
+    validationWarnings: allErrors,
+  };
+}
+
+export function adminUpsertFormulaCardV4(
+  db: SqliteDbLike,
+  input: {
+    topicCode: string;
+    topicNumber: number;
+    title: string;
+    subtitle?: string;
+    gradeScope?: string;
+    formulasTex: Array<{ label: string; tex: string; note?: string }>;
+    casioTipTex?: string;
+    fastTrickNote?: string;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const combined = input.formulasTex.map((f) => `${f.label} ${f.tex} ${f.note ?? ""}`).join("\n");
+  const check = validateKnttContentAndAnswerKeyV4({
+    questionType: "essay",
+    promptTex: `${input.title}\n${combined}`,
+    answerTex: "ok",
+    hasEssayScaffold: true,
+  });
+  if (!check.ok) {
+    throw new Error(`Không thể lưu thẻ công thức vi phạm chuẩn KNTT: ${check.errors.join(" | ")}`);
+  }
+
+  db.prepare(`
+    INSERT INTO formula_handbook_v4_cards (
+      topic_code, topic_number, title, subtitle, grade_scope,
+      formulas_tex_json, casio_tip_tex, fast_trick_note, is_kntt_verified, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(topic_code) DO UPDATE SET
+      topic_number = excluded.topic_number,
+      title = excluded.title,
+      subtitle = excluded.subtitle,
+      grade_scope = excluded.grade_scope,
+      formulas_tex_json = excluded.formulas_tex_json,
+      casio_tip_tex = excluded.casio_tip_tex,
+      fast_trick_note = excluded.fast_trick_note,
+      updated_at = excluded.updated_at
+  `).run(
+    String(input.topicCode).trim(),
+    Number(input.topicNumber ?? 0),
+    String(input.title).trim(),
+    String(input.subtitle ?? ""),
+    String(input.gradeScope ?? ""),
+    JSON.stringify(input.formulasTex),
+    String(input.casioTipTex ?? ""),
+    String(input.fastTrickNote ?? ""),
+    Date.now(),
+  );
+
+  return { ok: true, topicCode: input.topicCode };
+}
+
+export function adminGetRosterAndErrorInboxV4(
+  db: SqliteDbLike,
+  opts?: { courseId?: number; onlyLateGte3?: boolean; errorStatus?: string },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const filterCid = Number(opts?.courseId ?? 0);
+
+  const reports = db
+    .prepare(
+      opts?.errorStatus && opts.errorStatus !== "all"
+        ? "SELECT * FROM question_error_reports_v4 WHERE status = ? ORDER BY created_at DESC LIMIT 100"
+        : "SELECT * FROM question_error_reports_v4 ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC LIMIT 100",
+    )
+    .all(...(opts?.errorStatus && opts.errorStatus !== "all" ? [opts.errorStatus] : []))
+    .map((r: any) => ({
+      id: Number(r.id),
+      studentId: r.student_id ? Number(r.student_id) : null,
+      studentEmail: String(r.student_email ?? ""),
+      courseId: Number(r.course_id ?? 0),
+      lessonId: Number(r.lesson_id ?? 0),
+      questionId: Number(r.question_id ?? 0),
+      questionCode: String(r.question_code ?? ""),
+      questionSource: String(r.question_source ?? ""),
+      reasonCode: String(r.reason_code ?? ""),
+      note: String(r.note ?? ""),
+      promptSnapshotTex: String(r.prompt_snapshot_tex ?? ""),
+      status: String(r.status ?? "open"),
+      adminReply: String(r.admin_reply ?? ""),
+      createdAt: Number(r.created_at ?? 0),
+      resolvedAt: Number(r.resolved_at ?? 0),
+    }));
+
+  const roster: any[] = [];
+  if (tableExists(db, "course_enrollments") && tableExists(db, "students") && tableExists(db, "courses")) {
+    const rows = db
+      .prepare(`
+        SELECT ce.course_id, ce.student_id, ce.created_at AS enrolled_at,
+               s.name AS student_name, s.email AS student_email, s.grade AS student_grade,
+               c.title AS course_title
+        FROM course_enrollments ce
+        JOIN students s ON s.id = ce.student_id
+        JOIN courses c ON c.id = ce.course_id
+        ${filterCid > 0 ? "WHERE ce.course_id = ?" : ""}
+        ORDER BY ce.created_at DESC
+        LIMIT 250
+      `)
+      .all(...(filterCid > 0 ? [filterCid] : []));
+
+    for (const row of rows) {
+      const sKey = `stu:${row.student_id}`;
+      const pref = db
+        .prepare("SELECT * FROM student_course_v4_prefs WHERE student_key = ? AND course_id = ? LIMIT 1")
+        .get(sKey, Number(row.course_id));
+      const completedLessons = tableExists(db, "student_lesson_step_progress")
+        ? Number(
+            db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM student_lesson_step_progress WHERE student_key = ? AND course_id = ? AND lesson_completed = 1",
+              )
+              .get(sKey, Number(row.course_id))?.cnt ?? 0,
+          )
+        : 0;
+
+      const enrolledAtMs = Number(row.enrolled_at ?? Date.now());
+      const weeksSinceEnroll = Math.max(1, Math.floor((Date.now() - enrolledAtMs) / (7 * 86400 * 1000)) + 1);
+      const expectedSessions = pref?.expected_sessions
+        ? Number(pref.expected_sessions)
+        : Math.min(36, weeksSinceEnroll * 3);
+      const completedSessions = pref?.completed_sessions
+        ? Math.max(Number(pref.completed_sessions), completedLessons)
+        : completedLessons;
+      const missedSessions = Math.max(0, expectedSessions - completedSessions);
+
+      if (opts?.onlyLateGte3 && missedSessions < 3) continue;
+
+      roster.push({
+        studentId: Number(row.student_id),
+        studentName: String(row.student_name ?? "Học sinh"),
+        studentEmail: String(row.student_email ?? ""),
+        studentGrade: String(row.student_grade ?? ""),
+        courseId: Number(row.course_id),
+        courseTitle: String(row.course_title ?? ""),
+        includeChuyenDe: pref ? Number(pref.include_chuyen_de) === 1 : true,
+        completedSessions,
+        expectedSessions,
+        missedSessions,
+        isLateCritical: missedSessions >= 3,
+      });
+    }
+  }
+
+  const openReportCount = reports.filter((r) => r.status === "open").length;
+  const criticalLateStudentCount = roster.filter((s) => s.missedSessions >= 3).length;
+
+  return {
+    openReportCount,
+    criticalLateStudentCount,
+    reports,
+    roster,
+  };
+}
+
+export function adminResolveQuestionErrorReportV4(
+  db: SqliteDbLike,
+  input: {
+    reportId: number;
+    status: "fixed" | "dismissed";
+    adminReply?: string;
+    updatedPromptTex?: string;
+    updatedAnswerTex?: string;
+    updatedExplanationTex?: string;
+  },
+) {
+  ensureClassroomV4SchemaAndSeed(db);
+  const report = db
+    .prepare("SELECT * FROM question_error_reports_v4 WHERE id = ? LIMIT 1")
+    .get(Number(input.reportId));
+  if (!report) throw new Error("Không tìm thấy báo lỗi câu hỏi này.");
+
+  // Nếu Admin sửa trực tiếp nội dung/đáp án câu hỏi trong bank_questions thì kiểm duyệt KNTT & cập nhật luôn 1 chạm!
+  if (
+    Number(report.question_id) > 0 &&
+    tableExists(db, "bank_questions") &&
+    (input.updatedPromptTex !== undefined || input.updatedAnswerTex !== undefined || input.updatedExplanationTex !== undefined)
+  ) {
+    const qRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(Number(report.question_id));
+    if (qRow) {
+      const nextPrompt = input.updatedPromptTex !== undefined ? String(input.updatedPromptTex) : String(qRow.prompt_tex ?? "");
+      const nextAns = input.updatedAnswerTex !== undefined ? String(input.updatedAnswerTex) : String(qRow.answer_tex ?? "");
+      const nextExp = input.updatedExplanationTex !== undefined ? String(input.updatedExplanationTex) : String(qRow.explanation_tex ?? "");
+      const opts = safeJson<string[]>(qRow.options_json, []);
+      const check = validateKnttContentAndAnswerKeyV4({
+        questionType: String(qRow.question_type ?? "multiple_choice"),
+        promptTex: nextPrompt,
+        options: opts,
+        answerTex: nextAns,
+        explanationTex: nextExp,
+        hasEssayScaffold: true,
+      });
+      if (!check.ok) {
+        throw new Error(`Không thể lưu bản sửa câu hỏi do vi phạm chuẩn KNTT: ${check.errors.join(" | ")}`);
+      }
+      db.prepare(
+        "UPDATE bank_questions SET prompt_tex = ?, answer_tex = ?, explanation_tex = ? WHERE id = ?",
+      ).run(nextPrompt, nextAns, nextExp, Number(report.question_id));
+    }
+  }
+
+  db.prepare(`
+    UPDATE question_error_reports_v4
+    SET status = ?, admin_reply = ?, resolved_at = ?
+    WHERE id = ?
+  `).run(
+    input.status,
+    String(input.adminReply ?? "Đã kiểm tra và cập nhật chuẩn xác."),
+    Date.now(),
+    Number(input.reportId),
+  );
+
+  return { ok: true, reportId: Number(input.reportId), status: input.status };
+}

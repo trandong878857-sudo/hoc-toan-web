@@ -1,3 +1,4 @@
+import { installCrossPlatformKeyboardViewportGuard } from "./keyboardViewportGuard";
 import { SafeAreaTopScrim, spaceQueryClient } from "./standalone/client-shim";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, Suspense, useCallback, useEffect, useState } from "react";
@@ -278,3 +279,5 @@ if (rootEl) createRoot(rootEl).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+installCrossPlatformKeyboardViewportGuard();

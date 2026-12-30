@@ -29,9 +29,11 @@ import { decodeEntities } from "./mathml";
 import {
   extractMtefFromOle,
   makeOle,
+  mtefV3ToTex,
   validateMtefV5,
   wrapMtefAsEquationNative,
 } from "./mtef";
+import { extractMtefFromWmf, renderMtefToPlaceableWmf } from "./wmf";
 import { escapeHtml, parseTexSegments } from "./texprint";
 
 // ── Giải nén & đóng gói ZIP thuần zlib (không cần thư viện ngoài) ────────
@@ -492,7 +494,10 @@ function ommlAstToTex(node: XmlMiniNode): string {
         if (d === "⌉") return "\\rceil ";
         return d;
       };
-      return `\\left${fmtDelim(beg)} ${inner} \\right${fmtDelim(end)}`;
+      const leftFmt = fmtDelim(beg);
+      const rightFmt = fmtDelim(end);
+      if (leftFmt === "." && rightFmt === ".") return inner;
+      return `\\left${leftFmt} ${inner} \\right${rightFmt}`;
     }
     case "m": {
       const rows = node.children
@@ -915,14 +920,22 @@ export function inspectDocxFormulas(docxBytes: Uint8Array): DocxMathtypeInspecti
   let validExistingMtefCount = 0;
   let ommlCount = 0;
   let inlineTexCount = 0;
-  let legacyDsmt6Count = 0;
+  let legacyXmlCount = 0;
+  let legacyBinaryOleCount = 0;
 
   for (const [name, data] of files) {
     if (name.startsWith("word/embeddings/") && name.endsWith(".bin")) {
       try {
         const info = extractMtefFromOle(data);
-        validateMtefV5(info.mtef);
-        validExistingMtefCount += 1;
+        if (info.mtef[0] === 3) {
+          legacyBinaryOleCount += 1;
+        } else {
+          validateMtefV5(info.mtef);
+          validExistingMtefCount += 1;
+          if (info.clsidHex === "02ce020000000000c000000000000046" || info.progId !== "Equation.DSMT4") {
+            legacyBinaryOleCount += 1;
+          }
+        }
       } catch {
         // Bỏ qua các OLE không phải MathType (ví dụ Excel nhúng)
       }
@@ -931,8 +944,9 @@ export function inspectDocxFormulas(docxBytes: Uint8Array): DocxMathtypeInspecti
       const xml = new TextDecoder("utf-8").decode(data);
       const dsmt4Matches = xml.match(/ProgID="Equation\.DSMT4"/g);
       const dsmt6Matches = xml.match(/ProgID="Equation\.DSMT6"/g);
+      const eq3Matches = xml.match(/ProgID="Equation\.3"/g);
       existingMathtypeCount += (dsmt4Matches?.length ?? 0) + (dsmt6Matches?.length ?? 0);
-      legacyDsmt6Count += dsmt6Matches?.length ?? 0;
+      legacyXmlCount += (dsmt6Matches?.length ?? 0) + (eq3Matches?.length ?? 0);
 
       // Đếm <m:oMath> (mỗi <m:oMathPara> chứa 1 <m:oMath>)
       const oMathMatches = xml.match(/<m:oMath(?:\s|>)/g);
@@ -952,7 +966,7 @@ export function inspectDocxFormulas(docxBytes: Uint8Array): DocxMathtypeInspecti
     validExistingMtefCount,
     ommlCount,
     inlineTexCount,
-    legacyDsmt6Count,
+    legacyDsmt6Count: Math.max(legacyXmlCount, legacyBinaryOleCount),
   };
 }
 
@@ -1102,6 +1116,111 @@ export function convertDocxToMathtype(
         includeShapetype,
       });
     };
+
+    // 2a. Nâng cấp triệt để các đối tượng <w:object> công thức cũ (Equation.3 / MTEF v3 do LibreOffice
+    //     hoặc Equation Editor 3.0 sinh ra kèm ảnh EMF+ OpenSymbol/Liberation Serif & lệch baseline,
+    //     hoặc MTEF v5 thiếu ảnh xem trước Vector WMF AppsMFCC chuẩn Times+Symbol 12pt):
+    if (upgradeLegacyDsmt6 && xml.includes("<w:object") && xml.includes("OLEObject")) {
+      const relTargetById = new Map<string, string>();
+      for (const rm of relsXml.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g)) {
+        if (rm[1] && rm[2]) relTargetById.set(rm[1], rm[2]);
+      }
+      for (const rm of relsXml.matchAll(/<Relationship\b[^>]*\bTarget="([^"]+)"[^>]*\bId="([^"]+)"/g)) {
+        if (rm[1] && rm[2]) relTargetById.set(rm[2], rm[1]);
+      }
+      const resolveWordPartPath = (target: string | undefined): string | null => {
+        if (!target) return null;
+        const clean = target.replace(/^\/+/, "");
+        return clean.startsWith("word/") ? clean : `word/${clean}`;
+      };
+
+      const candidateObsoleteRids = new Map<string, string>();
+      const objectRunRe = /<w:r\b[^>]*>(?:(?!<\/w:r>)[\s\S])*?<w:object\b[\s\S]*?<\/w:object>(?:(?!<\/w:r>)[\s\S])*?<\/w:r>/g;
+      xml = xml.replace(objectRunRe, (runXml) => {
+        const oleTag = runXml.match(/<o:OLEObject\b[^>]*>/)?.[0];
+        if (!oleTag) return runXml;
+        const progId = oleTag.match(/\bProgID="([^"]*)"/)?.[1] ?? "";
+        if (progId !== "" && !progId.startsWith("Equation.")) return runXml;
+        const oleRid = oleTag.match(/\br:id="([^"]+)"/)?.[1];
+        const imgRid = runXml.match(/<v:imagedata\b[^>]*\br:id="([^"]+)"/)?.[1];
+        const olePath = resolveWordPartPath(oleRid ? relTargetById.get(oleRid) : undefined);
+        const imgPath = resolveWordPartPath(imgRid ? relTargetById.get(imgRid) : undefined);
+        const oleBytes = olePath ? files.get(olePath) : undefined;
+        if (!oleBytes) return runXml;
+
+        try {
+          const info = extractMtefFromOle(oleBytes);
+          if (info.mtef[0] === 3) {
+            const decodedTex = mtefV3ToTex(info.mtef);
+            if (!decodedTex) return runXml;
+            const rebuiltRun = emitFormulaForPart(decodedTex, false);
+            if (!rebuiltRun) return runXml;
+            if (oleRid && olePath) candidateObsoleteRids.set(oleRid, olePath);
+            if (imgRid && imgPath) candidateObsoleteRids.set(imgRid, imgPath);
+            upgradedLegacyOleCount += 1;
+            existingMathtypeCount += 1;
+            return rebuiltRun;
+          }
+          if (info.mtef[0] === 5) {
+            const imgBytes = imgPath ? files.get(imgPath) : undefined;
+            const validAppsMfccWmf = imgBytes ? extractMtefFromWmf(imgBytes) !== null : false;
+            if (!validAppsMfccWmf || progId !== "Equation.DSMT4") {
+              const nativeWmf = renderMtefToPlaceableWmf(info.mtef);
+              if (nativeWmf && olePath) {
+                files.set(olePath, makeOle(wrapMtefAsEquationNative(info.mtef)));
+                maxMediaIdx += 1;
+                const wmfFileName = `mtwmf${maxMediaIdx}.wmf`;
+                files.set(`word/media/${wmfFileName}`, nativeWmf.wmf);
+                maxRelIdNum += 1;
+                const newImgRelId = `rId${maxRelIdNum}`;
+                newRelTags.push(
+                  `<Relationship Id="${newImgRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${wmfFileName}"/>`,
+                );
+                if (imgRid && imgPath) candidateObsoleteRids.set(imgRid, imgPath);
+                maxShapeIdx += 1;
+                objectIdCounter += 1;
+                const includeShapetype = !shapetypePresent;
+                shapetypePresent = true;
+                partChanged = true;
+                if (!validAppsMfccWmf) upgradedLegacyOleCount += 1;
+                return buildMathtypeObjectRunXml({
+                  shapeId: `_x0000_i${maxShapeIdx}`,
+                  objectId: `_${objectIdCounter}`,
+                  imageRelId: newImgRelId,
+                  oleRelId: oleRid!,
+                  widthPt: nativeWmf.widthPt,
+                  heightPt: nativeWmf.heightPt,
+                  depthPt: nativeWmf.depthPt,
+                  display: false,
+                  includeShapetype,
+                });
+              }
+            }
+          }
+        } catch {
+          // Không phải OLE MathType/Equation hợp lệ -> giữ nguyên run gốc
+        }
+        return runXml;
+      });
+
+      if (candidateObsoleteRids.size > 0) {
+        for (const [oldRid, oldPartPath] of candidateObsoleteRids) {
+          if (!xml.includes(`"${oldRid}"`)) {
+            const escRid = oldRid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            relsXml = relsXml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${escRid}"[^>]*/>`, "g"), "");
+            const stillReferencedElsewhere = [...files.entries()].some(([k, v]) => {
+              if (k === partName || !k.endsWith(".rels")) return false;
+              const txt = dec.decode(v);
+              const shortTarget = oldPartPath.replace(/^word\//, "");
+              return txt.includes(shortTarget);
+            });
+            if (!stillReferencedElsewhere) {
+              files.delete(oldPartPath);
+            }
+          }
+        }
+      }
+    }
 
     if (convertOmml && (xml.includes("<m:oMath") || xml.includes("<oMath"))) {
       const ommlRes = replaceOmmlBlocks(xml, emitFormulaForPart);

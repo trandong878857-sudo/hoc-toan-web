@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "./MathText";
+import {
+  FocusModeTopBarV4,
+  FormulaHandbookDrawerV4,
+  QuestionReportIssueButtonV4,
+  ScaffoldedEssayThreeStepsCardV4,
+} from "./ClassroomV4Widgets";
 import "./lesson-study-player.css";
 
 export type LessonTier = "sgk" | "sbt";
@@ -50,6 +56,10 @@ export interface LessonStudyPlayerProps {
   hideExternalUpgradeCta?: boolean;
   /** Đồng bộ bài học đang chọn ra ngoài CourseLearnerView */
   onActiveLessonChange?: (lessonId: number) => void;
+  /** Thoát Phòng học Focus Mode về Sảnh Trên lớp */
+  onExitFocusMode?: () => void;
+  /** Mở miễn phí Bài 1 cho học sinh học thử từ Vùng 2 Sảnh Trên lớp */
+  freeTrialFirstLesson?: boolean;
 }
 
 async function defaultRpcCall(action: string, input: Record<string, any>): Promise<any> {
@@ -146,12 +156,16 @@ export function LessonStudyPlayer({
   onRequestTierUpgrade,
   hideExternalUpgradeCta = false,
   onActiveLessonChange,
+  onExitFocusMode,
+  freeTrialFirstLesson = false,
 }: LessonStudyPlayerProps) {
   const [activeLessonId, setActiveLessonId] = useState<number | undefined>(
     initialLessonId ? Number(initialLessonId) : undefined
   );
   const [tier, setTier] = useState<LessonTier>("sgk");
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
+  const [formulaDrawerOpen, setFormulaDrawerOpen] = useState(false);
+  const [v4Override, setV4Override] = useState<any>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
 
   const [room, setRoom] = useState<any | null>(null);
@@ -229,6 +243,7 @@ export function LessonStudyPlayer({
         accessCode,
         sessionToken,
         ownerPreview,
+        freeTrialFirstLesson,
       });
       if (reqSeq !== requestSeqRef.current) return;
       const resolvedLid = data?.lessonMeta?.lessonId ? Number(data.lessonMeta.lessonId) : reqLessonId;
@@ -711,7 +726,18 @@ export function LessonStudyPlayer({
           </div>
         ) : null}
 
-        <div style={{ fontSize: "0.98rem", lineHeight: 1.65 }}>{MathOut(ex.promptTex)}</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+          <div style={{ fontSize: "0.98rem", lineHeight: 1.65, flex: 1 }}>{MathOut(ex.promptTex)}</div>
+          <QuestionReportIssueButtonV4
+            courseId={courseId}
+            lessonId={Number(room?.lessonMeta?.lessonId ?? activeLessonId ?? 0)}
+            questionId={Number(ex.questionId ?? 0)}
+            questionCode={String(ex.code ?? ex.sgkBadge ?? "")}
+            promptSnapshotTex={String(ex.promptTex ?? "")}
+            accessCode={accessCode}
+            sessionToken={sessionToken}
+          />
+        </div>
 
         {/* 1. MULTIPLE CHOICE */}
         {qType === "multiple_choice" && (
@@ -1026,8 +1052,55 @@ export function LessonStudyPlayer({
       s4?.lessonCompleted,
   );
 
+  const v4Data = v4Override ?? room?.v4 ?? null;
+  const focusNextActionLabel =
+    activeStep === 1
+      ? "Việc tiếp theo: Chốt lý thuyết (Bước 2)"
+      : activeStep === 2
+        ? "Việc tiếp theo: Bài tập & Tự luận 3 bước (Bước 3)"
+        : activeStep === 3
+          ? "Việc tiếp theo: Tổng kết qua bài (Bước 4)"
+          : s4?.nextLesson
+            ? `Qua bài kế: ${s4.nextLesson.title}`
+            : "Ôn lại Gói bài tập";
+
+  const triggerFocusNextAction = () => {
+    if (activeStep === 1) selectStep(2);
+    else if (activeStep === 2) selectStep(3);
+    else if (activeStep === 3) selectStep(4);
+    else if (s4?.nextLesson) {
+      desiredStepAfterFetchRef.current = 1;
+      setActiveLessonId(Number(s4.nextLesson.lessonId));
+      setActiveStep(1);
+    } else {
+      selectStep(3);
+    }
+  };
+
   return (
-    <div className="lsp-root" aria-label="Phòng học 4 bước chuẩn SGK Kết nối tri thức">
+    <div className="lsp-root lsp-focus-mode-v4" aria-label="Phòng học Focus Mode chuẩn SGK Kết nối tri thức">
+      <FocusModeTopBarV4
+        courseTitle={String(meta?.chapterTitle || meta?.gradeLabel || "Phòng học Focus Mode")}
+        lessonTitle={String(meta?.displayTitle || meta?.title || "")}
+        activeStep={activeStep}
+        nextActionLabel={focusNextActionLabel}
+        onTriggerNextAction={triggerFocusNextAction}
+        syllabusOpen={sidebarOpen}
+        onToggleSyllabus={() => setSidebarOpen((o) => !o)}
+        onOpenFormulaDrawer={() => setFormulaDrawerOpen(true)}
+        onExitFocusMode={onExitFocusMode}
+        v4Data={v4Data}
+        courseId={courseId}
+        accessCode={accessCode}
+        sessionToken={sessionToken}
+        onChuyenDeToggled={(nextV4) => setV4Override(nextV4)}
+      />
+      <FormulaHandbookDrawerV4
+        open={formulaDrawerOpen}
+        onClose={() => setFormulaDrawerOpen(false)}
+        contextualCards={v4Data?.contextualFormulaCards ?? []}
+        allCards={v4Data?.allFormulaCards ?? []}
+      />
       {/* TOP BAR: 2-TIER SWITCHER + MASTERY PILL */}
       <div className="lsp-topbar">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -1048,7 +1121,7 @@ export function LessonStudyPlayer({
               className={`lsp-tier-btn${tier === "sgk" ? " is-active" : ""}`}
               onClick={() => setTier("sgk")}
             >
-              📘 Ngăn 1: Cơ bản SGK
+              📘 Ngăn 1: Cơ bản SGK + Chuyên đề
             </button>
             <button
               type="button"
@@ -1057,7 +1130,7 @@ export function LessonStudyPlayer({
               className={`lsp-tier-btn${tier === "sbt" ? " is-active" : ""}`}
               onClick={() => setTier("sbt")}
             >
-              🚀 Ngăn 2: Nâng cao SBT{" "}
+              🚀 Ngăn 2: Chuyên sâu Thực chiến{" "}
               {room.enrolledTier === "basic" ? "(Mở thử)" : ""}
             </button>
           </div>
@@ -1617,6 +1690,45 @@ export function LessonStudyPlayer({
                 </div>
               </div>
 
+              {/* V4.0: Tóm tắt Dạng thực chiến Ngăn 2 + Khung Tự luận 3 Chốt Bước 0đ API */}
+              {(v4Data?.activeBlueprint?.dangList?.length ?? 0) > 0 ? (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
+                    gap: 8,
+                    marginBottom: 10,
+                  }}
+                >
+                  {v4Data.activeBlueprint.dangList.map((d: any) => (
+                    <div
+                      key={d.code}
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: 11,
+                        background: "#f8fafc",
+                        border: "1px solid #cbd5e1",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <strong style={{ color: "#0b6b4f", display: "block" }}>{d.title}</strong>
+                      {d.focusNote ? <span style={{ color: "#475569" }}>{d.focusNote}</span> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {(v4Data?.activeEssayTwins ?? []).map((tw: any) => (
+                <ScaffoldedEssayThreeStepsCardV4
+                  key={tw.templateCode}
+                  initialTwin={tw}
+                  courseId={courseId}
+                  lessonId={Number(meta?.lessonId ?? activeLessonId ?? 0)}
+                  accessCode={accessCode}
+                  sessionToken={sessionToken}
+                />
+              ))}
+
               {/* Exercise Selector Strip */}
               {filteredExercises.length > 0 ? (
                 <div className="lsp-ex-number-strip">
@@ -1917,6 +2029,24 @@ export function LessonStudyPlayer({
               </div>
             </section>
           )}
+        </div>
+      </div>
+      <div className="ht-floating-kb-dock is-enabled" aria-label="Thanh công cụ nhanh sát mép trên bàn phím">
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#065f46" }}>
+          ⌨ Đang nhập đáp án · Bước {activeStep}/4
+        </span>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button type="button" className="secondary" onClick={() => setFormulaDrawerOpen(true)} style={{ fontSize: 12, padding: "4px 9px" }}>
+            📐 Công thức
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => (document.activeElement as HTMLElement | null)?.blur?.()}
+            style={{ fontSize: 12, padding: "4px 9px" }}
+          >
+            Ẩn phím ✕
+          </button>
         </div>
       </div>
     </div>

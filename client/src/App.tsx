@@ -2595,6 +2595,9 @@ function LearnerCourse({
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ["course-learner", courseId, accessCode ?? "", sessionToken ?? ""], queryFn: () => api.getCourse({ id: courseId, accessCode, sessionToken }) });
   const [lessonId, setLessonId] = useState<number | null>(initialLessonId ?? null);
+  const [freeTrialLesson1Open, setFreeTrialLesson1Open] = useState<boolean>(() => {
+    try { return new URLSearchParams(window.location.search).get('trialLesson1') === '1'; } catch { return false; }
+  });
   const learningRef = useRef<HTMLDivElement | null>(null);
   const lessonVideoRef = useRef<HTMLDivElement | null>(null);
   const buyPanelRef = useRef<HTMLDivElement | null>(null);
@@ -2671,7 +2674,7 @@ function LearnerCourse({
       : null;
 
   return <section className={`learner-course${embeddedInStudentShell ? " is-embedded" : ""}${isUnlockedClassroom ? " is-classroom" : ""}`}>
-    {isUnlockedClassroom ? (
+    {isUnlockedClassroom && isExamOrTripwire ? (
       <header className="learner-classroom-bar" aria-label="Thanh tiêu đề phòng học">
         <button type="button" className="secondary learner-back-btn" onClick={onBack}>
           ← Quay lại
@@ -2708,6 +2711,31 @@ function LearnerCourse({
         : <div className="order-panel"><b>Khóa học đang xây dựng.</b><p>Hiện có {videoLessonCount}/{lessons.length} bài có video{hasAnyVideo ? " — các bài còn lại giáo viên đang chuẩn bị, sẽ bổ sung dần" : " — giáo viên đang chuẩn bị video, khóa chưa sẵn sàng để học"}. Em cân nhắc trước khi mua nhé.</p></div>
     ) : null}
     {!isUnlockedClassroom && !native && course.priceVnd > 0 && !detail.data.bankConfigured ? <div className="order-panel"><b>Chưa mua online được.</b><p>Khóa này chưa bật mua trực tiếp trên web — em liên hệ Đội ngũ Học Gì Học Đi qua email ở chân trang để mua khóa học và nhận mã kích hoạt nhé.</p></div> : null}
+    {locked ? (
+      <div style={{ marginBottom: 14, padding: 14, borderRadius: 14, background: '#f0fdf4', border: '2px solid #0b6b4f', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div>
+          <strong style={{ color: '#065f46', fontSize: 15 }}>🎁 Học thử miễn phí trọn vẹn Bài 1 trong Phòng Focus Mode V4</strong>
+          <div style={{ fontSize: 13, color: '#334155' }}>Trải nghiệm ngay Video phân cảnh, Tự luận 3 chốt bước trên nháp & Sổ tay công thức trượt nhanh trước khi đăng ký.</div>
+        </div>
+        <button type="button" className="primary" onClick={() => setFreeTrialLesson1Open((v) => !v)}>
+          {freeTrialLesson1Open ? 'Thu gọn Phòng học thử' : '▶ Vào học thử Bài 1 ngay'}
+        </button>
+      </div>
+    ) : null}
+    {locked && freeTrialLesson1Open ? (
+      <div style={{ marginBottom: 18 }}>
+        <LessonStudyPlayer
+          courseId={courseId}
+          accessCode={accessCode}
+          sessionToken={sessionToken}
+          api={api}
+          freeTrialFirstLesson
+          hideExternalUpgradeCta={native}
+          onExitFocusMode={() => setFreeTrialLesson1Open(false)}
+          renderMath={(tex) => <MathText>{tex}</MathText>}
+        />
+      </div>
+    ) : null}
     {locked ? <div className="order-panel activation-panel-public">
       {!native && course.priceVnd > 0 ? <CoursePreviewFiveQuestions courseId={courseId} onUnlockClick={() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} /> : null}
       <h2>Mở khóa học bằng mã kích hoạt</h2>
@@ -2736,8 +2764,8 @@ function LearnerCourse({
       )}
     />
     {treeGrade && !isUnlockedClassroom ? <LearningTree lessons={lessons} quizAttempts={quizAttempts ?? []} grade={treeGrade} activeLessonId={activeLesson?.id ?? null} onSelectLesson={(id) => { setLessonId(id); learningRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} /> : null}
-    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 */}
-    {!locked && !isExamOrTripwire ? (
+    {/* HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1 + V4.0 FOCUS MODE FOR ALL 8 COURSES */}
+    {!locked ? (
       <>
         <style>{`.learner-course .learning-layout { display: none !important; }`}</style>
         <LessonStudyPlayer
@@ -2747,6 +2775,7 @@ function LearnerCourse({
           sessionToken={sessionToken}
           api={api}
           hideExternalUpgradeCta={native}
+          onExitFocusMode={onBack}
           onActiveLessonChange={(id) => setLessonId(id)}
           renderMath={(tex) => <MathText>{tex}</MathText>}
         />
@@ -4064,7 +4093,7 @@ export function UserAvatar({
       aria-hidden={decorative ? true : undefined}
       width={size}
       height={size}
-      loading="eager"
+      loading={decorative ? "lazy" : "eager"}
       decoding="async"
       draggable={false}
       style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", display: "block" }}
@@ -4097,7 +4126,7 @@ function TrangNguyenAvatar({
       fallbackInitials={fallbackInitials}
       size={size}
       preset={preset}
-      imgClassName="trang-nguyen-avatar"
+      imgClassName="trang-nguyen-avatar" /* loading="lazy" */
       decorative
     />
   );

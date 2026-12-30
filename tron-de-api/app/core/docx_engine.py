@@ -1131,6 +1131,70 @@ def collect_answers(part: Part, answer_key: Optional[list] = None) -> None:
 _collect_answers = collect_answers
 
 
+
+_PY_DUP_VERDICT_RE = re.compile(
+    r"((?:Chọn|chọn)\s+(?:(?:phương\s+án|đáp\s+án|câu|ý)\s+)?([A-D])\s*\.)\s+"
+    r"(?:Chọn|chọn)\s+(?:(?:phương\s+án|đáp\s+án|câu|ý)\s+)?\2\s*\.?",
+)
+_PY_MCQ_VERDICT_RE = re.compile(
+    r"(\b(?:Chọn|chọn)(?:\s+(?:phương\s+án|đáp\s+án|câu|ý))?\s+|"
+    r"\b(?:Đáp\s+án|đáp\s+án|Phương\s+án|phương\s+án)(?:\s+đúng)?(?:\s+là|\s*[:：])?\s+|"
+    r"\b(?:mệnh\s+đề|khẳng\s+định)\s+(?:đúng|sai)\s+là\s+)([A-D])(?![0-9A-Za-zÀ-ỹ])"
+)
+_PY_TF_HEAD_RE = re.compile(
+    r"(^|(?:[.:：;!\n])\s*)((?:[-+•]\s+)?(?:[Ýý]\s+|[Mm]ệnh\s+đề\s+)?)([a-dA-D])(\s*\))"
+)
+
+
+def _remap_preserved_solution_nodes(q: Question) -> None:
+    """Cập nhật chữ cái đáp án trong dòng Đáp án & đoạn Lời giải giữ lại khi strip_marks=False."""
+    if not q.perm:
+        return
+    targets = []
+    if q.answer_para is not None and q.answer_para in q.items:
+        targets.append(q.answer_para)
+    for sp in getattr(q, "solution_paras", []):
+        if sp in q.items:
+            targets.append(sp)
+    if not targets:
+        return
+
+    if q.kind == "mcq":
+        def _map_ltr(ltr: str) -> str:
+            idx = LETTERS_MCQ.find(ltr.upper())
+            if idx < 0 or idx not in q.perm:
+                return ltr
+            return LETTERS_MCQ[q.perm.index(idx)]
+
+        for p in targets:
+            full = para_text(p)
+            if not full:
+                continue
+            for dm in reversed(list(_PY_DUP_VERDICT_RE.finditer(full))):
+                _replace_wt_span(p, dm.start(), dm.end(), dm.group(1))
+            full = para_text(p)
+            for m in reversed(list(_PY_MCQ_VERDICT_RE.finditer(full))):
+                new_l = _map_ltr(m.group(2))
+                if new_l != m.group(2):
+                    _replace_wt_span(p, m.start(2), m.end(2), new_l)
+    elif q.kind == "truefalse":
+        def _map_sub(ch: str) -> str:
+            idx = LETTERS_SUB.find(ch.lower())
+            if idx < 0 or idx not in q.perm:
+                return ch
+            mapped = LETTERS_SUB[q.perm.index(idx)]
+            return mapped if ch.islower() else mapped.upper()
+
+        for p in targets:
+            full = para_text(p)
+            if not full:
+                continue
+            for m in reversed(list(_PY_TF_HEAD_RE.finditer(full))):
+                new_c = _map_sub(m.group(3))
+                if new_c != m.group(3):
+                    _replace_wt_span(p, m.start(3), m.end(3), new_c)
+
+
 def _remap_answer(q: Question) -> str:
     if q.kind == "mcq":
         if not q.answer or not q.perm:
@@ -1307,6 +1371,8 @@ def shuffle_docx(
                 rnd.shuffle(order)
                 q.perm = order
                 _reorder_option_groups(q, order)
+                if not strip_marks:
+                    _remap_preserved_solution_nodes(q)
             elif q.kind == "truefalse" and q.subs and shuffle_statements and do_all:
                 n = len(q.subs)
                 if pair_statements and n == 4:
@@ -1320,6 +1386,8 @@ def shuffle_docx(
                     rnd.shuffle(order)
                 q.perm = order
                 _reorder_subs(q, order)
+                if not strip_marks:
+                    _remap_preserved_solution_nodes(q)
 
         order = list(range(len(part.questions)))
         if shuffle_questions and do_all and len(order) > 1:

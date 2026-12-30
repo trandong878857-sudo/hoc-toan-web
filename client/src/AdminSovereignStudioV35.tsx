@@ -7,6 +7,7 @@ import {
   type CheckoutUiClientV36,
 } from "./CheckoutSepayV34";
 import { toast } from "./Toast";
+import { AdminTab4CurriculumStudioV4, AdminTab8RosterAndErrorInboxV4 } from "./AdminClassroomV4Panels";
 import { useEscapeDismiss } from "./useEscapeDismiss";
 
 const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")}đ`;
@@ -1889,7 +1890,15 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
 
       {/* ==================== TAB 4: BÀI GIẢNG PHÒNG HỌC 4 BƯỚC (SGK & SBT 10-11-12) ==================== */}
       {tab === "lessons" && !bootQuery.isPending && !bootQuery.isError ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <AdminTab4CurriculumStudioV4
+            courses={(bootQuery.data?.courses ?? []).map((c) => ({
+              id: c.id,
+              title: c.title,
+              grade: c.grade,
+              productKind: c.productKind,
+            }))}
+          />
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13.5 }}>
               <b>Chọn Khóa bài giảng 2 tầng:</b>
@@ -2695,6 +2704,7 @@ export function AdminSovereignStudioV35({ initialTab = "payment_sepay", onOpenLe
       {/* ==================== TAB 8: CẤP QUYỀN HỌC VIÊN · ĐƠN HÀNG · VOUCHER & PHỄU ==================== */}
       {tab === "orders" && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <AdminTab8RosterAndErrorInboxV4 courses={(bootQuery.data?.courses ?? []).map((c) => ({ id: c.id, title: c.title }))} />
           <div
             style={{
               padding: 16,

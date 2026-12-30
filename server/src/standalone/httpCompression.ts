@@ -64,7 +64,7 @@ export async function compressJsonResponseIfAccepted(req: Request, res: Response
   if (!existingVary || !existingVary.toLowerCase().includes("accept-encoding")) {
     outHeaders.set("vary", existingVary ? `${existingVary}, Accept-Encoding` : "Accept-Encoding");
   }
-  return new Response(new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength), {
+  return new Response(new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength) as any, {
     status: res.status,
     statusText: res.statusText,
     headers: outHeaders,

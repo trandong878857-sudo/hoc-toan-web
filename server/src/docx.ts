@@ -752,9 +752,14 @@ function buildQuickAnswerGridXml(section: WordSection): string {
     const bodyRows = rows
       .map((r, idx) => {
         const chars: string[] = [];
-        for (const ch of (r.answerText || "").toUpperCase()) {
-          if (ch === "Đ" || ch === "D") chars.push("Đúng");
-          else if (ch === "S") chars.push("Sai");
+        // Gỡ nhãn ý 'a)', 'b)', 'c)', 'd)' trước khi bóc Đ/S để ký tự 'd)' không bị nhận nhầm là 'D' -> 'Đúng'!
+        const cleanedAns = (r.answerText || "").replace(/(?:^|[\s,;])([a-dA-D])\s*[).:-]\s*/g, " ");
+        const tokenRe = /đúng|dung|sai|[đds]/gi;
+        for (const m of cleanedAns.matchAll(tokenRe)) {
+          const tok = (m[0] || "").toUpperCase();
+          if (tok.startsWith("S")) chars.push("Sai");
+          else if (tok.startsWith("Đ") || tok.startsWith("D")) chars.push("Đúng");
+          if (chars.length === 4) break;
         }
         while (chars.length < 4) chars.push("-");
         return `<w:tr>${[`Câu ${idx + 1}`, chars[0], chars[1], chars[2], chars[3]]

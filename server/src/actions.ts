@@ -322,6 +322,7 @@ import {
   type WordFormulaFormat,
   type WordSection,
 } from "./docx";
+import { dedupeExplanationVerdict, remapMcqExplanation, remapTrueFalseExplanation as remapTrueFalseExplanationShared } from "./examShuffleRemap";
 import { buildZipBuffer } from "./texShuffler";
 import { compileTikzBlocksToPngMap } from "./tikzCompile";
 import { buildTikzFigureTex, isSafeTikzCode, tikzImageKey } from "./tikzImage";
@@ -360,6 +361,15 @@ import {
   shouldEnrichFormulaSummary,
 } from "./adaptive/formulaService";
 import { courseHasFourStepContent, createLessonStudyPlayerActions, type SqliteDbLike } from "./lessonStudyPlayerService";
+import {
+  ensureClassroomV4SchemaAndSeed,
+  evaluateScaffoldEssayStepV4,
+  generateDynamicScaffoldEssayBySeedV4,
+  getClassroomTwoZoneLobbyV4,
+  getCourseV4StudyPayload,
+  reportQuestionErrorV4,
+  toggleStudentChuyenDePrefV4,
+} from "./classroomV4Service";
 import { computeEffectiveOrderStatus, getOrderExpiredAtMapDb, normalizeCertaintyLevel } from "./sepayV34Extensions";
 import { DigitalSatExamService } from "./digitalSatExamService"; // HOCGIHOCDI_LESSON_PLAYER_4STEPS_V1
 import {
@@ -3855,49 +3865,34 @@ function displayedAnswer(row: ExamRowFull): string {
 // kể cả "**Chọn X.**" kèm \vspace phía sau), và chỉ đổi khi chữ cái đó
 // đúng là đáp án gốc — để không đụng các chữ cái chỉ điểm/hình trong
 // lời giải. Chỉ sửa bản trả về, không đụng dữ liệu gốc.
-function remapExplanationVerdict(explanation: string, originalLetter: string, mappedLetter: string): string {
-  if (!explanation || !originalLetter || !mappedLetter || originalLetter === mappedLetter) return explanation;
-  const verdict = /(chọn|mệnh đề đúng là|đáp án đúng là|đáp án là|phương án đúng là|phương án là)\s+([A-D])(?![A-Za-z0-9])/gi;
-  const reverse = /([A-D])\s+là đáp án đúng(?![A-Za-z0-9])/gi;
-  let bestAt = -1;
-  let bestLetter = "";
-  const scan = (pattern: RegExp, letterGroup: number, atOf: (match: RegExpExecArray) => number) => {
-    pattern.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(explanation)) !== null) {
-      const letter = match[letterGroup] ?? "";
-      const at = atOf(match);
-      if (letter && at > bestAt) { bestAt = at; bestLetter = letter; }
-    }
-  };
-  scan(verdict, 2, (match) => match.index + match[0].length - 1);
-  scan(reverse, 1, (match) => match.index);
-  if (bestAt < 0 || bestLetter.toUpperCase() !== originalLetter.toUpperCase()) return explanation;
-  return explanation.slice(0, bestAt) + mappedLetter + explanation.slice(bestAt + 1);
+function remapExplanationVerdict(
+  explanation: string,
+  originalLetter: string,
+  mappedLetter: string,
+  order?: number[],
+): string {
+  return remapMcqExplanation(explanation, originalLetter, mappedLetter, order);
 }
 
-// Đổi nhãn ý a)/b)/c)/d) trong lời giải Đúng/Sai theo thứ tự ý ĐÃ XÁO.
-// Lời giải Đ/S trong ngân hàng ghi verdict theo từng ý gốc ("a) Đúng.
-// b) Sai — ...") nhưng các ý đã bị xáo theo cặp khi sinh đề/link thi nên
-// nhãn gốc không còn khớp ý hiển thị. Chỉ đổi khi đủ cả 4 nhãn a–d ở đầu
-// câu (đầu chuỗi hoặc sau dấu chấm/xuống dòng) — gặp dạng khác thì giữ
-// nguyên để khỏi làm hỏng lời giải.
 function remapTrueFalseExplanation(explanation: string, order: number[]): string {
-  if (!explanation || order.length !== 4) return explanation;
-  const labels = ["a", "b", "c", "d"];
-  const displayLetter = (originalIndex: number): string => {
-    const displayIndex = order.indexOf(originalIndex);
-    return labels[displayIndex >= 0 ? displayIndex : originalIndex] ?? labels[originalIndex] ?? "";
-  };
-  const found = new Set<number>();
-  const relabeled = explanation.replace(/(^|[.\n]\s+)([a-dA-D])\)/g, (whole, head, letter: string) => {
-    const originalIndex = labels.indexOf(letter.toLowerCase());
-    if (originalIndex < 0) return whole;
-    found.add(originalIndex);
-    const mapped = displayLetter(originalIndex);
-    return `${head}${letter === letter.toLowerCase() ? mapped : mapped.toUpperCase()})`;
-  });
-  return found.size === 4 ? relabeled : explanation;
+  return remapTrueFalseExplanationShared(explanation, order);
+}
+
+function displayedExplanation(row: Pick<ExamRowFull, "questionType" | "answerTex" | "explanationTex" | "order">): string {
+  const raw = row.explanationTex ?? "";
+  if (!raw.trim()) return raw;
+  if (row.questionType === "multiple_choice") {
+    const correctIndex = correctOptionIndex(row.answerTex);
+    const mapped = displayedAnswer(row as ExamRowFull);
+    if (correctIndex !== null && /^[A-D]$/.test(mapped)) {
+      return remapExplanationVerdict(raw, OPTION_LETTERS[correctIndex] ?? "", mapped, row.order);
+    }
+    return dedupeExplanationVerdict(raw);
+  }
+  if (row.questionType === "true_false") {
+    return remapTrueFalseExplanation(raw, row.order);
+  }
+  return raw;
 }
 
 // Nạp toàn bộ câu của một đề kèm dữ kiện ngân hàng, đã quy về dạng dùng
@@ -6945,16 +6940,7 @@ function buildExamTex(
       // Lời giải ghi chữ cái đáp án/nhãn ý theo thứ tự gốc — đổi theo
       // thứ tự hiển thị của mã đề này để khỏi mâu thuẫn với đáp án vừa
       // ánh xạ (cùng lỗi như khi nộp bài online, chỉ khác là ở bản in).
-      let shownExplanation = row.explanationTex;
-      if (includeAnswers && shownExplanation) {
-        if (row.questionType === "multiple_choice") {
-          const correctIndex = correctOptionIndex(row.answerTex);
-          const mapped = displayedAnswer(row);
-          if (correctIndex !== null && /^[A-D]$/.test(mapped)) shownExplanation = remapExplanationVerdict(shownExplanation, OPTION_LETTERS[correctIndex] ?? "", mapped);
-        } else if (row.questionType === "true_false") {
-          shownExplanation = remapTrueFalseExplanation(shownExplanation, row.order);
-        }
-      }
+      const shownExplanation = includeAnswers ? displayedExplanation(row) : row.explanationTex;
       const solution = includeAnswers ? `\n\\textbf{Đáp án:} ${texSafe(displayedAnswer(row))}${shownExplanation ? `\\\\\n\\textbf{Lời giải:} ${texSafe(shownExplanation)}` : ""}` : "";
       return `\\item ${texSafe(row.promptTex)}${choices}${solution}`;
     }).join("\n\n");
@@ -7446,7 +7432,7 @@ function gradeShareRow(row: ExamRowFull, order: number[], value: string): ShareA
         const mapped = OPTION_LETTERS[answerDisplayIndex >= 0 ? answerDisplayIndex : correctIndex];
         if (mapped) {
           displayAnswer = mapped;
-          displayExplanation = remapExplanationVerdict(displayExplanation, OPTION_LETTERS[correctIndex] ?? "", mapped);
+          displayExplanation = remapExplanationVerdict(displayExplanation, OPTION_LETTERS[correctIndex] ?? "", mapped, order);
         }
       }
     } else {
@@ -17640,7 +17626,7 @@ export const Actions = {
                 promptTex: row.promptTex,
                 shownOptions: displayedOptions(row),
                 answerText: displayedAnswer(row),
-                explanationTex: row.explanationTex,
+                explanationTex: args.includeAnswers ? displayedExplanation(row) : row.explanationTex,
               })),
             }));
             const tikzSources: string[] = [];
@@ -17919,7 +17905,7 @@ export const Actions = {
                 // Lời giải kết bằng chữ cái đáp án theo thứ tự gốc — đổi
                 // theo thứ tự hiển thị để khỏi mâu thuẫn với đáp án vừa
                 // ánh xạ (chỉ sửa bản trả về, không đụng dữ liệu gốc).
-                displayExplanation = remapExplanationVerdict(displayExplanation, OPTION_LETTERS[correctIndex] ?? "", mapped);
+                displayExplanation = remapExplanationVerdict(displayExplanation, OPTION_LETTERS[correctIndex] ?? "", mapped, order);
               }
             }
           } else {
@@ -18127,7 +18113,7 @@ export const Actions = {
           promptTex: row.promptTex,
           shownOptions: displayedOptions(row),
           answerText: displayedAnswer(row),
-          explanationTex: row.explanationTex,
+          explanationTex: args.includeAnswers ? displayedExplanation(row) : row.explanationTex,
         })),
       }));
       const org = await resolveHeaderOrg(ctx, acting);
@@ -33676,6 +33662,239 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     },
   }),
 
+
+  getClassroomLobbyV4: defineAction({
+    description: "Lấy dữ liệu Sảnh Trên lớp 2 Vùng V4.0 (Vùng 1 khóa đang học mở sẵn + Vùng 2 khám phá các khóa còn lại, ưu đãi học viên cũ & chế độ Store-Safe).",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite.");
+      let studentId: number | null = null;
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          studentId = stu.id;
+        } catch {
+          studentId = null;
+        }
+      }
+      const enrolledCourseIds = Array.isArray((args as any)?.enrolledCourseIds)
+        ? (args as any).enrolledCourseIds.map((n: any) => Number(n))
+        : [];
+      return getClassroomTwoZoneLobbyV4(rawDb, { studentId, enrolledCourseIds });
+    },
+  }),
+
+  toggleCourseChuyenDeV4: defineAction({
+    description: "Bật/tắt công tắc 'Lớp em có học Chuyên đề học tập trên trường' để tự động loại trừ 3 Chuyên đề khỏi mẫu số % tiến độ cho học sinh không học.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite.");
+      let studentKey = "guest";
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          studentKey = `stu:${stu.id}`;
+        } catch {}
+      }
+      return toggleStudentChuyenDePrefV4(rawDb, {
+        studentKey,
+        courseId: Number((args as any)?.courseId ?? 0),
+        includeChuyenDe: Boolean((args as any)?.includeChuyenDe),
+      });
+    },
+  }),
+
+  getDynamicEssayTwinV4: defineAction({
+    description: "Sinh động đề bài & khung 3 chốt bước tự luận Đổi số 1–1 theo seed (0đ API, 0 rác bộ nhớ).",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(_ctx, args) {
+      const templateCode = String((args as any)?.templateCode ?? "TPL_G12_CUBIC_EXTREMA");
+      const seed = Number((args as any)?.seed ?? 1);
+      return generateDynamicScaffoldEssayBySeedV4(templateCode, seed);
+    },
+  }),
+
+  submitEssayScaffoldStepV4: defineAction({
+    description: "Chấm từng bước trong Khung 3 Chốt Bước tự luận bằng biểu thức Toán trong code (0đ API); sai bước nào chỉ mở gợi ý bước đó.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      const templateCode = String((args as any)?.templateCode ?? "TPL_G12_CUBIC_EXTREMA");
+      const seed = Math.max(1, Math.trunc(Number((args as any)?.seed ?? 1)));
+      const rawStep = Number((args as any)?.stepIndex ?? 1);
+      const stepIndex: 1 | 2 | 3 = rawStep === 3 ? 3 : rawStep === 2 ? 2 : 1;
+      const studentInput = String((args as any)?.studentInput ?? "");
+      const res = evaluateScaffoldEssayStepV4({
+        templateCode,
+        seed,
+        stepIndex,
+        studentInput,
+      });
+
+      if (rawDb) {
+        ensureClassroomV4SchemaAndSeed(rawDb);
+        let studentKey = "guest";
+        if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+          try {
+            const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+            studentKey = `stu:${stu.id}`;
+          } catch {}
+        }
+        const courseId = Number((args as any)?.courseId ?? 0);
+        const lessonId = Number((args as any)?.lessonId ?? 0);
+        const prev = rawDb
+          .prepare(
+            "SELECT * FROM student_essay_step_attempts_v4 WHERE student_key = ? AND course_id = ? AND lesson_id = ? AND template_code = ? AND seed = ? LIMIT 1",
+          )
+          .get(studentKey, courseId, lessonId, templateCode, seed);
+        const s1 = stepIndex === 1 ? (res.passed ? 1 : Number(prev?.step1_passed ?? 0)) : Number(prev?.step1_passed ?? 0);
+        const s2 = stepIndex === 2 ? (res.passed ? 1 : Number(prev?.step2_passed ?? 0)) : Number(prev?.step2_passed ?? 0);
+        const s3 = stepIndex === 3 ? (res.passed ? 1 : Number(prev?.step3_passed ?? 0)) : Number(prev?.step3_passed ?? 0);
+        const completed = s1 === 1 && s2 === 1 && s3 === 1 ? 1 : 0;
+        rawDb
+          .prepare(`
+            INSERT INTO student_essay_step_attempts_v4 (
+              student_key, course_id, lesson_id, template_code, seed,
+              step1_passed, step2_passed, step3_passed, completed, attempts_count, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT(student_key, course_id, lesson_id, template_code, seed) DO UPDATE SET
+              step1_passed = excluded.step1_passed,
+              step2_passed = excluded.step2_passed,
+              step3_passed = excluded.step3_passed,
+              completed = excluded.completed,
+              attempts_count = student_essay_step_attempts_v4.attempts_count + 1,
+              updated_at = excluded.updated_at
+          `)
+          .run(studentKey, courseId, lessonId, templateCode, seed, s1, s2, s3, completed, Date.now());
+        return {
+          ...res,
+          step1Passed: s1 === 1,
+          step2Passed: s2 === 1,
+          step3Passed: s3 === 1,
+          allStepsCompleted: completed === 1,
+        };
+      }
+
+      return {
+        ...res,
+        step1Passed: stepIndex === 1 ? res.passed : false,
+        step2Passed: stepIndex === 2 ? res.passed : false,
+        step3Passed: stepIndex === 3 ? res.passed : false,
+        allStepsCompleted: false,
+      };
+    },
+  }),
+
+  reportQuestionErrorV4: defineAction({
+    description: "Học sinh bấm nút 'Báo đề/đáp án sai' ngay trên thẻ câu hỏi trong Phòng học Focus Mode, đẩy thẳng về Hộp thư Admin Studio Tab 8.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite.");
+      let studentId: number | null = null;
+      let studentEmail = "";
+      if ((args as any)?.sessionToken || (args as any)?.accessCode) {
+        try {
+          const stu = await studentByCreds(ctx, { sessionToken: (args as any)?.sessionToken, accessCode: (args as any)?.accessCode });
+          studentId = stu.id;
+          studentEmail = stu.email ?? "";
+        } catch {}
+      }
+      return reportQuestionErrorV4(rawDb, {
+        ...(args as any),
+        studentId,
+        studentEmail,
+      });
+    },
+  }),
+
+  getFormulaHandbookDrawerV4: defineAction({
+    description: "Lấy dữ liệu Sổ tay Công thức 48 trang (12 Chủ đề chuẩn KNTT) theo ngữ cảnh bài học đang mở.",
+    request: z.record(z.string(), z.any()),
+    response: z.any(),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite.");
+      return getCourseV4StudyPayload(rawDb, {
+        courseId: Number((args as any)?.courseId ?? 0),
+        lessonId: (args as any)?.lessonId ? Number((args as any).lessonId) : null,
+      });
+    },
+  }),
+
+  claimPaidOrderByBackupCodeV4: defineAction({
+    description: "Dự phòng khi phụ huynh ghi nhầm email lúc chuyển khoản: học sinh nhập Mã đơn đã thanh toán (orderCode) để gắn khóa học về đúng tài khoản đang đăng nhập.",
+    request: z.object({ orderCode: z.string().trim().min(4).max(40), ...studentCredsInput }),
+    response: z.any(),
+    async handler(ctx, args) {
+      const stu = await studentByCreds(ctx, args);
+      const db = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = db.$client ?? db.session?.client;
+      if (!rawDb) throw new Error("Không truy cập được kết nối SQLite.");
+      const cleanCode = args.orderCode.trim().toUpperCase().replace(/^#/, "");
+      const hasShowroomOrders = rawDb
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='showroom_orders' LIMIT 1")
+        .get();
+      if (!hasShowroomOrders) {
+        throw new Error("Không tìm thấy đơn hàng với mã này.");
+      }
+      const ord = rawDb
+        .prepare("SELECT * FROM showroom_orders WHERE UPPER(order_code) = ? LIMIT 1")
+        .get(cleanCode);
+      if (!ord) {
+        throw new Error("Mã đơn không tồn tại — em kiểm tra lại mã đơn trong biên lai chuyển khoản nhé.");
+      }
+      if (String(ord.status ?? "") !== "paid") {
+        throw new Error("Đơn hàng này chưa được ghi nhận thanh toán thành công.");
+      }
+      const cid = Number(ord.course_id ?? 0);
+      if (cid <= 0) {
+        throw new Error("Mã đơn này là gói Combo nhiều khóa — vui lòng đăng nhập bằng email trên biên lai hoặc nhắn Admin chuyển hộ.");
+      }
+      // Nếu chính học sinh này đã mở khóa rồi thì báo thành công luôn
+      const already = rawDb
+        .prepare("SELECT 1 FROM course_enrollments WHERE student_id = ? AND course_id = ? LIMIT 1")
+        .get(stu.id, cid);
+      if (!already) {
+        // Chỉ cho phép nhận dự phòng nếu tài khoản email cũ chưa phát sinh tiến độ học thực tế để chống chia sẻ mã đơn trái phép
+        const origEmail = String(ord.learner_email ?? "").trim().toLowerCase();
+        if (origEmail && origEmail !== (stu.email ?? "").trim().toLowerCase()) {
+          const origStu = rawDb
+            .prepare("SELECT id FROM students WHERE LOWER(email) = ? LIMIT 1")
+            .get(origEmail);
+          if (origStu?.id) {
+            const origProg = rawDb
+              .prepare("SELECT COUNT(*) AS cnt FROM student_lesson_step_progress WHERE student_key = ? AND course_id = ? AND lesson_completed = 1")
+              .get(`stu:${origStu.id}`, cid);
+            if (Number(origProg?.cnt ?? 0) > 0) {
+              throw new Error("Mã đơn này đã được kích hoạt và đang học trên email đã đăng ký ban đầu.");
+            }
+          }
+        }
+        rawDb
+          .prepare("INSERT OR IGNORE INTO course_enrollments (course_id, student_id, created_at) VALUES (?, ?, ?)")
+          .run(cid, stu.id, Date.now());
+      }
+      const cRow = rawDb.prepare("SELECT title FROM courses WHERE id = ? LIMIT 1").get(cid);
+      return {
+        ok: true,
+        courseId: cid,
+        courseTitle: String(cRow?.title ?? "Khóa học đã mua"),
+      };
+    },
+  }),
 
   startOrResumeSatAttempt: defineAction({ description: "Bắt đầu/khôi phục phòng thi Digital SAT Bluebook 2 module.", request: z.object({ examId: z.number().int().positive(), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).startOrResumeSatAttempt(stu.id,args.examId,{ isOwner: ctx.viewer?.isOwner === true }); } }),
   saveSatModuleDraft: defineAction({ description: "Lưu nháp module Digital SAT.", request: z.object({ attemptId: z.number().int().positive(), moduleIndex: z.union([z.literal(1),z.literal(2)]), draftMap: z.record(z.string(),z.any()).default({}), ...studentCredsInput }), response: z.any(), async handler(ctx,args){ const stu=await studentByCreds(ctx,args); return digitalSatService(ctx).saveModuleDraft(stu.id,args.attemptId,args.moduleIndex,args.draftMap); } }),

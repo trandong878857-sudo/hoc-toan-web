@@ -1,3 +1,8 @@
+import {
+  ensureClassroomV4SchemaAndSeed,
+  getCourseV4StudyPayload,
+  resolveEffectiveStudyCourseIdV4,
+} from "./classroomV4Service";
 /**
  * lessonStudyPlayerService.ts
  * Phòng học 4 bước (Lesson Study Player) — Backend Service cho hoc-toan-web
@@ -1683,12 +1688,35 @@ export function createLessonStudyPlayerActions(
       ownerPreview?: boolean;
       resolvedStudentId?: number | null;
       tripwireAccessGranted?: boolean;
+      freeTrialFirstLesson?: boolean;
     }) {
       boot();
-      const courseId = Number(input.courseId ?? 0);
+      ensureClassroomV4SchemaAndSeed(db);
+      const rawRequestedCourseId = Number(input.courseId ?? 0);
       const tier: LessonTier = input.tier === "sbt" ? "sbt" : "sgk";
       const auth = resolveLearnerAuth(db, input);
-      const enrollInfo = resolveCourseEnrollmentTier(db, courseId, auth);
+      const rawEnrollInfo = resolveCourseEnrollmentTier(db, rawRequestedCourseId, auth);
+      const tripwireResolution = resolveEffectiveStudyCourseIdV4(
+        db,
+        rawRequestedCourseId,
+        auth.studentId,
+      );
+      const courseId = tripwireResolution.effectiveCourseId;
+      const targetEnrollInfo =
+        courseId !== rawRequestedCourseId
+          ? resolveCourseEnrollmentTier(db, courseId, {
+              ...auth,
+              tripwireAccessGranted:
+                auth.tripwireAccessGranted || (!rawEnrollInfo.locked && rawEnrollInfo.enrolled),
+            })
+          : rawEnrollInfo;
+      const isFreeTrialFirstLesson = Boolean((input as any)?.freeTrialFirstLesson);
+      const enrollInfo =
+        !rawEnrollInfo.locked && rawEnrollInfo.enrolled
+          ? { ...targetEnrollInfo, locked: false, enrolled: true }
+          : isFreeTrialFirstLesson
+            ? { ...targetEnrollInfo, locked: false, enrolled: false }
+            : targetEnrollInfo;
 
       if (enrollInfo.locked) {
         return {
@@ -2040,9 +2068,24 @@ export function createLessonStudyPlayerActions(
           masteryPct: mastery.masteryPct,
           passThresholdPct: 70,
           lessonCompleted: mastery.lessonCompleted,
-          nextLesson,
+          nextLesson: isFreeTrialFirstLesson ? null : nextLesson,
         },
-        syllabus: syllabusItems,
+        syllabus: isFreeTrialFirstLesson ? syllabusItems.slice(0, 1) : syllabusItems,
+        isFreeTrialFirstLesson,
+        redirectedFromTripwire: tripwireResolution.redirectedFromTripwire,
+        requestedCourseId: rawRequestedCourseId,
+        effectiveCourseId: courseId,
+        v4: getCourseV4StudyPayload(db, {
+          courseId,
+          lessonId: resolvedLessonId,
+          lessonTitle: String(
+            ctx.activeCourseLesson?.title ??
+              ctx.studyAsset?.lesson_title ??
+              ctx.bankLesson?.title ??
+              "",
+          ),
+          studentKey: auth.studentKey,
+        }),
       };
     },
 

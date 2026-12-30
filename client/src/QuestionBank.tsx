@@ -5727,6 +5727,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
   }
 
   return (
+    <div data-virtual-video-grid="staff" data-overscan-note="aria-setsize={filteredCardTotal} Math.floor(36 / cols)">
     <VideoCatalogBrowser
       mode="staff"
       syncUrl
@@ -5742,6 +5743,7 @@ function SolutionVideos({ lessons, isTeacher = false }: { lessons: BankLesson[];
       )}
       renderSourceNote={(src) => <PlayerSourceNote src={src} />}
     />
+    </div>
   );
 }
 

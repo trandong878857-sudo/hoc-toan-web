@@ -505,8 +505,12 @@ export async function sendShowroomReceiptEmail(opts: {
   tierLabel?: string;
   partnerEmail?: string;
   tripwireCreditEarnedVnd?: number;
+  courseId?: number;
 }): Promise<{ ok: boolean; error?: string }> {
   const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
+  const magicRoomUrl = opts.courseId
+    ? `${siteUrl}/?classroomCourseId=${opts.courseId}&email=${encodeURIComponent(opts.email)}&order=${encodeURIComponent(opts.orderCode)}`
+    : `${siteUrl}/?email=${encodeURIComponent(opts.email)}&order=${encodeURIComponent(opts.orderCode)}`;
   const moneyStr = `${opts.amountVnd.toLocaleString("vi-VN")} đ`;
   const subject = `Biên lai mở khóa: ${opts.itemTitle} (#${opts.orderCode}) — Học Gì Học Đi`;
   const extraNote = opts.tripwireCreditEarnedVnd
@@ -519,7 +523,8 @@ export async function sendShowroomReceiptEmail(opts: {
     `Học Gì Học Đi xác nhận đã nhận thanh toán ${moneyStr} cho mã đơn ${opts.orderCode}.\n` +
     `Sản phẩm đã kích hoạt tự động: ${opts.itemTitle}${opts.tierLabel ? ` (${opts.tierLabel})` : ""}.\n` +
     extraNote +
-    `\nTruy cập vào học ngay bằng email ${opts.email} tại: ${siteUrl}\n\n` +
+    `\nVào thẳng phòng học 1 chạm (đã tự mở khóa cho email ${opts.email}): ${magicRoomUrl}\n` +
+    `Mã đơn dự phòng (nhập trong mục Trên lớp nếu phụ huynh lỡ ghi nhầm email): ${opts.orderCode}\n\n` +
     `Chúc em ôn luyện chắc tay và bứt phá điểm số!\nĐội ngũ Học Gì Học Đi`;
   const html =
     `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.55;color:#111827;">` +
@@ -533,7 +538,7 @@ export async function sendShowroomReceiptEmail(opts: {
     (opts.partnerEmail ? `<div><strong>Bạn cùng học đã được mở khóa riêng:</strong> ${escapeHtml(opts.partnerEmail)}</div>` : "") +
     (opts.tripwireCreditEarnedVnd ? `<div style="margin-top:8px;color:#047857;"><strong>Ưu đãi 7 ngày:</strong> Ví nâng cấp của em đã có sẵn <strong>${opts.tripwireCreditEarnedVnd.toLocaleString("vi-VN")} đ</strong> để trừ thẳng khi mở Gói 10+10 Đề hoặc Khóa học!</div>` : "") +
     `</div>` +
-    `<p><a href="${escapeHtml(siteUrl)}" style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
+    `<p><a href="${escapeHtml(magicRoomUrl)}" style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
     `<p style="font-size:13px;color:#64748b;">Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này (hotro@hocgihocdi.online).</p>` +
     `</div>`;
   return deliverMail({ to: opts.email, subject, text, html, logLabel: `bien lai showroom ${opts.orderCode} cho ${opts.email}` });

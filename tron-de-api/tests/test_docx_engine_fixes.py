@@ -223,5 +223,52 @@ class TestDocxEngineFixes(unittest.TestCase):
         self.assertEqual([q.answer for q in parts[0].questions], ["A", "B", "C"])
 
 
+    def test_shuffled_loigiai_remapped_when_preserved(self):
+        doc = Document()
+        doc.add_paragraph("PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.")
+        doc.add_paragraph("Câu 1. Cho tam giác ABC vuông tại A. Giá trị x là:")
+        p1 = doc.add_paragraph()
+        p1.add_run("A. 1\tB. 2\tC. 3\t")
+        rc = p1.add_run("D. 4")
+        rc.underline = True
+        doc.add_paragraph("Lời giải: Trong tam giác ABC vuông tại A, loại phương án A. Chọn D. Chọn D.")
+
+        doc.add_paragraph("PHẦN II. Câu trắc nghiệm đúng sai.")
+        doc.add_paragraph("Câu 1. Xét hàm số f(x):")
+        pa = doc.add_paragraph(); ra = pa.add_run("a) Ý gốc a đúng"); ra.underline = True
+        doc.add_paragraph("b) Ý gốc b sai")
+        pc = doc.add_paragraph(); rc2 = pc.add_run("c) Ý gốc c đúng"); rc2.underline = True
+        doc.add_paragraph("d) Ý gốc d sai")
+        doc.add_paragraph("Lời giải:\na) Đúng vì ý gốc a.\nb) Sai vì ý gốc b.\nc) Đúng vì ý gốc c.\nd) Sai vì ý gốc d.")
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        raw_bytes = buf.getvalue()
+
+        for code, seed in [("836", 101), ("837", 202), ("838", 303)]:
+            out_bytes, report = shuffle_docx(
+                raw_bytes,
+                exam_code=code,
+                seed=seed,
+                shuffle_questions=True,
+                shuffle_options=True,
+                shuffle_statements=True,
+                strip_marks=False,
+            )
+            vdoc = Document(io.BytesIO(out_bytes))
+            full_text = "\n".join(par.text for par in vdoc.paragraphs)
+            p1_ans = report["parts"][0]["questions"][0]["answer"]
+            self.assertIn(f"Chọn {p1_ans}.", full_text)
+            self.assertNotIn(f"Chọn {p1_ans}. Chọn {p1_ans}.", full_text)
+            self.assertIn("tam giác ABC vuông tại A", full_text)
+
+            p2_ans = report["parts"][1]["questions"][0]["answer"]
+            tf_flags = [ch for ch in p2_ans if ch in ("Đ", "S")]
+            self.assertEqual(len(tf_flags), 4)
+            for idx, lbl in enumerate(["a", "b", "c", "d"]):
+                expected_word = "Đúng" if tf_flags[idx] == "Đ" else "Sai"
+                self.assertIn(f"{lbl}) {expected_word}", full_text)
+
+
 if __name__ == "__main__":
     unittest.main()

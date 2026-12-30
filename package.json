@@ -36,7 +36,7 @@
     "build:client": "bun ./client/build-standalone.mjs",
     "start": "bun run server/src/standalone/server.ts",
     "owner:reset": "bun run server/src/standalone/owner-reset.ts",
-    "typecheck": "bun ./node_modules/typescript/bin/tsc --noEmit -p client/tsconfig.json && bun ./node_modules/typescript/bin/tsc --noEmit -p server/tsconfig.json",
+    "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json",
     "mathtype": "bun run scripts/mathtype-cli.ts"
   },
   "type": "module"

@@ -1222,6 +1222,20 @@ function encodeSequence(ctx: EncodeContext, children: MmlNode[]): Uint8Array {
           } else {
             innerBytes = encodeSequence(ctx, innerSlice);
           }
+          const openTrim = info.text.trim();
+          const closeTrim = closeInfo.text.trim();
+          const isInvisibleFencePair =
+            (openTrim === "" || openTrim === ".") && (closeTrim === "" || closeTrim === ".");
+          if (isInvisibleFencePair) {
+            out.push(innerBytes);
+            if (closeInfo.scriptWrapper) {
+              const subB = closeInfo.scriptWrapper.sub ? encodeNode(ctx, closeInfo.scriptWrapper.sub) : null;
+              const supB = closeInfo.scriptWrapper.sup ? encodeNode(ctx, closeInfo.scriptWrapper.sup) : null;
+              if (subB || supB) out.push(subsuperscript(subB, supB));
+            }
+            index = end + 1;
+            continue;
+          }
           const fenced = fenceTemplate(info.text, closeInfo.text, innerBytes, isRawPile);
           if (fenced) {
             out.push(fenced);
@@ -2396,4 +2410,447 @@ export function validateMtefV5(buf: Uint8Array): ValidatedMtefSummary {
     pileCount,
     matrixCount,
   };
+}
+
+
+// ── Bộ giải mã MTEF v3 (Equation.3 / CLSID 0002CE02 / LibreOffice WriteAsMathType3) -> LaTeX ──
+const MTEF_V3_CHAR_TO_TEX: Record<number, string> = {
+  0x00b0: "^\\circ ",
+  0x00b1: "\\pm ",
+  0x00b7: "\\cdot ",
+  0x00d7: "\\times ",
+  0x00f7: "\\div ",
+  0x0393: "\\Gamma ", 0x0394: "\\Delta ", 0x0398: "\\Theta ", 0x039b: "\\Lambda ",
+  0x039e: "\\Xi ", 0x03a0: "\\Pi ", 0x03a3: "\\Sigma ", 0x03a5: "\\Upsilon ",
+  0x03a6: "\\Phi ", 0x03a8: "\\Psi ", 0x03a9: "\\Omega ",
+  0x03b1: "\\alpha ", 0x03b2: "\\beta ", 0x03b3: "\\gamma ", 0x03b4: "\\delta ",
+  0x03b5: "\\varepsilon ", 0x03f5: "\\epsilon ", 0x03b6: "\\zeta ", 0x03b7: "\\eta ",
+  0x03b8: "\\theta ", 0x03d1: "\\vartheta ", 0x03b9: "\\iota ", 0x03ba: "\\kappa ",
+  0x03bb: "\\lambda ", 0x03bc: "\\mu ", 0x03bd: "\\nu ", 0x03be: "\\xi ",
+  0x03c0: "\\pi ", 0x03d6: "\\varpi ", 0x03c1: "\\rho ", 0x03c3: "\\sigma ",
+  0x03c2: "\\varsigma ", 0x03c4: "\\tau ", 0x03c5: "\\upsilon ", 0x03c6: "\\varphi ",
+  0x03d5: "\\phi ", 0x03c7: "\\chi ", 0x03c8: "\\psi ", 0x03c9: "\\omega ",
+  0x2026: "\\ldots ", 0x22ef: "\\cdots ", 0x22ee: "\\vdots ", 0x22f1: "\\ddots ",
+  0x2032: "'", 0x2033: "''", 0x2034: "'''",
+  0x2102: "\\mathbb{C}", 0x210d: "\\mathbb{H}", 0x2115: "\\mathbb{N}",
+  0x2119: "\\mathbb{P}", 0x211a: "\\mathbb{Q}", 0x211d: "\\mathbb{R}", 0x2124: "\\mathbb{Z}",
+  0x2190: "\\leftarrow ", 0x2192: "\\to ", 0x2194: "\\leftrightarrow ",
+  0x21d0: "\\Leftarrow ", 0x21d2: "\\Rightarrow ", 0x21d4: "\\Leftrightarrow ",
+  0x21a6: "\\mapsto ",
+  0x2200: "\\forall ", 0x2203: "\\exists ", 0x2205: "\\varnothing ",
+  0x2206: "\\Delta ", 0x2207: "\\nabla ", 0x2208: "\\in ", 0x2209: "\\notin ",
+  0x220b: "\\ni ", 0x220f: "\\prod ", 0x2210: "\\coprod ", 0x2211: "\\sum ",
+  0x2212: "-", 0x2213: "\\mp ", 0x2216: "\\setminus ", 0x2217: "*",
+  0x2218: "\\circ ", 0x221a: "\\surd ", 0x221d: "\\propto ", 0x221e: "\\infty ",
+  0x2220: "\\angle ", 0x2223: "\\mid ", 0x2225: "\\parallel ",
+  0x2227: "\\wedge ", 0x2228: "\\vee ", 0x2229: "\\cap ", 0x222a: "\\cup ",
+  0x222b: "\\int ", 0x222c: "\\iint ", 0x222d: "\\iiint ", 0x222e: "\\oint ",
+  0x2245: "\\cong ", 0x2248: "\\approx ", 0x2260: "\\ne ", 0x2261: "\\equiv ",
+  0x2264: "\\le ", 0x2265: "\\ge ", 0x2282: "\\subset ", 0x2283: "\\supset ",
+  0x2284: "\\not\\subset ", 0x2286: "\\subseteq ", 0x2287: "\\supseteq ",
+  0x2295: "\\oplus ", 0x2297: "\\otimes ", 0x22a5: "\\perp ", 0x22c5: "\\cdot ",
+  0x2308: "\\lceil ", 0x2309: "\\rceil ", 0x230a: "\\lfloor ", 0x230b: "\\rfloor ",
+  0x2329: "\\langle ", 0x232a: "\\rangle ", 0x27e8: "\\langle ", 0x27e9: "\\rangle ",
+  0x25b3: "\\triangle ",
+};
+
+const MTEF_V3_KNOWN_FUNCS = new Set([
+  "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
+  "sinh", "cosh", "tanh", "coth", "ln", "log", "lg", "exp",
+  "lim", "liminf", "limsup", "max", "min", "sup", "inf", "det", "gcd", "dim", "ker", "deg",
+]);
+
+function isVietnameseChar(cp: number): boolean {
+  if (cp === 0x0110 || cp === 0x0111) return true;
+  if (cp >= 0x00c0 && cp <= 0x00ff && cp !== 0x00d7 && cp !== 0x00f7) return true;
+  if (cp >= 0x0102 && cp <= 0x01b0) return true;
+  if (cp >= 0x1ea0 && cp <= 0x1ef9) return true;
+  return false;
+}
+
+/**
+ * Giải mã trực tiếp luồng nhị phân MTEF v3 (Equation.3 / LibreOffice StarMath WriteAsMathType3 /
+ * Microsoft Equation Editor 3.0) sang chuỗi LaTeX sạch để tái tạo đối tượng Equation.DSMT4 (MTEF v5 + Vector WMF).
+ * Tự động khử sạch các ký tự rào rỗng 0x0000 và cặp dấu rác “.” do StarMath sinh ra.
+ */
+export function mtefV3ToTex(buf: Uint8Array): string | null {
+  if (buf.length < 6 || buf[0] !== 3) return null;
+  let pos = 5;
+
+  const readByte = (): number => {
+    if (pos >= buf.length) throw new Error("EOF");
+    return buf[pos++]!;
+  };
+  const readUint16 = (): number => {
+    const lo = readByte();
+    const hi = readByte();
+    return lo | (hi << 8);
+  };
+  const skipNudge = (opts: number) => {
+    if (opts & 0x08) {
+      const b1 = readByte();
+      const b2 = readByte();
+      if (b1 === 128 && b2 === 128) pos += 4;
+    }
+  };
+  const skipRuler = () => {
+    const nStops = readByte();
+    pos += nStops * 3;
+  };
+
+  interface V3CharToken {
+    kind: "char";
+    tf: number;
+    mtcode: number;
+    embells: number[];
+  }
+  interface V3TexToken {
+    kind: "tex";
+    tex: string;
+    isExpandFence?: boolean;
+    fenceChar?: string;
+  }
+  interface V3SlotToken {
+    kind: "line";
+    isNull: boolean;
+    tex: string;
+  }
+  type V3Item = V3CharToken | V3TexToken | V3SlotToken;
+
+  const wrapEmbells = (base: string, embells: number[]): string => {
+    let cur = base;
+    for (const emb of embells) {
+      if (emb === 2) cur = `\\dot{${cur}}`;
+      else if (emb === 3) cur = `\\ddot{${cur}}`;
+      else if (emb === 4) cur = `\\dddot{${cur}}`;
+      else if (emb === 5) cur = `${cur}'`;
+      else if (emb === 6) cur = `${cur}''`;
+      else if (emb === 7) cur = `${cur}^{\\backprime}`;
+      else if (emb === 8) cur = `\\tilde{${cur}}`;
+      else if (emb === 9) cur = `\\hat{${cur}}`;
+      else if (emb === 11) cur = `\\vec{${cur}}`;
+      else if (emb === 12) cur = `\\overleftarrow{${cur}}`;
+      else if (emb === 13) cur = `\\overleftrightarrow{${cur}}`;
+      else if (emb === 17) cur = `\\bar{${cur}}`;
+    }
+    return cur;
+  };
+
+  const charToTex = (c: V3CharToken): string => {
+    const cp = c.mtcode;
+    if (cp === 0 || cp === 0x201c || cp === 0x201d) return "";
+    if (c.tf === 24 || (cp >= 0xeb00 && cp <= 0xeb0f) || (cp >= 0xef00 && cp <= 0xef0f)) {
+      return "\\,";
+    }
+    const mapped = MTEF_V3_CHAR_TO_TEX[cp];
+    if (mapped !== undefined) return wrapEmbells(mapped, c.embells);
+    if (cp === 0x007b) return "\\{";
+    if (cp === 0x007d) return "\\}";
+    if (cp === 0x0025) return "\\%";
+    if (cp === 0x0023) return "\\#";
+    if (cp === 0x0026) return "\\&";
+    if (cp === 0x005f) return "\\_";
+    if (cp === 0x005c) return "\\setminus ";
+    const ch = String.fromCodePoint(cp);
+    return wrapEmbells(ch, c.embells);
+  };
+
+  const renderItemsToTex = (items: V3Item[]): string => {
+    const out: string[] = [];
+    let i = 0;
+    while (i < items.length) {
+      const it = items[i]!;
+      if (it.kind === "char") {
+        // 1. Gom chuỗi chữ tiếng Việt liên tiếp (LibreOffice gán nhầm tf=3 nghiêng và xoá khoảng trắng)
+        if (
+          it.embells.length === 0 &&
+          (isVietnameseChar(it.mtcode) || (it.mtcode >= 0x41 && it.mtcode <= 0x5a) || (it.mtcode >= 0x61 && it.mtcode <= 0x7a) || it.mtcode === 0x20)
+        ) {
+          let j = i;
+          let hasVn = false;
+          let rawStr = "";
+          while (j < items.length) {
+            const cj = items[j]!;
+            if (
+              cj.kind === "char" &&
+              cj.embells.length === 0 &&
+              (isVietnameseChar(cj.mtcode) ||
+                (cj.mtcode >= 0x41 && cj.mtcode <= 0x5a) ||
+                (cj.mtcode >= 0x61 && cj.mtcode <= 0x7a) ||
+                cj.mtcode === 0x20)
+            ) {
+              if (isVietnameseChar(cj.mtcode)) hasVn = true;
+              rawStr += String.fromCodePoint(cj.mtcode);
+              j += 1;
+            } else {
+              break;
+            }
+          }
+          if (hasVn) {
+            out.push(`\\text{${rawStr} }`);
+            i = j;
+            continue;
+          }
+          // 2. Nhận diện tên hàm chuẩn (sin, cos, lim, ln, log...) ở TF_FUNCTION (tf === 2)
+          if (it.tf === 2 && MTEF_V3_KNOWN_FUNCS.has(rawStr.trim())) {
+            out.push(`\\${rawStr.trim()} `);
+            i = j;
+            continue;
+          }
+        }
+        out.push(charToTex(it));
+        i += 1;
+        continue;
+      }
+      if (it.kind === "tex") {
+        out.push(it.tex);
+      } else if (!it.isNull && it.tex) {
+        out.push(it.tex);
+      }
+      i += 1;
+    }
+    return out.join("").replace(/\s{2,}/g, " ").trim();
+  };
+
+  const fmtFenceDelim = (ch: string | undefined, defaultCh: string): string => {
+    if (ch === undefined) return defaultCh;
+    if (ch === "" || ch === "\u0000" || ch === ".") return ".";
+    if (ch === "{") return "\\{";
+    if (ch === "}") return "\\}";
+    if (ch === "⟨" || ch === "〈" || ch === "<") return "\\langle ";
+    if (ch === "⟩" || ch === "〉" || ch === ">") return "\\rangle ";
+    if (ch === "‖" || ch === "∥") return "\\|";
+    if (ch === "⌊") return "\\lfloor ";
+    if (ch === "⌋") return "\\rfloor ";
+    if (ch === "⌈") return "\\lceil ";
+    if (ch === "⌉") return "\\rceil ";
+    return ch;
+  };
+
+  const readObjectList = (stopAtEnd: boolean): V3Item[] => {
+    const items: V3Item[] = [];
+    while (pos < buf.length) {
+      const raw = readByte();
+      if (raw === 0x00) {
+        if (stopAtEnd) return items;
+        continue;
+      }
+      if (raw >= 0x0a && raw <= 0x0e) {
+        continue;
+      }
+      if (raw === 0x0f) {
+        pos += 2;
+        continue;
+      }
+      const rt = raw & 0x0f;
+      const opts = (raw >> 4) & 0x0f;
+      if (rt === 0) {
+        if (stopAtEnd) return items;
+        continue;
+      }
+      skipNudge(opts);
+
+      switch (rt) {
+        case 1: {
+          if (opts & 0x02) skipRuler();
+          if (opts & 0x04) pos += 2;
+          if (opts & 0x01) {
+            items.push({ kind: "line", isNull: true, tex: "" });
+          } else {
+            const subItems = readObjectList(true);
+            items.push({ kind: "line", isNull: false, tex: renderItemsToTex(subItems) });
+          }
+          break;
+        }
+        case 2: {
+          const tfByte = readByte();
+          const tf = tfByte - 128;
+          const mtcode = (opts & 0x04) ? readByte() : readUint16();
+          const embells: number[] = [];
+          if (opts & 0x02) {
+            while (pos < buf.length) {
+              const eb = readByte();
+              if (eb === 0) break;
+              const eOpts = (eb >> 4) & 0x0f;
+              skipNudge(eOpts);
+              embells.push(readByte());
+            }
+          }
+          if (tf === 22) {
+            const fch = mtcode === 0 ? "." : String.fromCodePoint(mtcode);
+            items.push({ kind: "tex", tex: "", isExpandFence: true, fenceChar: fch });
+          } else {
+            items.push({ kind: "char", tf, mtcode, embells });
+          }
+          break;
+        }
+        case 3: {
+          const selector = readByte();
+          const variation = readUint16();
+          const sub = readObjectList(true);
+          const slots = sub.filter((s): s is V3SlotToken => s.kind === "line");
+          const fences = sub.filter((s): s is V3TexToken => s.kind === "tex" && Boolean(s.isExpandFence));
+
+          let tmplTex = "";
+          if (selector >= 0 && selector <= 9) {
+            const body = slots[0]?.tex ?? renderItemsToTex(sub.filter((s) => !(s.kind === "tex" && s.isExpandFence)));
+            const defaults: Record<number, [string, string]> = {
+              0: ["\\langle ", "\\rangle "],
+              1: ["(", ")"],
+              2: ["\\{", "\\}"],
+              3: ["[", "]"],
+              4: ["|", "|"],
+              5: ["\\|", "\\|"],
+              6: ["\\lfloor ", "\\rfloor "],
+              7: ["\\lceil ", "\\rceil "],
+              8: ["[", "]"],
+              9: ["(", ")"],
+            };
+            const [dL, dR] = defaults[selector] ?? ["(", ")"];
+            let leftD = dL;
+            let rightD = dR;
+            if (fences.length >= 2) {
+              leftD = fmtFenceDelim(fences[0]?.fenceChar, dL);
+              rightD = fmtFenceDelim(fences[1]?.fenceChar, dR);
+            } else if (fences.length === 1) {
+              if (variation & 0x02 && !(variation & 0x01)) {
+                leftD = ".";
+                rightD = fmtFenceDelim(fences[0]?.fenceChar, dR);
+              } else {
+                leftD = fmtFenceDelim(fences[0]?.fenceChar, dL);
+                rightD = ".";
+              }
+            }
+            if (leftD === "." && rightD === ".") {
+              tmplTex = body;
+            } else {
+              tmplTex = `\\left${leftD} ${body} \\right${rightD}`;
+            }
+          } else if (selector === 13) {
+            const rad = slots[0]?.tex ?? "";
+            const deg = slots[1] && !slots[1].isNull ? slots[1].tex.trim() : "";
+            tmplTex = variation === 1 && deg ? `\\sqrt[${deg}]{${rad}}` : `\\sqrt{${rad}}`;
+          } else if (selector === 14) {
+            const num = slots[0]?.tex ?? "";
+            const den = slots[1]?.tex ?? "";
+            tmplTex = `\\frac{${num}}{${den}}`;
+          } else if (selector === 15) {
+            const subTex = slots[0] && !slots[0].isNull ? slots[0].tex.trim() : "";
+            const supTex = slots[1] && !slots[1].isNull ? slots[1].tex.trim() : "";
+            const prev = items.length > 0 ? items.pop()! : null;
+            const baseTex =
+              prev === null
+                ? "{}"
+                : prev.kind === "char"
+                  ? charToTex(prev)
+                  : prev.tex;
+            const wrappedBase = baseTex.length > 1 && !baseTex.startsWith("\\") ? `{${baseTex}}` : baseTex;
+            tmplTex = wrappedBase;
+            if (subTex) tmplTex += `_{${subTex}}`;
+            if (supTex) tmplTex += `^{${supTex}}`;
+          } else if (selector === 16) {
+            tmplTex = `\\underline{${slots[0]?.tex ?? ""}}`;
+          } else if (selector === 17) {
+            tmplTex = `\\overline{${slots[0]?.tex ?? ""}}`;
+          } else if (selector >= 18 && selector <= 20) {
+            const topT = slots[0] && !slots[0].isNull ? slots[0].tex.trim() : "";
+            const botT = slots[1] && !slots[1].isNull ? slots[1].tex.trim() : "";
+            const cmd = selector === 18 ? "\\xleftarrow" : selector === 20 ? "\\xleftrightarrow" : "\\xrightarrow";
+            tmplTex = `${cmd}${botT ? `[${botT}]` : ""}{${topT}}`;
+          } else if (selector >= 21 && selector <= 39) {
+            const opBySel: Record<number, string> = {
+              21: "\\int", 22: "\\iint", 23: "\\iiint", 24: "\\oint",
+              29: "\\sum", 31: "\\prod", 33: "\\coprod", 35: "\\bigcup", 37: "\\bigcap",
+            };
+            const opCmd = opBySel[selector] ?? "\\int";
+            const mainS = slots[0] && !slots[0].isNull ? slots[0].tex.trim() : "";
+            const lowS = slots[1] && !slots[1].isNull ? slots[1].tex.trim() : "";
+            const upS = slots[2] && !slots[2].isNull ? slots[2].tex.trim() : "";
+            tmplTex = opCmd;
+            if (lowS) tmplTex += `_{${lowS}}`;
+            if (upS) tmplTex += `^{${upS}}`;
+            if (mainS) tmplTex += ` ${mainS}`;
+          } else if (selector === 43) {
+            const nonNull = slots.filter((s) => !s.isNull && s.tex.trim().length > 0);
+            const opSlot = nonNull.find((s) => /\\(?:lim|max|min|sup|inf)\b|^(?:lim|max|min|sup|inf)$/i.test(s.tex.trim()));
+            const limSlot = nonNull.find((s) => s !== opSlot);
+            const opTex = opSlot ? (opSlot.tex.trim().startsWith("\\") ? opSlot.tex.trim() : `\\${opSlot.tex.trim()}`) : "\\lim";
+            tmplTex = limSlot ? `${opTex}_{${limSlot.tex.trim()}} ` : `${opTex} `;
+          } else if (selector === 44 || selector === 45) {
+            const mainS = slots[0]?.tex ?? "";
+            const lblS = slots[1] && !slots[1].isNull ? slots[1].tex.trim() : "";
+            const isTop = (variation & 0x01) !== 0;
+            tmplTex = isTop
+              ? `\\overbrace{${mainS}}${lblS ? `^{${lblS}}` : ""}`
+              : `\\underbrace{${mainS}}${lblS ? `_{${lblS}}` : ""}`;
+          } else if (selector === 47) {
+            tmplTex = `\\overrightarrow{${slots[0]?.tex ?? ""}}`;
+          } else if (selector === 48) {
+            tmplTex = `\\widetilde{${slots[0]?.tex ?? ""}}`;
+          } else if (selector === 49) {
+            tmplTex = `\\widehat{${slots[0]?.tex ?? ""}}`;
+          } else if (selector === 50) {
+            tmplTex = `\\overset{\\frown}{${slots[0]?.tex ?? ""}}`;
+          } else {
+            tmplTex = slots.map((s) => s.tex).filter(Boolean).join(" ");
+          }
+          items.push({ kind: "tex", tex: tmplTex });
+          break;
+        }
+        case 4: {
+          pos += 2; // halign, valign
+          if (opts & 0x02) skipRuler();
+          const sub = readObjectList(true);
+          const rows = sub.filter((s): s is V3SlotToken => s.kind === "line" && !s.isNull).map((s) => s.tex);
+          items.push({ kind: "tex", tex: `\\begin{array}{l} ${rows.join(" \\\\ ")} \\end{array}` });
+          break;
+        }
+        case 5: {
+          pos += 3; // valign, h_just, v_just
+          const rows = readByte();
+          const cols = readByte();
+          pos += Math.ceil(((rows + 1) * 2) / 8);
+          pos += Math.ceil(((cols + 1) * 2) / 8);
+          const sub = readObjectList(true);
+          const cells = sub.filter((s): s is V3SlotToken => s.kind === "line");
+          const rowStrs: string[] = [];
+          for (let r = 0; r < rows; r += 1) {
+            const cStrs: string[] = [];
+            for (let c = 0; c < cols; c += 1) {
+              cStrs.push(cells[r * cols + c]?.tex ?? "");
+            }
+            rowStrs.push(cStrs.join(" & "));
+          }
+          const env = cols === 1 ? "array}{l" : "matrix";
+          const closeEnv = cols === 1 ? "array" : "matrix";
+          items.push({ kind: "tex", tex: `\\begin{${env}} ${rowStrs.join(" \\\\ ")} \\end{${closeEnv}}` });
+          break;
+        }
+        case 7: {
+          skipRuler();
+          break;
+        }
+        case 8: {
+          readByte();
+          readByte();
+          break;
+        }
+        case 9: {
+          pos += 2;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    return items;
+  };
+
+  try {
+    const rootItems = readObjectList(false);
+    const tex = renderItemsToTex(rootItems).trim();
+    return tex.length > 0 ? tex : null;
+  } catch {
+    return null;
+  }
 }

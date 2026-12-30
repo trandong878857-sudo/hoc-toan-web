@@ -98,7 +98,7 @@ describe("buildFcmJwt", () => {
     const ok = await crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
       publicKey,
-      base64urlDecode(s),
+      base64urlDecode(s) as any,
       new TextEncoder().encode(`${h}.${p}`),
     );
     expect(ok).toBe(true);

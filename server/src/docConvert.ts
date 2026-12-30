@@ -3,7 +3,7 @@
 // để các luồng Trộn đề Word và Chuyển đổi MathType xử lý thống nhất trên .docx.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,15 @@ export async function convertDocToDocxIfNeeded(
 
   try {
     writeFileSync(inputPath, bytes);
+    // Khóa cứng MathTypeToMath=false & MathToMathType=false để LibreOffice trên Linux
+    // KHÔNG biến đối tượng MathType gốc trong file .doc thành StarMath (OpenSymbol/Liberation + lệch dòng)!
+    const loUserDir = join(profileTmp, "user");
+    mkdirSync(loUserDir, { recursive: true });
+    writeFileSync(
+      join(loUserDir, "registrymodifications.xcu"),
+      `<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema"><item oor:path="/org.openoffice.Office.Common/Filter/Microsoft/Import"><prop oor:name="MathTypeToMath" oor:op="fuse"><value>false</value></prop></item><item oor:path="/org.openoffice.Office.Common/Filter/Microsoft/Export"><prop oor:name="MathToMathType" oor:op="fuse"><value>false</value></prop></item></oor:items>`,
+      "utf-8",
+    );
     const profileUrl = `file://${profileTmp.replace(/\\/g, "/")}`;
     const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
       try {

@@ -1900,6 +1900,7 @@ export async function fulfillShowroomOrderSideEffects(
     tierLabel,
     partnerEmail: order.is_duo_order && order.partner_email ? order.partner_email : undefined,
     tripwireCreditEarnedVnd: tripwireCreditEarnedVnd > 0 ? tripwireCreditEarnedVnd : undefined,
+    courseId: order.course_id ? Number(order.course_id) : undefined,
   }).catch(() => undefined);
 
   if (order.is_duo_order && order.partner_email) {

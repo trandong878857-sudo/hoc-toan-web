@@ -19,6 +19,7 @@ import {
   type WordDocumentMeta,
   type WordSection,
 } from "./docx";
+import { dedupeExplanationVerdict, remapMcqExplanation, remapTrueFalseExplanation } from "./examShuffleRemap";
 import { compileTikzBlocksToPngMap } from "./tikzCompile";
 
 export type TexQuestionKind = "mcq" | "truefalse" | "short" | "essay";
@@ -1330,41 +1331,34 @@ function buildStudentTexFile(
   return lines.join("\n");
 }
 
-export function remapSolutionChoice(solutionTex: string, kind: TexQuestionKind, perm: number[]): string {
-  if (!solutionTex.trim() || perm.length === 0) return solutionTex;
+export function remapSolutionChoice(
+  solutionTex: string,
+  kind: TexQuestionKind,
+  perm: number[],
+  origAns = "",
+  newAns = "",
+): string {
+  if (!solutionTex.trim()) return solutionTex;
+  if (perm.length === 0) return kind === "mcq" ? dedupeExplanationVerdict(solutionTex) : solutionTex;
   if (kind === "mcq") {
+    if (perm.length === 4) {
+      return remapMcqExplanation(solutionTex, origAns, newAns, perm);
+    }
     const mapLetter = (orig: string): string => {
       const origIdx = MCQ_LETTERS.indexOf(orig.toUpperCase() as (typeof MCQ_LETTERS)[number]);
       if (origIdx < 0) return orig;
       const newIdx = perm.indexOf(origIdx);
       return newIdx >= 0 ? (MCQ_LETTERS[newIdx] ?? orig) : orig;
     };
-    return solutionTex
-      .replace(
-        /((?:Chọn|chọn)\s+(?:đáp\s+án\s+)?(?:\\textbf\{\s*)?)([A-D])(\s*\}?)(?![0-9A-Za-zÀ-ỹ])/g,
-        (_m, p1: string, ltr: string, p3: string) => `${p1}${mapLetter(ltr)}${p3}`,
-      )
-      .replace(
-        /((?:Đáp\s+án|đáp\s+án)\s*[:：]?\s*(?:\\textbf\{\s*)?)([A-D])(\s*\}?)(?![0-9A-Za-zÀ-ỹ])/g,
-        (_m, p1: string, ltr: string, p3: string) => `${p1}${mapLetter(ltr)}${p3}`,
-      );
+    return dedupeExplanationVerdict(solutionTex).replace(
+      /((?:Chọn|chọn)(?:\s+(?:phương\s+án|đáp\s+án|câu|ý))?\s*(?:\\textbf\{\s*|\*\*\s*)?|(?:Đáp\s+án|đáp\s+án|Phương\s+án|phương\s+án)(?:\s+đúng)?(?:\s+là|\s*[:：])?\s*(?:\\textbf\{\s*|\*\*\s*)?)([A-D])(\s*(?:\}|\*\*)?)(?![0-9A-Za-zÀ-ỹ])/gu,
+      (_m, p1: string, ltr: string, p3: string) => `${p1}${mapLetter(ltr)}${p3}`,
+    );
   }
   if (kind === "truefalse") {
-    const mapSub = (orig: string): string => {
-      const origIdx = SUB_LETTERS.indexOf(orig.toLowerCase() as (typeof SUB_LETTERS)[number]);
-      if (origIdx < 0) return orig;
-      const newIdx = perm.indexOf(origIdx);
-      return newIdx >= 0 ? (SUB_LETTERS[newIdx] ?? orig) : orig;
-    };
-    return solutionTex
-      .replace(
-        /(^|[\s(,;])([a-d])(\))/gm,
-        (_m, p1: string, ch: string, p3: string) => `${p1}${mapSub(ch)}${p3}`,
-      )
-      .replace(
-        /((?:ý|mệnh\s+đề)\s+)([a-d])(?![0-9A-Za-zÀ-ỹ])/gi,
-        (_m, p1: string, ch: string) => `${p1}${mapSub(ch)}`,
-      );
+    if (perm.length === 4) {
+      return remapTrueFalseExplanation(solutionTex, perm);
+    }
   }
   return solutionTex;
 }
@@ -1606,7 +1600,7 @@ function executeTexShuffleCore(
         }
 
         const mappedSolution = q.solutionTex
-          ? normalizeVietnameseTexForPreview(remapSolutionChoice(q.solutionTex, part.kind, perm))
+          ? normalizeVietnameseTexForPreview(remapSolutionChoice(q.solutionTex, part.kind, perm, origAns, newAns))
           : "";
 
         return {

@@ -10,6 +10,8 @@ import {
   type StudentTodayHubResponse,
 } from "./api";
 import { MathText } from "./MathText";
+import { TwoZoneClassroomLobbyV4 } from "./ClassroomV4Widgets";
+import { isNativeApp } from "./nativeApp";
 import { FormulaRowsTable } from "./FormulaHandbook";
 import { formulaTierMeta, PreExamFormulaGate } from "./PreExamFormulaGate";
 const SolutionVideoCenterPlayer = lazyWithChunkRecovery(
@@ -656,6 +658,18 @@ export function StudentClassroomTab({
   useEffect(() => {
     if (forceShowAddCode) setShowAddCode(true);
   }, [forceShowAddCode]);
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const magicCid = Number(params.get('classroomCourseId') ?? 0);
+      if (magicCid > 0) {
+        params.delete('classroomCourseId');
+        const qs = params.toString();
+        window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+        onOpenCourse(magicCid);
+      }
+    } catch {}
+  }, []);
   const closeAddCodeBox = () => {
     setShowAddCode(false);
     onCloseAddCode?.();
@@ -833,8 +847,37 @@ export function StudentClassroomTab({
   );
 
   // Chưa vào lớp nào: CHỈ hiện đúng 1 thẻ sạch sẽ nhập mã lớp / mã kích hoạt
+  const lobbyElementV4 = (
+    <TwoZoneClassroomLobbyV4
+      accessCode={accessCode}
+      sessionToken={sessionToken}
+      enrolledCourseIds={Array.from(enrolledIds)}
+      isNativeShell={isNativeApp()}
+      onOpenCourseStudy={(cid) => onOpenCourse(cid)}
+      onOpenCourseTrialLesson1={(cid) => {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("trialLesson1", "1");
+          window.history.replaceState({}, "", url.toString());
+        } catch {}
+        onOpenCourse(cid);
+      }}
+      onOpenCourseCheckout={(cid) => onOpenCourse(cid)}
+      onBackupOrderClaimed={() => {
+        void queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
+        void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
+        void queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] });
+      }}
+    />
+  );
+
   if (!isInClass) {
-    return <div className="classroom-stack">{joinCard}</div>;
+    return (
+      <div className="classroom-stack">
+        {lobbyElementV4}
+        {joinCard}
+      </div>
+    );
   }
 
   const classAnnouncements = announcements.data?.announcements ?? [];
@@ -871,6 +914,7 @@ export function StudentClassroomTab({
       </header>
 
       {showAddCode ? joinCard : null}
+      {lobbyElementV4}
 
       {/* 1) Thông báo mới của thầy/cô (không có thì ẩn hẳn) */}
       {classAnnouncements.length > 0 ? (

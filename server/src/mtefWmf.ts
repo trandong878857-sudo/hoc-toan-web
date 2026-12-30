@@ -2398,11 +2398,11 @@ export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeW
 
   const rootBox = layoutLine(baseEnv, rootLineNode);
 
-  const padX = 34;
-  const padTop = 24;
-  const padBottom = 24;
-  const effectiveAscent = Math.max(rootBox.ascent, 276) + padTop;
-  const effectiveDescent = Math.max(rootBox.descent, 72) + padBottom;
+  const padX = 24;
+  const padTop = 14;
+  const padBottom = 12;
+  const effectiveAscent = Math.max(rootBox.ascent, 256) + padTop;
+  const effectiveDescent = Math.max(rootBox.descent, 0) + padBottom;
 
   const rawWidth = Math.max(96, rootBox.width + padX * 2);
   const rawHeight = Math.max(160, effectiveAscent + effectiveDescent);
@@ -2436,8 +2436,8 @@ export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeW
   records.push(makeBaselineComment(effectiveDescent));
   records.push(...makeAppsMfccRecords(mtefBytes));
 
-  records.push(makeWmfRecord(0x0106, [1])); // ALTERNATE fill mode
-  records.push(makeWmfRecord(0x02fa, [5, 0, 0, 0, 0])); // PS_NULL pen
+  records.push(makeWmfRecord(0x0106, [2])); // WINDING (2) chuẩn TrueType non-zero winding: giữ lỗ rỗng 0/8/A/B và không đục thủng nét giao nhau của ≠, ∉
+  records.push(makeWmfRecord(0x02fa, [0, 2, 0, 0, 0])); // PS_SOLID 1/16pt black micro-pen chống nhạt nét serif
   records.push(makeWmfRecord(0x012d, [0]));
   records.push(makeWmfRecord(0x02fc, [0, 0, 0, 0])); // BS_SOLID black brush
   records.push(makeWmfRecord(0x012d, [1]));

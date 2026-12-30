@@ -415,7 +415,7 @@ export async function handleMathtypeApi(
 
       if (wantsBinary) {
         const asciiName = asciiDispositionFilename(stem.endsWith("-mathtype") ? stem : `${stem}-mathtype`, ".docx");
-        return new Response(result.docxBytes, {
+        return new Response(result.docxBytes as any, {
           status: 200,
           headers: {
             "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -482,7 +482,7 @@ export async function handleMathtypeApi(
 
       if (wantsBinary) {
         const asciiName = asciiDispositionFilename(stem, ".docx");
-        return new Response(built.docxBytes, {
+        return new Response(built.docxBytes as any, {
           status: 200,
           headers: {
             "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

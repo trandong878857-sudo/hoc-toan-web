@@ -1,3 +1,12 @@
+import {
+  adminGetCourseV4StudioTree,
+  adminGetRosterAndErrorInboxV4,
+  adminResolveQuestionErrorReportV4,
+  adminUpsertFormulaCardV4,
+  adminUpsertLessonV4Blueprint,
+  getStoreSafePaymentConfigV4,
+  setStoreSafePaymentConfigV4,
+} from "./classroomV4Service";
 // Phân hệ mở rộng Toàn Quyền V3.6 cho Học Gì Học Đi (hocgihocdi.online):
 // - Trang thanh toán riêng /thanh-toan/:orderCode + Ẩn Thẻ tín dụng + Ẩn/Đổi tên Chủ tài khoản
 // - Universal SePay Webhook Pre-Auth Forensic Logger + Đa chuẩn xác thực (Apikey / HMAC / X-Secret-Key / SePay API)
@@ -1184,9 +1193,20 @@ export function ensureV34SchemaAndHygiene(db: unknown): void {
   } catch {}
 }
 
-export function getStorefrontUiConfigV35(db: unknown): StorefrontUiConfigV35 {
+export function getStorefrontUiConfigV35(
+  db: unknown,
+  opts?: { fastSkipCanonical?: boolean },
+): StorefrontUiConfigV35 {
   ensureV34SchemaAndHygiene(db);
-  const canonical = getCanonicalPlatformCounts(db);
+  const canonical = opts?.fastSkipCanonical
+    ? ({
+        sgkLessonVideoCount: 0,
+        examCount: 0,
+        bankQuestionCount: 0,
+        videoClipCount: 0,
+        casioClipCount: 0,
+      } as ReturnType<typeof getCanonicalPlatformCounts>)
+    : getCanonicalPlatformCounts(db);
   const resolveHeroStat = (raw: string | undefined, legacyRe: RegExp, fallback: string): string => {
     const clean = String(raw ?? "").trim();
     if (!clean || legacyRe.test(clean)) return fallback;
@@ -4938,7 +4958,7 @@ export async function handleOwnerCmsApiV35(
           )
         : [];
 
-    const uiConfig = getStorefrontUiConfigV35(db);
+    const uiConfig = getStorefrontUiConfigV35(db, { fastSkipCanonical: true });
 
     return jsonResp({
       courses,
@@ -6175,6 +6195,45 @@ export async function handleOwnerCmsApiV35(
       } catch {}
     }
     return jsonResp({ error: "Không định vị được tệp app.db trên đĩa máy chủ." }, 404);
+  }
+
+
+  // ==================== V4.0 ADMIN STUDIO 1-TO-1 ENDPOINTS (TAB 4 & TAB 8 & STORE-SAFE MODE) ====================
+  const rawSqliteV4 = (db as any)?.$client ?? (db as any)?.session?.client;
+  if (rawSqliteV4 && pathname.startsWith("/api/docx-shuffle/admin/cms/v4-")) {
+    try {
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-course-tree") {
+        const courseId = Number(url.searchParams.get("courseId") ?? 0);
+        return jsonResp(adminGetCourseV4StudioTree(rawSqliteV4, courseId));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-lesson") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminUpsertLessonV4Blueprint(rawSqliteV4, body));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-upsert-formula") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminUpsertFormulaCardV4(rawSqliteV4, body));
+      }
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-roster-inbox") {
+        const courseId = Number(url.searchParams.get("courseId") ?? 0);
+        const onlyLateGte3 = url.searchParams.get("onlyLateGte3") === "1";
+        const errorStatus = url.searchParams.get("errorStatus") ?? "all";
+        return jsonResp(adminGetRosterAndErrorInboxV4(rawSqliteV4, { courseId, onlyLateGte3, errorStatus }));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-resolve-error") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(adminResolveQuestionErrorReportV4(rawSqliteV4, body));
+      }
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-payment-mode") {
+        return jsonResp(getStoreSafePaymentConfigV4(rawSqliteV4));
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v4-payment-mode") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(setStoreSafePaymentConfigV4(rawSqliteV4, body));
+      }
+    } catch (err) {
+      return jsonResp({ error: err instanceof Error ? err.message : "Lỗi xử lý dữ liệu V4 Admin." }, 400);
+    }
   }
 
   return jsonResp({ error: "CMS endpoint not found" }, 404);
