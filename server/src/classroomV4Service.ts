@@ -1502,6 +1502,31 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
     }
   }
 
+  // V5.1: Tự động nâng cấp 2 video đồ thị đã căn chỉnh chuẩn giao điểm 1080p trên DB hiện hữu
+  try {
+    const fixedVideoPairs: Array<[string, string]> = [
+      ["1xfCuRacif2tv5R2jmlaedTCPCIXCpxUT", "19nuMPaqYZVCAItfkp1J_X_X-tMW92-5L"],
+      ["1fWXcEOJ3ZPg-pZYecQ7C5jPKdnEYRGEf", "1QQmEc26raAGhr-FhvjJsGxJEGi7k4JXC"],
+    ];
+    for (const [oldId, newId] of fixedVideoPairs) {
+      if (tableExists(db, "lesson_v4_blueprints")) {
+        db.prepare(
+          "UPDATE lesson_v4_blueprints SET video_url = REPLACE(video_url, ?, ?) WHERE video_url LIKE ?",
+        ).run(oldId, newId, `%${oldId}%`);
+      }
+      if (tableExists(db, "lessons") && getCols(db, "lessons").has("video_url")) {
+        db.prepare(
+          "UPDATE lessons SET video_url = REPLACE(video_url, ?, ?) WHERE video_url LIKE ?",
+        ).run(oldId, newId, `%${oldId}%`);
+      }
+      if (tableExists(db, "solution_videos") && getCols(db, "solution_videos").has("video_url")) {
+        db.prepare(
+          "UPDATE solution_videos SET video_url = REPLACE(video_url, ?, ?) WHERE video_url LIKE ?",
+        ).run(oldId, newId, `%${oldId}%`);
+      }
+    }
+  } catch {}
+
   // Chạy đồng bộ gắn đủ 20/20 đề vào course_exam_items sau khi 8 khóa đã được đảm bảo tồn tại
   remediateHscaExamTaxonomyV41(db);
 }
@@ -1551,11 +1576,20 @@ export function resolveEffectiveStudyCourseIdV4(
   }
 
   let prefTarget = "";
-  if (studentId && tableExists(db, "student_tripwire_preferences")) {
-    const pref = db
-      .prepare("SELECT target_key FROM student_tripwire_preferences WHERE student_id = ? LIMIT 1")
-      .get(studentId);
-    if (pref?.target_key) prefTarget = String(pref.target_key);
+  if (studentId) {
+    // V5.1: Đọc thống nhất từ student_tripwire_targets (nguồn chính của Phòng đề) trước, fallback sang student_tripwire_preferences
+    if (tableExists(db, "student_tripwire_targets")) {
+      const tRow = db
+        .prepare("SELECT target_key FROM student_tripwire_targets WHERE student_id = ? LIMIT 1")
+        .get(studentId);
+      if (tRow?.target_key) prefTarget = String(tRow.target_key).trim().toLowerCase();
+    }
+    if (!prefTarget && tableExists(db, "student_tripwire_preferences")) {
+      const pref = db
+        .prepare("SELECT target_key FROM student_tripwire_preferences WHERE student_id = ? LIMIT 1")
+        .get(studentId);
+      if (pref?.target_key) prefTarget = String(pref.target_key).trim().toLowerCase();
+    }
   }
 
   let gradeCode = extractStudentGradeCodeV42(studentGradeHint);
@@ -1582,22 +1616,27 @@ export function resolveEffectiveStudyCourseIdV4(
     else prefTarget = "sgk";
   }
 
+  // V5.1: Cho phép Vé 7 ngày (39k) chọn trực tiếp bất kỳ 1 trong 7 khóa học (Toán 10, 11, 12, TN THPT, V-ACT, H-SCA, Digital SAT)
   const desiredKey: CanonicalCourseSeedV4["canonicalKey"] =
-    effectiveGrade === "10"
+    prefTarget === "toan_10" || prefTarget === "sgk_10"
       ? "toan_10_kntt"
-      : effectiveGrade === "11"
-        ? prefTarget === "sat"
-          ? "digital_sat_800"
-          : "toan_11_kntt"
-        : prefTarget === "tn"
-          ? "tn_thpt_2027"
-          : prefTarget === "vact"
-            ? "vact_2027"
-            : prefTarget === "hsca"
-              ? "hsca_2027"
-              : prefTarget === "sat"
-                ? "digital_sat_800"
-                : "toan_12_kntt";
+      : prefTarget === "toan_11" || prefTarget === "sgk_11"
+        ? "toan_11_kntt"
+        : prefTarget === "toan_12" || prefTarget === "sgk_12"
+          ? "toan_12_kntt"
+          : prefTarget === "tn" || prefTarget === "tn_7plus" || prefTarget === "tn_85plus"
+            ? "tn_thpt_2027"
+            : prefTarget === "vact" || prefTarget === "vact_20"
+              ? "vact_2027"
+              : prefTarget === "hsca" || prefTarget === "hsca_10_10"
+                ? "hsca_2027"
+                : prefTarget === "sat" || prefTarget === "sat_math"
+                  ? "digital_sat_800"
+                  : effectiveGrade === "10"
+                    ? "toan_10_kntt"
+                    : effectiveGrade === "11"
+                      ? "toan_11_kntt"
+                      : "toan_12_kntt";
 
   // Ưu tiên 1: Ánh xạ chính xác qua course_v4_meta (không bao giờ rơi nhầm vào lớp nháp 0đ như #18!)
   const meta = db

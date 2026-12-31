@@ -6,7 +6,7 @@ import { shouldShowInAppBackButton } from "./nativeApp";
 
 import React, { useEffect, useState } from "react";
 import { MathText } from "./MathText";
-import { CasioOpenButton } from "./CasioDrawer";
+import { CasioOpenButton, openCasioDrawer } from "./CasioDrawer";
 
 async function callV4Rpc(action: string, args: Record<string, any>): Promise<any> {
   const res = await fetch("/actions", {
@@ -111,7 +111,7 @@ export function FocusModeTopBarV4({
       }}
     >
       {/* TRÁI: Trên trình duyệt Web thống nhất dùng nút Quay lại (<) của hệ thống/trình duyệt; chỉ hiện nút nội bộ khi chạy App/PWA không thanh trình duyệt */}
-      {onExitFocusMode && shouldShowInAppBackButton() ? (
+      {onExitFocusMode && (shouldShowInAppBackButton() || (typeof window !== "undefined" && window.history.length <= 2)) ? (
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
         {(
           <button
@@ -311,7 +311,7 @@ export function FocusControlDrawerV4({
   onClose,
   meta,
   tier,
-  enrolledTier,
+  enrolledTier: _enrolledTier,
   onSelectTier,
   masteryPct,
   lessonCompleted,
@@ -323,7 +323,7 @@ export function FocusControlDrawerV4({
   onSelectLesson,
   onOpenFormulaDrawer,
   onOpenOnePagePdf,
-  hasOnePagePdf,
+  hasOnePagePdf: _hasOnePagePdf,
   onOpenCasioInline,
   desktopPinnedSyllabus,
   onToggleDesktopPin,
@@ -554,7 +554,7 @@ export function FocusControlDrawerV4({
               </span>
             </button>
 
-            {hasOnePagePdf && onOpenOnePagePdf ? (
+            {onOpenOnePagePdf ? (
               <button
                 type="button"
                 onClick={() => {
@@ -573,17 +573,18 @@ export function FocusControlDrawerV4({
                   textAlign: "left",
                 }}
               >
-                📄 Phiếu PDF A4
+                📄 Phiếu Tóm Tắt A4
                 <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#2563eb", marginTop: 2 }}>
-                  Tóm tắt 1 trang
+                  In / xem 1 trang
                 </span>
               </button>
-            ) : onOpenCasioInline ? (
+            ) : (
               <button
                 type="button"
                 onClick={() => {
                   onClose();
-                  onOpenCasioInline();
+                  if (onOpenCasioInline) onOpenCasioInline();
+                  else openCasioDrawer();
                 }}
                 style={{
                   padding: "10px 11px",
@@ -602,10 +603,10 @@ export function FocusControlDrawerV4({
                   fx-580VN X &amp; fx-880
                 </span>
               </button>
-            ) : null}
+            )}
           </div>
 
-          {/* KHU 3: CHUYỂN NGĂN SGK / SBT & CÔNG TẮC CHUYÊN ĐỀ */}
+          {/* KHU 3: CHUYỂN MỨC 1: CƠ BẢN / MỨC 2: THỰC CHIẾN & CÔNG TẮC CHUYÊN ĐỀ */}
           <div style={{ display: "grid", gap: 8 }}>
             <div style={{ fontSize: 11.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
               Chế độ bài tập &amp; lộ trình
@@ -628,7 +629,7 @@ export function FocusControlDrawerV4({
                   cursor: "pointer",
                 }}
               >
-                📘 Ngăn 1: SGK
+                📘 Mức 1: Cơ bản
               </button>
               <button
                 type="button"
@@ -647,7 +648,7 @@ export function FocusControlDrawerV4({
                   cursor: "pointer",
                 }}
               >
-                🚀 Ngăn 2: Thực chiến{enrolledTier === "basic" ? " (Thử)" : ""}
+                🔥 Mức 2: Thực chiến
               </button>
             </div>
 

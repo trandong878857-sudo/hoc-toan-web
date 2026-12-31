@@ -109,7 +109,7 @@ export interface V34CheckoutTarget {
   basePriceVnd: number;
   duoPriceVnd: number;
   gradeHint: string;
-  tripwireTarget?: "tn" | "vact" | "hsca" | "sat" | "sgk";
+  tripwireTarget?: "tn" | "vact" | "hsca" | "sat" | "sgk" | "toan_12" | "toan_11" | "toan_10";
 }
 
 function RedVVietQrOverlay({ value, size = 256, alt }: { value: string; size?: number; alt: string }) {

@@ -124,6 +124,7 @@ import {
   processDueExamRegistrationAlerts,
   unsubscribeExamAlertByToken,
   verifySolutionVideoStreamSignature,
+  verifyDriveMp4StreamSignatureV51,
 } from "../commercialShowroomService";
 import {
   buildAndroidAssetLinks,
@@ -2268,7 +2269,29 @@ const server = Bun.serve({
       }
     }
 
-    if (req.method === "GET" && pathname === "/api/showroom/ui-config") {
+    if (req.method === "POST" && pathname === "/api/showroom/magic-classroom-enter") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      try {
+        const { exchangeMagicClassroomEntryV51 } = await import("../commercialShowroomService");
+        const out = exchangeMagicClassroomEntryV51(rt.db, {
+          orderCode: String(body?.orderCode ?? ""),
+          email: typeof body?.email === "string" ? body.email : null,
+          courseId: body?.courseId ? Number(body.courseId) : null,
+          exp: body?.exp ? Number(body.exp) : null,
+          sig: typeof body?.sig === "string" ? body.sig : null,
+          currentSessionToken:
+            typeof body?.currentSessionToken === "string" && body.currentSessionToken.trim()
+              ? body.currentSessionToken.trim()
+              : req.headers.get("x-student-session") ?? null,
+          deviceHint: req.headers.get("user-agent") ?? "magic_email_web",
+        });
+        return json(out, 200);
+      } catch (err) {
+        return json({ ok: false, error: err instanceof Error ? err.message : "Không thể xác thực liên kết mở lớp." }, 400);
+      }
+    }
+        if (req.method === "GET" && pathname === "/api/showroom/ui-config") {
       return json(getStorefrontUiConfigV35(rt.db), 200);
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/exam-alerts/unsubscribe") {
@@ -2425,11 +2448,20 @@ const server = Bun.serve({
       return json({ status: "paid", courseId: ord.courseId, claim, sepayPgForm }, 200);
     }
 
-    const driveMp4Match = /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,60})$/.exec(pathname);
+    const driveMp4Match = /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,64})$/.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && driveMp4Match) {
       const driveId = driveMp4Match[1]!;
+      const expQ = Number(url.searchParams.get("exp") ?? "0");
+      const vtQ = url.searchParams.get("vt") ?? "";
+      const sigQ = url.searchParams.get("sig") ?? "";
+      const hasSignedTokenV51 =
+        expQ > 0 &&
+        Boolean(sigQ) &&
+        verifyDriveMp4StreamSignatureV51({ driveId, exp: expQ, viewerTag: vtQ, sig: sigQ });
       const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
-      const access = authorizeDriveVideoAccessW3(rt.db, driveId, viewer);
+      const access = hasSignedTokenV51
+        ? { allowed: true as const, status: 200 as const, isPublicSample: false, reason: "SIGNED_DRIVE_MP4_V51" }
+        : authorizeDriveVideoAccessW3(rt.db, driveId, viewer);
       if (!access.allowed) {
         return new Response(req.method === "HEAD" ? null : "forbidden", {
           status: access.status,

@@ -674,15 +674,68 @@ export function StudentClassroomTab({
   useEffect(() => {
     if (forceShowAddCode) setShowAddCode(true);
   }, [forceShowAddCode]);
+  const [magicWelcome, setMagicWelcome] = useState<{
+    courseId: number;
+    courseTitle: string;
+    orderCode: string;
+    classCode?: string;
+    studentName: string;
+    studentEmail: string;
+    hasPassword: boolean;
+  } | null>(() => {
+    try {
+      const raw = window.sessionStorage.getItem("hghd_magic_classroom_welcome_v511");
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  });
+  const [firstTimePwd, setFirstTimePwd] = useState("");
+  const [pwdSavedDone, setPwdSavedDone] = useState(false);
+
+  const saveFirstTimePassword = useMutation({
+    mutationFn: () =>
+      api.setStudentPassword({
+        sessionToken: sessionToken || undefined,
+        accessCode: accessCode || undefined,
+        newPassword: firstTimePwd,
+      }),
+    onSuccess: () => {
+      setPwdSavedDone(true);
+      setFirstTimePwd("");
+      if (magicWelcome) {
+        const updated = { ...magicWelcome, hasPassword: true };
+        setMagicWelcome(updated);
+        try {
+          window.sessionStorage.setItem("hghd_magic_classroom_welcome_v511", JSON.stringify(updated));
+        } catch {}
+      }
+      toast.success("Đã tạo mật khẩu thành công!", "Từ lần sau em có thể đăng nhập bằng Email và mật khẩu này trên mọi thiết bị.");
+    },
+    onError: (err) => toast.fromError(err, "Chưa lưu được mật khẩu"),
+  });
+
   useEffect(() => {
     try {
+      window.sessionStorage.removeItem("hghd_magic_login_hint_v511");
       const params = new URLSearchParams(window.location.search);
-      const magicCid = Number(params.get('classroomCourseId') ?? 0);
+      const magicCid = Number(params.get("classroomCourseId") ?? 0);
       if (magicCid > 0) {
-        params.delete('classroomCourseId');
+        params.delete("classroomCourseId");
         const qs = params.toString();
-        window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
-        onOpenCourse(magicCid);
+        window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+        const matched = courses.find((c) => c.id === magicCid);
+        if (!magicWelcome) {
+          setMagicWelcome({
+            courseId: magicCid,
+            courseTitle: matched?.title ?? `Khóa học đã mở #${magicCid}`,
+            orderCode: params.get("order")?.toUpperCase() ?? "",
+            studentName: (data.profile as any)?.name ?? "em",
+            studentEmail: (data.profile as any)?.email ?? "",
+            hasPassword: true,
+          });
+        }
       }
     } catch {}
   }, []);
@@ -781,22 +834,56 @@ export function StudentClassroomTab({
 
       <form
         className="join-class-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (classCode.trim().length === 6) lookupClass.mutate(classCode.trim().toUpperCase());
+          const cleaned = classCode.trim().toUpperCase();
+          if (cleaned.length < 6) return;
+          if (cleaned.length === 6 && !cleaned.startsWith("HT")) {
+            lookupClass.mutate(cleaned);
+            return;
+          }
+          try {
+            const resp = await fetch("/api/trpc/claimPaidOrderByBackupCodeV4", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(sessionToken ? { "x-student-session": sessionToken } : {}),
+              },
+              body: JSON.stringify({
+                orderCode: cleaned,
+                accessCode: accessCode || undefined,
+                sessionToken: sessionToken || undefined,
+              }),
+            });
+            const payload = await resp.json().catch(() => null);
+            const okTitle = payload?.result?.data?.courseTitle || payload?.courseTitle;
+            if (resp.ok && okTitle) {
+              setClassCode("");
+              closeAddCodeBox();
+              await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient);
+              window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh"));
+              toast.success("Đã mở khóa vào Sảnh Trên lớp!", `Gói "${okTitle}" đã sẵn sàng để em vào học.`);
+              return;
+            }
+          } catch {}
+          if (cleaned.length === 6) {
+            lookupClass.mutate(cleaned);
+          } else {
+            toast.error("Mã chưa khớp", "Hãy kiểm tra lại Mã lớp 6 ký tự hoặc Mã vào lớp HT... trong Email biên lai nhé.");
+          }
         }}
       >
         <label className="field">
-          <span>Mã lớp (6 ký tự)</span>
+          <span>Mã lớp (6 ký tự) hoặc Mã vào lớp trong Email (HT...)</span>
           <input
             value={classCode}
             onChange={(e) => {
-              setClassCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6));
+              setClassCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 22));
               setLookedUp(false);
             }}
             minLength={6}
-            maxLength={6}
-            placeholder="Ví dụ: K7M2QX"
+            maxLength={22}
+            placeholder="Ví dụ: K7M2QX hoặc HTHGRYXF6M"
           />
         </label>
         <button
@@ -804,7 +891,7 @@ export function StudentClassroomTab({
           className="primary"
           disabled={lookupClass.isPending || classCode.trim().length < 6}
         >
-          {lookupClass.isPending ? "Đang tìm…" : "Tìm lớp"}
+          {lookupClass.isPending ? "Đang kiểm tra…" : "Vào lớp / Mở khóa"}
         </button>
       </form>
 
@@ -875,8 +962,102 @@ export function StudentClassroomTab({
   );
 
   // Chưa vào lớp nào: CHỈ hiện đúng 1 thẻ sạch sẽ nhập mã lớp / mã kích hoạt
+  const dismissMagicWelcome = () => {
+    setMagicWelcome(null);
+    try {
+      window.sessionStorage.removeItem("hghd_magic_classroom_welcome_v511");
+    } catch {}
+  };
+
+  const welcomeBannerV511 = magicWelcome ? (
+    <section
+      className="data-panel"
+      role="status"
+      style={{
+        border: "2px solid #059669",
+        background: "linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)",
+        borderRadius: 16,
+        padding: "16px 18px",
+        display: "grid",
+        gap: 12,
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ display: "grid", gap: 4 }}>
+          <span style={{ fontSize: 12, fontWeight: 900, color: "#047857", letterSpacing: "0.04em" }}>
+            ✅ ĐÃ MỞ KHÓA TỰ ĐỘNG VÀO SẢNH TRÊN LỚP
+          </span>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900, color: "#0f172a" }}>
+            Chào {magicWelcome.studentName || "em"}, gói “{magicWelcome.courseTitle}” đã sẵn sàng!
+          </h2>
+          <div style={{ fontSize: 13.5, color: "#334155" }}>
+            Tài khoản đang học: <b>{magicWelcome.studentEmail || (data.profile as any)?.email || "Đã đăng nhập"}</b>
+            {magicWelcome.orderCode ? (
+              <>
+                {" "}· Mã vào lớp / Mã đơn: <code style={{ fontWeight: 800, color: "#1d4ed8" }}>{magicWelcome.orderCode}</code>
+              </>
+            ) : null}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {magicWelcome.courseId > 0 ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onOpenCourse(magicWelcome.courseId, undefined, "study")}
+            >
+              ▶ Vào Phòng Học Bài 1 Ngay
+            </button>
+          ) : null}
+          <button type="button" className="secondary" onClick={dismissMagicWelcome}>
+            Đóng thông báo
+          </button>
+        </div>
+      </div>
+
+      {!magicWelcome.hasPassword && !pwdSavedDone && sessionToken ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (firstTimePwd.length >= 8) saveFirstTimePassword.mutate();
+          }}
+          style={{
+            background: "#ffffff",
+            border: "1px solid #93c5fd",
+            borderRadius: 12,
+            padding: "12px 14px",
+            display: "grid",
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: 13.5, color: "#1e3a8a", lineHeight: 1.5 }}>
+            <b>🔒 Đặt mật khẩu cho tài khoản {magicWelcome.studentEmail} (khuyên dùng):</b> Vì Gmail này chưa từng đăng ký trước khi thanh toán, hệ thống đã tạo sẵn tài khoản cho em. Em hãy đặt mật khẩu bên dưới để lần sau đăng nhập dễ dàng trên điện thoại hoặc máy tính khác:
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="password"
+              value={firstTimePwd}
+              onChange={(e) => setFirstTimePwd(e.target.value)}
+              minLength={8}
+              placeholder="Nhập mật khẩu muốn đặt (tối thiểu 8 ký tự)"
+              style={{ flex: "1 1 240px" }}
+            />
+            <button
+              type="submit"
+              className="primary"
+              disabled={saveFirstTimePassword.isPending || firstTimePwd.length < 8}
+            >
+              {saveFirstTimePassword.isPending ? "Đang lưu…" : "Lưu mật khẩu"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </section>
+  ) : null;
+
   const lobbyElementV4 = (
     <>
+      {welcomeBannerV511}
       <TwoZoneClassroomLobbyV4
         accessCode={accessCode}
         sessionToken={sessionToken}

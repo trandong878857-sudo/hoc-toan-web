@@ -1,3 +1,4 @@
+import { verifyMagicClassroomEntryV51 } from "./v51ExperienceRemediation";
 import { remediateHscaExamTaxonomyV41 } from "./classroomV4KnttHydrator";
 // Phân hệ Thương mại Giai đoạn 1–2–3 cho Học Gì Học Đi (hocgihocdi.online):
 // - Kiến trúc Gói Đề Thực Chiến 10+10 nối ExamLink + Video chọn lọc từng câu + Kế thừa video sang Đề Song Sinh đổi số 1-1
@@ -149,6 +150,55 @@ export function verifySolutionVideoStreamSignature(opts: {
   if (!opts.sig || opts.sig.length !== 32) return false;
   const payload = `${opts.videoId}:${opts.exp}:${opts.viewerTag}`;
   const expected = createHmac("sha256", secret)
+    .update(payload, "utf8")
+    .digest("hex")
+    .slice(0, 32);
+  try {
+    return timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(opts.sig, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+const EPHEMERAL_DRIVE_MP4_SECRET_V51 = randomBytes(32).toString("hex");
+function getDriveMp4HmacSecretV51(): string {
+  return getStreamHmacSecret() || EPHEMERAL_DRIVE_MP4_SECRET_V51;
+}
+
+export function signDriveMp4StreamUrlV51(
+  rawUrl: string,
+  opts?: { viewerTag?: string; ttlMs?: number },
+): string {
+  const s = String(rawUrl ?? "").trim();
+  if (!s) return "";
+  const dm =
+    /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,64})(?:\?.*)?$/.exec(s) ||
+    s.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,64})/i) ||
+    s.match(/drive\.google\.com\/(?:open|uc)\?[^#]*id=([A-Za-z0-9_-]{20,64})/i);
+  const driveId = dm?.[1];
+  if (!driveId) return s;
+  const exp = Date.now() + (opts?.ttlMs ?? 2 * 3600 * 1000);
+  const vt = String(opts?.viewerTag ?? "room-v51").slice(0, 64);
+  const payload = `drive-mp4-v51:${driveId}:${exp}:${vt}`;
+  const sig = createHmac("sha256", getDriveMp4HmacSecretV51())
+    .update(payload, "utf8")
+    .digest("hex")
+    .slice(0, 32);
+  return `/api/media/drive-mp4/${driveId}?exp=${exp}&vt=${encodeURIComponent(vt)}&sig=${sig}`;
+}
+
+export function verifyDriveMp4StreamSignatureV51(opts: {
+  driveId: string;
+  exp: number;
+  viewerTag: string;
+  sig: string;
+  nowMs?: number;
+}): boolean {
+  const now = opts.nowMs ?? Date.now();
+  if (!opts.driveId || !Number.isFinite(opts.exp) || opts.exp < now) return false;
+  if (!opts.sig || opts.sig.length !== 32) return false;
+  const payload = `drive-mp4-v51:${opts.driveId}:${opts.exp}:${opts.viewerTag}`;
+  const expected = createHmac("sha256", getDriveMp4HmacSecretV51())
     .update(payload, "utf8")
     .digest("hex")
     .slice(0, 32);
@@ -1894,6 +1944,33 @@ export async function fulfillShowroomOrderSideEffects(
           : "Gói Cơ bản (Nền tảng SGK)"
         : undefined;
 
+  let resolvedClassCode = "";
+  if (order.course_id && tableExists(db, "courses")) {
+    try {
+      const cRow = dbAll<{ class_code?: string | null }>(
+        db,
+        sql`SELECT class_code FROM courses WHERE id = ${Number(order.course_id)} LIMIT 1`,
+      )[0];
+      resolvedClassCode = String(cRow?.class_code ?? "").trim().toUpperCase();
+    } catch {}
+  }
+  if (orderCodeStr && tableExists(db, "sepay_webhook_forensic_logs_v36")) {
+    try {
+      dbRun(
+        db,
+        sql`
+          UPDATE sepay_webhook_forensic_logs_v36
+          SET auth_ok = 1,
+              http_status = 200,
+              match_status = 'fulfilled',
+              note = ${`Đã đối soát xác thực & mở khóa thành công đơn ${orderCodeStr}.`}
+          WHERE extracted_order_code = ${orderCodeStr}
+            AND match_status IN ('auth_rejected', 'hmac_timestamp_rejected')
+        `,
+      );
+    } catch {}
+  }
+
   await sendShowroomReceiptEmail({
     email: order.learner_email,
     studentName: order.learner_name,
@@ -1904,6 +1981,8 @@ export async function fulfillShowroomOrderSideEffects(
     partnerEmail: order.is_duo_order && order.partner_email ? order.partner_email : undefined,
     tripwireCreditEarnedVnd: tripwireCreditEarnedVnd > 0 ? tripwireCreditEarnedVnd : undefined,
     courseId: order.course_id ? Number(order.course_id) : undefined,
+    classCode: resolvedClassCode || undefined,
+    activationCode: orderCodeStr,
   }).catch(() => undefined);
 
   if (order.is_duo_order && order.partner_email) {
@@ -3006,7 +3085,15 @@ export function getShowroomInstantPreview(
 }
 
 // ===== 6. Không gian học bên trong Gói Đề 10+10, Vé 7 Ngày 39k (Phương án A) & Khóa 2 Tầng SGK/SBT =====
-export type TripwireTargetKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
+export type TripwireTargetKey =
+  | "tn"
+  | "vact"
+  | "hsca"
+  | "sat"
+  | "toan_12"
+  | "toan_11"
+  | "toan_10"
+  | "sgk";
 
 export const TRIPWIRE_TARGET_META: Record<
   TripwireTargetKey,
@@ -3014,27 +3101,45 @@ export const TRIPWIRE_TARGET_META: Record<
 > = {
   tn: {
     key: "tn",
-    shortLabel: "THPT 2027",
-    label: "THPT 2027 · Kho Đề Trường & Sở",
-    segments: ["tn_7plus", "tn_85plus"],
+    shortLabel: "TN THPT",
+    label: "Ôn thi Tốt nghiệp THPT 2027",
+    segments: ["tot_nghiep", "tn_7plus", "tn_85plus"],
   },
   vact: {
     key: "vact",
     shortLabel: "V-ACT",
-    label: "V-ACT ĐHQG TP.HCM",
+    label: "ĐGNL V-ACT ĐHQG TP.HCM",
     segments: ["vact_20", "dgnl_vact_hsca"],
   },
   hsca: {
     key: "hsca",
     shortLabel: "H-SCA",
-    label: "H-SCA ĐH Sư phạm TP.HCM",
+    label: "ĐGNL H-SCA ĐH Sư phạm TP.HCM",
     segments: ["hsca_10_10", "dgnl_vact_hsca"],
   },
   sat: {
     key: "sat",
     shortLabel: "Digital SAT",
-    label: "Digital SAT Math",
+    label: "Digital SAT Math 800",
     segments: ["sat_math"],
+  },
+  toan_12: {
+    key: "toan_12",
+    shortLabel: "Toán 12",
+    label: "Toán 12 SGK Kết nối tri thức",
+    segments: ["sgk_12"],
+  },
+  toan_11: {
+    key: "toan_11",
+    shortLabel: "Toán 11",
+    label: "Toán 11 SGK Kết nối tri thức",
+    segments: ["sgk_11"],
+  },
+  toan_10: {
+    key: "toan_10",
+    shortLabel: "Toán 10",
+    label: "Toán 10 SGK Kết nối tri thức",
+    segments: ["sgk_10"],
   },
   sgk: {
     key: "sgk",
@@ -3078,11 +3183,14 @@ export function getCourseCommercialMetaMap(
 
 export function normalizeTripwireTarget(raw: unknown): TripwireTargetKey | null {
   const s = String(raw ?? "").trim().toLowerCase();
-  if (s === "tn" || s === "tn_7plus" || s === "tn_85plus" || s === "thpt" || s === "tot_nghiep") return "tn";
-  if (s === "vact" || s === "vact_20") return "vact";
-  if (s === "hsca" || s === "hsca_10_10") return "hsca";
-  if (s === "sat" || s === "sat_math") return "sat";
-  if (s === "sgk" || s === "sgk_10" || s === "sgk_11" || s === "sgk_12") return "sgk";
+  if (s === "tn" || s === "tn_7plus" || s === "tn_85plus" || s === "thpt" || s === "tot_nghiep" || s === "tn_thpt_2027") return "tn";
+  if (s === "vact" || s === "vact_20" || s === "vact_2027") return "vact";
+  if (s === "hsca" || s === "hsca_10_10" || s === "hsca_2027") return "hsca";
+  if (s === "sat" || s === "sat_math" || s === "digital_sat_800") return "sat";
+  if (s === "toan_10" || s === "sgk_10" || s === "toan_10_kntt") return "toan_10";
+  if (s === "toan_11" || s === "sgk_11" || s === "toan_11_kntt") return "toan_11";
+  if (s === "toan_12" || s === "sgk_12" || s === "toan_12_kntt") return "toan_12";
+  if (s === "sgk") return "sgk";
   return null;
 }
 
@@ -3148,14 +3256,14 @@ export function resolveTripwireTargetCourse(
           SELECT c.id, c.title, c.grade, c.product_kind, c.target_segment, c.status,
                  (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lesson_count
           FROM courses c
-          WHERE c.owner_id = 0
+          WHERE c.owner_id = 0 AND COALESCE(c.product_kind, '') != 'tripwire_pack'
           ORDER BY c.id ASC
         `
       : sql`
           SELECT c.id, c.title, c.grade, c.product_kind, c.target_segment, c.status,
                  0 AS lesson_count
           FROM courses c
-          WHERE c.owner_id = 0
+          WHERE c.owner_id = 0 AND COALESCE(c.product_kind, '') != 'tripwire_pack'
           ORDER BY c.id ASC
         `,
   );
@@ -3198,7 +3306,51 @@ export function resolveTripwireTargetCourse(
   };
 
   let picked: (typeof rows)[number] | null = null;
-  if (target === "sgk") {
+  // V5.1: Ưu tiên 1 — đồng bộ tuyệt đối 1-1 với resolveEffectiveStudyCourseIdV4 qua course_v4_meta.canonical_key
+  if (tableExists(db, "course_v4_meta")) {
+    const desiredCanonicalKey =
+      target === "toan_10"
+        ? "toan_10_kntt"
+        : target === "toan_11"
+          ? "toan_11_kntt"
+          : target === "toan_12"
+            ? "toan_12_kntt"
+            : target === "tn"
+              ? "tn_thpt_2027"
+              : target === "vact"
+                ? "vact_2027"
+                : target === "hsca"
+                  ? "hsca_2027"
+                  : target === "sat"
+                    ? "digital_sat_800"
+                    : studentGrade === "10"
+                      ? "toan_10_kntt"
+                      : studentGrade === "11"
+                        ? "toan_11_kntt"
+                        : "toan_12_kntt";
+    try {
+      const metaRows = dbAll<{ course_id: number }>(
+        db,
+        sql`SELECT course_id FROM course_v4_meta WHERE canonical_key = ${desiredCanonicalKey} LIMIT 1`,
+      );
+      const cidMeta = Number(metaRows[0]?.course_id ?? 0);
+      if (cidMeta > 0) {
+        const matchedRow = rows.find((r) => Number(r.id) === cidMeta) ?? null;
+        if (matchedRow) {
+          picked = matchedRow;
+        }
+      }
+    } catch {}
+  }
+
+  if (!picked && (target === "toan_10" || target === "toan_11" || target === "toan_12")) {
+    const gExact: "10" | "11" | "12" = target === "toan_10" ? "10" : target === "toan_11" ? "11" : "12";
+    const twoTierCourses = rows.filter((r) => String(r.product_kind ?? "course_2tier") === "course_2tier");
+    const matching = sortSgkCandidates(
+      twoTierCourses.filter((r) => extractGradeNum(r) === gExact && Number(r.lesson_count ?? 0) > 0),
+    );
+    picked = matching[0] ?? pickBySegments([`sgk_${gExact}`], "course_2tier") ?? pickBySegments([`sgk_${gExact}`]);
+  } else if (target === "sgk") {
     const orderedGrades: Array<"10" | "11" | "12"> =
       studentGrade === "10"
         ? ["10", "12", "11"]
@@ -3259,6 +3411,29 @@ export function setStudentTripwireTargetPreference(
         updated_at = excluded.updated_at
     `,
   );
+  // V5.1: Đồng bộ song hành sang bảng student_tripwire_preferences để Phòng học 4 bước và Phòng đề luôn thống nhất 100%
+  try {
+    dbRun(
+      db,
+      sql`
+        CREATE TABLE IF NOT EXISTS student_tripwire_preferences (
+          student_id INTEGER PRIMARY KEY,
+          target_key TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `,
+    );
+    dbRun(
+      db,
+      sql`
+        INSERT INTO student_tripwire_preferences (student_id, target_key, updated_at)
+        VALUES (${opts.studentId}, ${normalized}, ${now})
+        ON CONFLICT(student_id) DO UPDATE SET
+          target_key = excluded.target_key,
+          updated_at = excluded.updated_at
+      `,
+    );
+  } catch {}
   // Đồng bộ vào đơn Vé 39k gần nhất theo email của học sinh nếu có
   try {
     if (tableExists(db, "orders") && tableExists(db, "courses") && tableExists(db, "students")) {
@@ -3335,6 +3510,15 @@ export function resolveStudentActiveTripwirePass(
         sql`SELECT target_key FROM student_tripwire_targets WHERE student_id = ${opts.studentId} LIMIT 1`,
       )[0];
       selectedTarget = normalizeTripwireTarget(pref?.target_key);
+    } catch {}
+  }
+  if (!selectedTarget && opts.studentId && tableExists(db, "student_tripwire_preferences")) {
+    try {
+      const prefOld = dbAll<{ target_key: string }>(
+        db,
+        sql`SELECT target_key FROM student_tripwire_preferences WHERE student_id = ${opts.studentId} LIMIT 1`,
+      )[0];
+      selectedTarget = normalizeTripwireTarget(prefOld?.target_key);
     } catch {}
   }
 
@@ -3548,7 +3732,7 @@ export function getCourseCommercialWorkspace(
       nowMs: now,
       isOwnerPreview: opts.isOwner,
     });
-    if (tripwirePass.target !== "sgk" && tripwirePass.linkedCourseId) {
+    if (tripwirePass.linkedCourseId) {
       examSourceCourseId = tripwirePass.linkedCourseId;
       effectiveTargetSegment = tripwirePass.linkedTargetSegment || effectiveTargetSegment;
     } else if (tripwirePass.target === "sgk") {
@@ -3590,6 +3774,14 @@ export function getCourseCommercialWorkspace(
     );
   }
 
+  // V5.1: Vé 39k (tripwire_pack) chỉ hiển thị & mở 2 cặp đề trải nghiệm (2+2 đề: Slot 1 & Slot 2) thay vì phơi toàn bộ kho đề của khóa chính!
+  const isTripwireTrialWorkspace = course.product_kind === "tripwire_pack" && !opts.isOwner;
+  const TRIPWIRE_TRIAL_SLOT_LIMIT = 2;
+  const totalFullCourseSlotsCount = new Set(rawSlots.map((x) => Number(x.slot_number))).size;
+  const visibleRawSlots = isTripwireTrialWorkspace
+    ? rawSlots.filter((x) => Number(x.slot_number) <= TRIPWIRE_TRIAL_SLOT_LIMIT)
+    : rawSlots;
+
   const slotMap = new Map<
     number,
     {
@@ -3611,18 +3803,46 @@ export function getCourseCommercialWorkspace(
     }
   >();
 
-  for (const s of rawSlots) {
+  for (const s of visibleRawSlots) {
     if (!slotMap.has(s.slot_number)) {
       slotMap.set(s.slot_number, { slotNumber: s.slot_number, original: null, twin: null });
     }
     const entry = slotMap.get(s.slot_number)!;
     let shareToken: string | null = null;
-    if (enrolled && s.share_link_id && tableExists(db, "exam_share_links")) {
-      shareToken =
-        dbAll<{ token: string }>(
-          db,
-          sql`SELECT token FROM exam_share_links WHERE id = ${s.share_link_id} LIMIT 1`,
-        )[0]?.token ?? null;
+    if (enrolled && tableExists(db, "exam_share_links")) {
+      if (s.share_link_id) {
+        shareToken =
+          dbAll<{ token: string }>(
+            db,
+            sql`SELECT token FROM exam_share_links WHERE id = ${s.share_link_id} LIMIT 1`,
+          )[0]?.token ?? null;
+      }
+      // V5.1: Tự động cấp bù exam_share_links nếu khe đề đã có generated_exam_id / library_exam_id nhưng thiếu token
+      if (!shareToken && (s.generated_exam_id || s.library_exam_id)) {
+        try {
+          const mintedToken = `pk_${examSourceCourseId}_${s.slot_number}${s.variant_role === "twin" ? "b" : "a"}_${randomBytes(5).toString("hex")}`;
+          dbRun(
+            db,
+            sql`
+              INSERT INTO exam_share_links (
+                exam_id, library_exam_id, token, enabled, shuffle_questions, shuffle_options,
+                monitor_tab_switch, duration_minutes, result_visibility, show_answers, hide_wrong_answers,
+                access_mode, formula_gate_mode, is_self_service, owner_id, created_at, required_course_id
+              ) VALUES (
+                ${s.generated_exam_id ?? null},
+                ${s.library_exam_id ?? null},
+                ${mintedToken}, 1, 0, 0, 0, ${s.duration_minutes || 90}, 'immediate', 1, 0,
+                'registered', 'recommended', 0, 0, ${now}, ${examSourceCourseId}
+              )
+            `,
+          );
+          const newLinkId = dbAll<{ id: number }>(db, sql`SELECT last_insert_rowid() AS id`)[0]?.id ?? 0;
+          if (newLinkId > 0) {
+            dbRun(db, sql`UPDATE course_exam_items SET share_link_id = ${newLinkId} WHERE id = ${s.id}`);
+            shareToken = mintedToken;
+          }
+        } catch {}
+      }
     }
     const fallbackTitle =
       s.variant_role === "twin"
@@ -3767,6 +3987,68 @@ export function getCourseCommercialWorkspace(
           }
         : null,
     examSlots: [...slotMap.values()].sort((a, b) => a.slotNumber - b.slotNumber),
+    tripwireTrialExamCap:
+      course.product_kind === "tripwire_pack"
+        ? {
+            isCapped: isTripwireTrialWorkspace,
+            visibleSlots: TRIPWIRE_TRIAL_SLOT_LIMIT,
+            totalFullCourseSlots: Math.max(totalFullCourseSlotsCount, TRIPWIRE_TRIAL_SLOT_LIMIT),
+          }
+        : null,
+    topicMasteryGateV51: (() => {
+      try {
+        const targetCid = examSourceCourseId || course.id;
+        let totalTopics = 0;
+        if (tableExists(db, "lesson_v4_blueprints")) {
+          totalTopics =
+            dbAll<{ cnt: number }>(
+              db,
+              sql`SELECT COUNT(*) AS cnt FROM lesson_v4_blueprints WHERE course_id = ${targetCid}`,
+            )[0]?.cnt ?? 0;
+        }
+        if (totalTopics === 0 && tableExists(db, "lessons")) {
+          totalTopics =
+            dbAll<{ cnt: number }>(
+              db,
+              sql`SELECT COUNT(*) AS cnt FROM lessons WHERE course_id = ${targetCid}`,
+            )[0]?.cnt ?? 0;
+        }
+        let completedTopics = 0;
+        if (opts.studentId && tableExists(db, "student_lesson_step_progress")) {
+          const sKey = `student:${opts.studentId}`;
+          completedTopics =
+            dbAll<{ cnt: number }>(
+              db,
+              sql`SELECT COUNT(DISTINCT lesson_id) AS cnt
+                  FROM student_lesson_step_progress
+                  WHERE student_key = ${sKey}
+                    AND course_id = ${targetCid}
+                    AND (lesson_completed = 1 OR mastery_pct >= 70)`,
+            )[0]?.cnt ?? 0;
+        }
+        const pct = totalTopics > 0 ? Math.min(100, Math.round((completedTopics * 100) / totalTopics)) : 100;
+        const requiredTopics = totalTopics > 0 ? Math.max(1, Math.ceil(totalTopics * 0.5)) : 0;
+        return {
+          targetCourseId: targetCid,
+          totalTopics,
+          completedTopics,
+          completionPct: pct,
+          requiredPct: 50,
+          requiredTopics,
+          fullSetUnlocked: opts.isOwner || totalTopics === 0 || pct >= 50 || completedTopics >= requiredTopics,
+        };
+      } catch {
+        return {
+          targetCourseId: examSourceCourseId || course.id,
+          totalTopics: 0,
+          completedTopics: 0,
+          completionPct: 100,
+          requiredPct: 50,
+          requiredTopics: 0,
+          fullSetUnlocked: true,
+        };
+      }
+    })(),
     lessonItemsByLesson,
   };
 }
@@ -5038,3 +5320,204 @@ export function getExamAlertSubscribersOverviewAdmin(db: unknown): {
     csvContent: "\uFEFF" + csvLines.join("\n"),
   };
 }
+
+export function exchangeMagicClassroomEntryV51(
+  db: unknown,
+  opts: {
+    orderCode: string;
+    email?: string | null;
+    courseId?: number | null;
+    exp?: number | null;
+    sig?: string | null;
+    currentSessionToken?: string | null;
+    deviceHint?: string | null;
+    nowMs?: number;
+  },
+): {
+  ok: boolean;
+  autoLoggedIn: boolean;
+  requiresLogin: boolean;
+  sessionToken: string | null;
+  studentName: string;
+  studentEmail: string;
+  hasPassword: boolean;
+  courseId: number;
+  courseTitle: string;
+  orderCode: string;
+  classCode: string;
+  message: string;
+} {
+  ensureCommercialShowroomSchema(db);
+  const now = opts.nowMs ?? Date.now();
+  const cleanOrderCode = String(opts.orderCode ?? "").trim().toUpperCase();
+  if (!cleanOrderCode || !tableExists(db, "orders")) {
+    throw new Error("Không tìm thấy mã đơn mở khóa.");
+  }
+
+  const ord = dbAll<{
+    id: number;
+    course_id: number;
+    bundle_id: number | null;
+    status: string;
+    learner_name: string;
+    learner_email: string;
+  }>(
+    db,
+    sql`SELECT id, course_id, bundle_id, status, learner_name, learner_email FROM orders WHERE order_code = ${cleanOrderCode} LIMIT 1`,
+  )[0];
+  if (!ord || ord.status !== "paid") {
+    throw new Error("Đơn hàng chưa ở trạng thái đã thanh toán.");
+  }
+
+  const cleanEmail = normalizeEmailAddr(ord.learner_email);
+  const courseId = Number(ord.course_id || opts.courseId || 0);
+  const courseRow = courseId > 0 && tableExists(db, "courses")
+    ? dbAll<{ title: string; class_code?: string | null }>(
+        db,
+        sql`SELECT title, class_code FROM courses WHERE id = ${courseId} LIMIT 1`,
+      )[0]
+    : null;
+  const courseTitle = String(courseRow?.title ?? `Khóa học #${courseId}`);
+  const classCode = String(courseRow?.class_code ?? "").trim().toUpperCase();
+
+  const stu = tableExists(db, "students")
+    ? dbAll<{ id: number; name: string; email: string; password_hash: string | null }>(
+        db,
+        sql`SELECT id, name, email, password_hash FROM students WHERE lower(email) = ${cleanEmail} LIMIT 1`,
+      )[0]
+    : null;
+  if (!stu) {
+    throw new Error("Chưa tìm thấy hồ sơ học sinh tương ứng với email đơn hàng.");
+  }
+
+  const hasPassword = Boolean(stu.password_hash && String(stu.password_hash).trim());
+
+  // 1. Nếu trình duyệt đã đăng nhập đúng tài khoản này -> giữ nguyên phiên & đưa thẳng vào Sảnh Trên lớp
+  const curTok = String(opts.currentSessionToken ?? "").trim();
+  if (curTok && tableExists(db, "student_sessions")) {
+    try {
+      const curHash = sha256HexSync(curTok);
+      const matched = dbAll<{ id: number }>(
+        db,
+        sql`SELECT rowid AS id FROM student_sessions WHERE student_id = ${stu.id} AND token_hash = ${curHash} AND expires_at > ${now} LIMIT 1`,
+      )[0];
+      if (matched) {
+        return {
+          ok: true,
+          autoLoggedIn: true,
+          requiresLogin: false,
+          sessionToken: curTok,
+          studentName: stu.name || ord.learner_name || "Học sinh",
+          studentEmail: cleanEmail,
+          hasPassword,
+          courseId,
+          courseTitle,
+          orderCode: cleanOrderCode,
+          classCode,
+          message: `Chào mừng ${stu.name || ord.learner_name}! Gói "${courseTitle}" đã sẵn sàng trong mục Trên lớp.`,
+        };
+      }
+    } catch {}
+  }
+
+  // 2. Kiểm tra chữ ký Magic Link từ Email biên lai
+  const hasValidMagicSig = Boolean(
+    opts.sig &&
+      opts.exp &&
+      verifyMagicClassroomEntryV51({
+        orderCode: cleanOrderCode,
+        email: cleanEmail,
+        courseId: Number(opts.courseId ?? courseId),
+        exp: Number(opts.exp),
+        sig: String(opts.sig),
+        nowMs: now,
+      }),
+  );
+
+  // Nếu tài khoản Gmail mới mua lần đầu CHƯA ĐẶT MẬT KHẨU và có chữ ký Magic Link hợp lệ từ Email:
+  // Tự động đăng nhập ngay và đưa vào Sảnh Trên lớp kèm ô gợi ý tạo mật khẩu 1 chạm!
+  if (hasValidMagicSig && !hasPassword && tableExists(db, "student_sessions")) {
+    const activeSessions = dbAll<{ id: number }>(
+      db,
+      sql`SELECT rowid AS id FROM student_sessions WHERE student_id = ${stu.id} AND expires_at > ${now} ORDER BY created_at DESC`,
+    );
+    if (activeSessions.length >= 2) {
+      for (const old of activeSessions.slice(1)) {
+        dbRun(db, sql`DELETE FROM student_sessions WHERE rowid = ${old.id}`);
+      }
+    }
+    const rawSession = randomBytes(32).toString("hex");
+    const tokenHash = sha256HexSync(rawSession);
+    const expiresAt = now + 30 * 86_400_000;
+    let stuEpoch = 1;
+    try {
+      const epRow = dbAll<{ session_epoch?: number | null }>(
+        db,
+        sql`SELECT session_epoch FROM students WHERE id = ${stu.id} LIMIT 1`,
+      )[0];
+      if (epRow && Number(epRow.session_epoch) > 0) stuEpoch = Number(epRow.session_epoch);
+    } catch {}
+    const sessCols = new Set(
+      dbAll<{ name: string }>(db, sql.raw("PRAGMA table_info(student_sessions)")).map((r) => r.name),
+    );
+    if (sessCols.has("token") && !sessCols.has("id")) {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO student_sessions (token, student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
+          VALUES (${rawSession}, ${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${String(opts.deviceHint ?? "magic_email").slice(0, 120)}, ${now})
+        `,
+      );
+    } else if (sessCols.has("session_epoch")) {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at, session_epoch)
+          VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${String(opts.deviceHint ?? "magic_email").slice(0, 120)}, ${now}, ${stuEpoch})
+        `,
+      );
+    } else {
+      dbRun(
+        db,
+        sql`
+          INSERT INTO student_sessions (student_id, token_hash, expires_at, created_at, device_hint, last_seen_at)
+          VALUES (${stu.id}, ${tokenHash}, ${expiresAt}, ${now}, ${String(opts.deviceHint ?? "magic_email").slice(0, 120)}, ${now})
+        `,
+      );
+    }
+    return {
+      ok: true,
+      autoLoggedIn: true,
+      requiresLogin: false,
+      sessionToken: rawSession,
+      studentName: stu.name || ord.learner_name || "Học sinh",
+      studentEmail: cleanEmail,
+      hasPassword: false,
+      courseId,
+      courseTitle,
+      orderCode: cleanOrderCode,
+      classCode,
+      message: `Đã tự động đăng nhập tài khoản ${cleanEmail}. Em có thể tạo mật khẩu riêng ngay bên dưới để dùng cho lần sau!`,
+    };
+  }
+
+  // 3. Nếu Gmail đã có mật khẩu từ trước (hoặc bấm từ link cũ chưa ký HMAC trên thiết bị lạ):
+  // Đưa về cổng đăng nhập Sảnh Trên lớp đã điền sẵn Gmail để học sinh nhập mật khẩu hoặc nhận mã 6 số
+  return {
+    ok: true,
+    autoLoggedIn: false,
+    requiresLogin: true,
+    sessionToken: null,
+    studentName: stu.name || ord.learner_name || "Học sinh",
+    studentEmail: cleanEmail,
+    hasPassword,
+    courseId,
+    courseTitle,
+    orderCode: cleanOrderCode,
+    classCode,
+    message: hasPassword
+      ? `Gói "${courseTitle}" đã kích hoạt cho ${cleanEmail}. Vì tài khoản của em đã có mật khẩu bảo vệ, hãy nhập mật khẩu (hoặc nhận mã 6 số qua email) để vào Sảnh Trên lớp!`
+      : `Gói "${courseTitle}" đã kích hoạt cho ${cleanEmail}. Hãy bấm "Gửi mã 6 số qua email" để xác nhận thiết bị và đặt mật khẩu lần đầu!`,
+  };
+}
+

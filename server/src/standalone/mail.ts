@@ -1,3 +1,4 @@
+import { signMagicClassroomEntryV51 } from "../v51ExperienceRemediation";
 // Chuỗi gửi Mail tên miền riêng 3 tầng tự động chuyển đổi dự phòng (Failover):
 //   - Tầng 1: Resend HTTP API (khi có RESEND_API_KEY, timeout 8s)
 //   - Tầng 2: Brevo HTTP API (khi thiếu Resend hoặc Tầng 1 lỗi 429/mạng, và có BREVO_API_KEY, timeout 8s)
@@ -506,11 +507,18 @@ export async function sendShowroomReceiptEmail(opts: {
   partnerEmail?: string;
   tripwireCreditEarnedVnd?: number;
   courseId?: number;
+  classCode?: string;
+  activationCode?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
-  const magicRoomUrl = opts.courseId
-    ? `${siteUrl}/?classroomCourseId=${opts.courseId}&email=${encodeURIComponent(opts.email)}&order=${encodeURIComponent(opts.orderCode)}`
-    : `${siteUrl}/?email=${encodeURIComponent(opts.email)}&order=${encodeURIComponent(opts.orderCode)}`;
+  const signedEntry = signMagicClassroomEntryV51({
+    orderCode: opts.orderCode,
+    email: opts.email,
+    courseId: Number(opts.courseId ?? 0),
+  });
+  const magicRoomUrl = `${siteUrl}${signedEntry.relativePath}`;
+  const displayJoinCode = (opts.activationCode?.trim() || opts.orderCode.trim()).toUpperCase();
+  const cleanClassCode = (opts.classCode ?? "").trim().toUpperCase();
   const moneyStr = `${opts.amountVnd.toLocaleString("vi-VN")} đ`;
   const subject = `Biên lai mở khóa: ${opts.itemTitle} (#${opts.orderCode}) — Học Gì Học Đi`;
   const extraNote = opts.tripwireCreditEarnedVnd
@@ -524,7 +532,7 @@ export async function sendShowroomReceiptEmail(opts: {
     `Sản phẩm đã kích hoạt tự động: ${opts.itemTitle}${opts.tierLabel ? ` (${opts.tierLabel})` : ""}.\n` +
     extraNote +
     `\nVào thẳng phòng học 1 chạm (đã tự mở khóa cho email ${opts.email}): ${magicRoomUrl}\n` +
-    `Mã đơn dự phòng (nhập trong mục Trên lớp nếu phụ huynh lỡ ghi nhầm email): ${opts.orderCode}\n\n` +
+    `Mã vào lớp / Mã mở khóa gói học (nhập tại mục Trên lớp -> + Mã lớp): ${displayJoinCode}${cleanClassCode ? ` (Mã lớp 6 ký tự: ${cleanClassCode})` : ""}\n\n` +
     `Chúc em ôn luyện chắc tay và bứt phá điểm số!\nĐội ngũ Học Gì Học Đi`;
   const html =
     `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.55;color:#111827;">` +
@@ -534,11 +542,18 @@ export async function sendShowroomReceiptEmail(opts: {
     `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin:14px 0;">` +
     `<div><strong>Gói đã mở:</strong> ${escapeHtml(opts.itemTitle)}${opts.tierLabel ? ` · <em>${escapeHtml(opts.tierLabel)}</em>` : ""}</div>` +
     `<div><strong>Mã đơn:</strong> <code>${escapeHtml(opts.orderCode)}</code></div>` +
+    (cleanClassCode ? `<div><strong>Mã lớp 6 ký tự:</strong> <code style="font-weight:800;color:#1d4ed8;font-size:14px;">${escapeHtml(cleanClassCode)}</code></div>` : "") +
+    `<div><strong>Mã vào lớp / Mã mở khóa gói học:</strong> <code style="font-weight:800;background:#dbeafe;color:#1e40af;padding:2px 7px;border-radius:6px;">${escapeHtml(displayJoinCode)}</code> <span style="font-size:12.5px;color:#475569;">(nhập tại mục <b>Trên lớp → + Mã lớp</b> nếu cần mở trên máy khác)</span></div>` +
     `<div><strong>Số tiền thanh toán:</strong> <strong>${escapeHtml(moneyStr)}</strong></div>` +
     (opts.partnerEmail ? `<div><strong>Bạn cùng học đã được mở khóa riêng:</strong> ${escapeHtml(opts.partnerEmail)}</div>` : "") +
     (opts.tripwireCreditEarnedVnd ? `<div style="margin-top:8px;color:#047857;"><strong>Ưu đãi 7 ngày:</strong> Ví nâng cấp của em đã có sẵn <strong>${opts.tripwireCreditEarnedVnd.toLocaleString("vi-VN")} đ</strong> để trừ thẳng khi mở Gói 10+10 Đề hoặc Khóa học!</div>` : "") +
     `</div>` +
-    `<p><a href="${escapeHtml(magicRoomUrl)}" style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
+    `<p><a href="${escapeHtml(magicRoomUrl)}" style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Vào Sảnh Trên Lớp &amp; bắt đầu học ngay</a></p>` +
+    `<div style="background:#eff6ff;border:1px dashed #93c5fd;border-radius:10px;padding:11px 14px;margin:12px 0;font-size:13px;color:#1e3a8a;">` +
+    `<strong>Hướng dẫn vào lớp &amp; tài khoản:</strong><br/>` +
+    `• Bấm nút xanh phía trên để tự động vào thẳng mục <strong>Trên lớp</strong> (nếu Gmail <strong>${escapeHtml(opts.email)}</strong> chưa từng đăng ký trước đây, hệ thống đã tạo sẵn tài khoản và có ô để em đặt mật khẩu riêng ngay trên màn hình).<br/>` +
+    `• Nếu mở trên điện thoại hoặc máy tính khác: đăng nhập bằng Gmail này hoặc vào <strong>Trên lớp → + Mã lớp</strong> rồi nhập mã <strong>${escapeHtml(displayJoinCode)}</strong>.` +
+    `</div>` +
     `<p style="font-size:13px;color:#64748b;">Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này (hotro@hocgihocdi.online).</p>` +
     `</div>`;
   return deliverMail({ to: opts.email, subject, text, html, logLabel: `bien lai showroom ${opts.orderCode} cho ${opts.email}` });

@@ -8592,7 +8592,7 @@ body:has(.storefront-preview-bar) .public-header { position: static; }
   bottom: 0;
   width: 390px;
   max-width: 100vw;
-  z-index: 950;
+  z-index: 2180;
   display: flex;
   flex-direction: column;
   background: var(--surface);

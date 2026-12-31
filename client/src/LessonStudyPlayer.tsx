@@ -1,5 +1,6 @@
 import { AdaptiveCourseGrowthBannerV5, CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents";
 import { PinchZoomVideoBox } from "./PinchZoomVideoBox";
+import { openCasioDrawer } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MathText } from "./MathText";
@@ -200,7 +201,13 @@ export function LessonStudyPlayer({
   const [formulaDrawerOpen, setFormulaDrawerOpen] = useState(false);
   const [controlDrawerOpen, setControlDrawerOpen] = useState(false);
   const [v4Override, setV4Override] = useState<any>(null);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  // V5.1 (#7): Mặc định mở cột mục lục bên trái trên Laptop (>= 1024px) và tự thu gọn trên màn hình nhỏ (< 1024px)
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
+  const [onePageSheetModalOpenV51, setOnePageSheetModalOpenV51] = useState<boolean>(false);
+  const [tripwireTargetNonceV51, setTripwireTargetNonceV51] = useState<number>(0);
+  const [switchingTripwireTargetV51, setSwitchingTripwireTargetV51] = useState<boolean>(false);
   const [step3SubMode, setStep3SubMode] = useState<"exercises" | "essay3step">("exercises");
   const [showDangNotes, setShowDangNotes] = useState<boolean>(false);
 
@@ -215,7 +222,7 @@ export function LessonStudyPlayer({
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const [currentSec, setCurrentSec] = useState<number>(0);
-  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [_playbackRate, setPlaybackRate] = useState<number>(1);
   const [showInlineFormulas, setShowInlineFormulas] = useState<boolean>(false);
   const [videoLoadError, setVideoLoadError] = useState<boolean>(false);
   const [videoRetryNonce, setVideoRetryNonce] = useState<number>(0);
@@ -248,7 +255,7 @@ export function LessonStudyPlayer({
   // Inline Solution Video & Casio 580/880 & Twin 1-1 state
   const [openSolutionVideoForId, setOpenSolutionVideoForId] = useState<number | null>(null);
   const [casioDrawerOpen, setCasioDrawerOpen] = useState<boolean>(false);
-  const [casioModel, setCasioModel] = useState<"580" | "880">("580");
+  const [casioModel, _setCasioModel] = useState<"580" | "880">("580");
   const [twinMap, setTwinMap] = useState<Record<number, any>>({});
   const [twinLoadingForId, setTwinLoadingForId] = useState<number | null>(null);
   const [twinFeedbackMap, setTwinFeedbackMap] = useState<Record<number, any>>({});
@@ -263,6 +270,30 @@ export function LessonStudyPlayer({
     if (!clean) return null;
     return renderMath ? renderMath(clean) : <FallbackMathRenderer tex={clean} />;
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onResizeMq = (ev: MediaQueryListEvent) => {
+      setSidebarOpen(ev.matches);
+    };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onResizeMq);
+      return () => mq.removeEventListener("change", onResizeMq);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onTwChanged = () => {
+      loadedKeyRef.current = "";
+      setActiveLessonId(undefined);
+      setTripwireTargetNonceV51((n) => n + 1);
+    };
+    window.addEventListener("ht-tripwire-target-changed", onTwChanged);
+    return () => window.removeEventListener("ht-tripwire-target-changed", onTwChanged);
+  }, []);
 
   useEffect(() => {
     if (initialLessonId && Number(initialLessonId) !== activeLessonId) {
@@ -344,10 +375,10 @@ export function LessonStudyPlayer({
   };
 
   useEffect(() => {
-    const key = `${courseId}:${activeLessonId ?? ""}:${tier}:${accessCode ?? ""}:${sessionToken ?? ""}`;
+    const key = `${courseId}:${activeLessonId ?? ""}:${tier}:${accessCode ?? ""}:${sessionToken ?? ""}:${tripwireTargetNonceV51}`;
     if (loadedKeyRef.current === key && room) return;
     void fetchRoom({ keepStep: false });
-  }, [courseId, activeLessonId, tier, accessCode, sessionToken]);
+  }, [courseId, activeLessonId, tier, accessCode, sessionToken, tripwireTargetNonceV51]);
 
   // Group syllabus items by chapter
   const groupedSyllabus = useMemo(() => {
@@ -1282,13 +1313,10 @@ export function LessonStudyPlayer({
           setActiveLessonId(lid);
         }}
         onOpenFormulaDrawer={() => setFormulaDrawerOpen(true)}
-        hasOnePagePdf={Boolean(s1?.onePageSheet?.available)}
-        onOpenOnePagePdf={
-          s1?.onePageSheet?.available ? () => handleOpenOnePagePdf(s1.onePageSheet.pdfUrl) : undefined
-        }
+        hasOnePagePdf={true}
+        onOpenOnePagePdf={() => setOnePageSheetModalOpenV51(true)}
         onOpenCasioInline={() => {
-          selectStep(3);
-          setCasioDrawerOpen(true);
+          openCasioDrawer({ model: casioModel });
         }}
         desktopPinnedSyllabus={sidebarOpen}
         onToggleDesktopPin={() => setSidebarOpen((o) => !o)}
@@ -1317,6 +1345,9 @@ export function LessonStudyPlayer({
           accessCode={accessCode}
           sessionToken={sessionToken}
           isFreeTrial={Boolean(freeTrialFirstLesson || room?.isFreeTrialFirstLesson)}
+          completedLessonsCount={completedSyllabusCount}
+          totalLessonsCount={totalSyllabusCount}
+          onOpenExamSlotsView={onOpenExamSlotsView}
           onOpenDiagnostic={(m) => {
             setDiagModalModeV5(m);
             setDiagModalOpenV5(true);
@@ -1406,7 +1437,83 @@ export function LessonStudyPlayer({
 
         {/* RIGHT 4-STEP STAGE — VIDEO APPEARS IMMEDIATELY ABOVE THE FOLD */}
         <div className="lsp-stage">
-          <nav className="lsp-compact-stepper" role="tablist" aria-label="4 bước học tập tinh gọn">
+          {room?.redirectedFromTripwire ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "5px 10px",
+                marginBottom: 6,
+                borderRadius: 10,
+                background: "#eff6ff",
+                border: "1px solid #bfdbfe",
+                fontSize: 11.5,
+              }}
+              aria-label="Chọn 1 trong 7 khóa học của Vé 7 ngày"
+            >
+              <strong style={{ color: "#1e40af" }}>🎫 Vé 7 ngày (chọn 1/7 khóa đồng bộ Lý thuyết &amp; Bộ đề):</strong>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {(
+                  [
+                    { key: "tn", label: "TN THPT", match: /tốt nghiệp|thpt/i },
+                    { key: "vact", label: "V-ACT", match: /v-?act|đhqg/i },
+                    { key: "hsca", label: "H-SCA", match: /h-?sca|sư phạm/i },
+                    { key: "sat", label: "Digital SAT", match: /sat/i },
+                    { key: "toan_12", label: "Toán 12", match: /toán 12|lớp 12/i },
+                    { key: "toan_11", label: "Toán 11", match: /toán 11|lớp 11/i },
+                    { key: "toan_10", label: "Toán 10", match: /toán 10|lớp 10/i },
+                  ] as const
+                ).map((item) => {
+                  const curCourseHay = `${v4Data?.courseTitle ?? ""} ${meta?.gradeLabel ?? ""}`;
+                  const isActiveTarget =
+                    item.key === "toan_12"
+                      ? /lớp 12/i.test(String(meta?.gradeLabel ?? "")) && !/tốt nghiệp|thpt|v-?act|h-?sca|sat/i.test(String(v4Data?.courseTitle ?? ""))
+                      : item.match.test(curCourseHay);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      disabled={switchingTripwireTargetV51}
+                      onClick={async () => {
+                        setSwitchingTripwireTargetV51(true);
+                        try {
+                          await fetch("/actions", {
+                            method: "POST",
+                            credentials: "same-origin",
+                            headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
+                            body: JSON.stringify({
+                              action: "setStudentTripwireTarget",
+                              args: { target: item.key, accessCode, sessionToken },
+                            }),
+                          });
+                          window.dispatchEvent(new CustomEvent("ht-tripwire-target-changed", { detail: { target: item.key } }));
+                        } finally {
+                          setSwitchingTripwireTargetV51(false);
+                        }
+                      }}
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        border: isActiveTarget ? "1.5px solid #1d4ed8" : "1px solid #cbd5e1",
+                        background: isActiveTarget ? "#1d4ed8" : "#ffffff",
+                        color: isActiveTarget ? "#ffffff" : "#334155",
+                        fontWeight: 800,
+                        fontSize: 11,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <nav className="lsp-compact-stepper" role="tablist" aria-label="4 bước học tập tuần tự" style={{ display: "flex", alignItems: "center", gap: 4 }}>
             <button
               type="button"
               role="tab"
@@ -1416,8 +1523,10 @@ export function LessonStudyPlayer({
               onClick={() => selectStep(1)}
             >
               <span>{s1?.videoCompleted ? "✓" : "1."}</span>
-              <span>Video</span>
+              <span>Video Lý thuyết</span>
             </button>
+
+            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
 
             <button
               type="button"
@@ -1428,8 +1537,10 @@ export function LessonStudyPlayer({
               onClick={() => selectStep(2)}
             >
               <span>{s2?.passed ? "✓" : "2."}</span>
-              <span>Lý thuyết</span>
+              <span>Khảo Lý thuyết</span>
             </button>
+
+            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
 
             <button
               type="button"
@@ -1446,6 +1557,8 @@ export function LessonStudyPlayer({
               </span>
               <span>Bài tập{s3?.totalCount ? ` (${s3.totalCount})` : ""}</span>
             </button>
+
+            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
 
             <button
               type="button"
@@ -1600,7 +1713,7 @@ export function LessonStudyPlayer({
                         }}
                         title={rv.title}
                       >
-                        🎬 Video {idx + 1}: {rv.title}
+                        🎬 {/^Phần\s*\d+\s*\/\s*\d+/i.test(String(rv.title ?? "")) ? rv.title : `Video ${idx + 1}: ${rv.title}`}
                       </button>
                     );
                   })}
@@ -1608,24 +1721,11 @@ export function LessonStudyPlayer({
               ) : null}
 
               {embedVideo?.kind === "video" && (
-                <div className="lsp-video-controls-bar">
-                  <div className="lsp-speed-group">
-                    <span>Tốc độ giảng:</span>
-                    {[0.75, 1, 1.25, 1.5, 1.75].map((spd) => (
-                      <button
-                        key={spd}
-                        type="button"
-                        className={`lsp-speed-btn${playbackRate === spd ? " is-active" : ""}`}
-                        onClick={() => handleChangeSpeed(spd)}
-                      >
-                        {spd}x
-                      </button>
-                    ))}
-                  </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, padding: "2px 2px 0" }}>
                   <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
                     {s1?.videoCompleted
                       ? "✓ Đã ghi nhận hoàn thành video bài giảng"
-                      : `Đã xem tối đa ${s1?.maxWatchedPct ?? 0}% (đạt 80% tự tích xanh)`}
+                      : `Đã xem tối đa ${s1?.maxWatchedPct ?? 0}% (đạt 80% tự tích xanh · chỉnh tốc độ ngay trên khung video)`}
                   </small>
                 </div>
               )}
@@ -1664,25 +1764,44 @@ export function LessonStudyPlayer({
                 </div>
               )}
 
-              {/* Phiếu PDF tóm tắt 1 trang A4 + Công thức cốt lõi */}
-              <div className="lsp-pdf-box">
+              {/* Phiếu Tóm Tắt 1 Trang A4 (Bấm vào thẻ hoặc nút đều mở ngay Cửa sổ A4 tương tác + In PDF ở 100% bài học!) */}
+              <div
+                className="lsp-pdf-box"
+                role="button"
+                tabIndex={0}
+                onClick={() => setOnePageSheetModalOpenV51(true)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOnePageSheetModalOpenV51(true);
+                  }
+                }}
+                style={{ cursor: "pointer" }}
+              >
                 <div className="lsp-pdf-row">
                   <div>
-                    <strong style={{ display: "block", fontSize: "0.96rem" }}>
-                      📄 Phiếu Tóm Tắt Công Thức & Sơ Đồ Giải Nhanh (1 Trang A4)
+                    <strong style={{ display: "block", fontSize: "0.96rem", color: "#065f46" }}>
+                      📄 Phiếu Tóm Tắt Công Thức &amp; Sơ Đồ Giải Nhanh (1 Trang A4)
                     </strong>
                     <span style={{ fontSize: "0.83rem", color: "var(--lsp-muted)" }}>
-                      In ra giấy kẹp vào SGK hoặc mở đối chiếu nhanh trong lúc làm bài tập ở Bước 3.
+                      Bấm để mở ngay trang A4 tổng hợp định lý, công thức &amp; in ra giấy / lưu PDF đối chiếu khi làm bài.
                     </span>
                   </div>
-                  <div className="lsp-toolbar">
-                    {s1?.onePageSheet?.available ? (
+                  <div className="lsp-toolbar" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => setOnePageSheetModalOpenV51(true)}
+                    >
+                      📄 Mở Phiếu Tóm Tắt 1 Trang A4
+                    </button>
+                    {s1?.onePageSheet?.available && s1?.onePageSheet?.pdfUrl ? (
                       <button
                         type="button"
-                        className="primary"
+                        className="secondary"
                         onClick={() => handleOpenOnePagePdf(s1.onePageSheet.pdfUrl)}
                       >
-                        📄 Mở / Tải Phiếu PDF 1 Trang
+                        ⬇ Tải PDF gốc
                       </button>
                     ) : null}
                     {(s1?.onePageSheet?.keyFormulasTex?.length ?? 0) > 0 ? (
@@ -1692,8 +1811,8 @@ export function LessonStudyPlayer({
                         onClick={() => setShowInlineFormulas((v) => !v)}
                       >
                         {showInlineFormulas
-                          ? "Thu gọn công thức"
-                          : `Xem nhanh ${s1.onePageSheet.keyFormulasTex.length} công thức cốt lõi`}
+                          ? "Thu gọn tại chỗ"
+                          : `Xem nhanh (${s1.onePageSheet.keyFormulasTex.length})`}
                       </button>
                     ) : null}
                   </div>
@@ -1718,20 +1837,19 @@ export function LessonStudyPlayer({
                   className="primary"
                   onClick={() => selectStep(s2?.total > 0 ? 2 : 3)}
                 >
-                  Tiếp tục sang Bước {s2?.total > 0 ? "2: Chốt nhanh lý thuyết →" : "3: Làm bài tập SGK →"}
+                  Tiếp tục sang Bước {s2?.total > 0 ? "2: Khảo Lý thuyết →" : "3: Luyện Bài tập →"}
                 </button>
               </div>
             </section>
           )}
 
-          {/* ==================== BƯỚC 2: CHỐT NHANH LÝ THUYẾT (2-3 CÂU) ==================== */}
+          {/* ==================== BƯỚC 2: KHẢO LÝ THUYẾT (ĐỊNH NGHĨA & ĐIỀU KIỆN CÔNG THỨC) ==================== */}
           {activeStep === 2 && (
-            <section className="lsp-card" data-step-panel="2" aria-label="Bước 2: Chốt nhanh lý thuyết">
+            <section className="lsp-card" data-step-panel="2" aria-label="Bước 2: Khảo Lý thuyết và điều kiện công thức">
               <div>
-                <h3 style={{ margin: "0 0 4px" }}>⚡ Chốt Nhanh Lý Thuyết Cốt Lõi (2 phút)</h3>
+                <h3 style={{ margin: "0 0 4px" }}>⚡ Bước 2: Khảo Lý Thuyết &amp; Điều Kiện Công Thức</h3>
                 <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--lsp-muted)" }}>
-                  Kiểm tra xem em đã nắm chắc định nghĩa và điều kiện áp dụng công thức vừa học trong
-                  video chưa trước khi bắt tay giải bài tập SGK.
+                  Khảo nhanh định lý, điều kiện xác định và bẫy công thức cốt lõi (không phải bài tập tính toán dài — bài tập thực hành nằm ở Bước 3).
                 </p>
               </div>
 
@@ -1833,7 +1951,7 @@ export function LessonStudyPlayer({
                     className={s2?.passed || qcResult?.passed ? "primary" : "secondary"}
                     onClick={() => selectStep(3)}
                   >
-                    Sang Bước 3: Làm bài tập SGK →
+                    Sang Bước 3: Luyện Bài tập →
                   </button>
                 </div>
               </div>
@@ -1844,13 +1962,70 @@ export function LessonStudyPlayer({
           {activeStep === 3 && (
             <section className="lsp-card" data-step-panel="3" aria-label="Bước 3: Khay bài tập SGK chấm tự động và đổi số 1-1">
               <div className="lsp-ex-filter-row">
-                <div>
-                  <h3 style={{ margin: "0 0 3px" }}>
-                    ✍️ Khay Bài Tập {tier === "sbt" ? "Sách Bài Tập & Vận Dụng" : "Sách Giáo Khoa KNTT"}
-                  </h3>
+                <div style={{ display: "grid", gap: 6 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                    <h3 style={{ margin: 0 }}>
+                      ✍️ Bài Tập {tier === "sbt" ? "Mức 2: Thực chiến" : "Mức 1: Cơ bản"}
+                    </h3>
+                    <div
+                      role="group"
+                      aria-label="Chọn Mức 1 Cơ bản hoặc Mức 2 Thực chiến"
+                      style={{
+                        display: "inline-flex",
+                        gap: 4,
+                        padding: 3,
+                        borderRadius: 10,
+                        background: "#f1f5f9",
+                        border: "1px solid #cbd5e1",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setTier("sgk")}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 7,
+                          border: "none",
+                          background: tier === "sgk" ? "#0b6b4f" : "transparent",
+                          color: tier === "sgk" ? "#ffffff" : "#334155",
+                          fontWeight: 800,
+                          fontSize: 12,
+                          cursor: "pointer",
+                        }}
+                      >
+                        📘 Mức 1: Cơ bản
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTier("sbt")}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 7,
+                          border: "none",
+                          background: tier === "sbt" ? "#0b6b4f" : "transparent",
+                          color: tier === "sbt" ? "#ffffff" : "#334155",
+                          fontWeight: 800,
+                          fontSize: 12,
+                          cursor: "pointer",
+                        }}
+                      >
+                        🔥 Mức 2: Thực chiến
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => openCasioDrawer({ model: casioModel })}
+                      style={{ padding: "4px 10px", fontSize: 12, fontWeight: 800 }}
+                    >
+                      🖩 Mở Casio nổi
+                    </button>
+                  </div>
                   <small style={{ color: "var(--lsp-muted)" }}>
-                    Tự làm đúng hoặc khóa lại bằng <b>Câu tương tự đổi số 1–1</b> để tích lũy đủ 70%
-                    độ vững qua bài.
+                    {s3?.tierProvenanceLabel
+                      ? `🎯 Nguồn câu hỏi: ${s3.tierProvenanceLabel} · `
+                      : ""}
+                    Tự làm đúng hoặc khóa lại bằng <b>Câu tương tự đổi số 1–1</b> để đạt ≥ 70% độ vững qua bài.
                   </small>
                 </div>
 
@@ -2049,55 +2224,14 @@ export function LessonStudyPlayer({
                 </div>
               )}
 
-              {/* EMBEDDED CASIO 580/880 EMULATOR DRAWER */}
-              {casioDrawerOpen && (
-                <div className="lsp-casio-drawer" aria-label="Máy tính Casio thực hành trực tiếp">
-                  <div className="lsp-ex-filter-row">
-                    <strong>
-                      🖩 Máy tính Casio trực tiếp — Thực hành kiểm chứng đáp số bài tập
-                    </strong>
-                    <div className="lsp-chip-group">
-                      <button
-                        type="button"
-                        className={`lsp-filter-chip${casioModel === "580" ? " is-active" : ""}`}
-                        onClick={() => setCasioModel("580")}
-                      >
-                        Casio fx-580VN X
-                      </button>
-                      <button
-                        type="button"
-                        className={`lsp-filter-chip${casioModel === "880" ? " is-active" : ""}`}
-                        onClick={() => setCasioModel("880")}
-                      >
-                        Casio fx-880BTG
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        style={{ padding: "5px 10px", fontSize: "0.8rem" }}
-                        onClick={() => setCasioDrawerOpen(false)}
-                      >
-                        Đóng
-                      </button>
-                    </div>
-                  </div>
-                  <iframe
-                    src={`/casio-proxy/${casioModel}/`}
-                    title={`Máy tính Casio fx-${casioModel === "580" ? "580VN X" : "880BTG"}`}
-                    className="lsp-casio-iframe"
-                  />
-                </div>
-              )}
-
-              {/* LOCKED SBT TIER NOTICE (COMPLIANT WITH STORE REVIEW MODE) */}
+              {/* V5.1 (#6): Đã thay khung Casio tĩnh dưới đáy bằng CasioDrawer nổi kéo-thả linh hoạt toàn màn hình */}
               {tier === "sbt" && Number(s3?.lockedAdvancedCount ?? 0) > 0 && (
                 <div className="lsp-callout lsp-callout-warn">
                   <strong>
-                    Ngăn 2 (Sách bài tập & Vận dụng) còn {s3.lockedAdvancedCount} bài tập nâng cao của
-                    bài học này.
+                    Mức 2: Thực chiến còn {s3.lockedAdvancedCount} câu hỏi phân loại nâng cao của bài học này.
                   </strong>
                   <div style={{ marginTop: 4 }}>
-                    Tài khoản hiện đang ở Gói Cơ bản SGK (giữ nguyên 100% tiến độ đã học).
+                    Tài khoản hiện đang ở Gói Mức 1 Cơ bản (giữ nguyên 100% tiến độ đã học khi nâng cấp).
                     {!hideExternalUpgradeCta && onRequestTierUpgrade ? (
                       <div style={{ marginTop: 8 }}>
                         <button
@@ -2105,7 +2239,7 @@ export function LessonStudyPlayer({
                           className="primary"
                           onClick={onRequestTierUpgrade}
                         >
-                          Mở khóa trọn bộ Ngăn 2 (+Sách bài tập cả năm)
+                          Mở khóa trọn bộ Mức 2: Thực chiến cả năm
                         </button>
                       </div>
                     ) : null}
@@ -2225,7 +2359,7 @@ export function LessonStudyPlayer({
                         setActiveStep(3);
                       }}
                     >
-                      🚀 Thử sức Ngăn 2: Sách bài tập
+                      🔥 Luyện tiếp Mức 2: Thực chiến
                     </button>
                   )}
                   {s4?.nextLesson ? (
@@ -2247,6 +2381,199 @@ export function LessonStudyPlayer({
           )}
         </div>
       </div>
+      {/* MODAL PHIẾU TÓM TẮT CÔNG THỨC & SƠ ĐỒ GIẢI NHANH 1 TRANG A4 (MỞ TỨC THÌ + IN PDF CHUẨN A4) */}
+      {onePageSheetModalOpenV51 ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phiếu Tóm Tắt Công Thức 1 Trang A4"
+          onClick={() => setOnePageSheetModalOpenV51(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 2250,
+            background: "rgba(15, 23, 42, 0.68)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 12,
+            overflowY: "auto",
+          }}
+        >
+          <article
+            onClick={(e) => e.stopPropagation()}
+            className="hghd-onepage-a4-sheet"
+            style={{
+              width: "min(820px, 100%)",
+              maxHeight: "90dvh",
+              overflowY: "auto",
+              background: "#ffffff",
+              color: "#0f172a",
+              borderRadius: 16,
+              border: "2px solid #0b6b4f",
+              boxShadow: "0 24px 64px rgba(15, 23, 42, 0.35)",
+              padding: "18px 22px",
+              display: "grid",
+              gap: 14,
+            }}
+          >
+            <header
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: 10,
+                paddingBottom: 10,
+                borderBottom: "2px solid #0b6b4f",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 900, color: "#0b6b4f", letterSpacing: 0.4 }}>
+                  HỌC GÌ HỌC ĐI · PHIẾU TÓM TẮT CÔNG THỨC &amp; SƠ ĐỒ GIẢI NHANH (1 TRANG A4)
+                </div>
+                <h3 style={{ margin: "4px 0 2px", fontSize: 18 }}>
+                  {meta?.displayTitle || meta?.title || "Tóm tắt công thức trọng tâm"}
+                </h3>
+                <small style={{ color: "#475569", fontWeight: 700 }}>
+                  {meta?.gradeLabel}
+                  {meta?.chapterTitle ? ` · ${String(meta.chapterTitle).replace(/\$|\\/g, "")}` : ""}
+                </small>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    if (room?.lessonMeta?.lessonId) {
+                      void api
+                        .recordLessonStudyMedia({
+                          courseId,
+                          lessonId: room.lessonMeta.lessonId,
+                          bankLessonId: room.lessonMeta.bankLessonId,
+                          tier,
+                          eventKind: "pdf_open",
+                          accessCode,
+                          sessionToken,
+                        })
+                        .catch(() => {});
+                    }
+                    window.print();
+                  }}
+                >
+                  🖨️ In / Lưu PDF A4
+                </button>
+                {s1?.onePageSheet?.available && s1?.onePageSheet?.pdfUrl ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => handleOpenOnePagePdf(s1.onePageSheet.pdfUrl)}
+                  >
+                    ⬇ Mở tệp PDF gốc
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setOnePageSheetModalOpenV51(false)}
+                >
+                  ✕ Đóng
+                </button>
+              </div>
+            </header>
+
+            {meta?.summary ? (
+              <div style={{ padding: "10px 13px", borderRadius: 11, background: "#f0fdf4", border: "1px solid #86efac", fontSize: 13.5 }}>
+                <strong style={{ color: "#065f46" }}>🎯 Tóm tắt trọng tâm bài học: </strong>
+                <span>{MathOut(meta.summary)}</span>
+              </div>
+            ) : null}
+
+            <div style={{ display: "grid", gap: 8 }}>
+              <strong style={{ fontSize: 14, color: "#0f172a" }}>📐 Hệ thống Công thức &amp; Định lý cốt lõi cần thuộc:</strong>
+              {(s1?.onePageSheet?.keyFormulasTex ?? []).length > 0 ? (
+                (s1.onePageSheet.keyFormulasTex as string[])
+                  .flatMap((fTex: string) => splitCompoundDisplayFormulaTex(fTex))
+                  .map((subTex: string, idx: number) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: 11,
+                        background: "#f8fafc",
+                        border: "1px solid #cbd5e1",
+                      }}
+                    >
+                      {MathOut(subTex.includes("$") ? subTex : `$$${subTex}$$`)}
+                    </div>
+                  ))
+              ) : (v4Data?.contextualFormulaCards?.length ?? 0) > 0 ? (
+                (v4Data.contextualFormulaCards as any[]).slice(0, 6).map((fc: any, idx: number) => (
+                  <div
+                    key={fc.id ?? idx}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 11,
+                      background: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                    }}
+                  >
+                    <strong style={{ display: "block", color: "#0b6b4f", marginBottom: 4 }}>{fc.title}</strong>
+                    {fc.formulaTex ? MathOut(fc.formulaTex.includes("$") ? fc.formulaTex : `$$${fc.formulaTex}$$`) : null}
+                  </div>
+                ))
+              ) : (
+                (s2?.cards ?? []).map((c: any, idx: number) => (
+                  <div
+                    key={c.id ?? idx}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 11,
+                      background: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                    }}
+                  >
+                    {MathOut(c.promptTex)}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {(v4Data?.activeBlueprint?.dangList?.length ?? 0) > 0 ? (
+              <div style={{ display: "grid", gap: 8 }}>
+                <strong style={{ fontSize: 14, color: "#0f172a" }}>🧭 Sơ đồ Dạng bài &amp; Phản xạ Giải nhanh:</strong>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+                  {v4Data.activeBlueprint.dangList.map((d: any) => (
+                    <div
+                      key={d.code}
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: 10,
+                        background: "#fffbeb",
+                        border: "1px solid #fde68a",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <strong style={{ color: "#92400e", display: "block" }}>{MathOut(d.title)}</strong>
+                      {d.focusNote ? <span>{MathOut(d.focusNote)}</span> : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : sceneTimeline.length > 0 ? (
+              <div style={{ display: "grid", gap: 6 }}>
+                <strong style={{ fontSize: 14, color: "#0f172a" }}>🎬 Các mốc kiến thức trong bài giảng:</strong>
+                {sceneTimeline.map((sc) => (
+                  <div key={sc.scene} style={{ fontSize: 13, color: "#334155" }}>
+                    • <b>{formatClock(sc.startSec)}</b>: {sc.label}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </article>
+        </div>
+      ) : null}
+
       <div className="ht-floating-kb-dock is-enabled" aria-label="Thanh công cụ nhanh sát mép trên bàn phím">
         <span style={{ fontSize: 12, fontWeight: 700, color: "#065f46" }}>
           ⌨ Đang nhập đáp án · Bước {activeStep}/4

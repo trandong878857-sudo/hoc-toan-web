@@ -26,7 +26,21 @@ import {
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { signSolutionVideoStreamUrl } from "./commercialShowroomService";
+import {
+  signSolutionVideoStreamUrl,
+  signDriveMp4StreamUrlV51,
+} from "./commercialShowroomService";
+import {
+  buildConceptualTheoryQuickCheckV51,
+  createOrLoadVerifiedSynthesizedTwinRowV51,
+  deduplicatePartVideoTitleV51,
+  ensureV51ExperienceSchema,
+  isLeakedSchoolSemesterVideoTitleV51,
+  isSynthesizedTwinIdV51,
+  loadRoomItemBindingsForLessonV51,
+  loadSynthesizedTwinByIdV51,
+  resolveTierDisplayMetaV51,
+} from "./v51ExperienceRemediation";
 import { scoreTrueFalseMoet } from "./policy/moetScoring";
 
 export interface SqliteStatementLike {
@@ -52,7 +66,7 @@ export interface SceneTimelineItem {
 
 export interface QuickCheckCardDto {
   id: string;
-  source: "formula_card" | "lesson_quiz" | "bank_level1";
+  source: "formula_card" | "lesson_quiz" | "bank_level1" | "concept_theory_v51" | "v4_blueprint";
   promptTex: string;
   options: string[];
   formulaTex?: string;
@@ -1302,7 +1316,8 @@ function buildQuickCheckDeck(
     studyAsset: any | null;
     bankLesson: any | null;
     activeCourseLesson: any | null;
-  }
+  },
+  v4ActiveBp?: any | null,
 ): Array<QuickCheckCardDto & { correctIndex: number }> {
   const deck: Array<QuickCheckCardDto & { correctIndex: number }> = [];
   const kCode = String(ctx.studyAsset?.knowledge_node_code ?? "").trim();
@@ -1389,7 +1404,37 @@ function buildQuickCheckDeck(
     }
   }
 
-  return deck.slice(0, 3);
+  // V5.1 (#12): Bước 2 là KHẢO LÝ THUYẾT (định nghĩa, điều kiện công thức, bẫy lý thuyết),
+  // TUYỆT ĐỐI không lấy bài tập tính toán của Bước 3 đắp sang Bước 2!
+  const formulaCardsOnly = deck.filter((c) => c.source === "formula_card") as any[];
+  const bpKeyFormulas: string[] = Array.isArray(v4ActiveBp?.keyFormulasTex) && v4ActiveBp.keyFormulasTex.length > 0
+    ? v4ActiveBp.keyFormulasTex
+    : safeJsonParse<string[]>(ctx.studyAsset?.key_formulas_json, []);
+  const conceptualDeck = buildConceptualTheoryQuickCheckV51({
+    lessonTitle: String(
+      v4ActiveBp?.title ??
+        ctx.activeCourseLesson?.title ??
+        ctx.studyAsset?.lesson_title ??
+        ctx.bankLesson?.title ??
+        "",
+    ),
+    chapterTitle: String(
+      v4ActiveBp?.chapterTitle ??
+        ctx.studyAsset?.chapter_title ??
+        ctx.bankLesson?.chapter ??
+        "",
+    ),
+    blueprintCode: String(v4ActiveBp?.lessonCode ?? ctx.studyAsset?.lesson_code ?? ""),
+    keyFormulasTex: bpKeyFormulas,
+    existingFormulaCards: formulaCardsOnly,
+  });
+  return conceptualDeck.map((c) => ({
+    ...c,
+    promptTex: scrubBannedMathTokens(c.promptTex),
+    options: c.options.map((o) => scrubBannedMathTokens(stripLeadingChoicePrefix(o, false))),
+    formulaTex: scrubBannedMathTokens(c.formulaTex ?? ""),
+    tipTex: scrubBannedMathTokens(c.tipTex ?? ""),
+  })) as Array<QuickCheckCardDto & { correctIndex: number }>;
 }
 
 function deriveSgkBadge(
@@ -1397,18 +1442,19 @@ function deriveSgkBadge(
   idx: number,
   chapterNum: number | null,
   sgkPages: string,
-  tier: LessonTier
+  tier: LessonTier,
+  tierBadgeOverride?: string,
 ): string {
   const ext = String(qRow.external_code ?? qRow.sgk_label ?? "").trim();
   const extMatch = /(\d+\.\d+)/.exec(ext) || /Bài\s+(\d+\.\d+)/i.exec(String(qRow.prompt_tex ?? ""));
-  const prefix = tier === "sbt" ? "SBT" : "SGK";
+  const prefix = tierBadgeOverride || (tier === "sbt" ? "Mức 2 · Thực chiến" : "Mức 1 · Cơ bản");
   const numLabel = extMatch
-    ? `Bài ${extMatch[1]}`
+    ? `Câu ${extMatch[1]}`
     : chapterNum
-    ? `Bài ${chapterNum}.${idx + 1}`
-    : `Bài ${idx + 1}`;
+    ? `Câu ${chapterNum}.${idx + 1}`
+    : `Câu ${idx + 1}`;
   if (tier === "sgk" && sgkPages) {
-    return `${numLabel} · ${prefix} tr.${sgkPages}`;
+    return `${numLabel} · ${prefix} (tr.${sgkPages})`;
   }
   return `${numLabel} · ${prefix}`;
 }
@@ -1561,7 +1607,9 @@ function loadLessonExercisesForTier(
   const selected = effectivePool.slice(0, 12);
   let lockedAdvancedCount = 0;
 
-  if (params.tier === "sbt" && params.enrolledTier === "basic") {
+  // V5.1 (Row 5): Gói Luyện Thi (exam_pack) & Vé 39k (tripwire_pack) mở khóa 100% Mức 2: Thực chiến (0 chặn nâng cấp SBT giả!)
+  const isTwoTierSgkCourse = String((params as any).productKind ?? "course_2tier") === "course_2tier";
+  if (params.tier === "sbt" && params.enrolledTier === "basic" && isTwoTierSgkCourse) {
     const freePreviewLimit = Math.min(2, selected.length);
     lockedAdvancedCount = Math.max(0, selected.length - freePreviewLimit);
     return {
@@ -1710,7 +1758,7 @@ function enrichQuestionForClient(
     questionId: qId,
     sourceKind,
     parentQuestionId: qRow.parent_question_id ? Number(qRow.parent_question_id) : null,
-    sgkBadge: deriveSgkBadge(qRow, idx, chapterNum, sgkPages, tier),
+    sgkBadge: deriveSgkBadge(qRow, idx, chapterNum, sgkPages, tier, qRow._tierBadgePrefixV51),
     isFreeSbtSample: Boolean(qRow._isFreeSbtSample),
     questionType: qType,
     level,
@@ -1726,7 +1774,7 @@ function enrichQuestionForClient(
         }
       : null,
     solutionVideo,
-    hasTwin: sourceKind === "bank",
+    hasTwin: true,
     hasExactTwin,
     attemptState: {
       status,
@@ -1798,7 +1846,7 @@ function buildPlayableSolutionVideoUrlV42(
     rawDirectUrl.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{20,64})/i) ||
     rawDirectUrl.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{20,64})/i);
   if (dm?.[1]) {
-    return { videoUrl: `/api/media/drive-mp4/${dm[1]}`, blobKey: null };
+    return { videoUrl: signDriveMp4StreamUrlV51(`/api/media/drive-mp4/${dm[1]}`, { viewerTag }), blobKey: null };
   }
   if (rawBlobKey) {
     const cleanKey = rawBlobKey.replace(/^\/+/, "").replace(/^media\//, "");
@@ -1819,7 +1867,10 @@ function buildPlayableSolutionVideoUrlV42(
     }
   }
   if (rawDirectUrl) {
-    if (rawDirectUrl.startsWith("http://") || rawDirectUrl.startsWith("https://") || rawDirectUrl.startsWith("/api/media/drive-mp4/") || rawDirectUrl.startsWith("/media/")) {
+    if (rawDirectUrl.startsWith("/api/media/drive-mp4/")) {
+      return { videoUrl: signDriveMp4StreamUrlV51(rawDirectUrl, { viewerTag }), blobKey: null };
+    }
+    if (rawDirectUrl.startsWith("http://") || rawDirectUrl.startsWith("https://") || rawDirectUrl.startsWith("/media/")) {
       return { videoUrl: rawDirectUrl, blobKey: null };
     }
     try {
@@ -2245,26 +2296,45 @@ export function createLessonStudyPlayerActions(
         : normalizeAndVerifyDirectVideoUrl(ctx.lectureVideoRow?.video_url);
       const verifiedAssetVideo = normalizeAndVerifyDirectVideoUrl(ctx.studyAsset?.video_url);
 
-      const v4PartVideosPlayable = Array.isArray((v4ActiveBp as any)?.partVideos)
+      // V5.1: Áp dụng bảng đánh dấu O(1) của Admin (course_room_item_bindings_v5) + ký HMAC cho mọi URL /api/media/drive-mp4/
+      const signRoomVideoUrl = (u: string): string => {
+        const clean = String(u ?? "").trim();
+        if (!clean) return "";
+        return clean.startsWith("/api/media/drive-mp4/") || clean.includes("drive.google.com")
+          ? signDriveMp4StreamUrlV51(clean, { viewerTag: auth.studentKey || "guest-room" })
+          : clean;
+      };
+      const roomBindingsV51 = loadRoomItemBindingsForLessonV51(db, courseId, resolvedLessonId);
+
+      const v4PartVideosPlayableRaw = Array.isArray((v4ActiveBp as any)?.partVideos)
         ? ((v4ActiveBp as any).partVideos as any[])
             .map((pv, idx, arr) => {
-              const playableUrl = normalizeAndVerifyDirectVideoUrl(pv?.videoUrl);
-              if (!playableUrl) return null;
+              const pIdx = Number(pv.partIndex ?? idx + 1);
+              const tParts = Number(pv.totalParts ?? arr.length);
+              const bindKey = `video::part:${pIdx}`;
+              if (roomBindingsV51.unselectedKeys.has(bindKey)) return null;
+              const rep = roomBindingsV51.replacementsByKey.get(bindKey);
+              const rawTargetUrl = rep?.urlOverride ? rep.urlOverride : pv?.videoUrl;
+              const verifiedUrl = normalizeAndVerifyDirectVideoUrl(rawTargetUrl);
+              if (!verifiedUrl) return null;
+              const rawCleanTitle = scrubBannedMathTokens(
+                String(rep?.titleSnapshot || pv.title || v4ActiveBp?.title || "Bài giảng"),
+              );
               return {
                 id: -(idx + 1),
-                partIndex: Number(pv.partIndex ?? idx + 1),
-                totalParts: Number(pv.totalParts ?? arr.length),
+                itemKey: `part:${pIdx}`,
+                partIndex: pIdx,
+                totalParts: tParts,
                 videoCode: String(pv.videoCode ?? `P${idx + 1}`),
-                title: scrubBannedMathTokens(
-                  String(pv.title || `Phần ${idx + 1}/${arr.length}: ${v4ActiveBp?.title ?? "Bài giảng"}`),
-                ),
-                videoUrl: playableUrl,
+                title: deduplicatePartVideoTitleV51(rawCleanTitle, pIdx, tParts),
+                videoUrl: signRoomVideoUrl(verifiedUrl),
                 durationSec: Number(pv.durationSec ?? 0),
                 sceneTimeline: Array.isArray(pv.sceneTimeline) ? pv.sceneTimeline : [],
               };
             })
             .filter(Boolean) as Array<{
             id: number;
+            itemKey: string;
             partIndex: number;
             totalParts: number;
             videoCode: string;
@@ -2274,37 +2344,97 @@ export function createLessonStudyPlayerActions(
             sceneTimeline: SceneTimelineItem[];
           }>
         : [];
+      const v4PartVideosPlayable = v4PartVideosPlayableRaw;
 
-      const primaryLectureUrl = String(
-        v4PartVideosPlayable[0]?.videoUrl ||
+      const primaryMainBlocked = roomBindingsV51.unselectedKeys.has("video::main:1");
+      const primaryMainRep = roomBindingsV51.replacementsByKey.get("video::main:1");
+      const rawPrimaryCandidate = primaryMainBlocked
+        ? ""
+        : (primaryMainRep?.urlOverride
+            ? normalizeAndVerifyDirectVideoUrl(primaryMainRep.urlOverride)
+            : "") ||
           verifiedAdminBpVideo ||
           verifiedCourseLessonVideo ||
           verifiedLectureRowVideo ||
-          "",
+          "";
+      const signedPrimaryCandidate = signRoomVideoUrl(rawPrimaryCandidate);
+
+      const primaryLectureUrl = String(
+        v4PartVideosPlayable[0]?.videoUrl || signedPrimaryCandidate || "",
       );
-      const partVideoUrlsSet = new Set(v4PartVideosPlayable.map((pv) => pv.videoUrl));
+
+      // V5.1 (#3): Chặn TUYỆT ĐỐI video CK1/GK1/HK1 ("CK1 Toán 11 THPT Tây Ninh...") rò vào Bước 1!
+      // Khi bài học đã có bộ partVideos hoặc bài giảng chính riêng (primaryLectureUrl), CHỈ hiển thị đúng các video bài giảng đó
+      // cộng với các video phụ mà Admin chủ động tích chọn bổ sung trong course_room_item_bindings_v5!
+      const adminExtraVideos = roomBindingsV51.selectedExtraBindings
+        .filter((b) => b.itemKind === "video")
+        .map((b, idx) => {
+          let url = b.urlOverride ? normalizeAndVerifyDirectVideoUrl(b.urlOverride) : "";
+          let title = b.titleSnapshot || `Video bổ sung #${idx + 1}`;
+          if (!url && b.refId > 0 && tableExists(db, "solution_videos")) {
+            const sv = db.prepare("SELECT * FROM solution_videos WHERE id = ? LIMIT 1").get(b.refId);
+            if (sv) {
+              url = buildPlayableSolutionVideoUrlV42(sv, "admin-extra", options?.blobs).videoUrl;
+              title = scrubBannedMathTokens(String(b.titleSnapshot || sv.title || title));
+            }
+          }
+          if (!url) return null;
+          return {
+            id: b.refId > 0 ? b.refId : -(100 + idx),
+            itemKey: b.itemKey,
+            title,
+            videoUrl: signRoomVideoUrl(url),
+          };
+        })
+        .filter(Boolean) as Array<{ id: number; itemKey: string; title: string; videoUrl: string }>;
+
+      const cleanFallbackVideos = rawMatchedLessonVideos
+        .filter(
+          (v) =>
+            v.videoUrl &&
+            !isLeakedSchoolSemesterVideoTitleV51(v.title) &&
+            !roomBindingsV51.unselectedKeys.has(`video::sv:${v.id}`),
+        )
+        .map((v) => ({
+          ...v,
+          itemKey: `sv:${v.id}`,
+          title: deduplicatePartVideoTitleV51(v.title),
+          videoUrl: signRoomVideoUrl(v.videoUrl),
+        }));
+
       const matchedLessonVideos =
         v4PartVideosPlayable.length > 0
           ? [
               ...v4PartVideosPlayable.map((pv) => ({
                 id: pv.id,
-                title: `Phần ${pv.partIndex}/${pv.totalParts}: ${pv.title}`,
+                itemKey: pv.itemKey,
+                title: pv.title,
                 videoUrl: pv.videoUrl,
                 durationSec: pv.durationSec,
                 sceneTimeline: pv.sceneTimeline,
               })),
-              ...rawMatchedLessonVideos.filter((v) => v.videoUrl && !partVideoUrlsSet.has(v.videoUrl)),
+              ...adminExtraVideos,
             ]
           : primaryLectureUrl
           ? [
               {
                 id: -1,
-                title: `Bài giảng chính: ${scrubBannedMathTokens(String(v4ActiveBp?.title ?? ctx.activeCourseLesson?.title ?? "Lý thuyết trọng tâm"))}`,
+                itemKey: "main:1",
+                title: deduplicatePartVideoTitleV51(
+                  scrubBannedMathTokens(
+                    String(
+                      primaryMainRep?.titleSnapshot ||
+                        v4ActiveBp?.title ||
+                        ctx.activeCourseLesson?.title ||
+                        "Lý thuyết trọng tâm",
+                    ),
+                  ),
+                ),
                 videoUrl: primaryLectureUrl,
               },
-              ...rawMatchedLessonVideos.filter((v) => v.videoUrl && v.videoUrl !== primaryLectureUrl),
+              ...adminExtraVideos,
             ]
-          : rawMatchedLessonVideos;
+          : [...cleanFallbackVideos, ...adminExtraVideos];
 
       const videoUrl = String(
         primaryLectureUrl ||
@@ -2366,24 +2496,8 @@ export function createLessonStudyPlayerActions(
           : safeJsonParse<string[]>(ctx.studyAsset?.key_formulas_json, [])
       ).map((f) => scrubBannedMathTokens(f));
 
-      // Step 2: Quick Check (2-3 concept cards; fallback sang câu MC của v4ActiveBp nếu chưa có thẻ sẵn)
-      const quickDeckFull = buildQuickCheckDeck(db, ctx);
-      if (quickDeckFull.length === 0 && Array.isArray(v4ActiveBp?.mandatoryPack)) {
-        const mcFromBp = v4ActiveBp.mandatoryPack.filter(
-          (q: any) => q.questionType === "multiple_choice" && Array.isArray(q.options) && q.options.length >= 2,
-        );
-        mcFromBp.slice(0, 2).forEach((q: any, idx: number) => {
-          quickDeckFull.push({
-            id: `v4qc_${v4ActiveBp.id}_${idx}`,
-            source: "v4_blueprint",
-            promptTex: scrubBannedMathTokens(String(q.promptTex ?? "")),
-            options: q.options.map((o: any) => stripLeadingChoicePrefix(String(o ?? ""), false)),
-            correctIndex: parseMultipleChoiceIndex(String(q.answerTex ?? "A")),
-            formulaTex: "",
-            tipTex: scrubBannedMathTokens(String(q.explanationTex ?? q.hintTex ?? "")),
-          } as any);
-        });
-      }
+      // Step 2: Khảo Lý Thuyết (2-3 câu hỏi định nghĩa / điều kiện công thức / bẫy lý thuyết, tách biệt khỏi bài tập Bước 3)
+      const quickDeckFull = buildQuickCheckDeck(db, ctx, v4ActiveBp);
       const quickCheckUsedBankIds = new Set<number>();
       for (const qc of quickDeckFull) {
         if (qc.id.startsWith("bq_")) {
@@ -2412,27 +2526,92 @@ export function createLessonStudyPlayerActions(
         progRow.exercise_attempts_json,
         {}
       );
-      const exBundle = loadLessonExercisesForTier(db, {
+      const tierDisplayMetaV51 = resolveTierDisplayMetaV51({
+        tier,
+        productKind: enrollInfo.productKind,
+        targetSegment: enrollInfo.courseRow?.target_segment,
+        courseTitle: enrollInfo.courseRow?.title,
+      });
+
+      const exBundleRaw = loadLessonExercisesForTier(db, {
         bankLesson: ctx.bankLesson,
         activeCourseLesson: ctx.activeCourseLesson,
         studyAsset: ctx.studyAsset,
         tier,
         enrolledTier: enrollInfo.enrolledTier,
+        productKind: enrollInfo.productKind,
         quickCheckIds: quickCheckUsedBankIds,
         v4ActiveBp,
         enableEssayMode: v4Payload.enableEssayMode !== false,
       } as any);
 
-      const exercises = exBundle.items.map((q, idx) =>
-        enrichQuestionForClient(
+      // V5.1 (Row 2): Áp dụng Admin click bỏ chọn / thay thế / bổ sung từng câu hỏi trực tiếp cho Phòng học!
+      const filteredBundleItems = exBundleRaw.items
+        .map((q: any) => {
+          const qKey = `q:${q.id}`;
+          if (roomBindingsV51.unselectedKeys.has(`question::${qKey}`)) return null;
+          const rep = roomBindingsV51.replacementsByKey.get(`question::${qKey}`);
+          if (rep && rep.refId > 0 && tableExists(db, "bank_questions")) {
+            const repRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(rep.refId);
+            if (repRow) {
+              return {
+                ...repRow,
+                _sourceKind: "bank",
+                _itemKeyV51: qKey,
+                _tierBadgePrefixV51: tierDisplayMetaV51.badgePrefix,
+              };
+            }
+          }
+          return {
+            ...q,
+            _itemKeyV51: qKey,
+            _tierBadgePrefixV51: tierDisplayMetaV51.badgePrefix,
+          };
+        })
+        .filter(Boolean) as any[];
+
+      const extraAdminQuestions = roomBindingsV51.selectedExtraBindings
+        .filter((b) => b.itemKind === "question" && b.tier === tier && b.refId > 0 && tableExists(db, "bank_questions"))
+        .map((b) => {
+          const row = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(b.refId);
+          if (!row) return null;
+          return {
+            ...row,
+            _sourceKind: "bank",
+            _itemKeyV51: b.itemKey,
+            _tierBadgePrefixV51: tierDisplayMetaV51.badgePrefix,
+          };
+        })
+        .filter(Boolean) as any[];
+
+      const seenExIds = new Set<number>();
+      const finalRawExItems: any[] = [];
+      for (const item of [...filteredBundleItems, ...extraAdminQuestions]) {
+        const nid = Number(item.id);
+        if (seenExIds.has(nid)) continue;
+        seenExIds.add(nid);
+        finalRawExItems.push(item);
+      }
+      const exBundle = {
+        items: finalRawExItems,
+        lockedAdvancedCount: exBundleRaw.lockedAdvancedCount,
+      };
+
+      const exercises = exBundle.items.map((q, idx) => {
+        const enrichedQ = enrichQuestionForClient(
           db,
           q,
           idx,
           ctx.studyAsset,
           tier,
           attemptsMap[String(q.id)]
-        )
-      );
+        );
+        if (enrichedQ?.solutionVideo?.videoUrl) {
+          enrichedQ.solutionVideo.videoUrl = signRoomVideoUrl(enrichedQ.solutionVideo.videoUrl);
+        }
+        enrichedQ.itemKeyV51 = q._itemKeyV51 ?? `q:${enrichedQ.questionId}`;
+        return enrichedQ;
+      });
 
       // Recompute accurate mastery snapshot
       const mastery = computeStepMastery({
@@ -2585,6 +2764,13 @@ export function createLessonStudyPlayerActions(
         },
         step3Exercises: {
           tier,
+          tierLabel: tierDisplayMetaV51.shortLabel,
+          tierBadgePrefix: tierDisplayMetaV51.badgePrefix,
+          tierProvenanceLabel: tierDisplayMetaV51.provenanceSourceLabel,
+          tierLabelsV51: {
+            sgk: "Mức 1: Cơ bản",
+            sbt: "Mức 2: Thực chiến",
+          },
           totalCount: exercises.length,
           solvedCount: mastery.exercisesSolvedCount,
           twinSolvedCount: mastery.twinSolvedCount,
@@ -2773,24 +2959,7 @@ export function createLessonStudyPlayerActions(
         lessonId,
         bankLessonId: input.bankLessonId,
       });
-      const deck = buildQuickCheckDeck(db, ctx);
-      if (deck.length === 0 && Array.isArray(v4ForQc?.activeBlueprint?.mandatoryPack)) {
-        const bp = v4ForQc!.activeBlueprint!;
-        bp.mandatoryPack
-          .filter((q: any) => q.questionType === "multiple_choice" && Array.isArray(q.options) && q.options.length >= 2)
-          .slice(0, 2)
-          .forEach((q: any, idx: number) => {
-            deck.push({
-              id: `v4qc_${bp.id}_${idx}`,
-              source: "v4_blueprint",
-              promptTex: scrubBannedMathTokens(String(q.promptTex ?? "")),
-              options: q.options.map((o: any) => stripLeadingChoicePrefix(String(o ?? ""), false)),
-              correctIndex: parseMultipleChoiceIndex(String(q.answerTex ?? "A")),
-              formulaTex: "",
-              tipTex: scrubBannedMathTokens(String(q.explanationTex ?? q.hintTex ?? "")),
-            } as any);
-          });
-      }
+      const deck = buildQuickCheckDeck(db, ctx, v4ForQc?.activeBlueprint);
       const answers = input.answers ?? {};
 
       let score = 0;
@@ -2926,7 +3095,10 @@ export function createLessonStudyPlayerActions(
             : "bank";
 
       let qRow: any | null = null;
-      if ((sourceKind === "v4_blueprint" || qId >= 900_000_000 || v4ForEx?.activeBlueprint?.adminCustomized) && v4ForEx?.activeBlueprint) {
+      if (isSynthesizedTwinIdV51(qId)) {
+        qRow = loadSynthesizedTwinByIdV51(db, qId);
+      }
+      if (!qRow && (sourceKind === "v4_blueprint" || qId >= 900_000_000 || v4ForEx?.activeBlueprint?.adminCustomized) && v4ForEx?.activeBlueprint) {
         const bp = v4ForEx.activeBlueprint;
         const bpIdNum = Math.max(1, Number(bp.id ?? 1));
         const matchedIdx = (bp.mandatoryPack ?? []).findIndex((q: any, idx: number) => {
@@ -3329,20 +3501,80 @@ export function createLessonStudyPlayerActions(
           throw new Error("Khóa học này cần kích hoạt trước khi luyện bài tương tự.");
         }
       }
+      ensureV51ExperienceSchema(db);
       const baseId = Number(input.questionId);
-      if (!tableExists(db, "bank_questions")) {
-        throw new Error("Ngân hàng câu hỏi chưa sẵn sàng.");
+      const effTwinCourseId =
+        Number(input.courseId ?? 0) > 0
+          ? resolveEffectiveStudyCourseIdV4(db, Number(input.courseId), auth.studentId, null).effectiveCourseId
+          : 0;
+
+      let baseRow: any | null = null;
+      const hasBankQuestionsTbl = tableExists(db, "bank_questions");
+      if (hasBankQuestionsTbl && !isSynthesizedTwinIdV51(baseId) && baseId < 900_000_000) {
+        baseRow = db.prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1").get(baseId) ?? null;
+      }
+      if (!baseRow && isSynthesizedTwinIdV51(baseId)) {
+        baseRow = loadSynthesizedTwinByIdV51(db, baseId);
+      }
+      if (!baseRow && effTwinCourseId > 0) {
+        const v4Twin = getCourseV4StudyPayload(db, {
+          courseId: effTwinCourseId,
+          lessonId: input.lessonId ? Number(input.lessonId) : undefined,
+          studentKey: auth.studentKey,
+          compactForPlayer: true,
+        });
+        const bp = v4Twin?.activeBlueprint;
+        if (bp && Array.isArray(bp.mandatoryPack)) {
+          const bpIdNum = Math.max(1, Number(bp.id ?? 1));
+          const foundIdx = bp.mandatoryPack.findIndex((q: any, idx: number) => {
+            const linkedBankId = Number(q.bankQuestionId ?? q.questionId ?? 0);
+            const synId = linkedBankId > 0 ? linkedBankId : 900_000_000 + bpIdNum * 100 + idx;
+            return synId === baseId;
+          });
+          if (foundIdx >= 0) {
+            const mq = bp.mandatoryPack[foundIdx]!;
+            baseRow = {
+              id: baseId,
+              grade: "Lớp 12",
+              lesson: String(bp.title ?? ""),
+              question_type: String(mq.questionType ?? "multiple_choice"),
+              level: Number(mq.level ?? 2),
+              prompt_tex: String(mq.promptTex ?? ""),
+              options_json: JSON.stringify(Array.isArray(mq.options) ? mq.options : []),
+              answer_tex: String(mq.answerTex ?? ""),
+              explanation_tex: String(mq.explanationTex ?? ""),
+              hint_tex: String(mq.hintTex ?? ""),
+              _isBlueprintRow: true,
+            };
+          }
+        }
+      }
+      if (!baseRow && tableExists(db, "questions")) {
+        const cq = db.prepare("SELECT * FROM questions WHERE id = ? LIMIT 1").get(baseId);
+        if (cq) {
+          baseRow = {
+            id: cq.id,
+            grade: "Lớp 12",
+            lesson: "",
+            question_type: cq.question_type ?? "multiple_choice",
+            level: cq.level ?? 2,
+            prompt_tex: cq.prompt_tex ?? cq.prompt ?? "",
+            options_json:
+              typeof cq.options_json === "string" ? cq.options_json : JSON.stringify(cq.options ?? []),
+            answer_tex:
+              cq.answer_tex ?? String.fromCharCode(65 + Number(cq.correct_index ?? cq.correctIndex ?? 0)),
+            explanation_tex: cq.explanation_tex ?? cq.explanation ?? "",
+            _isCourseQuestionRow: true,
+          };
+        }
       }
 
-      const baseRow = db
-        .prepare("SELECT * FROM bank_questions WHERE id = ? LIMIT 1")
-        .get(baseId);
       if (!baseRow) {
         throw new Error(`Không tìm thấy câu gốc #${baseId}.`);
       }
 
-      const bqCols = getTableColumns(db, "bank_questions");
-      if (!auth.isTeacherPreview) {
+      const bqCols = hasBankQuestionsTbl ? getTableColumns(db, "bank_questions") : new Set<string>();
+      if (!auth.isTeacherPreview && hasBankQuestionsTbl && !baseRow._isBlueprintRow && !baseRow._isCourseQuestionRow && !isSynthesizedTwinIdV51(baseId)) {
         const st = String(baseRow.status ?? "approved").toLowerCase();
         if (["draft", "quarantined", "deleted", "rejected"].includes(st)) {
           throw new Error("Câu gốc hiện không mở công khai.");
@@ -3357,6 +3589,7 @@ export function createLessonStudyPlayerActions(
           throw new Error("Câu gốc đang kiểm duyệt, chưa mở công khai.");
         }
       }
+
       const hasParentCol = bqCols.has("parent_question_id");
       const twinAuditCond = [
         bqCols.has("audit_count") ? "AND COALESCE(audit_count, 2) >= 2" : "",
@@ -3368,12 +3601,13 @@ export function createLessonStudyPlayerActions(
         baseId,
         ...(input.excludeIds ?? []).map((n) => Number(n)),
       ]);
+      const origPromptTrim = String(baseRow.prompt_tex ?? "").trim();
 
       let twinRow: any | null = null;
       let matchKind: "exact_1to1" | "same_lesson_sibling" = "exact_1to1";
 
-      // 1. Exact 1-1 twin linked via parent_question_id
-      if (hasParentCol) {
+      // 1. Exact 1-1 twin linked via parent_question_id (CẤM TUYỆT ĐỐI chọn câu có prompt trùng câu gốc!)
+      if (hasBankQuestionsTbl && hasParentCol && !baseRow._isBlueprintRow) {
         const rootId = baseRow.parent_question_id
           ? Number(baseRow.parent_question_id)
           : baseId;
@@ -3386,12 +3620,15 @@ export function createLessonStudyPlayerActions(
           )
           .all(rootId, rootId);
         twinRow =
-          candidates.find((c: any) => !excludeSet.has(Number(c.id))) ?? null;
+          candidates.find(
+            (c: any) =>
+              !excludeSet.has(Number(c.id)) &&
+              String(c.prompt_tex ?? "").trim() !== origPromptTrim,
+          ) ?? null;
       }
 
-      // 2. Fallback to same (grade, lesson, question_type) sibling with closest level
-      if (!twinRow) {
-        matchKind = "same_lesson_sibling";
+      // 2. Sibling cùng bài & cùng dạng trong bank_questions nhưng KHÁC ĐỀ BÀI (TUYỆT ĐỐI xóa bỏ fallback "?? siblings[0]" tự nhân bản chính mình!)
+      if (!twinRow && hasBankQuestionsTbl && baseRow.grade && baseRow.lesson && !baseRow._isBlueprintRow) {
         const siblings = db
           .prepare(
             `SELECT * FROM bank_questions
@@ -3405,12 +3642,28 @@ export function createLessonStudyPlayerActions(
             baseRow.question_type,
             Number(baseRow.level ?? 2)
           );
-        twinRow =
-          siblings.find((s: any) => !excludeSet.has(Number(s.id))) ?? siblings[0] ?? null;
+        const validSibling = siblings.find(
+          (s: any) =>
+            !excludeSet.has(Number(s.id)) &&
+            String(s.prompt_tex ?? "").trim() !== origPromptTrim,
+        );
+        if (validSibling) {
+          matchKind = "same_lesson_sibling";
+          twinRow = validSibling;
+        }
       }
 
+      // 3. V5.1 (Row 3): Khi không có câu song sinh sẵn khác đề trong DB (ví dụ C(x) = x^2 + 100),
+      // tự động sinh biến thể Đổi Số 1–1 kiểm chứng đại số và lưu vào lesson_synthesized_twins_v51!
       if (!twinRow) {
-        throw new Error("Chưa có câu tương tự cho dạng bài này.");
+        matchKind = "exact_1to1";
+        twinRow = createOrLoadVerifiedSynthesizedTwinRowV51(db, {
+          baseId,
+          baseRow,
+          courseId: effTwinCourseId,
+          lessonId: Number(input.lessonId ?? 0),
+          excludeIds: excludeSet,
+        });
       }
 
       // Inherit parent's Casio guide & Solution Video if twin doesn't override them

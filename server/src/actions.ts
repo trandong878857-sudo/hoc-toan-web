@@ -34418,11 +34418,11 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
     description: "Học sinh có Vé Học & Thi Thử 7 Ngày (39k) đổi mục tiêu kỳ thi/SGK (THPT 2027, V-ACT, H-SCA, Digital SAT, SGK 10–11–12).",
     request: z.object({
       ...studentCredsInput,
-      target: z.enum(["tn", "vact", "hsca", "sat", "sgk"]),
+      target: z.enum(["tn", "vact", "hsca", "sat", "sgk", "toan_12", "toan_11", "toan_10"]),
     }),
     response: z.object({
       ok: z.boolean(),
-      target: z.enum(["tn", "vact", "hsca", "sat", "sgk"]),
+      target: z.enum(["tn", "vact", "hsca", "sat", "sgk", "toan_12", "toan_11", "toan_10"]),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();

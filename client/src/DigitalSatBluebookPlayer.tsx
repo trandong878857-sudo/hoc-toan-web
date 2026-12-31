@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './digital-sat-bluebook.css';
+import { SatZeroCostGraphingCalc } from './SatZeroCostGraphingCalc';
 
 declare global {
   interface Window {
@@ -68,7 +69,6 @@ export interface DigitalSatBluebookPlayerProps {
 }
 
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
-const OFFICIAL_CB_DESMOS_URL = 'https://www.desmos.com/testing/cb-sat-ap/graphing';
 
 function validateSprClient(raw: string): string | null {
   const s = raw.trim();
@@ -120,7 +120,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
   // Công cụ Bluebook: Desmos, Reference Sheet, Option Eliminator, Popover 22 câu
   const [showDesmos, setShowDesmos] = useState(false);
   const [desmosFloating, setDesmosFloating] = useState(false);
-  const [desmosApiReady, setDesmosApiReady] = useState(false);
+  const [calcSeedExprsV51, setCalcSeedExprsV51] = useState<string[] | undefined>(undefined);
   const [showReference, setShowReference] = useState(false);
   const [eliminatorMode, setEliminatorMode] = useState(false);
   const [showQuestionGrid, setShowQuestionGrid] = useState(false);
@@ -136,42 +136,11 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
-  // 1. Nạp script Desmos JS API nếu có cấu hình desmosApiKey; nếu không, dùng iframe bản thi College Board
-  useEffect(() => {
-    if (!desmosApiKey) return;
-    if (window.Desmos) {
-      setDesmosApiReady(true);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = `https://www.desmos.com/api/v1.12/calculator.js?apiKey=${encodeURIComponent(desmosApiKey)}`;
-    script.async = true;
-    script.onload = () => setDesmosApiReady(Boolean(window.Desmos));
-    document.head.appendChild(script);
-  }, [desmosApiKey]);
-
-  useEffect(() => {
-    if (!desmosApiReady || !desmosContainerRef.current || desmosInstanceRef.current || !window.Desmos) {
-      return;
-    }
-    desmosInstanceRef.current = window.Desmos.GraphingCalculator(desmosContainerRef.current, {
-      keypad: true,
-      expressions: true,
-      settingsMenu: true,
-      zoomButtons: true,
-      degreeMode: false, // Mặc định Radian chuẩn Bluebook SAT
-    });
-    return () => {
-      desmosInstanceRef.current?.destroy?.();
-      desmosInstanceRef.current = null;
-    };
-  }, [desmosApiReady]);
-
-  useEffect(() => {
-    if (showDesmos && desmosInstanceRef.current) {
-      setTimeout(() => desmosInstanceRef.current?.resize?.(), 60);
-    }
-  }, [showDesmos, desmosFloating]);
+  // V5.1 (Row 6): Đã loại bỏ 100% phụ thuộc Desmos API trả phí ($100/tháng),
+  // chuyển sang Máy tính Vẽ Đồ Thị Tự Thân SatZeroCostGraphingCalc (0đ/tháng vĩnh viễn)!
+  void desmosApiKey;
+  void desmosContainerRef;
+  void desmosInstanceRef;
 
   // 2. Khởi tạo hoặc khôi phục phiên thi từ máy chủ
   useEffect(() => {
@@ -274,8 +243,8 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
           attemptId,
           finalDraftMap: draftRef.current,
         });
-        // Xóa nháp trên Desmos khi sang Module 2 mới
-        desmosInstanceRef.current?.setBlank?.();
+        // Làm mới bảng hàm khi sang Module 2 mới
+        setCalcSeedExprsV51(["y = x^2 - 4x + 3", ""]);
         setStatus('IN_MODULE_2');
         setModuleIndex(2);
         setQuestions(res.questions || []);
@@ -299,9 +268,9 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
 
   const handleLoadDesmosSeed = (seeds: DesmosExpressionSeed[]) => {
     setShowDesmos(true);
-    if (desmosInstanceRef.current && seeds.length > 0) {
-      desmosInstanceRef.current.setBlank();
-      desmosInstanceRef.current.setExpressions(seeds);
+    if (Array.isArray(seeds) && seeds.length > 0) {
+      const exprs = seeds.map((s) => String(s?.latex ?? "").trim()).filter(Boolean);
+      if (exprs.length > 0) setCalcSeedExprsV51(exprs);
     }
   };
 
@@ -407,7 +376,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
           }`}
         >
           <div className="dsat-desmos-header">
-            <span>Desmos Graphing Calculator (SAT Math)</span>
+            <span>SAT Graphing Calculator (0đ API · Built-in)</span>
             <div className="dsat-desmos-header-actions">
               <button
                 type="button"
@@ -426,16 +395,9 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
             </div>
           </div>
 
-          {desmosApiKey ? (
-            <div ref={desmosContainerRef} className="dsat-desmos-host" />
-          ) : (
-            <iframe
-              title="Desmos SAT Graphing Calculator"
-              src={OFFICIAL_CB_DESMOS_URL}
-              className="dsat-desmos-iframe"
-              allow="clipboard-write"
-            />
-          )}
+          <div className="dsat-desmos-host" style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+            <SatZeroCostGraphingCalc seedExpressions={calcSeedExprsV51} />
+          </div>
         </aside>
 
         <main className="dsat-workspace">

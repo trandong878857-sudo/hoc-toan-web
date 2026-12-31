@@ -74,7 +74,12 @@ type TargetFilter =
   | "hsca_10_10"
   | "dgnl_vact_hsca"
   | "sat_math";
-type TripwireTargetKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
+type StorefrontTripwireTabKey = "tn" | "vact" | "hsca" | "sat" | "sgk";
+type TripwireTargetKey = StorefrontTripwireTabKey | "toan_12" | "toan_11" | "toan_10";
+function toStorefrontTabKey(k?: TripwireTargetKey | null): StorefrontTripwireTabKey {
+  if (k === "tn" || k === "vact" || k === "hsca" || k === "sat" || k === "sgk") return k;
+  return "sgk";
+}
 
 export interface ShowroomCourseCard {
   id: number;
@@ -145,9 +150,9 @@ const COMPASS_GOALS: Array<{ id: TargetFilter; label: string; pillLabel: string 
 ];
 
 const TRIPWIRE_TARGETS: Record<
-  TripwireTargetKey,
+  StorefrontTripwireTabKey,
   {
-    key: TripwireTargetKey;
+    key: StorefrontTripwireTabKey;
     shortTab: string;
     badge: string;
     title: string;
@@ -722,7 +727,7 @@ export function StorefrontShowcase({
     };
   })();
 
-  const curTwMeta = TRIPWIRE_TARGETS[tripwireTarget];
+  const curTwMeta = TRIPWIRE_TARGETS[toStorefrontTabKey(tripwireTarget)];
 
 
   const visibleFreeShowcase = curatedFreeShowcase.filter((item) => {
@@ -1220,7 +1225,7 @@ export function StorefrontShowcase({
           </div>
 
           <div className="sr-tw-tabs" role="tablist" aria-label="Chọn kỳ thi cho Vé thử 7 ngày 39k">
-            {(Object.values(TRIPWIRE_TARGETS) as Array<(typeof TRIPWIRE_TARGETS)[TripwireTargetKey]>).map((item) => {
+            {(Object.values(TRIPWIRE_TARGETS) as Array<(typeof TRIPWIRE_TARGETS)[StorefrontTripwireTabKey]>).map((item) => {
               const on = item.key === tripwireTarget;
               return (
                 <button
@@ -2114,7 +2119,7 @@ export function StorefrontShowcase({
             openCheckout({
               targetKind: "course",
               targetId: cId,
-              title: isTw && pTarget ? TRIPWIRE_TARGETS[pTarget].title : title,
+              title: isTw && pTarget ? TRIPWIRE_TARGETS[toStorefrontTabKey(pTarget)].title : title,
               tier: "advanced",
               orderPurpose: "new_purchase",
               duoAvailable: false,
@@ -2178,7 +2183,7 @@ export function StorefrontShowcase({
 
 // Mẫu câu hỏi dự phòng theo từng mục tiêu trên Client (phòng trường hợp mất mạng tạm thời)
 const CLIENT_FALLBACK_BY_TARGET: Record<
-  TripwireTargetKey,
+  StorefrontTripwireTabKey,
   Array<{
     questionId: number;
     questionType: string;
@@ -2356,7 +2361,7 @@ export function InstantPreviewDrawer({
       }
     | undefined;
 
-  const fallbackBank = CLIENT_FALLBACK_BY_TARGET[previewTarget ?? "tn"] ?? CLIENT_FALLBACK_BY_TARGET.tn;
+  const fallbackBank = CLIENT_FALLBACK_BY_TARGET[toStorefrontTabKey(previewTarget ?? "tn")] ?? CLIENT_FALLBACK_BY_TARGET.tn;
   const shownQuestions =
     data && data.previewQuestions.length > 0
       ? data.previewQuestions
@@ -3022,11 +3027,13 @@ export function ShowroomQuickCheckoutModal({
 
 // ===== Không gian học bên trong các gói đề, Vé 7 ngày 39k (Phương án A) và khóa học cả năm =====
 const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> = [
-  { key: "tn", label: "THPT 2027" },
+  { key: "tn", label: "TN THPT" },
   { key: "vact", label: "V-ACT" },
   { key: "hsca", label: "H-SCA" },
   { key: "sat", label: "Digital SAT" },
-  { key: "sgk", label: "SGK 10–11–12" },
+  { key: "toan_12", label: "Toán 12" },
+  { key: "toan_11", label: "Toán 11" },
+  { key: "toan_10", label: "Toán 10" },
 ];
 
 export function CourseCommercialWorkspacePanel({
@@ -3035,6 +3042,7 @@ export function CourseCommercialWorkspacePanel({
   accessCode,
   sessionToken,
   onGoReview,
+  onBackToLessons,
   renderSgkClassroom,
 }: {
   courseId: number;
@@ -3042,12 +3050,14 @@ export function CourseCommercialWorkspacePanel({
   accessCode?: string;
   sessionToken?: string;
   onGoReview?: () => void;
+  onBackToLessons?: () => void;
   renderSgkClassroom?: (linkedSgkCourseId: number) => ReactNode;
 }) {
   const native = isNativeApp();
   const [sbtTab, setSbtTab] = useState<"sgk" | "sbt">("sgk");
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
+  const [gatedNoticeSlotV51, setGatedNoticeSlotV51] = useState<number | null>(null);
   const queryClient = useQueryClient();
 
   const wsQuery = useQuery({
@@ -3060,8 +3070,9 @@ export function CourseCommercialWorkspacePanel({
       api.setStudentTripwireTarget({ target, accessCode, sessionToken }),
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: ["course-commercial-detail", courseId] });
+      window.dispatchEvent(new CustomEvent("ht-tripwire-target-changed", { detail: { target: res.target } }));
       const chosen = TRIPWIRE_SWITCH_OPTIONS.find((o) => o.key === res.target)?.label ?? res.target;
-      toast.success("Đã đổi mục tiêu Vé 7 ngày", `Phòng học đang nạp lộ trình ${chosen}.`);
+      toast.success("Đã đồng bộ mục tiêu Vé 7 ngày", `Cả Phòng Lý thuyết 4 bước và Phòng đề đã chuyển sang ${chosen}.`);
     },
     onError: (err) => toast.fromError(err, "Chưa đổi được mục tiêu Vé 7 ngày"),
   });
@@ -3100,6 +3111,20 @@ export function CourseCommercialWorkspacePanel({
           original: { title: string; shareToken: string | null; durationMinutes: number } | null;
           twin: { title: string; shareToken: string | null; durationMinutes: number } | null;
         }>;
+        tripwireTrialExamCap?: {
+          isCapped: boolean;
+          visibleSlots: number;
+          totalFullCourseSlots: number;
+        } | null;
+        topicMasteryGateV51?: {
+          targetCourseId: number;
+          totalTopics: number;
+          completedTopics: number;
+          completionPct: number;
+          requiredPct: number;
+          requiredTopics: number;
+          fullSetUnlocked: boolean;
+        } | null;
         lessonItemsByLesson: Record<
           number,
           {
@@ -3188,7 +3213,132 @@ export function CourseCommercialWorkspacePanel({
     </section>
   ) : null;
 
-  if (tripwirePass && tripwirePass.target === "sgk") {
+  const topicGate = data.topicMasteryGateV51 ?? null;
+  const trialCap = data.tripwireTrialExamCap ?? null;
+
+  const compactExamUnlockHeaderV51 = (
+    <div
+      style={{
+        padding: "8px 12px",
+        borderRadius: 12,
+        background: topicGate?.fullSetUnlocked ? "#f0fdf4" : "#fffbeb",
+        border: `1px solid ${topicGate?.fullSetUnlocked ? "#86efac" : "#fcd34d"}`,
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        fontSize: 12.5,
+      }}
+    >
+      <div>
+        <strong style={{ color: topicGate?.fullSetUnlocked ? "#065f46" : "#92400e" }}>
+          {topicGate?.fullSetUnlocked
+            ? `🏆 Đã đạt mốc ≥ 50% chủ đề (${topicGate.completedTopics}/${topicGate.totalTopics} chủ đề · ${topicGate.completionPct}%) — Đã mở trọn bộ đề luyện thi!`
+            : `🏆 Lộ trình Mở Đề: Đề #01 mở sẵn đo mốc · Đạt ≥ 50% chủ đề (${topicGate?.completedTopics ?? 0}/${topicGate?.requiredTopics ?? 1} chủ đề cần đạt) để mở toàn bộ đề tổng hợp.`}
+        </strong>
+        {trialCap?.isCapped ? (
+          <div style={{ fontSize: 11.5, color: "#1e40af", fontWeight: 700, marginTop: 2 }}>
+            🎫 Vé trải nghiệm 7 ngày (39k) hiển thị {trialCap.visibleSlots} cặp đề trải nghiệm đầu tiên ({trialCap.visibleSlots * 2} đề gốc &amp; đổi số 1–1). Khi nâng cấp khóa chính (trọn bộ {trialCap.totalFullCourseSlots} cặp đề), Ví 39.000đ được khấu trừ 100%.
+          </div>
+        ) : null}
+      </div>
+      {onBackToLessons ? (
+        <button
+          type="button"
+          className="secondary"
+          style={{ fontSize: 12, fontWeight: 800, padding: "5px 11px" }}
+          onClick={onBackToLessons}
+        >
+          ← Học Lý thuyết 4 bước
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const renderExamActionBtnV51 = (
+    shareToken: string | null | undefined,
+    slotNumber: number,
+    label: string,
+    btnClass: "primary" | "secondary",
+  ) => {
+    if (!shareToken) return null;
+    const isLockedBy50Pct = Boolean(topicGate && !topicGate.fullSetUnlocked && slotNumber >= 2);
+    if (isLockedBy50Pct) {
+      return (
+        <button
+          type="button"
+          className="secondary"
+          style={{ opacity: 0.88 }}
+          onClick={() => setGatedNoticeSlotV51((prev) => (prev === slotNumber ? null : slotNumber))}
+        >
+          🔒 {label} (cần ≥50% CĐ)
+        </button>
+      );
+    }
+    const directExamHref = `/thi/${encodeURIComponent(shareToken)}`;
+    return (
+      <a
+        className={btnClass}
+        href={directExamHref}
+        onClick={() => {
+          try {
+            window.sessionStorage.setItem(
+              "hghd_exam_return_url",
+              window.location.pathname + window.location.search,
+            );
+          } catch {}
+        }}
+      >
+        {label}
+      </a>
+    );
+  };
+
+  const renderInline50PctNoticeV51 = (slotNumber: number) => {
+    if (gatedNoticeSlotV51 !== slotNumber || !topicGate || topicGate.fullSetUnlocked) return null;
+    const rem = Math.max(1, topicGate.requiredTopics - topicGate.completedTopics);
+    return (
+      <div
+        style={{
+          gridColumn: "1 / -1",
+          width: "100%",
+          marginTop: 6,
+          padding: "9px 12px",
+          borderRadius: 11,
+          background: "#fffbeb",
+          border: "1px solid #f59e0b",
+          color: "#92400e",
+          fontSize: 12.5,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <span>
+          🔒 <b>Chưa mở Đề #{String(slotNumber).padStart(2, "0")}:</b> Em hiện hoàn thành{" "}
+          <b>{topicGate.completedTopics}/{topicGate.totalTopics} chủ đề ({topicGate.completionPct}%)</b>. Hãy tích xanh thêm{" "}
+          <b>{rem} chủ đề</b> nữa (đạt mốc ≥ 50%) để làm đề tổng hợp hiệu quả mà không bị hổng kiến thức nhé! (Đề #01 vẫn mở sẵn ở trên nếu em muốn thi thử đo mốc ngay).
+        </span>
+        {onBackToLessons ? (
+          <button type="button" className="primary" style={{ fontSize: 12 }} onClick={onBackToLessons}>
+            ▶ Về học Lý thuyết ngay
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
+  if (
+    tripwirePass &&
+    (tripwirePass.target === "sgk" ||
+      tripwirePass.target === "toan_10" ||
+      tripwirePass.target === "toan_11" ||
+      tripwirePass.target === "toan_12") &&
+    data.examSlots.length === 0
+  ) {
     return (
       <div className="tw-pass-room" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {tripwireStatusBar}
@@ -3196,7 +3346,7 @@ export function CourseCommercialWorkspacePanel({
           renderSgkClassroom(tripwirePass.linkedCourseId)
         ) : (
           <p className="gate-note">
-            Phòng học 4 bước SGK Lớp {tripwirePass.studentGrade} đang được nạp cho tài khoản Vé 7 ngày của em.
+            Phòng học 4 bước {tripwirePass.targetLabel} đang được nạp cho tài khoản Vé 7 ngày của em.
           </p>
         )}
       </div>
@@ -3210,6 +3360,7 @@ export function CourseCommercialWorkspacePanel({
       return (
         <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
           {tripwireStatusBar}
+          {compactExamUnlockHeaderV51}
           <div
             style={{
               background: "rgba(16,185,129,0.09)",
@@ -3261,11 +3412,8 @@ export function CourseCommercialWorkspacePanel({
                         </small>
                       ) : null}
                     </div>
-                    {slot.original?.shareToken ? (
-                      <a className="primary" href={`/?exam=${encodeURIComponent(slot.original.shareToken)}`}>
-                        Thi ngay
-                      </a>
-                    ) : null}
+                    {renderExamActionBtnV51(slot.original?.shareToken, slot.slotNumber, "Thi ngay", "primary")}
+                    {renderInline50PctNoticeV51(slot.slotNumber)}
                   </div>
                 );
               })}
@@ -3279,6 +3427,7 @@ export function CourseCommercialWorkspacePanel({
       return (
         <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
           {tripwireStatusBar}
+          {compactExamUnlockHeaderV51}
           <div
             style={{
               background: "linear-gradient(135deg, rgba(249,115,22,0.13), rgba(220,38,38,0.08))",
@@ -3329,17 +3478,10 @@ export function CourseCommercialWorkspacePanel({
                     ) : null}
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                    {slot.original?.shareToken ? (
-                      <a className="primary" href={`/?exam=${encodeURIComponent(slot.original.shareToken)}`}>
-                        Làm đề
-                      </a>
-                    ) : null}
-                    {slot.twin?.shareToken ? (
-                      <a className="secondary" href={`/?exam=${encodeURIComponent(slot.twin.shareToken)}`}>
-                        Làm đề tương tự đổi số
-                      </a>
-                    ) : null}
+                    {renderExamActionBtnV51(slot.original?.shareToken, slot.slotNumber, "Làm đề", "primary")}
+                    {renderExamActionBtnV51(slot.twin?.shareToken, slot.slotNumber, "Làm đề tương tự đổi số", "secondary")}
                   </div>
+                  {renderInline50PctNoticeV51(slot.slotNumber)}
                 </div>
               ))}
             </div>
@@ -3351,6 +3493,7 @@ export function CourseCommercialWorkspacePanel({
     return (
       <section style={{ margin: "12px 0 18px", display: "flex", flexDirection: "column", gap: 12 }}>
         {tripwireStatusBar}
+        {compactExamUnlockHeaderV51}
         <div
           style={{
             background: "rgba(37,99,235,0.08)",
@@ -3399,11 +3542,7 @@ export function CourseCommercialWorkspacePanel({
                       </small>
                     ) : null}
                   </div>
-                  {slot.original?.shareToken ? (
-                    <a className="primary" href={`/?exam=${encodeURIComponent(slot.original.shareToken)}`}>
-                      Làm đề gốc
-                    </a>
-                  ) : null}
+                  {renderExamActionBtnV51(slot.original?.shareToken, slot.slotNumber, "Làm đề gốc", "primary")}
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -3420,12 +3559,9 @@ export function CourseCommercialWorkspacePanel({
                       </small>
                     ) : null}
                   </div>
-                  {slot.twin?.shareToken ? (
-                    <a className="secondary" href={`/?exam=${encodeURIComponent(slot.twin.shareToken)}`}>
-                      Làm đề tương tự
-                    </a>
-                  ) : null}
+                  {renderExamActionBtnV51(slot.twin?.shareToken, slot.slotNumber, "Làm đề tương tự", "secondary")}
                 </div>
+                {renderInline50PctNoticeV51(slot.slotNumber)}
               </div>
             ))}
           </div>

@@ -507,18 +507,34 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
     () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind !== "course_2tier"),
     [bootQuery.data],
   );
-  const twoTierCoursesList = useMemo(
-    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind === "course_2tier"),
-    [bootQuery.data],
-  );
 
   useEffect(() => {
-    if (!selectedPackId && examPacksList.length > 0) setSelectedPackId(examPacksList[0]!.id);
+    if (!selectedPackId && examPacksList.length > 0) {
+      const realExamPack =
+        examPacksList.find((c) => c.productKind === "exam_pack" && Number(c.priceVnd ?? 0) > 0) ??
+        examPacksList.find((c) => c.productKind !== "tripwire_pack") ??
+        examPacksList[0]!;
+      setSelectedPackId(realExamPack.id);
+    }
   }, [examPacksList, selectedPackId]);
 
   useEffect(() => {
-    if (!selected2TierId && twoTierCoursesList.length > 0) setSelected2TierId(twoTierCoursesList[0]!.id);
-  }, [twoTierCoursesList, selected2TierId]);
+    const allCommercialContent = (bootQuery.data?.courses ?? []).filter(
+      (c) => Number(c.priceVnd ?? 0) > 0 && c.productKind !== "tripwire_pack",
+    );
+    const currentValid = (bootQuery.data?.courses ?? []).some(
+      (c) =>
+        c.id === selected2TierId &&
+        (Number(c.priceVnd ?? 0) > 0 || c.productKind === "tripwire_pack"),
+    );
+    if ((!selected2TierId || !currentValid) && allCommercialContent.length > 0) {
+      const preferred =
+        allCommercialContent.find((c) => c.targetSegment === "tn_7plus" || /tốt nghiệp/i.test(c.title)) ??
+        allCommercialContent[0]!;
+      setSelected2TierId(preferred.id);
+      setSelectedPackId(preferred.id);
+    }
+  }, [bootQuery.data, selected2TierId]);
 
   useEffect(() => {
     if (!grantTarget && (bootQuery.data?.courses.length ?? 0) > 0) {
@@ -1222,11 +1238,17 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               }}
               style={{ minWidth: 320, fontWeight: 800, padding: "8px 12px", borderRadius: 10 }}
             >
-              {(bootQuery.data?.courses ?? [])
+              {[...(bootQuery.data?.courses ?? [])]
                 .filter((c) => Number(c.priceVnd ?? 0) > 0 || c.productKind === "tripwire_pack")
+                .sort((a, b) => {
+                  const aTw = a.productKind === "tripwire_pack" ? 1 : 0;
+                  const bTw = b.productKind === "tripwire_pack" ? 1 : 0;
+                  if (aTw !== bTw) return aTw - bTw;
+                  return a.id - b.id;
+                })
                 .map((c) => (
                   <option key={c.id} value={c.id}>
-                    #{c.id} · {c.title} ({c.grade})
+                    #{c.id} · {c.productKind === "tripwire_pack" ? "[Vé Đa Mục Tiêu 7 Khóa] " : ""}{c.title} ({c.grade})
                   </option>
                 ))}
             </select>

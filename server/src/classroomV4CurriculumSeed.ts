@@ -2501,7 +2501,7 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 1: Giải tích Chuyên sâu — Khảo sát Hàm số, Tham số Cực trị, Mũ – Lôgarit & Tích phân",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Cô lập tham số tương giao $m = g(x)$, đếm cực trị hàm hợp $f(u(x))$ qua nghiệm bội lẻ và kỹ thuật tích phân hàm ẩn đối xứng đặc trưng của đề H-SCA.",
-            videoUrl: "https://drive.google.com/file/d/1xfCuRacif2tv5R2jmlaedTCPCIXCpxUT/view",
+            videoUrl: "https://drive.google.com/file/d/19nuMPaqYZVCAItfkp1J_X_X-tMW92-5L/view",
             sceneTimeline: [
               { scene: 1, label: "Phân cảnh 1: Toàn cảnh 14–16 câu Giải tích trong đề thi máy tính H-SCA", startSec: 0.0, endSec: 57.4, durationSec: 57.4 },
               { scene: 2, label: "Phân cảnh 2: Đếm nhanh cực trị hàm hợp 45 giây & Đạo hàm ngược", startSec: 57.4, endSec: 111.7, durationSec: 54.3 },
@@ -2904,7 +2904,7 @@ export const CANONICAL_COURSES_V4_SEEDS: CanonicalCourseSeedV4[] = [
             title: "Chuyên đề 2 — Domain 2: Advanced Math (Hàm Bậc hai Parabol, Hàm Mũ & Biểu thức Phi tuyến — 35% đề thi)",
             isElectiveChuyenDe: false,
             tier1SgkSummary: "Ba dạng phương trình Parabol (*Standard, Vertex, Factored*), biệt thức $\\Delta = b^2 - 4ac$, định lý Viète, hàm mũ theo chu kỳ $a(1 \\pm r)^{t/T}$ và khử nghiệm ngoại lai phương trình căn.",
-            videoUrl: "https://drive.google.com/file/d/1fWXcEOJ3ZPg-pZYecQ7C5jPKdnEYRGEf/view",
+            videoUrl: "https://drive.google.com/file/d/1QQmEc26raAGhr-FhvjJsGxJEGi7k4JXC/view",
             sceneTimeline: [
               { scene: 1, label: "Phân cảnh 1: 3 dạng Parabol SAT, Discriminant Δ & Hàm mũ chu kỳ T", startSec: 0.0, endSec: 76.8, durationSec: 76.8 },
               { scene: 2, label: "Phân cảnh 2: 2 bẫy Hard Module 2: Số mũ t/T & Nghiệm ngoại lai căn thức", startSec: 76.8, endSec: 132.1, durationSec: 55.3 },

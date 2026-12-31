@@ -746,12 +746,15 @@ export function CourseDiagnosticModalV5({
 // ============================================================================
 export function AdaptiveCourseGrowthBannerV5({
   courseId,
-  courseTitle,
+  courseTitle: _courseTitle,
   v5Data,
   accessCode,
   sessionToken,
   isFreeTrial = false,
+  completedLessonsCount = 0,
+  totalLessonsCount = 0,
   onOpenDiagnostic,
+  onOpenExamSlotsView,
   onSelectLessonId,
   onSeekVideoSec,
   onSetVideoSpeed,
@@ -763,7 +766,10 @@ export function AdaptiveCourseGrowthBannerV5({
   accessCode?: string;
   sessionToken?: string;
   isFreeTrial?: boolean;
+  completedLessonsCount?: number;
+  totalLessonsCount?: number;
   onOpenDiagnostic: (mode: "full" | "mini6") => void;
+  onOpenExamSlotsView?: () => void;
   onSelectLessonId?: (lessonId: number) => void;
   onSeekVideoSec?: (sec: number) => void;
   onSetVideoSpeed?: (rate: number) => void;
@@ -773,7 +779,7 @@ export function AdaptiveCourseGrowthBannerV5({
   const [leaveDays, setLeaveDays] = useState(15);
   const [leaveReason, setLeaveReason] = useState("Tạm bảo lưu ôn thi định kỳ trên trường");
   const [busyLeave, setBusyLeave] = useState(false);
-  const [showTopicMap, setShowTopicMap] = useState(false);
+  const [showTopicMap, setShowTopicMap] = useState(true);
 
   if (!courseId) return null;
 
@@ -823,18 +829,135 @@ export function AdaptiveCourseGrowthBannerV5({
     }
   };
 
+  const topicsArr: any[] = Array.isArray(v5Data?.topicsBySyllabusOrder) ? v5Data.topicsBySyllabusOrder : [];
+  const totalTops = totalLessonsCount > 0 ? totalLessonsCount : topicsArr.length;
+  const greenTops =
+    completedLessonsCount > 0
+      ? completedLessonsCount
+      : topicsArr.filter((t: any) => t.band === "green" || Number(t.currentPct ?? 0) >= 70).length;
+  const unlockRatioPct = totalTops > 0 ? Math.min(100, Math.round((greenTops * 100) / totalTops)) : 0;
+  const neededFor50 = totalTops > 0 ? Math.max(1, Math.ceil(totalTops * 0.5)) : 0;
+  const unlocked50 = totalTops === 0 || unlockRatioPct >= 50 || greenTops >= neededFor50;
+
   return (
     <div
       style={{
-        margin: "8px 0 10px",
-        padding: "11px 14px",
-        borderRadius: 14,
-        background: hasDiag ? "linear-gradient(135deg, #f0fdf4 0%, #f8fafc 100%)" : "#fffbeb",
-        border: hasDiag ? "1.5px solid #86efac" : "1.5px solid #fcd34d",
+        margin: "5px 0 7px",
+        padding: "6px 10px",
+        borderRadius: 10,
+        background: hasDiag ? "linear-gradient(135deg, #f0fdf4 0%, #f8fafc 100%)" : "#f8fafc",
+        border: hasDiag ? "1px solid #86efac" : "1px solid #cbd5e1",
         display: "grid",
-        gap: 8,
+        gap: 4,
       }}
     >
+      {/* THANH LỘ TRÌNH MỞ KHÓA BỘ ĐỀ SIÊU GỌN (HIỆN MẶC ĐỊNH — GỌN HƠN HÌNH 10) */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 6,
+          fontSize: 11.5,
+        }}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, minWidth: 0 }}>
+          <span
+            style={{
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: unlocked50 ? "#dcfce7" : "#fef3c7",
+              color: unlocked50 ? "#065f46" : "#92400e",
+              border: `1px solid ${unlocked50 ? "#86efac" : "#fcd34d"}`,
+              fontWeight: 800,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {unlocked50
+              ? `🏆 Đã mở trọn Bộ Đề (${greenTops}/${totalTops || "?"} CĐ · ${unlockRatioPct}%)`
+              : `🏆 Lộ trình Mở Đề: Đạt ${greenTops}/${neededFor50} CĐ (mốc ≥ 50% mở trọn Bộ Đề)`}
+          </span>
+          {showTopicMap && topicsArr.length > 0 ? (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 4,
+                overflowX: "auto",
+                maxWidth: "100%",
+                scrollbarWidth: "none",
+              }}
+            >
+              {topicsArr.map((t: any) => {
+                const c = bandColors(t.band);
+                return (
+                  <button
+                    key={t.lessonCode || t.position}
+                    type="button"
+                    title={`${t.title || `Chủ đề ${t.position}`}: ${t.currentPct}%`}
+                    onClick={() => t.lessonId > 0 && onSelectLessonId?.(t.lessonId)}
+                    style={{
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      border: `1px solid ${c.border}`,
+                      background: c.bg,
+                      color: c.text,
+                      fontSize: 10.5,
+                      fontWeight: 800,
+                      lineHeight: 1.4,
+                      cursor: t.lessonId > 0 ? "pointer" : "default",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    CĐ{t.position}:{t.currentPct}%
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          {onOpenExamSlotsView ? (
+            <button
+              type="button"
+              onClick={onOpenExamSlotsView}
+              style={{
+                padding: "3px 10px",
+                borderRadius: 8,
+                background: "#0b6b4f",
+                color: "#ffffff",
+                border: "none",
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              📝 Bộ đề khóa học
+            </button>
+          ) : null}
+          {!hasDiag ? (
+            <button
+              type="button"
+              onClick={() => onOpenDiagnostic(isFreeTrial ? "mini6" : "full")}
+              style={{
+                padding: "3px 9px",
+                borderRadius: 8,
+                background: "#fef3c7",
+                color: "#92400e",
+                border: "1px solid #fcd34d",
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              🎯 Test đầu khóa
+            </button>
+          ) : null}
+        </div>
+      </div>
       {leave?.isPaused ? (
         <div
           style={{
@@ -866,28 +989,7 @@ export function AdaptiveCourseGrowthBannerV5({
         </div>
       ) : null}
 
-      {!hasDiag ? (
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-          <div style={{ flex: "1 1 260px" }}>
-            <strong style={{ fontSize: 13.5, color: "#92400e", display: "block" }}>
-              🎯 Chưa đo mốc năng lực đầu khóa ({courseTitle || "Khóa luyện hiện tại"})
-            </strong>
-            <span style={{ fontSize: 12.5, color: "#78350f" }}>
-              Làm Bài Test Chẩn Đoán bao phủ toàn bộ chủ đề để hệ thống phân loại Đỏ / Vàng / Xanh và chỉ đúng Video, Bài tập &amp; Đề giúp em tăng điểm nhanh nhất.
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => onOpenDiagnostic(isFreeTrial ? "mini6" : "full")}
-              style={{ fontSize: 12.5, fontWeight: 800 }}
-            >
-              {isFreeTrial ? "🎯 Làm Mini-Test 6 câu miễn phí" : "🎯 Làm Bài Test Đầu Khóa ngay"}
-            </button>
-          </div>
-        </div>
-      ) : (
+      {!hasDiag ? null : (
         <>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -993,47 +1095,7 @@ export function AdaptiveCourseGrowthBannerV5({
             </div>
           ) : null}
 
-          {showTopicMap ? (
-            <div
-              style={{
-                padding: 10,
-                borderRadius: 10,
-                background: "#ffffff",
-                border: "1px solid #cbd5e1",
-                display: "grid",
-                gap: 8,
-                fontSize: 12.5,
-              }}
-            >
-              <div style={{ color: "#0f766e", fontWeight: 700 }}>
-                🏆 Lộ trình Mở khóa Đề 3 Nấc: {v5Data.examTiers?.recommendationLabel}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {(v5Data.topicsBySyllabusOrder ?? []).map((t: any) => {
-                  const c = bandColors(t.band);
-                  return (
-                    <button
-                      key={t.lessonCode}
-                      type="button"
-                      onClick={() => t.lessonId > 0 && onSelectLessonId?.(t.lessonId)}
-                      style={{
-                        padding: "4px 9px",
-                        borderRadius: 999,
-                        border: `1px solid ${c.border}`,
-                        background: c.bg,
-                        color: c.text,
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        cursor: t.lessonId > 0 ? "pointer" : "default",
-                      }}
-                    >
-                      CĐ{t.position}: {t.currentPct}%
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+          {null}
         </>
       )}
 

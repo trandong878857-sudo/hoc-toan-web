@@ -1,3 +1,4 @@
+import { signMagicClassroomEntryV51 } from "./v51ExperienceRemediation";
 import {
   adminDeleteChapterV4,
   adminDeleteFormulaCardV4,
@@ -16,6 +17,12 @@ import {
   getStoreSafePaymentConfigV4,
   setStoreSafePaymentConfigV4,
 } from "./classroomV4Service";
+import { createLessonStudyPlayerActions } from "./lessonStudyPlayerService";
+import {
+  ensureV51ExperienceSchema,
+  getBankItemUsageBadgesV51,
+  setAdminRoomItemBindingV51,
+} from "./v51ExperienceRemediation";
 import {
   adminBulkBindCourseVideosV5,
   adminListUndoSnapshotsV5,
@@ -1814,12 +1821,14 @@ const V43_THEORY_DRIVE_FILENAME_MAP: Record<string, string> = {
   "1Hks7-JAJPxOpsQ8nKO--zcPciwXyi6Ow": "HGHD_V43_04_VACT27_B04_DAO_HAM_QUY_HOACH_V30.mp4",
   "1JzXgsG01ft4tK5K4q_6ivZDMPGrH4KsB": "HGHD_V43_05_VACT27_B05_TICH_PHAN_OXY_OXYZ_V30.mp4",
   "1Hlqv8O_aQHFSnghMQ0Fn6XU14kx4G064": "HGHD_V43_06_VACT27_B06_XAC_SUAT_THONG_KE_2DONG_V30.mp4",
+  "19nuMPaqYZVCAItfkp1J_X_X-tMW92-5L": "HGHD_V51_07_HSCA27_B01_GIAI_TICH_CHUYEN_SAU_FIXED_GRAPH.mp4",
   "1xfCuRacif2tv5R2jmlaedTCPCIXCpxUT": "HGHD_V43_07_HSCA27_B01_GIAI_TICH_CHUYEN_SAU_V30.mp4",
   "19e4JTHds4WFTWaqIa3xoQCt2dB3JfzU8": "HGHD_V43_08_HSCA27_B02_HINH_CONIC_KHONG_GIAN_OXYZ_V30.mp4",
   "1Q8qo6Z5vtKIAzR_ZcxSNst8bbd-DtRPs": "HGHD_V43_09_HSCA27_B03_TO_HOP_BAYES_THONG_KE_DO_THI_V30.mp4",
   "1QiYmvBKih2Q8lorWtbRlKNBzEZ_0OwXc": "HGHD_V43_10_HSCA27_B04_MO_HINH_NGU_LIEU_TONG_HOP_V30.mp4",
   "1eyei7H_MqPQR4n5IA-cUId6rstIJqlGr": "HGHD_V43_11_HSCA27_B05_NHIEU_DAP_AN_VA_DIEN_SO_V30.mp4",
   "1rWMpR3Von8fOjD1sJJSizZeQaRrPH1vg": "HGHD_V43_12_SAT800_B01_DOMAIN1_ALGEBRA_V30.mp4",
+  "1QQmEc26raAGhr-FhvjJsGxJEGi7k4JXC": "HGHD_V51_13_SAT800_B02_DOMAIN2_ADVANCED_MATH_FIXED_GRAPH.mp4",
   "1fWXcEOJ3ZPg-pZYecQ7C5jPKdnEYRGEf": "HGHD_V43_13_SAT800_B02_DOMAIN2_ADVANCED_MATH_V30.mp4",
   "1NHiti2zAImWlLI82MRByZ59-9AJkVthu": "HGHD_V43_14_SAT800_B03_DOMAIN3_DATA_ANALYSIS_V30.mp4",
   "1bT3Z7wU-BtJnmAzbyl2ji2yaeUS1MxMX": "HGHD_V43_15_SAT800_B04_DOMAIN4_GEOMETRY_TRIG_V30.mp4",
@@ -1968,6 +1977,22 @@ export function authorizeDriveVideoAccessW3(
         sql`SELECT id FROM class_memberships WHERE student_id = ${viewer.studentId} AND course_id = ${courseId} AND status = 'approved' LIMIT 1`,
       )[0];
       if (hit) return true;
+    }
+    // V5.1: Học viên Vé 39k (tripwire_pack) còn hạn 7 ngày được xem đầy đủ video của khóa mục tiêu
+    if (tableExists(db, "course_enrollments") && tableExists(db, "courses")) {
+      const twRows = dbAll<{ created_at?: number | null; basic_enrolled_at?: number | null }>(
+        db,
+        sql`SELECT ce.created_at, ce.basic_enrolled_at
+            FROM course_enrollments ce
+            INNER JOIN courses c ON c.id = ce.course_id
+            WHERE ce.student_id = ${viewer.studentId} AND c.product_kind = 'tripwire_pack'
+            ORDER BY ce.id DESC LIMIT 3`,
+      );
+      for (const tw of twRows) {
+        const rawAnchor = Number(tw.basic_enrolled_at ?? tw.created_at ?? 0);
+        const anchorMs = rawAnchor > 0 && rawAnchor < 1e11 ? rawAnchor * 1000 : rawAnchor;
+        if (anchorMs > 0 && anchorMs + 7 * 86_400_000 > nowMs) return true;
+      }
     }
     return false;
   };
@@ -2161,8 +2186,12 @@ export function authorizeDriveVideoAccessW3(
     }
   }
 
-  // 4) Kiểm tra bảng lesson_v4_blueprints (Video bài giảng Admin gắn trực tiếp trong Trạm CMS Đối xứng 1–1)
+  // 4) Kiểm tra bảng lesson_v4_blueprints (bao gồm cả video_url chính LẪN part_videos_json Phần 2/3, 3/3 cho Android/iOS & Web!)
   if (tableExists(db, "lesson_v4_blueprints") && tableExists(db, "courses")) {
+    const hasPartVideosCol = hasColumnSafeV34(db, "lesson_v4_blueprints", "part_videos_json");
+    const bpWhere = hasPartVideosCol
+      ? sql`bp.video_url LIKE ${pattern} OR COALESCE(bp.part_videos_json, '') LIKE ${pattern}`
+      : sql`bp.video_url LIKE ${pattern}`;
     const bpRows = dbAll<{
       course_id: number;
       position?: number;
@@ -2173,7 +2202,7 @@ export function authorizeDriveVideoAccessW3(
       sql`SELECT bp.course_id, bp.position, bp.is_free_preview, c.status
           FROM lesson_v4_blueprints bp
           INNER JOIN courses c ON c.id = bp.course_id
-          WHERE bp.video_url LIKE ${pattern}
+          WHERE ${bpWhere}
           LIMIT 10`,
     );
     for (const bp of bpRows) {
@@ -3241,8 +3270,12 @@ export function ensureSepayProcessedWebhooksSchemaW3(rawSqlite: unknown, db: unk
 }
 
 function verifyHmacCandidate(rawBody: string, timestamp: string | null, signatureHeader: string, secret: string): boolean {
-  const cleanSig = signatureHeader.trim().replace(/^sha256=/i, "");
-  const payloads = timestamp ? [`${timestamp.trim()}.${rawBody}`, rawBody] : [rawBody];
+  const cleanSig = signatureHeader.trim().replace(/^sha256=/i, "").replace(/^hmac-sha256=/i, "").trim();
+  if (!cleanSig || !secret) return false;
+  const ts = timestamp ? timestamp.trim() : "";
+  const payloads = ts
+    ? [`${ts}.${rawBody}`, rawBody, `${ts}:${rawBody}`, `${ts}\n${rawBody}`, `${rawBody}.${ts}`]
+    : [rawBody];
   for (const p of payloads) {
     const hex = createHmac("sha256", secret).update(p, "utf8").digest("hex");
     if (safeTimingEqual(cleanSig.toLowerCase(), hex.toLowerCase())) return true;
@@ -3382,11 +3415,18 @@ export async function handleSepayUniversalWebhookV36(
     (process.env.SEPAY_WEBHOOK_SECRET ?? "").trim(),
     payCfg.pgIpnSecretKey,
   ].filter(Boolean);
-  const fallbackAllSecrets = [
-    ...primaryWebhookSecrets,
-    payCfg.pgSecretKey,
-    (process.env.SEPAY_PG_SECRET_KEY ?? "").trim(),
-  ].filter(Boolean);
+  const fallbackAllSecrets = Array.from(
+    new Set(
+      [
+        ...primaryWebhookSecrets,
+        payCfg.pgSecretKey,
+        (process.env.SEPAY_PG_SECRET_KEY ?? "").trim(),
+        payCfg.sepayApiToken,
+        (process.env.SEPAY_API_TOKEN ?? "").trim(),
+        (process.env.SEPAY_API_KEY ?? "").trim(),
+      ].filter(Boolean),
+    ),
+  );
 
   if (fallbackAllSecrets.length === 0) {
     recordAuthAuditLog(rawSqlite as any, {
@@ -3431,17 +3471,51 @@ export async function handleSepayUniversalWebhookV36(
   let authOk = false;
   let authNote = "";
 
+  const rawApikeyToken = /^Apikey\s+/i.test(authHeader)
+    ? authHeader.replace(/^Apikey\s+/i, "").trim()
+    : /^Bearer\s+/i.test(authHeader)
+      ? authHeader.replace(/^Bearer\s+/i, "").trim()
+      : "";
+
   for (const sec of fallbackAllSecrets) {
-    if (authScheme === "HMAC-SHA256" && sigHeader) {
-      if (verifyHmacCandidate(rawBody, tsHeader || null, sigHeader, sec)) {
-        authOk = true;
-        authNote = "Khớp chữ ký HMAC-SHA256";
-        break;
-      }
-    } else if (extractedToken && safeTimingEqual(extractedToken, sec)) {
+    if (sigHeader && verifyHmacCandidate(rawBody, tsHeader || null, sigHeader, sec)) {
+      authOk = true;
+      authNote = "Khớp chữ ký HMAC-SHA256";
+      break;
+    }
+    if (extractedToken && safeTimingEqual(extractedToken, sec)) {
       authOk = true;
       authNote = `Khớp khóa ${authScheme}`;
       break;
+    }
+    if (rawApikeyToken && safeTimingEqual(rawApikeyToken, sec)) {
+      authOk = true;
+      authNote = "Khớp khóa Authorization Header";
+      break;
+    }
+    if (xSecretHeader && safeTimingEqual(xSecretHeader, sec)) {
+      authOk = true;
+      authNote = "Khớp khóa X-Secret-Key";
+      break;
+    }
+  }
+
+  // V5.1.1: Tự động đối soát ngược qua SePay Official Bank API (TLS Pull-Verification)
+  // khi chữ ký HMAC trên trang my.sepay.vn lệch với khóa lưu cục bộ nhưng máy chủ có sepayApiToken hợp lệ!
+  if (!authOk && transferType === "in" && (payCfg.sepayApiToken || (process.env.SEPAY_API_TOKEN ?? "").trim())) {
+    const candidateOrd = findMatchingOrderCodeInTextV36(db, rawContent);
+    if (candidateOrd?.orderCode) {
+      try {
+        const pullCheck = await checkSepayTransactionsApiForOrder(db, {
+          orderCode: candidateOrd.orderCode,
+          expectedAmountVnd: Math.max(1, amountVnd),
+          force: true,
+        });
+        if (pullCheck.matched) {
+          authOk = true;
+          authNote = `Xác thực đối soát trực tiếp qua SePay Bank API (${pullCheck.txId ?? "TLS Pull-Verified"})`;
+        }
+      } catch {}
     }
   }
 
@@ -4709,12 +4783,27 @@ export async function handleOwnerCmsApiV35(
       dbAll<{ title: string }>(db, sql`SELECT title FROM courses WHERE id = ${ord.course_id} LIMIT 1`)[0]?.title ||
       `Gói học #${ord.course_id}`;
 
+    const crsClassCode =
+      (ord.course_id && tableExists(db, "courses")
+        ? dbAll<{ class_code?: string | null }>(db, sql`SELECT class_code FROM courses WHERE id = ${ord.course_id} LIMIT 1`)[0]?.class_code
+        : null) ?? "";
+    const cleanClassCode = String(crsClassCode ?? "").trim().toUpperCase();
     const moneyStr = `${Number(ord.amount_vnd).toLocaleString("vi-VN")} đ`;
     const siteUrl = (process.env.PUBLIC_SITE_URL ?? "https://hocgihocdi.online").replace(/\/+$/, "");
+    const signedMagic = signMagicClassroomEntryV51({
+      orderCode,
+      email: ord.learner_email,
+      courseId: Number(ord.course_id ?? 0),
+    });
+    const magicClassroomUrl = `${siteUrl}${signedMagic.relativePath}`;
     const sendRes = await deliverMailWithSqliteConfigV36(db, {
       to: ord.learner_email,
       subject: `Biên lai mở khóa: ${itemTitle} (#${orderCode}) — Học Gì Học Đi`,
-      text: `Chào em ${ord.learner_name},\nHọc Gì Học Đi xác nhận đã mở khóa gói "${itemTitle}" (Mã đơn #${orderCode}, ${moneyStr}).\nVào học ngay tại: ${siteUrl}`,
+      text:
+        `Chào em ${ord.learner_name},\n` +
+        `Học Gì Học Đi xác nhận đã mở khóa gói "${itemTitle}" (Mã đơn #${orderCode}, ${moneyStr}).\n` +
+        `Mã vào lớp / Mã mở khóa gói học (nhập tại Trên lớp -> + Mã lớp): ${orderCode}${cleanClassCode ? ` (Mã lớp 6 ký tự: ${cleanClassCode})` : ""}\n` +
+        `Vào Sảnh Trên lớp ngay tại: ${magicClassroomUrl}`,
       html:
         `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;line-height:1.6;color:#0f172a;">` +
         `<h2 style="color:#1d4ed8;margin-bottom:8px;">Đã mở khóa tự động thành công!</h2>` +
@@ -4723,9 +4812,16 @@ export async function handleOwnerCmsApiV35(
         `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin:14px 0;">` +
         `<div><strong>Gói đã mở:</strong> ${escapeHtmlAttr(itemTitle)}</div>` +
         `<div><strong>Mã đơn:</strong> <code>${escapeHtmlAttr(orderCode)}</code></div>` +
+        (cleanClassCode ? `<div><strong>Mã lớp 6 ký tự:</strong> <code style="font-weight:800;color:#1d4ed8;">${escapeHtmlAttr(cleanClassCode)}</code></div>` : "") +
+        `<div><strong>Mã vào lớp / Mã mở khóa gói học:</strong> <code style="font-weight:800;background:#dbeafe;color:#1e40af;padding:2px 7px;border-radius:6px;">${escapeHtmlAttr(orderCode)}</code> <span style="font-size:12.5px;color:#475569;">(nhập tại mục <b>Trên lớp → + Mã lớp</b> nếu mở trên máy khác)</span></div>` +
         `<div><strong>Số tiền thanh toán:</strong> <strong>${escapeHtmlAttr(moneyStr)}</strong></div>` +
         `</div>` +
-        `<p><a href="${escapeHtmlAttr(siteUrl)}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:800;">Vào phòng luyện đề &amp; bài giảng ngay</a></p>` +
+        `<p><a href="${escapeHtmlAttr(magicClassroomUrl)}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:800;">Vào Sảnh Trên Lớp &amp; bắt đầu học ngay</a></p>` +
+        `<div style="background:#eff6ff;border:1px dashed #93c5fd;border-radius:10px;padding:11px 14px;margin:12px 0;font-size:13px;color:#1e3a8a;">` +
+        `<strong>Hướng dẫn vào lớp &amp; tài khoản:</strong><br/>` +
+        `• Bấm nút xanh phía trên để tự động vào thẳng mục <strong>Trên lớp</strong> (nếu Gmail <strong>${escapeHtmlAttr(ord.learner_email)}</strong> chưa từng đăng ký trước đây, hệ thống đã tạo sẵn tài khoản và có ô để em đặt mật khẩu riêng ngay trên màn hình).<br/>` +
+        `• Nếu mở trên điện thoại hoặc máy tính khác: đăng nhập bằng Gmail này hoặc vào <strong>Trên lớp → + Mã lớp</strong> rồi nhập mã <strong>${escapeHtmlAttr(orderCode)}</strong>.` +
+        `</div>` +
         `<p style="font-size:13.5px;color:#64748b;">Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này.</p>` +
         `</div>`,
       logLabel: `bien lai showroom ${orderCode} cho ${ord.learner_email}`,
@@ -6381,6 +6477,179 @@ export async function handleOwnerCmsApiV35(
   // ==================== V5.0 ADMIN 1-DOOR VIDEO PICKER, BULK MAPPER, 1-CLICK UNDO & PHASE 2A LEAVE ====================
   if (rawSqliteV4 && pathname.startsWith("/api/docx-shuffle/admin/cms/v5-")) {
     try {
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v5-live-room-items") {
+        ensureV51ExperienceSchema(rawSqliteV4 as any);
+        const courseId = Number(url.searchParams.get("courseId") ?? 0);
+        const lessonIdReq = Number(url.searchParams.get("lessonId") ?? 0) || undefined;
+        const player = createLessonStudyPlayerActions(rawSqliteV4 as any);
+        const roomTier1 = player.getLessonStudyRoom({
+          courseId,
+          lessonId: lessonIdReq,
+          tier: "sgk",
+          ownerPreview: true,
+        });
+        const effLid = Number(roomTier1?.lessonMeta?.lessonId ?? lessonIdReq ?? 0);
+        const roomTier2 = player.getLessonStudyRoom({
+          courseId,
+          lessonId: effLid || lessonIdReq,
+          tier: "sbt",
+          ownerPreview: true,
+        });
+        const savedRows = (rawSqliteV4 as any)
+          .query(
+            `SELECT item_kind, item_key, ref_id, tier, position, is_selected, title_snapshot, url_override
+             FROM course_room_item_bindings_v5
+             WHERE course_id = ? AND lesson_id = ?
+             ORDER BY position ASC, id ASC`,
+          )
+          .all(courseId, effLid) as any[];
+
+        const activeVideos = (roomTier1?.step1Lecture?.relatedVideos ?? []).map((v: any, idx: number) => ({
+          itemKey: String(v.itemKey ?? (v.id < 0 ? `part:${idx + 1}` : `sv:${v.id}`)),
+          refId: Number(v.id ?? 0),
+          position: idx + 1,
+          isSelected: true,
+          title: String(v.title ?? `Video #${idx + 1}`),
+          videoUrl: String(v.videoUrl ?? ""),
+        }));
+        const activeVidKeys = new Set(activeVideos.map((v: any) => v.itemKey));
+        const uncheckedVideos = savedRows
+          .filter((r) => r.item_kind === "video" && Number(r.is_selected) === 0 && !activeVidKeys.has(String(r.item_key)))
+          .map((r) => ({
+            itemKey: String(r.item_key),
+            refId: Number(r.ref_id ?? 0),
+            position: Number(r.position ?? 99),
+            isSelected: false,
+            title: String(r.title_snapshot || `Video đã ẩn (${r.item_key})`),
+            videoUrl: String(r.url_override || ""),
+          }));
+
+        const mapQuestionList = (items: any[], tierName: "sgk" | "sbt") => {
+          const active = (items ?? []).map((q: any, idx: number) => ({
+            itemKey: String(q.itemKeyV51 ?? `q:${q.questionId}`),
+            questionId: Number(q.questionId),
+            tier: tierName,
+            position: idx + 1,
+            isSelected: true,
+            sgkBadge: String(q.sgkBadge ?? ""),
+            questionType: String(q.questionType ?? "multiple_choice"),
+            promptTex: String(q.promptTex ?? ""),
+            options: Array.isArray(q.options) ? q.options : [],
+            answerDisplay: String(q.correctAnswerDisplay ?? ""),
+          }));
+          const activeKeys = new Set(active.map((x: any) => x.itemKey));
+          const unchecked = savedRows
+            .filter(
+              (r) =>
+                r.item_kind === "question" &&
+                String(r.tier || "sgk") === tierName &&
+                Number(r.is_selected) === 0 &&
+                !activeKeys.has(String(r.item_key)),
+            )
+            .map((r) => ({
+              itemKey: String(r.item_key),
+              questionId: Number(r.ref_id ?? 0),
+              tier: tierName,
+              position: Number(r.position ?? 99),
+              isSelected: false,
+              sgkBadge: tierName === "sbt" ? "Đã bỏ chọn · Mức 2" : "Đã bỏ chọn · Mức 1",
+              questionType: "multiple_choice",
+              promptTex: String(r.title_snapshot || `Câu hỏi đã bỏ chọn (${r.item_key})`),
+              options: [],
+              answerDisplay: "",
+            }));
+          return [...active, ...unchecked];
+        };
+
+        return jsonResp({
+          courseId,
+          lessonId: effLid,
+          lessonTitle: String(roomTier1?.lessonMeta?.displayTitle || roomTier1?.lessonMeta?.title || ""),
+          videos: [...activeVideos, ...uncheckedVideos],
+          tier1Questions: mapQuestionList(roomTier1?.step3Exercises?.items ?? [], "sgk"),
+          tier2Questions: mapQuestionList(roomTier2?.step3Exercises?.items ?? [], "sbt"),
+        });
+      }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-set-room-binding") {
+        const body: any = await req.json().catch(() => ({}));
+        return jsonResp(
+          setAdminRoomItemBindingV51(rawSqliteV4 as any, {
+            courseId: Number(body?.courseId ?? 0),
+            lessonId: Number(body?.lessonId ?? 0),
+            blueprintId: Number(body?.blueprintId ?? 0),
+            itemKind: body?.itemKind === "video" ? "video" : "question",
+            itemKey: String(body?.itemKey ?? ""),
+            isSelected: Boolean(body?.isSelected),
+            refId: Number(body?.refId ?? 0),
+            tier: body?.tier === "sbt" ? "sbt" : "sgk",
+            position: Number(body?.position ?? 1),
+            titleSnapshot: String(body?.titleSnapshot ?? ""),
+            urlOverride: String(body?.urlOverride ?? ""),
+            updatedBy: "owner_studio_v51",
+          }),
+        );
+      }
+      if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v5-bank-candidates") {
+        ensureV51ExperienceSchema(rawSqliteV4 as any);
+        const kind = url.searchParams.get("kind") === "video" ? "video" : "question";
+        const qText = (url.searchParams.get("q") ?? "").trim();
+        const limit = Math.min(40, Math.max(5, Number(url.searchParams.get("limit") ?? 20)));
+        if (kind === "video") {
+          const cat = adminSearchVideoCatalogV5(rawSqliteV4, { query: qText, limit });
+          const vids = Array.isArray(cat?.videos) ? cat.videos : [];
+          const usageMap = getBankItemUsageBadgesV51(
+            rawSqliteV4 as any,
+            "video",
+            vids.map((v: any) => Number(v.id ?? 0)),
+          );
+          return jsonResp({
+            kind: "video",
+            items: vids.map((v: any) => ({
+              ...v,
+              usedIn: usageMap[Number(v.id ?? 0)] ?? [],
+            })),
+          });
+        }
+        const likeQ = `%${qText}%`;
+        const qRows = qText
+          ? ((rawSqliteV4 as any)
+              .query(
+                `SELECT id, grade, lesson, question_type, level, prompt_tex, answer_tex
+                 FROM bank_questions
+                 WHERE (prompt_tex LIKE ? OR lesson LIKE ? OR CAST(id AS TEXT) = ?)
+                   AND COALESCE(owner_id, 0) = 0
+                   AND (status IS NULL OR status NOT IN ('draft', 'quarantined', 'deleted', 'rejected'))
+                 ORDER BY id DESC LIMIT ?`,
+              )
+              .all(likeQ, likeQ, qText, limit) as any[])
+          : ((rawSqliteV4 as any)
+              .query(
+                `SELECT id, grade, lesson, question_type, level, prompt_tex, answer_tex
+                 FROM bank_questions
+                 WHERE COALESCE(owner_id, 0) = 0
+                   AND (status IS NULL OR status NOT IN ('draft', 'quarantined', 'deleted', 'rejected'))
+                 ORDER BY id DESC LIMIT ?`,
+              )
+              .all(limit) as any[]);
+        const usageMap = getBankItemUsageBadgesV51(
+          rawSqliteV4 as any,
+          "question",
+          qRows.map((r: any) => Number(r.id)),
+        );
+        return jsonResp({
+          kind: "question",
+          items: qRows.map((r: any) => ({
+            id: Number(r.id),
+            grade: String(r.grade ?? ""),
+            lesson: String(r.lesson ?? ""),
+            questionType: String(r.question_type ?? "multiple_choice"),
+            level: Number(r.level ?? 2),
+            promptTex: String(r.prompt_tex ?? ""),
+            answerTex: String(r.answer_tex ?? ""),
+            usedIn: usageMap[Number(r.id)] ?? [],
+          })),
+        });
+      }
       if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v5-video-catalog") {
         return jsonResp(
           adminSearchVideoCatalogV5(rawSqliteV4, {

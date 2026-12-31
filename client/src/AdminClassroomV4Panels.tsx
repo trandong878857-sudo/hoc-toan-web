@@ -82,18 +82,42 @@ export function AdminTab4CurriculumStudioV4({
   const [showInternalZeroVnd, setShowInternalZeroVnd] = useState(false);
 
   const visibleCourses = useMemo(() => {
-    const commercial = courses.filter(
-      (c) =>
-        (Number(c.priceVnd ?? 1) > 0 || c.productKind === "tripwire_pack") &&
-        !/lớp\s*kt\s*0512/i.test(c.title),
-    );
+    const commercial = courses
+      .filter(
+        (c) =>
+          (Number(c.priceVnd ?? 1) > 0 || c.productKind === "tripwire_pack") &&
+          !/lớp\s*kt\s*0512/i.test(c.title),
+      )
+      .sort((a, b) => {
+        const aTw = a.productKind === "tripwire_pack" ? 1 : 0;
+        const bTw = b.productKind === "tripwire_pack" ? 1 : 0;
+        if (aTw !== bTw) return aTw - bTw;
+        return a.id - b.id;
+      });
     if (showInternalZeroVnd || commercial.length === 0) return courses;
     return commercial;
   }, [courses, showInternalZeroVnd]);
 
-  const [selectedCourseId, setSelectedCourseId] = useState<number>(
-    () => selectedCourseIdProp || visibleCourses[0]?.id || courses[0]?.id || 0,
-  );
+  const [selectedCourseId, setSelectedCourseId] = useState<number>(() => {
+    if (selectedCourseIdProp) return selectedCourseIdProp;
+    const contentFirst = visibleCourses.find((c) => c.productKind !== "tripwire_pack");
+    return contentFirst?.id || visibleCourses[0]?.id || courses[0]?.id || 0;
+  });
+
+  // [V5.1] Bảng Click Chọn / Bỏ Chọn / Xem Thử / Thay Thế trực tiếp từng Video & Câu Hỏi của Phòng học Focus Mode
+  const [liveSelectorLessonId, setLiveSelectorLessonId] = useState<number | null>(null);
+  const [liveRoomData, setLiveRoomData] = useState<any | null>(null);
+  const [liveRoomLoading, setLiveRoomLoading] = useState(false);
+  const [liveReplaceTarget, setLiveReplaceTarget] = useState<{
+    kind: "video" | "question";
+    itemKey: string;
+    tier: "sgk" | "sbt";
+    mode: "replace" | "append";
+  } | null>(null);
+  const [liveCandidateQuery, setLiveCandidateQuery] = useState("");
+  const [liveCandidates, setLiveCandidates] = useState<any[]>([]);
+  const [liveCandidateLoading, setLiveCandidateLoading] = useState(false);
+  const [livePreviewQuestion, setLivePreviewQuestion] = useState<any | null>(null);
   const [tree, setTree] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [editingChapter, setEditingChapter] = useState<any | null>(null);
@@ -219,6 +243,64 @@ export function AdminTab4CurriculumStudioV4({
   const selectCourse = (cid: number) => {
     setSelectedCourseId(cid);
     onSelectedCourseChange?.(cid);
+  };
+
+  const loadLiveRoomItemsV51 = async (cid: number, lid: number) => {
+    if (!cid || !lid) return;
+    setLiveRoomLoading(true);
+    try {
+      const res = await adminV4Fetch(`v5-live-room-items?courseId=${cid}&lessonId=${lid}`);
+      setLiveRoomData(res);
+    } catch (err: any) {
+      toast.fromError(err, "Không tải được danh sách Video & Câu hỏi trực tiếp của phòng học");
+    } finally {
+      setLiveRoomLoading(false);
+    }
+  };
+
+  const toggleLiveRoomItemV51 = async (params: {
+    lessonId: number;
+    blueprintId?: number;
+    itemKind: "video" | "question";
+    itemKey: string;
+    isSelected: boolean;
+    refId?: number;
+    tier?: "sgk" | "sbt";
+    position?: number;
+    titleSnapshot?: string;
+    urlOverride?: string;
+  }) => {
+    try {
+      await adminV4Fetch("v5-set-room-binding", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId: selectedCourseId,
+          ...params,
+        }),
+      });
+      toast.success(
+        params.isSelected
+          ? "✓ Đã BẬT hiển thị mục này trong Phòng học Focus Mode!"
+          : "Đã BỎ CHỌN (ẩn ngay mục này khỏi Phòng học Focus Mode của học sinh)!",
+      );
+      await loadLiveRoomItemsV51(selectedCourseId, params.lessonId);
+    } catch (err: any) {
+      toast.fromError(err, "Chưa cập nhật được lựa chọn phòng học");
+    }
+  };
+
+  const searchLiveCandidatesV51 = async (kind: "video" | "question", qVal: string) => {
+    setLiveCandidateLoading(true);
+    try {
+      const res = await adminV4Fetch(
+        `v5-bank-candidates?kind=${kind}&q=${encodeURIComponent(qVal.trim())}&limit=20`,
+      );
+      setLiveCandidates(Array.isArray(res?.items) ? res.items : []);
+    } catch (err: any) {
+      toast.fromError(err, "Không tra cứu được kho học liệu");
+    } finally {
+      setLiveCandidateLoading(false);
+    }
   };
 
   const loadTree = async (cid: number) => {
@@ -1939,6 +2021,42 @@ export function AdminTab4CurriculumStudioV4({
         </div>
       ) : null}
 
+      {/* Bảng Điều Phối 7 Khóa Học Mục Tiêu khi Admin chọn Vé Học & Thi Thử 7 Ngày (#21 tripwire_pack) */}
+      {courses.find((c) => c.id === selectedCourseId)?.productKind === "tripwire_pack" ? (
+        <div
+          style={{
+            padding: 16,
+            borderRadius: 14,
+            background: "linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%)",
+            border: "2px solid #3b82f6",
+            display: "grid",
+            gap: 10,
+          }}
+        >
+          <strong style={{ fontSize: 15, color: "#1e40af" }}>
+            🎫 Vé Học &amp; Thi Thử 7 Ngày (39.000đ) là Vé Thông Hành Đa Mục Tiêu (Học viên tự chọn 1 trong 7 khóa gốc bên dưới · Trần 2+2 đề trải nghiệm)
+          </strong>
+          <span style={{ fontSize: 13, color: "#334155" }}>
+            Vé 7 ngày không chứa bài học riêng lẻ (nên hiển thị 0 bài riêng), mà nối trực tiếp 1–1 sang 7 khóa học nội dung chuẩn của hệ thống. Bấm vào khóa học bất kỳ bên dưới để <b>chọn / bỏ chọn / thay thế từng Video &amp; Câu hỏi</b> của khóa đó:
+          </span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {visibleCourses
+              .filter((c) => c.productKind !== "tripwire_pack")
+              .map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="primary"
+                  style={{ fontSize: 12.5, background: "#1d4ed8" }}
+                  onClick={() => selectCourse(c.id)}
+                >
+                  📚 Chỉnh sửa Khóa #{c.id}: {c.title} →
+                </button>
+              ))}
+          </div>
+        </div>
+      ) : null}
+
       {/* Cây Chương / Chặng & Bài học hiện tại của Khóa */}
       {loading ? (
         <div>Đang tải cây học liệu V4...</div>
@@ -2113,10 +2231,38 @@ export function AdminTab4CurriculumStudioV4({
                         <button
                           type="button"
                           className="secondary"
+                          onClick={() => {
+                            const lid = Number(bp.lessonId || 0);
+                            if (!lid) {
+                              toast.error("Bài nháp chưa có lessonId — hãy bấm Sửa 1–1 & Lưu trước.");
+                              return;
+                            }
+                            if (liveSelectorLessonId === lid) {
+                              setLiveSelectorLessonId(null);
+                              setLiveReplaceTarget(null);
+                            } else {
+                              setLiveSelectorLessonId(lid);
+                              setLiveReplaceTarget(null);
+                              void loadLiveRoomItemsV51(selectedCourseId, lid);
+                            }
+                          }}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 800,
+                            borderColor: "#059669",
+                            background: liveSelectorLessonId === Number(bp.lessonId) ? "#059669" : "#ecfdf5",
+                            color: liveSelectorLessonId === Number(bp.lessonId) ? "#ffffff" : "#065f46",
+                          }}
+                        >
+                          ☑️ {liveSelectorLessonId === Number(bp.lessonId) ? "Thu gọn Chọn Video/Câu" : "Chọn / Bỏ chọn Video & Câu"}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
                           onClick={() => setPreviewLessonId(bp.lessonId || 1)}
                           style={{ fontSize: 12 }}
                         >
-                          👁 Xem thử
+                          👁 Xem thử Phòng
                         </button>
                         <button
                           type="button"
@@ -2124,7 +2270,7 @@ export function AdminTab4CurriculumStudioV4({
                           onClick={() => openLessonEditor(bp)}
                           style={{ fontSize: 12 }}
                         >
-                          ✏️ Sửa 1–1
+                          ✏️ Sửa chi tiết
                         </button>
                         <button
                           type="button"
@@ -2135,6 +2281,387 @@ export function AdminTab4CurriculumStudioV4({
                           Xóa
                         </button>
                       </div>
+
+                      {/* BẢNG CLICK CHỌN / BỎ CHỌN / XEM THỬ / THAY THẾ TRỰC TIẾP VIDEO & CÂU HỎI PHÒNG HỌC FOCUS MODE (V5.1) */}
+                      {liveSelectorLessonId === Number(bp.lessonId) && Number(bp.lessonId) > 0 ? (
+                        <div
+                          style={{
+                            flexBasis: "100%",
+                            width: "100%",
+                            marginTop: 8,
+                            padding: 12,
+                            borderRadius: 12,
+                            background: "#ffffff",
+                            border: "2px solid #10b981",
+                            display: "grid",
+                            gap: 10,
+                          }}
+                        >
+                          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <strong style={{ color: "#065f46", fontSize: 13.5 }}>
+                              ☑️ Danh sách Video &amp; Câu hỏi ĐANG HIỆN THỰC TẾ trong Phòng Focus Mode của Học sinh — Bỏ tích [✓] là ẩn ngay!
+                            </strong>
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="secondary"
+                                style={{ fontSize: 11.5 }}
+                                onClick={() => {
+                                  setLiveReplaceTarget({
+                                    kind: "video",
+                                    itemKey: `extra_vid_${Date.now()}`,
+                                    tier: "sgk",
+                                    mode: "append",
+                                  });
+                                  setLiveCandidateQuery("");
+                                  void searchLiveCandidatesV51("video", "");
+                                }}
+                              >
+                                + Gắn thêm Video từ Kho
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary"
+                                style={{ fontSize: 11.5 }}
+                                onClick={() => {
+                                  setLiveReplaceTarget({
+                                    kind: "question",
+                                    itemKey: `extra_q_${Date.now()}`,
+                                    tier: "sgk",
+                                    mode: "append",
+                                  });
+                                  setLiveCandidateQuery("");
+                                  void searchLiveCandidatesV51("question", "");
+                                }}
+                              >
+                                + Gắn thêm Câu Mức 1
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary"
+                                style={{ fontSize: 11.5 }}
+                                onClick={() => {
+                                  setLiveReplaceTarget({
+                                    kind: "question",
+                                    itemKey: `extra_q_${Date.now()}`,
+                                    tier: "sbt",
+                                    mode: "append",
+                                  });
+                                  setLiveCandidateQuery("");
+                                  void searchLiveCandidatesV51("question", "");
+                                }}
+                              >
+                                + Gắn thêm Câu Mức 2
+                              </button>
+                            </div>
+                          </div>
+
+                          {liveRoomLoading ? (
+                            <div style={{ fontSize: 12.5, color: "#64748b" }}>Đang đọc danh sách trực tiếp từ Phòng học...</div>
+                          ) : liveRoomData ? (
+                            <div style={{ display: "grid", gap: 10 }}>
+                              {/* 1. DANH SÁCH VIDEO BƯỚC 1 */}
+                              <div style={{ display: "grid", gap: 5 }}>
+                                <div style={{ fontSize: 12, fontWeight: 800, color: "#0f766e" }}>
+                                  🎬 Bước 1 · Video Lý thuyết ({(liveRoomData.videos ?? []).filter((v: any) => v.isSelected).length} đang bật)
+                                </div>
+                                {(liveRoomData.videos ?? []).map((v: any) => (
+                                  <div
+                                    key={v.itemKey}
+                                    style={{
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: 8,
+                                      padding: "6px 10px",
+                                      borderRadius: 8,
+                                      background: v.isSelected ? "#f0fdf4" : "#f1f5f9",
+                                      border: `1px solid ${v.isSelected ? "#86efac" : "#cbd5e1"}`,
+                                      opacity: v.isSelected ? 1 : 0.72,
+                                      fontSize: 12.5,
+                                    }}
+                                  >
+                                    <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", flex: 1, minWidth: 200 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(v.isSelected)}
+                                        onChange={(e) =>
+                                          void toggleLiveRoomItemV51({
+                                            lessonId: Number(bp.lessonId),
+                                            blueprintId: Number(bp.id ?? 0),
+                                            itemKind: "video",
+                                            itemKey: v.itemKey,
+                                            isSelected: e.target.checked,
+                                            refId: Number(v.refId ?? 0),
+                                            position: Number(v.position ?? 1),
+                                            titleSnapshot: v.title,
+                                            urlOverride: v.videoUrl,
+                                          })
+                                        }
+                                      />
+                                      <span style={{ fontWeight: 700, textDecoration: v.isSelected ? "none" : "line-through" }}>
+                                        {v.title}
+                                      </span>
+                                    </label>
+                                    <div style={{ display: "flex", gap: 5 }}>
+                                      {v.videoUrl ? (
+                                        <button
+                                          type="button"
+                                          className="secondary"
+                                          style={{ fontSize: 11, padding: "3px 8px" }}
+                                          onClick={() => setInlinePreviewVideoUrl(v.videoUrl)}
+                                        >
+                                          ▶ Xem thử
+                                        </button>
+                                      ) : null}
+                                      <button
+                                        type="button"
+                                        className="secondary"
+                                        style={{ fontSize: 11, padding: "3px 8px" }}
+                                        onClick={() => {
+                                          setLiveReplaceTarget({
+                                            kind: "video",
+                                            itemKey: v.itemKey,
+                                            tier: "sgk",
+                                            mode: "replace",
+                                          });
+                                          setLiveCandidateQuery("");
+                                          void searchLiveCandidatesV51("video", "");
+                                        }}
+                                      >
+                                        🔄 Thay video khác
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {/* 2. DANH SÁCH CÂU HỎI MỨC 1: CƠ BẢN & MỨC 2: THỰC CHIẾN */}
+                              {(
+                                [
+                                  { label: "📘 Bước 3 · Mức 1: Cơ bản", tier: "sgk" as const, list: liveRoomData.tier1Questions ?? [] },
+                                  { label: "🔥 Bước 3 · Mức 2: Thực chiến", tier: "sbt" as const, list: liveRoomData.tier2Questions ?? [] },
+                                ]
+                              ).map((grp) => (
+                                <div key={grp.tier} style={{ display: "grid", gap: 5 }}>
+                                  <div style={{ fontSize: 12, fontWeight: 800, color: grp.tier === "sgk" ? "#1e40af" : "#9a3412" }}>
+                                    {grp.label} ({grp.list.filter((q: any) => q.isSelected).length} câu đang bật)
+                                  </div>
+                                  {grp.list.map((q: any) => (
+                                    <div
+                                      key={`${grp.tier}_${q.itemKey}`}
+                                      style={{
+                                        display: "flex",
+                                        flexWrap: "wrap",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        gap: 8,
+                                        padding: "6px 10px",
+                                        borderRadius: 8,
+                                        background: q.isSelected ? "#f8fafc" : "#f1f5f9",
+                                        border: `1px solid ${q.isSelected ? "#cbd5e1" : "#e2e8f0"}`,
+                                        opacity: q.isSelected ? 1 : 0.68,
+                                        fontSize: 12,
+                                      }}
+                                    >
+                                      <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer", flex: 1, minWidth: 220 }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(q.isSelected)}
+                                          style={{ marginTop: 3 }}
+                                          onChange={(e) =>
+                                            void toggleLiveRoomItemV51({
+                                              lessonId: Number(bp.lessonId),
+                                              blueprintId: Number(bp.id ?? 0),
+                                              itemKind: "question",
+                                              itemKey: q.itemKey,
+                                              isSelected: e.target.checked,
+                                              refId: Number(q.questionId ?? 0),
+                                              tier: grp.tier,
+                                              position: Number(q.position ?? 1),
+                                              titleSnapshot: String(q.promptTex ?? "").slice(0, 140),
+                                            })
+                                          }
+                                        />
+                                        <span style={{ textDecoration: q.isSelected ? "none" : "line-through" }}>
+                                          <b style={{ color: "#0b6b4f" }}>[{q.sgkBadge || `#${q.questionId}`}]</b>{" "}
+                                          <MathText>{String(q.promptTex ?? "").slice(0, 150)}</MathText>
+                                        </span>
+                                      </label>
+                                      <div style={{ display: "flex", gap: 5 }}>
+                                        <button
+                                          type="button"
+                                          className="secondary"
+                                          style={{ fontSize: 11, padding: "3px 8px" }}
+                                          onClick={() => setLivePreviewQuestion(q)}
+                                        >
+                                          👁 Xem câu
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="secondary"
+                                          style={{ fontSize: 11, padding: "3px 8px" }}
+                                          onClick={() => {
+                                            setLiveReplaceTarget({
+                                              kind: "question",
+                                              itemKey: q.itemKey,
+                                              tier: grp.tier,
+                                              mode: "replace",
+                                            });
+                                            setLiveCandidateQuery("");
+                                            void searchLiveCandidatesV51("question", "");
+                                          }}
+                                        >
+                                          🔄 Thay câu
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ))}
+
+                              {/* KHUNG TÌM & CHỌN TỪ KHO (HIỆN NHÃN O(1) "ĐANG CHỌN Ở KHÓA/BÀI...") */}
+                              {liveReplaceTarget ? (
+                                <div
+                                  style={{
+                                    padding: 10,
+                                    borderRadius: 10,
+                                    background: "#eff6ff",
+                                    border: "1.5px solid #3b82f6",
+                                    display: "grid",
+                                    gap: 8,
+                                  }}
+                                >
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                    <strong style={{ color: "#1e40af", fontSize: 12.5 }}>
+                                      🔎 {liveReplaceTarget.mode === "append" ? "Gắn thêm" : "Chọn mục thay thế"} ({liveReplaceTarget.kind === "video" ? "Kho Video MP4" : "Ngân hàng 27.717 Câu hỏi"})
+                                    </strong>
+                                    <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLiveReplaceTarget(null)}>
+                                      ✕ Đóng khung chọn
+                                    </button>
+                                  </div>
+                                  <div style={{ display: "flex", gap: 6 }}>
+                                    <input
+                                      value={liveCandidateQuery}
+                                      onChange={(e) => setLiveCandidateQuery(e.target.value)}
+                                      placeholder={liveReplaceTarget.kind === "video" ? "Tìm tên video hoặc mã bài..." : "Tìm nội dung câu hỏi, chủ đề hoặc ID..."}
+                                      style={{ flex: 1 }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="primary"
+                                      style={{ fontSize: 12 }}
+                                      onClick={() => void searchLiveCandidatesV51(liveReplaceTarget.kind, liveCandidateQuery)}
+                                    >
+                                      Tìm ngay
+                                    </button>
+                                  </div>
+                                  {liveCandidateLoading ? (
+                                    <small>Đang tra cứu O(1)...</small>
+                                  ) : (
+                                    <div style={{ display: "grid", gap: 5, maxHeight: 230, overflowY: "auto" }}>
+                                      {liveCandidates.map((cand: any) => {
+                                        const usedList: any[] = Array.isArray(cand.usedIn) ? cand.usedIn : [];
+                                        return (
+                                          <div
+                                            key={cand.id}
+                                            style={{
+                                              padding: "6px 9px",
+                                              borderRadius: 8,
+                                              background: "#ffffff",
+                                              border: "1px solid #bfdbfe",
+                                              display: "flex",
+                                              flexWrap: "wrap",
+                                              alignItems: "center",
+                                              justifyContent: "space-between",
+                                              gap: 8,
+                                              fontSize: 12,
+                                            }}
+                                          >
+                                            <div style={{ flex: 1, minWidth: 210 }}>
+                                              <div>
+                                                <b>#{cand.id}</b> ·{" "}
+                                                {liveReplaceTarget.kind === "video" ? (
+                                                  <span>{cand.title}</span>
+                                                ) : (
+                                                  <MathText>{String(cand.promptTex ?? "").slice(0, 140)}</MathText>
+                                                )}
+                                              </div>
+                                              <div style={{ marginTop: 2 }}>
+                                                {usedList.length > 0 ? (
+                                                  <span style={{ fontSize: 10.5, fontWeight: 800, color: "#065f46", background: "#dcfce7", padding: "1px 6px", borderRadius: 999 }}>
+                                                    ✓ Đang chọn ở: {usedList.map((u) => `${u.courseTitle} (${u.lessonTitle})`).slice(0, 2).join(", ")}
+                                                  </span>
+                                                ) : (
+                                                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", background: "#f1f5f9", padding: "1px 6px", borderRadius: 999 }}>
+                                                    ○ Chưa gắn phòng học nào
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              className="primary"
+                                              style={{ fontSize: 11.5, padding: "4px 10px" }}
+                                              onClick={async () => {
+                                                await toggleLiveRoomItemV51({
+                                                  lessonId: Number(bp.lessonId),
+                                                  blueprintId: Number(bp.id ?? 0),
+                                                  itemKind: liveReplaceTarget.kind,
+                                                  itemKey: liveReplaceTarget.itemKey,
+                                                  isSelected: true,
+                                                  refId: Number(cand.id),
+                                                  tier: liveReplaceTarget.tier,
+                                                  titleSnapshot:
+                                                    liveReplaceTarget.kind === "video"
+                                                      ? String(cand.title ?? "")
+                                                      : String(cand.promptTex ?? "").slice(0, 140),
+                                                  urlOverride:
+                                                    liveReplaceTarget.kind === "video" ? String(cand.videoUrl ?? "") : "",
+                                                });
+                                                setLiveReplaceTarget(null);
+                                              }}
+                                            >
+                                              ✓ Chọn đưa vào Phòng học
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : null}
+
+                              {livePreviewQuestion ? (
+                                <div style={{ padding: 10, borderRadius: 10, background: "#f8fafc", border: "1.5px solid #0b6b4f", fontSize: 12.5 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                    <strong style={{ color: "#065f46" }}>👁 Xem trước câu hỏi #{livePreviewQuestion.questionId}</strong>
+                                    <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLivePreviewQuestion(null)}>
+                                      Đóng
+                                    </button>
+                                  </div>
+                                  <div><MathText>{String(livePreviewQuestion.promptTex ?? "")}</MathText></div>
+                                  {Array.isArray(livePreviewQuestion.options) && livePreviewQuestion.options.length > 0 ? (
+                                    <div style={{ display: "grid", gap: 4, marginTop: 6 }}>
+                                      {livePreviewQuestion.options.map((o: string, idx: number) => (
+                                        <div key={idx}>
+                                          <b>{String.fromCharCode(65 + idx)}.</b> <MathText>{o}</MathText>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : null}
+                                  {livePreviewQuestion.answerDisplay ? (
+                                    <div style={{ marginTop: 6, fontWeight: 800, color: "#059669" }}>
+                                      Đáp án chuẩn: {livePreviewQuestion.answerDisplay}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>

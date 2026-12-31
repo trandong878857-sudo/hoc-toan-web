@@ -1786,7 +1786,16 @@ function RegistrationLinkPanel({ course }: { course: CourseSummary }) {
 function PublicRegistrationForm({ token }: { token: string }) {
   const info = useQuery({ queryKey: ["public-registration", token], queryFn: () => api.getPublicRegistration({ token }), retry: false });
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [magicLoginHint] = useState<{ email: string; courseTitle: string; orderCode: string; hasPassword: boolean; message: string } | null>(() => {
+    try {
+      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511");
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  });
+  const [email, setEmail] = useState(() => magicLoginHint?.email ?? "");
   const [password, setPassword] = useState("");
   const [province, setProvince] = useState(DEFAULT_PROVINCE);
   const [schoolChoice, setSchoolChoice] = useState("");
@@ -3116,6 +3125,7 @@ function LearnerCourse({
                 accessCode={accessCode}
                 sessionToken={sessionToken}
                 onGoReview={onGoReview}
+                onBackToLessons={() => setFocusSubView("lessons")}
                 renderSgkClassroom={() => (
                   <div style={{ padding: 14, borderRadius: 14, background: "#f0fdf4", border: "1.5px solid #86efac", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <strong style={{ color: "#065f46", fontSize: 13.5 }}>
@@ -4554,7 +4564,16 @@ export function StudentPushSettings({ accessCode, sessionToken }: { accessCode?:
 
 function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen: _onOpen, initialAudience = "student", initialIntent = "login", initialSection, initialCourseId = null, initialCourseLessonId = null, onClearInitialCourse }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher"; initialIntent?: AuthIntent; initialSection?: StudentSection; initialCourseId?: number | null; initialCourseLessonId?: number | null; onClearInitialCourse?: () => void }) {
   const [authIntent, setAuthIntent] = useState<AuthIntent>(initialIntent);
-  const [mode, setMode] = useState<"password" | "email" | "code" | "forgot">("password");
+  const [mode, setMode] = useState<"password" | "email" | "code" | "forgot">(() => {
+    try {
+      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.hasPassword === false) return "email";
+      }
+    } catch {}
+    return "password";
+  });
   const [regName, setRegName] = useState("");
   const [regGrade, setRegGrade] = useState<"10" | "11" | "12">("12");
   const [regProvince, setRegProvince] = useState("");
@@ -4570,8 +4589,16 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   // Link mời vào lớp /?join=<MÃ>: ghi nhớ để nhắc học sinh sau khi đăng
   // nhập xong (mã tự điền sẵn trong hộp nhập mã lớp ở mục Khóa học của em).
   const invitedJoinCode = (() => { try { return new URLSearchParams(window.location.search).get("join")?.toUpperCase() ?? ""; } catch { return ""; } })();
+  const [portalMagicHint] = useState<{ email: string; courseTitle: string; orderCode: string; hasPassword: boolean; message: string } | null>(() => {
+    try {
+      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [draftCode, setDraftCode] = useState(accessCode);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => portalMagicHint?.email ?? "");
   const [password, setPassword] = useState("");
   const [regConsent, setRegConsent] = useState(false);
   // Phiên vừa đăng nhập bằng mã mà tài khoản chưa có mật khẩu: nhắc đặt
@@ -4931,7 +4958,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     onSuccess: () => { toast.success("Đã xóa tài khoản", "Tài khoản và dữ liệu của em đã được xóa."); onLogout(); },
     onError: (error) => toast.fromError(error, "Không xóa được tài khoản"),
   });
-  if ((!accessCode && !sessionToken) || audience === "teacher") return <section className="student-gate gate-no-copy">{invitedJoinCode && audience === "student" ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}<div className="gate-panel"><h1 className="gate-title">{authIntent === "register" ? "Đăng ký tài khoản" : "Đăng nhập"}</h1><div className="status-chips auth-audience-tabs" role="group" aria-label={authIntent === "register" ? "Đăng ký học sinh hoặc giáo viên" : "Đăng nhập học sinh hoặc giáo viên"}><button type="button" className={audience === "student" ? "active" : ""} onClick={() => { setAudience("student"); setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => { setAudience("teacher"); setAuthIntent("login"); scrollGateTop(); }}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm intent={authIntent} onIntentChange={(intent) => { setAuthIntent(intent); scrollGateTop(); }} /> : pendingStudentSession ? <PasswordSetForm
+  if ((!accessCode && !sessionToken) || audience === "teacher") return <section className="student-gate gate-no-copy">{portalMagicHint && audience === "student" ? <div className="gate-note" style={{ background: "#ecfdf5", border: "1.5px solid #059669", color: "#065f46", borderRadius: 12, padding: "12px 14px", marginBottom: 12, fontWeight: 600 }}>✅ {portalMagicHint.message} (Mã vào lớp / Mã đơn: <code>{portalMagicHint.orderCode}</code>)</div> : null}{invitedJoinCode && audience === "student" ? <p className="gate-note">Bạn được mời vào một lớp — đăng nhập xong, vào mục “Nhập mã vào lớp” để nhập mã lớp {invitedJoinCode}.</p> : null}<div className="gate-panel"><h1 className="gate-title">{authIntent === "register" ? "Đăng ký tài khoản" : "Đăng nhập"}</h1><div className="status-chips auth-audience-tabs" role="group" aria-label={authIntent === "register" ? "Đăng ký học sinh hoặc giáo viên" : "Đăng nhập học sinh hoặc giáo viên"}><button type="button" className={audience === "student" ? "active" : ""} onClick={() => { setAudience("student"); setAuthIntent("login"); setMode("password"); scrollGateTop(); }}>Học sinh</button><button type="button" className={audience === "teacher" ? "active" : ""} onClick={() => { setAudience("teacher"); setAuthIntent("login"); scrollGateTop(); }}>Giáo viên</button></div>{audience === "teacher" ? <TeacherLoginForm intent={authIntent} onIntentChange={(intent) => { setAuthIntent(intent); scrollGateTop(); }} /> : pendingStudentSession ? <PasswordSetForm
     title="Đặt mật khẩu để lần sau đăng nhập nhanh hơn — không cần mở Gmail lấy mã nữa."
     submitLabel="Đặt mật khẩu & vào hồ sơ"
     onSubmit={(newPassword) => setStudentPasswordAfterCode.mutate(newPassword)}
@@ -7399,7 +7426,85 @@ export function App() {
       }
     }
   };
-  const onStudentSession = (token: string) => {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const magicOrder = (params.get("magicOrder") ?? params.get("order") ?? "").trim().toUpperCase();
+      const magicEmail = (params.get("magicEmail") ?? params.get("email") ?? "").trim();
+      const magicCourseId = Number(params.get("magicCourseId") ?? params.get("classroomCourseId") ?? 0);
+      const magicExp = Number(params.get("magicExp") ?? 0);
+      const magicSig = (params.get("magicSig") ?? "").trim();
+      const hasMagicLinkParams = Boolean(magicOrder && (magicSig || magicCourseId > 0 || magicEmail));
+      if (!hasMagicLinkParams) return;
+      // Chỉ chạy cho đường dẫn học sinh hoặc trang chủ (không can thiệp /tron-de của giáo viên)
+      if (window.location.pathname.startsWith("/tron-de")) return;
+
+      // Dọn sạch query nhạy cảm trên thanh địa chỉ ngay lập tức
+      for (const k of ["magicOrder", "magicEmail", "magicCourseId", "magicExp", "magicSig", "classroomCourseId"]) {
+        params.delete(k);
+      }
+      if (magicSig || magicCourseId > 0) {
+        params.delete("order");
+        params.delete("email");
+      }
+      const cleanQs = params.toString();
+      window.history.replaceState({}, "", `/hoc/tren-lop${cleanQs ? `?${cleanQs}` : ""}`);
+
+      void fetch("/api/showroom/magic-classroom-enter", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          orderCode: magicOrder,
+          email: magicEmail || undefined,
+          courseId: magicCourseId || undefined,
+          exp: magicExp || undefined,
+          sig: magicSig || undefined,
+          currentSessionToken: studentSession || window.localStorage.getItem("ht-student-session") || undefined,
+        }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!res || !res.ok) return;
+          window.sessionStorage.setItem(
+            "hghd_magic_classroom_welcome_v511",
+            JSON.stringify({
+              courseId: res.courseId,
+              courseTitle: res.courseTitle,
+              orderCode: res.orderCode,
+              classCode: res.classCode || "",
+              studentName: res.studentName,
+              studentEmail: res.studentEmail,
+              hasPassword: Boolean(res.hasPassword),
+              ts: Date.now(),
+            }),
+          );
+          if (res.autoLoggedIn && res.sessionToken) {
+            window.sessionStorage.removeItem("hghd_magic_login_hint_v511");
+            setStudentSession(res.sessionToken);
+            try { window.localStorage.setItem("ht-student-session", res.sessionToken); } catch {}
+            void queryClient.invalidateQueries();
+            navigatePublicRoute("/hoc/tren-lop");
+          } else if (res.requiresLogin) {
+            window.sessionStorage.setItem(
+              "hghd_magic_login_hint_v511",
+              JSON.stringify({
+                email: res.studentEmail,
+                courseTitle: res.courseTitle,
+                orderCode: res.orderCode,
+                hasPassword: Boolean(res.hasPassword),
+                message: res.message,
+              }),
+            );
+            window.sessionStorage.setItem("ht-pending-checkout", JSON.stringify({ returnTo: "/hoc/tren-lop" }));
+            navigatePublicRoute("/?auth=login");
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }, []);
+
+    const onStudentSession = (token: string) => {
     setStudentSession(token);
     try {
       if (token) window.localStorage.setItem("ht-student-session", token);
@@ -7702,10 +7807,80 @@ export function App() {
   if (dsatMatch) {
     const examId = Number(dsatMatch[1]);
     if (!studentSession && !studentCode) return <div className="app-shell"><p className="error full">Hãy đăng nhập học sinh trước khi vào phòng thi Digital SAT. <a href="/?auth=login">Đăng nhập</a></p></div>;
-    return <DigitalSatBluebookPlayer examId={examId} examTitle="Digital SAT Math — Bluebook" renderMathHtml={renderMathToHtmlString} apiCall={async(action,payload)=> (api as any)[action]({...payload, sessionToken: studentSession || undefined, accessCode: studentCode || undefined})} onExit={()=>window.location.assign("/")} />;
+    return (
+      <DigitalSatBluebookPlayer
+        examId={examId}
+        examTitle="Digital SAT Math — Bluebook"
+        renderMathHtml={renderMathToHtmlString}
+        apiCall={async (action, payload) =>
+          (api as any)[action]({
+            ...payload,
+            sessionToken: studentSession || undefined,
+            accessCode: studentCode || undefined,
+          })
+        }
+        onExit={() => {
+          let ret = "";
+          try {
+            ret = window.sessionStorage.getItem("hghd_exam_return_url") || "";
+          } catch {}
+          window.location.assign(ret || "/hoc/tren-lop");
+        }}
+      />
+    );
   }
   const examToken = parseExamLinkToken();
-  if (examToken) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="#F4F5F3" /><PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} /><CasioDrawer /><SiteFooter /></div>;
+  if (examToken) {
+    let savedExamReturnUrl = "";
+    try {
+      savedExamReturnUrl = window.sessionStorage.getItem("hghd_exam_return_url") || "";
+    } catch {}
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="#F4F5F3" />
+        {savedExamReturnUrl ? (
+          <div
+            style={{
+              background: "#0f241d",
+              color: "#f8fafc",
+              padding: "6px 14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              fontSize: 12.5,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.sessionStorage.removeItem("hghd_exam_return_url");
+                } catch {}
+                window.location.assign(savedExamReturnUrl);
+              }}
+              style={{
+                background: "#10b981",
+                color: "#052e16",
+                border: "none",
+                borderRadius: 8,
+                padding: "4px 11px",
+                fontWeight: 800,
+                fontSize: 12,
+                cursor: "pointer",
+              }}
+            >
+              ← Quay lại Phòng học khóa học
+            </button>
+            <span style={{ opacity: 0.86, fontWeight: 700 }}>Phòng làm đề trực tuyến Học Gì Học Đi</span>
+          </div>
+        ) : null}
+        <PublicExamPage token={examToken} sessionToken={studentSession} accessCode={studentCode} />
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
   if (learnerCourseId) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><PublicHeader onHome={() => { closeLearnerCourse(); navigatePublicRoute("/"); }} onLogin={(intent) => { closeLearnerCourse(); navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login"); }} onLibrary={() => { closeLearnerCourse(); if (studentCode || studentSession) { navigatePublicRoute("/hoc/thu-vien"); return true; } navigatePublicRoute("/?library=1"); return true; }} onCasioLab={() => { closeLearnerCourse(); navigatePublicRoute("/luyen-bam-may"); }} /><LearnerCourse courseId={learnerCourseId} initialLessonId={learnerLessonId} accessCode={studentCode || undefined} sessionToken={studentSession || undefined} onSession={onStudentSession} onBack={closeLearnerCourse} onPromoteToStudentShell={previewReturnCourseId === null && (studentCode || studentSession) ? promoteToStudentShell : undefined} /><CasioDrawer /><SiteFooter /></div>;
   const isOnHocPath = typeof window !== "undefined" && (window.location.pathname === "/hoc" || window.location.pathname.startsWith("/hoc/"));
   const isStudentRoute = typeof window !== "undefined" && (isOnHocPath || studentSectionForPath(window.location.pathname) !== null);
