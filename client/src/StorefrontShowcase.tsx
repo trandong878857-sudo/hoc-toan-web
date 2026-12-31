@@ -15,6 +15,7 @@ import { useStorefrontUiConfigV35 } from "./storefrontUiConfigV35";
 import { useSiteContent } from "./SiteBlocks";
 import { buildCourseSharePath, isCourseShareEnabledClientW7 } from "./sharedFrameRoute";
 import { formatActionError, toast } from "./Toast";
+import { StorefrontInstantVideoSearchV52 } from "./GrowthFlywheelV52";
 import { useEscapeDismiss } from "./useEscapeDismiss";
 
 function copyCourseShareLinkW7(courseId: number, title: string) {
@@ -1148,6 +1149,31 @@ export function StorefrontShowcase({
             </div>
           </div>
         </div>
+
+        {/* V5.2: Thanh Dán Đề Bài Ra Ngay Video Thầy Giải 1080p Trong 3 Giây */}
+        <StorefrontInstantVideoSearchV52
+          isUnlockedLearner={Boolean(data?.activeTripwireCredit || (sessionToken && sessionToken.length > 5))}
+          onOpenTripwireCheckout={(targetKey) => {
+            if (data?.tripwireCard) {
+              const meta = TRIPWIRE_TARGETS[targetKey] ?? TRIPWIRE_TARGETS.tn;
+              setCheckoutTarget({
+                targetKind: "course",
+                targetId: data.tripwireCard.id,
+                title: meta.title,
+                tier: "advanced",
+                orderPurpose: "new_purchase",
+                duoAvailable: false,
+                basePriceVnd: data.tripwireCard.priceVnd,
+                duoPriceVnd: 0,
+                gradeHint: meta.gradeHint,
+                tripwireTarget: meta.key,
+              });
+            } else {
+              const el = document.getElementById("sr-shelf-tripwire");
+              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          }}
+        />
 
         {/* Thanh Pill lọc nhanh đồng bộ 2 chiều với La bàn */}
         <div className="sr-filter-wrap">

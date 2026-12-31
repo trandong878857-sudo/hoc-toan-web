@@ -1,4 +1,14 @@
 import {
+  buildQuestionsSitemapIndexXmlV52,
+  buildQuestionsSitemapShardXmlV52,
+  createClassmateDuelV52,
+  ensureV52GrowthSchema,
+  getClassmateDuelPublicV52,
+  getPublicQuestionVideoDetailV52,
+  searchInstantQuestionVideosV52,
+  submitClassmateDuelV52,
+} from "../v52VideoSeoGrowthEngine";
+import {
   ensureClassroomV5Schema,
   getCourseAdaptiveDashboardV5,
   getOrStartCourseDiagnosticV5,
@@ -196,6 +206,7 @@ ensureV34SchemaAndHygiene(rt.db);
 ensureWave2AuthSchema(rt.sqlite);
 ensureAuthAuditLogsSchema(rt.sqlite);
 ensureClassroomV5Schema(rt.sqlite);
+ensureV52GrowthSchema(rt.sqlite as any);
 void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure, recordAuthAuditLog];
 
 const sepayPollerHealth = {
@@ -2757,6 +2768,111 @@ const server = Bun.serve({
         "cache-control": "public, max-age=1800",
       });
     }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap-questions-index.xml") {
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+      const xml = buildQuestionsSitemapIndexXmlV52(rt.sqlite as any, reqOrigin);
+      return respondTextWithHeadParity(req, xml, 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/xml; charset=utf-8",
+        "cache-control": "public, max-age=1800",
+      });
+    }
+    const qSmMatchV52 = /^\/sitemap-questions-(\d{1,3})\.xml$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && qSmMatchV52) {
+      const pageNum = Number(qSmMatchV52[1]);
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+      const xml = buildQuestionsSitemapShardXmlV52(rt.sqlite as any, pageNum, reqOrigin);
+      if (!xml) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      return respondTextWithHeadParity(req, xml, 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/xml; charset=utf-8",
+        "cache-control": "public, max-age=1800",
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/api/v52/public-question/")) {
+      if (rateLimitExceeded(`${clientIp(req)}:v52_public_question`, 240, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tra cứu quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      const rawSlug = pathname.slice("/api/v52/public-question/".length).replace(/\/+$/, "");
+      const detail = getPublicQuestionVideoDetailV52(rt.sqlite as any, rawSlug, "guest:seo_api_v52");
+      if (!detail) {
+        return new Response(
+          req.method === "HEAD" ? null : JSON.stringify({ found: false, error: "Câu hỏi không tồn tại hoặc không mở công khai." }),
+          {
+            status: 404,
+            headers: {
+              ...BASE_SECURITY_HEADERS,
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "x-robots-tag": "noindex, nofollow",
+            },
+          },
+        );
+      }
+      return new Response(req.method === "HEAD" ? null : JSON.stringify(detail), {
+        status: 200,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=120",
+        },
+      });
+    }
+    if (req.method === "POST" && pathname === "/api/v52/instant-video-search") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v52_instant_search`, 60, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tra cứu quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const out = searchInstantQuestionVideosV52(rt.sqlite as any, {
+        query: typeof body?.query === "string" ? body.query : "",
+        grade: typeof body?.grade === "string" ? body.grade : undefined,
+        limit: typeof body?.limit === "number" ? body.limit : 4,
+        viewerTag: "guest:instant_v52",
+      });
+      return json(out, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v52/duel/create") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v52_duel_create`, 25, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tạo phòng thách đấu quá nhanh. Hãy đợi ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const out = createClassmateDuelV52(rt.sqlite as any, {
+        senderName: typeof body?.senderName === "string" ? body.senderName : undefined,
+        seedQuestionId: typeof body?.seedQuestionId === "number" ? body.seedQuestionId : undefined,
+        lessonHint: typeof body?.lessonHint === "string" ? body.lessonHint : undefined,
+        gradeHint: typeof body?.gradeHint === "string" ? body.gradeHint : undefined,
+        senderScore: typeof body?.senderScore === "number" ? body.senderScore : 3,
+        senderTimeSec: typeof body?.senderTimeSec === "number" ? body.senderTimeSec : 48,
+        origin: reqOrigin,
+      });
+      return json(out, 200);
+    }
+    const duelGetMatchV52 = /^\/api\/v52\/duel\/([A-Za-z0-9]{4,12})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && duelGetMatchV52) {
+      const duel = getClassmateDuelPublicV52(rt.sqlite as any, duelGetMatchV52[1] ?? "");
+      if (!duel) return json({ ok: false, error: "Phòng thách đấu không tồn tại." }, 404);
+      return json(duel, 200);
+    }
+    const duelSubmitMatchV52 = /^\/api\/v52\/duel\/([A-Za-z0-9]{4,12})\/submit$/i.exec(pathname);
+    if (req.method === "POST" && duelSubmitMatchV52) {
+      if (rateLimitExceeded(`${clientIp(req)}:v52_duel_submit`, 60, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn nộp bài quá nhanh. Hãy đợi ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const resDuel = submitClassmateDuelV52(rt.sqlite as any, duelSubmitMatchV52[1] ?? "", {
+        answers: body?.answers && typeof body.answers === "object" ? body.answers : {},
+        elapsedSec: typeof body?.elapsedSec === "number" ? body.elapsedSec : 45,
+        playerName: typeof body?.playerName === "string" ? body.playerName : undefined,
+      });
+      if (!resDuel) return json({ ok: false, error: "Phòng thách đấu không tồn tại." }, 404);
+      return json(resDuel, 200);
+    }
     if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/og-banner.svg" || pathname === "/og-banner.png")) {
       return respondTextWithHeadParity(req, buildOgBannerSvg(), 200, {
         ...BASE_SECURITY_HEADERS,
@@ -2863,6 +2979,18 @@ const server = Bun.serve({
       if (!isStaticAssetLikePath(pathname)) {
         const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
         const seoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOrigin);
+        if (!seoMeta && (pathname.startsWith("/cau-hoi/") || pathname.startsWith("/thach-dau/"))) {
+          const indexFile404 = Bun.file(join(CLIENT_DIST, "index.html"));
+          const baseHtml404 = (await indexFile404.exists())
+            ? await indexFile404.text()
+            : "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\" /><title>Không tìm thấy nội dung — Học Gì Học Đi</title></head><body></body></html>";
+          return respondTextWithHeadParity(req, baseHtml404, 404, {
+            ...BASE_SECURITY_HEADERS,
+            ...ANTI_STALE_HTML_SW_HEADERS,
+            "content-type": "text/html; charset=utf-8",
+            "x-robots-tag": "noindex, nofollow",
+          });
+        }
         if (seoMeta) {
           const indexFile = Bun.file(join(CLIENT_DIST, "index.html"));
           if (await indexFile.exists()) {

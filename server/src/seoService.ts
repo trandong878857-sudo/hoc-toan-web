@@ -6,6 +6,12 @@ import { getSiteComplianceConfig } from "./complianceService";
 import { getCanonicalPlatformCounts, getSqliteMutationStamp } from "./policy/canonicalCounts";
 import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog";
 import { getStudentPlusSettings } from "./studentPlusService";
+import {
+  buildSsrClassmateDuelSeoMetaV52,
+  buildSsrPublicQuestionSeoMetaV52,
+  clearV52SitemapCache,
+  type RawSqliteV52,
+} from "./v52VideoSeoGrowthEngine";
 
 const SITEMAP_CACHE_TTL_MS = 60 * 60 * 1000;
 const sitemapCache = new Map<string, { xml: string; expiresAt: number }>();
@@ -31,6 +37,7 @@ function tableExists(db: unknown, name: string): boolean {
 
 export function clearSitemapCache(): void {
   sitemapCache.clear();
+  clearV52SitemapCache();
 }
 
 function escapeXml(str: string): string {
@@ -67,6 +74,8 @@ export function buildRobotsTxt(origin?: string): string {
     "Allow: /tron-de",
     "Allow: /chinh-sach/",
     "Allow: /s/",
+    "Allow: /cau-hoi/",
+    "Allow: /thach-dau/",
     "Disallow: /actions",
     "Disallow: /api/",
     "Disallow: /owner/",
@@ -75,6 +84,7 @@ export function buildRobotsTxt(origin?: string): string {
     "Disallow: /hoc/",
     "",
     `Sitemap: ${base}/sitemap.xml`,
+    `Sitemap: ${base}/sitemap-questions-index.xml`,
     "",
   ].join("\n");
 }
@@ -494,6 +504,17 @@ function resolveKnownLegalPolicySlug(clean: string): string | null {
 
 export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: string): RouteSeoMeta | null {
   const clean = pathname.replace(/\/+$/, "") || "/";
+  const rawSqlite = ((db as any)?.$client ?? (typeof (db as any)?.prepare === "function" ? db : null)) as RawSqliteV52 | null;
+  if (rawSqlite && clean.startsWith("/cau-hoi/")) {
+    const qSlug = clean.slice("/cau-hoi/".length).trim();
+    if (qSlug) return buildSsrPublicQuestionSeoMetaV52(rawSqlite, qSlug, origin);
+    return null;
+  }
+  if (rawSqlite && clean.startsWith("/thach-dau/")) {
+    const dCode = clean.slice("/thach-dau/".length).trim();
+    if (dCode) return buildSsrClassmateDuelSeoMetaV52(rawSqlite, dCode, origin);
+    return null;
+  }
   const isPrimarySeoRoute = clean === "/" || clean === "/bang-gia" || clean === "/luyen-bam-may";
   const legalSlug = isPrimarySeoRoute ? null : resolveKnownLegalPolicySlug(clean);
   if (!isPrimarySeoRoute && !legalSlug) {
