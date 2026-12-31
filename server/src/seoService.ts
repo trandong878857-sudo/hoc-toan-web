@@ -71,11 +71,14 @@ export function buildRobotsTxt(origin?: string): string {
     "Allow: /",
     "Allow: /bang-gia",
     "Allow: /luyen-bam-may",
+    "Allow: /may-tinh-do-thi",
     "Allow: /tron-de",
     "Allow: /chinh-sach/",
     "Allow: /s/",
     "Allow: /cau-hoi/",
     "Allow: /thach-dau/",
+    "Allow: /ghep-doi/",
+    "Allow: /bao-cao-phu-huynh/",
     "Disallow: /actions",
     "Disallow: /api/",
     "Disallow: /owner/",
@@ -514,6 +517,26 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
     const dCode = clean.slice("/thach-dau/".length).trim();
     if (dCode) return buildSsrClassmateDuelSeoMetaV52(rawSqlite, dCode, origin);
     return null;
+  }
+  if (clean === "/may-tinh-do-thi") {
+    const base = normalizeOrigin(origin);
+    const canonicalUrl = `${base}/may-tinh-do-thi`;
+    return {
+      title: "Máy Tính Đồ Thị Digital SAT Chuẩn Bluebook Miễn Phí — Học Gì Học Đi",
+      description:
+        "Máy tính vẽ đồ thị Digital SAT chuẩn Bluebook trực tuyến miễn phí 100%: vẽ hàm số, phương trình đường tròn, bất phương trình, bảng hồi quy y₁ ~ m·x₁ + b, thống kê mean/median/stdev/nCr và bàn phím toán học đầy đủ.",
+      canonicalUrl,
+      imageUrl: `${base}/og-banner.svg`,
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        name: "Máy Tính Đồ Thị Digital SAT Chuẩn Bluebook — Học Gì Học Đi",
+        applicationCategory: "EducationalApplication",
+        operatingSystem: "Web",
+        url: canonicalUrl,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "VND" },
+      },
+    };
   }
   const isPrimarySeoRoute = clean === "/" || clean === "/bang-gia" || clean === "/luyen-bam-may";
   const legalSlug = isPrimarySeoRoute ? null : resolveKnownLegalPolicySlug(clean);

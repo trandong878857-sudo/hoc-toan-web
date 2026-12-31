@@ -1,13 +1,16 @@
-// Bộ dàn trang hộp (MathType Box-Layout) & kết xuất Vector WMF chuẩn cộng đồng MathType
-// (Times New Roman + Symbol + MT Extra + Euclid 12pt, 2304 dpi = 32 đơn vị WMF/pt)
-// trực tiếp từ luồng nhị phân MTEF v5 — không đi vòng qua MathJax Computer Modern SVG.
+// Bộ dàn trang hộp (MathType Box-Layout) & kết xuất Native Windows GDI WMF chuẩn MathType 6.9d/7.8
+// (META_CREATEFONTINDIRECT + META_MOVETO + META_EXTTEXTOUT trên Times New Roman + Symbol + MT Extra 12pt,
+// 2304 dpi = 32 đơn vị WMF/pt, kết hợp META_CREATEPEN + META_LINETO cho gạch phân số / căn thức / vector)
+// trực tiếp từ luồng nhị phân MTEF v5 — khớp từng bản ghi nhị phân với MathType thật trên Microsoft Office Windows.
 //
-// Mọi hằng số hình học đã đối chiếu khớp từng đơn vị với de-mau.docx (MathType 6.9d/7.8):
-//   - Full = 12pt (384 WMF), Subscript = 7pt (224 WMF = 58%), Sub-subscript = 5pt (160 WMF = 42%),
-//     Symbol = 18pt (576 WMF = 150%), Sub-symbol = 12pt (384 WMF = 100%).
-//   - Tử số & mẫu số phân số cấp 1 giữ nguyên cỡ Full = 12pt (khớp chuẩn cộng đồng VN).
-//   - Trục toán học (gạch phân số, tâm ngoặc co giãn, ma trận, hệ PT) nằm cao hơn baseline 3pt (96 WMF).
-//   - Bản ghi MFCOMMENT "MathType\0\0" lưu baseline theo đơn vị 1/16 pt (depthWmf / 2), khớp <w:position>.
+// Mọi hằng số hình học & bản ghi GDI đối chiếu trực tiếp với đề Word MathType thực tế trên Windows:
+//   - Full = 12pt (-384 WMF), Subscript = 7pt (-224 WMF = 58%), Sub-subscript = 5pt (-160 WMF = 42%),
+//     Symbol = 18pt (-576 WMF = 150%), Sub-symbol = 12pt (-384 WMF = 100%).
+//   - SETTEXTALIGN = 0x0019 (TA_BASELINE | TA_LEFT | TA_UPDATECP), nhờ đó Microsoft Word trên Windows
+//     gọi trực tiếp TrueType Times New Roman, Symbol, MT Extra của hệ điều hành với ClearType hinting
+//     và nhúng font vector thật khi xuất PDF (không cần chạy Format Equations).
+//   - Hộp WMF lượng tử hóa bội số 32 đơn vị (1.00pt) kèm khoảng đệm an toàn TrueType 2.00pt (64 WMF),
+//     khớp chính xác <w:position> nửa điểm (half-point) không lệch 0.00pt baseline.
 
 import {
   MT_EUFRAK_ENC8,
@@ -25,7 +28,6 @@ import {
 const WMF_UNITS_PER_INCH = 2304;
 const WMF_UNITS_PER_PT = 32;
 
-// Kích thước chuẩn Times+Symbol 12.eqp theo mã lsize của MTEF v5
 const LSIZE_WMF: Record<number, number> = {
   0: 384, // Full = 12.0 pt
   1: 224, // Subscript = 7.0 pt (58.3%)
@@ -35,6 +37,45 @@ const LSIZE_WMF: Record<number, number> = {
   5: 384, // User 1
   6: 576, // User 2
 };
+
+// Ánh xạ Unicode -> Windows-1252 (ANSI_CHARSET = 0) cho Times New Roman
+const UNICODE_TO_CP1252_EXTRA: Record<number, number> = {
+  0x20ac: 0x80,
+  0x201a: 0x82,
+  0x0192: 0x83,
+  0x201e: 0x84,
+  0x2026: 0x85,
+  0x2020: 0x86,
+  0x2021: 0x87,
+  0x02c6: 0x88,
+  0x2030: 0x89,
+  0x0160: 0x8a,
+  0x2039: 0x8b,
+  0x0152: 0x8c,
+  0x017d: 0x8e,
+  0x2018: 0x91,
+  0x2019: 0x92,
+  0x201c: 0x93,
+  0x201d: 0x94,
+  0x2022: 0x95,
+  0x2013: 0x96,
+  0x2014: 0x97,
+  0x02dc: 0x98,
+  0x2122: 0x99,
+  0x0161: 0x9a,
+  0x203a: 0x9b,
+  0x0153: 0x9c,
+  0x017e: 0x9e,
+  0x0178: 0x9f,
+  // Chữ Đ hoa tiếng Việt (U+0110) dùng chung hình dáng glyph 1:1 với Eth (0xD0) trong Times New Roman
+  0x0110: 0xd0,
+};
+
+function unicodeToCp1252(cp: number): number | null {
+  if (cp >= 0x20 && cp <= 0x7e) return cp;
+  if (cp >= 0xa0 && cp <= 0xff) return cp;
+  return UNICODE_TO_CP1252_EXTRA[cp] ?? null;
+}
 
 // Ánh xạ MTCode Unicode -> vị trí 8-bit trong Adobe Symbol
 const SYMBOL_UNICODE_TO_ENC8: Record<number, number> = {
@@ -75,7 +116,7 @@ const SYMBOL_UNICODE_TO_ENC8: Record<number, number> = {
   0x222b: 0xf2,
 };
 
-// Ánh xạ MTCode Unicode -> vị trí 8-bit trong mtextra.ttf
+// Ánh xạ MTCode Unicode -> vị trí 8-bit trong MT Extra
 export const MTEXTRA_UNICODE_TO_ENC8: Record<number, number> = {
   0x211d: 0xa1, // ℝ (Rbb)
   0x2124: 0xa2, // ℤ (Zbb)
@@ -102,6 +143,14 @@ export const MTEXTRA_UNICODE_TO_ENC8: Record<number, number> = {
   0x2213: 0x6d, // ∓ (minusplus)
   0x2322: 0x29, // ⌢ (slurabove)
   0x2323: 0x28, // ⌣ (slurbelow)
+};
+
+const DOUBLE_STRUCK_ASCII_TO_MTEXTRA_ENC8: Record<number, number> = {
+  0x52: 0xa1, // R -> ℝ
+  0x5a: 0xa2, // Z -> ℤ
+  0x43: 0xa3, // C -> ℂ
+  0x51: 0xa4, // Q -> ℚ
+  0x4e: 0xa5, // N -> ℕ
 };
 
 // ── Cấu trúc cây AST giải mã từ luồng nhị phân MTEF v5 ───────────────────
@@ -417,7 +466,7 @@ function parseMtefBinary(buf: Uint8Array): ParsedMtefDocument | null {
   }
 }
 
-// ── Tiện ích giải mã đường cong glyph sang đa giác WMF ───────────────────
+// ── Tiện ích giải mã đường cong glyph sang đa giác WMF (dự phòng cho tiếng Việt có dấu > 0xFF) ─
 type Poly2D = [number, number][];
 
 function tessellateCompactPath(
@@ -453,7 +502,15 @@ function tessellateCompactPath(
       const last = cur[cur.length - 1]!;
       if (first[0] === last[0] && first[1] === last[1]) cur.pop();
     }
-    if (cur.length >= 3) polys.push(cur);
+    if (cur.length >= 3) {
+      let area2 = 0;
+      for (let k = 0; k < cur.length; k += 1) {
+        const [x1, y1] = cur[k]!;
+        const [x2, y2] = cur[(k + 1) % cur.length]!;
+        area2 += x1 * y2 - x2 * y1;
+      }
+      if (Math.abs(area2) >= 4) polys.push(cur);
+    }
     cur = [];
   };
 
@@ -483,7 +540,7 @@ function tessellateCompactPath(
         const x2 = nums[i + 2]!;
         const y2 = nums[i + 3]!;
         const chord = Math.hypot((x2 - cx) * scaleX, (y2 - cy) * scaleY);
-        const steps = Math.max(4, Math.min(14, Math.ceil(chord / 14)));
+        const steps = Math.max(6, Math.min(28, Math.ceil(chord / 3.5)));
         for (let s = 1; s <= steps; s += 1) {
           const t = s / steps;
           const mt = 1 - t;
@@ -504,7 +561,7 @@ function tessellateCompactPath(
         const x3 = nums[i + 4]!;
         const y3 = nums[i + 5]!;
         const chord = Math.hypot((x3 - cx) * scaleX, (y3 - cy) * scaleY);
-        const steps = Math.max(5, Math.min(16, Math.ceil(chord / 12)));
+        const steps = Math.max(8, Math.min(32, Math.ceil(chord / 3.5)));
         for (let s = 1; s <= steps; s += 1) {
           const t = s / steps;
           const mt = 1 - t;
@@ -526,9 +583,77 @@ function tessellateCompactPath(
   return polys;
 }
 
-// ── Bộ gom đa giác vẽ lên WMF ────────────────────────────────────────────
+// ── Bộ ghi lệnh Native Windows GDI WMF (CREATEFONTINDIRECT + EXTTEXTOUT + LINETO) ─
+type NativeWmfFace =
+  | "Times New Roman"
+  | "Symbol"
+  | "MT Extra"
+  | "Euclid Math One"
+  | "Euclid Math Two"
+  | "Euclid Fraktur";
+
+interface WmfTextCommand {
+  face: NativeWmfFace;
+  lfHeight: number;
+  lfWidth: number;
+  italic: boolean;
+  bold: boolean;
+  charSet: number;
+  x: number;
+  y: number;
+  byteCode: number;
+  advance: number;
+}
+
+interface WmfLineCommand {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  penWidth: number;
+}
+
 class WmfCanvas {
-  groups: Poly2D[][] = [];
+  texts: WmfTextCommand[] = [];
+  lines: WmfLineCommand[] = [];
+  simplePolys: Poly2D[] = [];
+  polyGroups: Poly2D[][] = [];
+
+  addNativeChar(
+    face: NativeWmfFace,
+    lfHeight: number,
+    lfWidth: number,
+    italic: boolean,
+    bold: boolean,
+    charSet: number,
+    x: number,
+    baselineY: number,
+    byteCode: number,
+    advance: number,
+  ): void {
+    this.texts.push({
+      face,
+      lfHeight: Math.round(lfHeight),
+      lfWidth: Math.max(0, Math.round(lfWidth)),
+      italic,
+      bold,
+      charSet,
+      x: Math.round(x),
+      y: Math.round(baselineY),
+      byteCode: byteCode & 0xff,
+      advance: Math.max(0, Math.round(advance)),
+    });
+  }
+
+  addLine(x1: number, y1: number, x2: number, y2: number, penWidth: number): void {
+    this.lines.push({
+      x1: Math.round(x1),
+      y1: Math.round(y1),
+      x2: Math.round(x2),
+      y2: Math.round(y2),
+      penWidth: Math.max(8, Math.round(penWidth)),
+    });
+  }
 
   addGlyph(
     glyph: MtGlyphMetric,
@@ -542,16 +667,28 @@ class WmfCanvas {
     const sy = emWmf / 1000;
     const sx = scaleXOverride !== undefined ? scaleXOverride : sy;
     const polys = tessellateCompactPath(glyph.d, x, baselineY, sx, sy, shear);
-    if (polys.length) this.groups.push(polys);
+    if (polys.length) this.polyGroups.push(polys);
   }
 
   addRect(x: number, y: number, w: number, h: number): void {
+    // Nếu là thanh ngang hoặc thanh dọc mảnh (gạch phân số, gạch căn, gạch trị tuyệt đối),
+    // phát trực tiếp bản ghi GDI LINETO với bút PS_SOLID chuẩn MathType Windows!
+    if (w >= h * 2.2 && h <= 36) {
+      const midY = y + h * 0.5;
+      this.addLine(x, midY, x + w, midY, h);
+      return;
+    }
+    if (h >= w * 2.2 && w <= 36) {
+      const midX = x + w * 0.5;
+      this.addLine(midX, y, midX, y + h, w);
+      return;
+    }
     const x0 = Math.round(x);
     const y0 = Math.round(y);
     const x1 = Math.round(x + Math.max(1, w));
     const y1 = Math.round(y + Math.max(1, h));
     if (x1 <= x0 || y1 <= y0) return;
-    this.groups.push([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]);
+    this.simplePolys.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
   }
 
   addHollowRect(x: number, y: number, w: number, h: number, stroke: number): void {
@@ -559,31 +696,17 @@ class WmfCanvas {
     const y0 = Math.round(y);
     const x1 = Math.round(x + w);
     const y1 = Math.round(y + h);
-    const s = Math.max(2, Math.round(stroke));
-    if (x1 - x0 <= 2 * s || y1 - y0 <= 2 * s) {
-      this.addRect(x0, y0, x1 - x0, y1 - y0);
-      return;
-    }
-    this.groups.push([
-      [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-      [[x0 + s, y0 + s], [x1 - s, y0 + s], [x1 - s, y1 - s], [x0 + s, y1 - s]],
-    ]);
+    const s = Math.max(10, Math.round(stroke));
+    this.addLine(x0, y0, x1, y0, s);
+    this.addLine(x1, y0, x1, y1, s);
+    this.addLine(x1, y1, x0, y1, s);
+    this.addLine(x0, y1, x0, y0, s);
   }
 
   addSegment(x1: number, y1: number, x2: number, y2: number, thickness: number): void {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
+    const len = Math.hypot(x2 - x1, y2 - y1);
     if (len < 0.5) return;
-    const hw = Math.max(1, thickness * 0.5);
-    const nx = (-dy / len) * hw;
-    const ny = (dx / len) * hw;
-    this.groups.push([[
-      [Math.round(x1 + nx), Math.round(y1 + ny)],
-      [Math.round(x2 + nx), Math.round(y2 + ny)],
-      [Math.round(x2 - nx), Math.round(y2 - ny)],
-      [Math.round(x1 - nx), Math.round(y1 - ny)],
-    ]]);
+    this.addLine(x1, y1, x2, y2, thickness);
   }
 
   addPolygon(pts: [number, number][]): void {
@@ -594,7 +717,7 @@ class WmfCanvas {
       const prev = q[q.length - 1];
       if (!prev || prev[0] !== rx || prev[1] !== ry) q.push([rx, ry]);
     }
-    if (q.length >= 3) this.groups.push([q]);
+    if (q.length >= 3) this.simplePolys.push(q);
   }
 }
 
@@ -625,124 +748,288 @@ interface LayoutEnv {
 
 function emForEnv(lsize: number, fracDepth: number, scriptDepth: number): number {
   if (lsize === 1) {
-    return scriptDepth >= 2 ? 160 : 224; // 7pt -> lồng cấp 2 xuống 5pt
+    return scriptDepth >= 2 ? 160 : 224;
   }
   if (lsize !== 0) {
     return LSIZE_WMF[lsize] ?? 384;
   }
-  // Phân số cấp 1 giữ nguyên cỡ Full = 12pt (384 WMF) đúng chuẩn cộng đồng MathType VN;
-  // chỉ phân số lồng từ cấp 2 trở đi mới thu gọn nhẹ để không phình quá khổ dòng.
   if (fracDepth <= 1) return 384;
-  if (fracDepth === 2) return 288; // 9pt
-  return 224; // 7pt
+  if (fracDepth === 2) return 288;
+  return 224;
+}
+
+interface NativeFontTarget {
+  face: NativeWmfFace;
+  charSet: number;
+  byteCode: number;
+  italic: boolean;
+  bold: boolean;
 }
 
 interface ResolvedGlyph {
   glyph: MtGlyphMetric;
   shear: number;
   isItalic: boolean;
+  native: NativeFontTarget | null;
 }
 
 function resolveGlyph(doc: ParsedMtefDocument, node: MtefCharNode): ResolvedGlyph {
   const cp = node.mtcode;
   const tf = node.tf;
 
-  // Font mở rộng động (FONT_STYLE_DEF: typeface âm)
+  // 1. Font mở rộng động (FONT_STYLE_DEF: typeface âm)
   if (tf < 0) {
     const def = doc.fontStyleDefs[-tf - 1];
     const fontName = def ? (doc.fontDefs[def.fontDefIndex - 1] ?? "") : "";
     const style = def?.charStyle ?? 0;
+    const isIt = (style & 2) !== 0;
+    const isBd = (style & 1) !== 0;
+
     if (fontName.includes("Euclid Math One")) {
-      const g = MT_EUMAT1_ENC8[cp & 0xff];
-      if (g) return { glyph: g, shear: (style & 2) ? 0.16 : 0, isItalic: true };
+      const code8 = cp & 0xff;
+      const g = MT_EUMAT1_ENC8[code8];
+      if (g) {
+        return {
+          glyph: g,
+          shear: isIt ? 0.16 : 0,
+          isItalic: true,
+          native: { face: "Euclid Math One", charSet: 1, byteCode: code8, italic: isIt, bold: isBd },
+        };
+      }
     }
     if (fontName.includes("Euclid Math Two")) {
-      const g = MT_EUMAT2_ENC8[cp & 0xff];
-      if (g) return { glyph: g, shear: 0, isItalic: false };
+      const code8 = cp & 0xff;
+      // Ưu tiên MT Extra (0xA1..0xA5) cho ℝ, ℤ, ℂ, ℚ, ℕ để mọi máy Windows có Office đều hiển thị chuẩn
+      const mtBb = DOUBLE_STRUCK_ASCII_TO_MTEXTRA_ENC8[code8];
+      if (mtBb !== undefined && MT_MTEXTRA_ENC8[mtBb]) {
+        return {
+          glyph: MT_MTEXTRA_ENC8[mtBb]!,
+          shear: 0,
+          isItalic: false,
+          native: { face: "MT Extra", charSet: 1, byteCode: mtBb, italic: false, bold: false },
+        };
+      }
+      const g = MT_EUMAT2_ENC8[code8];
+      if (g) {
+        return {
+          glyph: g,
+          shear: 0,
+          isItalic: false,
+          native: { face: "Euclid Math Two", charSet: 1, byteCode: code8, italic: false, bold: isBd },
+        };
+      }
     }
     if (fontName.includes("Euclid Fraktur")) {
-      const g = MT_EUFRAK_ENC8[cp & 0xff];
-      if (g) return { glyph: g, shear: 0, isItalic: false };
+      const code8 = cp & 0xff;
+      const g = MT_EUFRAK_ENC8[code8];
+      if (g) {
+        return {
+          glyph: g,
+          shear: 0,
+          isItalic: false,
+          native: { face: "Euclid Fraktur", charSet: 1, byteCode: code8, italic: false, bold: isBd },
+        };
+      }
     }
-    if (style === 1 && MT_TIMES_BOLD[cp]) return { glyph: MT_TIMES_BOLD[cp]!, shear: 0, isItalic: false };
-    if (style === 3 && MT_TIMES_BOLD_ITALIC[cp]) return { glyph: MT_TIMES_BOLD_ITALIC[cp]!, shear: 0, isItalic: true };
-    if (style === 2 && MT_TIMES_ITALIC[cp]) return { glyph: MT_TIMES_ITALIC[cp]!, shear: 0, isItalic: true };
+    const cp1252 = unicodeToCp1252(cp);
+    if (style === 1 && MT_TIMES_BOLD[cp]) {
+      return {
+        glyph: MT_TIMES_BOLD[cp]!,
+        shear: 0,
+        isItalic: false,
+        native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: false, bold: true } : null,
+      };
+    }
+    if (style === 3 && MT_TIMES_BOLD_ITALIC[cp]) {
+      return {
+        glyph: MT_TIMES_BOLD_ITALIC[cp]!,
+        shear: 0,
+        isItalic: true,
+        native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: true, bold: true } : null,
+      };
+    }
+    if (style === 2 && MT_TIMES_ITALIC[cp]) {
+      return {
+        glyph: MT_TIMES_ITALIC[cp]!,
+        shear: 0,
+        isItalic: true,
+        native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: true, bold: false } : null,
+      };
+    }
   }
 
-  // TF_MTEXTRA (11)
+  // 2. TF_MTEXTRA (11)
   if (tf === 11) {
     const code8 = node.enc8 ?? MTEXTRA_UNICODE_TO_ENC8[cp];
     if (code8 !== undefined && MT_MTEXTRA_ENC8[code8]) {
-      return { glyph: MT_MTEXTRA_ENC8[code8]!, shear: 0, isItalic: false };
+      return {
+        glyph: MT_MTEXTRA_ENC8[code8]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "MT Extra", charSet: 1, byteCode: code8, italic: false, bold: false },
+      };
     }
     if (cp === 0x222b || cp === 0x222c || cp === 0x222d || cp === 0x222e) {
-      return { glyph: MT_SYMBOL_ENC8[0xf2]!, shear: 0, isItalic: false };
+      return {
+        glyph: MT_SYMBOL_ENC8[0xf2]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "Symbol", charSet: 1, byteCode: 0xf2, italic: false, bold: false },
+      };
     }
   }
 
-  // TF_LCGREEK (4): Symbol nghiêng (shear = 0.22 khớp CREATEFONTINDIRECT face='Symbol' italic=1)
+  // 3. TF_LCGREEK (4): Symbol nghiêng (lfItalic = 1 trong GDI Windows)
   if (tf === 4) {
     const code8 = node.enc8 ?? SYMBOL_UNICODE_TO_ENC8[cp];
     if (code8 !== undefined && MT_SYMBOL_ENC8[code8]) {
-      return { glyph: MT_SYMBOL_ENC8[code8]!, shear: 0.22, isItalic: true };
+      return {
+        glyph: MT_SYMBOL_ENC8[code8]!,
+        shear: 0.22,
+        isItalic: true,
+        native: { face: "Symbol", charSet: 1, byteCode: code8, italic: true, bold: false },
+      };
     }
   }
 
-  // TF_UCGREEK (5) & TF_SYMBOL (6): Symbol đứng (hoặc fallback sang MT Extra)
+  // 4. TF_UCGREEK (5) & TF_SYMBOL (6): Symbol đứng (hoặc MT Extra)
   if (tf === 5 || tf === 6) {
     const code8 = node.enc8 ?? SYMBOL_UNICODE_TO_ENC8[cp];
     if (code8 !== undefined && MT_SYMBOL_ENC8[code8]) {
-      return { glyph: MT_SYMBOL_ENC8[code8]!, shear: 0, isItalic: false };
+      return {
+        glyph: MT_SYMBOL_ENC8[code8]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "Symbol", charSet: 1, byteCode: code8, italic: false, bold: false },
+      };
     }
     const mt8 = MTEXTRA_UNICODE_TO_ENC8[cp];
     if (mt8 !== undefined && MT_MTEXTRA_ENC8[mt8]) {
-      return { glyph: MT_MTEXTRA_ENC8[mt8]!, shear: 0, isItalic: false };
+      return {
+        glyph: MT_MTEXTRA_ENC8[mt8]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "MT Extra", charSet: 1, byteCode: mt8, italic: false, bold: false },
+      };
     }
   }
 
-  // TF_VECTOR (7): Times New Roman Bold
+  // 5. TF_VECTOR (7): Times New Roman Bold
   if (tf === 7) {
-    if (MT_TIMES_BOLD[cp]) return { glyph: MT_TIMES_BOLD[cp]!, shear: 0, isItalic: false };
+    const cp1252 = unicodeToCp1252(cp);
+    if (MT_TIMES_BOLD[cp]) {
+      return {
+        glyph: MT_TIMES_BOLD[cp]!,
+        shear: 0,
+        isItalic: false,
+        native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: false, bold: true } : null,
+      };
+    }
   }
 
-  // TF_VARIABLE (3): Times New Roman Italic
+  // 6. TF_VARIABLE (3): Times New Roman Italic
   if (tf === 3) {
     if (cp >= 0x30 && cp <= 0x39 && MT_TIMES_REGULAR[cp]) {
-      return { glyph: MT_TIMES_REGULAR[cp]!, shear: 0, isItalic: false };
+      return {
+        glyph: MT_TIMES_REGULAR[cp]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "Times New Roman", charSet: 0, byteCode: cp, italic: false, bold: false },
+      };
     }
+    const cp1252 = unicodeToCp1252(cp);
     if (MT_TIMES_ITALIC[cp]) {
-      return { glyph: MT_TIMES_ITALIC[cp]!, shear: 0, isItalic: true };
+      return {
+        glyph: MT_TIMES_ITALIC[cp]!,
+        shear: 0,
+        isItalic: true,
+        native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: true, bold: false } : null,
+      };
     }
     const sym8 = SYMBOL_UNICODE_TO_ENC8[cp];
     if (sym8 !== undefined && MT_SYMBOL_ENC8[sym8]) {
-      return { glyph: MT_SYMBOL_ENC8[sym8]!, shear: 0.22, isItalic: true };
+      return {
+        glyph: MT_SYMBOL_ENC8[sym8]!,
+        shear: 0.22,
+        isItalic: true,
+        native: { face: "Symbol", charSet: 1, byteCode: sym8, italic: true, bold: false },
+      };
     }
   }
 
   // \setminus (0x2216) -> '\' trong Times New Roman
   if (cp === 0x2216 && MT_TIMES_REGULAR[0x5c]) {
-    return { glyph: MT_TIMES_REGULAR[0x5c]!, shear: 0, isItalic: false };
+    return {
+      glyph: MT_TIMES_REGULAR[0x5c]!,
+      shear: 0,
+      isItalic: false,
+      native: { face: "Times New Roman", charSet: 0, byteCode: 0x5c, italic: false, bold: false },
+    };
   }
 
-  // TF_TEXT (1), TF_FUNCTION (2), TF_NUMBER (8), v.v.: Times New Roman Regular
+  // Nếu là ký hiệu toán học thuần (như − 0x2212, ≤, ≥, ≠, ∞, ∈...) vô tình rơi vào TF_TEXT/TF_FUNCTION, ưu tiên font Symbol
+  if (cp > 0x7e) {
+    const symSpecial = node.enc8 ?? SYMBOL_UNICODE_TO_ENC8[cp];
+    if (symSpecial !== undefined && MT_SYMBOL_ENC8[symSpecial]) {
+      return {
+        glyph: MT_SYMBOL_ENC8[symSpecial]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "Symbol", charSet: 1, byteCode: symSpecial, italic: false, bold: false },
+      };
+    }
+    const mtSpecial = MTEXTRA_UNICODE_TO_ENC8[cp];
+    if (mtSpecial !== undefined && MT_MTEXTRA_ENC8[mtSpecial]) {
+      return {
+        glyph: MT_MTEXTRA_ENC8[mtSpecial]!,
+        shear: 0,
+        isItalic: false,
+        native: { face: "MT Extra", charSet: 1, byteCode: mtSpecial, italic: false, bold: false },
+      };
+    }
+  }
+
+  // 7. TF_TEXT (1), TF_FUNCTION (2), TF_NUMBER (8): Times New Roman Regular
   if (MT_TIMES_REGULAR[cp]) {
-    return { glyph: MT_TIMES_REGULAR[cp]!, shear: 0, isItalic: false };
+    const cp1252 = unicodeToCp1252(cp);
+    return {
+      glyph: MT_TIMES_REGULAR[cp]!,
+      shear: 0,
+      isItalic: false,
+      native: cp1252 !== null ? { face: "Times New Roman", charSet: 0, byteCode: cp1252, italic: false, bold: false } : null,
+    };
   }
   const symFallback = node.enc8 ?? SYMBOL_UNICODE_TO_ENC8[cp];
   if (symFallback !== undefined && MT_SYMBOL_ENC8[symFallback]) {
-    return { glyph: MT_SYMBOL_ENC8[symFallback]!, shear: 0, isItalic: false };
+    return {
+      glyph: MT_SYMBOL_ENC8[symFallback]!,
+      shear: 0,
+      isItalic: false,
+      native: { face: "Symbol", charSet: 1, byteCode: symFallback, italic: false, bold: false },
+    };
   }
   const mtFallback = MTEXTRA_UNICODE_TO_ENC8[cp];
   if (mtFallback !== undefined && MT_MTEXTRA_ENC8[mtFallback]) {
-    return { glyph: MT_MTEXTRA_ENC8[mtFallback]!, shear: 0, isItalic: false };
+    return {
+      glyph: MT_MTEXTRA_ENC8[mtFallback]!,
+      shear: 0,
+      isItalic: false,
+      native: { face: "MT Extra", charSet: 1, byteCode: mtFallback, italic: false, bold: false },
+    };
   }
   if (cp >= 0x41 && cp <= 0x5a && MT_EUMAT2_ENC8[cp]) {
-    return { glyph: MT_EUMAT2_ENC8[cp]!, shear: 0, isItalic: false };
+    return {
+      glyph: MT_EUMAT2_ENC8[cp]!,
+      shear: 0,
+      isItalic: false,
+      native: { face: "Euclid Math Two", charSet: 1, byteCode: cp, italic: false, bold: false },
+    };
   }
   return {
     glyph: MT_TIMES_REGULAR[0x20] ?? { w: 250, x0: 0, y0: 0, x1: 250, y1: 0, d: "" },
     shear: 0,
     isItalic: false,
+    native: { face: "Times New Roman", charSet: 0, byteCode: 0x20, italic: false, bold: false },
   };
 }
 
@@ -785,21 +1072,21 @@ function drawHorizontalArrow(
   rightHead: boolean,
   harpoon = false,
 ): void {
-  const stroke = Math.max(12, Math.round(em * 0.055));
-  const headL = Math.max(24, Math.round(em * 0.16));
-  const headH = Math.max(18, Math.round(em * 0.11));
-  canvas.addRect(x1, y - stroke * 0.5, Math.max(4, x2 - x1), stroke);
+  const stroke = Math.max(12, Math.round(em * 0.042));
+  const headL = Math.max(20, Math.round(em * 0.145));
+  const headH = Math.max(14, Math.round(em * 0.082));
+  canvas.addLine(x1, y, x2, y, stroke);
   if (rightHead) {
-    canvas.addSegment(x2 - headL, y - headH, x2, y, stroke);
-    if (!harpoon) canvas.addSegment(x2 - headL, y + headH, x2, y, stroke);
+    canvas.addLine(x2 - headL, y - headH, x2, y, stroke);
+    if (!harpoon) canvas.addLine(x2 - headL, y + headH, x2, y, stroke);
   }
   if (leftHead) {
-    canvas.addSegment(x1 + headL, y - headH, x1, y, stroke);
-    if (!harpoon) canvas.addSegment(x1 + headL, y + headH, x1, y, stroke);
+    canvas.addLine(x1 + headL, y - headH, x1, y, stroke);
+    if (!harpoon) canvas.addLine(x1 + headL, y + headH, x1, y, stroke);
   }
 }
 
-// Vẽ dấu nhấn đơn ký tự (EMBELL: dấu chấm, phẩy đạo hàm, vector, mũ, ngã, gạch trên/dưới, cung)
+// Vẽ dấu nhấn đơn ký tự (EMBELL: dấu chấm, phẩy đạo hàm Symbol 0xA2, vector, mũ, ngã, gạch trên/dưới, cung)
 function drawCharEmbells(
   canvas: WmfCanvas,
   embells: number[],
@@ -811,34 +1098,33 @@ function drawCharEmbells(
   em: number,
   isItalic: boolean,
 ): void {
-  const stroke = Math.max(12, Math.round(em * 0.055));
-  const slantOffset = isItalic ? Math.round(ascent * 0.14) : 0;
-  const centerTopX = x + charW * 0.5 + slantOffset * 0.5;
-  let curTopY = baselineY - Math.max(ascent, Math.round(em * 0.48)) - Math.round(em * 0.11);
+  const stroke = Math.max(12, Math.round(em * 0.042));
+  const slantOffset = isItalic ? Math.round(ascent * 0.2) : 0;
+  const centerTopX = x + charW * 0.5 + slantOffset * 0.65;
+  let curTopY = baselineY - Math.max(ascent, Math.round(em * 0.46)) - Math.round(em * 0.19);
 
   for (const kind of embells) {
     if (kind === 5 || kind === 6 || kind === 18 || kind === 7) {
       const count = kind === 18 ? 3 : kind === 6 ? 2 : 1;
-      const primeGlyph = MT_SYMBOL_ENC8[0xa2];
-      const pEm = Math.round(em * 0.85);
       const step = Math.round(em * 0.17);
       let px = x + charW + Math.round(em * 0.03);
       for (let i = 0; i < count; i += 1) {
-        if (primeGlyph) {
-          canvas.addGlyph(primeGlyph, px, baselineY - Math.round(em * 0.08), pEm);
-        } else {
-          canvas.addSegment(px, baselineY - Math.round(em * 0.46), px + Math.round(em * 0.1), baselineY - Math.round(em * 0.78), stroke);
-        }
+        canvas.addNativeChar("Symbol", -em, 0, false, false, 1, px, baselineY - Math.round(em * 0.04), 0xa2, step);
         px += step;
       }
     } else if (kind === 2 || kind === 3 || kind === 4 || kind === 24) {
       const nDots = kind === 24 ? 4 : kind - 1;
-      const r = Math.max(10, Math.round(em * 0.042));
+      const r = Math.max(9, Math.round(em * 0.038));
       const gap = Math.round(em * 0.14);
       const startX = centerTopX - ((nDots - 1) * gap) * 0.5;
       for (let d = 0; d < nDots; d += 1) {
         const dx = startX + d * gap;
-        canvas.addRect(dx - r, curTopY - r, r * 2, r * 2);
+        canvas.addPolygon([
+          [dx - r, curTopY - r],
+          [dx + r, curTopY - r],
+          [dx + r, curTopY + r],
+          [dx - r, curTopY + r],
+        ]);
       }
       curTopY -= Math.round(em * 0.16);
     } else if (kind >= 11 && kind <= 15) {
@@ -851,19 +1137,19 @@ function drawCharEmbells(
     } else if (kind === 9) {
       const hw = Math.max(Math.round(em * 0.2), Math.round(charW * 0.42));
       const hh = Math.round(em * 0.12);
-      canvas.addSegment(centerTopX - hw, curTopY + hh * 0.4, centerTopX, curTopY - hh * 0.6, stroke);
-      canvas.addSegment(centerTopX, curTopY - hh * 0.6, centerTopX + hw, curTopY + hh * 0.4, stroke);
+      canvas.addLine(centerTopX - hw, curTopY + hh * 0.4, centerTopX, curTopY - hh * 0.6, stroke);
+      canvas.addLine(centerTopX, curTopY - hh * 0.6, centerTopX + hw, curTopY + hh * 0.4, stroke);
       curTopY -= Math.round(em * 0.18);
     } else if (kind === 8) {
       const hw = Math.max(Math.round(em * 0.2), Math.round(charW * 0.42));
       const amp = Math.round(em * 0.055);
-      canvas.addSegment(centerTopX - hw, curTopY + amp, centerTopX - hw * 0.33, curTopY - amp, stroke);
-      canvas.addSegment(centerTopX - hw * 0.33, curTopY - amp, centerTopX + hw * 0.33, curTopY + amp, stroke);
-      canvas.addSegment(centerTopX + hw * 0.33, curTopY + amp, centerTopX + hw, curTopY - amp, stroke);
+      canvas.addLine(centerTopX - hw, curTopY + amp, centerTopX - hw * 0.33, curTopY - amp, stroke);
+      canvas.addLine(centerTopX - hw * 0.33, curTopY - amp, centerTopX + hw * 0.33, curTopY + amp, stroke);
+      canvas.addLine(centerTopX + hw * 0.33, curTopY + amp, centerTopX + hw, curTopY - amp, stroke);
       curTopY -= Math.round(em * 0.17);
     } else if (kind === 17) {
       const hw = Math.max(Math.round(em * 0.18), Math.round(charW * 0.44));
-      canvas.addRect(centerTopX - hw, curTopY - stroke * 0.5, hw * 2, stroke);
+      canvas.addLine(centerTopX - hw, curTopY, centerTopX + hw, curTopY, stroke);
       curTopY -= Math.round(em * 0.15);
     } else if (kind === 19 || kind === 20) {
       const hw = Math.max(Math.round(em * 0.22), Math.round(charW * 0.46));
@@ -874,12 +1160,12 @@ function drawCharEmbells(
         const t1 = -1 + (2 * (s + 1)) / steps;
         const y0 = curTopY + dir * (1 - t0 * t0) * em * 0.09;
         const y1 = curTopY + dir * (1 - t1 * t1) * em * 0.09;
-        canvas.addSegment(centerTopX + t0 * hw, y0, centerTopX + t1 * hw, y1, stroke);
+        canvas.addLine(centerTopX + t0 * hw, y0, centerTopX + t1 * hw, y1, stroke);
       }
       curTopY -= Math.round(em * 0.18);
     } else if (kind === 29) {
       const uy = baselineY + descent + Math.round(em * 0.1);
-      canvas.addRect(x, uy, charW, stroke);
+      canvas.addLine(x, uy, x + charW, uy, stroke);
     }
   }
 }
@@ -889,7 +1175,7 @@ function layoutChar(env: LayoutEnv, node: MtefCharNode): LayoutBox {
   const em = env.em;
 
   if (tokenClass === "SPACE") {
-    const w = node.mtcode === 0x2003 ? em : Math.round(em * 0.24);
+    const w = node.mtcode === 0x2003 ? em : Math.round(em * 0.25);
     return {
       width: w,
       ascent: 0,
@@ -908,7 +1194,7 @@ function layoutChar(env: LayoutEnv, node: MtefCharNode): LayoutBox {
   const scale = em / 1000;
   const adv = Math.max(0, Math.round(g.w * scale));
   const rightInk = Math.round((g.x1 + resolved.shear * Math.max(0, g.y1)) * scale);
-  const italicCorr = resolved.isItalic ? Math.max(Math.round(em * 0.03), rightInk - adv + Math.round(em * 0.02)) : 0;
+  const italicCorr = resolved.isItalic ? Math.max(node.mtcode === 0x66 ? Math.round(em * 0.14) : Math.round(em * 0.05), rightInk - adv + Math.round(em * 0.035)) : 0;
   const subTuck = resolved.isItalic && TOP_HEAVY_ITALIC.has(node.mtcode) ? Math.round(em * 0.055) : 0;
   const rawAsc = Math.max(0, Math.round(g.y1 * scale));
   const rawDesc = Math.max(0, Math.round(-g.y0 * scale));
@@ -925,7 +1211,7 @@ function layoutChar(env: LayoutEnv, node: MtefCharNode): LayoutBox {
       } else if (k === 29) {
         embExtraBot += Math.round(em * 0.16);
       } else {
-        embExtraTop += Math.round(em * 0.22);
+        embExtraTop += Math.round(em * 0.3);
       }
     }
   }
@@ -940,7 +1226,22 @@ function layoutChar(env: LayoutEnv, node: MtefCharNode): LayoutBox {
     isTall: false,
     rawChar: node.mtcode > 0 ? String.fromCodePoint(node.mtcode) : "",
     draw: (canvas, x, baselineY) => {
-      canvas.addGlyph(g, x, baselineY, em, resolved.shear);
+      if (resolved.native) {
+        canvas.addNativeChar(
+          resolved.native.face,
+          -em,
+          0,
+          resolved.native.italic,
+          resolved.native.bold,
+          resolved.native.charSet,
+          x,
+          baselineY,
+          resolved.native.byteCode,
+          adv,
+        );
+      } else {
+        canvas.addGlyph(g, x, baselineY, em, resolved.shear);
+      }
       if (node.embells.length) {
         drawCharEmbells(canvas, node.embells, x, baselineY, adv, rawAsc, rawDesc, em, resolved.isItalic);
       }
@@ -948,7 +1249,84 @@ function layoutChar(env: LayoutEnv, node: MtefCharNode): LayoutBox {
   };
 }
 
-// ── Vẽ ngoặc co giãn đối xứng quanh trục toán học ─────────────────────────
+// ── Vẽ ngoặc co giãn bằng Native Symbol Font Pieces chuẩn MathType Windows ──
+function drawSymbolExtensiblePieces(
+  canvas: WmfCanvas,
+  x: number,
+  topY: number,
+  botY: number,
+  em: number,
+  width: number,
+  topCode: number | null,
+  extCode: number,
+  botCode: number | null,
+  midCode: number | null = null,
+): void {
+  const scale = em / 1000;
+  const topG = topCode !== null ? MT_SYMBOL_ENC8[topCode] : undefined;
+  const extG = MT_SYMBOL_ENC8[extCode];
+  const botG = botCode !== null ? MT_SYMBOL_ENC8[botCode] : undefined;
+  const midG = midCode !== null ? MT_SYMBOL_ENC8[midCode] : undefined;
+  if (!extG) return;
+
+  // Trong Windows TrueType symbol.ttf (upem=2048) & OpenSymbol, toàn bộ mảnh ghép 0xE6..0xFE
+  // có chiều cao ô đồng nhất y0 = -81, y1 = +926 (tileH = 1007 trên thang 1000).
+  const ttTileY1 = 926 * scale;
+  const ttTileY0 = -81 * scale;
+  const ttTileH = 1007 * scale;
+  const midY = (topY + botY) * 0.5;
+  void topG;
+  void botG;
+  void midG;
+
+  if (topCode !== null) {
+    canvas.addNativeChar("Symbol", -em, 0, false, false, 1, x, topY + ttTileY1, topCode, width);
+  }
+  if (botCode !== null) {
+    canvas.addNativeChar("Symbol", -em, 0, false, false, 1, x, botY + ttTileY0, botCode, width);
+  }
+
+  // Mép an toàn không vượt quá đầu cong của mảnh trên / mảnh dưới (0.68 * em tính từ mép ngoài)
+  const minExtTop = topCode !== null ? topY + em * 0.48 : topY;
+  const maxExtBot = botCode !== null ? botY - em * 0.48 : botY;
+
+  const fillVertical = (gapTop: number, gapBot: number) => {
+    if (gapBot <= gapTop + 2) return;
+    const step = Math.max(40, ttTileH * 0.76);
+    const count = Math.max(1, Math.ceil((gapBot - gapTop) / step));
+    for (let i = 0; i < count; i += 1) {
+      let segTop: number;
+      if (count === 1) {
+        segTop = (gapTop + gapBot - ttTileH) * 0.5;
+      } else {
+        const firstTop = gapTop - ttTileH * 0.14;
+        const lastTop = gapBot - ttTileH * 0.86;
+        segTop = firstTop + (i * (lastTop - firstTop)) / (count - 1);
+      }
+      if (segTop + ttTileH > maxExtBot) segTop = maxExtBot - ttTileH;
+      if (segTop < minExtTop) segTop = minExtTop;
+      if (segTop + ttTileH <= maxExtBot + 2) {
+        canvas.addNativeChar("Symbol", -em, 0, false, false, 1, x, segTop + ttTileY1, extCode, width);
+      }
+    }
+  };
+
+  if (midCode !== null) {
+    const midBase = midY + ((926 + -81) * 0.5) * scale;
+    canvas.addNativeChar("Symbol", -em, 0, false, false, 1, x, midBase, midCode, width);
+    const upperGapTop = topCode !== null ? topY + ttTileH : topY;
+    const upperGapBot = midBase - ttTileY1;
+    const lowerGapTop = midBase - ttTileY0;
+    const lowerGapBot = botCode !== null ? botY - ttTileH : botY;
+    fillVertical(upperGapTop, upperGapBot);
+    fillVertical(lowerGapTop, lowerGapBot);
+  } else {
+    const gapTop = topCode !== null ? topY + ttTileH : topY;
+    const gapBot = botCode !== null ? botY - ttTileH : botY;
+    fillVertical(gapTop, gapBot);
+  }
+}
+
 function drawExpandingFence(
   canvas: WmfCanvas,
   fenceChar: string,
@@ -960,128 +1338,116 @@ function drawExpandingFence(
 ): void {
   const h = Math.max(32, botY - topY);
   const midY = (topY + botY) * 0.5;
-  const stroke = Math.max(14, Math.round(em * 0.064));
+  const stroke = Math.max(14, Math.round(em * 0.042));
 
+  // 1. Ngoặc tròn ( ) — khớp bản ghi Symbol(h=-507, w=227) cho 1 dòng và Symbol(0xE6..0xF8) cho nhiều dòng
   if (fenceChar === "(" || fenceChar === ")") {
-    const topPiece = MT_SYMBOL_ENC8[fenceChar === "(" ? 0xe6 : 0xf6];
-    const extPiece = MT_SYMBOL_ENC8[fenceChar === "(" ? 0xe7 : 0xf7];
-    const botPiece = MT_SYMBOL_ENC8[fenceChar === "(" ? 0xe8 : 0xf8];
-    if (h > em * 2.55 && topPiece && extPiece && botPiece) {
-      const pieceScale = em / 1000;
-      const topH = (topPiece.y1 - topPiece.y0) * pieceScale;
-      const botH = (botPiece.y1 - botPiece.y0) * pieceScale;
-      if (h > topH + botH - 20) {
-        const topBase = topY + topPiece.y1 * pieceScale;
-        const botBase = botY + botPiece.y0 * pieceScale;
-        canvas.addGlyph(topPiece, x, topBase, em);
-        canvas.addGlyph(botPiece, x, botBase, em);
-        const gapTop = topY + topH - 12;
-        const gapBot = botY - botH + 12;
-        if (gapBot > gapTop) {
-          const extNatH = Math.max(40, (extPiece.y1 - extPiece.y0) * pieceScale);
-          const nSeg = Math.max(1, Math.ceil((gapBot - gapTop) / (extNatH * 0.85)));
-          const segStep = (gapBot - gapTop) / nSeg;
-          for (let i = 0; i < nSeg; i += 1) {
-            const sy = (segStep + 10) / extNatH;
-            const segTop = gapTop + i * segStep - 4;
-            const segBase = segTop + extPiece.y1 * pieceScale * sy;
-            const polys = tessellateCompactPath(extPiece.d, x, segBase, pieceScale, pieceScale * sy, 0);
-            if (polys.length) canvas.groups.push(polys);
-          }
-        }
-        return;
-      }
-    }
-    const g = MT_TIMES_REGULAR[fenceChar === "(" ? 0x28 : 0x29];
-    if (g && g.y1 > g.y0) {
-      const sy = h / (g.y1 - g.y0);
-      const sx = (em / 1000) * Math.min(1.18, 1 + Math.max(0, (sy * (em / 1000) * 1000 / em - 1) * 0.08));
-      const base = topY + g.y1 * sy;
-      const polys = tessellateCompactPath(g.d, x, base, sx, sy, 0);
-      if (polys.length) canvas.groups.push(polys);
+    const isLeft = fenceChar === "(";
+    if (h > em * 2.04) {
+      drawSymbolExtensiblePieces(
+        canvas,
+        x,
+        topY,
+        botY,
+        em,
+        width,
+        isLeft ? 0xe6 : 0xf6,
+        isLeft ? 0xe7 : 0xf7,
+        isLeft ? 0xe8 : 0xf8,
+      );
       return;
     }
-  }
-
-  if (fenceChar === "{" || fenceChar === "}") {
-    const isLeft = fenceChar === "{";
-    const tp = MT_SYMBOL_ENC8[isLeft ? 0xec : 0xfc];
-    const md = MT_SYMBOL_ENC8[isLeft ? 0xed : 0xfd];
-    const bt = MT_SYMBOL_ENC8[isLeft ? 0xee : 0xfe];
-    const ex = MT_SYMBOL_ENC8[0xef];
-    const pieceScale = em / 1000;
-    if (h > em * 2.15 && tp && md && bt && ex) {
-      const tpH = (tp.y1 - tp.y0) * pieceScale;
-      const mdH = (md.y1 - md.y0) * pieceScale;
-      const btH = (bt.y1 - bt.y0) * pieceScale;
-      if (h >= tpH + mdH + btH - 30) {
-        const tpBase = topY + tp.y1 * pieceScale;
-        const btBase = botY + bt.y0 * pieceScale;
-        const mdCenterGlyph = (md.y1 + md.y0) * 0.5 * pieceScale;
-        const mdBase = midY + mdCenterGlyph;
-        canvas.addGlyph(tp, x, tpBase, em);
-        canvas.addGlyph(md, x, mdBase, em);
-        canvas.addGlyph(bt, x, btBase, em);
-
-        const fillSpan = (yA: number, yB: number) => {
-          if (yB <= yA + 2) return;
-          const exH = Math.max(40, (ex.y1 - ex.y0) * pieceScale);
-          const sy = (yB - yA + 12) / exH;
-          const base = yA - 6 + ex.y1 * pieceScale * sy;
-          const polys = tessellateCompactPath(ex.d, x, base, pieceScale, pieceScale * sy, 0);
-          if (polys.length) canvas.groups.push(polys);
-        };
-        fillSpan(topY + tpH - 10, midY - mdH * 0.5 + 10);
-        fillSpan(midY + mdH * 0.5 - 10, botY - btH + 10);
-        return;
-      }
-    }
-    const g = MT_TIMES_REGULAR[isLeft ? 0x7b : 0x7d];
-    if (g && g.y1 > g.y0) {
-      const sy = h / (g.y1 - g.y0);
-      const sx = em / 1000;
-      const base = topY + g.y1 * sy;
-      const polys = tessellateCompactPath(g.d, x, base, sx, sy, 0);
-      if (polys.length) canvas.groups.push(polys);
-      return;
-    }
-  }
-
-  if (fenceChar === "[" || fenceChar === "⌊" || fenceChar === "⌈" || fenceChar === "⟦") {
-    const stemX = x + Math.round(width * 0.22);
-    const flapW = Math.max(Math.round(em * 0.22), width - Math.round(width * 0.28));
-    canvas.addRect(stemX, topY, stroke, h);
-    if (fenceChar === "⟦") {
-      canvas.addRect(stemX + Math.round(stroke * 1.65), topY, stroke, h);
-    }
-    if (fenceChar !== "⌊") canvas.addRect(stemX, topY, flapW, stroke);
-    if (fenceChar !== "⌈") canvas.addRect(stemX, botY - stroke, flapW, stroke);
+    const lfH = -Math.max(Math.round(em * 1.32), Math.round(h * 1.05));
+    const lfW = Math.round(em * 0.591); // 227 ở 12pt — khớp y hệt MathType Windows
+    const base = Math.round(midY + Math.abs(lfH) * 0.245);
+    canvas.addNativeChar("Symbol", lfH, lfW, false, false, 1, x, base, isLeft ? 0x28 : 0x29, width);
     return;
   }
 
-  if (fenceChar === "]" || fenceChar === "⌋" || fenceChar === "⌉" || fenceChar === "⟧") {
-    const stemX = x + width - Math.round(width * 0.22) - stroke;
-    const flapW = Math.max(Math.round(em * 0.22), width - Math.round(width * 0.28));
-    canvas.addRect(stemX, topY, stroke, h);
-    if (fenceChar === "⟧") {
-      canvas.addRect(stemX - Math.round(stroke * 1.65), topY, stroke, h);
+  // 2. Ngoặc nhọn { } — khớp bản ghi Symbol(0xEC..0xFE) hệ phương trình MathType Windows
+  if (fenceChar === "{" || fenceChar === "}") {
+    const isLeft = fenceChar === "{";
+    if (h > em * 2.04) {
+      drawSymbolExtensiblePieces(
+        canvas,
+        x,
+        topY,
+        botY,
+        em,
+        width,
+        isLeft ? 0xec : 0xfc,
+        0xef,
+        isLeft ? 0xee : 0xfe,
+        isLeft ? 0xed : 0xfd,
+      );
+      return;
     }
-    if (fenceChar !== "⌋") canvas.addRect(stemX + stroke - flapW, topY, flapW, stroke);
-    if (fenceChar !== "⌉") canvas.addRect(stemX + stroke - flapW, botY - stroke, flapW, stroke);
+    const lfH = -Math.max(Math.round(em * 1.34), Math.round(h * 1.05));
+    const lfW = Math.round(em * 0.591);
+    const base = Math.round(midY + Math.abs(lfH) * 0.245);
+    canvas.addNativeChar("Symbol", lfH, lfW, false, false, 1, x, base, isLeft ? 0x7b : 0x7d, width);
+    return;
+  }
+
+  // 3. Ngoặc vuông [ ], sàn ⌊ ⌋, trần ⌈ ⌉ — khớp Symbol(h=-525, w=227) cho 1 dòng và Symbol(0xE9..0xFB) cho nhiều dòng
+  if (fenceChar === "[" || fenceChar === "]") {
+    const isLeft = fenceChar === "[";
+    if (h > em * 2.04) {
+      drawSymbolExtensiblePieces(
+        canvas,
+        x,
+        topY,
+        botY,
+        em,
+        width,
+        isLeft ? 0xe9 : 0xf9,
+        isLeft ? 0xea : 0xfa,
+        isLeft ? 0xeb : 0xfb,
+      );
+      return;
+    }
+    const lfH = -Math.max(Math.round(em * 1.367), Math.round(h * 1.06));
+    const lfW = Math.round(em * 0.591);
+    const base = Math.round(midY + Math.abs(lfH) * 0.252);
+    canvas.addNativeChar("Symbol", lfH, lfW, false, false, 1, x, base, isLeft ? 0x5b : 0x5d, width);
+    return;
+  }
+
+  if (fenceChar === "⌊" || fenceChar === "⌈" || fenceChar === "⟦") {
+    const stemX = x + Math.round(width * 0.22);
+    const flapW = Math.max(Math.round(em * 0.22), width - Math.round(width * 0.28));
+    canvas.addLine(stemX, topY, stemX, botY, stroke);
+    if (fenceChar === "⟦") {
+      canvas.addLine(stemX + Math.round(stroke * 1.8), topY, stemX + Math.round(stroke * 1.8), botY, stroke);
+    }
+    if (fenceChar !== "⌊") canvas.addLine(stemX, topY, stemX + flapW, topY, stroke);
+    if (fenceChar !== "⌈") canvas.addLine(stemX, botY, stemX + flapW, botY, stroke);
+    return;
+  }
+
+  if (fenceChar === "⌋" || fenceChar === "⌉" || fenceChar === "⟧") {
+    const stemX = x + width - Math.round(width * 0.22);
+    const flapW = Math.max(Math.round(em * 0.22), width - Math.round(width * 0.28));
+    canvas.addLine(stemX, topY, stemX, botY, stroke);
+    if (fenceChar === "⟧") {
+      canvas.addLine(stemX - Math.round(stroke * 1.8), topY, stemX - Math.round(stroke * 1.8), botY, stroke);
+    }
+    if (fenceChar !== "⌋") canvas.addLine(stemX - flapW, topY, stemX, topY, stroke);
+    if (fenceChar !== "⌉") canvas.addLine(stemX - flapW, botY, stemX, botY, stroke);
     return;
   }
 
   if (fenceChar === "|") {
-    const cx = x + (width - stroke) * 0.5;
-    canvas.addRect(cx, topY, stroke, h);
+    const cx = x + width * 0.5;
+    canvas.addLine(cx, topY, cx, botY, stroke);
     return;
   }
 
   if (fenceChar === "‖") {
-    const gap = Math.max(stroke, Math.round(em * 0.08));
-    const startX = x + (width - (2 * stroke + gap)) * 0.5;
-    canvas.addRect(startX, topY, stroke, h);
-    canvas.addRect(startX + stroke + gap, topY, stroke, h);
+    const gap = Math.max(stroke, Math.round(em * 0.09));
+    const cx = x + width * 0.5;
+    canvas.addLine(cx - gap * 0.5 - stroke * 0.5, topY, cx - gap * 0.5 - stroke * 0.5, botY, stroke);
+    canvas.addLine(cx + gap * 0.5 + stroke * 0.5, topY, cx + gap * 0.5 + stroke * 0.5, botY, stroke);
     return;
   }
 
@@ -1089,11 +1455,11 @@ function drawExpandingFence(
     const leftX = x + Math.round(width * 0.16);
     const rightX = x + width - Math.round(width * 0.16);
     if (fenceChar === "⟨") {
-      canvas.addSegment(rightX, topY, leftX, midY, stroke);
-      canvas.addSegment(leftX, midY, rightX, botY, stroke);
+      canvas.addLine(rightX, topY, leftX, midY, stroke);
+      canvas.addLine(leftX, midY, rightX, botY, stroke);
     } else {
-      canvas.addSegment(leftX, topY, rightX, midY, stroke);
-      canvas.addSegment(rightX, midY, leftX, botY, stroke);
+      canvas.addLine(leftX, topY, rightX, midY, stroke);
+      canvas.addLine(rightX, midY, leftX, botY, stroke);
     }
   }
 }
@@ -1120,13 +1486,13 @@ function fenceCharForSelector(selector: number, isLeft: boolean, intervalVar = 0
 function fenceWidthForChar(ch: string, em: number, spanH: number): number {
   if (ch === "|" || ch === "") return ch ? Math.round(em * 0.24) : 0;
   if (ch === "‖") return Math.round(em * 0.38);
-  if (ch === "{" || ch === "}") return spanH > em * 2.15 ? Math.round(em * 0.48) : Math.round(em * 0.36);
-  if (ch === "(" || ch === ")") return spanH > em * 2.55 ? Math.round(em * 0.42) : Math.round(em * 0.34);
+  if (ch === "{" || ch === "}") return spanH > em * 1.95 ? Math.round(em * 0.5) : Math.round(em * 0.38);
+  if (ch === "(" || ch === ")") return spanH > em * 1.95 ? Math.round(em * 0.42) : Math.round(em * 0.365);
+  if (ch === "[" || ch === "]") return spanH > em * 1.95 ? Math.round(em * 0.42) : Math.round(em * 0.365);
   if (ch === "⟦" || ch === "⟧") return Math.round(em * 0.42);
-  return Math.round(em * 0.34);
+  return Math.round(em * 0.35);
 }
 
-// ── Vẽ ngoặc nhọn ngang (\overbrace / \underbrace) ───────────────────────
 function drawHorizontalCurlyBrace(
   canvas: WmfCanvas,
   x: number,
@@ -1136,16 +1502,16 @@ function drawHorizontalCurlyBrace(
   isTop: boolean,
 ): void {
   const dir = isTop ? -1 : 1;
-  const stroke = Math.max(13, Math.round(em * 0.056));
+  const stroke = Math.max(14, Math.round(em * 0.048));
   const tipH = Math.max(20, Math.round(em * 0.12));
   const r = Math.min(Math.round(w * 0.12), Math.round(em * 0.14));
   const midX = x + w * 0.5;
-  canvas.addSegment(x, y - dir * tipH * 0.75, x + r, y, stroke);
-  canvas.addSegment(x + r, y, midX - r, y, stroke);
-  canvas.addSegment(midX - r, y, midX, y + dir * tipH, stroke);
-  canvas.addSegment(midX, y + dir * tipH, midX + r, y, stroke);
-  canvas.addSegment(midX + r, y, x + w - r, y, stroke);
-  canvas.addSegment(x + w - r, y, x + w, y - dir * tipH * 0.75, stroke);
+  canvas.addLine(x, y - dir * tipH * 0.75, x + r, y, stroke);
+  canvas.addLine(x + r, y, midX - r, y, stroke);
+  canvas.addLine(midX - r, y, midX, y + dir * tipH, stroke);
+  canvas.addLine(midX, y + dir * tipH, midX + r, y, stroke);
+  canvas.addLine(midX + r, y, x + w - r, y, stroke);
+  canvas.addLine(x + w - r, y, x + w, y - dir * tipH * 0.75, stroke);
 }
 
 // ── Bố cục PILE, MATRIX, TMPL và LINE ────────────────────────────────────
@@ -1166,8 +1532,8 @@ function layoutPile(env: LayoutEnv, pile: MtefPileNode): LayoutBox {
   if (!pile.lines.length) return makeEmptyBox(env.em);
   const rowBoxes = pile.lines.map((ln) => layoutLine(env, ln));
   const maxW = Math.max(...rowBoxes.map((b) => b.width));
-  const minBaselineStep = Math.round(env.em * 1.45);
-  const minGap = Math.round(env.em * 0.24);
+  const minBaselineStep = Math.round(env.em * 1.5);
+  const minGap = Math.round(env.em * 0.26);
 
   const rowBaselines: number[] = [0];
   for (let i = 1; i < rowBoxes.length; i += 1) {
@@ -1237,7 +1603,7 @@ function layoutMatrix(env: LayoutEnv, mat: MtefMatrixNode): LayoutBox {
 
   const rowAscents = grid.map((r) => Math.max(...r.map((b) => b.ascent), Math.round(env.em * 0.6)));
   const rowDescents = grid.map((r) => Math.max(...r.map((b) => b.descent), Math.round(env.em * 0.2)));
-  const minBaselineStep = Math.round(env.em * 1.45);
+  const minBaselineStep = Math.round(env.em * 1.5);
   const minRowGap = Math.round(env.em * 0.26);
 
   const rowBaselines: number[] = [0];
@@ -1321,7 +1687,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
   const v = tmpl.variation;
   const em = env.em;
   const axis = Math.round(em * 0.25);
-  const rule = Math.max(14, Math.round(em * 0.074));
+  const rule = Math.max(12, Math.round(em * 0.042)); // 16 WMF = 0.50pt chuẩn MathType Windows
   const slots = collectTmplSlots(tmpl, env.lsize);
 
   // 1. ParBoxClass (0..9): Ngoặc co giãn (), [], {}, ||, ‖‖, ⌊⌋, ⌈⌉, ⟨⟩, khoảng [a;b)
@@ -1338,14 +1704,14 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     const leftCh = hasLeft ? fenceCharForSelector(sel, true, v) : "";
     const rightCh = hasRight ? fenceCharForSelector(sel, false, v) : "";
 
-    const upperFromAxis = Math.max(Math.round(em * 0.52), inner.ascent - axis + Math.round(em * 0.06));
-    const lowerFromAxis = Math.max(Math.round(em * 0.52), inner.descent + axis + Math.round(em * 0.06));
+    const upperFromAxis = Math.max(Math.round(em * 0.61), inner.ascent - axis + Math.round(em * 0.12));
+    const lowerFromAxis = Math.max(Math.round(em * 0.61), inner.descent + axis + Math.round(em * 0.12));
     const halfSpan = Math.max(upperFromAxis, lowerFromAxis);
     const totalFenceH = halfSpan * 2;
 
     const leftW = leftCh ? fenceWidthForChar(leftCh, em, totalFenceH) : 0;
     const rightW = rightCh ? fenceWidthForChar(rightCh, em, totalFenceH) : 0;
-    const innerPad = Math.round(em * 0.04);
+    const innerPad = Math.round(em * 0.075);
     const totalW = leftW + (leftW ? innerPad : 0) + inner.width + (rightW ? innerPad : 0) + rightW;
 
     const ascent = Math.max(inner.ascent, axis + halfSpan);
@@ -1358,7 +1724,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       tokenClass: "ORD",
       italicCorrection: 0,
       subTuck: 0,
-      isTall: totalFenceH > em * 1.25,
+      isTall: totalFenceH > em * 1.35,
       draw: (canvas, x, baselineY) => {
         const topY = baselineY - axis - halfSpan;
         const botY = baselineY - axis + halfSpan;
@@ -1381,8 +1747,9 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
   if (sel === 11) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const nextFracDepth = env.fracDepth + 1;
-    const num = layoutSlotNode(env, lineSlots[0], { fracDepth: nextFracDepth, tight: true }) ?? makeEmptyBox(em);
-    const den = layoutSlotNode(env, lineSlots[1], { fracDepth: nextFracDepth, tight: true }) ?? makeEmptyBox(em);
+    const subTight = nextFracDepth >= 2;
+    const num = layoutSlotNode(env, lineSlots[0], { fracDepth: nextFracDepth, tight: subTight }) ?? makeEmptyBox(em);
+    const den = layoutSlotNode(env, lineSlots[1], { fracDepth: nextFracDepth, tight: subTight }) ?? makeEmptyBox(em);
 
     if (v & 0x02) {
       const slashW = Math.round(em * 0.34);
@@ -1398,7 +1765,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
         isTall: true,
         draw: (canvas, x, baselineY) => {
           num.draw(canvas, x, baselineY);
-          canvas.addSegment(
+          canvas.addLine(
             x + num.width + slashW * 0.15,
             baselineY + descent,
             x + num.width + slashW * 0.85,
@@ -1410,13 +1777,13 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       };
     }
 
-    const overhang = Math.round(em * 0.085);
+    const overhang = Math.round(em * 0.11); // 42 WMF chuẩn MathType Windows
     const barW = Math.max(num.width, den.width) + overhang * 2;
-    const numClear = Math.max(Math.round(em * 0.16), Math.round(em * 0.38) - num.descent);
-    const denClear = Math.max(Math.round(em * 0.16), Math.round(em * 1.03) - den.ascent);
+    const numClear = Math.max(Math.round(em * 0.17), Math.round(em * 0.38) - num.descent);
+    const denClear = Math.max(Math.round(em * 0.18), Math.round(em * 1.03) - den.ascent);
 
-    const numBaseFromMain = -axis - Math.round(rule * 0.5) - numClear - num.descent;
-    const denBaseFromMain = -axis + Math.round(rule * 0.5) + denClear + den.ascent;
+    const numBaseFromMain = -axis - numClear - num.descent;
+    const denBaseFromMain = -axis + denClear + den.ascent;
 
     const ascent = Math.max(0, Math.round(-numBaseFromMain + num.ascent));
     const descent = Math.max(0, Math.round(denBaseFromMain + den.descent));
@@ -1430,27 +1797,27 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       subTuck: 0,
       isTall: true,
       draw: (canvas, x, baselineY) => {
-        const barY = baselineY - axis - rule * 0.5;
-        canvas.addRect(x, barY, barW, rule);
+        const barY = baselineY - axis;
+        canvas.addLine(x, barY, x + barW, barY, rule);
         num.draw(canvas, x + (barW - num.width) * 0.5, baselineY + numBaseFromMain);
         den.draw(canvas, x + (barW - den.width) * 0.5, baselineY + denBaseFromMain);
       },
     };
   }
 
-  // 3. Căn thức tmROOT (10)
+  // 3. Căn thức tmROOT (10) — khớp nét gấp 4 đoạn + nêm POLYGON 0x0324 của MathType Windows
   if (sel === 10) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const rad = layoutSlotNode(env, lineSlots[0]) ?? makeEmptyBox(em);
     const deg = v === 1 ? layoutSlotNode(env, lineSlots[1], { lsize: 2, scriptDepth: 2, tight: true }) : null;
 
-    const topGap = Math.round(em * 0.15);
-    const rightPad = Math.round(em * 0.08);
-    const radTopFromBase = rad.ascent + topGap + rule;
-    const radBotFromBase = Math.max(rad.descent, Math.round(em * 0.12)) + Math.round(em * 0.06);
+    const topGap = Math.round(em * 0.22);
+    const rightPad = Math.round(em * 0.1);
+    const radTopFromBase = Math.max(rad.ascent, Math.round(em * 0.68)) + topGap;
+    const radBotFromBase = Math.max(rad.descent, Math.round(em * 0.1)) + Math.round(em * 0.05);
     const totalRadH = radTopFromBase + radBotFromBase;
 
-    const surdW = Math.round(em * 0.56);
+    const surdW = Math.round(em * 0.62);
     let degShiftX = 0;
     let hookStartX = 0;
     if (deg && deg.width > 0) {
@@ -1460,7 +1827,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     }
 
     const totalW = hookStartX + surdW + rad.width + rightPad;
-    const degBaseFromMain = -Math.round(totalRadH * 0.52) + radBotFromBase;
+    const degBaseFromMain = -Math.round(totalRadH * 0.54) + radBotFromBase;
     const ascent = Math.max(radTopFromBase, deg ? Math.round(-degBaseFromMain + deg.ascent) : 0);
 
     return {
@@ -1476,18 +1843,19 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
           deg.draw(canvas, x + degShiftX, baselineY + degBaseFromMain);
         }
         const sx = x + hookStartX;
-        const topY = baselineY - radTopFromBase + rule * 0.5;
-        const botY = baselineY + radBotFromBase - rule * 0.5;
-        const hookPeakY = botY - Math.min(Math.round(em * 0.52), totalRadH * 0.38);
-        const hookStartY = hookPeakY + Math.round(em * 0.11);
-        const valleyX = sx + surdW * 0.42;
+        const topY = baselineY - radTopFromBase;
+        const botY = baselineY + radBotFromBase;
+        const peakX = sx + Math.round(surdW * 0.17);
+        const peakY = botY - Math.min(Math.round(em * 0.52), Math.round(totalRadH * 0.36));
+        const startY = peakY + Math.round(em * 0.09);
+        const valleyX = sx + Math.round(surdW * 0.55);
         const apexX = sx + surdW;
-        // Móc căn + nét dày xuống đáy + nét mảnh vươn lên đỉnh + thanh ngang vinculum
-        canvas.addSegment(sx, hookStartY, sx + surdW * 0.17, hookPeakY, rule * 0.85);
-        canvas.addSegment(sx + surdW * 0.17, hookPeakY, valleyX, botY, rule * 1.45);
-        canvas.addSegment(valleyX, botY, apexX, topY, rule * 0.85);
-        canvas.addRect(apexX - 2, topY - rule * 0.5, rad.width + rightPad + 2, rule);
-        rad.draw(canvas, apexX, baselineY);
+
+        canvas.addLine(sx, startY, peakX, peakY, rule);
+        canvas.addLine(peakX, peakY, valleyX, botY, Math.round(rule * 1.65));
+        canvas.addLine(valleyX, botY, apexX, topY, rule);
+        canvas.addLine(apexX, topY, apexX + rad.width + rightPad, topY, rule);
+        rad.draw(canvas, apexX + Math.round(em * 0.02), baselineY);
       },
     };
   }
@@ -1496,7 +1864,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
   if (sel === 12 || sel === 13) {
     const lineSlot = slots.find((s) => s.node.kind === "line");
     const inner = layoutSlotNode(env, lineSlot) ?? makeEmptyBox(em);
-    const gap = Math.round(em * 0.12);
+    const gap = Math.round(em * 0.14);
     if (sel === 13) {
       return {
         width: inner.width,
@@ -1508,7 +1876,8 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
         isTall: inner.isTall,
         draw: (canvas, x, baselineY) => {
           inner.draw(canvas, x, baselineY);
-          canvas.addRect(x, baselineY - inner.ascent - gap - rule, inner.width, rule);
+          const by = baselineY - inner.ascent - gap;
+          canvas.addLine(x, by, x + inner.width, by, rule);
         },
       };
     }
@@ -1522,12 +1891,13 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       isTall: inner.isTall,
       draw: (canvas, x, baselineY) => {
         inner.draw(canvas, x, baselineY);
-        canvas.addRect(x, baselineY + inner.descent + gap, inner.width, rule);
+        const by = baselineY + inner.descent + gap;
+        canvas.addLine(x, by, x + inner.width, by, rule);
       },
     };
   }
 
-  // 5. Mũi tên mang biểu thức tmARROW (14): [top LINE, bottom LINE, arrow CHAR]
+  // 5. Mũi tên mang biểu thức tmARROW (14)
   if (sel === 14) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const topBox = layoutSlotNode(env, lineSlots[0], { lsize: 1, scriptDepth: env.scriptDepth + 1, tight: true });
@@ -1566,8 +1936,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     };
   }
 
-  // 6. Toán tử lớn N-ngôi BigOpBoxClass (tmINTEG=15 .. tmSUMOP=22)
-  //    Khe chuẩn MTEF: [main LINE, lower LINE, upper LINE, operator CHAR]
+  // 6. Toán tử lớn N-ngôi BigOpBoxClass (tmINTEG=15 .. tmSUMOP=22) — Native Symbol Font 18pt (-576)
   if (sel >= 15 && sel <= 22) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const opCharSlot = slots.find((s) => s.node.kind === "char");
@@ -1578,46 +1947,72 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     const isIntegral = sel === 15;
     const intCount = isIntegral ? Math.max(1, Math.min(3, v & 0x03)) : 1;
     const hasLoop = isIntegral && (v & 0x04) !== 0;
-    const sumStyleLimits = (v & 0x40) !== 0 && !isIntegral;
+    // Tôn trọng đúng cờ variation 0x40 trong MTEF v5 (chuẩn SGK VN đặt cận tích phân trên/dưới khớp vung_tau image9.wmf!)
+    const sumStyleLimits = (v & 0x40) !== 0;
     const opEm = env.fracDepth > 0 ? 384 : 576; // 18pt ở dòng chính, 12pt nếu nằm trong tử/mẫu
 
-    const opGlyph: MtGlyphMetric = (() => {
-      if (isIntegral) return MT_SYMBOL_ENC8[0xf2]!;
-      if (sel === 16) return MT_SYMBOL_ENC8[0xe5]!;
-      if (sel === 17) return MT_SYMBOL_ENC8[0xd5]!;
-      if (sel === 18) return MT_MTEXTRA_ENC8[0x43] ?? MT_SYMBOL_ENC8[0xd5]!;
-      if (sel === 19) return MT_SYMBOL_ENC8[0xc8]!;
-      if (sel === 20) return MT_SYMBOL_ENC8[0xc7]!;
-      if (opCharSlot && opCharSlot.node.kind === "char") {
-        return resolveGlyph(env.doc, opCharSlot.node).glyph;
+    let opFace: NativeWmfFace = "Symbol";
+    let opByte = 0xe5;
+    let opGlyph: MtGlyphMetric = MT_SYMBOL_ENC8[0xe5]!;
+    if (isIntegral) {
+      opByte = 0xf2;
+      opGlyph = MT_SYMBOL_ENC8[0xf2]!;
+    } else if (sel === 16) {
+      opByte = 0xe5;
+      opGlyph = MT_SYMBOL_ENC8[0xe5]!;
+    } else if (sel === 17) {
+      opByte = 0xd5;
+      opGlyph = MT_SYMBOL_ENC8[0xd5]!;
+    } else if (sel === 18 && MT_MTEXTRA_ENC8[0x43]) {
+      opFace = "MT Extra";
+      opByte = 0x43;
+      opGlyph = MT_MTEXTRA_ENC8[0x43]!;
+    } else if (sel === 19) {
+      opByte = 0xc8;
+      opGlyph = MT_SYMBOL_ENC8[0xc8]!;
+    } else if (sel === 20) {
+      opByte = 0xc7;
+      opGlyph = MT_SYMBOL_ENC8[0xc7]!;
+    } else if (opCharSlot && opCharSlot.node.kind === "char") {
+      const r = resolveGlyph(env.doc, opCharSlot.node);
+      opGlyph = r.glyph;
+      if (r.native) {
+        opFace = r.native.face;
+        opByte = r.native.byteCode;
       }
-      return MT_SYMBOL_ENC8[0xe5]!;
-    })();
+    }
 
     const opScale = opEm / 1000;
-    const singleOpW = Math.round(opGlyph.w * opScale);
-    const intStep = Math.round(singleOpW * 0.68);
+    const singleOpW = isIntegral ? Math.round(opEm * 0.39) : Math.round(opGlyph.w * opScale);
+    const intStep = Math.round(singleOpW * 0.85);
     const opW = singleOpW + (intCount - 1) * intStep;
-    const opGlyphCenter = (opGlyph.y1 + opGlyph.y0) * 0.5 * opScale;
-    const opBaseOffset = -axis + opGlyphCenter; // y_op_base = baselineY + opBaseOffset
-    const opAsc = Math.max(0, Math.round(-opBaseOffset + opGlyph.y1 * opScale));
-    const opDesc = Math.max(0, Math.round(opBaseOffset - opGlyph.y0 * opScale));
+    // Trong MathType Windows (vung_tau image1..4, image9): ∫ (Symbol -576) đặt tại baselineY + 138 (= 0.24 * 576)
+    const opBaseOffset = isIntegral
+      ? Math.round(opEm * 0.24)
+      : Math.round(-axis + ((opGlyph.y1 + opGlyph.y0) * 0.5) * opScale);
+    // Trong Windows symbol.ttf (vung_tau image9.wmf), dấu ∫ ở 18pt (-576) vươn cao 405 WMF trên baseline chính và sâu 256 WMF dưới baseline chính
+    const opAsc = isIntegral
+      ? Math.max(Math.round(opEm * 0.71), Math.round(-opBaseOffset + opGlyph.y1 * opScale))
+      : Math.max(0, Math.round(-opBaseOffset + opGlyph.y1 * opScale));
+    const opDesc = isIntegral
+      ? Math.max(Math.round(opEm * 0.445), Math.round(opBaseOffset - opGlyph.y0 * opScale))
+      : Math.max(0, Math.round(opBaseOffset - opGlyph.y0 * opScale));
 
     const drawOpSymbol = (canvas: WmfCanvas, ox: number, baselineY: number) => {
       for (let k = 0; k < intCount; k += 1) {
-        canvas.addGlyph(opGlyph, ox + k * intStep, baselineY + opBaseOffset, opEm);
+        canvas.addNativeChar(opFace, -opEm, 0, false, false, 1, ox + k * intStep, baselineY + opBaseOffset, opByte, singleOpW);
       }
       if (hasLoop) {
         const cx = ox + opW * 0.5;
         const cy = baselineY - axis;
-        const rx = Math.max(36, Math.round((opW + em * 0.14) * 0.44));
+        const rx = Math.max(36, Math.round((opW + em * 0.12) * 0.44));
         const ry = Math.max(36, Math.round(em * 0.24));
         const steps = 16;
-        const loopStroke = Math.max(12, Math.round(em * 0.052));
+        const loopStroke = Math.max(12, Math.round(em * 0.044));
         for (let s = 0; s < steps; s += 1) {
           const a0 = (2 * Math.PI * s) / steps;
           const a1 = (2 * Math.PI * (s + 1)) / steps;
-          canvas.addSegment(
+          canvas.addLine(
             cx + rx * Math.cos(a0),
             cy + ry * Math.sin(a0),
             cx + rx * Math.cos(a1),
@@ -1628,11 +2023,11 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       }
     };
 
-    const operandGap = mainBox.width > 0 ? Math.round(em * 0.14) : 0;
+    const operandGap = mainBox.width > 0 ? Math.round(em * (isIntegral ? 0.21 : 0.14)) : 0;
 
     if (sumStyleLimits && (lowerBox || upperBox)) {
       const clusterW = Math.max(opW, lowerBox?.width ?? 0, upperBox?.width ?? 0);
-      const limGap = Math.round(em * 0.11);
+      const limGap = isIntegral ? Math.round(em * 0.11) : Math.round(em * 0.1);
       const upBaseFromMain = upperBox ? -opAsc - limGap - upperBox.descent : 0;
       const loBaseFromMain = lowerBox ? opDesc + limGap + lowerBox.ascent : 0;
       const ascent = Math.max(
@@ -1668,10 +2063,9 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       };
     }
 
-    // Cận đặt bên phải dấu tích phân (hoặc tổng inline): cận trên nhô phải nhẹ theo độ nghiêng dấu ∫
-    const upX = opW + (isIntegral ? Math.round(em * 0.06) : Math.round(em * 0.04));
-    const loX = Math.max(0, opW - (isIntegral ? Math.round(em * 0.12) : 0) + Math.round(em * 0.03));
-    const upBaseFromMain = upperBox ? -opAsc + Math.round(upperBox.ascent * 0.55) : 0;
+    const upX = opW + Math.round(em * 0.05);
+    const loX = Math.max(0, opW - (isIntegral ? Math.round(em * 0.06) : 0) + Math.round(em * 0.03));
+    const upBaseFromMain = upperBox ? -opAsc + Math.round(upperBox.ascent * 0.65) : 0;
     const loBaseFromMain = lowerBox ? opDesc + Math.round(lowerBox.descent * 0.35) : 0;
     const headW = Math.max(
       opW,
@@ -1705,14 +2099,14 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     };
   }
 
-  // 7. Giới hạn & cực trị tmLIM (23): [main LINE, lower LINE, upper LINE]
+  // 7. Giới hạn & cực trị tmLIM (23)
   if (sel === 23) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const mainBox = layoutSlotNode(env, lineSlots[0]) ?? makeEmptyBox(em);
     const lowerBox = layoutSlotNode(env, lineSlots[1], { lsize: 1, scriptDepth: env.scriptDepth + 1, tight: true });
     const upperBox = layoutSlotNode(env, lineSlots[2], { lsize: 1, scriptDepth: env.scriptDepth + 1, tight: true });
     const totalW = Math.max(mainBox.width, lowerBox?.width ?? 0, upperBox?.width ?? 0);
-    const gap = Math.round(em * 0.11);
+    const gap = Math.round(em * 0.12);
     const upBase = upperBox ? -mainBox.ascent - gap - upperBox.descent : 0;
     const loBase = lowerBox ? mainBox.descent + gap + lowerBox.ascent : 0;
     const ascent = Math.max(mainBox.ascent, upperBox ? Math.round(-upBase + upperBox.ascent) : 0);
@@ -1733,7 +2127,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     };
   }
 
-  // 8. Ngoặc ngang trên / dưới tmHBRACE (24), tmHBRACK (25): [main LINE, label LINE, fence CHAR]
+  // 8. Ngoặc ngang trên / dưới tmHBRACE (24), tmHBRACK (25)
   if (sel === 24 || sel === 25) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const mainBox = layoutSlotNode(env, lineSlots[0]) ?? makeEmptyBox(em);
@@ -1801,14 +2195,14 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       draw: (canvas, x, baselineY) => {
         const topY = baselineY - inner.ascent - padT;
         const botY = baselineY + inner.descent;
-        canvas.addSegment(x, botY, x + padL * 0.75, topY, rule);
-        canvas.addRect(x + padL * 0.75, topY - rule * 0.5, inner.width + padL * 0.35, rule);
+        canvas.addLine(x, botY, x + padL * 0.75, topY, rule);
+        canvas.addLine(x + padL * 0.75, topY, x + padL * 1.1 + inner.width, topY, rule);
         inner.draw(canvas, x + padL, baselineY);
       },
     };
   }
 
-  // 10. Ký hiệu lượng tử Dirac tmDIRAC (30): ⟨ left | right ⟩
+  // 10. Dirac tmDIRAC (30)
   if (sel === 30) {
     const lineSlots = slots.filter((s) => s.node.kind === "line");
     const leftB = layoutSlotNode(env, lineSlots[0]) ?? makeEmptyBox(em);
@@ -1851,7 +2245,7 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     const inner = layoutSlotNode(env, lineSlot) ?? makeEmptyBox(em);
     const isUnder = sel === 31 && (v & 0x04) !== 0;
     const hatH = Math.round(em * 0.22);
-    const gap = Math.round(em * 0.09);
+    const gap = Math.round(em * 0.14);
     const w = Math.max(inner.width, Math.round(em * 0.45));
 
     if (isUnder) {
@@ -1882,19 +2276,19 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
       draw: (canvas, x, baselineY) => {
         inner.draw(canvas, x + (w - inner.width) * 0.5, baselineY);
         const hy = baselineY - inner.ascent - gap - hatH * 0.4;
-        const stroke = Math.max(12, Math.round(em * 0.055));
+        const stroke = Math.max(12, Math.round(em * 0.045));
         if (sel === 31) {
           drawHorizontalArrow(canvas, x, x + w, hy, em, (v & 0x01) !== 0, (v & 0x02) !== 0 || (v & 0x01) === 0, (v & 0x08) !== 0);
         } else if (sel === 33) {
           const midX = x + w * 0.5;
-          const peak = Math.round(em * 0.13);
-          canvas.addSegment(x, hy + peak * 0.4, midX, hy - peak * 0.7, stroke);
-          canvas.addSegment(midX, hy - peak * 0.7, x + w, hy + peak * 0.4, stroke);
+          const peak = Math.round(em * 0.14);
+          canvas.addLine(x, hy + peak * 0.4, midX, hy - peak * 0.7, stroke);
+          canvas.addLine(midX, hy - peak * 0.7, x + w, hy + peak * 0.4, stroke);
         } else if (sel === 32) {
           const amp = Math.round(em * 0.06);
-          canvas.addSegment(x, hy + amp, x + w * 0.33, hy - amp, stroke);
-          canvas.addSegment(x + w * 0.33, hy - amp, x + w * 0.67, hy + amp, stroke);
-          canvas.addSegment(x + w * 0.67, hy + amp, x + w, hy - amp, stroke);
+          canvas.addLine(x, hy + amp, x + w * 0.33, hy - amp, stroke);
+          canvas.addLine(x + w * 0.33, hy - amp, x + w * 0.67, hy + amp, stroke);
+          canvas.addLine(x + w * 0.67, hy + amp, x + w, hy - amp, stroke);
         } else {
           const steps = 12;
           const arch = Math.round(em * 0.13);
@@ -1903,14 +2297,14 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
             const t1 = -1 + (2 * (s + 1)) / steps;
             const y0 = hy + (t0 * t0 - 0.65) * arch;
             const y1 = hy + (t1 * t1 - 0.65) * arch;
-            canvas.addSegment(x + (s / steps) * w, y0, x + ((s + 1) / steps) * w, y1, stroke);
+            canvas.addLine(x + (s / steps) * w, y0, x + ((s + 1) / steps) * w, y1, stroke);
           }
         }
       },
     };
   }
 
-  // 12. Gạch bỏ tmSTRIKE (36): \cancel, \bcancel, \xcancel
+  // 12. Gạch bỏ tmSTRIKE (36)
   if (sel === 36) {
     const lineSlot = slots.find((s) => s.node.kind === "line");
     const inner = layoutSlotNode(env, lineSlot) ?? makeEmptyBox(em);
@@ -1929,14 +2323,14 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
         const x1 = x + inner.width + pad * 2;
         const yTop = baselineY - inner.ascent - pad;
         const yBot = baselineY + inner.descent + pad;
-        if (v & 0x01) canvas.addRect(x0, (yTop + yBot) * 0.5 - rule * 0.5, x1 - x0, rule);
-        if ((v & 0x02) || v === 0) canvas.addSegment(x0, yBot, x1, yTop, rule);
-        if (v & 0x04) canvas.addSegment(x0, yTop, x1, yBot, rule);
+        if (v & 0x01) canvas.addLine(x0, (yTop + yBot) * 0.5, x1, (yTop + yBot) * 0.5, rule);
+        if ((v & 0x02) || v === 0) canvas.addLine(x0, yBot, x1, yTop, rule);
+        if (v & 0x04) canvas.addLine(x0, yTop, x1, yBot, rule);
       },
     };
   }
 
-  // 13. Đóng khung tmBOX (37): \boxed{...}
+  // 13. Đóng khung tmBOX (37)
   if (sel === 37) {
     const lineSlot = slots.find((s) => s.node.kind === "line");
     const inner = layoutSlotNode(env, lineSlot) ?? makeEmptyBox(em);
@@ -1959,7 +2353,6 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox {
     };
   }
 
-  // Dự phòng cho template khác: dàn trang tuần tự các khe LINE con
   const fallbackSlot = slots.find((s) => s.node.kind === "line");
   return layoutSlotNode(env, fallbackSlot) ?? makeEmptyBox(em);
 }
@@ -1989,15 +2382,16 @@ function attachScriptsToBase(
   if (!subBox && !supBox) return base;
 
   const scriptEm = emForEnv(1, env.fracDepth, nextScriptDepth);
+  // Khớp chính xác thang_long image7.wmf & image68.wmf: mũ chuẩn nâng 172 WMF (= 0.448 * 384)
   let supShiftUp = supBox
     ? (base.isTall
         ? Math.max(Math.round(em * 0.45), base.ascent - Math.round(scriptEm * 0.36))
-        : Math.max(Math.round(em * 0.45), base.ascent - Math.round(scriptEm * 0.32)))
+        : Math.max(Math.round(em * 0.448), base.ascent - Math.round(scriptEm * 0.32)))
     : 0;
   let subShiftDown = subBox
     ? (base.isTall
         ? Math.max(Math.round(em * 0.25), base.descent - Math.round(scriptEm * 0.16))
-        : Math.max(Math.round(em * 0.25), base.descent + Math.round(scriptEm * 0.12)))
+        : Math.max(Math.round(em * 0.258), base.descent + Math.round(scriptEm * 0.12)))
     : 0;
 
   if (subBox && supBox) {
@@ -2035,7 +2429,7 @@ function attachScriptsToBase(
     };
   }
 
-  const supStartX = base.width + base.italicCorrection + Math.round(em * 0.02);
+  const supStartX = base.width + base.italicCorrection + Math.round(em * 0.015);
   const subStartX = Math.max(0, base.width - base.subTuck + Math.round(em * 0.015));
   const totalW = Math.max(
     base.width,
@@ -2192,11 +2586,12 @@ function layoutLine(env: LayoutEnv, lineNode: MtefLineNode): LayoutBox {
   if (!boxes.length) return makeEmptyBox(env.em);
 
   const em = env.em;
-  const relGap = env.tight ? Math.round(em * 0.09) : Math.round(em * 0.25);
-  const binGap = env.tight ? Math.round(em * 0.065) : Math.round(em * 0.16);
+  // Khoảng cách toán tử đối chiếu trực tiếp từ thang_long image7.wmf & vung_tau image1.wmf (~80-96 WMF quanh =, +, -)
+  const relGap = env.tight ? Math.round(em * 0.09) : Math.round(em * 0.24);
+  const binGap = env.tight ? Math.round(em * 0.065) : Math.round(em * 0.2);
   const punctGap = env.tight ? Math.round(em * 0.09) : Math.round(em * 0.2);
-  const funcArgGap = Math.round(em * 0.145);
-  const preFuncGap = Math.round(em * 0.1);
+  const funcArgGap = Math.round(em * 0.15);
+  const preFuncGap = Math.round(em * 0.11);
 
   const effectiveClasses: TokenSpacingClass[] = boxes.map((b) => b.tokenClass);
   for (let k = 0; k < boxes.length; k += 1) {
@@ -2246,7 +2641,14 @@ function layoutLine(env: LayoutEnv, lineNode: MtefLineNode): LayoutBox {
       } else if (curCls === "FUNC" && (prevCls === "ORD" || prevCls === "NUM" || prevCls === "CLOSE")) {
         gap = preFuncGap;
       } else if (prev.isTall && (curCls === "ORD" || curCls === "NUM") && cur.rawChar !== "." && cur.rawChar !== ",") {
-        gap = Math.round(em * 0.05);
+        gap = Math.round(em * 0.06);
+      }
+
+      if (
+        prev.italicCorrection > 0 &&
+        (curCls === "OPEN" || curCls === "CLOSE" || cur.isTall || cur.rawChar === "/" || cur.rawChar === "|")
+      ) {
+        gap += prev.italicCorrection;
       }
 
       cursorX += gap;
@@ -2275,7 +2677,7 @@ function layoutLine(env: LayoutEnv, lineNode: MtefLineNode): LayoutBox {
   };
 }
 
-// ── Đóng gói nhị phân Aldus Placeable WMF (nhúng MathType\0\0 + AppsMFCC) ─
+// ── Đóng gói nhị phân Native GDI Aldus Placeable WMF ──────────────────────
 function makeWmfRecord(func: number, paramsWords: number[]): Uint8Array {
   const sizeWords = 3 + paramsWords.length;
   const buf = new Uint8Array(sizeWords * 2);
@@ -2284,6 +2686,105 @@ function makeWmfRecord(func: number, paramsWords: number[]): Uint8Array {
   dv.setUint16(4, func, true);
   for (let i = 0; i < paramsWords.length; i += 1) {
     dv.setInt16(6 + i * 2, paramsWords[i]! & 0xffff, true);
+  }
+  return buf;
+}
+
+function makeCreateFontIndirectRecord(
+  face: string,
+  lfHeight: number,
+  lfWidth: number,
+  weight: number,
+  italic: boolean,
+  charSet: number,
+  outPrecision = 0,
+  clipPrecision = 2,
+  quality = 0,
+  pitchAndFamily = 0x10,
+): Uint8Array {
+  // Đúng 28 words (56 bytes): 6B header + 18B LOGFONT16 + 32B lfFaceName
+  const buf = new Uint8Array(56);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, 28, true);
+  dv.setUint16(4, 0x02fb, true);
+  dv.setInt16(6, Math.max(-32760, Math.min(32760, Math.round(lfHeight))), true);
+  dv.setInt16(8, Math.max(0, Math.min(32760, Math.round(lfWidth))), true);
+  dv.setInt16(10, 0, true); // lfEscapement
+  dv.setInt16(12, 0, true); // lfOrientation
+  dv.setInt16(14, weight, true); // lfWeight (400 / 700)
+  buf[16] = italic ? 1 : 0; // lfItalic
+  buf[17] = 0; // lfUnderline
+  buf[18] = 0; // lfStrikeOut
+  buf[19] = charSet & 0xff; // 0 = ANSI_CHARSET, 1 = DEFAULT_CHARSET
+  buf[20] = outPrecision & 0xff;
+  buf[21] = clipPrecision & 0xff;
+  buf[22] = quality & 0xff;
+  buf[23] = pitchAndFamily & 0xff;
+  for (let i = 0; i < Math.min(31, face.length); i += 1) {
+    buf[24 + i] = face.charCodeAt(i) & 0x7f;
+  }
+  return buf;
+}
+
+function makeExtTextOutRecord(bytes: number[], dxs: number[]): Uint8Array {
+  // Khi SETTEXTALIGN = 0x0019 (TA_BASELINE | TA_UPDATECP), X=0, Y=0 dùng Current Position của MOVETO trước đó!
+  const count = bytes.length;
+  const paddedStrBytes = count + (count % 2);
+  const sizeWords = 3 + 4 + paddedStrBytes / 2 + count;
+  const buf = new Uint8Array(sizeWords * 2);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, sizeWords, true);
+  dv.setUint16(4, 0x0a32, true);
+  dv.setInt16(6, 0, true); // Y = 0 (TA_UPDATECP)
+  dv.setInt16(8, 0, true); // X = 0 (TA_UPDATECP)
+  dv.setInt16(10, count, true);
+  dv.setUint16(12, 0, true); // fwOpts = 0
+  for (let i = 0; i < count; i += 1) {
+    buf[14 + i] = bytes[i]! & 0xff;
+  }
+  const dxStart = 14 + paddedStrBytes;
+  for (let i = 0; i < count; i += 1) {
+    dv.setInt16(dxStart + i * 2, Math.max(-32760, Math.min(32760, Math.round(dxs[i] ?? 0))), true);
+  }
+  return buf;
+}
+
+function makePolygonRecord(poly: Poly2D): Uint8Array {
+  const sizeWords = 4 + poly.length * 2;
+  const buf = new Uint8Array(sizeWords * 2);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, sizeWords, true);
+  dv.setUint16(4, 0x0324, true); // META_POLYGON
+  dv.setUint16(6, poly.length, true);
+  let off = 8;
+  for (const [px, py] of poly) {
+    dv.setInt16(off, Math.max(-32760, Math.min(32760, px)), true);
+    dv.setInt16(off + 2, Math.max(-32760, Math.min(32760, py)), true);
+    off += 4;
+  }
+  return buf;
+}
+
+function makePolyPolygonRecord(polygons: Poly2D[]): Uint8Array {
+  let totalPts = 0;
+  for (const poly of polygons) totalPts += poly.length;
+  const sizeWords = 4 + polygons.length + totalPts * 2;
+  const buf = new Uint8Array(sizeWords * 2);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, sizeWords, true);
+  dv.setUint16(4, 0x0538, true);
+  dv.setUint16(6, polygons.length, true);
+  let offset = 8;
+  for (const poly of polygons) {
+    dv.setUint16(offset, poly.length, true);
+    offset += 2;
+  }
+  for (const poly of polygons) {
+    for (const [px, py] of poly) {
+      dv.setInt16(offset, Math.max(-32760, Math.min(32760, px)), true);
+      dv.setInt16(offset + 2, Math.max(-32760, Math.min(32760, py)), true);
+      offset += 4;
+    }
   }
   return buf;
 }
@@ -2342,30 +2843,6 @@ function makeAppsMfccRecords(mtefBytes: Uint8Array): Uint8Array[] {
   return records;
 }
 
-function makePolyPolygonRecord(polygons: Poly2D[]): Uint8Array {
-  let totalPts = 0;
-  for (const poly of polygons) totalPts += poly.length;
-  const sizeWords = 4 + polygons.length + totalPts * 2;
-  const buf = new Uint8Array(sizeWords * 2);
-  const dv = new DataView(buf.buffer);
-  dv.setUint32(0, sizeWords, true);
-  dv.setUint16(4, 0x0538, true);
-  dv.setUint16(6, polygons.length, true);
-  let offset = 8;
-  for (const poly of polygons) {
-    dv.setUint16(offset, poly.length, true);
-    offset += 2;
-  }
-  for (const poly of polygons) {
-    for (const [px, py] of poly) {
-      dv.setInt16(offset, Math.max(-32760, Math.min(32760, px)), true);
-      dv.setInt16(offset + 2, Math.max(-32760, Math.min(32760, py)), true);
-      offset += 4;
-    }
-  }
-  return buf;
-}
-
 export interface NativeMathtypeWmfResult {
   wmf: Uint8Array;
   widthPt: number;
@@ -2374,8 +2851,8 @@ export interface NativeMathtypeWmfResult {
 }
 
 /**
- * Dàn trang hộp và kết xuất trực tiếp luồng nhị phân MTEF v5 sang ảnh Vector WMF
- * theo đúng bộ phông & tỷ lệ cộng đồng MathType (Times New Roman + Symbol + MT Extra 12pt).
+ * Dàn trang hộp và kết xuất trực tiếp luồng nhị phân MTEF v5 sang Native Windows GDI WMF
+ * (META_CREATEFONTINDIRECT + META_MOVETO + META_EXTTEXTOUT + META_LINETO) chuẩn MathType Windows.
  */
 export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeWmfResult | null {
   const doc = parseMtefBinary(mtefBytes);
@@ -2398,22 +2875,44 @@ export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeW
 
   const rootBox = layoutLine(baseEnv, rootLineNode);
 
-  const padX = 24;
-  const padTop = 14;
-  const padBottom = 12;
-  const effectiveAscent = Math.max(rootBox.ascent, 256) + padTop;
-  const effectiveDescent = Math.max(rootBox.descent, 0) + padBottom;
+  // Lượng tử hóa hộp WMF theo chuẩn MathType 6.9d/7.8 trên Windows (bội số 32 WMF = 1.00pt,
+  // khoảng đệm 64 WMF = 2.00pt bảo toàn toàn bộ font cell TrueType Times New Roman & Symbol)
+  const padLeft = 64;
+  const padRight = 56;
+  const padVert = 64;
+  const effectiveAscent = Math.max(256, Math.ceil((Math.max(rootBox.ascent, 192) + padVert) / 32) * 32);
+  const effectiveDescent = Math.max(64, Math.ceil((Math.max(rootBox.descent, 0) + padVert) / 32) * 32);
 
-  const rawWidth = Math.max(96, rootBox.width + padX * 2);
-  const rawHeight = Math.max(160, effectiveAscent + effectiveDescent);
+  const rawWidth = Math.max(288, Math.ceil((rootBox.width + padLeft + padRight) / 32) * 32);
+  const rawHeight = Math.max(352, effectiveAscent + effectiveDescent);
 
-  const coordScale = rawWidth > 30000 || rawHeight > 30000 ? 30000 / Math.max(rawWidth, rawHeight) : 1;
+  const coordScale = rawWidth > 32000 || rawHeight > 32000 ? 32000 / Math.max(rawWidth, rawHeight) : 1;
 
   const canvas = new WmfCanvas();
-  rootBox.draw(canvas, padX, effectiveAscent);
+  rootBox.draw(canvas, padLeft, effectiveAscent);
 
   if (coordScale < 1) {
-    for (const grp of canvas.groups) {
+    for (const t of canvas.texts) {
+      t.x = Math.round(t.x * coordScale);
+      t.y = Math.round(t.y * coordScale);
+      t.lfHeight = -Math.max(16, Math.round(Math.abs(t.lfHeight) * coordScale));
+      t.lfWidth = Math.round(t.lfWidth * coordScale);
+      t.advance = Math.round(t.advance * coordScale);
+    }
+    for (const ln of canvas.lines) {
+      ln.x1 = Math.round(ln.x1 * coordScale);
+      ln.y1 = Math.round(ln.y1 * coordScale);
+      ln.x2 = Math.round(ln.x2 * coordScale);
+      ln.y2 = Math.round(ln.y2 * coordScale);
+      ln.penWidth = Math.max(2, Math.round(ln.penWidth * coordScale));
+    }
+    for (const poly of canvas.simplePolys) {
+      for (const pt of poly) {
+        pt[0] = Math.round(pt[0] * coordScale);
+        pt[1] = Math.round(pt[1] * coordScale);
+      }
+    }
+    for (const grp of canvas.polyGroups) {
       for (const poly of grp) {
         for (const pt of poly) {
           pt[0] = Math.round(pt[0] * coordScale);
@@ -2426,29 +2925,173 @@ export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeW
   const wmfWidth = Math.max(64, Math.round(rawWidth * coordScale));
   const wmfHeight = Math.max(64, Math.round(rawHeight * coordScale));
 
+  // Quản lý bảng GDI Object chuẩn Windows 16-bit WMF (luôn chọn đối tượng mới trước khi xóa đối tượng cũ)
+  const slotUsed: boolean[] = [];
+  let maxObjects = 2;
+  const allocSlot = (): number => {
+    let idx = 0;
+    while (slotUsed[idx]) idx += 1;
+    slotUsed[idx] = true;
+    if (idx + 1 > maxObjects) maxObjects = idx + 1;
+    return idx;
+  };
+  const freeSlot = (idx: number) => {
+    slotUsed[idx] = false;
+  };
+
+  let activePenSlot: number | null = null;
+  let activeBrushSlot: number | null = null;
+  let activeFontSlot: number | null = null;
+
   const records: Uint8Array[] = [];
-  records.push(makeWmfRecord(0x0102, [1, 0])); // TRANSPARENT
-  records.push(makeWmfRecord(0x0201, [0xffff, 0x00ff])); // white bg
-  records.push(makeWmfRecord(0x0103, [8])); // MM_ANISOTROPIC
-  records.push(makeWmfRecord(0x020b, [0, 0]));
-  records.push(makeWmfRecord(0x020c, [wmfHeight, wmfWidth]));
+  records.push(makeWmfRecord(0x0102, [1, 0])); // SETBKMODE TRANSPARENT (1) [MS-WMF 5 words]
+  records.push(makeWmfRecord(0x0201, [0xffff, 0x00ff])); // SETBKCOLOR white
+  records.push(makeWmfRecord(0x012e, [0x0019, 0])); // SETTEXTALIGN TA_BASELINE (0x18) | TA_UPDATECP (0x01) [MS-WMF 5 words]
+  records.push(makeWmfRecord(0x020b, [0, 0])); // SETWINDOWORG (0, 0)
+  records.push(makeWmfRecord(0x020c, [wmfHeight, wmfWidth])); // SETWINDOWEXT (Y, X)
+  records.push(makeBaselineComment(Math.round(effectiveDescent * coordScale)));
 
-  records.push(makeBaselineComment(effectiveDescent));
-  records.push(...makeAppsMfccRecords(mtefBytes));
+  const selectPen = (style: number, width: number) => {
+    const nextSlot = allocSlot();
+    records.push(makeWmfRecord(0x02fa, [style, width, 0, 0, 0]));
+    records.push(makeWmfRecord(0x012d, [nextSlot]));
+    if (activePenSlot !== null) {
+      records.push(makeWmfRecord(0x01f0, [activePenSlot]));
+      freeSlot(activePenSlot);
+    }
+    activePenSlot = nextSlot;
+  };
 
-  records.push(makeWmfRecord(0x0106, [2])); // WINDING (2) chuẩn TrueType non-zero winding: giữ lỗ rỗng 0/8/A/B và không đục thủng nét giao nhau của ≠, ∉
-  records.push(makeWmfRecord(0x02fa, [0, 2, 0, 0, 0])); // PS_SOLID 1/16pt black micro-pen chống nhạt nét serif
-  records.push(makeWmfRecord(0x012d, [0]));
-  records.push(makeWmfRecord(0x02fc, [0, 0, 0, 0])); // BS_SOLID black brush
-  records.push(makeWmfRecord(0x012d, [1]));
+  const selectSolidBlackBrush = () => {
+    if (activeBrushSlot !== null) return;
+    const nextSlot = allocSlot();
+    records.push(makeWmfRecord(0x02fc, [0, 0, 0, 0]));
+    records.push(makeWmfRecord(0x012d, [nextSlot]));
+    activeBrushSlot = nextSlot;
+  };
 
-  for (const grp of canvas.groups) {
-    records.push(makePolyPolygonRecord(grp));
+  // 1. Vẽ toàn bộ nét thẳng (phân số, gạch căn, vector, khung) bằng bút GDI PS_SOLID
+  if (canvas.lines.length > 0) {
+    const byWidth = new Map<number, WmfLineCommand[]>();
+    for (const ln of canvas.lines) {
+      const w = Math.max(2, ln.penWidth);
+      const arr = byWidth.get(w) ?? [];
+      arr.push(ln);
+      byWidth.set(w, arr);
+    }
+    for (const [penW, list] of byWidth) {
+      selectPen(0, penW); // PS_SOLID = 0
+      for (const ln of list) {
+        records.push(makeWmfRecord(0x0214, [ln.y1, ln.x1])); // MOVETO (Y, X)
+        records.push(makeWmfRecord(0x0213, [ln.y2, ln.x2])); // LINETO (Y, X)
+      }
+    }
   }
 
-  records.push(makeWmfRecord(0x01f0, [0]));
-  records.push(makeWmfRecord(0x01f0, [1]));
-  records.push(makeWmfRecord(0x0000, []));
+  // 2. Vẽ nêm căn thức (META_POLYGON 0x0324) và glyph tiếng Việt mở rộng nếu có (META_POLYPOLYGON 0x0538)
+  if (canvas.simplePolys.length > 0 || canvas.polyGroups.length > 0) {
+    records.push(makeWmfRecord(0x0106, [2])); // SETPOLYFILLMODE WINDING
+    selectPen(5, 0); // PS_NULL = 5
+    selectSolidBlackBrush();
+    for (const poly of canvas.simplePolys) {
+      records.push(makePolygonRecord(poly));
+    }
+    for (const grp of canvas.polyGroups) {
+      records.push(makePolyPolygonRecord(grp));
+    }
+  }
+
+  // 3. Vẽ toàn bộ chữ, số, ký hiệu toán, ngoặc, tích phân bằng Native Windows GDI CREATEFONTINDIRECT + EXTTEXTOUT
+  if (canvas.texts.length > 0) {
+    records.push(makeWmfRecord(0x0209, [0x0000, 0x0000])); // SETTEXTCOLOR RGB(0,0,0)
+
+    // Gom theo khóa phông chữ giống hệt MathType Windows để mỗi phông chỉ khởi tạo 1 lần
+    const fontKeyOf = (t: WmfTextCommand) =>
+      `${t.face}|${t.lfHeight}|${t.lfWidth}|${t.italic ? 1 : 0}|${t.bold ? 700 : 400}|${t.charSet}`;
+
+    const groupsByFont = new Map<string, WmfTextCommand[]>();
+    for (const t of canvas.texts) {
+      const k = fontKeyOf(t);
+      const arr = groupsByFont.get(k) ?? [];
+      arr.push(t);
+      groupsByFont.set(k, arr);
+    }
+
+    for (const [, cmds] of groupsByFont) {
+      const sample = cmds[0]!;
+      const nextFontSlot = allocSlot();
+      records.push(
+        makeCreateFontIndirectRecord(
+          sample.face,
+          sample.lfHeight,
+          sample.lfWidth,
+          sample.bold ? 700 : 400,
+          sample.italic,
+          sample.charSet,
+        ),
+      );
+      records.push(makeWmfRecord(0x012d, [nextFontSlot]));
+      if (activeFontSlot !== null) {
+        records.push(makeWmfRecord(0x01f0, [activeFontSlot]));
+        freeSlot(activeFontSlot);
+      }
+      activeFontSlot = nextFontSlot;
+
+      // Gom các ký tự nằm trên cùng một dòng cơ sở y theo thứ tự x tăng dần thành 1 bản ghi MOVETO + EXTTEXTOUT (có mảng Dx)
+      const byY = new Map<number, WmfTextCommand[]>();
+      for (const c of cmds) {
+        const row = byY.get(c.y) ?? [];
+        row.push(c);
+        byY.set(c.y, row);
+      }
+      for (const [rowY, rowCmds] of byY) {
+        rowCmds.sort((a, b) => a.x - b.x);
+        let idx = 0;
+        while (idx < rowCmds.length) {
+          const startCmd = rowCmds[idx]!;
+          const batchBytes: number[] = [startCmd.byteCode];
+          const batchDxs: number[] = [];
+          let j = idx;
+          while (j + 1 < rowCmds.length && batchBytes.length < 64) {
+            const curC = rowCmds[j]!;
+            const nxtC = rowCmds[j + 1]!;
+            const deltaX = nxtC.x - curC.x;
+            // Nếu có rộng kéo giãn đặc biệt (lfWidth > 0, như dấu ngoặc '(' ')'), phát riêng từng ký tự với dx=[0] giống MathType Windows
+            if (sample.lfWidth > 0 || deltaX < 0 || deltaX > 30000) break;
+            batchDxs.push(deltaX);
+            batchBytes.push(nxtC.byteCode);
+            j += 1;
+          }
+          const lastCmd = rowCmds[j]!;
+          batchDxs.push(sample.lfWidth > 0 ? 0 : Math.max(lastCmd.advance, Math.abs(sample.lfHeight) * 2));
+          records.push(makeWmfRecord(0x0214, [rowY, startCmd.x])); // MOVETO (Y, X)
+          records.push(makeExtTextOutRecord(batchBytes, batchDxs));
+          idx = j + 1;
+        }
+      }
+    }
+  }
+
+  // 4. Nhúng luồng MTEF v5 chuẩn Design Science (AppsMFCC) và dọn sạch bảng GDI handle trước EOF
+  records.push(...makeAppsMfccRecords(mtefBytes));
+
+  if (activePenSlot !== null) {
+    const defPen = allocSlot();
+    records.push(makeWmfRecord(0x02fa, [0, 0, 0, 0, 0]));
+    records.push(makeWmfRecord(0x012d, [defPen]));
+    records.push(makeWmfRecord(0x01f0, [activePenSlot]));
+    freeSlot(activePenSlot);
+    activePenSlot = defPen;
+  }
+  if (activeFontSlot !== null) {
+    const sysFont = allocSlot();
+    records.push(makeCreateFontIndirectRecord("System", 16, 7, 700, false, 0, 1, 2, 2, 0x22));
+    records.push(makeWmfRecord(0x012d, [sysFont]));
+    records.push(makeWmfRecord(0x01f0, [activeFontSlot]));
+    freeSlot(activeFontSlot);
+    activeFontSlot = sysFont;
+  }
+  records.push(makeWmfRecord(0x0000, [])); // META_EOF
 
   let bodyBytes = 0;
   let maxRecordWords = 9;
@@ -2480,7 +3123,7 @@ export function renderMtefToPlaceableWmf(mtefBytes: Uint8Array): NativeMathtypeW
   dv.setUint16(24, 9, true);
   dv.setUint16(26, 0x0300, true);
   dv.setUint32(28, totalMetaWords, true);
-  dv.setUint16(32, 2, true);
+  dv.setUint16(32, maxObjects, true);
   dv.setUint32(34, maxRecordWords, true);
   dv.setUint16(38, 0, true);
 

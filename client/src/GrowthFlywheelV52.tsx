@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { isNativeApp } from "./nativeApp";
 import { toast } from "./Toast";
+import { InlineVideoCasioToggleButtonV53, SameLessonTrapReelSectionV53, SideBySideCasioPanelV53 } from "./UnifiedGrowthV53";
 
 type TargetKeyV52 = "tn" | "vact" | "hsca" | "sat" | "sgk";
 
@@ -585,6 +586,7 @@ export function PublicQuestionVideoSeoPageV52({
   const [paywallBlocked, setPaywallBlocked] = useState(false);
   const [pickedTwinIdx, setPickedTwinIdx] = useState<number | null>(null);
   const [duelBox, setDuelBox] = useState<{ code: string; zaloShareText: string } | null>(null);
+  const [sideCasioOpenV53, setSideCasioOpenV53] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -748,21 +750,38 @@ export function PublicQuestionVideoSeoPageV52({
               {detail.video?.title || `Hướng dẫn giải chi tiết câu #${detail.questionId}`}
             </h2>
           </div>
-          {!isUnlockedLearner ? (
-            <span style={{ fontSize: 12, background: "rgba(255,255,255,0.12)", padding: "4px 10px", borderRadius: 999 }}>
-              Miễn phí hôm nay: Đã dùng {Math.min(FREE_DAILY_VIDEO_CAP, watchedToday.length)}/{FREE_DAILY_VIDEO_CAP} Video
-            </span>
-          ) : null}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <InlineVideoCasioToggleButtonV53
+              active={sideCasioOpenV53}
+              onToggle={() => setSideCasioOpenV53((v) => !v)}
+              onNavigateGraphCalc={() => onNavigate("/may-tinh-do-thi")}
+            />
+            {!isUnlockedLearner ? (
+              <span style={{ fontSize: 12, background: "rgba(255,255,255,0.12)", padding: "4px 10px", borderRadius: 999 }}>
+                Miễn phí hôm nay: Đã dùng {Math.min(FREE_DAILY_VIDEO_CAP, watchedToday.length)}/{FREE_DAILY_VIDEO_CAP} Video
+              </span>
+            ) : null}
+          </div>
         </div>
 
         {detail.video && videoUnlockedHere ? (
-          <video
-            src={detail.video.streamUrl}
-            controls
-            controlsList="nodownload"
-            playsInline
-            style={{ width: "100%", maxHeight: 460, borderRadius: 14, background: "#000" }}
-          />
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: sideCasioOpenV53 ? "minmax(280px, 1.35fr) minmax(280px, 1fr)" : "1fr",
+              gap: 12,
+              alignItems: "start",
+            }}
+          >
+            <video
+              src={detail.video.streamUrl}
+              controls
+              controlsList="nodownload"
+              playsInline
+              style={{ width: "100%", maxHeight: 460, borderRadius: 14, background: "#000" }}
+            />
+            {sideCasioOpenV53 ? <SideBySideCasioPanelV53 /> : null}
+          </div>
         ) : paywallBlocked && !nativeStoreSafe ? (
           <div
             style={{
@@ -1018,6 +1037,13 @@ export function PublicQuestionVideoSeoPageV52({
           ) : null}
         </section>
       ) : null}
+
+      {/* V5.3 B4: Chuỗi lướt nhanh 5 câu bẫy cùng bài (Trap Reel giữ chân người học) */}
+      <SameLessonTrapReelSectionV53
+        questionId={Number(detail.questionId)}
+        lesson={String(detail.lesson || "Chuyên đề Toán")}
+        onNavigate={onNavigate}
+      />
 
       {/* Mạng lưới liên kết nội bộ SEO: 4 Câu hỏi cùng chuyên đề có Video */}
       {Array.isArray(detail.relatedQuestions) && detail.relatedQuestions.length > 0 ? (

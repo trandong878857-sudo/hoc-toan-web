@@ -255,8 +255,8 @@ export const DEFAULT_EMAIL_CONFIG_V36: EmailConfigRowV36 = {
 // ============================================================================
 // PHẦN A: TƯỜNG LỬA CHỐNG XÂM NHẬP, CHUẨN HÓA ALIAS SEO 301 & CHỐNG SOFT-404
 // ============================================================================
-const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
-const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/cau-hoi/", "/chinh-sach/", "/digital-sat/", "/e/", "/embed/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thach-dau/", "/thanh-toan/", "/thi/"];
+const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/may-tinh-do-thi", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
+const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/bao-cao-phu-huynh/", "/cau-hoi/", "/chinh-sach/", "/digital-sat/", "/e/", "/embed/", "/ghep-doi/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thach-dau/", "/thanh-toan/", "/thi/"];
 
 const SEO_301_ALIASES: Record<string, string> = {
   "/index.html": "/",
@@ -273,6 +273,9 @@ const SEO_301_ALIASES: Record<string, string> = {
   "/bam-may": "/luyen-bam-may",
   "/may-tinh": "/luyen-bam-may",
   "/may-tinh-casio": "/luyen-bam-may",
+  "/may-tinh-sat": "/may-tinh-do-thi",
+  "/do-thi": "/may-tinh-do-thi",
+  "/graphing-calculator": "/may-tinh-do-thi",
   "/chinh-sach": "/chinh-sach/dieu-khoan-giao-dich",
   "/dieu-khoan": "/chinh-sach/dieu-khoan-giao-dich",
   "/bao-mat": "/chinh-sach/bao-ve-du-lieu-ca-nhan",

@@ -102,11 +102,14 @@ describe("W-DOCX-01..05: Sửa lỗi Trộn đề Word (de-ma-836-dap-an.docx) &
     expect(parts.documentXml).toContain("Chọn A.");
     expect(parts.documentXml).not.toContain("Chọn D.");
 
-    // Công thức phẳng "x = 2" có độ hụt baseline < 1.0pt (trước đây bị đội giả tới 3.0pt = val="-6")
+    // Công thức phẳng "x = 2" khớp chuẩn Native Windows GDI MathType (thang_long image14.wmf: height=14pt, baselinePt=3.0pt, val="-6", CREATEFONTINDIRECT + EXTTEXTOUT)
     const firstWmf = Buffer.from(parts.mediaParts[0]!.dataBase64, "base64");
     const extracted0 = extractMtefFromWmf(new Uint8Array(firstWmf))!;
     expect(extracted0).not.toBeNull();
-    expect(extracted0.baselinePt).toBeLessThan(1.0);
+    expect(extracted0.baselinePt).toBeGreaterThanOrEqual(2.0);
+    expect(extracted0.baselinePt).toBeLessThanOrEqual(3.5);
+    expect(firstWmf.includes(Buffer.from("Times New Roman"))).toBe(true);
+    expect(firstWmf.includes(Buffer.from("Symbol"))).toBe(true);
 
     // W-DOCX-01c: Bảng đáp án nhanh Phần II không được biến 'd) Sai' thành 'Đúng'
     const tfParts = builder.buildDocument(

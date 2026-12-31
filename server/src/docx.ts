@@ -462,6 +462,16 @@ export interface ProvidedTikzImage {
   dataBase64: string;
   widthPx: number;
   heightPx: number;
+  dpi?: number;
+}
+
+export interface WordQrVideoHeaderMeta {
+  code: string;
+  shortUrl: string;
+  unlockLabel: string;
+  qrPngBase64: string;
+  widthPx?: number;
+  heightPx?: number;
 }
 
 export interface WordFormulaPreview {
@@ -503,14 +513,21 @@ export function tikzPlaceholderParagraph(): string {
   return `<w:p><w:pPr>${border}<w:spacing w:before="120" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="666666"/></w:rPr><w:t>[Chưa có hình]</w:t></w:r></w:p>`;
 }
 
-export function emuFitSize(widthPx: number, heightPx: number): { cx: number; cy: number } {
-  const maxCx = 4381200;
+export function emuFitSize(widthPx: number, heightPx: number, dpi?: number): { cx: number; cy: number } {
+  const maxCx = 4572000; // 12.7 cm
+  const maxCy = 3240000; // 9.0 cm
   if (widthPx > 0 && heightPx > 0) {
-    const nativeCx = widthPx * 9525;
-    const scale = Math.min(1, maxCx / nativeCx);
-    return { cx: Math.max(9525, Math.round(nativeCx * scale)), cy: Math.max(9525, Math.round(heightPx * 9525 * scale)) };
+    const effDpi = dpi && dpi > 0 ? dpi : 96;
+    const emuPerPx = 914400 / effDpi;
+    const nativeCx = widthPx * emuPerPx;
+    const nativeCy = heightPx * emuPerPx;
+    const scale = Math.min(1, maxCx / nativeCx, maxCy / nativeCy);
+    return {
+      cx: Math.max(9525, Math.round(nativeCx * scale)),
+      cy: Math.max(9525, Math.round(heightPx * emuPerPx * scale)),
+    };
   }
-  return { cx: maxCx, cy: Math.round(maxCx * 0.66) };
+  return { cx: 4381200, cy: Math.round(4381200 * 0.66) };
 }
 
 export function wordImageMissingNote(alt: string): string {
@@ -653,6 +670,7 @@ export interface WordDocumentMeta {
   schoolYear?: string;
   subjectLabel?: string;
   headerOnlyAnswerSheet?: boolean;
+  qrVideoHeader?: WordQrVideoHeaderMeta;
 }
 
 export function defaultSchoolYear(now = new Date()): string {
@@ -700,7 +718,11 @@ export function formatSubjectGradeLine(grade?: string, subjectLabel?: string): s
   return "Môn: TOÁN";
 }
 
-function buildExamHeaderTablesXml(meta: WordDocumentMeta): string {
+function buildInlinePngDrawingXml(relId: string, docPrId: number, name: string, cx: number, cy: number): string {
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${docPrId}" name="${name}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+}
+
+function buildExamHeaderTablesXml(meta: WordDocumentMeta, qrRelId?: string): string {
   const leftW = Math.round(CONTENT_WIDTH_TWIPS * 0.46);
   const rightW = CONTENT_WIDTH_TWIPS - leftW;
   const noBorders = `<w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>`;
@@ -709,7 +731,7 @@ function buildExamHeaderTablesXml(meta: WordDocumentMeta): string {
   const leftParas = [
     paragraph(textRun(formatProvinceHeaderLine(meta.province), { sizeHalfPt: 22 }), { align: "center", after: 20 }),
     paragraph(textRun(formatSchoolHeaderLine(meta.school), { bold: true, sizeHalfPt: 22 }), { align: "center", after: 20 }),
-    paragraph(textRun("----- 📖 -----", { sizeHalfPt: 20 }), { align: "center", after: 20 }),
+    paragraph(textRun("------------------", { sizeHalfPt: 22 }), { align: "center", after: 20 }),
   ].join("");
 
   const numPagesField =
@@ -727,10 +749,25 @@ function buildExamHeaderTablesXml(meta: WordDocumentMeta): string {
 
   const headerTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}${cellMar}</w:tblPr><w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${leftParas}</w:tc><w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${rightParas}</w:tc></w:tr></w:tbl>`;
 
-  const codeBoxW = Math.round(CONTENT_WIDTH_TWIPS * 0.22);
-  const nameColW = CONTENT_WIDTH_TWIPS - codeBoxW;
   const codeBoxBorders = `<w:tcBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>`;
-  const infoTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${nameColW}"/><w:gridCol w:w="${codeBoxW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${nameColW}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun("Họ và tên học sinh: ........................................................", { sizeHalfPt: 22 }), { after: 0 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${codeBoxW}" w:type="dxa"/>${codeBoxBorders}<w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun(`Mã đề: ${meta.versionCode}`, { bold: true, sizeHalfPt: 23 }), { align: "center", after: 0 })}</w:tc></w:tr></w:tbl>`;
+  let infoTbl: string;
+  if (meta.qrVideoHeader && qrRelId) {
+    const qrColW = Math.round(CONTENT_WIDTH_TWIPS * 0.25);
+    const codeBoxW = Math.round(CONTENT_WIDTH_TWIPS * 0.19);
+    const nameColW = CONTENT_WIDTH_TWIPS - codeBoxW - qrColW;
+    const qrSizeEmu = 571500; // 1.59 cm vuông gọn sắc nét
+    const qrCellContent = [
+      paragraph(buildInlinePngDrawingXml(qrRelId, 8999, "qrVideoHeader", qrSizeEmu, qrSizeEmu), { align: "center", after: 10 }),
+      paragraph(textRun(meta.qrVideoHeader.shortUrl, { bold: true, sizeHalfPt: 16 }), { align: "center", after: 6 }),
+      paragraph(textRun(meta.qrVideoHeader.unlockLabel, { italic: true, sizeHalfPt: 15, color: "334155" }), { align: "center", after: 0 }),
+    ].join("");
+    const qrBorders = `<w:tcBorders><w:top w:val="dashed" w:sz="4" w:space="0" w:color="475569"/><w:left w:val="dashed" w:sz="4" w:space="0" w:color="475569"/><w:bottom w:val="dashed" w:sz="4" w:space="0" w:color="475569"/><w:right w:val="dashed" w:sz="4" w:space="0" w:color="475569"/></w:tcBorders>`;
+    infoTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${nameColW}"/><w:gridCol w:w="${codeBoxW}"/><w:gridCol w:w="${qrColW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${nameColW}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun("Họ và tên: ...........................................", { sizeHalfPt: 22 }), { after: 20 })}${paragraph(textRun("Số báo danh / Lớp: .............................", { sizeHalfPt: 21 }), { after: 0 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${codeBoxW}" w:type="dxa"/>${codeBoxBorders}<w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun(`Mã đề: ${meta.versionCode}`, { bold: true, sizeHalfPt: 23 }), { align: "center", after: 0 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${qrColW}" w:type="dxa"/>${qrBorders}<w:vAlign w:val="center"/></w:tcPr>${qrCellContent}</w:tc></w:tr></w:tbl>`;
+  } else {
+    const codeBoxW = Math.round(CONTENT_WIDTH_TWIPS * 0.22);
+    const nameColW = CONTENT_WIDTH_TWIPS - codeBoxW;
+    infoTbl = `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${nameColW}"/><w:gridCol w:w="${codeBoxW}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${nameColW}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun("Họ và tên học sinh: ........................................................", { sizeHalfPt: 22 }), { after: 0 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${codeBoxW}" w:type="dxa"/>${codeBoxBorders}<w:vAlign w:val="center"/></w:tcPr>${paragraph(textRun(`Mã đề: ${meta.versionCode}`, { bold: true, sizeHalfPt: 23 }), { align: "center", after: 0 })}</w:tc></w:tr></w:tbl>`;
+  }
 
   return `${headerTbl}${paragraph("", { before: 40, after: 40 })}${infoTbl}${paragraph("", { after: 80 })}`;
 }
@@ -1044,7 +1081,7 @@ export class ExamWordBuilder {
       this.mediaParts.push({ name, dataBase64: provided.dataBase64 });
       this.providedTargets.set(token, `media/${token}.png`);
       this.tikzProvidedCount += 1;
-      const { cx, cy } = emuFitSize(provided.widthPx, provided.heightPx);
+      const { cx, cy } = emuFitSize(provided.widthPx, provided.heightPx, provided.dpi);
       return this.drawingParagraph(token).split(`W${token}`).join(String(cx)).split(`H${token}`).join(String(cy));
     }
     const svg = tikzToSvg(code);
@@ -1165,10 +1202,17 @@ export class ExamWordBuilder {
         }
       }
     } else {
-      body.push(buildExamHeaderTablesXml(meta));
+      let qrRelId: string | undefined;
+      if (meta.qrVideoHeader?.qrPngBase64) {
+        const qrToken = "qrvidhdr0";
+        this.mediaParts.push({ name: `word/media/${qrToken}.png`, dataBase64: meta.qrVideoHeader.qrPngBase64 });
+        this.providedTargets.set(qrToken, `media/${qrToken}.png`);
+        qrRelId = `rId${qrToken}`;
+      }
+      body.push(buildExamHeaderTablesXml(meta, qrRelId));
 
       for (const section of sections) {
-        body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 27 }), { before: 200, after: 100 }));
+        body.push(paragraph(textRun(section.title, { bold: true, sizeHalfPt: 24 }), { before: 160, after: 80 }));
         section.rows.forEach((row, index) => {
           body.push(...this.questionBlocks(row, index));
         });

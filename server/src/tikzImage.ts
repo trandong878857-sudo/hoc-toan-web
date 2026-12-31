@@ -1,20 +1,19 @@
-// Anh TikZ bien dich phia may chu: dung tai lieu standalone tu ma TikZ
-// goc, dat ten file theo ham bam noi dung de khong bao gio nham anh.
-// Ma TikZ goc trong DB moi la goc that; anh chi la cache dan xuat.
+// Ảnh TikZ biên dịch phía máy chủ: dựng tài liệu LaTeX tự thích ứng
+// (ưu tiên standalone.cls, tự động chuyển sang article.cls khổ rộng pagestyle{empty}
+// kết hợp cắt viền trắng chuẩn pixel trong tikzCompile.ts khi máy chủ thiếu gói standalone/vietnam).
 import { createHash } from "node:crypto";
 
-/** Doi pipeline render thi tang so nay de moi hinh ve lai tu dau. */
-export const TIKZ_RENDER_VERSION = "tikz-v2";
+/** Đổi pipeline render thì tăng số này để mọi hình vẽ lại từ đầu. */
+export const TIKZ_RENDER_VERSION = "tikz-v3";
 
-/** Thu vien TikZ dung trong preamble cua de (EXAM_TEX_PREAMBLE) — hinh
- *  nao cung nap du bo nay de khop ban in PDF. */
+/** Thư viện TikZ dùng trong preamble của đề (EXAM_TEX_PREAMBLE) — hình
+ *  nào cũng nạp đủ bộ này để khớp bản in PDF. */
 export const TIKZ_LIBRARIES =
   "calc,arrows.meta,patterns,decorations.pathmorphing,decorations.markings,decorations.pathreplacing,decorations.text,shapes.geometric,positioning,fit,backgrounds,angles,quotes,intersections,matrix";
 
-/** Lenh TeX nguy hiem khi bien dich ma do nguoi dung gui: doc/ghi file
- *  hoac chay lenh ngoai. -no-shell-escape da chan \write18, nhung chan
- *  them o day de ma doc khong doc duoc file tren may chu roi in ra anh
- *  (vd \input{.../owner.json} de lay hash mat khau). */
+/** Lệnh TeX nguy hiểm khi biên dịch mã do người dùng gửi: đọc/ghi file
+ *  hoặc chạy lệnh ngoài. -no-shell-escape đã chặn \write18, nhưng chặn
+ *  thêm ở đây để mã độc không đọc được file trên máy chủ rồi in ra ảnh. */
 const FORBIDDEN_TIKZ =
   /\\(input|include|includeonly|openin|openout|read|write|immediate|catcode|csname|endinput|usepackage|documentclass|InputIfFileExists|lstinputlisting|verbatiminput)(?![A-Za-z])|\\begin\{document\}|\\end\{document\}/i;
 
@@ -22,30 +21,35 @@ export function isSafeTikzCode(code: string): boolean {
   return !FORBIDDEN_TIKZ.test(code);
 }
 
-/** Dung tai lieu LaTeX standalone day du tu mot khoi \begin{tikzpicture}
- *  ... \end{tikzpicture}. Nap san xcolor, pgfplots (compat=1.18), mathrsfs
- *  va tu nap tkz-tab / tkz-euclide khi ma dung lenh \tkz... */
+/** Dựng tài liệu LaTeX đầy đủ từ một khối \begin{tikzpicture}...\end{tikzpicture}.
+ *  Tự thích ứng cả trên môi trường TeX Live đầy đủ lẫn TeX Live rút gọn trong Docker/Debian
+ *  (không phụ thuộc cứng vào standalone.cls hay vietnam.sty). */
 export function buildTikzFigureTex(code: string): string {
   const usesTkzTab = /\\tkzTab/i.test(code);
   const usesTkzEuclide = /\\tkz(?!Tab)[A-Za-z]/.test(code);
+  const uses3dPlot = /\\tdplot/i.test(code);
   const extra = [
-    usesTkzTab || (!usesTkzEuclide && /\\tkz[A-Za-z]/.test(code)) ? "\\usepackage{tkz-tab}" : "",
-    usesTkzEuclide ? "\\usepackage{tkz-euclide}" : "",
+    usesTkzTab || (!usesTkzEuclide && /\\tkz[A-Za-z]/.test(code))
+      ? "\\IfFileExists{tkz-tab.sty}{\\usepackage{tkz-tab}}{}"
+      : "",
+    usesTkzEuclide ? "\\IfFileExists{tkz-euclide.sty}{\\usepackage{tkz-euclide}}{}" : "",
+    uses3dPlot ? "\\IfFileExists{tikz-3dplot.sty}{\\usepackage{tikz-3dplot}}{}" : "",
   ]
     .filter(Boolean)
     .join("\n");
+
   return [
-    "\\documentclass[tikz,border=4pt]{standalone}",
-    "\\usepackage[utf8]{vietnam}",
-    "\\usepackage{amsmath,amssymb}",
-    "\\usepackage{mathrsfs}",
+    "\\IfFileExists{standalone.cls}{\\documentclass[tikz,border=4pt]{standalone}}{\\documentclass[12pt]{article}\\usepackage[paperwidth=24cm,paperheight=24cm,margin=0.4cm]{geometry}\\pagestyle{empty}}",
+    "\\IfFileExists{vietnam.sty}{\\usepackage[utf8]{vietnam}}{\\usepackage[utf8]{inputenc}\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{\\usepackage[T1]{fontenc}}}",
+    "\\usepackage{amsmath,amssymb,amsfonts}",
+    "\\IfFileExists{mathrsfs.sty}{\\usepackage{mathrsfs}}{}",
     "\\usepackage{xcolor}",
     "\\usepackage{tikz}",
-    "\\usepackage{pgfplots}",
-    "\\pgfplotsset{compat=1.18}",
+    "\\IfFileExists{pgfplots.sty}{\\usepackage{pgfplots}\\pgfplotsset{compat=1.18}}{}",
     `\\usetikzlibrary{${TIKZ_LIBRARIES}}`,
     extra,
     "\\begin{document}",
+    "\\noindent",
     code.trim(),
     "\\end{document}",
     "",
@@ -54,13 +58,10 @@ export function buildTikzFigureTex(code: string): string {
     .join("\n");
 }
 
-/** Key blob cho anh cua mot ma TikZ: tikz/<sha256(v1 + ma)>.png — cung
- *  ma thi cung file (khong trung lap), khac ma thi khac file (khong
- *  nham). Ma da trim truoc khi bam de khoang trang thua khong tao file
- *  moi. */
+/** Key blob cho ảnh của một mã TikZ: tikz/<sha256(version + mã)>.png. */
 export function tikzImageKey(code: string): string {
   const hash = createHash("sha256")
-    .update(`${TIKZ_RENDER_VERSION}\n${code}`)
+    .update(`${TIKZ_RENDER_VERSION}\n${code.trim()}`)
     .digest("hex");
   return `tikz/${hash}.png`;
 }

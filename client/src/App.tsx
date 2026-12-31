@@ -140,6 +140,22 @@ const PublicClassmateDuelPageV52 = lazyWithChunkRecovery(
   () => import("./GrowthFlywheelV52").then((m) => ({ default: m.PublicClassmateDuelPageV52 })),
   "Phòng thách đấu tốc độ",
 );
+const PublicBluebookGraphingCalcPageV53 = lazyWithChunkRecovery(
+  () => import("./UnifiedGrowthV53").then((m) => ({ default: m.PublicBluebookGraphingCalcPageV53 })),
+  "Máy tính đồ thị Digital SAT Bluebook",
+);
+const PublicTeacherExamQrUnlockPageV53 = lazyWithChunkRecovery(
+  () => import("./UnifiedGrowthV53").then((m) => ({ default: m.PublicTeacherExamQrUnlockPageV53 })),
+  "Phiếu QR Đáp án & Video giải hẹn giờ",
+);
+const PublicDuoSplitPayMatchPageV53 = lazyWithChunkRecovery(
+  () => import("./UnifiedGrowthV53").then((m) => ({ default: m.PublicDuoSplitPayMatchPageV53 })),
+  "Ghép Gói Đôi bạn cùng lớp 24h",
+);
+const PublicParentDiagnosticReportPageV53 = lazyWithChunkRecovery(
+  () => import("./UnifiedGrowthV53").then((m) => ({ default: m.PublicParentDiagnosticReportPageV53 })),
+  "Phiếu Báo cáo Năng lực gửi Phụ huynh",
+);
 const SharedFrameView = lazyWithChunkRecovery(
   () => import("./SharedFrameView").then((m) => ({ default: m.SharedFrameView })),
   "Khung nội dung chia sẻ",
@@ -7754,6 +7770,126 @@ export function App() {
             <PublicQuestionVideoSeoPageV52
               slug={publicQuestionSeoMatchV52[1]}
               isUnlockedLearner={Boolean(studentSession || studentCode || workspace.data?.isOwner || workspace.data?.teacher)}
+              onNavigate={navigatePublicRoute}
+            />
+          </LazySlot>
+        </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
+  if (cleanPublicRoute === "/may-tinh-do-thi") {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLibrary={() => {
+            navigatePublicRoute("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+          studentSession={studentSession}
+          studentCode={studentCode}
+          onGoStudentPortal={() => navigatePublicRoute("/hoc/tren-lop")}
+          onStudentLogout={onStudentLogout}
+        />
+        <div className="page-wrap">
+          <LazySlot>
+            <PublicBluebookGraphingCalcPageV53 onNavigate={navigatePublicRoute} />
+          </LazySlot>
+        </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
+  const publicExamQrMatchV53 = /^\/s\/([A-Za-z0-9_-]{4,24})$/i.exec(cleanPublicRoute);
+  if (publicExamQrMatchV53?.[1]) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLibrary={() => {
+            navigatePublicRoute("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+          studentSession={studentSession}
+          studentCode={studentCode}
+          onGoStudentPortal={() => navigatePublicRoute("/hoc/tren-lop")}
+          onStudentLogout={onStudentLogout}
+        />
+        <div className="page-wrap">
+          <LazySlot>
+            <PublicTeacherExamQrUnlockPageV53
+              code={publicExamQrMatchV53[1].toUpperCase()}
+              onNavigate={navigatePublicRoute}
+            />
+          </LazySlot>
+        </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
+  const publicDuoMatchV53 = /^\/ghep-doi\/([A-Za-z0-9_-]{4,20})$/i.exec(cleanPublicRoute);
+  if (publicDuoMatchV53?.[1]) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLibrary={() => {
+            navigatePublicRoute("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+          studentSession={studentSession}
+          studentCode={studentCode}
+          onGoStudentPortal={() => navigatePublicRoute("/hoc/tren-lop")}
+          onStudentLogout={onStudentLogout}
+        />
+        <div className="page-wrap">
+          <LazySlot>
+            <PublicDuoSplitPayMatchPageV53
+              code={publicDuoMatchV53[1].toUpperCase()}
+              onNavigate={navigatePublicRoute}
+            />
+          </LazySlot>
+        </div>
+        <CasioDrawer />
+        <SiteFooter />
+      </div>
+    );
+  }
+  const publicParentReportMatchV53 = /^\/bao-cao-phu-huynh\/([A-Za-z0-9_-]{4,24})$/i.exec(cleanPublicRoute);
+  if (publicParentReportMatchV53?.[1]) {
+    return (
+      <div className="app-shell">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PublicHeader
+          onHome={() => navigatePublicRoute("/")}
+          onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
+          onLibrary={() => {
+            navigatePublicRoute("/?library=1");
+            return true;
+          }}
+          onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
+          studentSession={studentSession}
+          studentCode={studentCode}
+          onGoStudentPortal={() => navigatePublicRoute("/hoc/tren-lop")}
+          onStudentLogout={onStudentLogout}
+        />
+        <div className="page-wrap">
+          <LazySlot>
+            <PublicParentDiagnosticReportPageV53
+              token={publicParentReportMatchV53[1].toUpperCase()}
               onNavigate={navigatePublicRoute}
             />
           </LazySlot>

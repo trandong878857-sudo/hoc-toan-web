@@ -491,7 +491,7 @@ export function runShowroomV2CatalogMigration(db: unknown): void {
         SET title = 'Bộ 10+10 Đề Digital SAT Math Thực Chiến (Module 1 & 2)',
             grade = 'Lớp 11 & Lớp 12 · Chứng chỉ Quốc tế',
             badge_text = 'QUỐC TẾ · DIGITAL SAT MATH 750+',
-            description = 'Dành cho Lớp 11–12 săn điểm SAT Math 750–800: phòng thi chuẩn Bluebook 2 Module thích ứng 35 phút tích hợp máy tính đồ thị Desmos, video tháo gỡ bẫy thuật ngữ tiếng Anh Toán 680–800 điểm kèm 10 đề đổi số 1–1.',
+            description = 'Dành cho Lớp 11–12 săn điểm SAT Math 750–800: phòng thi chuẩn Bluebook 2 Module thích ứng 35 phút tích hợp máy tính đồ thị SAT chuẩn Bluebook, video tháo gỡ bẫy thuật ngữ tiếng Anh Toán 680–800 điểm kèm 10 đề đổi số 1–1.',
             storefront_order = 5,
             updated_at = ${now}
         WHERE owner_id = 0 AND storefront_shelf = 'exam_10_10' AND target_segment = 'sat_math'
@@ -735,7 +735,7 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void {
         grade: "Lớp 11 & Lớp 12 · Săn điểm SAT Math 750–800",
         badge: "CHỨNG CHỈ QUỐC TẾ · DIGITAL SAT MATH",
         description:
-          "Gồm 10 đề chính thức chia 2 phần (Module 1 & 2) giống hệt phòng thi trên máy tính của College Board (có tích hợp sẵn máy tính vẽ đồ thị Desmos), kèm lời giải tiếng Việt dễ hiểu, video mẹo giải nhanh các câu điểm cao và 10 đề tương tự đổi số để luyện phản xạ.",
+          "Gồm 10 đề chính thức chia 2 phần (Module 1 & 2) giống hệt phòng thi trên máy tính của College Board (tích hợp sẵn máy tính vẽ đồ thị SAT chuẩn Bluebook), kèm lời giải tiếng Việt dễ hiểu, video mẹo giải nhanh các câu điểm cao và 10 đề tương tự đổi số để luyện phản xạ.",
         price: 399000,
         list: 799000,
         duo: 698000,

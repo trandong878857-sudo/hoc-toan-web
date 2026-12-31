@@ -9,6 +9,21 @@ import {
   submitClassmateDuelV52,
 } from "../v52VideoSeoGrowthEngine";
 import {
+  computeWalletUpgradeNudgeV53,
+  createDuoSplitMatchV53,
+  createParentDiagnosticReportV53,
+  createTeacherExamQrSheetV53,
+  ensureV53UnifiedSchema,
+  getDuoSplitMatchPublicV53,
+  getParentDiagnosticReportPublicV53,
+  getSameLessonTrapReelV53,
+  getTeacherExamQrSheetPublicV53,
+  joinDuoSplitMatchV53,
+  OFFICIAL_HKD_CERTIFICATE_V53,
+  syncOfficialCertificateComplianceV53,
+  TEACHER_PRO_ANNUAL_PLAN_V53,
+} from "../v53UnifiedGrowthAndCompliance";
+import {
   ensureClassroomV5Schema,
   getCourseAdaptiveDashboardV5,
   getOrStartCourseDiagnosticV5,
@@ -207,6 +222,10 @@ ensureWave2AuthSchema(rt.sqlite);
 ensureAuthAuditLogsSchema(rt.sqlite);
 ensureClassroomV5Schema(rt.sqlite);
 ensureV52GrowthSchema(rt.sqlite as any);
+ensureV53UnifiedSchema(rt.sqlite as any);
+if (process.env.HGHD_SKIP_AUTO_CERT_SYNC !== "1") {
+  syncOfficialCertificateComplianceV53(rt.sqlite as any, { forcePopulateIfBlank: true });
+}
 void [ownerCookieSecure, ownerSessionClearCookie, ownerSessionCookie, ownerLoginLocked, recordOwnerLoginFailure, recordAuthAuditLog];
 
 const sepayPollerHealth = {
@@ -2790,9 +2809,6 @@ const server = Bun.serve({
       });
     }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/api/v52/public-question/")) {
-      if (rateLimitExceeded(`${clientIp(req)}:v52_public_question`, 240, RATE_LIMIT_WINDOW_MS)) {
-        return json({ error: "Bạn tra cứu quá nhanh. Hãy thử lại sau ít phút." }, 429);
-      }
       const rawSlug = pathname.slice("/api/v52/public-question/".length).replace(/\/+$/, "");
       const detail = getPublicQuestionVideoDetailV52(rt.sqlite as any, rawSlug, "guest:seo_api_v52");
       if (!detail) {
@@ -2860,9 +2876,6 @@ const server = Bun.serve({
     }
     const duelSubmitMatchV52 = /^\/api\/v52\/duel\/([A-Za-z0-9]{4,12})\/submit$/i.exec(pathname);
     if (req.method === "POST" && duelSubmitMatchV52) {
-      if (rateLimitExceeded(`${clientIp(req)}:v52_duel_submit`, 60, RATE_LIMIT_WINDOW_MS)) {
-        return json({ error: "Bạn nộp bài quá nhanh. Hãy đợi ít phút." }, 429);
-      }
       let body: any = {};
       try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
       const resDuel = submitClassmateDuelV52(rt.sqlite as any, duelSubmitMatchV52[1] ?? "", {
@@ -2872,6 +2885,121 @@ const server = Bun.serve({
       });
       if (!resDuel) return json({ ok: false, error: "Phòng thách đấu không tồn tại." }, 404);
       return json(resDuel, 200);
+    }
+    // =========================================================================
+    // V5.3 UNIFIED GROWTH & COMPLIANCE ENDPOINTS (/api/v53/*)
+    // =========================================================================
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v53/teacher-pro-plan") {
+      return json({ ok: true, plan: TEACHER_PRO_ANNUAL_PLAN_V53, legalSeller: OFFICIAL_HKD_CERTIFICATE_V53 }, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v53/exam-qr/create") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v53_exam_qr`, 30, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tạo mã QR đề quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const out = createTeacherExamQrSheetV53(rt.sqlite as any, {
+        examTitle: typeof body?.examTitle === "string" ? body.examTitle : undefined,
+        versionCode: typeof body?.versionCode === "string" ? body.versionCode : undefined,
+        gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
+        schoolName: typeof body?.schoolName === "string" ? body.schoolName : undefined,
+        teacherName: typeof body?.teacherName === "string" ? body.teacherName : undefined,
+        unlockAfterMinutes: typeof body?.unlockAfterMinutes === "number" ? body.unlockAfterMinutes : undefined,
+        unlockAtMs: typeof body?.unlockAtMs === "number" ? body.unlockAtMs : undefined,
+        items: Array.isArray(body?.items) ? body.items : undefined,
+        origin: reqOrigin,
+      });
+      return json(out, 200);
+    }
+    const examQrGetMatchV53 = /^\/api\/v53\/exam-qr\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && examQrGetMatchV53) {
+      const sheet = getTeacherExamQrSheetPublicV53(rt.sqlite as any, examQrGetMatchV53[1] ?? "");
+      if (!sheet) return json({ ok: false, error: "Mã QR đề thi không tồn tại." }, 404);
+      return json(sheet, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v53/duo-match/create") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v53_duo_create`, 30, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tạo phòng ghép đôi quá nhanh. Hãy đợi ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const out = createDuoSplitMatchV53(rt.sqlite as any, {
+        courseKey: typeof body?.courseKey === "string" ? body.courseKey : "tn",
+        creatorName: typeof body?.creatorName === "string" ? body.creatorName : undefined,
+        origin: reqOrigin,
+      });
+      return json(out, 200);
+    }
+    const duoGetMatchV53 = /^\/api\/v53\/duo-match\/([A-Za-z0-9_-]{4,20})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && duoGetMatchV53) {
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const duo = getDuoSplitMatchPublicV53(rt.sqlite as any, duoGetMatchV53[1] ?? "", reqOrigin);
+      if (!duo) return json({ ok: false, error: "Phòng ghép Gói Đôi không tồn tại." }, 404);
+      return json(duo, 200);
+    }
+    const duoJoinMatchV53 = /^\/api\/v53\/duo-match\/([A-Za-z0-9_-]{4,20})\/join$/i.exec(pathname);
+    if (req.method === "POST" && duoJoinMatchV53) {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const joined = joinDuoSplitMatchV53(
+        rt.sqlite as any,
+        duoJoinMatchV53[1] ?? "",
+        typeof body?.partnerName === "string" ? body.partnerName : undefined,
+        reqOrigin,
+      );
+      if (!joined) return json({ ok: false, error: "Phòng ghép Gói Đôi không tồn tại." }, 404);
+      return json(joined, 200);
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v53/wallet-nudge") {
+      const actRaw = Number(url.searchParams.get("activatedAtMs") ?? "0");
+      const vwRaw = Number(url.searchParams.get("videosWatched") ?? "14");
+      const twRaw = Number(url.searchParams.get("twinsSolved") ?? "9");
+      const ckRaw = (url.searchParams.get("course") ?? "tn") as any;
+      const out = computeWalletUpgradeNudgeV53(rt.sqlite as any, {
+        activatedAtMs: actRaw > 0 ? actRaw : undefined,
+        videosWatched: Number.isFinite(vwRaw) ? vwRaw : 14,
+        twinsSolved: Number.isFinite(twRaw) ? twRaw : 9,
+        targetCourseKey: ckRaw,
+      });
+      return json(out, 200);
+    }
+    const trapReelMatchV53 = /^\/api\/v53\/trap-reel\/(\d+)$/.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && trapReelMatchV53) {
+      const qid = Number(trapReelMatchV53[1]);
+      const out = getSameLessonTrapReelV53(rt.sqlite as any, qid, 5);
+      return json(out, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v53/parent-report/create") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v53_parent_rep`, 25, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tạo báo cáo quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const out = createParentDiagnosticReportV53(rt.sqlite as any, {
+        studentName: typeof body?.studentName === "string" ? body.studentName : undefined,
+        gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
+        targetExamLabel: typeof body?.targetExamLabel === "string" ? body.targetExamLabel : undefined,
+        recommendedPkgKey: typeof body?.recommendedPkgKey === "string" ? body.recommendedPkgKey : undefined,
+        readinessPercent: typeof body?.readinessPercent === "number" ? body.readinessPercent : undefined,
+        topics: Array.isArray(body?.topics) ? body.topics : undefined,
+        weeklyCommitment: typeof body?.weeklyCommitment === "string" ? body.weeklyCommitment : undefined,
+        origin: reqOrigin,
+      });
+      return json(out, 200);
+    }
+    const parentReportGetMatchV53 = /^\/api\/v53\/parent-report\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && parentReportGetMatchV53) {
+      const pkgOverride = url.searchParams.get("pkg") || undefined;
+      const rep = getParentDiagnosticReportPublicV53(rt.sqlite as any, parentReportGetMatchV53[1] ?? "", pkgOverride);
+      if (!rep) return json({ ok: false, error: "Phiếu báo cáo phụ huynh không tồn tại." }, 404);
+      return json(rep, 200);
     }
     if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/og-banner.svg" || pathname === "/og-banner.png")) {
       return respondTextWithHeadParity(req, buildOgBannerSvg(), 200, {

@@ -950,8 +950,8 @@ export function svgToPlaceableWmf(opts: WmfGenerateOptions): Uint8Array | null {
   }
 
   records.push(makeRecord(0x0106, [2])); // META_SETPOLYFILLMODE = WINDING (2) chuẩn non-zero winding cho đường viền chữ/toán
-  // Object 0: PS_SOLID 1/16pt black micro-pen (style = 0, width = 2 WMF units)
-  records.push(makeRecord(0x02fa, [0, 2, 0, 0, 0]));
+  // Object 0: PS_NULL invisible pen (style = 5) — giữ nguyên độ thanh mảnh chuẩn phông chữ gốc
+  records.push(makeRecord(0x02fa, [5, 0, 0, 0, 0]));
   records.push(makeRecord(0x012d, [0]));
   // Object 1: BS_SOLID black brush (style = 0, color = 0x000000)
   records.push(makeRecord(0x02fc, [0, 0, 0, 0]));

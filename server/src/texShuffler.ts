@@ -15,6 +15,7 @@ import { deflateRawSync } from "node:zlib";
 import {
   ExamWordBuilder,
   tikzPlaceholderParagraph,
+  wordImageMissingNote,
   type ProvidedTikzImage,
   type WordDocumentMeta,
   type WordSection,
@@ -1452,6 +1453,9 @@ function buildDocxFromShuffledTex(
   const built = builder.buildDocument(meta, wordSections, includeAnswers);
 
   let docXml = built.documentXml;
+  for (const img of built.images) {
+    docXml = docXml.split(img.paragraphXml).join(wordImageMissingNote(img.alt));
+  }
   for (const tk of built.tikzImages) {
     docXml = docXml.split(tk.paragraphXml).join(tikzPlaceholderParagraph());
   }

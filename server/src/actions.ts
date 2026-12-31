@@ -309,22 +309,18 @@ import { rememberDismissedNewsUrl, scanExamNewsRss } from "./examNewsRss";
 import { dailyReminderMessage, examReminderMessage, examRemindersDueToday, hcmParts, isDailyReminderDue, isValidReminderTime, startOfHcmDayMs } from "./pushSchedule";
 import { PrintRenderer, chooseOptionColumns } from "./texprint";
 import {
-  ExamWordBuilder,
   defaultSchoolYear,
-  emuFitSize,
   formatExamPeriodLine,
   formatProvinceHeaderLine,
   formatSchoolHeaderLine,
   formatSubjectGradeLine,
-  tikzPlaceholderParagraph,
-  wordImageMissingNote,
   type ProvidedTikzImage,
   type WordFormulaFormat,
   type WordSection,
 } from "./docx";
 import { dedupeExplanationVerdict, remapMcqExplanation, remapTrueFalseExplanation as remapTrueFalseExplanationShared } from "./examShuffleRemap";
 import { buildZipBuffer } from "./texShuffler";
-import { compileTikzBlocksToPngMap } from "./tikzCompile";
+import { assembleUnifiedExamDocx, mergePromptWithSharedStem } from "./examDocxPipeline";
 import { buildTikzFigureTex, isSafeTikzCode, tikzImageKey } from "./tikzImage";
 import { bktUpdate, DEFAULT_BKT_PARAMS } from "./adaptive/bkt";
 import { daysBetween, effectiveMastery, updateHalfLife, DEFAULT_HALF_LIFE_DAYS } from "./adaptive/forgetting";
@@ -6999,7 +6995,7 @@ function buildExamTex(
       // ánh xạ (cùng lỗi như khi nộp bài online, chỉ khác là ở bản in).
       const shownExplanation = includeAnswers ? displayedExplanation(row) : row.explanationTex;
       const solution = includeAnswers ? `\n\\textbf{Đáp án:} ${texSafe(displayedAnswer(row))}${shownExplanation ? `\\\\\n\\textbf{Lời giải:} ${texSafe(shownExplanation)}` : ""}` : "";
-      return `\\item ${texSafe(row.promptTex)}${choices}${solution}`;
+      return `\\item ${texSafe(mergePromptWithSharedStem(row.promptTex, row.sharedStemTex))}${choices}${solution}`;
     }).join("\n\n");
     return `\\section*{${SECTION_TITLES[section.questionType]}}\n\\begin{enumerate}[label=\\textbf{Câu \\arabic*:}, leftmargin=*]\n${items}\n\\end{enumerate}`;
   }).join("\n\n");
@@ -17671,11 +17667,13 @@ export const Actions = {
 
   exportGeneratedExamsZip: defineAction({
     description: "Đóng gói tải về 1 file .zip chứa nhiều đề đã tạo theo định dạng đã chọn (PDF / Word MathType / LaTeX .tex, có hoặc không kèm đáp án & lời giải).",
-    privileged: [Privileged.texToPdf],
+    privileged: [Privileged.texToPdf, Privileged.fetchImages, Privileged.svgToPng],
     request: z.object({
       ids: z.array(z.number().int().positive()).min(1).max(40),
       format: z.enum(["pdf", "word_mathtype", "tex"]).default("word_mathtype"),
       includeAnswers: z.boolean().default(false),
+      qrVideoCode: z.string().max(48).optional(),
+      qrUnlockLabel: z.string().max(120).optional(),
       teacherToken: z.string().optional(),
     }),
     response: z.object({
@@ -17742,23 +17740,14 @@ export const Actions = {
               title: SECTION_TITLES[section.questionType],
               rows: section.rows.map((row) => ({
                 questionType: row.questionType,
-                promptTex: row.promptTex,
+                promptTex: mergePromptWithSharedStem(row.promptTex, row.sharedStemTex),
                 shownOptions: displayedOptions(row),
                 answerText: displayedAnswer(row),
                 explanationTex: args.includeAnswers ? displayedExplanation(row) : row.explanationTex,
               })),
             }));
-            const tikzSources: string[] = [];
-            for (const sec of sections) {
-              for (const r of sec.rows) {
-                tikzSources.push(r.promptTex, ...r.shownOptions);
-                if (args.includeAnswers && r.explanationTex) tikzSources.push(r.explanationTex);
-              }
-            }
-            const providedTikz = await compileTikzBlocksToPngMap(tikzSources);
-            const builder = new ExamWordBuilder(providedTikz, "mathtype");
-            const parts = builder.buildDocument(
-              {
+            const assembled = await assembleUnifiedExamDocx({
+              meta: {
                 title: exam.title,
                 grade: exam.grade,
                 durationMinutes: exam.durationMinutes,
@@ -17767,20 +17756,20 @@ export const Actions = {
                 school: org.school,
               },
               sections,
-              args.includeAnswers,
-            );
-            const docxEntries: { name: string; data: Uint8Array }[] = [
-              { name: "[Content_Types].xml", data: encoder.encode(parts.contentTypesXml) },
-              { name: "_rels/.rels", data: encoder.encode(parts.rootRelsXml) },
-              { name: "word/document.xml", data: encoder.encode(parts.documentXml) },
-              { name: "word/_rels/document.xml.rels", data: encoder.encode(parts.relsXmlFor(new Map())) },
-              { name: "word/styles.xml", data: encoder.encode(parts.stylesXml) },
-              ...parts.embeddings.map((emb) => ({ name: emb.name, data: new Uint8Array(Buffer.from(emb.dataBase64, "base64")) })),
-              ...parts.mediaParts.map((media) => ({ name: media.name, data: new Uint8Array(Buffer.from(media.dataBase64, "base64")) })),
-            ];
+              includeAnswers: args.includeAnswers,
+              format: "mathtype",
+              qrVideoSolution: args.qrVideoCode
+                ? { code: args.qrVideoCode, unlockLabel: args.qrUnlockLabel }
+                : undefined,
+              fetchExternalImages: async (urls) => {
+                const fetched = await ctx.executePrivileged(Privileged.fetchImages, { urls });
+                return fetched.results;
+              },
+              rasterizeSvgOverride: async (svg) => ctx.executePrivileged(Privileged.svgToPng, { svg }),
+            });
             entries.push({
               name: uniqueEntryName(`de-ma-${safeCode}${suffix}`, "docx"),
-              data: buildZipBuffer(docxEntries),
+              data: assembled.docxBytes,
             });
           }
         } catch (err) {
@@ -18201,6 +18190,8 @@ export const Actions = {
         widthPx: z.number().int().min(0).max(8000),
         heightPx: z.number().int().min(0).max(8000),
       })).max(40).optional(),
+      qrVideoCode: z.string().max(48).optional(),
+      qrUnlockLabel: z.string().max(120).optional(),
       teacherToken: z.string().optional(),
     }),
     response: z.object({
@@ -18229,17 +18220,21 @@ export const Actions = {
         title: SECTION_TITLES[section.questionType],
         rows: section.rows.map((row) => ({
           questionType: row.questionType,
-          promptTex: row.promptTex,
+          promptTex: mergePromptWithSharedStem(row.promptTex, row.sharedStemTex),
           shownOptions: displayedOptions(row),
           answerText: displayedAnswer(row),
           explanationTex: args.includeAnswers ? displayedExplanation(row) : row.explanationTex,
         })),
       }));
       const org = await resolveHeaderOrg(ctx, acting);
-      const providedTikz = new Map<string, ProvidedTikzImage>((args.tikzImages ?? []).map((image) => [image.token, { dataBase64: image.dataBase64, widthPx: image.widthPx, heightPx: image.heightPx }]));
-      const builder = new ExamWordBuilder(providedTikz, args.format as WordFormulaFormat);
-      const parts = builder.buildDocument(
-        {
+      const clientProvidedTikz = new Map<string, ProvidedTikzImage>(
+        (args.tikzImages ?? []).map((image) => [
+          image.token,
+          { dataBase64: image.dataBase64, widthPx: image.widthPx, heightPx: image.heightPx },
+        ]),
+      );
+      const assembled = await assembleUnifiedExamDocx({
+        meta: {
           title: exam.title,
           grade: exam.grade,
           durationMinutes: exam.durationMinutes,
@@ -18248,107 +18243,36 @@ export const Actions = {
           school: org.school,
         },
         sections,
-        args.includeAnswers,
-      );
-      // Hình file ảnh: tải bytes qua tầng privileged, điền kích thước
-      // thật (EMU) vào đúng chỗ giữ W{token}/H{token}; hình lỗi thì thay
-      // nguyên đoạn hình bằng ghi chú và liệt kê cho giáo viên.
-      let documentXml = parts.documentXml;
-      const imageTargets = new Map<string, string>();
-      const mediaParts: { name: string; dataBase64: string }[] = [];
-      const missingImages: string[] = [];
-      if (parts.images.length) {
-        const fetched = await ctx.executePrivileged(Privileged.fetchImages, { urls: parts.images.map((image) => image.url) });
-        parts.images.forEach((image, index) => {
-          const result = fetched.results[index];
-          if (result?.ok) {
-            const { cx, cy } = emuFitSize(result.widthPx, result.heightPx);
-            documentXml = documentXml.split(`W${image.token}`).join(String(cx)).split(`H${image.token}`).join(String(cy));
-            imageTargets.set(image.token, `media/${image.token}.${result.ext}`);
-            mediaParts.push({ name: `word/media/${image.token}.${result.ext}`, dataBase64: result.dataBase64 });
-          } else {
-            documentXml = documentXml.split(image.paragraphXml).join(wordImageMissingNote(image.alt));
-            missingImages.push(image.alt.trim() ? image.alt.trim() : image.url);
-          }
-        });
-      }
-      // Hình TikZ bộ vẽ của app đã vẽ thành SVG: raster hoá sang PNG qua
-      // tầng privileged rồi nhúng. Raster hoá lỗi (hiếm) thì hạ hình đó
-      // xuống diện chờ như hình bộ vẽ không xử lý được.
-      let tikzRenderedCount = parts.tikzProvidedCount;
-      const pendingTikz = [...parts.pendingTikz];
-      if (parts.tikzImages.length) {
-        const rasterized = await Promise.all(parts.tikzImages.map((tikz) => ctx.executePrivileged(Privileged.svgToPng, { svg: tikz.svg })));
-        parts.tikzImages.forEach((tikz, index) => {
-          const result = rasterized[index];
-          if (result?.ok) {
-            const { cx, cy } = emuFitSize(result.widthPx, result.heightPx);
-            documentXml = documentXml.split(`W${tikz.token}`).join(String(cx)).split(`H${tikz.token}`).join(String(cy));
-            imageTargets.set(tikz.token, `media/${tikz.token}.png`);
-            mediaParts.push({ name: `word/media/${tikz.token}.png`, dataBase64: result.dataBase64 });
-            tikzRenderedCount += 1;
-          } else {
-            documentXml = documentXml.split(tikz.paragraphXml).join(tikzPlaceholderParagraph());
-            if (!pendingTikz.some((item) => item.token === tikz.token)) pendingTikz.push({ token: tikz.token, code: tikz.code });
-          }
-        });
-      }
-      // Ảnh xem trước của các đối tượng MathType: raster hoá SVG
-      // MathJax của từng công thức phân biệt sang PNG (cùng tầng
-      // privileged với hình TikZ) để <v:imagedata> trong <w:object> có
-      // hình hiển thị thật trong Word. Công thức nào raster hoá thất
-      // bại thì hạ riêng công thức đó xuống OMML trần (mọi lần xuất
-      // hiện) — vẫn đọc/sửa được trong Word — và đếm vào
-      // ommlFallbackCount để báo rõ cho giáo viên, không để quan hệ ảnh
-      // trỏ vào phần không tồn tại khiến Word báo sửa file.
-      let ommlFallbackCount = 0;
-      if (parts.formulaPreviews.length) {
-        // Một lượt privileged duy nhất cho mọi công thức (LibreOffice
-        // chạy một lần cho cả lô) — chạy từng công thức một tiến trình
-        // riêng như hình TikZ sẽ tốn hàng chục giây cho một đề thường.
-        const batch = await ctx.executePrivileged(Privileged.svgsToPng, {
-          items: parts.formulaPreviews.map((preview) => ({ token: preview.token, svg: preview.svg })),
-        });
-        const byToken = new Map(batch.results.map((result) => [result.token, result]));
-        for (const preview of parts.formulaPreviews) {
-          const result = byToken.get(preview.token);
-          if (result?.ok) {
-            imageTargets.set(preview.token, `media/${preview.token}.png`);
-            mediaParts.push({ name: `word/media/${preview.token}.png`, dataBase64: result.dataBase64 });
-          } else {
-            for (const occurrence of preview.occurrences) {
-              documentXml = documentXml.split(occurrence.xml).join(`<m:oMath>${occurrence.omml}</m:oMath>`);
-              ommlFallbackCount += 1;
-            }
-          }
-        }
-      }
-      const mathtypeCount = parts.mathtypeCount - ommlFallbackCount;
-      for (const media of parts.mediaParts) mediaParts.push(media);
-      const zipParts: { name: string; content?: string; dataBase64?: string }[] = [
-        { name: "[Content_Types].xml", content: parts.contentTypesXml },
-        { name: "_rels/.rels", content: parts.rootRelsXml },
-        { name: "word/document.xml", content: documentXml },
-        { name: "word/_rels/document.xml.rels", content: parts.relsXmlFor(imageTargets) },
-        { name: "word/styles.xml", content: parts.stylesXml },
-        ...parts.embeddings.map((embedding) => ({ name: embedding.name, dataBase64: embedding.dataBase64 })),
-        ...mediaParts.map((media) => ({ name: media.name, dataBase64: media.dataBase64 })),
-      ];
-      const { docxBase64 } = await ctx.executePrivileged(Privileged.packageDocx, { parts: zipParts });
-      await logTeacherWork(ctx, "Xuất file Word của đề", `${exam.title} — mã ${exam.versionCode}: định dạng ${args.format === "omml" ? "phương trình Word (OMML)" : args.format === "tex" ? "TeX + Toggle TeX" : "MathType (Equation.DSMT4)"} — ${parts.texCount} công thức dạng TeX $...$ chờ Toggle TeX, ${mathtypeCount} công thức MathType, ${parts.ommlCount} công thức OMML, ${ommlFallbackCount} công thức hạ xuống Equation của Word vì không tạo được ảnh xem trước, ${parts.texFallbackCount} công thức giữ dạng TeX, ${tikzRenderedCount} hình TikZ đã vẽ thành ảnh, ${pendingTikz.length} hình TikZ chưa vẽ được, ${missingImages.length} hình thiếu.`);
+        includeAnswers: args.includeAnswers,
+        format: args.format as WordFormulaFormat,
+        clientProvidedTikz,
+        qrVideoSolution: args.qrVideoCode
+          ? { code: args.qrVideoCode, unlockLabel: args.qrUnlockLabel }
+          : undefined,
+        fetchExternalImages: async (urls) => {
+          const fetched = await ctx.executePrivileged(Privileged.fetchImages, { urls });
+          return fetched.results;
+        },
+        rasterizeSvgOverride: async (svg) => ctx.executePrivileged(Privileged.svgToPng, { svg }),
+        rasterizeFormulaSvgsOverride: async (items) => {
+          const batch = await ctx.executePrivileged(Privileged.svgsToPng, { items });
+          return batch.results;
+        },
+      });
+      await logTeacherWork(ctx, "Xuất file Word của đề", `${exam.title} — mã ${exam.versionCode}: định dạng ${args.format === "omml" ? "phương trình Word (OMML)" : args.format === "tex" ? "TeX + Toggle TeX" : "MathType (Equation.DSMT4)"} — ${assembled.texCount} công thức dạng TeX $...$ chờ Toggle TeX, ${assembled.mathtypeCount} công thức MathType, ${assembled.ommlCount} công thức OMML, ${assembled.ommlFallbackCount} công thức hạ xuống Equation của Word vì không tạo được ảnh xem trước, ${assembled.texFallbackCount} công thức giữ dạng TeX, ${assembled.tikzRenderedCount} hình TikZ đã vẽ thành ảnh, ${assembled.pendingTikz.length} hình TikZ chưa vẽ được, ${assembled.missingImages.length} hình thiếu.`);
       return {
         filename: `de-ma-${exam.versionCode.toLowerCase()}${args.includeAnswers ? "-dap-an" : ""}.docx`,
-        docxBase64,
+        docxBase64: assembled.docxBase64,
         excluded: gate.excluded,
         format: args.format as WordFormulaFormat,
-        mathtypeCount,
-        ommlCount: parts.ommlCount,
-        ommlFallbackCount,
-        texCount: parts.texCount,
-        texFallbackCount: parts.texFallbackCount,
-        missingImages,
-        tikzRenderedCount,
-        pendingTikz,
+        mathtypeCount: assembled.mathtypeCount,
+        ommlCount: assembled.ommlCount,
+        ommlFallbackCount: assembled.ommlFallbackCount,
+        texCount: assembled.texCount,
+        texFallbackCount: assembled.texFallbackCount,
+        missingImages: assembled.missingImages,
+        tikzRenderedCount: assembled.tikzRenderedCount,
+        pendingTikz: assembled.pendingTikz,
       };
     },
   }),
@@ -19887,12 +19811,10 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
         });
       }
 
-      const providedTikz = await compileTikzBlocksToPngMap(tikzCandidates);
       const gradeMatch = /\b(10|11|12)\b/.exec(`${exam.title} ${exam.examType}`);
       const grade = gradeMatch?.[1] ?? "12";
-      const builder = new ExamWordBuilder(providedTikz, args.format as WordFormulaFormat);
-      const built = builder.buildDocument(
-        {
+      const assembled = await assembleUnifiedExamDocx({
+        meta: {
           title: exam.title,
           grade,
           durationMinutes: 90,
@@ -19903,30 +19825,10 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
           schoolYear: exam.schoolYear,
         },
         sections,
-        args.includeAnswers,
-      );
-
-      let docXml = built.documentXml;
-      for (const tk of built.tikzImages) {
-        docXml = docXml.split(tk.paragraphXml).join(tikzPlaceholderParagraph());
-      }
-      const encoder = new TextEncoder();
-      const entries: { name: string; data: Uint8Array }[] = [
-        { name: "[Content_Types].xml", data: encoder.encode(built.contentTypesXml) },
-        { name: "_rels/.rels", data: encoder.encode(built.rootRelsXml) },
-        { name: "word/document.xml", data: encoder.encode(docXml) },
-        { name: "word/_rels/document.xml.rels", data: encoder.encode(built.relsXmlFor(new Map())) },
-        { name: "word/styles.xml", data: encoder.encode(built.stylesXml) },
-        ...built.embeddings.map((emb) => ({
-          name: emb.name,
-          data: new Uint8Array(Buffer.from(emb.dataBase64, "base64")),
-        })),
-        ...built.mediaParts.map((med) => ({
-          name: med.name,
-          data: new Uint8Array(Buffer.from(med.dataBase64, "base64")),
-        })),
-      ];
-      const zipBytes = buildZipBuffer(entries);
+        includeAnswers: args.includeAnswers,
+        format: args.format as WordFormulaFormat,
+      });
+      const zipBytes = assembled.docxBytes;
       const slug = exam.title
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
@@ -19938,8 +19840,8 @@ ${texSource ? `\nNguồn TeX cần phân tích:\n"""\n${texSource}\n"""` : ""}`;
       return {
         filename: `${slug}${args.includeAnswers ? "-dap-an-loi-giai" : ""}.docx`,
         docxBase64: Buffer.from(zipBytes).toString("base64"),
-        mathtypeCount: built.mathtypeCount,
-        tikzRenderedCount: built.tikzProvidedCount,
+        mathtypeCount: assembled.mathtypeCount,
+        tikzRenderedCount: assembled.tikzRenderedCount,
       };
     },
   }),

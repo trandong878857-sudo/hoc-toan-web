@@ -639,7 +639,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
 
                       {(currentQuestion as SatReviewQuestion).desmosTipVi && (
                         <p style={{ marginTop: 8, color: '#0f766e', fontWeight: 600 }}>
-                          💡 Mẹo bấm nhanh trên Desmos:{' '}
+                          💡 Mẹo bấm nhanh trên Máy tính đồ thị SAT chuẩn Bluebook:{' '}
                           {(currentQuestion as SatReviewQuestion).desmosTipVi}
                         </p>
                       )}
@@ -656,7 +656,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
                               )
                             }
                           >
-                            📈 Mở & Nạp hàm câu này vào Desmos
+                            📈 Mở & Nạp hàm câu này vào Máy tính đồ thị Bluebook
                           </button>
                         )}
 

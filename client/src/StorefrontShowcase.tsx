@@ -16,6 +16,7 @@ import { useSiteContent } from "./SiteBlocks";
 import { buildCourseSharePath, isCourseShareEnabledClientW7 } from "./sharedFrameRoute";
 import { formatActionError, toast } from "./Toast";
 import { StorefrontInstantVideoSearchV52 } from "./GrowthFlywheelV52";
+import { StorefrontGrowthActionStripV53 } from "./UnifiedGrowthV53";
 import { useEscapeDismiss } from "./useEscapeDismiss";
 
 function copyCourseShareLinkW7(courseId: number, title: string) {
@@ -194,7 +195,7 @@ const TRIPWIRE_TARGETS: Record<
     shortTab: "🌎 Digital SAT Math",
     badge: "CHỨNG CHỈ QUỐC TẾ DIGITAL SAT MATH",
     title: "Vé Thi Thử 7 Ngày — Digital SAT Math (Thi Máy Tính + Video)",
-    desc: "Dành cho Lớp 11–12 săn điểm SAT Math: làm thử đề tiếng Anh trên máy tính, có Desmos, xem video mẹo giải nhanh và luyện đề tương tự đổi số.",
+    desc: "Dành cho Lớp 11–12 săn điểm SAT Math: làm thử đề tiếng Anh trên máy tính, tích hợp Máy tính vẽ đồ thị SAT chuẩn Bluebook, xem video mẹo giải nhanh và luyện đề tương tự đổi số.",
     unitText: "Trọn 7 ngày · Hoàn 100% vào Ví",
     gradeHint: "11",
   },
@@ -633,7 +634,7 @@ export function StorefrontShowcase({
         tag: "LỘ TRÌNH SĂN CHỨNG CHỈ SỚM CHO LỚP 11 (2K10)",
         pain: "Muốn lấy điểm SAT Math 750+ ngay từ Lớp 11 để năm Lớp 12 thảnh thơi xét tuyển Đại học?",
         title: sat?.title ?? "Bộ 20 Đề Toán Tiếng Anh Digital SAT Math",
-        meta: "Thi trên máy tính, có Desmos · 399.000đ",
+        meta: "Thi trên máy tính · Máy tính vẽ đồ thị SAT chuẩn Bluebook tích hợp sẵn · 399.000đ",
         courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sat" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -693,7 +694,7 @@ export function StorefrontShowcase({
         tag: "GIẢI PHÁP KHỚP 100% KỲ THI DIGITAL SAT MATH",
         pain: "Đọc đề tiếng Anh Toán học chậm hoặc hay sập bẫy hằng số ở Module 2 mức 700–800 điểm?",
         title: sat?.title ?? "Bộ 20 Đề Toán Tiếng Anh Digital SAT Math",
-        meta: "Thi trên máy tính, có Desmos · 399.000đ trọn 20 đề",
+        meta: "Thi trên máy tính · Máy tính vẽ đồ thị SAT chuẩn Bluebook tích hợp sẵn · 399.000đ trọn 20 đề",
         courseId: sat?.id ?? data.tripwireCard?.id ?? 0,
         previewTarget: "sat" as TripwireTargetKey,
         scrollToId: "sr-shelf-exam-10-10",
@@ -1171,6 +1172,18 @@ export function StorefrontShowcase({
             } else {
               const el = document.getElementById("sr-shelf-tripwire");
               el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          }}
+        />
+
+        {/* V5.3: Thanh Đòn bẩy Tăng trưởng (Nhắc Ví 39k + Máy tính SAT Bluebook công khai + Ghép Gói Đôi 24h + Phiếu Báo cáo Phụ huynh) */}
+        <StorefrontGrowthActionStripV53
+          onNavigate={(p) => {
+            try {
+              window.history.pushState({}, "", p);
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            } catch {
+              window.location.href = p;
             }
           }}
         />
