@@ -347,4 +347,92 @@ describe("V5.3 Unified Master Acceptance — Word MathType + 300-DPI TikZ Figure
     expect(renderQrCodeSvg("https://hocgihocdi.online")).toContain("<svg");
     sqlite.close();
   });
+
+  test("4. HTTP Live Server V5.3.2: GET /api/compliance-public trả 200 (giữ nguyên commerce_mode live) & GET /s/:code mở HTTP 200 cho mã QR đề thi", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hghd-v532-http-"));
+    const dbPath = path.join(tmpDir, "app.db");
+    const port = 14853 + Math.floor(Math.random() * 400);
+
+    const proc = Bun.spawn(["bun", "server/src/standalone/server.ts"], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        PORT: String(port),
+        APP_DB_PATH: dbPath,
+        BLOBS_DIR: path.join(tmpDir, "blobs"),
+        DISABLE_SEPAY_POLLER: "1",
+        DISABLE_EXAM_NEWS_RSS: "1",
+        HGHD_SKIP_BOOT_W1_AUDIT: "1",
+        HGHD_SKIP_BOOT_W2_REMEDIATION: "1",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      let ready = false;
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`${base}/healthz`);
+          if (r.status === 200) {
+            ready = true;
+            break;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(ready).toBe(true);
+
+      // Giả lập trạng thái Production hiện tại đang có commerce_mode = 'live' và đầy đủ thông tin HKD + Ngân hàng
+      const liveDb = new Database(dbPath);
+      liveDb
+        .prepare(
+          `UPDATE site_compliance_settings
+           SET commerce_mode = 'live',
+               bank_bin = '970422',
+               bank_name = 'MB Bank',
+               bank_account_number = '10520101992',
+               bank_account_holder = 'HO KINH DOANH VUONG THI BE TN'
+           WHERE id = 1`,
+        )
+        .run();
+      liveDb.close();
+
+      const compRes = await fetch(`${base}/api/compliance-public`);
+      expect(compRes.status).toBe(200);
+      const compJson: any = await compRes.json();
+      expect(compJson.ok).toBe(true);
+      expect(compJson.commerceMode).toBe("live");
+      expect(compJson.legalName).toBe("HỘ KINH DOANH VƯƠNG THỊ BÉ TN");
+      expect(compJson.householdCode).toBe("8052129464-001");
+      expect(compJson.issuedBy).toBe("Phòng Tài chính - Kế hoạch - UBND Thành phố Tây Ninh");
+      expect(compJson.registeredAddress).toContain("Phường Tân Ninh");
+
+      // Kiểm tra /s/QR2026-836 và mã QR tạo qua API đều trả HTTP 200 HTML, trong khi /s/unknown-type giữ nguyên 404
+      const qrPrintedRes = await fetch(`${base}/s/QR2026-836`);
+      expect(qrPrintedRes.status).toBe(200);
+      expect(qrPrintedRes.headers.get("content-type") ?? "").toContain("text/html");
+
+      const createQrRes = await fetch(`${base}/api/v53/exam-qr/create`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ examTitle: "Đề thử V5.3.2", versionCode: "2026" }),
+      });
+      expect(createQrRes.status).toBe(200);
+      const createdQr: any = await createQrRes.json();
+      const qrDbRes = await fetch(`${base}${createdQr.sharePath}`);
+      expect(qrDbRes.status).toBe(200);
+
+      const unknownShareRes = await fetch(`${base}/s/unknown-type`);
+      expect(unknownShareRes.status).toBe(404);
+    } finally {
+      proc.kill();
+      await proc.exited;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

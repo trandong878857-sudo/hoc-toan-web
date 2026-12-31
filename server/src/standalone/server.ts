@@ -2887,8 +2887,40 @@ const server = Bun.serve({
       return json(resDuel, 200);
     }
     // =========================================================================
-    // V5.3 UNIFIED GROWTH & COMPLIANCE ENDPOINTS (/api/v53/*)
+    // V5.3 UNIFIED GROWTH & COMPLIANCE ENDPOINTS (/api/compliance-public & /api/v53/*)
     // =========================================================================
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      (pathname === "/api/compliance-public" || pathname === "/api/v53/compliance-public")
+    ) {
+      const cfg = getSiteComplianceConfig(rt.db);
+      const publicPayload = {
+        ok: true,
+        commerceMode: cfg.commerceMode,
+        entityType: cfg.entityType || OFFICIAL_HKD_CERTIFICATE_V53.entityType,
+        legalName: cfg.legalName || OFFICIAL_HKD_CERTIFICATE_V53.legalName,
+        householdCode: OFFICIAL_HKD_CERTIFICATE_V53.householdCode,
+        registrationCodeOnly: OFFICIAL_HKD_CERTIFICATE_V53.registrationCodeOnly,
+        registrationNumber: cfg.registrationNumber || OFFICIAL_HKD_CERTIFICATE_V53.registrationNumber,
+        taxCode: cfg.taxCode || OFFICIAL_HKD_CERTIFICATE_V53.taxCode,
+        issueDate: cfg.issueDate || OFFICIAL_HKD_CERTIFICATE_V53.issueDate,
+        issuedBy: cfg.issuedBy || OFFICIAL_HKD_CERTIFICATE_V53.issuedBy,
+        registeredAddress: cfg.registeredAddress || OFFICIAL_HKD_CERTIFICATE_V53.registeredAddress,
+        businessLine: OFFICIAL_HKD_CERTIFICATE_V53.businessLine,
+        representativeName: cfg.representativeName || OFFICIAL_HKD_CERTIFICATE_V53.representativeName,
+        representativeTitle: cfg.representativeTitle || OFFICIAL_HKD_CERTIFICATE_V53.representativeTitle,
+        contactPhone: cfg.contactPhone || OFFICIAL_HKD_CERTIFICATE_V53.contactPhone,
+        contactEmail: cfg.contactEmail || OFFICIAL_HKD_CERTIFICATE_V53.contactEmail,
+        enableCourseSales: cfg.enableCourseSales,
+        enableTeacherPlanSales: cfg.enableTeacherPlanSales,
+        enableStudentPlusSales: cfg.enableStudentPlusSales,
+      };
+      return respondTextWithHeadParity(req, JSON.stringify(publicPayload), 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      });
+    }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v53/teacher-pro-plan") {
       return json({ ok: true, plan: TEACHER_PRO_ANNUAL_PLAN_V53, legalSeller: OFFICIAL_HKD_CERTIFICATE_V53 }, 200);
     }
@@ -3062,6 +3094,22 @@ const server = Bun.serve({
         "content-type": "text/html; charset=utf-8",
         "x-robots-tag": "noindex, nofollow",
       };
+      // V5.3 B1: Mở thẳng SPA HTML (HTTP 200) cho link ngắn mã QR đề thi /s/:code (mã bắt đầu bằng QR hoặc đã tạo trong DB)
+      if (parts.length === 1 && /^[A-Za-z0-9_-]{4,32}$/.test(rawType)) {
+        const existingQrSheet = getTeacherExamQrSheetPublicV53(rt.sqlite as any, rawType);
+        if (existingQrSheet || /^QR[A-Za-z0-9_-]{2,30}$/i.test(rawType)) {
+          const reqOriginQr = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+          const qrSeoMeta = resolveRouteSeoMeta(rt.db, pathname, reqOriginQr);
+          const qrSeoHtml = qrSeoMeta ? injectRouteSeoHtml(baseHtml, qrSeoMeta) : baseHtml;
+          return respondTextWithHeadParity(req, qrSeoHtml, 200, {
+            ...BASE_SECURITY_HEADERS,
+            ...ANTI_STALE_HTML_SW_HEADERS,
+            "content-type": "text/html; charset=utf-8",
+            "x-robots-tag": "noindex, follow",
+            vary: "Host",
+          });
+        }
+      }
       if (parts.length !== 2 || (rawType !== "khoa-hoc" && !isShareFrameType(rawType))) {
         return respondTextWithHeadParity(req, baseHtml, 404, share404Headers);
       }
