@@ -577,6 +577,17 @@ export function LessonStudyPlayer({
     }
   }, [essayModeEnabled, step3SubMode]);
 
+  // [V5.0.1-FIX-REACT-310] Đặt cố định trên toàn bộ nhánh early return để bảo toàn thứ tự Hook React 100% giữa mọi lần render
+  useEffect(() => {
+    const onPop = () => {
+      const cur = readHistoryDetail();
+      if (controlDrawerOpen && cur?.subKey !== "drawer") setControlDrawerOpen(false);
+      if (formulaDrawerOpen && cur?.subKey !== "formula") setFormulaDrawerOpen(false);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [controlDrawerOpen, formulaDrawerOpen]);
+
   const filteredExercises = useMemo(() => {
     const rawItems: any[] = room?.step3Exercises?.items ?? [];
     const items = essayModeEnabled
@@ -748,10 +759,22 @@ export function LessonStudyPlayer({
 
   if (loading && !room) {
     return (
-      <div className="lsp-root">
-        <div className="lsp-card">
+      <div className="lsp-root lsp-focus-mode-v4" role="status" aria-live="polite">
+        {onExitFocusMode ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", borderRadius: 12, background: "#0f241d", color: "#f8fafc" }}>
+            <button
+              type="button"
+              onClick={onExitFocusMode}
+              style={{ height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(255,255,255,0.22)", background: "rgba(255,255,255,0.12)", color: "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer" }}
+            >
+              ← Quay lại Sảnh Trên lớp
+            </button>
+            <span style={{ fontSize: 12.5, fontWeight: 700, opacity: 0.9 }}>Phòng học Focus Mode</span>
+          </div>
+        ) : null}
+        <div className="lsp-card" style={{ marginTop: 10 }}>
           <strong>Đang mở Phòng học 4 bước…</strong>
-          <span>Đang đồng bộ video phân cảnh, phiếu PDF 1 trang và khay bài tập SGK.</span>
+          <span>Đang đồng bộ video phân cảnh, sổ tay công thức và khay bài tập thích ứng.</span>
         </div>
       </div>
     );
@@ -759,20 +782,55 @@ export function LessonStudyPlayer({
 
   if (errorMsg && !room) {
     return (
-      <div className="lsp-root">
-        <div className="lsp-card">
-          <p className="error">{errorMsg}</p>
-          <div>
-            <button type="button" className="secondary" onClick={() => void fetchRoom()}>
-              Tải lại Phòng học
+      <div className="lsp-root lsp-focus-mode-v4" role="alert">
+        <div className="lsp-card" style={{ display: "grid", gap: 10 }}>
+          <strong>Chưa tải được dữ liệu Phòng học Focus Mode</strong>
+          <p className="error" style={{ margin: 0 }}>{errorMsg}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button type="button" className="primary" onClick={() => void fetchRoom()}>
+              🔄 Tải lại Phòng học
             </button>
+            {onExitFocusMode ? (
+              <button type="button" className="secondary" onClick={onExitFocusMode}>
+                ← Quay lại Sảnh Trên lớp
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
     );
   }
 
-  if (!room || room.locked) return null;
+  if (!room || room.locked) {
+    return (
+      <div className="lsp-root lsp-focus-mode-v4" role="region" aria-label="Thông báo quyền truy cập Phòng học Focus Mode">
+        <div className="lsp-card" style={{ display: "grid", gap: 12, padding: 18 }}>
+          <strong style={{ fontSize: 16 }}>
+            {room?.locked ? "🔒 Khóa học này cần mở khóa để học trọn bộ" : "Đang đồng bộ dữ liệu Phòng học Focus Mode"}
+          </strong>
+          <span style={{ fontSize: 14, color: "var(--lsp-muted, #475569)", lineHeight: 1.55 }}>
+            {room?.message ||
+              "Phiên học của khóa này chưa được kích hoạt hoặc vừa hết hạn. Em có thể bấm kiểm tra lại quyền mở khóa hoặc quay về Sảnh Trên lớp."}
+          </span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+            {onExitFocusMode ? (
+              <button type="button" className="secondary" onClick={onExitFocusMode}>
+                ← Quay lại Sảnh Trên lớp
+              </button>
+            ) : null}
+            <button type="button" className="secondary" onClick={() => void fetchRoom()}>
+              🔄 Kiểm tra lại quyền mở khóa
+            </button>
+            {!hideExternalUpgradeCta && onRequestTierUpgrade ? (
+              <button type="button" className="primary" onClick={onRequestTierUpgrade}>
+                🔓 Mở khóa khóa học này
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const meta = room.lessonMeta;
   const s1 = room.step1Lecture;
@@ -1166,16 +1224,6 @@ export function LessonStudyPlayer({
       selectStep(3);
     }
   };
-
-  useEffect(() => {
-    const onPop = () => {
-      const cur = readHistoryDetail();
-      if (controlDrawerOpen && cur?.subKey !== "drawer") setControlDrawerOpen(false);
-      if (formulaDrawerOpen && cur?.subKey !== "formula") setFormulaDrawerOpen(false);
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, [controlDrawerOpen, formulaDrawerOpen]);
 
   void activeChapterOutline;
   const totalSyllabusCount = (room.syllabus ?? []).length;

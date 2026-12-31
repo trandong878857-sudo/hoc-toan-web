@@ -5,6 +5,7 @@ import {
 import {
   ensureClassroomV4SchemaAndSeed,
   getCourseV4StudyPayload,
+  reconcileAndCollectEnrolledCourseIdsV432,
   resolveEffectiveStudyCourseIdV4,
 } from "./classroomV4Service";
 /**
@@ -752,6 +753,19 @@ function resolveCourseEnrollmentTier(
         enrolled = true;
         enrolledTier = "advanced";
       }
+    }
+  }
+
+  // [V5.0.1-PARITY] Đối soát tự động đơn đã thanh toán theo Email / Vé 39k / Gộp khóa 8.5+ / Đôi bạn cùng bàn giống hệt Vùng 1 Sảnh Trên lớp
+  if (!enrolled && auth.studentId) {
+    try {
+      const reconciledIds = reconcileAndCollectEnrolledCourseIdsV432(db, auth.studentId);
+      if (reconciledIds.includes(courseId)) {
+        enrolled = true;
+        enrolledTier = "advanced";
+      }
+    } catch {
+      // ignore reconciliation error on minimal test DB schemas
     }
   }
 

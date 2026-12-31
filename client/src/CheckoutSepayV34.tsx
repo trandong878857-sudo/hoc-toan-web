@@ -1670,6 +1670,7 @@ export function InlineClassroomVietQrPanelV43({
   priceVnd,
   originalPriceVnd,
   returningDiscountPct,
+  duoPriceVnd = 0,
   gradeHint = "12",
   bankConfigured,
   accessCode,
@@ -1682,6 +1683,7 @@ export function InlineClassroomVietQrPanelV43({
   priceVnd: number;
   originalPriceVnd?: number;
   returningDiscountPct?: number;
+  duoPriceVnd?: number;
   gradeHint?: string;
   bankConfigured: boolean;
   accessCode?: string;
@@ -1700,9 +1702,13 @@ export function InlineClassroomVietQrPanelV43({
   });
   const [promoDraft, setPromoDraft] = useState("");
   const [appliedPromo, setAppliedPromo] = useState("");
+  const [isDuo, setIsDuo] = useState(false);
+  const [partnerEmail, setPartnerEmail] = useState("");
+  const [partnerName, setPartnerName] = useState("");
   const [consent, setConsent] = useState(false);
   const [reviewNoticed, setReviewNoticed] = useState(false);
   const [activeOrderCode, setActiveOrderCode] = useState<string | null>(null);
+  const duoEligible = Number(duoPriceVnd ?? 0) > 0;
 
   const courseSalesDisabled =
     (compliance.data?.commerceMode ?? "review") === "hidden" ||
@@ -1712,6 +1718,7 @@ export function InlineClassroomVietQrPanelV43({
     queryKey: [
       "classroom-inline-quote-v43",
       courseId,
+      isDuo && duoEligible,
       email.trim().toLowerCase(),
       appliedPromo,
       accessCode ?? "",
@@ -1723,7 +1730,7 @@ export function InlineClassroomVietQrPanelV43({
         targetId: courseId,
         tier: "advanced",
         orderPurpose: "new_purchase",
-        isDuo: false,
+        isDuo: isDuo && duoEligible,
         buyerEmail: email.trim() || undefined,
         promoCode: appliedPromo || undefined,
         accessCode,
@@ -1755,10 +1762,12 @@ export function InlineClassroomVietQrPanelV43({
         targetId: courseId,
         tier: "advanced",
         orderPurpose: "new_purchase",
-        isDuo: false,
+        isDuo: isDuo && duoEligible,
         learnerName: deriveCleanName(name, email),
         learnerEmail: email.trim() || undefined,
         buyerGrade: grade,
+        partnerName: isDuo && duoEligible ? deriveCleanName(partnerName, partnerEmail) : undefined,
+        partnerEmail: isDuo && duoEligible ? partnerEmail.trim() : undefined,
         promoCode: appliedPromo || undefined,
         accessCode,
         sessionToken,
@@ -1824,6 +1833,7 @@ export function InlineClassroomVietQrPanelV43({
 
   const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live";
   const emailValid = loggedIn || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const duoPartnerValid = !(isDuo && duoEligible) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(partnerEmail.trim());
   const basePrice = quote?.basePriceVnd ?? originalPriceVnd ?? priceVnd;
   const finalAmount = quote?.finalAmountVnd ?? priceVnd;
   const totalDiscount = Math.max(
@@ -1972,6 +1982,37 @@ export function InlineClassroomVietQrPanelV43({
         </div>
       )}
 
+      {duoEligible ? (
+        <div style={{ padding: "12px 14px", borderRadius: 12, background: isDuo ? "#f0fdf4" : "#f8fafc", border: `1.5px solid ${isDuo ? "#16a34a" : "#cbd5e1"}`, display: "grid", gap: 10 }}>
+          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, cursor: "pointer", flexWrap: "wrap" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+              <input type="checkbox" checked={isDuo} onChange={(e) => setIsDuo(e.target.checked)} />
+              👯 Chế độ &ldquo;Đôi bạn cùng bàn&rdquo; — Mua chung 2 bạn tiết kiệm ~16%
+            </span>
+            <span style={{ fontSize: 13.5, fontWeight: 900, color: "#15803d" }}>
+              {fmtVnd(Number(duoPriceVnd))} / 2 tài khoản ({fmtVnd(Math.round(Number(duoPriceVnd) / 2))}/bạn)
+            </span>
+          </label>
+          {isDuo ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(210px, 100%), 1fr))", gap: 10 }}>
+              <input
+                type="email"
+                value={partnerEmail}
+                onChange={(e) => setPartnerEmail(e.target.value)}
+                placeholder="Email bạn học cùng mở khóa *"
+                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: `1px solid ${partnerEmail && !duoPartnerValid ? "#dc2626" : "#86efac"}`, background: "#fff" }}
+              />
+              <input
+                value={partnerName}
+                onChange={(e) => setPartnerName(e.target.value)}
+                placeholder="Tên bạn cùng bàn (tùy chọn)"
+                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff" }}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input
           value={promoDraft}
@@ -2021,14 +2062,14 @@ export function InlineClassroomVietQrPanelV43({
       <button
         type="button"
         className="primary"
-        disabled={!consent || !emailValid || createOrderMut.isPending}
+        disabled={!consent || !emailValid || !duoPartnerValid || createOrderMut.isPending}
         style={{
           width: "100%",
           padding: "13px 18px",
           fontSize: 15.5,
           fontWeight: 800,
           justifyContent: "center",
-          opacity: !consent || !emailValid ? 0.6 : 1,
+          opacity: !consent || !emailValid || !duoPartnerValid ? 0.6 : 1,
         }}
         onClick={() => {
           if (isReviewMode) {

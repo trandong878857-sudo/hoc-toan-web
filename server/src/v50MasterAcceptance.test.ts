@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
@@ -43,6 +44,7 @@ function createV5AcceptanceDb() {
       description TEXT NOT NULL DEFAULT '',
       price_vnd INTEGER NOT NULL DEFAULT 0,
       list_price_vnd INTEGER NOT NULL DEFAULT 0,
+      duo_price_vnd INTEGER NOT NULL DEFAULT 0,
       advanced_price_vnd INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'published',
       published INTEGER NOT NULL DEFAULT 1,
@@ -454,5 +456,155 @@ describe("Học Gì Học Đi V5.0 — Master End-to-End Acceptance Suite (5 H�
       "utf-8",
     );
     expect(mobileV5Src).not.toMatch(/VietQR|SePay|Đăng ký mở khóa|Thanh toán/i);
+  });
+
+  test("Bản vá Khẩn V5.0.1: Xóa tận gốc Trắng trang Phòng học Focus Mode (0 vi phạm AST Rules-of-Hooks, 0 return null, FocusModeSafeBoundaryV5, Đồng bộ Quyền Ghi Danh 3 Cửa & Kích hoạt Tham mưu Đôi bạn cùng bàn)", () => {
+    // 1. Cổng AST TypeScript kiểm tra 100% tệp client/src/**/*.{ts,tsx}: 0 Hook đặt sau early return hoặc trong điều kiện/vòng lặp (chặn vĩnh viễn React Error #310)
+    const clientSrcDir = path.resolve(import.meta.dir, "../../client/src");
+    const hookRe = /^use[A-Z0-9]/;
+    const walk = (dir: string, acc: string[] = []): string[] => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === "node_modules" || ent.name === "dist") continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) walk(full, acc);
+        else if ((ent.name.endsWith(".tsx") || ent.name.endsWith(".ts")) && !ent.name.includes(".test.")) acc.push(full);
+      }
+      return acc;
+    };
+
+    const astHookViolations: string[] = [];
+    const checkBody = (sf: ts.SourceFile, fnName: string, body: ts.Block) => {
+      let seenReturnLine: number | null = null;
+      const hasDirectReturn = (n: ts.Node): boolean => {
+        if (ts.isFunctionLike(n)) return false;
+        if (ts.isReturnStatement(n)) return true;
+        let hit = false;
+        ts.forEachChild(n, (c) => {
+          if (!hit && hasDirectReturn(c)) hit = true;
+        });
+        return hit;
+      };
+      const collectHooks = (n: ts.Node, out: Array<{ name: string; line: number; cond: boolean }>, cond = false) => {
+        if (ts.isFunctionLike(n)) return;
+        const nextCond =
+          cond ||
+          ts.isIfStatement(n) ||
+          ts.isConditionalExpression(n) ||
+          ts.isForStatement(n) ||
+          ts.isForOfStatement(n) ||
+          ts.isForInStatement(n) ||
+          ts.isWhileStatement(n) ||
+          ts.isSwitchStatement(n);
+        if (ts.isCallExpression(n)) {
+          let callee = "";
+          if (ts.isIdentifier(n.expression)) callee = n.expression.text;
+          else if (ts.isPropertyAccessExpression(n.expression) && n.expression.expression.getText(sf) === "React") {
+            callee = n.expression.name.text;
+          }
+          if (hookRe.test(callee)) {
+            const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+            out.push({ name: callee, line, cond });
+          }
+        }
+        ts.forEachChild(n, (c) => collectHooks(c, out, nextCond));
+      };
+      for (const st of body.statements) {
+        const hooks: Array<{ name: string; line: number; cond: boolean }> = [];
+        collectHooks(st, hooks, false);
+        for (const h of hooks) {
+          if (seenReturnLine !== null) {
+            astHookViolations.push(`${path.basename(sf.fileName)}:${h.line} [${fnName}] ${h.name} after return@${seenReturnLine}`);
+          } else if (h.cond) {
+            astHookViolations.push(`${path.basename(sf.fileName)}:${h.line} [${fnName}] conditional ${h.name}`);
+          }
+        }
+        if (seenReturnLine === null && hasDirectReturn(st)) {
+          seenReturnLine = sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1;
+        }
+      }
+    };
+
+    const allClientFiles = walk(clientSrcDir);
+    expect(allClientFiles.length).toBeGreaterThan(30);
+    for (const file of allClientFiles) {
+      const code = fs.readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(
+        file,
+        code,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      const visit = (n: ts.Node) => {
+        if (ts.isFunctionDeclaration(n) && n.name && n.body) {
+          checkBody(sf, n.name.text, n.body);
+        } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+          const init = n.initializer;
+          if (ts.isCallExpression(init) && init.arguments.length > 0 && ts.isFunctionLike(init.arguments[0])) {
+            const a0 = init.arguments[0];
+            if ((ts.isArrowFunction(a0) || ts.isFunctionExpression(a0)) && ts.isBlock(a0.body)) {
+              checkBody(sf, n.name.text, a0.body);
+            }
+          } else if ((ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && ts.isBlock(init.body)) {
+            checkBody(sf, n.name.text, init.body);
+          }
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(astHookViolations).toEqual([]);
+
+    // 2. Xác thực LessonStudyPlayer.tsx không còn bất kỳ `if (!room || room.locked) return null` nào và App.tsx + main.tsx đều có ErrorBoundary + Suspense tại chỗ
+    const lspSrc = fs.readFileSync(path.join(clientSrcDir, "LessonStudyPlayer.tsx"), "utf8");
+    expect(lspSrc).not.toContain("if (!room || room.locked) return null");
+    expect(lspSrc).toContain("Khóa học này cần mở khóa để học trọn bộ");
+    expect(lspSrc).toContain("← Quay lại Sảnh Trên lớp");
+
+    const appSrc = fs.readFileSync(path.join(clientSrcDir, "App.tsx"), "utf8");
+    expect(appSrc).toContain("FocusModeSafeBoundaryV5");
+    expect(appSrc.split("<FocusModeSafeBoundaryV5").length - 1).toBeGreaterThanOrEqual(2);
+
+    const mainSrc = fs.readFileSync(path.join(clientSrcDir, "main.tsx"), "utf8");
+    expect(mainSrc).toContain("RootErrorBoundaryV5");
+
+    // 3. Đồng bộ Quyền Ghi Danh 3 Cửa: gọi thẳng getLessonStudyRoom (chưa qua getClassroomLobbyV4) cho học viên gói 8.5+ cũ hoặc cùng Email vẫn mở khóa 100%, không bao giờ trả locked: true gây lệch với Vùng 1
+    const db = createV5AcceptanceDb();
+    const now = Date.now();
+    const tnCourseId = Number(
+      (db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tn_thpt_2027'").get() as any).course_id,
+    );
+    const twCourseId = Number(
+      (db.prepare("SELECT course_id FROM course_v4_meta WHERE canonical_key = 'tripwire_39k'").get() as any).course_id,
+    );
+
+    db.prepare(
+      "INSERT INTO courses (id, title, grade, price_vnd, list_price_vnd, product_kind, target_segment, status, storefront_shelf) VALUES (91, 'Gói Cũ Bứt Phá 8.5+', 'Lớp 12', 149000, 299000, 'exam_pack', 'tn_85plus', 'draft', 'none')",
+    ).run();
+    db.prepare(
+      "INSERT INTO students (id, name, email, grade, access_code) VALUES (501, 'Trần Minh Khôi', 'khoi501@example.com', '12', 'HSKHOI501')",
+    ).run();
+    db.prepare(
+      "INSERT INTO course_enrollments (student_id, course_id, granted_tier, created_at) VALUES (501, 91, 'advanced', ?)",
+    ).run(now);
+
+    const lspActions = createLessonStudyPlayerActions(db as any);
+    const directRoom = lspActions.getLessonStudyRoom({
+      courseId: tnCourseId,
+      resolvedStudentId: 501,
+    });
+    expect(directRoom.locked).toBe(false);
+    expect(directRoom.enrolled).toBe(true);
+    expect(directRoom.step1Lecture?.videoUrl).toStartWith("/api/media/drive-mp4/");
+
+    // 4. Kích hoạt Tham mưu Đôi bạn cùng bàn (~-16%/bạn) trên Sảnh Trên lớp cho khóa chính 1 chủ, tắt trên Vé 39k
+    const lobby = getClassroomTwoZoneLobbyV4(db as any, { studentId: null, studentGrade: "12" });
+    const tnCard = lobby.zone2DiscoverCourses.find((c: any) => c.courseId === tnCourseId);
+    const twCard = lobby.zone2DiscoverCourses.find((c: any) => c.courseId === twCourseId);
+    expect(tnCard?.duoAvailable).toBe(true);
+    expect(Number(tnCard?.duoPriceVnd ?? 0)).toBeGreaterThan(Number(tnCard?.priceVnd ?? 0));
+    expect(Number(tnCard?.duoPriceVnd ?? 0)).toBeLessThan(Number(tnCard?.priceVnd ?? 0) * 2);
+    expect(twCard?.duoAvailable).toBe(false);
+    expect(Number(twCard?.duoPriceVnd ?? 0)).toBe(0);
   });
 });

@@ -895,15 +895,17 @@ export function StudentClassroomTab({
           const gradeDigits = String(data.profile?.grade || cardMeta?.grade || matchedCourse?.grade || "12").match(/10|11|12/)?.[0] ?? "12";
           if (price > 0) {
             pushHistoryDetail({ kind: "student-checkout-modal", id: cid });
+            const rawDuoPrice = Number(cardMeta?.duoPriceVnd ?? 0);
+            const isSoloDuoEligible = Boolean(cardMeta?.duoAvailable && rawDuoPrice > 0);
             setQuickCheckoutTarget({
               targetKind: "course",
               targetId: cid,
               title: String(cardMeta?.title ?? matchedCourse?.title ?? `Khóa học #${cid}`),
               tier: "advanced",
               orderPurpose: "new_purchase",
-              duoAvailable: false,
+              duoAvailable: isSoloDuoEligible,
               basePriceVnd: price,
-              duoPriceVnd: 0,
+              duoPriceVnd: isSoloDuoEligible ? rawDuoPrice : 0,
               gradeHint: gradeDigits,
             });
           } else {

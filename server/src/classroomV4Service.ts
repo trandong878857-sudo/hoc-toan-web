@@ -1061,6 +1061,12 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
       addOpt("badge_text", seed.badgeText);
       addOpt("list_price_vnd", seed.listPriceVnd);
       addOpt("advanced_price_vnd", seed.advancedPriceVnd);
+      addOpt(
+        "duo_price_vnd",
+        seed.productKind === "tripwire_pack" || seed.priceVnd < 99_000
+          ? 0
+          : Math.round((seed.priceVnd * 1.68) / 1000) * 1000,
+      );
       addOpt("audience_text", seed.summaryFourLines[0]);
       addOpt("tripwire_credit_eligible", seed.canonicalKey === "tripwire_39k" ? 0 : 1);
       addOpt("created_at", now);
@@ -1074,6 +1080,21 @@ function seedEightCanonicalCoursesIntoDb(db: SqliteDbLike, now: number): void {
     }
 
     usedIds.add(courseId);
+
+    // [V5.0.1-ADVISORY] Tự động kích hoạt giá Đôi bạn cùng bàn (~-16%/bạn) cho khóa chính 1 chủ (owner_id = 0) nếu chưa cấu hình
+    if (
+      cCols.has("duo_price_vnd") &&
+      seed.productKind !== "tripwire_pack" &&
+      seed.priceVnd >= 99_000
+    ) {
+      const defaultDuoVnd = Math.round((seed.priceVnd * 1.68) / 1000) * 1000;
+      try {
+        const ownerFilter = cCols.has("owner_id") ? "AND COALESCE(owner_id, 0) = 0" : "";
+        db.prepare(
+          `UPDATE courses SET duo_price_vnd = ? WHERE id = ? AND COALESCE(duo_price_vnd, 0) = 0 ${ownerFilter}`,
+        ).run(defaultDuoVnd, courseId);
+      } catch {}
+    }
 
     const defaultEssayInt = resolveDefaultEssayModeForCanonicalKeyV43(
       seed.canonicalKey,
@@ -2255,6 +2276,14 @@ export function getClassroomTwoZoneLobbyV4(
           ? Math.max(0, Math.round((priceVnd * (100 - payCfg.returningStudentDiscountPct)) / 100000) * 1000)
           : priceVnd,
       returningDiscountPct: isReturningBuyer && !isTripwire ? payCfg.returningStudentDiscountPct : 0,
+      duoAvailable:
+        Number(c.owner_id ?? 0) === 0 &&
+        !isTripwire &&
+        Number(c.duo_price_vnd ?? 0) > 0,
+      duoPriceVnd:
+        Number(c.owner_id ?? 0) === 0 && !isTripwire
+          ? Number(c.duo_price_vnd ?? 0)
+          : 0,
       summaryFourLines: (rewritten.personalizedSummary ?? summaryLines).slice(0, 4),
       weeklyScheduleLabel: String(meta?.weekly_schedule_label ?? "3 buổi/tuần"),
       aiScanMonthlyQuota: Number(meta?.ai_scan_monthly_quota ?? 15),

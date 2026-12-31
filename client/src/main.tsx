@@ -1,7 +1,7 @@
 import { installCrossPlatformKeyboardViewportGuard } from "./keyboardViewportGuard";
 import { SafeAreaTopScrim, spaceQueryClient } from "./standalone/client-shim";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, Suspense, useCallback, useEffect, useState } from "react";
+import { Component, StrictMode, Suspense, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { initChunkRecoveryLifecycle, lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { LEGAL_POLICY_LINKS, type LegalPolicySlug } from "./LegalFooter";
@@ -214,10 +214,47 @@ function BootstrapRouter() {
   }
 
   return (
-    <Suspense fallback={<div className="loading full">Đang tải…</div>}>
-      <FullAppLazy />
-    </Suspense>
+    <RootErrorBoundaryV5>
+      <Suspense fallback={<div className="loading full">Đang tải…</div>}>
+        <FullAppLazy />
+      </Suspense>
+    </RootErrorBoundaryV5>
   );
+}
+
+class RootErrorBoundaryV5 extends Component<{ children: ReactNode }, { err: Error | null }> {
+  override state: { err: Error | null } = { err: null };
+  static getDerivedStateFromError(err: Error) {
+    return { err };
+  }
+  override componentDidCatch(err: Error, info: ErrorInfo) {
+    try {
+      console.error("[RootErrorBoundaryV5]", err, info?.componentStack);
+    } catch {}
+  }
+  override render(): ReactNode {
+    if (this.state.err) {
+      return (
+        <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg, #f7f7f4)" }}>
+          <div style={{ maxWidth: 520, width: "100%", padding: 22, borderRadius: 16, background: "#fff", border: "1.5px solid #cbd5e1", display: "grid", gap: 12 }}>
+            <strong style={{ fontSize: 17, color: "#0f172a" }}>Hệ thống vừa cập nhật giao diện học tập</strong>
+            <span style={{ fontSize: 14, color: "#475569", lineHeight: 1.55 }}>
+              Vui lòng bấm tải lại hoặc quay về trang chủ để tiếp tục phiên học ngay lập tức.
+            </span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <button type="button" className="primary" onClick={() => window.location.reload()}>
+                🔄 Tải lại ngay
+              </button>
+              <button type="button" className="secondary" onClick={() => window.location.assign("/hoc/tren-lop")}>
+                ← Về Sảnh Trên lớp
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 const rootEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>("[data-generated-space-root]") : null;

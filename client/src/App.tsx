@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ErrorInfo, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, SafeAreaTopScrim } from "./standalone/client-shim";
@@ -268,6 +268,114 @@ const AiSettingsViewLazy = lazyWithChunkRecovery(
 
 function LazySlot({ children }: { children: ReactNode }) {
   return <Suspense fallback={<div className="loading">Đang tải…</div>}>{children}</Suspense>;
+}
+
+class FocusModeErrorBoundaryInnerV5 extends Component<
+  { onExit?: () => void; children: ReactNode },
+  { caughtError: Error | null }
+> {
+  override state: { caughtError: Error | null } = { caughtError: null };
+
+  static getDerivedStateFromError(error: Error): { caughtError: Error } {
+    return { caughtError: error };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    try {
+      console.error("[FocusModeErrorBoundaryV5]", error, info?.componentStack);
+    } catch {}
+  }
+
+  override render(): ReactNode {
+    if (this.state.caughtError) {
+      return (
+        <div
+          role="alert"
+          style={{
+            maxWidth: 640,
+            margin: "24px auto",
+            padding: "20px 22px",
+            borderRadius: 16,
+            background: "#ffffff",
+            border: "1.5px solid #cbd5e1",
+            boxShadow: "0 10px 28px rgba(15,23,42,0.08)",
+            display: "grid",
+            gap: 12,
+          }}
+        >
+          <strong style={{ fontSize: 16.5, color: "#0f172a" }}>
+            Phòng học Focus Mode vừa cần đồng bộ lại phiên hiển thị
+          </strong>
+          <span style={{ fontSize: 14, color: "#475569", lineHeight: 1.55 }}>
+            Trình duyệt vừa gặp gián đoạn khi dựng khung bài giảng. Em bấm <b>Thử mở lại</b> hoặc <b>Quay lại Sảnh Trên lớp</b> nhé.
+          </span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => this.setState({ caughtError: null })}
+            >
+              🔄 Thử mở lại Phòng học
+            </button>
+            {this.props.onExit ? (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  this.setState({ caughtError: null });
+                  this.props.onExit?.();
+                }}
+              >
+                ← Quay lại Sảnh Trên lớp
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => window.location.reload()}
+            >
+              Tải lại trang mới nhất
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function FocusModeSafeBoundaryV5({
+  onExit,
+  children,
+}: {
+  onExit?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <FocusModeErrorBoundaryInnerV5 onExit={onExit}>
+      <Suspense
+        fallback={
+          <div style={{ display: "grid", gap: 10, padding: "8px 4px" }}>
+            {onExit ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", borderRadius: 12, background: "#0f241d", color: "#fff" }}>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  style={{ height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(255,255,255,0.22)", background: "rgba(255,255,255,0.12)", color: "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer" }}
+                >
+                  ← Quay lại Sảnh Trên lớp
+                </button>
+                <span style={{ fontSize: 12.5, fontWeight: 700 }}>Đang tải Phòng học Focus Mode…</span>
+              </div>
+            ) : null}
+            <div className="loading">Đang mở Phòng học 4 bước…</div>
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+    </FocusModeErrorBoundaryInnerV5>
+  );
 }
 
 // W6-5 (R41-058): Điều hướng SPA tức thì cho các liên kết nội bộ Mặt tiền, giữ nguyên Ctrl/Cmd+Click mở tab mới.
@@ -2810,40 +2918,47 @@ function LearnerCourse({
         }}
       >
         <div style={{ maxWidth: 1320, margin: "0 auto" }}>
-          <LessonStudyPlayer
-            courseId={courseId}
-            accessCode={accessCode}
-            sessionToken={sessionToken}
-            studentGrade={studentGrade ?? undefined}
-            api={api}
-            freeTrialFirstLesson
-            hideExternalUpgradeCta={native}
-            onRequestTierUpgrade={() => {
+          <FocusModeSafeBoundaryV5
+            onExit={() => {
               setFreeTrialLesson1Open(false);
-              try {
-                const url = new URL(window.location.href);
-                if (url.searchParams.has("trialLesson1")) {
-                  url.searchParams.delete("trialLesson1");
-                  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-                }
-              } catch { /* ignore */ }
-              setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+              if (initialOpenMode === "trial") onBack();
             }}
-            onExitFocusMode={() => {
-              let cameDirectFromTrial = initialOpenMode === "trial";
-              try {
-                const url = new URL(window.location.href);
-                if (url.searchParams.get("trialLesson1") === "1") {
-                  cameDirectFromTrial = true;
-                  url.searchParams.delete("trialLesson1");
-                  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-                }
-              } catch { /* ignore */ }
-              setFreeTrialLesson1Open(false);
-              if (cameDirectFromTrial) onBack();
-            }}
-            renderMath={(tex) => <MathText>{tex}</MathText>}
-          />
+          >
+            <LessonStudyPlayer
+              courseId={courseId}
+              accessCode={accessCode}
+              sessionToken={sessionToken}
+              studentGrade={studentGrade ?? undefined}
+              api={api}
+              freeTrialFirstLesson
+              hideExternalUpgradeCta={native}
+              onRequestTierUpgrade={() => {
+                setFreeTrialLesson1Open(false);
+                try {
+                  const url = new URL(window.location.href);
+                  if (url.searchParams.has("trialLesson1")) {
+                    url.searchParams.delete("trialLesson1");
+                    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+                  }
+                } catch { /* ignore */ }
+                setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+              }}
+              onExitFocusMode={() => {
+                let cameDirectFromTrial = initialOpenMode === "trial";
+                try {
+                  const url = new URL(window.location.href);
+                  if (url.searchParams.get("trialLesson1") === "1") {
+                    cameDirectFromTrial = true;
+                    url.searchParams.delete("trialLesson1");
+                    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+                  }
+                } catch { /* ignore */ }
+                setFreeTrialLesson1Open(false);
+                if (cameDirectFromTrial) onBack();
+              }}
+              renderMath={(tex) => <MathText>{tex}</MathText>}
+            />
+          </FocusModeSafeBoundaryV5>
         </div>
       </div>
     ) : null}
@@ -2864,6 +2979,7 @@ function LearnerCourse({
                 priceVnd={course.priceVnd}
                 originalPriceVnd={(course as any).originalPriceVnd}
                 returningDiscountPct={(course as any).returningDiscountPct}
+                duoPriceVnd={(course as any).duoPriceVnd}
                 gradeHint={studentGrade ?? course.grade}
                 bankConfigured={detail.data.bankConfigured}
                 accessCode={accessCode}
@@ -3013,19 +3129,21 @@ function LearnerCourse({
               />
             </div>
           ) : (
-            <LessonStudyPlayer
-              courseId={courseId}
-              initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
-              accessCode={accessCode}
-              sessionToken={sessionToken}
-              studentGrade={studentGrade ?? undefined}
-              api={api}
-              hideExternalUpgradeCta={native}
-              onExitFocusMode={onBack}
-              onOpenExamSlotsView={isExamOrTripwire ? () => setFocusSubView("exam_slots") : undefined}
-              onActiveLessonChange={(id) => setLessonId(id)}
-              renderMath={(tex) => <MathText>{tex}</MathText>}
-            />
+            <FocusModeSafeBoundaryV5 onExit={onBack}>
+              <LessonStudyPlayer
+                courseId={courseId}
+                initialLessonId={activeLesson?.id ?? initialLessonId ?? null}
+                accessCode={accessCode}
+                sessionToken={sessionToken}
+                studentGrade={studentGrade ?? undefined}
+                api={api}
+                hideExternalUpgradeCta={native}
+                onExitFocusMode={onBack}
+                onOpenExamSlotsView={isExamOrTripwire ? () => setFocusSubView("exam_slots") : undefined}
+                onActiveLessonChange={(id) => setLessonId(id)}
+                renderMath={(tex) => <MathText>{tex}</MathText>}
+              />
+            </FocusModeSafeBoundaryV5>
           )}
         </div>
       </div>

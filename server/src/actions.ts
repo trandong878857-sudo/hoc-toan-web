@@ -6583,9 +6583,19 @@ async function resolveCourseAccess(ctx: Ctx, course: { id: number; priceVnd: num
     return { locked: true, enrolled: false };
   }
   const student = await studentByCreds(ctx, creds);
-  const enrolled =
+  let enrolled =
     (await isEnrolled(ctx, student.id, course.id)) ||
     hasActiveTripwireAccessToCourse(ctx.db(), student.id, course.id);
+  if (!enrolled) {
+    try {
+      const dbObj = ctx.db<typeof schema>() as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } };
+      const rawDb = dbObj.$client ?? dbObj.session?.client;
+      if (rawDb) {
+        const reconciled = reconcileAndCollectEnrolledCourseIdsV432(rawDb, student.id);
+        if (reconciled.includes(course.id)) enrolled = true;
+      }
+    } catch {}
+  }
   return { locked: !enrolled, enrolled };
 }
 
@@ -11630,6 +11640,7 @@ export const Actions = {
         priceVnd: z.number(),
         originalPriceVnd: z.number().optional(),
         returningDiscountPct: z.number().optional(),
+        duoPriceVnd: z.number().optional(),
         status: z.enum(["draft", "published"]),
         productKind: z.enum(["tripwire_pack", "exam_pack", "course_2tier"]).optional(),
         targetSegment: z.string().optional(),
@@ -11768,6 +11779,18 @@ export const Actions = {
           priceVnd: returningPricing.effectivePriceVnd,
           ...(returningPricing.originalPriceVnd ? { originalPriceVnd: returningPricing.originalPriceVnd } : {}),
           ...(returningPricing.returningDiscountPct ? { returningDiscountPct: returningPricing.returningDiscountPct } : {}),
+          ...(() => {
+            try {
+              const rawDb = (db as unknown as { $client?: SqliteDbLike; session?: { client?: SqliteDbLike } }).$client
+                ?? (db as unknown as { session?: { client?: SqliteDbLike } }).session?.client;
+              if (!rawDb || course.ownerId !== 0) return {};
+              const r: any = rawDb.prepare("SELECT duo_price_vnd, product_kind FROM courses WHERE id = ? LIMIT 1").get(course.id);
+              const dp = Number(r?.duo_price_vnd ?? 0);
+              return dp > 0 && String(r?.product_kind ?? "") !== "tripwire_pack" ? { duoPriceVnd: dp } : {};
+            } catch {
+              return {};
+            }
+          })(),
           status: course.status,
           productKind: cMeta?.productKind,
           targetSegment: cMeta?.targetSegment,
@@ -33655,11 +33678,23 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           resolvedStudentId = null;
         }
       }
+      let teacherOwnsCoursePreview = false;
+      if (!ctx.viewer?.isOwner && (args as any)?.teacherToken && Number((args as any)?.courseId ?? 0) > 0) {
+        try {
+          const actingTeacher = await activeTeacherBySessionToken(ctx, String((args as any).teacherToken));
+          if (actingTeacher) {
+            const cRow: any = rawDb.prepare("SELECT owner_id FROM courses WHERE id = ? LIMIT 1").get(Number((args as any).courseId));
+            if (cRow && Number(cRow.owner_id) === actingTeacher.id) {
+              teacherOwnsCoursePreview = true;
+            }
+          }
+        } catch {}
+      }
       const svc = createLessonStudyPlayerActions(rawDb, { blobs: ctx.blobs as any });
       const roomPayload: any = svc.getLessonStudyRoom({
         ...(args as any),
         resolvedStudentId,
-        ownerPreview: ctx.viewer?.isOwner === true,
+        ownerPreview: ctx.viewer?.isOwner === true || teacherOwnsCoursePreview,
         tripwireAccessGranted: Boolean(
           resolvedStudentId &&
             Number((args as any)?.courseId ?? 0) > 0 &&
