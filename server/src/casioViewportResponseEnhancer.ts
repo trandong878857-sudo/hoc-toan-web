@@ -1,10 +1,4 @@
-// Bổ sung CSS co khít tỷ lệ thân máy Casio 580 (375/760) & 880 (506/1059) theo chiều cao thực của iframe (100vh)
-// và bật thanh cuộn luôn nổi cho chế độ Phóng to — áp dụng trực tiếp lúc trả phản hồi HTML của /casio-proxy/*
-// nên có hiệu lực NGAY LẬP TỨC kể cả với tệp HTML đã lưu đệm trên ổ đĩa máy chủ.
-
-export const CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID = "ht-casio-fit-v2-fix";
-export const CASIO_K4_VIEWPORT_TOUCH_PATCH_ID = "ht-casio-k4-viewport-touch-fix";
-
+export const CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID = "ht-casio-fit-v2-fix"; export const CASIO_K4_VIEWPORT_TOUCH_PATCH_ID = "ht-casio-k4-viewport-touch-fix";
 export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID}">
   /* Chế độ Trọn máy (ht-mode-fit): GIỮ NGUYÊN width thiết kế gốc (375px cho 580, 506px cho 880)
      để không bao giờ bóp vỡ lưới phím bên trong, sau đó co đều bằng transform: scale(s) từ top center (KHÔNG dùng CSS zoom). */
@@ -103,9 +97,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
     border: 2px solid transparent !important;
     background-clip: content-box !important;
   }
-</style>`;
-
-export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_TOUCH_PATCH_ID}">
+</style>`; export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_TOUCH_PATCH_ID}">
 (function () {
   if (window.__htCasioK4ViewportTouchFix) return;
   window.__htCasioK4ViewportTouchFix = true;
@@ -489,53 +481,20 @@ export const CASIO_K4_VIEWPORT_TOUCH_SCRIPT = `<script id="${CASIO_K4_VIEWPORT_T
     scheduleLayout(lastViewMode, lastZoom, true);
   }
 })();
-</script>`;
-
-function appendBeforeBodyClose(html: string, snippet: string): string {
-  const closeBodyIdx = html.lastIndexOf("</body>");
-  if (closeBodyIdx !== -1) {
-    return `${html.slice(0, closeBodyIdx)}\n${snippet}\n${html.slice(closeBodyIdx)}`;
-  }
-  return `${html}\n${snippet}\n`;
-}
-
-function insertEarlyScript(html: string, snippet: string): string {
-  const closeHeadIdx = html.toLowerCase().indexOf("</head>");
-  if (closeHeadIdx !== -1) {
-    return `${html.slice(0, closeHeadIdx)}\n${snippet}\n${html.slice(closeHeadIdx)}`;
-  }
-  const firstScriptIdx = html.toLowerCase().indexOf("<script");
-  if (firstScriptIdx !== -1) {
-    return `${html.slice(0, firstScriptIdx)}${snippet}\n${html.slice(firstScriptIdx)}`;
-  }
-  return appendBeforeBodyClose(html, snippet);
-}
-
-export function injectCasioFitAndScrollbarHtml(html: string): string {
-  if (!html) return html;
-  let out = html;
-  if (!out.includes(CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID)) {
-    out = appendBeforeBodyClose(out, CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE);
-  }
-  if (!out.includes(CASIO_K4_VIEWPORT_TOUCH_PATCH_ID)) {
-    out = insertEarlyScript(out, CASIO_K4_VIEWPORT_TOUCH_SCRIPT);
-  }
-  return out;
-}
-
-export async function enhanceCasioProxyHtmlResponse(res: Response): Promise<Response> {
-  const ct = (res.headers.get("content-type") ?? "").toLowerCase();
-  if (!ct.includes("text/html")) {
-    return res;
-  }
-  const originalHtml = await res.text();
-  const patchedHtml = injectCasioFitAndScrollbarHtml(originalHtml);
-  const headers = new Headers(res.headers);
-  headers.delete("content-length");
-  headers.set("cache-control", "no-cache");
-  return new Response(patchedHtml, {
-    status: res.status,
-    statusText: res.statusText,
-    headers,
-  });
-}
+</script>`; function appendBeforeBodyClose(html: string, snippet: string): string { const closeBodyIdx = html.lastIndexOf("</body>"); if (closeBodyIdx !== -1) {
+    return `${html.slice(0, closeBodyIdx)}\n${snippet}\n${html.slice(closeBodyIdx)}`; }
+  return `${html}\n${snippet}\n`; }
+function insertEarlyScript(html: string, snippet: string): string { const closeHeadIdx = html.toLowerCase().indexOf("</head>"); if (closeHeadIdx !== -1) {
+    return `${html.slice(0, closeHeadIdx)}\n${snippet}\n${html.slice(closeHeadIdx)}`; }
+  const firstScriptIdx = html.toLowerCase().indexOf("<script"); if (firstScriptIdx !== -1) {
+    return `${html.slice(0, firstScriptIdx)}${snippet}\n${html.slice(firstScriptIdx)}`; }
+  return appendBeforeBodyClose(html, snippet); }
+export function injectCasioFitAndScrollbarHtml(html: string): string { if (!html) return html; let out = html;
+  if (!out.includes(CASIO_IFRAME_FIT_AND_SCROLLBAR_PATCH_ID)) { out = appendBeforeBodyClose(out, CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE); }
+  if (!out.includes(CASIO_K4_VIEWPORT_TOUCH_PATCH_ID)) { out = insertEarlyScript(out, CASIO_K4_VIEWPORT_TOUCH_SCRIPT); }
+  return out; }
+export async function enhanceCasioProxyHtmlResponse(res: Response): Promise<Response> { const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (!ct.includes("text/html")) { return res; }
+  const originalHtml = await res.text(); const patchedHtml = injectCasioFitAndScrollbarHtml(originalHtml); const headers = new Headers(res.headers);
+  headers.delete("content-length"); headers.set("cache-control", "no-cache"); return new Response(patchedHtml, { status: res.status, statusText: res.statusText,
+    headers, }); }

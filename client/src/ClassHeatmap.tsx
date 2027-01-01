@@ -1,65 +1,22 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, type ApiResponse } from "./api";
-import { formatActionError } from "./Toast";
-
-// Mục 18 (C5) — Heat map lớp cho giáo viên.
-// Hàng = học sinh, cột = chủ đề/dạng, ô màu = mức vững (tỉ lệ đúng).
-// Dữ liệu từ api.getClassHeatmap (tính thuần code từ bài làm đã có +
-// bản chụp phân tích chỗ yếu). Ô dưới 3 câu làm cơ sở thì rate = null
-// và hiện "—" (chưa đủ dữ liệu), không tô màu theo tỉ lệ.
-//
-// ĐIỂM GẮN (do điều phối viên gắn vào App.tsx — file này KHÔNG tự gắn):
-//   InsightsView, tab "tasks" (App.tsx, ngay sau <PracticeSuggestionsPanel />),
-//   <ClassHeatmap /> — không cần props (mặc định toàn bộ học sinh trong
-//   phạm vi giáo viên). Muốn giới hạn một lớp thì truyền courseId (id khóa
-//   học trong getWorkspace) hoặc className (tên lớp kiểu "12A1").
-
-type HeatmapData = ApiResponse<typeof api, "getClassHeatmap">;
-type HeatmapCell = HeatmapData["students"][number]["cells"][number];
-
-function cellStyle(cell: HeatmapCell): { background: string; color: string } {
+import { useMemo, useState } from "react"; import { useQuery } from "@tanstack/react-query"; import { api, type ApiResponse } from "./api";
+import { formatActionError } from "./Toast"; type HeatmapData = ApiResponse<typeof api, "getClassHeatmap">;
+type HeatmapCell = HeatmapData["students"][number]["cells"][number]; function cellStyle(cell: HeatmapCell): { background: string; color: string } {
   if (!cell.sufficient || cell.rate === null) return { background: "#ececec", color: "#666666" };
-  if (cell.rate >= 0.85) return { background: "#15803d", color: "#ffffff" };
-  if (cell.rate >= 0.65) return { background: "#86efac", color: "#14532d" };
-  if (cell.rate >= 0.4) return { background: "#fde68a", color: "#713f12" };
-  return { background: "#fca5a5", color: "#7f1d1d" };
-}
-
-function cellLabel(cell: HeatmapCell): string {
-  if (!cell.sufficient || cell.rate === null) return "—";
-  return `${Math.round(cell.rate * 100)}%`;
-}
-
-function levelWord(rate: number | null, sufficient: boolean): string {
-  if (!sufficient || rate === null) return "chưa đủ dữ liệu";
-  if (rate >= 0.85) return "thành thạo";
-  if (rate >= 0.65) return "vững";
-  if (rate >= 0.4) return "làm quen";
-  return "chưa vững";
-}
-
+  if (cell.rate >= 0.85) return { background: "#15803d", color: "#ffffff" }; if (cell.rate >= 0.65) return { background: "#86efac", color: "#14532d" };
+  if (cell.rate >= 0.4) return { background: "#fde68a", color: "#713f12" }; return { background: "#fca5a5", color: "#7f1d1d" }; }
+function cellLabel(cell: HeatmapCell): string { if (!cell.sufficient || cell.rate === null) return "—"; return `${Math.round(cell.rate * 100)}%`; }
+function levelWord(rate: number | null, sufficient: boolean): string { if (!sufficient || rate === null) return "chưa đủ dữ liệu";
+  if (rate >= 0.85) return "thành thạo"; if (rate >= 0.65) return "vững"; if (rate >= 0.4) return "làm quen"; return "chưa vững"; }
 export function ClassHeatmap({ courseId, className }: { courseId?: number | null; className?: string | null }) {
-  const [sort, setSort] = useState<"name" | "weakest">("weakest");
-  const [selected, setSelected] = useState<{ studentId: number; topic: string } | null>(null);
-  const heatmap = useQuery({
-    queryKey: ["class-heatmap", courseId ?? null, className ?? null],
-    queryFn: () => api.getClassHeatmap({ courseId: courseId ?? undefined, className: className ?? undefined }),
-  });
-  const students = useMemo(() => {
-    const list = heatmap.data?.students ?? [];
-    if (sort === "name") return [...list].sort((a, b) => a.name.localeCompare(b.name, "vi"));
-    return [...list].sort((a, b) => (a.rate ?? 1) - (b.rate ?? 1) || a.name.localeCompare(b.name, "vi"));
-  }, [heatmap.data, sort]);
-  const selectedDetail = useMemo(() => {
-    if (!selected || !heatmap.data) return null;
+  const [sort, setSort] = useState<"name" | "weakest">("weakest"); const [selected, setSelected] = useState<{ studentId: number; topic: string } | null>(null);
+  const heatmap = useQuery({ queryKey: ["class-heatmap", courseId ?? null, className ?? null],
+    queryFn: () => api.getClassHeatmap({ courseId: courseId ?? undefined, className: className ?? undefined }), }); const students = useMemo(() => {
+    const list = heatmap.data?.students ?? []; if (sort === "name") return [...list].sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    return [...list].sort((a, b) => (a.rate ?? 1) - (b.rate ?? 1) || a.name.localeCompare(b.name, "vi")); }, [heatmap.data, sort]);
+  const selectedDetail = useMemo(() => { if (!selected || !heatmap.data) return null;
     const student = heatmap.data.students.find((item) => item.studentId === selected.studentId);
-    const cell = student?.cells.find((item) => item.topic === selected.topic);
-    if (!student || !cell) return null;
-    return { student, cell };
-  }, [selected, heatmap.data]);
-
-  return <section className="data-panel" aria-label="Heat map lớp">
+    const cell = student?.cells.find((item) => item.topic === selected.topic); if (!student || !cell) return null; return { student, cell };
+  }, [selected, heatmap.data]); return <section className="data-panel" aria-label="Heat map lớp">
     <div className="panel-head"><div><h3>Heat map lớp — mức vững theo chủ đề</h3><span>Hàng là học sinh, cột là chủ đề · ô màu là tỉ lệ đúng · bấm vào một ô để xem số liệu chi tiết</span></div>
       <label className="gate-note">Xếp theo{" "}
         <select value={sort} onChange={(e) => setSort(e.target.value as "name" | "weakest")} aria-label="Xếp học sinh trong heat map">
@@ -95,8 +52,7 @@ export function ClassHeatmap({ courseId, className }: { courseId?: number | null
               {students.map((student) => <tr key={student.studentId}>
                 <td style={{ padding: "6px 8px" }}><b>{student.name}</b><br /><small>{student.className || "Chưa đặt lớp"}{student.weakTopicCount ? ` · ${student.weakTopicCount} chủ đề yếu` : ""}</small></td>
                 <td style={{ textAlign: "center", padding: "6px 8px" }}>{student.rate !== null ? `${Math.round(student.rate * 100)}%` : "—"}<br /><small>{student.correct}/{student.total} câu</small></td>
-                {student.cells.map((cell) => {
-                  const style = cellStyle(cell);
+                {student.cells.map((cell) => { const style = cellStyle(cell);
                   const isSelected = selected?.studentId === student.studentId && selected?.topic === cell.topic;
                   return <td key={cell.topic} style={{ padding: 2, textAlign: "center" }}>
                     <button
@@ -106,8 +62,7 @@ export function ClassHeatmap({ courseId, className }: { courseId?: number | null
                       aria-label={`${student.name}, ${cell.topic}: ${cell.sufficient && cell.rate !== null ? `${Math.round(cell.rate * 100)}%, đúng ${cell.correct} trên ${cell.total} câu` : `chưa đủ dữ liệu, mới làm ${cell.total} câu`}`}
                       style={{ ...style, width: "100%", minWidth: 56, padding: "8px 2px", border: isSelected ? "2px solid #111" : "1px solid rgba(0,0,0,0.15)", borderRadius: 4, cursor: "pointer", fontWeight: 600 }}
                     >{cellLabel(cell)}</button>
-                  </td>;
-                })}
+                  </td>; })}
               </tr>)}
               <tr>
                 <td style={{ padding: "6px 8px" }}><b>Trung bình lớp</b></td>
@@ -127,5 +82,4 @@ export function ClassHeatmap({ courseId, className }: { courseId?: number | null
           {" "}Nhìn cả hàng để biết em vững/yếu ở đâu, nhìn cột “Trung bình lớp” để biết chủ đề nào cả lớp đang yếu nhất.
         </div> : null}
       </>}
-  </section>;
-}
+  </section>; }

@@ -1,64 +1,17 @@
-// Heat map lớp cho giáo viên — mục 18 (C5) của báo cáo rà soát giao diện.
-// Hàng = học sinh, cột = chủ đề/bài học, ô = mức vững suy từ tỉ lệ đúng
-// trong bài làm của em ở chủ đề đó (kèm mẫu số "đúng/tổng" trong ô).
-//
-// Mức vững (định nghĩa ở phía máy chủ — heatmapLevelFor, khớp ngưỡng chỗ
-// yếu migration 0041: sai ≥ 50% tức đúng ≤ 50% là Yếu):
-//   Vững đúng > 80% · Khá đúng 60–80% · Cần củng cố đúng 50–60% ·
-//   Yếu đúng ≤ 50% · Chưa có dữ liệu khi làm < 3 câu ở chủ đề đó.
-// Ô nào cũng có CHỮ mức trong ô, không chỉ dùng màu (WCAG 1.4.1).
-// Cột xếp theo số học sinh yếu ở chủ đề đó (yếu nhất trước); cột chỉ có
-// trong danh mục ngân hàng mà chưa em nào làm xếp cuối (toàn "Chưa có
-// dữ liệu"). Lọc được theo lớp/khóa qua props courseId/className.
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, type ApiResponse } from "./api";
-import { formatActionError } from "./Toast";
-
-type Heatmap = ApiResponse<typeof api, "getClassHeatmap">;
-type HeatCell = Heatmap["students"][number]["cells"][number];
-type HeatLevel = HeatCell["level"];
-
-// Màu ô cố định (không theo theme): nền nhạt + chữ đậm để đọc được trên
-// cả nền sáng lẫn tối, và mức còn được ghi bằng chữ trong ô.
-const LEVEL_STYLE: Record<HeatLevel, { background: string; color: string }> = {
-  strong: { background: "#dcfce7", color: "#14532d" },
-  fair: { background: "#dbeafe", color: "#1e3a8a" },
-  review: { background: "#fef3c7", color: "#713f12" },
-  weak: { background: "#fee2e2", color: "#7f1d1d" },
-  "no-data": { background: "#f1f5f9", color: "#64748b" },
-};
-const LEVEL_ORDER: HeatLevel[] = ["strong", "fair", "review", "weak", "no-data"];
-const LEVEL_DEFINITION: Record<HeatLevel, string> = {
-  strong: "Vững — đúng trên 80%",
-  fair: "Khá — đúng 60–80%",
-  review: "Cần củng cố — đúng 50–60%",
-  weak: "Yếu — đúng từ 50% trở xuống",
-  "no-data": "Chưa có dữ liệu — làm dưới 3 câu",
-};
-
-export function HeatMap({ courseId, className, onSelectStudent }: {
-  courseId?: number;
-  className?: string;
-  // Điều phối viên nối vào: bấm tên học sinh thì mở hồ sơ của em đó.
-  onSelectStudent?: (studentId: number) => void;
-}) {
-  const [search, setSearch] = useState("");
-  const heatmap = useQuery({
-    queryKey: ["class-heatmap", courseId ?? null, className ?? null],
-    queryFn: () => api.getClassHeatmap({ courseId, className }),
-  });
-  const rows = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase("vi");
-    const all = heatmap.data?.students ?? [];
-    if (!query) return all;
+import { useMemo, useState } from "react"; import { useQuery } from "@tanstack/react-query"; import { api, type ApiResponse } from "./api";
+import { formatActionError } from "./Toast"; type Heatmap = ApiResponse<typeof api, "getClassHeatmap">;
+type HeatCell = Heatmap["students"][number]["cells"][number]; type HeatLevel = HeatCell["level"];
+const LEVEL_STYLE: Record<HeatLevel, { background: string; color: string }> = { strong: { background: "#dcfce7", color: "#14532d" },
+  fair: { background: "#dbeafe", color: "#1e3a8a" }, review: { background: "#fef3c7", color: "#713f12" }, weak: { background: "#fee2e2", color: "#7f1d1d" },
+  "no-data": { background: "#f1f5f9", color: "#64748b" }, }; const LEVEL_ORDER: HeatLevel[] = ["strong", "fair", "review", "weak", "no-data"];
+const LEVEL_DEFINITION: Record<HeatLevel, string> = { strong: "Vững — đúng trên 80%", fair: "Khá — đúng 60–80%", review: "Cần củng cố — đúng 50–60%",
+  weak: "Yếu — đúng từ 50% trở xuống", "no-data": "Chưa có dữ liệu — làm dưới 3 câu", }; export function HeatMap({ courseId, className, onSelectStudent }: {
+  courseId?: number; className?: string; onSelectStudent?: (studentId: number) => void; }) { const [search, setSearch] = useState("");
+  const heatmap = useQuery({ queryKey: ["class-heatmap", courseId ?? null, className ?? null], queryFn: () => api.getClassHeatmap({ courseId, className }), });
+  const rows = useMemo(() => { const query = search.trim().toLocaleLowerCase("vi"); const all = heatmap.data?.students ?? []; if (!query) return all;
     return all.filter((row) => row.name.toLocaleLowerCase("vi").includes(query) || row.className.toLocaleLowerCase("vi").includes(query));
-  }, [heatmap.data, search]);
-  const summaries = useMemo(() => {
-    const byTopic = new Map((heatmap.data?.topicSummaries ?? []).map((item) => [item.topic, item]));
-    return (heatmap.data?.topics ?? []).map((topic) => byTopic.get(topic) ?? null);
-  }, [heatmap.data]);
-
+  }, [heatmap.data, search]); const summaries = useMemo(() => { const byTopic = new Map((heatmap.data?.topicSummaries ?? []).map((item) => [item.topic, item]));
+    return (heatmap.data?.topics ?? []).map((topic) => byTopic.get(topic) ?? null); }, [heatmap.data]);
   return <section className="data-panel" aria-label="Heat map lớp">
     <div className="panel-head"><div><h3>Heat map lớp</h3><span>Nhìn một cái biết cả lớp yếu chủ đề nào — mỗi ô ghi rõ mức vững và số câu làm cơ sở, không chỉ tô màu</span></div></div>
     {heatmap.isPending ? <div className="loading">Đang tính heat map cả lớp…</div>
@@ -113,5 +66,4 @@ export function HeatMap({ courseId, className, onSelectStudent }: {
           </div>}
         <p className="form-note" style={{ marginTop: 10 }}>Mức “Yếu” khớp ngưỡng chỗ yếu của hệ phân tích (sai từ 50% trở lên trên tối thiểu {heatmap.data.insufficientMin} câu). Cột xếp theo số học sinh yếu ở chủ đề đó, yếu nhất trước — chủ đề chỉ có trong danh mục ngân hàng mà chưa em nào làm xếp cuối.</p>
       </>}
-  </section>;
-}
+  </section>; }

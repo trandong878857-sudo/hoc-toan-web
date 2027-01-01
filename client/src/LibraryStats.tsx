@@ -1,23 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
-
-// Mục "Thư viện đề thi" trên mặt tiền (lộ trình 10/12, mục 3): số liệu
-// live từ thư viện thật — đề/câu hỏi, đề có lời giải chi tiết, câu ngân
-// hàng. Tải lỗi hoặc chưa có đề xuất bản thì ẩn mục, mặt tiền vẫn chạy.
-export default function LibraryStats() {
-  const stats = useQuery({
-    queryKey: ["public-library-stats"],
-    queryFn: () => api.getPublicLibraryStats({}),
-    staleTime: 5 * 60 * 1000,
-  });
-  if (stats.isPending || stats.error || !stats.data) return null;
-  const data = stats.data;
-  if (data.examCount === 0) return null;
-  const format = (value: number) => value.toLocaleString("vi-VN");
-  const byline = data.byType
-    .map((item) => `${format(item.examCount)} đề ${item.examType}`)
-    .join(" · ");
-  return <section className="library-stats" aria-label="Thư viện đề thi">
+import { useQuery } from "@tanstack/react-query"; import { api } from "./api"; export default function LibraryStats() { const stats = useQuery({
+    queryKey: ["public-library-stats"], queryFn: () => api.getPublicLibraryStats({}), staleTime: 5 * 60 * 1000, });
+  if (stats.isPending || stats.error || !stats.data) return null; const data = stats.data; if (data.examCount === 0) return null;
+  const format = (value: number) => value.toLocaleString("vi-VN"); const byline = data.byType .map((item) => `${format(item.examCount)} đề ${item.examType}`)
+    .join(" · "); return <section className="library-stats" aria-label="Thư viện đề thi">
     <h2>Thư viện đề thi</h2>
     <div className="library-stats-grid">
       <article className="library-stats-card">
@@ -38,5 +23,4 @@ export default function LibraryStats() {
       </article>
     </div>
     {byline ? <p className="library-stats-byline">Trong đó: {byline}.</p> : null}
-  </section>;
-}
+  </section>; }

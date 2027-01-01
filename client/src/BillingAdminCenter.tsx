@@ -1,48 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { MathText } from "./MathText";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
-import { formatActionError, toast } from "./Toast";
-import { ShowroomAdminTab } from "./StorefrontShowcase";
-import { AdminSepayAndEmailControlCenterV36 } from "./CheckoutSepayV34";
-
-export const BILLING_ADMIN_TABS = [
-  { id: "compliance", label: "Pháp lý & Công tắc bán hàng", icon: "🛡️" },
-  { id: "student_plus", label: "Học sinh Plus", icon: "" },
-  { id: "promo_codes", label: "Mã giảm giá & Đại sứ GV", icon: "🎟️" },
-  { id: "teacher_shuffle", label: "Trộn đề Giáo viên", icon: "" },
-  { id: "course_orders", label: "Đơn Khóa học", icon: "" },
-  { id: "sepay_logs", label: "Cổng SePay & Nhật ký", icon: "" },
-  { id: "showroom", label: "Showroom 10+10 & Phễu 2K9", icon: "" },
-] as const;
-
-export type BillingTab = (typeof BILLING_ADMIN_TABS)[number]["id"];
-
-function isValidBillingTab(value: string | null): value is BillingTab {
-  return value !== null && BILLING_ADMIN_TABS.some((item) => item.id === value);
-}
-
-const LIVE_COMPLIANCE_PLACEHOLDER_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i;
-
-function isBlankOrPlaceholderValue(raw: string): boolean {
-  const s = raw.trim();
-  return s.length === 0 || LIVE_COMPLIANCE_PLACEHOLDER_RE.test(s);
-}
-
-function getMissingLiveComplianceLabels(fields: {
-  legalName: string;
-  registrationNumber: string;
-  taxCode: string;
-  registeredAddress: string;
-  representativeName: string;
-  contactPhone: string;
-  contactEmail: string;
-  bankBin: string;
-  bankName: string;
-  bankAccountNumber: string;
-  bankAccountHolder: string;
-}): string[] {
-  const missing: string[] = [];
+import { useEffect, useState, type ReactNode } from "react"; import { MathText } from "./MathText";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
+import { formatActionError, toast } from "./Toast"; import { ShowroomAdminTab } from "./StorefrontShowcase";
+import { AdminSepayAndEmailControlCenterV36 } from "./CheckoutSepayV34"; export const BILLING_ADMIN_TABS = [
+  { id: "compliance", label: "Pháp lý & Công tắc bán hàng", icon: "🛡️" }, { id: "student_plus", label: "Học sinh Plus", icon: "" },
+  { id: "promo_codes", label: "Mã giảm giá & Đại sứ GV", icon: "🎟️" }, { id: "teacher_shuffle", label: "Trộn đề Giáo viên", icon: "" },
+  { id: "course_orders", label: "Đơn Khóa học", icon: "" }, { id: "sepay_logs", label: "Cổng SePay & Nhật ký", icon: "" },
+  { id: "showroom", label: "Showroom 10+10 & Phễu 2K9", icon: "" },] as const; export type BillingTab = (typeof BILLING_ADMIN_TABS)[number]["id"];
+function isValidBillingTab(value: string | null): value is BillingTab { return value !== null && BILLING_ADMIN_TABS.some((item) => item.id === value); }
+const LIVE_COMPLIANCE_PLACEHOLDER_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i; function isBlankOrPlaceholderValue(raw: string): boolean {
+  const s = raw.trim(); return s.length === 0 || LIVE_COMPLIANCE_PLACEHOLDER_RE.test(s); }
+function getMissingLiveComplianceLabels(fields: { legalName: string; registrationNumber: string; taxCode: string; registeredAddress: string;
+  representativeName: string; contactPhone: string; contactEmail: string; bankBin: string; bankName: string; bankAccountNumber: string;
+  bankAccountHolder: string; }): string[] { const missing: string[] = [];
   if (isBlankOrPlaceholderValue(fields.legalName)) missing.push("Tên đầy đủ trên Giấy chứng nhận ĐKKD");
   if (isBlankOrPlaceholderValue(fields.registrationNumber)) missing.push("Số Giấy chứng nhận ĐKKD / ĐKDN");
   if (isBlankOrPlaceholderValue(fields.taxCode)) missing.push("Mã số thuế");
@@ -53,600 +22,195 @@ function getMissingLiveComplianceLabels(fields: {
   if (!/^\d{6}$/.test(fields.bankBin.replace(/\D/g, ""))) missing.push("Ngân hàng Napas (Mã BIN)");
   if (isBlankOrPlaceholderValue(fields.bankName)) missing.push("Tên hiển thị ngân hàng");
   if (isBlankOrPlaceholderValue(fields.bankAccountNumber)) missing.push("Số tài khoản SePay");
-  if (isBlankOrPlaceholderValue(fields.bankAccountHolder)) missing.push("Chủ tài khoản ngân hàng");
-  return missing;
-}
-
-type ShufflePackageDraft = {
-  id: string;
-  label: string;
-  credits: number;
-  amountVnd: number;
-};
-
-type ShuffleAdminOverviewData = {
-  settings: {
-    billingEnabled: boolean;
-    sepayAutoEnabled?: boolean;
-    courseSalesEnabled?: boolean;
-    freeCreditsOnSignup: number;
-    freeMaxVersions: number;
-    paidMaxVersions: number;
-    maxFreeAccountsPerIp30d?: number;
-    packages: ShufflePackageDraft[];
-  };
-  orders: {
-    id: number;
-    orderCode: string;
-    teacherEmail: string;
-    credits: number;
-    amountVnd: number;
-    status: string;
-    paidVia: string | null;
-    createdAt: number;
-  }[];
-  sepayLogs?: {
-    id: number;
-    sepayTransactionId: string;
-    receivedAt: number;
-    status: string;
-    note: string;
-  }[];
-  sepayPg?: {
-    env: "sandbox" | "production";
-    merchantId: string;
-    secretKeyMasked: string;
-    hasSecretKey: boolean;
-    configured: boolean;
-    source: string;
-    checkoutUrl: string | null;
-    ipnPath: string;
-  };
-};
-
+  if (isBlankOrPlaceholderValue(fields.bankAccountHolder)) missing.push("Chủ tài khoản ngân hàng"); return missing; }
+type ShufflePackageDraft = { id: string; label: string; credits: number; amountVnd: number; }; type ShuffleAdminOverviewData = { settings: {
+    billingEnabled: boolean; sepayAutoEnabled?: boolean; courseSalesEnabled?: boolean; freeCreditsOnSignup: number; freeMaxVersions: number;
+    paidMaxVersions: number; maxFreeAccountsPerIp30d?: number; packages: ShufflePackageDraft[]; }; orders: { id: number; orderCode: string;
+    teacherEmail: string; credits: number; amountVnd: number; status: string; paidVia: string | null; createdAt: number; }[]; sepayLogs?: { id: number;
+    sepayTransactionId: string; receivedAt: number; status: string; note: string; }[]; sepayPg?: { env: "sandbox" | "production"; merchantId: string;
+    secretKeyMasked: string; hasSecretKey: boolean; configured: boolean; source: string; checkoutUrl: string | null; ipnPath: string; }; };
 const DEFAULT_STUDENT_PLUS_PKGS: StudentPlusPackageItem[] = [
   { id: "plus14", label: "Vé Học & Thi Thử 7 Ngày", days: 7, amountVnd: 39000, badge: "Khấu trừ 100% học phí", enabled: true, tier: "exam_pro" },
   { id: "plus150", label: "Gói Học Kỳ Plus", days: 150, amountVnd: 119000, badge: "Tiết kiệm", enabled: true, tier: "self_paced_plus" },
-  { id: "plus300", label: "Gói Trọn Năm + TN THPT & V-ACT", days: 300, amountVnd: 199000, badge: "Trọn gói 12", enabled: true, tier: "self_paced_plus" },
-];
-
-const vnd = new Intl.NumberFormat("vi-VN", {
-  style: "currency",
-  currency: "VND",
-  maximumFractionDigits: 0,
-});
-
-function shuffleAuthHeaders(): Record<string, string> {
-  const token = getTeacherToken();
-  return {
-    "x-requested-with": "XMLHttpRequest",
-    ...(token ? { authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-export function BillingAdminCenter({
-  courseOrdersNode,
-  bankSettingsNode,
-  courseOrdersCount,
-}: {
-  courseOrdersNode: ReactNode;
-  bankSettingsNode: ReactNode;
-  courseOrdersCount: number;
-}) {
-  const queryClient = useQueryClient();
-  const [tab, setTab] = useState<BillingTab>(() => {
-    try {
-      const requested = sessionStorage.getItem("ht-billing-initial-tab");
-      if (requested) {
-        sessionStorage.removeItem("ht-billing-initial-tab");
-        if (isValidBillingTab(requested)) return requested;
-      }
-      const qTab = new URLSearchParams(window.location.search).get("billingTab");
-      if (isValidBillingTab(qTab)) return qTab;
-    } catch {}
-    return "course_orders";
-  });
-
-  useEffect(() => {
-    const onOpenBillingTab = (ev: Event) => {
-      const next = (ev as CustomEvent<string>).detail;
-      if (isValidBillingTab(next)) setTab(next);
-    };
-    window.addEventListener("ht-open-billing-tab", onOpenBillingTab);
-    return () => window.removeEventListener("ht-open-billing-tab", onOpenBillingTab);
-  }, []);
-
+  { id: "plus300", label: "Gói Trọn Năm + TN THPT & V-ACT", days: 300, amountVnd: 199000, badge: "Trọn gói 12", enabled: true, tier: "self_paced_plus" },];
+const vnd = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0, });
+function shuffleAuthHeaders(): Record<string, string> { const token = getTeacherToken(); return { "x-requested-with": "XMLHttpRequest",
+    ...(token ? { authorization: `Bearer ${token}` } : {}), }; }
+export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseOrdersCount, }: { courseOrdersNode: ReactNode; bankSettingsNode: ReactNode;
+  courseOrdersCount: number; }) { const queryClient = useQueryClient(); const [tab, setTab] = useState<BillingTab>(() => { try {
+      const requested = sessionStorage.getItem("ht-billing-initial-tab"); if (requested) { sessionStorage.removeItem("ht-billing-initial-tab");
+        if (isValidBillingTab(requested)) return requested; }
+      const qTab = new URLSearchParams(window.location.search).get("billingTab"); if (isValidBillingTab(qTab)) return qTab; } catch {}
+    return "course_orders"; }); useEffect(() => { const onOpenBillingTab = (ev: Event) => { const next = (ev as CustomEvent<string>).detail;
+      if (isValidBillingTab(next)) setTab(next); }; window.addEventListener("ht-open-billing-tab", onOpenBillingTab);
+    return () => window.removeEventListener("ht-open-billing-tab", onOpenBillingTab); }, []);
   // 0) Cấu hình Chế độ Thương mại & Pháp lý Bộ Công Thương
-  const complianceQuery = useQuery({
-    queryKey: ["public-compliance-config"],
-    queryFn: () => api.getPublicComplianceConfig({}),
-    retry: false,
-  });
-  const bankSettingsQuery = useQuery({
-    queryKey: ["bank-settings"],
-    queryFn: () => api.getBankSettings({}),
-    retry: false,
-  });
-
+  const complianceQuery = useQuery({ queryKey: ["public-compliance-config"], queryFn: () => api.getPublicComplianceConfig({}), retry: false, });
+  const bankSettingsQuery = useQuery({ queryKey: ["bank-settings"], queryFn: () => api.getBankSettings({}), retry: false, });
   const [commerceMode, setCommerceMode] = useState<"live" | "review" | "hidden">("review");
-  const [enableStudentPlusSales, setEnableStudentPlusSales] = useState(true);
-  const [enableTeacherPlanSales, setEnableTeacherPlanSales] = useState(true);
+  const [enableStudentPlusSales, setEnableStudentPlusSales] = useState(true); const [enableTeacherPlanSales, setEnableTeacherPlanSales] = useState(true);
   const [enableCourseSales, setEnableCourseSales] = useState(true);
   const [entityType, setEntityType] = useState<"Hộ kinh doanh" | "Doanh nghiệp">("Hộ kinh doanh");
-  const [legalName, setLegalName] = useState("HỘ KINH DOANH HỌC GÌ HỌC ĐI");
-  const [registrationNumber, setRegistrationNumber] = useState("");
-  const [taxCode, setTaxCode] = useState("");
-  const [issueDate, setIssueDate] = useState("");
-  const [issuedBy, setIssuedBy] = useState("");
-  const [registeredAddress, setRegisteredAddress] = useState("");
-  const [representativeName, setRepresentativeName] = useState("");
-  const [representativeTitle, setRepresentativeTitle] = useState("Chủ hộ kinh doanh");
-  const [contactPhone, setContactPhone] = useState("");
+  const [legalName, setLegalName] = useState("HỘ KINH DOANH HỌC GÌ HỌC ĐI"); const [registrationNumber, setRegistrationNumber] = useState("");
+  const [taxCode, setTaxCode] = useState(""); const [issueDate, setIssueDate] = useState(""); const [issuedBy, setIssuedBy] = useState("");
+  const [registeredAddress, setRegisteredAddress] = useState(""); const [representativeName, setRepresentativeName] = useState("");
+  const [representativeTitle, setRepresentativeTitle] = useState("Chủ hộ kinh doanh"); const [contactPhone, setContactPhone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [hostingDisclosure, setHostingDisclosure] = useState("Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare");
-  const [compBankBin, setCompBankBin] = useState("");
-  const [compBankName, setCompBankName] = useState("");
-  const [compBankBranch, setCompBankBranch] = useState("");
-  const [compBankAccountNumber, setCompBankAccountNumber] = useState("");
-  const [compBankAccountHolder, setCompBankAccountHolder] = useState("");
-  const [bctVerified, setBctVerified] = useState(false);
-  const [bctProfileUrl, setBctProfileUrl] = useState("");
-  const [bctCustomHtml, setBctCustomHtml] = useState("");
-  const [enableCasioEmulator, setEnableCasioEmulator] = useState(true);
-  const [forceCasioInReview, setForceCasioInReview] = useState(false);
-  const [casioWarmSummary, setCasioWarmSummary] = useState<string>("");
-  const [compSyncedAt, setCompSyncedAt] = useState(-1);
-  const [liveMissingFields, setLiveMissingFields] = useState<string[]>([]);
-  const [liveBlockError, setLiveBlockError] = useState<string>("");
-
-  const resolveEffectiveBankBin = () => {
-    const clean = compBankBin.replace(/\D/g, "");
-    if (/^\d{6}$/.test(clean)) return clean;
-    const normName = compBankName.trim().toLowerCase().replace(/\s+/g, "");
-    if (normName) {
-      const matched = (bankSettingsQuery.data?.banks ?? []).find((b) => {
-        const target = b.name.toLowerCase().replace(/\s+/g, "");
-        return normName === target || normName.includes(target) || target.includes(normName);
-      });
-      if (matched?.bin) return matched.bin;
-    }
-    return "";
-  };
-
-  const computeMissingLiveFields = () =>
-    getMissingLiveComplianceLabels({
-      legalName,
-      registrationNumber,
-      taxCode,
-      registeredAddress,
-      representativeName,
-      contactPhone,
-      contactEmail,
-      bankBin: resolveEffectiveBankBin(),
-      bankName: compBankName,
-      bankAccountNumber: compBankAccountNumber,
-      bankAccountHolder: compBankAccountHolder,
-    });
-
-  useEffect(() => {
-    const c = complianceQuery.data;
-    if (!c || c.updatedAt === compSyncedAt) return;
-    setCommerceMode(c.commerceMode);
-    setEnableStudentPlusSales(c.enableStudentPlusSales);
-    setEnableTeacherPlanSales(c.enableTeacherPlanSales);
-    setEnableCourseSales(c.enableCourseSales);
-    setEntityType(c.entityType);
-    setLegalName(c.legalName);
-    setRegistrationNumber(c.registrationNumber);
-    setTaxCode(c.taxCode);
-    setIssueDate(c.issueDate);
-    setIssuedBy(c.issuedBy);
-    setRegisteredAddress(c.registeredAddress);
-    setRepresentativeName(c.representativeName);
-    setRepresentativeTitle(c.representativeTitle);
-    setContactPhone(c.contactPhone);
-    setContactEmail(c.contactEmail);
-    setHostingDisclosure(c.hostingDisclosure);
-    setCompBankBin(c.bankBin || "");
-    setCompBankName(c.bankName);
-    setCompBankBranch(c.bankBranch);
-    setCompBankAccountNumber(c.bankAccountNumber);
-    setCompBankAccountHolder(c.bankAccountHolder);
-    setBctVerified(c.bctVerified);
-    setBctProfileUrl(c.bctProfileUrl);
-    setBctCustomHtml(c.bctCustomHtml);
-    setEnableCasioEmulator(c.enableCasioEmulator ?? true);
-    setForceCasioInReview(c.forceCasioInReview ?? false);
-    setCompSyncedAt(c.updatedAt);
-  }, [complianceQuery.data, compSyncedAt]);
-
-  const saveCompliance = useMutation({
-    mutationFn: (override?: {
-      commerceMode?: "live" | "review" | "hidden";
-      enableStudentPlusSales?: boolean;
-      enableTeacherPlanSales?: boolean;
-      enableCourseSales?: boolean;
-      enableCasioEmulator?: boolean;
-      forceCasioInReview?: boolean;
-    }) =>
-      api.saveComplianceConfig({
-        commerceMode: override?.commerceMode ?? commerceMode,
+  const [compBankBin, setCompBankBin] = useState(""); const [compBankName, setCompBankName] = useState("");
+  const [compBankBranch, setCompBankBranch] = useState(""); const [compBankAccountNumber, setCompBankAccountNumber] = useState("");
+  const [compBankAccountHolder, setCompBankAccountHolder] = useState(""); const [bctVerified, setBctVerified] = useState(false);
+  const [bctProfileUrl, setBctProfileUrl] = useState(""); const [bctCustomHtml, setBctCustomHtml] = useState("");
+  const [enableCasioEmulator, setEnableCasioEmulator] = useState(true); const [forceCasioInReview, setForceCasioInReview] = useState(false);
+  const [casioWarmSummary, setCasioWarmSummary] = useState<string>(""); const [compSyncedAt, setCompSyncedAt] = useState(-1);
+  const [liveMissingFields, setLiveMissingFields] = useState<string[]>([]); const [liveBlockError, setLiveBlockError] = useState<string>("");
+  const resolveEffectiveBankBin = () => { const clean = compBankBin.replace(/\D/g, ""); if (/^\d{6}$/.test(clean)) return clean;
+    const normName = compBankName.trim().toLowerCase().replace(/\s+/g, ""); if (normName) { const matched = (bankSettingsQuery.data?.banks ?? []).find((b) => {
+        const target = b.name.toLowerCase().replace(/\s+/g, ""); return normName === target || normName.includes(target) || target.includes(normName); });
+      if (matched?.bin) return matched.bin; }
+    return ""; }; const computeMissingLiveFields = () => getMissingLiveComplianceLabels({ legalName, registrationNumber, taxCode, registeredAddress,
+      representativeName, contactPhone, contactEmail, bankBin: resolveEffectiveBankBin(), bankName: compBankName, bankAccountNumber: compBankAccountNumber,
+      bankAccountHolder: compBankAccountHolder, }); useEffect(() => { const c = complianceQuery.data; if (!c || c.updatedAt === compSyncedAt) return;
+    setCommerceMode(c.commerceMode); setEnableStudentPlusSales(c.enableStudentPlusSales); setEnableTeacherPlanSales(c.enableTeacherPlanSales);
+    setEnableCourseSales(c.enableCourseSales); setEntityType(c.entityType); setLegalName(c.legalName); setRegistrationNumber(c.registrationNumber);
+    setTaxCode(c.taxCode); setIssueDate(c.issueDate); setIssuedBy(c.issuedBy); setRegisteredAddress(c.registeredAddress);
+    setRepresentativeName(c.representativeName); setRepresentativeTitle(c.representativeTitle); setContactPhone(c.contactPhone);
+    setContactEmail(c.contactEmail); setHostingDisclosure(c.hostingDisclosure); setCompBankBin(c.bankBin || ""); setCompBankName(c.bankName);
+    setCompBankBranch(c.bankBranch); setCompBankAccountNumber(c.bankAccountNumber); setCompBankAccountHolder(c.bankAccountHolder);
+    setBctVerified(c.bctVerified); setBctProfileUrl(c.bctProfileUrl); setBctCustomHtml(c.bctCustomHtml); setEnableCasioEmulator(c.enableCasioEmulator ?? true);
+    setForceCasioInReview(c.forceCasioInReview ?? false); setCompSyncedAt(c.updatedAt); }, [complianceQuery.data, compSyncedAt]);
+  const saveCompliance = useMutation({ mutationFn: (override?: { commerceMode?: "live" | "review" | "hidden"; enableStudentPlusSales?: boolean;
+      enableTeacherPlanSales?: boolean; enableCourseSales?: boolean; enableCasioEmulator?: boolean; forceCasioInReview?: boolean; }) =>
+      api.saveComplianceConfig({ commerceMode: override?.commerceMode ?? commerceMode,
         enableStudentPlusSales: override?.enableStudentPlusSales ?? enableStudentPlusSales,
-        enableTeacherPlanSales: override?.enableTeacherPlanSales ?? enableTeacherPlanSales,
-        enableCourseSales: override?.enableCourseSales ?? enableCourseSales,
-        enableCasioEmulator: override?.enableCasioEmulator ?? enableCasioEmulator,
-        forceCasioInReview: override?.forceCasioInReview ?? forceCasioInReview,
-        entityType,
-        legalName,
-        registrationNumber,
-        taxCode,
-        issueDate,
-        issuedBy,
-        registeredAddress,
-        representativeName,
-        representativeTitle,
-        contactPhone,
-        contactEmail,
-        hostingDisclosure,
-        bankBin: compBankBin,
-        bankName: compBankName,
-        bankBranch: compBankBranch,
-        bankAccountNumber: compBankAccountNumber,
-        bankAccountHolder: compBankAccountHolder,
-        bctVerified,
-        bctProfileUrl,
-        bctCustomHtml,
-      }),
-    onSuccess: async (saved) => {
-      setCommerceMode(saved.commerceMode);
-      setLiveMissingFields([]);
-      setLiveBlockError("");
-      setCompSyncedAt(-1);
-      await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] });
-      await queryClient.invalidateQueries({ queryKey: ["bank-settings"] });
+        enableTeacherPlanSales: override?.enableTeacherPlanSales ?? enableTeacherPlanSales, enableCourseSales: override?.enableCourseSales ?? enableCourseSales,
+        enableCasioEmulator: override?.enableCasioEmulator ?? enableCasioEmulator, forceCasioInReview: override?.forceCasioInReview ?? forceCasioInReview,
+        entityType, legalName, registrationNumber, taxCode, issueDate, issuedBy, registeredAddress, representativeName, representativeTitle, contactPhone,
+        contactEmail, hostingDisclosure, bankBin: compBankBin, bankName: compBankName, bankBranch: compBankBranch, bankAccountNumber: compBankAccountNumber,
+        bankAccountHolder: compBankAccountHolder, bctVerified, bctProfileUrl, bctCustomHtml, }), onSuccess: async (saved) => {
+      setCommerceMode(saved.commerceMode); setLiveMissingFields([]); setLiveBlockError(""); setCompSyncedAt(-1);
+      await queryClient.invalidateQueries({ queryKey: ["public-compliance-config"] }); await queryClient.invalidateQueries({ queryKey: ["bank-settings"] });
       await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
-      await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
-      const modeLabel =
-        saved.commerceMode === "live"
+      await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); const modeLabel = saved.commerceMode === "live"
           ? "Mở bán chính thức (LIVE)"
-          : saved.commerceMode === "review"
-            ? "Chờ thẩm định Bộ Công Thương (REVIEW)"
-            : "Ẩn sạch bán hàng (HIDDEN)";
-      toast.success("Đã lưu cấu hình Pháp lý & Bán hàng", `Chế độ hiện tại: ${modeLabel}.`);
-    },
-    onError: (err, override) => {
-      const attemptedMode = override?.commerceMode ?? commerceMode;
-      if (attemptedMode === "live") {
-        const missing = computeMissingLiveFields();
-        setLiveMissingFields(missing);
-        setLiveBlockError(formatActionError(err));
-      }
-      toast.fromError(err, "Chưa lưu được cấu hình Pháp lý");
-    },
-  });
-
+          : saved.commerceMode === "review" ? "Chờ thẩm định Bộ Công Thương (REVIEW)"
+            : "Ẩn sạch bán hàng (HIDDEN)"; toast.success("Đã lưu cấu hình Pháp lý & Bán hàng", `Chế độ hiện tại: ${modeLabel}.`); },
+    onError: (err, override) => { const attemptedMode = override?.commerceMode ?? commerceMode; if (attemptedMode === "live") {
+        const missing = computeMissingLiveFields(); setLiveMissingFields(missing); setLiveBlockError(formatActionError(err)); }
+      toast.fromError(err, "Chưa lưu được cấu hình Pháp lý"); }, });
   // Ghim bài nền Casio ra Mặt tiền /luyen-bam-may (storefront_featured).
-  const casioSkillsQuery = useQuery({
-    queryKey: ["casio-skills-admin"],
-    queryFn: () => api.listCasioSkills({}),
-    retry: false,
-  });
-  const setCasioStorefront = useMutation({
-    mutationFn: (args: { skillCode: string; featured: boolean }) => api.setCasioSkillStorefront(args),
-    onSuccess: async (_saved, args) => {
-      await queryClient.invalidateQueries({ queryKey: ["casio-skills-admin"] });
-      await queryClient.invalidateQueries({ queryKey: ["casio-skills-storefront"] });
-      toast.success(
-        args.featured ? "Đã ghim ra Mặt tiền Luyện bấm máy" : "Đã gỡ khỏi Mặt tiền Luyện bấm máy",
-        args.skillCode,
-      );
-    },
-    onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái Mặt tiền"),
-  });
-
-  const prewarmCasio = useMutation({
-    mutationFn: () => api.prewarmCasioCache({}),
-    onSuccess: (report) => {
-      const m580 = report.models.find((m) => m.model === "580");
+  const casioSkillsQuery = useQuery({ queryKey: ["casio-skills-admin"], queryFn: () => api.listCasioSkills({}), retry: false, });
+  const setCasioStorefront = useMutation({ mutationFn: (args: { skillCode: string; featured: boolean }) => api.setCasioSkillStorefront(args),
+    onSuccess: async (_saved, args) => { await queryClient.invalidateQueries({ queryKey: ["casio-skills-admin"] });
+      await queryClient.invalidateQueries({ queryKey: ["casio-skills-storefront"] }); toast.success(
+        args.featured ? "Đã ghim ra Mặt tiền Luyện bấm máy" : "Đã gỡ khỏi Mặt tiền Luyện bấm máy", args.skillCode,); },
+    onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái Mặt tiền"), }); const prewarmCasio = useMutation({
+    mutationFn: () => api.prewarmCasioCache({}), onSuccess: (report) => { const m580 = report.models.find((m) => m.model === "580");
       const m880 = report.models.find((m) => m.model === "880");
       const summary = `fx-580VN X: ${m580?.cachedCount ?? 0} tệp · fx-880BTG: ${m880?.cachedCount ?? 0} tệp${
-        report.totalFailed > 0 ? ` (${report.totalFailed} lỗi nhỏ)` : " (đầy đủ 100%)"
-      } · lúc ${new Date(report.warmedAt).toLocaleTimeString("vi-VN")}`;
-      setCasioWarmSummary(summary);
-      toast.success("Đã tải sẵn bộ đệm Casio lên ổ đĩa", summary);
-    },
-    onError: (err) => toast.fromError(err, "Chưa làm mới được bộ đệm Casio"),
-  });
-
+        report.totalFailed > 0 ? ` (${report.totalFailed} lỗi nhỏ)` : " (đầy đủ 100%)" } · lúc ${new Date(report.warmedAt).toLocaleTimeString("vi-VN")}`;
+      setCasioWarmSummary(summary); toast.success("Đã tải sẵn bộ đệm Casio lên ổ đĩa", summary); },
+    onError: (err) => toast.fromError(err, "Chưa làm mới được bộ đệm Casio"), });
   // 1) Dữ liệu Học sinh Plus
-  const plusOverview = useQuery({
-    queryKey: ["student-plus-admin-overview"],
-    queryFn: () => api.getStudentPlusAdminOverview({}),
-    retry: false,
-  });
-
+  const plusOverview = useQuery({ queryKey: ["student-plus-admin-overview"], queryFn: () => api.getStudentPlusAdminOverview({}), retry: false, });
   // 2) Dữ liệu chung Trộn đề + SePay PG + Nhật ký Webhook (đồng bộ 1 nguồn duy nhất với DocxShufflePanel)
-  const shuffleOverview = useQuery({
-    queryKey: ["docx-shuffle-admin-overview"],
-    queryFn: async () => {
+  const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => {
       const r = await fetch("/api/docx-shuffle/admin/overview", { headers: shuffleAuthHeaders() });
-      if (!r.ok) throw new Error(`Không tải được cấu hình quản trị (${r.status})`);
-      return (await r.json()) as ShuffleAdminOverviewData;
-    },
-    retry: false,
-  });
-
+      if (!r.ok) throw new Error(`Không tải được cấu hình quản trị (${r.status})`); return (await r.json()) as ShuffleAdminOverviewData; }, retry: false, });
   // ---- Form state Tab 1: Học sinh Plus ----
-  const [plusBillingEnabled, setPlusBillingEnabled] = useState(true);
-  const [plusAutoFreeEnrolled, setPlusAutoFreeEnrolled] = useState(true);
-  const [plusLockFormulas, setPlusLockFormulas] = useState(true);
-  const [plusLockCasio, setPlusLockCasio] = useState(true);
-  const [freeCasioPlusUnlocksPerDay, setFreeCasioPlusUnlocksPerDay] = useState(1);
-  const [freeExamsPerDay, setFreeExamsPerDay] = useState(1);
-  const [freeExplanationsPerDay, setFreeExplanationsPerDay] = useState(3);
-  const [freeAiTurnsPerDay, setFreeAiTurnsPerDay] = useState(3);
-  const [plusAiTurnsPerDay, setPlusAiTurnsPerDay] = useState(40);
-  const [plusEssayAiGradesPerDay, setPlusEssayAiGradesPerDay] = useState(10);
-  const [stepTutorEnabled, setStepTutorEnabled] = useState(true);
-  const [stepTutorMinLevel, setStepTutorMinLevel] = useState(3);
-  const [freeDeepQuestionsPerDay, setFreeDeepQuestionsPerDay] = useState(1);
-  const [plusDeepQuestionsPerDay, setPlusDeepQuestionsPerDay] = useState(25);
-  const [maxTurnsPerDeepQuestion, setMaxTurnsPerDeepQuestion] = useState(8);
-  const [freeQuickAskDailyLimit, setFreeQuickAskDailyLimit] = useState(3);
+  const [plusBillingEnabled, setPlusBillingEnabled] = useState(true); const [plusAutoFreeEnrolled, setPlusAutoFreeEnrolled] = useState(true);
+  const [plusLockFormulas, setPlusLockFormulas] = useState(true); const [plusLockCasio, setPlusLockCasio] = useState(true);
+  const [freeCasioPlusUnlocksPerDay, setFreeCasioPlusUnlocksPerDay] = useState(1); const [freeExamsPerDay, setFreeExamsPerDay] = useState(1);
+  const [freeExplanationsPerDay, setFreeExplanationsPerDay] = useState(3); const [freeAiTurnsPerDay, setFreeAiTurnsPerDay] = useState(3);
+  const [plusAiTurnsPerDay, setPlusAiTurnsPerDay] = useState(40); const [plusEssayAiGradesPerDay, setPlusEssayAiGradesPerDay] = useState(10);
+  const [stepTutorEnabled, setStepTutorEnabled] = useState(true); const [stepTutorMinLevel, setStepTutorMinLevel] = useState(3);
+  const [freeDeepQuestionsPerDay, setFreeDeepQuestionsPerDay] = useState(1); const [plusDeepQuestionsPerDay, setPlusDeepQuestionsPerDay] = useState(25);
+  const [maxTurnsPerDeepQuestion, setMaxTurnsPerDeepQuestion] = useState(8); const [freeQuickAskDailyLimit, setFreeQuickAskDailyLimit] = useState(3);
   const [plusQuickAskDailyLimit, setPlusQuickAskDailyLimit] = useState(30);
-  const [plusPackages, setPlusPackages] = useState<StudentPlusPackageItem[]>(DEFAULT_STUDENT_PLUS_PKGS);
-  const [plusSyncedAt, setPlusSyncedAt] = useState(0);
-
-  const [grantStudentEmail, setGrantStudentEmail] = useState("");
-  const [grantStudentDays, setGrantStudentDays] = useState("14");
-
-  useEffect(() => {
-    const s = plusOverview.data?.settings;
-    if (!s || s.updatedAt === plusSyncedAt) return;
-    setPlusBillingEnabled(s.billingEnabled);
-    setPlusAutoFreeEnrolled(s.autoFreeForEnrolled);
-    setPlusLockFormulas(s.lockAdvancedFormulas);
-    setPlusLockCasio(s.lockAdvancedCasio ?? true);
-    setFreeCasioPlusUnlocksPerDay(s.freeCasioPlusUnlocksPerDay ?? 1);
-    setFreeExamsPerDay(s.freeExamsPerDay);
-    setFreeExplanationsPerDay(s.freeExplanationsPerDay);
-    setFreeAiTurnsPerDay(s.freeAiTurnsPerDay);
-    setPlusAiTurnsPerDay(s.plusAiTurnsPerDay);
-    setPlusEssayAiGradesPerDay(s.plusEssayAiGradesPerDay);
-    setStepTutorEnabled(s.stepTutorEnabled);
-    setStepTutorMinLevel(s.stepTutorMinLevel);
-    setFreeDeepQuestionsPerDay(s.freeDeepQuestionsPerDay);
-    setPlusDeepQuestionsPerDay(s.plusDeepQuestionsPerDay);
-    setMaxTurnsPerDeepQuestion(s.maxTurnsPerDeepQuestion);
-    setFreeQuickAskDailyLimit(s.freeQuickAskDailyLimit ?? 3);
-    setPlusQuickAskDailyLimit(s.plusQuickAskDailyLimit ?? 30);
-    setPlusPackages(s.packages.map((p) => ({ ...p })));
-    setPlusSyncedAt(s.updatedAt);
-  }, [plusOverview.data, plusSyncedAt]);
-
-  const savePlusSettings = useMutation({
-    mutationFn: (override?: Partial<{
-      billingEnabled: boolean;
-      autoFreeForEnrolled: boolean;
-      lockAdvancedFormulas: boolean;
-      lockAdvancedCasio: boolean;
-      stepTutorEnabled: boolean;
-      packages: StudentPlusPackageItem[];
-    }>) =>
-      api.updateStudentPlusSettings({
-        billingEnabled: override?.billingEnabled ?? plusBillingEnabled,
-        autoFreeForEnrolled: override?.autoFreeForEnrolled ?? plusAutoFreeEnrolled,
-        lockAdvancedFormulas: override?.lockAdvancedFormulas ?? plusLockFormulas,
-        lockAdvancedCasio: override?.lockAdvancedCasio ?? plusLockCasio,
-        freeCasioPlusUnlocksPerDay,
-        freeExamsPerDay,
-        freeExplanationsPerDay,
-        freeAiTurnsPerDay,
-        plusAiTurnsPerDay,
-        plusEssayAiGradesPerDay,
-        stepTutorEnabled: override?.stepTutorEnabled ?? stepTutorEnabled,
-        stepTutorMinLevel,
-        freeDeepQuestionsPerDay,
-        plusDeepQuestionsPerDay,
-        maxTurnsPerDeepQuestion,
-        freeQuickAskDailyLimit,
-        plusQuickAskDailyLimit,
-        packages: override?.packages ?? plusPackages,
-      }),
-    onSuccess: async () => {
+  const [plusPackages, setPlusPackages] = useState<StudentPlusPackageItem[]>(DEFAULT_STUDENT_PLUS_PKGS); const [plusSyncedAt, setPlusSyncedAt] = useState(0);
+  const [grantStudentEmail, setGrantStudentEmail] = useState(""); const [grantStudentDays, setGrantStudentDays] = useState("14"); useEffect(() => {
+    const s = plusOverview.data?.settings; if (!s || s.updatedAt === plusSyncedAt) return; setPlusBillingEnabled(s.billingEnabled);
+    setPlusAutoFreeEnrolled(s.autoFreeForEnrolled); setPlusLockFormulas(s.lockAdvancedFormulas); setPlusLockCasio(s.lockAdvancedCasio ?? true);
+    setFreeCasioPlusUnlocksPerDay(s.freeCasioPlusUnlocksPerDay ?? 1); setFreeExamsPerDay(s.freeExamsPerDay);
+    setFreeExplanationsPerDay(s.freeExplanationsPerDay); setFreeAiTurnsPerDay(s.freeAiTurnsPerDay); setPlusAiTurnsPerDay(s.plusAiTurnsPerDay);
+    setPlusEssayAiGradesPerDay(s.plusEssayAiGradesPerDay); setStepTutorEnabled(s.stepTutorEnabled); setStepTutorMinLevel(s.stepTutorMinLevel);
+    setFreeDeepQuestionsPerDay(s.freeDeepQuestionsPerDay); setPlusDeepQuestionsPerDay(s.plusDeepQuestionsPerDay);
+    setMaxTurnsPerDeepQuestion(s.maxTurnsPerDeepQuestion); setFreeQuickAskDailyLimit(s.freeQuickAskDailyLimit ?? 3);
+    setPlusQuickAskDailyLimit(s.plusQuickAskDailyLimit ?? 30); setPlusPackages(s.packages.map((p) => ({ ...p }))); setPlusSyncedAt(s.updatedAt);
+  }, [plusOverview.data, plusSyncedAt]); const savePlusSettings = useMutation({ mutationFn: (override?: Partial<{ billingEnabled: boolean;
+      autoFreeForEnrolled: boolean; lockAdvancedFormulas: boolean; lockAdvancedCasio: boolean; stepTutorEnabled: boolean; packages: StudentPlusPackageItem[];
+    }>) => api.updateStudentPlusSettings({ billingEnabled: override?.billingEnabled ?? plusBillingEnabled,
+        autoFreeForEnrolled: override?.autoFreeForEnrolled ?? plusAutoFreeEnrolled, lockAdvancedFormulas: override?.lockAdvancedFormulas ?? plusLockFormulas,
+        lockAdvancedCasio: override?.lockAdvancedCasio ?? plusLockCasio, freeCasioPlusUnlocksPerDay, freeExamsPerDay, freeExplanationsPerDay, freeAiTurnsPerDay,
+        plusAiTurnsPerDay, plusEssayAiGradesPerDay, stepTutorEnabled: override?.stepTutorEnabled ?? stepTutorEnabled, stepTutorMinLevel,
+        freeDeepQuestionsPerDay, plusDeepQuestionsPerDay, maxTurnsPerDeepQuestion, freeQuickAskDailyLimit, plusQuickAskDailyLimit,
+        packages: override?.packages ?? plusPackages, }), onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["student-plus-admin-overview"] });
-      await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
-      await queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
-      toast.success("Đã lưu cấu hình Học sinh Plus", "Áp dụng ngay lập tức cho toàn bộ học sinh.");
-    },
-    onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Học sinh Plus"),
-  });
-
-  const grantPlusDays = useMutation({
-    mutationFn: () =>
-      api.adminGrantStudentPlusDays({
-        email: grantStudentEmail.trim(),
-        deltaDays: Math.round(Number(grantStudentDays) || 0),
-      }),
-    onSuccess: async (res) => {
-      setGrantStudentEmail("");
-      await queryClient.invalidateQueries({ queryKey: ["student-plus-admin-overview"] });
-      toast.success(
-        "Đã cập nhật ngày Plus",
+      await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] }); await queryClient.invalidateQueries({ queryKey: ["casio-skills"] });
+      toast.success("Đã lưu cấu hình Học sinh Plus", "Áp dụng ngay lập tức cho toàn bộ học sinh."); },
+    onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình Học sinh Plus"), }); const grantPlusDays = useMutation({ mutationFn: () =>
+      api.adminGrantStudentPlusDays({ email: grantStudentEmail.trim(), deltaDays: Math.round(Number(grantStudentDays) || 0), }), onSuccess: async (res) => {
+      setGrantStudentEmail(""); await queryClient.invalidateQueries({ queryKey: ["student-plus-admin-overview"] }); toast.success("Đã cập nhật ngày Plus",
         `${res.studentName} (${res.studentEmail}) — hạn mới: ${res.expiresAt > Date.now() ? new Date(res.expiresAt).toLocaleDateString("vi-VN") : "Đã hết hạn"}.`,
-      );
-    },
-    onError: (err) => toast.fromError(err, "Chưa cập nhật được ngày Plus"),
-  });
-
-  const markPlusOrderPaid = useMutation({
-    mutationFn: (orderCode: string) => api.adminMarkStudentPlusOrderPaid({ orderCode }),
-    onSuccess: async (res) => {
+      ); }, onError: (err) => toast.fromError(err, "Chưa cập nhật được ngày Plus"), }); const markPlusOrderPaid = useMutation({
+    mutationFn: (orderCode: string) => api.adminMarkStudentPlusOrderPaid({ orderCode }), onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: ["student-plus-admin-overview"] });
-      toast.success("Đã xác nhận đơn Học sinh Plus", `Đã cộng +${res.daysAdded} ngày Plus cho học sinh.`);
-    },
-    onError: (err) => toast.fromError(err, "Chưa xác nhận được đơn Plus"),
-  });
-
+      toast.success("Đã xác nhận đơn Học sinh Plus", `Đã cộng +${res.daysAdded} ngày Plus cho học sinh.`); },
+    onError: (err) => toast.fromError(err, "Chưa xác nhận được đơn Plus"), });
   // ---- Form state Tab 2 & Tab 4: Trộn đề & SePay PG ----
-  const [shBillingEnabled, setShBillingEnabled] = useState(true);
-  const [shFreeCredits, setShFreeCredits] = useState(3);
-  const [shFreeMaxVer, setShFreeMaxVer] = useState(4);
-  const [shPaidMaxVer, setShPaidMaxVer] = useState(50);
-  const [shPackages, setShPackages] = useState<ShufflePackageDraft[]>([]);
-  const [shLoaded, setShLoaded] = useState(false);
-
-  const [grantTeacherEmail, setGrantTeacherEmail] = useState("");
-  const [grantTeacherDelta, setGrantTeacherDelta] = useState("10");
-
-  const [pgEnv, setPgEnv] = useState<"production">("production");
-  const [pgMerchantId, setPgMerchantId] = useState("");
-  const [pgSecretKey, setPgSecretKey] = useState("");
-
-  useEffect(() => {
-    const d = shuffleOverview.data;
-    if (!d || shLoaded) return;
-    setShBillingEnabled(Boolean(d.settings.billingEnabled));
-    setShFreeCredits(Number(d.settings.freeCreditsOnSignup ?? 3));
-    setShFreeMaxVer(Number(d.settings.freeMaxVersions ?? 4));
-    setShPaidMaxVer(Number(d.settings.paidMaxVersions ?? 50));
-    setShPackages((d.settings.packages ?? []).map((p) => ({ ...p })));
-    if (d.sepayPg) {
-      setPgEnv("production");
-      setPgMerchantId(d.sepayPg.merchantId);
-    }
-    setShLoaded(true);
-  }, [shuffleOverview.data, shLoaded]);
-
-  const saveShuffleSettings = useMutation({
-    mutationFn: async (payload: Record<string, unknown>) => {
-      const r = await fetch("/api/docx-shuffle/admin/settings", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
-        body: JSON.stringify(payload),
-      });
-      const json = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`);
-      return json;
-    },
-    onSuccess: async () => {
-      setPgSecretKey("");
+  const [shBillingEnabled, setShBillingEnabled] = useState(true); const [shFreeCredits, setShFreeCredits] = useState(3);
+  const [shFreeMaxVer, setShFreeMaxVer] = useState(4); const [shPaidMaxVer, setShPaidMaxVer] = useState(50);
+  const [shPackages, setShPackages] = useState<ShufflePackageDraft[]>([]); const [shLoaded, setShLoaded] = useState(false);
+  const [grantTeacherEmail, setGrantTeacherEmail] = useState(""); const [grantTeacherDelta, setGrantTeacherDelta] = useState("10");
+  const [pgEnv, setPgEnv] = useState<"production">("production"); const [pgMerchantId, setPgMerchantId] = useState("");
+  const [pgSecretKey, setPgSecretKey] = useState(""); useEffect(() => { const d = shuffleOverview.data; if (!d || shLoaded) return;
+    setShBillingEnabled(Boolean(d.settings.billingEnabled)); setShFreeCredits(Number(d.settings.freeCreditsOnSignup ?? 3));
+    setShFreeMaxVer(Number(d.settings.freeMaxVersions ?? 4)); setShPaidMaxVer(Number(d.settings.paidMaxVersions ?? 50));
+    setShPackages((d.settings.packages ?? []).map((p) => ({ ...p }))); if (d.sepayPg) { setPgEnv("production"); setPgMerchantId(d.sepayPg.merchantId); }
+    setShLoaded(true); }, [shuffleOverview.data, shLoaded]); const saveShuffleSettings = useMutation({ mutationFn: async (payload: Record<string, unknown>) => {
+      const r = await fetch("/api/docx-shuffle/admin/settings", { method: "POST", headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
+        body: JSON.stringify(payload), }); const json = await r.json().catch(() => ({})); if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`);
+      return json; }, onSuccess: async () => { setPgSecretKey(""); await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
+      toast.success("Đã lưu cấu hình", "Đồng bộ tức thì giữa trang Admin và Máy trộn đề."); }, onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình"),
+  }); const grantShuffleCredits = useMutation({ mutationFn: async () => { const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST",
+        headers: { "content-type": "application/json", ...shuffleAuthHeaders() }, body: JSON.stringify({ email: grantTeacherEmail.trim(),
+          delta: Math.round(Number(grantTeacherDelta) || 0), }), }); const json = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`); return json as { email: string; credits: number }; }, onSuccess: async (res) => {
+      setGrantTeacherEmail(""); await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
+      toast.success("Đã điều chỉnh lượt trộn", `${res.email} hiện còn ${res.credits} lượt.`); },
+    onError: (err) => toast.fromError(err, "Chưa cập nhật được lượt giáo viên"), }); const markShufflePaid = useMutation({
+    mutationFn: async (orderCode: string) => { const r = await fetch("/api/docx-shuffle/admin/mark-paid", { method: "POST",
+        headers: { "content-type": "application/json", ...shuffleAuthHeaders() }, body: JSON.stringify({ orderCode }), });
+      const json = await r.json().catch(() => ({})); if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`); return json; }, onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
-      toast.success("Đã lưu cấu hình", "Đồng bộ tức thì giữa trang Admin và Máy trộn đề.");
-    },
-    onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình"),
-  });
-
-  const grantShuffleCredits = useMutation({
-    mutationFn: async () => {
-      const r = await fetch("/api/docx-shuffle/admin/grant-credits", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
-        body: JSON.stringify({
-          email: grantTeacherEmail.trim(),
-          delta: Math.round(Number(grantTeacherDelta) || 0),
-        }),
-      });
-      const json = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`);
-      return json as { email: string; credits: number };
-    },
-    onSuccess: async (res) => {
-      setGrantTeacherEmail("");
-      await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
-      toast.success("Đã điều chỉnh lượt trộn", `${res.email} hiện còn ${res.credits} lượt.`);
-    },
-    onError: (err) => toast.fromError(err, "Chưa cập nhật được lượt giáo viên"),
-  });
-
-  const markShufflePaid = useMutation({
-    mutationFn: async (orderCode: string) => {
-      const r = await fetch("/api/docx-shuffle/admin/mark-paid", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
-        body: JSON.stringify({ orderCode }),
-      });
-      const json = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`);
-      return json;
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
-      toast.success("Đã xác nhận đã thu", "Đã cộng lượt trộn cho giáo viên.");
-    },
-    onError: (err) => toast.fromError(err, "Chưa xác nhận được đơn nạp lượt"),
-  });
-
-  const plusOrders = plusOverview.data?.orders ?? [];
-  const shuffleOrders = shuffleOverview.data?.orders ?? [];
+      toast.success("Đã xác nhận đã thu", "Đã cộng lượt trộn cho giáo viên."); }, onError: (err) => toast.fromError(err, "Chưa xác nhận được đơn nạp lượt"), });
+  const plusOrders = plusOverview.data?.orders ?? []; const shuffleOrders = shuffleOverview.data?.orders ?? [];
   const sepayLogs = shuffleOverview.data?.sepayLogs ?? [];
-
   // 3) Dữ liệu Mã giảm giá & Đại sứ Giáo viên (Phase 2)
-  const promosQuery = useQuery({
-    queryKey: ["promo-codes-admin"],
-    queryFn: () => api.listPromoCodesAdmin({}),
-    enabled: tab === "promo_codes",
-    retry: false,
-  });
-  const [promoCodeInput, setPromoCodeInput] = useState("");
-  const [promoLabelInput, setPromoLabelInput] = useState("");
-  const [promoKind, setPromoKind] = useState<"percent" | "fixed_vnd">("percent");
-  const [promoValue, setPromoValue] = useState("20");
+  const promosQuery = useQuery({ queryKey: ["promo-codes-admin"], queryFn: () => api.listPromoCodesAdmin({}), enabled: tab === "promo_codes", retry: false, });
+  const [promoCodeInput, setPromoCodeInput] = useState(""); const [promoLabelInput, setPromoLabelInput] = useState("");
+  const [promoKind, setPromoKind] = useState<"percent" | "fixed_vnd">("percent"); const [promoValue, setPromoValue] = useState("20");
   const [promoMaxDiscount, setPromoMaxDiscount] = useState("");
-  const [promoScope, setPromoScope] = useState<"all" | "student_plus" | "course" | "shuffle">("all");
-  const [promoMaxUses, setPromoMaxUses] = useState("");
-  const [promoTeacherEmail, setPromoTeacherEmail] = useState("");
-  const [promoRewardCredits, setPromoRewardCredits] = useState("2");
-  const [promoCommissionPct, setPromoCommissionPct] = useState("0");
-
-  const savePromo = useMutation({
-    mutationFn: () =>
-      api.savePromoCodeAdmin({
-        code: promoCodeInput.trim(),
-        label: promoLabelInput.trim() || undefined,
-        discountKind: promoKind,
+  const [promoScope, setPromoScope] = useState<"all" | "student_plus" | "course" | "shuffle">("all"); const [promoMaxUses, setPromoMaxUses] = useState("");
+  const [promoTeacherEmail, setPromoTeacherEmail] = useState(""); const [promoRewardCredits, setPromoRewardCredits] = useState("2");
+  const [promoCommissionPct, setPromoCommissionPct] = useState("0"); const savePromo = useMutation({ mutationFn: () => api.savePromoCodeAdmin({
+        code: promoCodeInput.trim(), label: promoLabelInput.trim() || undefined, discountKind: promoKind,
         discountValue: Math.max(1, Math.round(Number(promoValue) || 10)),
-        maxDiscountVnd: promoMaxDiscount.trim() ? Math.max(1000, Math.round(Number(promoMaxDiscount) || 0)) : null,
-        applicableScopes: promoScope,
-        maxUses: promoMaxUses.trim() ? Math.max(1, Math.round(Number(promoMaxUses) || 1)) : null,
-        affiliateTeacherEmail: promoTeacherEmail.trim() || undefined,
+        maxDiscountVnd: promoMaxDiscount.trim() ? Math.max(1000, Math.round(Number(promoMaxDiscount) || 0)) : null, applicableScopes: promoScope,
+        maxUses: promoMaxUses.trim() ? Math.max(1, Math.round(Number(promoMaxUses) || 1)) : null, affiliateTeacherEmail: promoTeacherEmail.trim() || undefined,
         rewardTeacherCredits: Math.max(0, Math.round(Number(promoRewardCredits) || 0)),
-        rewardCommissionPercent: Math.max(0, Math.round(Number(promoCommissionPct) || 0)),
-        enabled: true,
-      }),
-    onSuccess: async (res) => {
-      setPromoCodeInput("");
-      setPromoLabelInput("");
-      await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] });
-      toast.success("Đã lưu mã giảm giá", `Mã ${res.promo.code} đã sẵn sàng áp dụng.`);
-    },
-    onError: (err) => toast.fromError(err, "Chưa lưu được mã giảm giá"),
-  });
-
-  const togglePromo = useMutation({
-    mutationFn: (args: { id: number; enabled: boolean }) => api.togglePromoCodeAdmin(args),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] });
-    },
-    onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái mã"),
-  });
-
-  return (
-    <div className="billing-admin-center">
+        rewardCommissionPercent: Math.max(0, Math.round(Number(promoCommissionPct) || 0)), enabled: true, }), onSuccess: async (res) => { setPromoCodeInput("");
+      setPromoLabelInput(""); await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] });
+      toast.success("Đã lưu mã giảm giá", `Mã ${res.promo.code} đã sẵn sàng áp dụng.`); }, onError: (err) => toast.fromError(err, "Chưa lưu được mã giảm giá"),
+  }); const togglePromo = useMutation({ mutationFn: (args: { id: number; enabled: boolean }) => api.togglePromoCodeAdmin(args), onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["promo-codes-admin"] }); }, onError: (err) => toast.fromError(err, "Chưa đổi được trạng thái mã"), });
+  return (<div className="billing-admin-center">
       <nav className="bank-tabs billing-admin-tabs" role="tablist" aria-label="Trung tâm Quản trị Thu phí">
-        {BILLING_ADMIN_TABS.map((item) => {
-          const count =
-            item.id === "student_plus"
-              ? plusOrders.length
-              : item.id === "teacher_shuffle"
-                ? shuffleOrders.length
-                : item.id === "course_orders"
-                  ? courseOrdersCount
-                  : item.id === "sepay_logs"
-                    ? sepayLogs.length
-                    : null;
-          return (
-            <button
+        {BILLING_ADMIN_TABS.map((item) => { const count = item.id === "student_plus" ? plusOrders.length
+              : item.id === "teacher_shuffle" ? shuffleOrders.length
+                : item.id === "course_orders" ? courseOrdersCount
+                  : item.id === "sepay_logs" ? sepayLogs.length
+                    : null; return (<button
               key={item.id}
               type="button"
               role="tab"
@@ -658,59 +222,32 @@ export function BillingAdminCenter({
               {item.icon ? `${item.icon} ` : ""}
               {item.label}
               {count !== null ? ` (${count})` : ""}
-            </button>
-          );
-        })}
+            </button>); })}
       </nav>
-      {tab === "showroom" ? (
-        <div className="data-panel billing-card">
+      {tab === "showroom" ? (<div className="data-panel billing-card">
           <ShowroomAdminTab />
-        </div>
-      ) : null}
-
+        </div>) : null}
       {/* ===== TAB 0: PHÁP LÝ & CÔNG TẮC BÁN HÀNG ===== */}
-      {tab === "compliance" ? (
-        complianceQuery.isPending ? (
-          <div className="loading">Đang tải cấu hình Pháp lý &amp; Thương mại…</div>
-        ) : complianceQuery.error ? (
-          <p className="error">{formatActionError(complianceQuery.error)}</p>
-        ) : (
-          <div className="billing-tab-stack">
+      {tab === "compliance" ? (complianceQuery.isPending ? (<div className="loading">Đang tải cấu hình Pháp lý &amp; Thương mại…</div>
+        ) : complianceQuery.error ? (<p className="error">{formatActionError(complianceQuery.error)}</p>) : (<div className="billing-tab-stack">
             {/* KHỐI 1: CÔNG TẮC TỔNG 3 CHẾ ĐỘ BÁN HÀNG */}
             <div className="data-panel billing-card">
               <div className="billing-card-head">
                 <h3>1. Công tắc tổng 3 chế độ bán hàng (1 chạm đổi toàn hệ thống)</h3>
                 <span className="compliance-mode-pill" data-mode={commerceMode}>
-                  {commerceMode === "live"
-                    ? "🟢 LIVE"
-                    : commerceMode === "review"
-                      ? "🟡 REVIEW BCT"
+                  {commerceMode === "live" ? "🟢 LIVE"
+                    : commerceMode === "review" ? "🟡 REVIEW BCT"
                       : "🔴 HIDDEN"}
                 </span>
               </div>
               <div className="compliance-mode-grid" role="radiogroup" aria-label="Chế độ bán hàng toàn hệ thống">
-                {(
-                  [
-                    {
-                      mode: "live" as const,
-                      title: "🟢 Mở bán chính thức (LIVE)",
-                      desc: "Hiện đầy đủ Bảng giá, cho đặt gói và tạo mã thanh toán SePay / VietQR bình thường.",
-                    },
-                    {
-                      mode: "review" as const,
+                {([{ mode: "live" as const, title: "🟢 Mở bán chính thức (LIVE)",
+                      desc: "Hiện đầy đủ Bảng giá, cho đặt gói và tạo mã thanh toán SePay / VietQR bình thường.", }, { mode: "review" as const,
                       title: "🟡 Chờ thẩm định Bộ Công Thương (REVIEW)",
                       desc: "Vẫn hiện đầy đủ Bảng giá, Chân trang, 5 Chính sách, nút Đặt mua & ô đồng ý dữ liệu cá nhân để chuyên viên thẩm định; NHƯNG chặn tạo mã QR / thu tiền thật ở cả Frontend lẫn Backend. Học sinh & giáo viên dùng miễn phí.",
-                    },
-                    {
-                      mode: "hidden" as const,
-                      title: "🔴 Ẩn sạch toàn bộ bán hàng (HIDDEN)",
+                    }, { mode: "hidden" as const, title: "🔴 Ẩn sạch toàn bộ bán hàng (HIDDEN)",
                       desc: "Ẩn 100% đường dẫn Bảng giá, nút Nâng cấp Plus, mục Mua gói/Khóa học trả phí trên toàn giao diện và khóa toàn bộ API tạo đơn hàng ở Backend.",
-                    },
-                  ]
-                ).map((item) => {
-                  const active = commerceMode === item.mode;
-                  return (
-                    <button
+                    },]).map((item) => { const active = commerceMode === item.mode; return (<button
                       key={item.mode}
                       type="button"
                       role="radio"
@@ -718,52 +255,27 @@ export function BillingAdminCenter({
                       disabled={saveCompliance.isPending}
                       className={`compliance-mode-card${active ? " active" : ""}`}
                       data-mode={item.mode}
-                      onClick={() => {
-                        if (item.mode === "live") {
-                          const missing = computeMissingLiveFields();
-                          if (missing.length > 0) {
+                      onClick={() => { if (item.mode === "live") { const missing = computeMissingLiveFields(); if (missing.length > 0) {
                             // Giữ nguyên chế độ cũ, hiện ngay khung cảnh báo đỏ bên dưới nút và vẫn gọi Backend trả 422 đồng bộ.
-                            setLiveMissingFields(missing);
-                            setLiveBlockError(
-                              `Chưa thể bật chế độ LIVE vì còn thiếu ở Mục 3: ${missing.join(", ")}.`,
-                            );
-                          } else {
-                            setLiveMissingFields([]);
-                            setLiveBlockError("");
-                          }
-                          saveCompliance.mutate({ commerceMode: "live" });
-                          return;
-                        }
-                        setLiveMissingFields([]);
-                        setLiveBlockError("");
-                        saveCompliance.mutate({ commerceMode: item.mode });
-                      }}
+                            setLiveMissingFields(missing); setLiveBlockError(`Chưa thể bật chế độ LIVE vì còn thiếu ở Mục 3: ${missing.join(", ")}.`,); } else {
+                            setLiveMissingFields([]); setLiveBlockError(""); }
+                          saveCompliance.mutate({ commerceMode: "live" }); return; }
+                        setLiveMissingFields([]); setLiveBlockError(""); saveCompliance.mutate({ commerceMode: item.mode }); }}
                     >
                       <strong>{typeof item.title === "string" && (item.title.includes("$") || item.title.includes("\\")) ? <MathText>{item.title}</MathText> : item.title}</strong>
                       <span>{item.desc}</span>
-                    </button>
-                  );
-                })}
+                    </button>); })}
               </div>
-
-              {liveMissingFields.length > 0 || liveBlockError ? (
-                <div className="compliance-live-error-box" role="alert" data-live-missing-alert="true">
+              {liveMissingFields.length > 0 || liveBlockError ? (<div className="compliance-live-error-box" role="alert" data-live-missing-alert="true">
                   <strong>⚠️ Chưa thể chuyển sang chế độ LIVE (Mở thu tiền thật)</strong>
                   <p>
-                    {liveMissingFields.length > 0
-                      ? 'Vui lòng điền đầy đủ (không bỏ trống và không còn chữ giữ chỗ "Đang cập nhật") các mục ở Mục 3 bên dưới:'
+                    {liveMissingFields.length > 0 ? 'Vui lòng điền đầy đủ (không bỏ trống và không còn chữ giữ chỗ "Đang cập nhật") các mục ở Mục 3 bên dưới:'
                       : liveBlockError}
                   </p>
-                  {liveMissingFields.length > 0 ? (
-                    <ul>
-                      {liveMissingFields.map((label) => (
-                        <li key={label}>{label}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
-
+                  {liveMissingFields.length > 0 ? (<ul>
+                      {liveMissingFields.map((label) => (<li key={label}>{label}</li>))}
+                    </ul>) : null}
+                </div>) : null}
               <div className="compliance-preview-links">
                 <span>Kiểm tra nhanh trang công khai:</span>
                 <a href="/bang-gia" target="_blank" rel="noreferrer">/bang-gia</a>
@@ -774,7 +286,6 @@ export function BillingAdminCenter({
                 <a href="/chinh-sach/giai-quyet-khieu-nai" target="_blank" rel="noreferrer">Giải quyết khiếu nại</a>
               </div>
             </div>
-
             {/* KHỐI 2: 3 CÔNG TẮC CON */}
             <div className="data-panel billing-card">
               <h3>2. Công tắc con bật / tắt mở bán từng nhóm sản phẩm</h3>
@@ -784,10 +295,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={enableStudentPlusSales}
                     disabled={saveCompliance.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setEnableStudentPlusSales(next);
-                      saveCompliance.mutate({ enableStudentPlusSales: next });
+                    onChange={(e) => { const next = e.target.checked; setEnableStudentPlusSales(next); saveCompliance.mutate({ enableStudentPlusSales: next });
                     }}
                   />
                   <span>Mở bán Gói Học Tốt Plus (Học sinh)</span>
@@ -797,10 +305,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={enableTeacherPlanSales}
                     disabled={saveCompliance.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setEnableTeacherPlanSales(next);
-                      saveCompliance.mutate({ enableTeacherPlanSales: next });
+                    onChange={(e) => { const next = e.target.checked; setEnableTeacherPlanSales(next); saveCompliance.mutate({ enableTeacherPlanSales: next });
                     }}
                   />
                   <span>Mở bán Gói Công cụ &amp; Lượt trộn đề (Giáo viên)</span>
@@ -810,17 +315,12 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={enableCourseSales}
                     disabled={saveCompliance.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setEnableCourseSales(next);
-                      saveCompliance.mutate({ enableCourseSales: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setEnableCourseSales(next); saveCompliance.mutate({ enableCourseSales: next }); }}
                   />
                   <span>Mở bán Khóa học trực tuyến</span>
                 </label>
               </div>
             </div>
-
             {/* KHỐI 2B: MÁY TÍNH CASIO ẢO ĐÔI (580VN X & 880BTG) */}
             <div className="data-panel billing-card">
               <div className="billing-card-head">
@@ -829,8 +329,7 @@ export function BillingAdminCenter({
                   className="compliance-mode-pill"
                   data-mode={enableCasioEmulator ? "live" : "review"}
                 >
-                  {enableCasioEmulator
-                    ? "🟢 Đang bật cho học sinh & giáo viên"
+                  {enableCasioEmulator ? "🟢 Đang bật cho học sinh & giáo viên"
                     : "🔴 Đang tắt (đã khóa cả /casio-proxy/*)"}
                 </span>
               </div>
@@ -843,11 +342,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={enableCasioEmulator}
                     disabled={saveCompliance.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setEnableCasioEmulator(next);
-                      saveCompliance.mutate({ enableCasioEmulator: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setEnableCasioEmulator(next); saveCompliance.mutate({ enableCasioEmulator: next }); }}
                   />
                   <span>Bật Máy tính Casio ảo đôi (fx-580VN X &amp; fx-880BTG) trên toàn hệ thống</span>
                 </label>
@@ -859,63 +354,48 @@ export function BillingAdminCenter({
                   disabled={prewarmCasio.isPending}
                   onClick={() => prewarmCasio.mutate()}
                 >
-                  {prewarmCasio.isPending
-                    ? "⏳ Đang cào & lưu đệm 2 máy Casio…"
+                  {prewarmCasio.isPending ? "⏳ Đang cào & lưu đệm 2 máy Casio…"
                     : "🔄 Làm mới & Tải sẵn bộ đệm Casio (Pre-warm Cache)"}
                 </button>
               </div>
-              {casioWarmSummary ? (
-                <p className="gate-note" style={{ marginTop: 8 }}>
+              {casioWarmSummary ? (<p className="gate-note" style={{ marginTop: 8 }}>
                   ✓ {casioWarmSummary}
-                </p>
-              ) : null}
+                </p>) : null}
               <div style={{ marginTop: 14 }}>
                 <b>Bài tập nền Casio SGK trên Mặt tiền /luyen-bam-may</b>
                 <p className="form-note" style={{ margin: "4px 0 8px" }}>
                   Bật/tắt từng bài để quyết định bài nào học sinh thấy ở phòng Luyện bấm máy. Tắt không xóa bài khỏi ngân hàng.
                 </p>
-                {casioSkillsQuery.isLoading ? (
-                  <p className="form-note">Đang tải danh sách bài nền…</p>
-                ) : (casioSkillsQuery.data?.skills ?? []).length === 0 ? (
-                  <p className="form-note">Chưa nạp bài nền Casio nào.</p>
-                ) : (
+                {casioSkillsQuery.isLoading ? (<p className="form-note">Đang tải danh sách bài nền…</p>
+                ) : (casioSkillsQuery.data?.skills ?? []).length === 0 ? (<p className="form-note">Chưa nạp bài nền Casio nào.</p>) : (
                   <div className="billing-switches">
-                    {(casioSkillsQuery.data?.skills ?? []).map((skill) => (
-                      <label key={skill.skillCode} className="billing-switch-row">
+                    {(casioSkillsQuery.data?.skills ?? []).map((skill) => (<label key={skill.skillCode} className="billing-switch-row">
                         <input
                           type="checkbox"
                           checked={skill.storefrontFeatured}
                           disabled={setCasioStorefront.isPending}
-                          onChange={(e) =>
-                            setCasioStorefront.mutate({ skillCode: skill.skillCode, featured: e.target.checked })
-                          }
+                          onChange={(e) => setCasioStorefront.mutate({ skillCode: skill.skillCode, featured: e.target.checked }) }
                         />
                         <span>
                           Toán {skill.grade} · {skill.lessonTitle}
                           {skill.certaintyLevel === "heuristic_warning" ? " ⚠️" : ""}
                         </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
+                      </label>))}
+                  </div>)}
               </div>
             </div>
-
             {/* KHỐI 3: THÔNG TIN GPKD, NGÂN HÀNG SEPAY & LOGO BCT */}
             <div className="data-panel billing-card">
               <h3>3. Hồ sơ Pháp nhân GPKD, Tài khoản SePay &amp; Logo Bộ Công Thương</h3>
               <p className="form-note">
                 Thông tin tại đây tự động hiển thị đồng bộ ở Chân trang pháp lý, Trang Bảng giá và cả 5 trang Chính sách.
               </p>
-
               <div className="compliance-form-grid">
                 <label>
                   <span>Loại hình chủ thể</span>
                   <select
                     value={entityType}
-                    onChange={(e) =>
-                      setEntityType(e.target.value === "Doanh nghiệp" ? "Doanh nghiệp" : "Hộ kinh doanh")
-                    }
+                    onChange={(e) => setEntityType(e.target.value === "Doanh nghiệp" ? "Doanh nghiệp" : "Hộ kinh doanh") }
                   >
                     <option value="Hộ kinh doanh">Hộ kinh doanh</option>
                     <option value="Doanh nghiệp">Doanh nghiệp</option>
@@ -1011,7 +491,6 @@ export function BillingAdminCenter({
                   />
                 </label>
               </div>
-
               <h4 className="compliance-subhead">Tài khoản ngân hàng nhận thanh toán SePay (hiển thị trên Chính sách thanh toán)</h4>
               <p className="compliance-warning-note">
                 ⚠️ Lưu ý thẩm định: Chủ tài khoản ngân hàng nhận thanh toán PHẢI trùng khớp với chủ thể đứng tên trên Giấy chứng nhận ĐKKD / Hộ kinh doanh ở trên.
@@ -1021,19 +500,13 @@ export function BillingAdminCenter({
                   <span>Ngân hàng Napas (tự đồng bộ VietQR)</span>
                   <select
                     value={compBankBin}
-                    onChange={(e) => {
-                      const nextBin = e.target.value;
-                      setCompBankBin(nextBin);
-                      const picked = (bankSettingsQuery.data?.banks ?? []).find((b) => b.bin === nextBin);
-                      if (picked) setCompBankName(picked.name);
-                    }}
+                    onChange={(e) => { const nextBin = e.target.value; setCompBankBin(nextBin);
+                      const picked = (bankSettingsQuery.data?.banks ?? []).find((b) => b.bin === nextBin); if (picked) setCompBankName(picked.name); }}
                   >
                     <option value="">-- Chọn ngân hàng Napas --</option>
-                    {(bankSettingsQuery.data?.banks ?? []).map((b) => (
-                      <option key={b.bin} value={b.bin}>
+                    {(bankSettingsQuery.data?.banks ?? []).map((b) => (<option key={b.bin} value={b.bin}>
                         {b.name} ({b.bin})
-                      </option>
-                    ))}
+                      </option>))}
                   </select>
                 </label>
                 <label>
@@ -1069,7 +542,6 @@ export function BillingAdminCenter({
                   />
                 </label>
               </div>
-
               <h4 className="compliance-subhead">Logo Xanh xác nhận Bộ Công Thương (online.gov.vn)</h4>
               <div className="billing-switches">
                 <label className="billing-switch-row">
@@ -1105,7 +577,6 @@ export function BillingAdminCenter({
               <p className="form-note">
                 Hệ thống tuyệt đối không hiển thị ảnh logo Bộ Công Thương mẫu/giả khi chưa bật xác nhận hoặc chưa có đường dẫn <code>online.gov.vn</code> hợp lệ.
               </p>
-
               <div className="row-actions">
                 <button
                   type="button"
@@ -1117,13 +588,9 @@ export function BillingAdminCenter({
                 </button>
               </div>
             </div>
-          </div>
-        )
-      ) : null}
-
+          </div>)) : null}
       {/* ===== TAB 1B: MÃ GIẢM GIÁ & ĐẠI SỨ GIÁO VIÊN ===== */}
-      {tab === "promo_codes" ? (
-        <div className="billing-tab-stack">
+      {tab === "promo_codes" ? (<div className="billing-tab-stack">
           <div className="data-panel billing-card">
             <h3>Tạo nhanh Mã giảm giá / Mã Đại sứ Giáo viên</h3>
             <p className="form-note">
@@ -1198,26 +665,18 @@ export function BillingAdminCenter({
               </button>
             </div>
           </div>
-
           <div className="data-panel billing-card">
             <div className="billing-card-head">
               <h3>Danh sách mã &amp; Thống kê Đại sứ Giáo viên</h3>
-              {promosQuery.data ? (
-                <small>
+              {promosQuery.data ? (<small>
                   Tổng {promosQuery.data.totals.totalRedemptions} đơn paid · Doanh thu{" "}
                   <b>{vnd.format(promosQuery.data.totals.totalRevenueVnd)}</b> · Đã thưởng{" "}
                   <b>{promosQuery.data.totals.totalRewardedCredits}</b> lượt trộn
-                </small>
-              ) : null}
+                </small>) : null}
             </div>
-            {promosQuery.isPending ? (
-              <p className="loading">Đang tải danh sách mã…</p>
-            ) : promosQuery.error ? (
-              <p className="error">{formatActionError(promosQuery.error)}</p>
-            ) : (promosQuery.data?.promos ?? []).length === 0 ? (
-              <p className="form-note">Chưa có mã giảm giá nào. Tạo mã đầu tiên ở khung phía trên.</p>
-            ) : (
-              <div className="billing-pkg-table-wrap">
+            {promosQuery.isPending ? (<p className="loading">Đang tải danh sách mã…</p>) : promosQuery.error ? (
+              <p className="error">{formatActionError(promosQuery.error)}</p>) : (promosQuery.data?.promos ?? []).length === 0 ? (
+              <p className="form-note">Chưa có mã giảm giá nào. Tạo mã đầu tiên ở khung phía trên.</p>) : (<div className="billing-pkg-table-wrap">
                 <table className="billing-pkg-table">
                   <thead>
                     <tr>
@@ -1231,8 +690,7 @@ export function BillingAdminCenter({
                     </tr>
                   </thead>
                   <tbody>
-                    {(promosQuery.data?.promos ?? []).map((p) => (
-                      <tr key={p.id}>
+                    {(promosQuery.data?.promos ?? []).map((p) => (<tr key={p.id}>
                         <td>
                           <code>{p.code}</code>
                           {p.label ? <div style={{ fontSize: "0.82em", opacity: 0.78 }}>{p.label}</div> : null}
@@ -1245,8 +703,7 @@ export function BillingAdminCenter({
                         <td>{p.usedCount}{p.maxUses ? ` / ${p.maxUses}` : ""}</td>
                         <td>
                           {p.affiliateTeacherId ? (
-                            <span>{p.affiliateTeacherName || `GV #${p.affiliateTeacherId}`}<br /><small>{p.affiliateTeacherEmail}</small></span>
-                          ) : "Hệ thống"}
+                            <span>{p.affiliateTeacherName || `GV #${p.affiliateTeacherId}`}<br /><small>{p.affiliateTeacherEmail}</small></span>) : "Hệ thống"}
                         </td>
                         <td>
                           <b>{vnd.format(p.totalRevenueVnd)}</b> ({p.paidOrdersCount} đơn)
@@ -1263,24 +720,15 @@ export function BillingAdminCenter({
                             {p.enabled ? "Đang bật (Tắt)" : "Đang tắt (Bật)"}
                           </button>
                         </td>
-                      </tr>
-                    ))}
+                      </tr>))}
                   </tbody>
                 </table>
-              </div>
-            )}
+              </div>)}
           </div>
-        </div>
-      ) : null}
-
+        </div>) : null}
       {/* ===== TAB 1: HỌC SINH PLUS ===== */}
-      {tab === "student_plus" ? (
-        plusOverview.isPending ? (
-          <div className="loading">Đang tải cấu hình Học sinh Plus…</div>
-        ) : plusOverview.error ? (
-          <p className="error">{formatActionError(plusOverview.error)}</p>
-        ) : (
-          <div className="billing-tab-stack">
+      {tab === "student_plus" ? (plusOverview.isPending ? (<div className="loading">Đang tải cấu hình Học sinh Plus…</div>) : plusOverview.error ? (
+          <p className="error">{formatActionError(plusOverview.error)}</p>) : (<div className="billing-tab-stack">
             <div className="data-panel billing-card">
               <h3>Công tắc &amp; Hạn mức Học Tốt Plus</h3>
               <div className="billing-switches">
@@ -1289,11 +737,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={plusBillingEnabled}
                     disabled={savePlusSettings.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPlusBillingEnabled(next);
-                      savePlusSettings.mutate({ billingEnabled: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setPlusBillingEnabled(next); savePlusSettings.mutate({ billingEnabled: next }); }}
                   />
                   <span>Bật thu phí Gói Học Tốt Plus</span>
                 </label>
@@ -1302,11 +746,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={plusAutoFreeEnrolled}
                     disabled={savePlusSettings.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPlusAutoFreeEnrolled(next);
-                      savePlusSettings.mutate({ autoFreeForEnrolled: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setPlusAutoFreeEnrolled(next); savePlusSettings.mutate({ autoFreeForEnrolled: next }); }}
                   />
                   <span>Miễn phí tự động Plus cho học sinh thuộc lớp của Admin</span>
                 </label>
@@ -1315,11 +755,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={plusLockFormulas}
                     disabled={savePlusSettings.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPlusLockFormulas(next);
-                      savePlusSettings.mutate({ lockAdvancedFormulas: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setPlusLockFormulas(next); savePlusSettings.mutate({ lockAdvancedFormulas: next }); }}
                   />
                   <span>Khóa tầng công thức Giải nhanh 9+ &amp; Tham số m với tài khoản miễn phí</span>
                 </label>
@@ -1328,11 +764,7 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={plusLockCasio}
                     disabled={savePlusSettings.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPlusLockCasio(next);
-                      savePlusSettings.mutate({ lockAdvancedCasio: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setPlusLockCasio(next); savePlusSettings.mutate({ lockAdvancedCasio: next }); }}
                   />
                   <span>Khóa chuyên đề Casio Thực chiến (tầng Plus) với tài khoản miễn phí</span>
                 </label>
@@ -1341,16 +773,11 @@ export function BillingAdminCenter({
                     type="checkbox"
                     checked={stepTutorEnabled}
                     disabled={savePlusSettings.isPending}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setStepTutorEnabled(next);
-                      savePlusSettings.mutate({ stepTutorEnabled: next });
-                    }}
+                    onChange={(e) => { const next = e.target.checked; setStepTutorEnabled(next); savePlusSettings.mutate({ stepTutorEnabled: next }); }}
                   />
                   <span>Bật Trợ giảng Hỏi sâu bài khó &amp; Video bài giải</span>
                 </label>
               </div>
-
               <div className="billing-quota-grid">
                 <label>
                   <span>Đề tự luyện miễn phí / ngày</span>
@@ -1473,7 +900,6 @@ export function BillingAdminCenter({
                   />
                 </label>
               </div>
-
               <div className="row-actions">
                 <button
                   type="button"
@@ -1485,7 +911,6 @@ export function BillingAdminCenter({
                 </button>
               </div>
             </div>
-
             <div className="data-panel billing-card">
               <div className="billing-card-head">
                 <h3>Các Gói cước Học sinh Plus</h3>
@@ -1493,57 +918,29 @@ export function BillingAdminCenter({
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() =>
-                      setPlusPackages((prev) => [
-                        ...prev,
-                        {
-                          id: `exam_only_${Date.now().toString(36).slice(-4)}`,
-                          label: "Gói Luyện Đề Thuần",
-                          days: 30,
-                          amountVnd: 29000,
-                          badge: "Tập trung giải đề",
-                          enabled: true,
-                          tier: "exam_only",
-                        },
-                      ])
-                    }
+                    onClick={() => setPlusPackages((prev) => [...prev, { id: `exam_only_${Date.now().toString(36).slice(-4)}`, label: "Gói Luyện Đề Thuần",
+                          days: 30, amountVnd: 29000, badge: "Tập trung giải đề", enabled: true, tier: "exam_only", },]) }
                   >
                     + Thêm gói Luyện đề thuần
                   </button>
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() =>
-                      setPlusPackages((prev) => [
-                        ...prev,
-                        {
-                          id: `plus${Date.now().toString(36).slice(-4)}`,
-                          label: "Gói Plus mới",
-                          days: 30,
-                          amountVnd: 59000,
-                          badge: "",
-                          enabled: true,
-                          tier: "exam_pro",
-                        },
-                      ])
-                    }
+                    onClick={() => setPlusPackages((prev) => [...prev, { id: `plus${Date.now().toString(36).slice(-4)}`, label: "Gói Plus mới", days: 30,
+                          amountVnd: 59000, badge: "", enabled: true, tier: "exam_pro", },]) }
                   >
                     + Thêm gói mới
                   </button>
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() => {
-                      const reset = DEFAULT_STUDENT_PLUS_PKGS.map((p) => ({ ...p }));
-                      setPlusPackages(reset);
-                      savePlusSettings.mutate({ packages: reset });
-                    }}
+                    onClick={() => { const reset = DEFAULT_STUDENT_PLUS_PKGS.map((p) => ({ ...p })); setPlusPackages(reset);
+                      savePlusSettings.mutate({ packages: reset }); }}
                   >
                     Khôi phục mặc định (39k / 119k / 199k)
                   </button>
                 </div>
               </div>
-
               <div className="billing-pkg-table-wrap">
                 <table className="billing-pkg-table">
                   <thead>
@@ -1558,33 +955,19 @@ export function BillingAdminCenter({
                     </tr>
                   </thead>
                   <tbody>
-                    {plusPackages.map((pkg, idx) => (
-                      <tr key={pkg.id}>
+                    {plusPackages.map((pkg, idx) => (<tr key={pkg.id}>
                         <td>
                           <input
                             value={pkg.label}
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),
-                              )
-                            }
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),) }
                           />
                         </td>
                         <td>
                           <select
                             value={pkg.tier ?? (pkg.days <= 30 ? "exam_pro" : "self_paced_plus")}
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
-                                    ? {
-                                        ...p,
-                                        tier: e.target.value as "exam_only" | "exam_pro" | "self_paced_plus",
-                                      }
-                                    : p,
-                                ),
-                              )
-                            }
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => i === idx ? { ...p,
+                                        tier: e.target.value as "exam_only" | "exam_pro" | "self_paced_plus", }
+                                    : p,),) }
                           >
                             <option value="exam_only">Tầng 1: Luyện đề thuần</option>
                             <option value="exam_pro">Tầng 2: Luyện đề Pro</option>
@@ -1598,13 +981,8 @@ export function BillingAdminCenter({
                             max={3650}
                             style={{ width: 82 }}
                             value={pkg.days}
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, days: Math.max(1, Number(e.target.value) || 1) } : p,
-                                ),
-                              )
-                            }
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) =>
+                                  i === idx ? { ...p, days: Math.max(1, Number(e.target.value) || 1) } : p,),) }
                           />
                         </td>
                         <td>
@@ -1614,37 +992,23 @@ export function BillingAdminCenter({
                             step={1000}
                             style={{ width: 112 }}
                             value={pkg.amountVnd}
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => i === idx
                                     ? { ...p, amountVnd: Math.max(1000, Number(e.target.value) || 1000) }
-                                    : p,
-                                ),
-                              )
-                            }
+                                    : p,),) }
                           />
                         </td>
                         <td>
                           <input
                             value={pkg.badge}
                             placeholder="VD: Phổ biến"
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, badge: e.target.value } : p)),
-                              )
-                            }
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, badge: e.target.value } : p)),) }
                           />
                         </td>
                         <td style={{ textAlign: "center" }}>
                           <input
                             type="checkbox"
                             checked={pkg.enabled}
-                            onChange={(e) =>
-                              setPlusPackages((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, enabled: e.target.checked } : p)),
-                              )
-                            }
+                            onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, enabled: e.target.checked } : p)),) }
                           />
                         </td>
                         <td>
@@ -1657,12 +1021,10 @@ export function BillingAdminCenter({
                             Xóa
                           </button>
                         </td>
-                      </tr>
-                    ))}
+                      </tr>))}
                   </tbody>
                 </table>
               </div>
-
               <div className="row-actions">
                 <button
                   type="button"
@@ -1674,15 +1036,11 @@ export function BillingAdminCenter({
                 </button>
               </div>
             </div>
-
             <div className="data-panel billing-card">
               <h3>Cấp / Điều chỉnh ngày Plus thủ công</h3>
               <form
                 className="billing-grant-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  grantPlusDays.mutate();
-                }}
+                onSubmit={(e) => { e.preventDefault(); grantPlusDays.mutate(); }}
               >
                 <input
                   type="email"
@@ -1708,18 +1066,13 @@ export function BillingAdminCenter({
                 </button>
               </form>
             </div>
-
             <div className="data-panel billing-card">
               <h3>
                 Đơn mua Gói Học sinh Plus ({plusOrders.length}) · Đang hoạt động:{" "}
                 {plusOverview.data?.stats.activeSubscriptionsCount ?? 0}
               </h3>
-              {plusOrders.length === 0 ? (
-                <p className="form-note">Chưa có đơn mua Học sinh Plus nào.</p>
-              ) : (
-                <div className="order-list">
-                  {plusOrders.map((ord) => (
-                    <article key={ord.id}>
+              {plusOrders.length === 0 ? (<p className="form-note">Chưa có đơn mua Học sinh Plus nào.</p>) : (<div className="order-list">
+                  {plusOrders.map((ord) => (<article key={ord.id}>
                       <div>
                         <span>
                           #{ord.id} · {new Date(ord.createdAt).toLocaleString("vi-VN")} · Mã đơn{" "}
@@ -1737,41 +1090,26 @@ export function BillingAdminCenter({
                         <strong>{vnd.format(ord.amountVnd)}</strong>
                       </div>
                       <div>
-                        {ord.status === "paid" ? (
-                          <span className="paid">
+                        {ord.status === "paid" ? (<span className="paid">
                             Đã thanh toán
-                            {ord.paidVia === "sepay" || ord.paidVia === "sepay_pg"
-                              ? " · tự động (SePay)"
+                            {ord.paidVia === "sepay" || ord.paidVia === "sepay_pg" ? " · tự động (SePay)"
                               : " · xác nhận tay"}
-                          </span>
-                        ) : (
-                          <button
+                          </span>) : (<button
                             type="button"
                             className="primary"
                             disabled={markPlusOrderPaid.isPending}
                             onClick={() => markPlusOrderPaid.mutate(ord.orderCode)}
                           >
                             Xác nhận đã thu
-                          </button>
-                        )}
+                          </button>)}
                       </div>
-                    </article>
-                  ))}
-                </div>
-              )}
+                    </article>))}
+                </div>)}
             </div>
-          </div>
-        )
-      ) : null}
-
+          </div>)) : null}
       {/* ===== TAB 2: TRỘN ĐỀ GIÁO VIÊN ===== */}
-      {tab === "teacher_shuffle" ? (
-        shuffleOverview.isPending ? (
-          <div className="loading">Đang tải cấu hình Trộn đề…</div>
-        ) : shuffleOverview.error ? (
-          <p className="error">{formatActionError(shuffleOverview.error)}</p>
-        ) : (
-          <div className="billing-tab-stack">
+      {tab === "teacher_shuffle" ? (shuffleOverview.isPending ? (<div className="loading">Đang tải cấu hình Trộn đề…</div>) : shuffleOverview.error ? (
+          <p className="error">{formatActionError(shuffleOverview.error)}</p>) : (<div className="billing-tab-stack">
             <div className="data-panel billing-card">
               <h3>Cấu hình thu phí Trộn đề Giáo viên</h3>
               <label className="billing-switch-row">
@@ -1779,15 +1117,10 @@ export function BillingAdminCenter({
                   type="checkbox"
                   checked={shBillingEnabled}
                   disabled={saveShuffleSettings.isPending}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setShBillingEnabled(next);
-                    saveShuffleSettings.mutate({ billingEnabled: next });
-                  }}
+                  onChange={(e) => { const next = e.target.checked; setShBillingEnabled(next); saveShuffleSettings.mutate({ billingEnabled: next }); }}
                 />
                 <span>Bật thu phí theo lượt tải Trộn đề (.docx / .tex / .zip)</span>
               </label>
-
               <div className="billing-quota-grid">
                 <label>
                   <span>Lượt tặng khi đăng ký</span>
@@ -1820,7 +1153,6 @@ export function BillingAdminCenter({
                   />
                 </label>
               </div>
-
               <div className="billing-pkg-table-wrap">
                 <table className="billing-pkg-table">
                   <thead>
@@ -1831,16 +1163,11 @@ export function BillingAdminCenter({
                     </tr>
                   </thead>
                   <tbody>
-                    {shPackages.map((pkg, idx) => (
-                      <tr key={pkg.id}>
+                    {shPackages.map((pkg, idx) => (<tr key={pkg.id}>
                         <td>
                           <input
                             value={pkg.label}
-                            onChange={(e) =>
-                              setShPackages((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),
-                              )
-                            }
+                            onChange={(e) => setShPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),) }
                           />
                         </td>
                         <td>
@@ -1849,13 +1176,8 @@ export function BillingAdminCenter({
                             min={1}
                             style={{ width: 90 }}
                             value={pkg.credits}
-                            onChange={(e) =>
-                              setShPackages((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, credits: Math.max(1, Number(e.target.value) || 1) } : p,
-                                ),
-                              )
-                            }
+                            onChange={(e) => setShPackages((prev) => prev.map((p, i) =>
+                                  i === idx ? { ...p, credits: Math.max(1, Number(e.target.value) || 1) } : p,),) }
                           />
                         </td>
                         <td>
@@ -1865,51 +1187,32 @@ export function BillingAdminCenter({
                             step={1000}
                             style={{ width: 120 }}
                             value={pkg.amountVnd}
-                            onChange={(e) =>
-                              setShPackages((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
+                            onChange={(e) => setShPackages((prev) => prev.map((p, i) => i === idx
                                     ? { ...p, amountVnd: Math.max(1000, Number(e.target.value) || 1000) }
-                                    : p,
-                                ),
-                              )
-                            }
+                                    : p,),) }
                           />
                         </td>
-                      </tr>
-                    ))}
+                      </tr>))}
                   </tbody>
                 </table>
               </div>
-
               <div className="row-actions">
                 <button
                   type="button"
                   className="primary"
                   disabled={saveShuffleSettings.isPending}
-                  onClick={() =>
-                    saveShuffleSettings.mutate({
-                      billingEnabled: shBillingEnabled,
-                      freeCreditsOnSignup: shFreeCredits,
-                      freeMaxVersions: shFreeMaxVer,
-                      paidMaxVersions: shPaidMaxVer,
-                      packages: shPackages,
-                    })
-                  }
+                  onClick={() => saveShuffleSettings.mutate({ billingEnabled: shBillingEnabled, freeCreditsOnSignup: shFreeCredits,
+                      freeMaxVersions: shFreeMaxVer, paidMaxVersions: shPaidMaxVer, packages: shPackages, }) }
                 >
                   {saveShuffleSettings.isPending ? "Đang lưu…" : "Lưu cấu hình Trộn đề"}
                 </button>
               </div>
             </div>
-
             <div className="data-panel billing-card">
               <h3>Cộng / Trừ lượt trộn theo email giáo viên</h3>
               <form
                 className="billing-grant-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  grantShuffleCredits.mutate();
-                }}
+                onSubmit={(e) => { e.preventDefault(); grantShuffleCredits.mutate(); }}
               >
                 <input
                   type="email"
@@ -1935,15 +1238,10 @@ export function BillingAdminCenter({
                 </button>
               </form>
             </div>
-
             <div className="data-panel billing-card">
               <h3>Đơn nạp lượt Trộn đề ({shuffleOrders.length})</h3>
-              {shuffleOrders.length === 0 ? (
-                <p className="form-note">Chưa có đơn nạp lượt Trộn đề nào.</p>
-              ) : (
-                <div className="order-list">
-                  {shuffleOrders.map((ord) => (
-                    <article key={ord.id}>
+              {shuffleOrders.length === 0 ? (<p className="form-note">Chưa có đơn nạp lượt Trộn đề nào.</p>) : (<div className="order-list">
+                  {shuffleOrders.map((ord) => (<article key={ord.id}>
                       <div>
                         <span>
                           #{ord.id} · {new Date(ord.createdAt).toLocaleString("vi-VN")} · Mã đơn{" "}
@@ -1956,36 +1254,25 @@ export function BillingAdminCenter({
                         <strong>{vnd.format(ord.amountVnd)}</strong>
                       </div>
                       <div>
-                        {ord.status === "paid" ? (
-                          <span className="paid">
+                        {ord.status === "paid" ? (<span className="paid">
                             Đã thanh toán
-                            {ord.paidVia === "sepay" || ord.paidVia === "sepay_pg"
-                              ? " · tự động (SePay)"
+                            {ord.paidVia === "sepay" || ord.paidVia === "sepay_pg" ? " · tự động (SePay)"
                               : " · xác nhận tay"}
-                          </span>
-                        ) : (
-                          <button
+                          </span>) : (<button
                             type="button"
                             className="primary"
                             disabled={markShufflePaid.isPending}
                             onClick={() => markShufflePaid.mutate(ord.orderCode)}
                           >
                             Xác nhận đã thu
-                          </button>
-                        )}
+                          </button>)}
                       </div>
-                    </article>
-                  ))}
-                </div>
-              )}
+                    </article>))}
+                </div>)}
             </div>
-          </div>
-        )
-      ) : null}
-
+          </div>)) : null}
       {/* ===== TAB 3: ĐƠN KHÓA HỌC ===== */}
-      {tab === "course_orders" ? (
-        <div className="billing-tab-stack">
+      {tab === "course_orders" ? (<div className="billing-tab-stack">
           <div className="data-panel billing-card">
             <label className="billing-switch-row">
               <input
@@ -1998,17 +1285,11 @@ export function BillingAdminCenter({
             </label>
           </div>
           {courseOrdersNode}
-        </div>
-      ) : null}
-
+        </div>) : null}
       {/* ===== TAB 4: BẢNG ĐÈN TÍN HIỆU SEPAY · TRANG QR RIÊNG · GMAIL & NHẬT KÝ FORENSIC V3.6 ===== */}
-      {tab === "sepay_logs" ? (
-        <div className="billing-tab-stack">
+      {tab === "sepay_logs" ? (<div className="billing-tab-stack">
           {void [pgEnv, setPgEnv, pgMerchantId, setPgMerchantId, pgSecretKey, setPgSecretKey, sepayLogs, saveShuffleSettings, shuffleOverview]}
           {bankSettingsNode}
           <AdminSepayAndEmailControlCenterV36 />
-        </div>
-      ) : null}
-    </div>
-  );
-}
+        </div>) : null}
+    </div>); }

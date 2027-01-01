@@ -1,198 +1,52 @@
-import { useState, type ReactNode } from "react";
-import { api } from "./api";
-import {
-  countdownLabel,
-  daysUntil,
-  EXAM_COUNTDOWN_ENTRIES,
-  formatExamDate,
-  type ExamCountdownEntry,
-  type ShowroomExamTargetFilter,
-} from "./examDates";
-import {
-  DEFAULT_DYNAMIC_EXAM_CARDS,
-  parseIsoExamDate,
-  type DynamicExamCard,
-} from "./SiteBlocks";
-
-type AlertTrackKey = "vact" | "hsca" | "sat" | "tot_nghiep";
-
-const ALERT_TRACK_OPTIONS: Array<{ key: AlertTrackKey; label: string }> = [
-  { key: "vact", label: "V-ACT ĐHQG-HCM (Đợt 1 & 2)" },
-  { key: "hsca", label: "H-SCA ĐHSP TP.HCM (Báo ngay khi có lịch)" },
-  { key: "sat", label: "Digital SAT 2027 (Đợt T3, T5, T6)" },
-  { key: "tot_nghiep", label: "Tốt nghiệp THPT 2027 (Cổng QLT)" },
-];
-
-const BUYER_EMAIL_CACHE_KEY = "ht-showroom-buyer-email";
-
-function inferAlertTrackKey(card: DynamicExamCard): AlertTrackKey {
-  const lower = `${card.id} ${card.name}`.toLowerCase();
-  if (lower.includes("sat")) return "sat";
+import { useState, type ReactNode } from "react"; import { api } from "./api"; import { countdownLabel, daysUntil, EXAM_COUNTDOWN_ENTRIES, formatExamDate,
+  type ExamCountdownEntry, type ShowroomExamTargetFilter, } from "./examDates"; import { DEFAULT_DYNAMIC_EXAM_CARDS, parseIsoExamDate, type DynamicExamCard,
+} from "./SiteBlocks"; type AlertTrackKey = "vact" | "hsca" | "sat" | "tot_nghiep"; const ALERT_TRACK_OPTIONS: Array<{ key: AlertTrackKey; label: string }> = [
+  { key: "vact", label: "V-ACT ĐHQG-HCM (Đợt 1 & 2)" }, { key: "hsca", label: "H-SCA ĐHSP TP.HCM (Báo ngay khi có lịch)" },
+  { key: "sat", label: "Digital SAT 2027 (Đợt T3, T5, T6)" }, { key: "tot_nghiep", label: "Tốt nghiệp THPT 2027 (Cổng QLT)" },];
+const BUYER_EMAIL_CACHE_KEY = "ht-showroom-buyer-email"; function inferAlertTrackKey(card: DynamicExamCard): AlertTrackKey {
+  const lower = `${card.id} ${card.name}`.toLowerCase(); if (lower.includes("sat")) return "sat";
   if (lower.includes("h-sca") || lower.includes("hsca") || lower.includes("chuyên biệt")) return "hsca";
-  if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) return "vact";
-  return "tot_nghiep";
-}
-
-function inferTargetFromCard(
-  card: DynamicExamCard,
-  preset?: ExamCountdownEntry,
-): {
-  filter: ShowroomExamTargetFilter;
-  cta: string;
-} | null {
-  if (preset?.targetFilter) {
-    return {
-      filter: preset.targetFilter,
-      cta: preset.packCtaLabel || "Luyện đúng kỳ thi em chọn",
-    };
-  }
-  const lower = `${card.id} ${card.name}`.toLowerCase();
-  if (lower.includes("sat")) {
-    return { filter: "sat_math", cta: "Ôn Bộ 20 Đề SAT" };
-  }
+  if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) return "vact"; return "tot_nghiep"; }
+function inferTargetFromCard(card: DynamicExamCard, preset?: ExamCountdownEntry,): { filter: ShowroomExamTargetFilter; cta: string; } | null {
+  if (preset?.targetFilter) { return { filter: preset.targetFilter, cta: preset.packCtaLabel || "Luyện đúng kỳ thi em chọn", }; }
+  const lower = `${card.id} ${card.name}`.toLowerCase(); if (lower.includes("sat")) { return { filter: "sat_math", cta: "Ôn Bộ 20 Đề SAT" }; }
   if (lower.includes("h-sca") || lower.includes("hsca") || lower.includes("chuyên biệt") || lower.includes("sư phạm")) {
-    return { filter: "hsca_10_10", cta: "Xem Bộ 20 Đề H-SCA" };
-  }
-  if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) {
-    return { filter: "vact_20", cta: "Xem Trọn Bộ 20 Đề V-ACT" };
-  }
-  if (lower.includes("tốt nghiệp") || lower.includes("thpt")) {
-    return { filter: "tn_7plus", cta: "Mở Kho Đề Trường & Sở 2026–2027" };
-  }
-  return null;
-}
-
+    return { filter: "hsca_10_10", cta: "Xem Bộ 20 Đề H-SCA" }; }
+  if (lower.includes("v-act") || lower.includes("vact") || lower.includes("năng lực")) { return { filter: "vact_20", cta: "Xem Trọn Bộ 20 Đề V-ACT" }; }
+  if (lower.includes("tốt nghiệp") || lower.includes("thpt")) { return { filter: "tn_7plus", cta: "Mở Kho Đề Trường & Sở 2026–2027" }; }
+  return null; }
 function badgeToneStyle(id: string): { background: string; color: string } {
   if (id.includes("sat")) return { background: "rgba(124,58,237,0.12)", color: "#6d28d9" };
   if (id.includes("vact")) return { background: "rgba(16,185,129,0.13)", color: "#047857" };
-  if (id.includes("hsca")) return { background: "rgba(79,70,229,0.12)", color: "#4338ca" };
-  return { background: "rgba(37,99,235,0.12)", color: "#1d4ed8" };
-}
-
-export default function ExamCountdown({
-  titleNode,
-  cards,
-  editable = false,
-}: {
-  titleNode?: ReactNode;
-  cards?: DynamicExamCard[];
-  editable?: boolean;
-} = {}) {
-  const [showRegNotes, setShowRegNotes] = useState(true);
-  const [selectedTracks, setSelectedTracks] = useState<AlertTrackKey[]>([
-    "vact",
-    "hsca",
-    "tot_nghiep",
-  ]);
-  const [studentName, setStudentName] = useState("");
-  const [grade, setGrade] = useState("12_2k9");
-  const [email, setEmail] = useState(() => {
-    try {
-      return window.localStorage.getItem(BUYER_EMAIL_CACHE_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [consent, setConsent] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [subscribedDone, setSubscribedDone] = useState(false);
-
-  const source = cards && cards.length > 0 ? cards : DEFAULT_DYNAMIC_EXAM_CARDS;
-  const displayCards = editable ? source : source.filter((c) => c.visible !== false);
-  const todayStr = new Date().toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-
-  const handleJumpToPack = (filter: ShowroomExamTargetFilter) => {
-    window.dispatchEvent(
-      new CustomEvent("ht:showroom-select-filter", { detail: { filter, scrollToShelf: true } }),
-    );
-    window.setTimeout(() => {
-      const el =
-        document.getElementById("sr-shelf-exam-10-10") ??
-        document.querySelector(".sr-root") ??
-        document.querySelector(".public-library-showcase");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    }, 60);
-  };
-
-  const handleQuickPickAlert = (track: AlertTrackKey) => {
-    setSelectedTracks((prev) => (prev.includes(track) ? prev : [...prev, track]));
-    setSubscribedDone(false);
-    setErrorMsg("");
-    const box = document.getElementById("ec-2k9-lead-funnel");
-    if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
-    setTimeout(() => {
-      const inp = document.getElementById("ec-alert-email-input") as HTMLInputElement | null;
-      inp?.focus();
-    }, 320);
-  };
-
-  const toggleTrack = (track: AlertTrackKey) => {
-    setSelectedTracks((prev) =>
-      prev.includes(track) ? prev.filter((k) => k !== track) : [...prev, track],
-    );
-    setErrorMsg("");
-  };
-
-  const handleSubmitAlert = async () => {
-    setErrorMsg("");
-    const cleanEmail = email.trim().toLowerCase();
-    if (selectedTracks.length === 0) {
-      setErrorMsg("Em hãy tích chọn ít nhất 1 kỳ thi muốn nhận email nhắc lịch mở cổng nhé.");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setErrorMsg("Em vui lòng nhập đúng địa chỉ email đang sử dụng (ví dụ: minhkhoi2k9@gmail.com).");
-      return;
-    }
-    if (!consent) {
-      setErrorMsg("Em cần tích ô đồng ý nhận email nhắc lịch theo Chính sách bảo vệ dữ liệu cá nhân.");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const rpc = api as unknown as {
-        subscribeExamRegistrationAlert: (args: {
-          email: string;
-          studentName?: string;
-          grade?: string;
-          examKeys: AlertTrackKey[];
-          personalDataConsent: boolean;
-        }) => Promise<{ ok: boolean }>;
-      };
-      await rpc.subscribeExamRegistrationAlert({
-        email: cleanEmail,
-        studentName: studentName.trim() || undefined,
-        grade,
-        examKeys: selectedTracks,
-        personalDataConsent: true,
-      });
-      try {
-        window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, cleanEmail);
-      } catch {}
-      window.dispatchEvent(
-        new CustomEvent("ht:showroom-buyer-email-updated", {
-          detail: { email: cleanEmail, name: studentName.trim() },
-        }),
-      );
-      setEmail(cleanEmail);
-      setSubscribedDone(true);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể lưu đăng ký nhắc lịch lúc này, em thử lại nhé.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <section className="ec-showroom" aria-label="Đếm ngược kỳ thi 2027 và cổng đăng ký chính thức">
+  if (id.includes("hsca")) return { background: "rgba(79,70,229,0.12)", color: "#4338ca" }; return { background: "rgba(37,99,235,0.12)", color: "#1d4ed8" }; }
+export default function ExamCountdown({ titleNode, cards, editable = false, }: { titleNode?: ReactNode; cards?: DynamicExamCard[]; editable?: boolean; } = {}) {
+  const [showRegNotes, setShowRegNotes] = useState(true); const [selectedTracks, setSelectedTracks] = useState<AlertTrackKey[]>(["vact", "hsca", "tot_nghiep",
+  ]); const [studentName, setStudentName] = useState(""); const [grade, setGrade] = useState("12_2k9"); const [email, setEmail] = useState(() => { try {
+      return window.localStorage.getItem(BUYER_EMAIL_CACHE_KEY) ?? ""; } catch { return ""; } }); const [consent, setConsent] = useState(false);
+  const [submitting, setSubmitting] = useState(false); const [errorMsg, setErrorMsg] = useState("");
+  const [subscribedDone, setSubscribedDone] = useState(false); const source = cards && cards.length > 0 ? cards : DEFAULT_DYNAMIC_EXAM_CARDS;
+  const displayCards = editable ? source : source.filter((c) => c.visible !== false); const todayStr = new Date().toLocaleDateString("vi-VN", { day: "2-digit",
+    month: "2-digit", year: "numeric", }); const handleJumpToPack = (filter: ShowroomExamTargetFilter) => { window.dispatchEvent(
+      new CustomEvent("ht:showroom-select-filter", { detail: { filter, scrollToShelf: true } }),); window.setTimeout(() => { const el =
+        document.getElementById("sr-shelf-exam-10-10") ?? document.querySelector(".sr-root") ?? document.querySelector(".public-library-showcase"); if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" }); } }, 60); }; const handleQuickPickAlert = (track: AlertTrackKey) => {
+    setSelectedTracks((prev) => (prev.includes(track) ? prev : [...prev, track])); setSubscribedDone(false); setErrorMsg("");
+    const box = document.getElementById("ec-2k9-lead-funnel"); if (box) box.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => {
+      const inp = document.getElementById("ec-alert-email-input") as HTMLInputElement | null; inp?.focus(); }, 320); };
+  const toggleTrack = (track: AlertTrackKey) => { setSelectedTracks((prev) => prev.includes(track) ? prev.filter((k) => k !== track) : [...prev, track],);
+    setErrorMsg(""); }; const handleSubmitAlert = async () => { setErrorMsg(""); const cleanEmail = email.trim().toLowerCase();
+    if (selectedTracks.length === 0) { setErrorMsg("Em hãy tích chọn ít nhất 1 kỳ thi muốn nhận email nhắc lịch mở cổng nhé."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) { setErrorMsg("Em vui lòng nhập đúng địa chỉ email đang sử dụng (ví dụ: minhkhoi2k9@gmail.com).");
+      return; }
+    if (!consent) { setErrorMsg("Em cần tích ô đồng ý nhận email nhắc lịch theo Chính sách bảo vệ dữ liệu cá nhân."); return; }
+    setSubmitting(true); try { const rpc = api as unknown as { subscribeExamRegistrationAlert: (args: { email: string; studentName?: string; grade?: string;
+          examKeys: AlertTrackKey[]; personalDataConsent: boolean; }) => Promise<{ ok: boolean }>; }; await rpc.subscribeExamRegistrationAlert({
+        email: cleanEmail, studentName: studentName.trim() || undefined, grade, examKeys: selectedTracks, personalDataConsent: true, }); try {
+        window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, cleanEmail); } catch {}
+      window.dispatchEvent(new CustomEvent("ht:showroom-buyer-email-updated", { detail: { email: cleanEmail, name: studentName.trim() }, }),);
+      setEmail(cleanEmail); setSubscribedDone(true); } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Không thể lưu đăng ký nhắc lịch lúc này, em thử lại nhé."); } finally { setSubmitting(false); } };
+  return (<section className="ec-showroom" aria-label="Đếm ngược kỳ thi 2027 và cổng đăng ký chính thức">
       <style>{`
         .ec-showroom { margin: 16px auto 28px; display: flex; flex-direction: column; gap: 18px; }
         .ec-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
@@ -250,7 +104,6 @@ export default function ExamCountdown({
         .ec-funnel-submit:hover { background: #1d4ed8; }
         .ec-funnel-submit:disabled { opacity: 0.6; cursor: wait; }
       `}</style>
-
       <div className="ec-head">
         <div>
           <div className="ec-kicker-row">
@@ -267,7 +120,6 @@ export default function ExamCountdown({
             Tra cứu nhanh lịch mở cổng đăng ký chính thống của Bộ GD&amp;ĐT, ĐHQG TP.HCM, ĐHSP TP.HCM và College Board để không lỡ hạn nộp hồ sơ — bấm một chạm vào thẳng bộ đề sát kỳ thi em chọn.
           </p>
         </div>
-
         <button
           type="button"
           className="ec-toggle-btn"
@@ -276,9 +128,7 @@ export default function ExamCountdown({
           {showRegNotes ? "Ẩn lưu ý quy chế 2027" : "Xem lưu ý quy chế 2027"}
         </button>
       </div>
-
-      {showRegNotes ? (
-        <div className="ec-notes-grid">
+      {showRegNotes ? (<div className="ec-notes-grid">
           <article className="ec-note-card is-amber">
             <strong className="ec-note-head">Quy chế tuyển sinh 2027 (TT 95/2026/TT-BGDĐT)</strong>
             <span>
@@ -297,37 +147,20 @@ export default function ExamCountdown({
               Toàn bộ đường dẫn bên dưới trỏ trực tiếp tới trang chính thức của đơn vị tổ chức thi (<code>vnuhcm.edu.vn</code>, <code>hcmue.edu.vn</code>, <code>moet.gov.vn</code>, <code>collegeboard.org</code>).
             </span>
           </article>
-        </div>
-      ) : null}
-
+        </div>) : null}
       <div className="ec-cards-grid">
-        {displayCards.map((entry) => {
-          const preset = EXAM_COUNTDOWN_ENTRIES.find((x) => x.id === entry.id);
-          const parsedDate = parseIsoExamDate(entry.examDate);
-          const days = parsedDate ? daysUntil(parsedDate) : null;
-          const dateDisplay =
+        {displayCards.map((entry) => { const preset = EXAM_COUNTDOWN_ENTRIES.find((x) => x.id === entry.id);
+          const parsedDate = parseIsoExamDate(entry.examDate); const days = parsedDate ? daysUntil(parsedDate) : null; const dateDisplay =
             entry.dateText.trim() || (parsedDate ? formatExamDate(parsedDate) : "");
           const safeUrl = /^https?:\/\//i.test(entry.infoUrl.trim()) ? entry.infoUrl.trim() : "";
-          const safeSecondaryUrl =
-            preset?.secondaryUrl && /^https?:\/\//i.test(preset.secondaryUrl.trim())
+          const safeSecondaryUrl = preset?.secondaryUrl && /^https?:\/\//i.test(preset.secondaryUrl.trim())
               ? preset.secondaryUrl.trim()
-              : "";
-          const regText = entry.registration.trim() || (preset?.registration ?? "");
-          const jumpTarget = inferTargetFromCard(entry, preset);
-          const alertTrack = inferAlertTrackKey(entry);
-          const tone = badgeToneStyle(entry.id);
-
-          let pillClass = "ec-days-pill is-muted";
-          let pillText = entry.dateText.trim() || "Đang chờ lịch chính thức";
-          if (days !== null) {
-            pillText = countdownLabel(days);
-            if (days > 0 && days <= 100) pillClass = "ec-days-pill is-urgent";
-            else if (days > 0) pillClass = "ec-days-pill is-active";
-            else if (days === 0) pillClass = "ec-days-pill is-today";
-          }
-
-          return (
-            <article
+              : ""; const regText = entry.registration.trim() || (preset?.registration ?? ""); const jumpTarget = inferTargetFromCard(entry, preset);
+          const alertTrack = inferAlertTrackKey(entry); const tone = badgeToneStyle(entry.id); let pillClass = "ec-days-pill is-muted";
+          let pillText = entry.dateText.trim() || "Đang chờ lịch chính thức"; if (days !== null) { pillText = countdownLabel(days);
+            if (days > 0 && days <= 100) pillClass = "ec-days-pill is-urgent"; else if (days > 0) pillClass = "ec-days-pill is-active";
+            else if (days === 0) pillClass = "ec-days-pill is-today"; }
+          return (<article
               key={entry.id}
               className={`ec-card exam-countdown-card${editable && !entry.visible ? " is-hidden-card" : ""}`}
             >
@@ -338,39 +171,25 @@ export default function ExamCountdown({
                   </span>
                   <span className={pillClass}>{pillText}</span>
                 </div>
-
                 <h3 className="ec-card-name">
-                  {entry.name.includes("(H-SCA 2027)") ? (
-                    <>
+                  {entry.name.includes("(H-SCA 2027)") ? (<>
                       {entry.name.split("(H-SCA 2027)")[0]}
                       <span style={{ whiteSpace: "nowrap" }}>(H-SCA 2027)</span>
                       {entry.name.split("(H-SCA 2027)").slice(1).join("(H-SCA 2027)")}
-                    </>
-                  ) : (
-                    entry.name
-                  )}
-                  {editable && !entry.visible ? (
-                    <small className="exam-card-hidden-badge"> (đang ẩn)</small>
-                  ) : null}
+                    </>) : (entry.name)}
+                  {editable && !entry.visible ? (<small className="exam-card-hidden-badge"> (đang ẩn)</small>) : null}
                 </h3>
-
                 <div className="ec-meta-list">
-                  {dateDisplay ? (
-                    <div className="ec-date-line">
+                  {dateDisplay ? (<div className="ec-date-line">
                       📅 {dateDisplay}
                       {entry.tentative ? <span className="ec-tentative"> (dự kiến)</span> : null}
-                    </div>
-                  ) : null}
+                    </div>) : null}
                   {regText ? <div className="ec-reg-line">⏰ {regText}</div> : null}
-                  {preset?.extraNote ? (
-                    <div className="ec-extra-line">{preset.extraNote}</div>
-                  ) : null}
+                  {preset?.extraNote ? (<div className="ec-extra-line">{preset.extraNote}</div>) : null}
                 </div>
               </div>
-
               <div className="ec-actions">
-                {safeSecondaryUrl ? (
-                  <a
+                {safeSecondaryUrl ? (<a
                     href={safeSecondaryUrl}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -378,10 +197,8 @@ export default function ExamCountdown({
                   >
                     <span>{preset?.secondaryLabel || "Cổng đăng ký thí sinh"}</span>
                     <span>↗</span>
-                  </a>
-                ) : null}
-                {safeUrl ? (
-                  <a
+                  </a>) : null}
+                {safeUrl ? (<a
                     href={safeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -389,18 +206,15 @@ export default function ExamCountdown({
                   >
                     <span>{entry.infoLabel.trim() || "Cổng thông tin chính thức"}</span>
                     <span>↗</span>
-                  </a>
-                ) : null}
-                {jumpTarget ? (
-                  <button
+                  </a>) : null}
+                {jumpTarget ? (<button
                     type="button"
                     className="ec-pack-jump-btn"
                     onClick={() => handleJumpToPack(jumpTarget.filter)}
                   >
                     <span>{jumpTarget.cta}</span>
                     <span>→</span>
-                  </button>
-                ) : null}
+                  </button>) : null}
                 <button
                   type="button"
                   className="ec-bell-btn"
@@ -409,12 +223,9 @@ export default function ExamCountdown({
                   🔔 Nhắc mở cổng qua Email
                 </button>
               </div>
-            </article>
-          );
-        })}
+            </article>); })}
       </div>
-
-      {/* Phễu thu hút học sinh 2K9: Đăng ký nhận Email nhắc lịch mở cổng thi miễn phí */}
+      { }
       <div id="ec-2k9-lead-funnel" className="ec-funnel-box">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -428,16 +239,12 @@ export default function ExamCountdown({
           <p style={{ margin: 0, fontSize: 13.5, color: "#e2e8f0", lineHeight: 1.55 }}>
             Chọn các kỳ thi em dự định tham gia — hệ thống tự động gửi email nhắc <b>trước 3 ngày mở cổng</b>, <b>sáng ngày mở cổng</b>, <b>48 giờ trước khi khóa cổng đóng lệ phí</b> (và báo ngay trong ngày ĐHSP TP.HCM công bố lịch H-SCA chính thức!):
           </p>
-
           <div>
             <div style={{ fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.04em", color: "#cbd5e1", marginBottom: 8 }}>
               1. Chọn các kỳ thi muốn nhận chuông nhắc ({selectedTracks.length}/4 đã chọn):
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {ALERT_TRACK_OPTIONS.map((opt) => {
-                const active = selectedTracks.includes(opt.key);
-                return (
-                  <button
+              {ALERT_TRACK_OPTIONS.map((opt) => { const active = selectedTracks.includes(opt.key); return (<button
                     key={opt.key}
                     type="button"
                     className={`ec-funnel-pill${active ? " is-selected" : ""}`}
@@ -445,20 +252,15 @@ export default function ExamCountdown({
                   >
                     {active ? "✓ " : "+ "}
                     {opt.label}
-                  </button>
-                );
-              })}
+                  </button>); })}
             </div>
           </div>
-
           <div style={{ padding: "11px 14px", borderRadius: 14, background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)", color: "#e2e8f0", fontSize: 12.5, lineHeight: 1.48 }}>
             <b style={{ color: "#fde047" }}>🎁 Gửi kèm ngay trong email xác nhận:</b> Bảng tổng hợp lịch đăng ký + link cổng chính thống 2027 theo kỳ thi em chọn &amp; quyền trải nghiệm 5 câu chốt điểm miễn phí.
           </div>
         </div>
-
         <div className="ec-funnel-form">
-          {subscribedDone ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "6px 2px" }}>
+          {subscribedDone ? (<div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "6px 2px" }}>
               <span style={{ alignSelf: "flex-start", padding: "4px 11px", borderRadius: 999, background: "rgba(16,185,129,0.16)", color: "#047857", fontSize: 11.5, fontWeight: 900 }}>
                 ✓ ĐÃ BẬT CHUÔNG NHẮC LỊCH MỞ CỔNG 2027
               </span>
@@ -475,9 +277,7 @@ export default function ExamCountdown({
               >
                 Cập nhật lại kỳ thi nhận nhắc
               </button>
-            </div>
-          ) : (
-            <>
+            </div>) : (<>
               <div style={{ fontSize: 11.5, fontWeight: 850, textTransform: "uppercase", letterSpacing: "0.04em", color: "#2563eb" }}>
                 2. Điền email nhận thông báo tự động
               </div>
@@ -511,7 +311,6 @@ export default function ExamCountdown({
                   </select>
                 </div>
               </div>
-
               <div>
                 <label htmlFor="ec-alert-email-input" style={{ display: "block", fontSize: 11.5, fontWeight: 700, opacity: 0.78, marginBottom: 4 }}>
                   Email nhận chuông nhắc mở cổng (*)
@@ -525,7 +324,6 @@ export default function ExamCountdown({
                   placeholder="VD: minhkhoi2k9@gmail.com"
                 />
               </div>
-
               <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 11.5, lineHeight: 1.45, opacity: 0.88, cursor: "pointer" }}>
                 <input
                   type="checkbox"
@@ -541,13 +339,10 @@ export default function ExamCountdown({
                   (miễn phí, có link hủy 1 chạm trong mọi email).
                 </span>
               </label>
-
               {errorMsg ? (
                 <div style={{ padding: "8px 10px", borderRadius: 10, background: "rgba(225,29,72,0.1)", border: "1px solid rgba(225,29,72,0.3)", color: "#be123c", fontSize: 12, fontWeight: 700 }}>
                   {errorMsg}
-                </div>
-              ) : null}
-
+                </div>) : null}
               <button
                 type="button"
                 className="ec-funnel-submit"
@@ -556,10 +351,7 @@ export default function ExamCountdown({
               >
                 {submitting ? "Đang bật chuông nhắc lịch…" : "Bật nhắc lịch mở cổng miễn phí"}
               </button>
-            </>
-          )}
+            </>)}
         </div>
       </div>
-    </section>
-  );
-}
+    </section>); }

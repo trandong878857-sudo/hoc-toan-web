@@ -1,173 +1,54 @@
-import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
-import { fileToBase64 } from "./standalone/client-shim";
-import { api } from "./api";
-import { MathText } from "./MathText";
-
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
-type ImageMime = (typeof IMAGE_TYPES)[number];
-const isImageMime = (value: string): value is ImageMime => (IMAGE_TYPES as readonly string[]).includes(value);
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-
-interface TexEditorProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  rows?: number;
-  placeholder?: string;
-  required?: boolean;
-}
-
+import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react"; import { fileToBase64 } from "./standalone/client-shim";
+import { api } from "./api"; import { MathText } from "./MathText"; const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+type ImageMime = (typeof IMAGE_TYPES)[number]; const isImageMime = (value: string): value is ImageMime => (IMAGE_TYPES as readonly string[]).includes(value);
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; interface TexEditorProps { label: string; value: string; onChange: (value: string) => void; rows?: number;
+  placeholder?: string; required?: boolean; }
 // Ô soạn kiểu MathExchange: thanh công cụ định dạng phía trên, ô nhập ở giữa,
 // mẹo định dạng và phần xem trước trực tiếp ở dưới. Dán hình (Ctrl+V), kéo thả
 // hoặc bấm nút hình đều tải hình lên và chèn cú pháp ![Chú thích](địa chỉ) vào nội dung.
 export function TexEditor({ label, value, onChange, rows = 6, placeholder, required = false }: TexEditorProps) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const historyRef = useRef<{ stack: string[]; index: number }>({ stack: [value], index: 0 });
-  const lastPushRef = useRef(0);
-  const [showTips, setShowTips] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const [previewSrc, setPreviewSrc] = useState("");
-  const canUndo = historyRef.current.index > 0;
-  const canRedo = historyRef.current.index < historyRef.current.stack.length - 1;
-
-  const pushHistory = (next: string) => {
-    const history = historyRef.current;
-    history.stack = history.stack.slice(0, history.index + 1);
-    if (history.stack[history.index] !== next) {
-      history.stack.push(next);
-      history.index += 1;
-    }
-  };
-
-  const commit = (next: string, caret?: number) => {
-    pushHistory(next);
-    lastPushRef.current = Date.now();
-    onChange(next);
-    if (caret !== undefined) requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) { el.focus(); el.setSelectionRange(caret, caret); }
-    });
-  };
-
-  const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    const next = event.target.value;
-    onChange(next);
-    const now = Date.now();
-    if (now - lastPushRef.current > 700) { lastPushRef.current = now; pushHistory(next); }
-  };
-
-  const undo = () => {
-    const history = historyRef.current;
-    if (history.index <= 0) return;
-    history.index -= 1;
-    onChange(history.stack[history.index] ?? "");
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  };
-
-  const redo = () => {
-    const history = historyRef.current;
-    if (history.index >= history.stack.length - 1) return;
-    history.index += 1;
-    onChange(history.stack[history.index] ?? "");
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  };
-
-  const selection = () => {
-    const el = textareaRef.current;
-    return { start: el?.selectionStart ?? value.length, end: el?.selectionEnd ?? value.length };
-  };
-
-  const wrap = (before: string, after: string, placeholderText: string) => {
-    const { start, end } = selection();
-    const selected = value.slice(start, end) || placeholderText;
-    commit(value.slice(0, start) + before + selected + after + value.slice(end));
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) { el.focus(); el.setSelectionRange(start + before.length, start + before.length + selected.length); }
-    });
-  };
-
-  const prefixLines = (prefix: string) => {
-    const { start, end } = selection();
-    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-    const block = value.slice(lineStart, end);
-    const nextBlock = block.split("\n").map((line) => prefix + line).join("\n");
-    commit(value.slice(0, lineStart) + nextBlock + value.slice(end), lineStart + nextBlock.length);
-  };
-
-  const insertLink = () => {
-    const { start, end } = selection();
-    const selected = value.slice(start, end) || "chữ liên kết";
-    const snippet = `[${selected}](https://)`;
-    commit(value.slice(0, start) + snippet + value.slice(end));
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) { el.focus(); const urlStart = start + selected.length + 3; el.setSelectionRange(urlStart, urlStart + 8); }
-    });
-  };
-
-  const insertCode = () => {
-    const { start, end } = selection();
-    if (value.slice(start, end).includes("\n")) wrap("```\n", "\n```", "code");
-    else wrap("`", "`", "code");
-  };
-
-  const uploadImages = async (files: File[]) => {
-    const images = files.filter((file) => isImageMime(file.type));
-    if (!images.length) return;
-    const { start, end } = selection();
-    let current = value.slice(0, start) + value.slice(end);
-    let pos = start;
-    setUploading(true);
-    setUploadError("");
-    try {
-      for (const file of images) {
-        if (file.size > MAX_IMAGE_BYTES) throw new Error(`Hình “${file.name || "ảnh dán"}” vượt quá 8 MB.`);
-        const encoded = await fileToBase64(file);
-        if (!isImageMime(encoded.mimeType)) throw new Error("Chỉ nhận hình PNG, JPG, WebP hoặc GIF.");
+  const textareaRef = useRef<HTMLTextAreaElement>(null); const fileRef = useRef<HTMLInputElement>(null);
+  const historyRef = useRef<{ stack: string[]; index: number }>({ stack: [value], index: 0 }); const lastPushRef = useRef(0);
+  const [showTips, setShowTips] = useState(false); const [uploading, setUploading] = useState(false); const [uploadError, setUploadError] = useState("");
+  const [dragging, setDragging] = useState(false); const [previewSrc, setPreviewSrc] = useState(""); const canUndo = historyRef.current.index > 0;
+  const canRedo = historyRef.current.index < historyRef.current.stack.length - 1; const pushHistory = (next: string) => { const history = historyRef.current;
+    history.stack = history.stack.slice(0, history.index + 1); if (history.stack[history.index] !== next) { history.stack.push(next); history.index += 1; } };
+  const commit = (next: string, caret?: number) => { pushHistory(next); lastPushRef.current = Date.now(); onChange(next);
+    if (caret !== undefined) requestAnimationFrame(() => { const el = textareaRef.current; if (el) { el.focus(); el.setSelectionRange(caret, caret); } }); };
+  const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => { const next = event.target.value; onChange(next); const now = Date.now();
+    if (now - lastPushRef.current > 700) { lastPushRef.current = now; pushHistory(next); } }; const undo = () => { const history = historyRef.current;
+    if (history.index <= 0) return; history.index -= 1; onChange(history.stack[history.index] ?? ""); requestAnimationFrame(() => textareaRef.current?.focus());
+  }; const redo = () => { const history = historyRef.current; if (history.index >= history.stack.length - 1) return; history.index += 1;
+    onChange(history.stack[history.index] ?? ""); requestAnimationFrame(() => textareaRef.current?.focus()); }; const selection = () => {
+    const el = textareaRef.current; return { start: el?.selectionStart ?? value.length, end: el?.selectionEnd ?? value.length }; };
+  const wrap = (before: string, after: string, placeholderText: string) => { const { start, end } = selection();
+    const selected = value.slice(start, end) || placeholderText; commit(value.slice(0, start) + before + selected + after + value.slice(end));
+    requestAnimationFrame(() => { const el = textareaRef.current;
+      if (el) { el.focus(); el.setSelectionRange(start + before.length, start + before.length + selected.length); } }); };
+  const prefixLines = (prefix: string) => { const { start, end } = selection(); const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const block = value.slice(lineStart, end); const nextBlock = block.split("\n").map((line) => prefix + line).join("\n");
+    commit(value.slice(0, lineStart) + nextBlock + value.slice(end), lineStart + nextBlock.length); }; const insertLink = () => {
+    const { start, end } = selection(); const selected = value.slice(start, end) || "chữ liên kết"; const snippet = `[${selected}](https://)`;
+    commit(value.slice(0, start) + snippet + value.slice(end)); requestAnimationFrame(() => { const el = textareaRef.current;
+      if (el) { el.focus(); const urlStart = start + selected.length + 3; el.setSelectionRange(urlStart, urlStart + 8); } }); }; const insertCode = () => {
+    const { start, end } = selection(); if (value.slice(start, end).includes("\n")) wrap("```\n", "\n```", "code"); else wrap("`", "`", "code"); };
+  const uploadImages = async (files: File[]) => { const images = files.filter((file) => isImageMime(file.type)); if (!images.length) return;
+    const { start, end } = selection(); let current = value.slice(0, start) + value.slice(end); let pos = start; setUploading(true); setUploadError(""); try {
+      for (const file of images) { if (file.size > MAX_IMAGE_BYTES) throw new Error(`Hình “${file.name || "ảnh dán"}” vượt quá 8 MB.`);
+        const encoded = await fileToBase64(file); if (!isImageMime(encoded.mimeType)) throw new Error("Chỉ nhận hình PNG, JPG, WebP hoặc GIF.");
         const result = await api.uploadBankImage({ imageDataBase64: encoded.dataBase64, imageMimeType: encoded.mimeType, imageFilename: file.name || undefined });
-        const before = current.slice(0, pos);
-        const after = current.slice(pos);
-        const prefix = before && !before.endsWith("\n") ? "\n" : "";
-        const suffix = after && !after.startsWith("\n") ? "\n" : "";
-        const snippet = `${prefix}![Hình ảnh](${result.url})${suffix}`;
-        current = before + snippet + after;
-        pos += snippet.length;
-      }
-      commit(current, pos);
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : "Không tải được hình lên. Hãy thử lại.");
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file")
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null && file.type.startsWith("image/"));
+        const before = current.slice(0, pos); const after = current.slice(pos); const prefix = before && !before.endsWith("\n") ? "\n" : "";
+        const suffix = after && !after.startsWith("\n") ? "\n" : ""; const snippet = `${prefix}![Hình ảnh](${result.url})${suffix}`;
+        current = before + snippet + after; pos += snippet.length; }
+      commit(current, pos); } catch (error) { setUploadError(error instanceof Error ? error.message : "Không tải được hình lên. Hãy thử lại."); } finally {
+      setUploading(false); } }; const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => { const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file") .map((item) => item.getAsFile()) .filter((file): file is File => file !== null && file.type.startsWith("image/"));
     const fallback = files.length ? files : Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
-    if (fallback.length) { event.preventDefault(); void uploadImages(fallback); }
-  };
-
-  const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
-    setDragging(false);
-    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
-    if (files.length) { event.preventDefault(); void uploadImages(files); }
-  };
-
-  const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
-    if (files.length) void uploadImages(files);
-  };
-
-  const embeddedImages = [...value.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)];
-  return <div className="tex-field">
+    if (fallback.length) { event.preventDefault(); void uploadImages(fallback); } }; const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
+    setDragging(false); const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
+    if (files.length) { event.preventDefault(); void uploadImages(files); } }; const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void uploadImages(files); };
+  const embeddedImages = [...value.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]; return <div className="tex-field">
     <span>{label}{required ? <> <span className="required-mark" aria-hidden="true">*</span><span className="sr-only">(bắt buộc)</span></> : null}</span>
     <div className={`tex-editor${dragging ? " dragging" : ""}`}>
       <div className="tex-toolbar" role="toolbar" aria-label={`Công cụ định dạng ${label}`}>
@@ -220,5 +101,4 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
     </div> : null}
     {previewSrc ? <div className="discard-backdrop"><div className="preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem lớn hình trong ${label}`}><header><div><b>Hình đã chèn</b><span>{label}</span></div><button type="button" className="text-button" onClick={() => setPreviewSrc("")}>Đóng</button></header><img className="preview-image" src={previewSrc} alt={`Hình xem lớn trong ${label}`} /><div className="form-actions"><button type="button" className="secondary" onClick={() => setPreviewSrc("")}>Đóng xem trước</button></div></div></div> : null}
     <section className="tex-preview"><span>Xem trước</span><MathText>{value || "Nội dung sẽ hiện ở đây."}</MathText></section>
-  </div>;
-}
+  </div>; }
