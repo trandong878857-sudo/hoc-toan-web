@@ -2335,10 +2335,28 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
           .filter((r) => r.item_kind === "video" && Number(r.is_selected) === 0 && !activeVidKeys.has(String(r.item_key))) .map((r) => ({
             itemKey: String(r.item_key), refId: Number(r.ref_id ?? 0), position: Number(r.position ?? 99), isSelected: false,
             title: String(r.title_snapshot || `Video đã ẩn (${r.item_key})`), videoUrl: String(r.url_override || ""), }));
-        const mapQuestionList = (items: any[], tierName: "sgk" | "sbt") => { const active = (items ?? []).map((q: any, idx: number) => ({
-            itemKey: String(q.itemKeyV51 ?? `q:${q.questionId}`), questionId: Number(q.questionId), tier: tierName, position: idx + 1, isSelected: true,
+        const readQExtraV601 = (qid: number) => {
+          if (qid >= 900_000_000) {
+            const bpId = Math.floor((qid - 900_000_000) / 100), idx = (qid - 900_000_000) % 100;
+            const bpRow = (rawSqliteV4 as any).query("SELECT mandatory_pack_json FROM lesson_v4_blueprints WHERE id = ? LIMIT 1").get(bpId) as any;
+            const pack = (() => { try { const a = JSON.parse(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+            const hit = pack[idx] ?? {};
+            return { answerTex: String(hit.answerTex ?? ""), explanationTex: String(hit.explanationTex ?? ""), videoUrl: String(hit.videoUrl ?? ""), videoTitle: String(hit.videoTitle ?? "") };
+          }
+          if (qid > 0) {
+            const bq = (rawSqliteV4 as any).query("SELECT answer_tex, explanation_tex FROM bank_questions WHERE id = ? LIMIT 1").get(qid) as any;
+            const sv = (rawSqliteV4 as any).query("SELECT title, video_url FROM solution_videos WHERE bank_question_id = ? ORDER BY id DESC LIMIT 1").get(qid) as any;
+            return { answerTex: String(bq?.answer_tex ?? ""), explanationTex: String(bq?.explanation_tex ?? ""), videoUrl: String(sv?.video_url ?? ""), videoTitle: String(sv?.title ?? "") };
+          }
+          return { answerTex: "", explanationTex: "", videoUrl: "", videoTitle: "" };
+        };
+        const mapQuestionList = (items: any[], tierName: "sgk" | "sbt") => { const active = (items ?? []).map((q: any, idx: number) => {
+            const qid = Number(q.questionId); const ex = readQExtraV601(qid); return {
+            itemKey: String(q.itemKeyV51 ?? `q:${qid}`), questionId: qid, tier: tierName, position: idx + 1, isSelected: true,
             sgkBadge: String(q.sgkBadge ?? ""), questionType: String(q.questionType ?? "multiple_choice"), promptTex: String(q.promptTex ?? ""),
-            options: Array.isArray(q.options) ? q.options : [], answerDisplay: String(q.correctAnswerDisplay ?? ""), }));
+            options: Array.isArray(q.options) ? q.options : [], answerDisplay: String(q.correctAnswerDisplay ?? ""),
+            answerTex: ex.answerTex || String(q.correctAnswerDisplay ?? ""), explanationTex: ex.explanationTex || String(q.solutionTex ?? ""),
+            videoUrl: ex.videoUrl || String(q.solutionVideoUrl ?? ""), videoTitle: ex.videoTitle, }; });
           const activeKeys = new Set(active.map((x: any) => x.itemKey)); const unchecked = savedRows .filter((r) => r.item_kind === "question" &&
                 String(r.tier || "sgk") === tierName && Number(r.is_selected) === 0 && !activeKeys.has(String(r.item_key)),) .map((r) => ({
               itemKey: String(r.item_key), questionId: Number(r.ref_id ?? 0), tier: tierName, position: Number(r.position ?? 99), isSelected: false,
@@ -2348,6 +2366,55 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
           lessonTitle: String(roomTier1?.lessonMeta?.displayTitle || roomTier1?.lessonMeta?.title || ""), videos: [...activeVideos, ...uncheckedVideos],
           tier1Questions: mapQuestionList(roomTier1?.step3Exercises?.items ?? [], "sgk"),
           tier2Questions: mapQuestionList(roomTier2?.step3Exercises?.items ?? [], "sbt"), }); }
+      if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-update-room-item-content") {
+        ensureV51ExperienceSchema(rawSqliteV4 as any);
+        const body: any = await req.json().catch(() => ({}));
+        const now = Date.now(), courseId = Number(body?.courseId ?? 0), lessonId = Number(body?.lessonId ?? 0), bpIdIn = Number(body?.blueprintId ?? 0);
+        if (body?.kind === "video") {
+          const title = String(body?.title ?? "").trim() || "Video bài giảng", rawUrl = normalizeVideoUrlForStorageV35(String(body?.videoUrl ?? "").trim());
+          if (!rawUrl) return jsonResp({ error: "Link video không được để trống." }, 400);
+          const itemKey = String(body?.itemKey ?? "main:1"), refId = Number(body?.refId ?? 0);
+          setAdminRoomItemBindingV51(rawSqliteV4 as any, { courseId, lessonId, blueprintId: bpIdIn, itemKind: "video", itemKey, isSelected: true, refId, tier: "sgk", position: Number(body?.position ?? 1), titleSnapshot: title, urlOverride: rawUrl, updatedBy: "owner_edit_v601" });
+          if (refId > 0) (rawSqliteV4 as any).query("UPDATE solution_videos SET title = ?, video_url = ?, updated_at = ? WHERE id = ?").run(title, rawUrl, now, refId);
+          if (bpIdIn > 0) {
+            const bpRow = (rawSqliteV4 as any).query("SELECT video_url, part_videos_json FROM lesson_v4_blueprints WHERE id = ? LIMIT 1").get(bpIdIn) as any;
+            if (bpRow) {
+              const pm = /^part:(\d+)$/.exec(itemKey);
+              if (pm) {
+                const pIdx = Number(pm[1]) - 1, parts = (() => { try { const a = JSON.parse(String(bpRow.part_videos_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+                if (parts[pIdx]) { parts[pIdx] = { ...parts[pIdx], title, videoUrl: rawUrl }; (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET part_videos_json = ?, video_url = CASE WHEN ? = 0 THEN ? ELSE video_url END, admin_customized = 1, updated_at = ? WHERE id = ?").run(JSON.stringify(parts), pIdx, rawUrl, now, bpIdIn); }
+              } else if (itemKey === "main:1") {
+                (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET video_url = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(rawUrl, now, bpIdIn);
+              }
+            }
+          }
+          return jsonResp({ ok: true, kind: "video", itemKey, title, videoUrl: rawUrl });
+        }
+        const qid = Number(body?.questionId ?? 0), promptTex = String(body?.promptTex ?? "").trim();
+        if (!qid || !promptTex) return jsonResp({ error: "Thiếu ID câu hỏi hoặc đề bài." }, 400);
+        const qType = ["multiple_choice", "true_false", "short_answer", "essay"].includes(String(body?.questionType)) ? String(body.questionType) : "multiple_choice";
+        const opts = Array.isArray(body?.options) ? body.options.map((x: any) => String(x ?? "").trim()) : [];
+        const answerTex = String(body?.answerTex ?? "").trim(), explanationTex = String(body?.explanationTex ?? "").trim();
+        const rawVid = String(body?.videoUrl ?? "").trim(), normVid = rawVid ? normalizeVideoUrlForStorageV35(rawVid) : "", vidTitle = String(body?.videoTitle ?? "").trim() || `Video chữa Câu #${qid}`;
+        if (qid >= 900_000_000) {
+          const bpId = Math.floor((qid - 900_000_000) / 100), idx = (qid - 900_000_000) % 100;
+          const bpRow = (rawSqliteV4 as any).query("SELECT mandatory_pack_json FROM lesson_v4_blueprints WHERE id = ? LIMIT 1").get(bpId) as any;
+          const pack = (() => { try { const a = JSON.parse(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+          if (!pack[idx]) return jsonResp({ error: "Không tìm thấy câu hỏi trong bài học." }, 404);
+          pack[idx] = { ...pack[idx], questionType: qType, promptTex, options: qType === "short_answer" || qType === "essay" ? [] : opts, answerTex, explanationTex, videoUrl: normVid, videoTitle: vidTitle };
+          (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET mandatory_pack_json = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(JSON.stringify(pack), now, bpId);
+          return jsonResp({ ok: true, kind: "question", questionId: qid, source: "v4_blueprint" });
+        }
+        const optJson = JSON.stringify(qType === "short_answer" || qType === "essay" ? [] : opts);
+        (rawSqliteV4 as any).query("UPDATE bank_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ?, updated_at = ? WHERE id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, now, qid);
+        try { (rawSqliteV4 as any).query("UPDATE library_exam_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE bank_question_id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, qid); } catch {}
+        if (rawVid) {
+          const exSv = (rawSqliteV4 as any).query("SELECT id FROM solution_videos WHERE bank_question_id = ? ORDER BY id DESC LIMIT 1").get(qid) as any;
+          if (exSv?.id) (rawSqliteV4 as any).query("UPDATE solution_videos SET title = ?, video_url = ?, updated_at = ? WHERE id = ?").run(vidTitle, normVid, now, exSv.id);
+          else { const bqVis = String(((rawSqliteV4 as any).query("SELECT visibility FROM bank_questions WHERE id = ? LIMIT 1").get(qid) as any)?.visibility ?? "private"); const svVis = bqVis === "public" || bqVis === "public_free" ? "public" : "private"; (rawSqliteV4 as any).query("INSERT INTO solution_videos (title, kind, track, visibility, bank_question_id, owner_id, video_url, created_at, updated_at) VALUES (?, 'solution', 'sgk', ?, ?, 0, ?, ?, ?)").run(vidTitle, svVis, qid, normVid, now, now); }
+        }
+        return jsonResp({ ok: true, kind: "question", questionId: qid, source: "bank_questions" });
+      }
       if (req.method === "POST" && pathname === "/api/docx-shuffle/admin/cms/v5-set-room-binding") { const body: any = await req.json().catch(() => ({}));
         return jsonResp(setAdminRoomItemBindingV51(rawSqliteV4 as any, { courseId: Number(body?.courseId ?? 0), lessonId: Number(body?.lessonId ?? 0),
             blueprintId: Number(body?.blueprintId ?? 0), itemKind: body?.itemKind === "video" ? "video" : "question", itemKey: String(body?.itemKey ?? ""),

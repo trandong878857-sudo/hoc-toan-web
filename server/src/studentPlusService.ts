@@ -498,7 +498,7 @@ export function resolveStudentEntitlements(db: unknown, student: { id: number; l
     hideBlueprintPrompt: learningMode === "exam_only" || isPureExamTier, showTodayTab: learningMode === "roadmap" && !isPureExamTier,
     showVideoTab: Boolean(featureOverrides.showVideoTab) || resolvedTier !== "exam_only",
     showAskTab: Boolean(featureOverrides.showAskTab) || resolvedTier !== "exam_only",
-    showClassTab: Boolean(featureOverrides.showClassTab) || resolvedTier === "class_full" || enrolledClassCount > 0, allowSimilarBankDrill: true,
+    showClassTab: true, allowSimilarBankDrill: true,
     allowAiSimilarGen: hasEnrolledCourseAiAccess || Boolean(featureOverrides.allowAiSimilarGen) || resolvedTier === "exam_pro" ||
       resolvedTier === "self_paced_plus" || resolvedTier === "class_full", }; return { effectiveTier: resolvedTier, learningMode, entitlements,
     activeSchoolYear, enrolledClassCount, }; }

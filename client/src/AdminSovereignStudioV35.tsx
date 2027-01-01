@@ -149,7 +149,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         recentEnrollments: Array<{ enrollment_id: number; student_id: number; student_name: string; student_email: string; course_id: number;
           course_title: string; enrolled_tier: string; created_at: number; }>; uiConfig: StorefrontUiConfigClientV35; }>("bootstrap"), }); useEffect(() => {
     if (bootQuery.data?.uiConfig && !uiDraft) { setUiDraft(bootQuery.data.uiConfig); } }, [bootQuery.data?.uiConfig, uiDraft]); const examPacksList = useMemo(
-    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind !== "course_2tier"), [bootQuery.data],); const twoTierCoursesList = useMemo(
+    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind !== "tripwire_pack"), [bootQuery.data],); const twoTierCoursesList = useMemo(
     () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind === "course_2tier"), [bootQuery.data],); void twoTierCoursesList; useEffect(() => {
     if (!selectedPackId && examPacksList.length > 0) { const realExamPack =
         examPacksList.find((c) => c.productKind === "exam_pack" && Number(c.priceVnd ?? 0) > 0) ??
@@ -570,7 +570,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
             ✓ Mọi thay đổi đồng bộ tức thì sang cả Web &amp; Mobile App
           </span>
         </div>) : null}
-      {(tab === "slots" || (tab === "lessons" && (bootQuery.data?.courses ?? []).some((c) => c.id === (selected2TierId || selectedPackId) && c.productKind !== "course_2tier"))) && !bootQuery.isPending && !bootQuery.isError ? (
+      {(tab === "slots" || (tab === "lessons" && (bootQuery.data?.courses ?? []).some((c) => c.id === (selected2TierId || selectedPackId) && c.productKind !== "tripwire_pack"))) && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{ padding: 12, borderRadius: 14, background: "rgba(37,99,235,0.06)", border: "1px solid rgba(37,99,235,0.24)", display: "flex",
@@ -990,7 +990,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
             hideCourseSelectorBar
             selectedCourseIdProp={selected2TierId || selectedPackId || undefined}
             onSelectedCourseChange={(cid) => { setSelected2TierId(cid); const found = (bootQuery.data?.courses ?? []).find((x) => x.id === cid);
-              if (found && found.productKind !== "course_2tier") { setSelectedPackId(cid); } }}
+              if (found && found.productKind !== "tripwire_pack") { setSelectedPackId(cid); } }}
             courses={(bootQuery.data?.courses ?? []).map((c) => ({ id: c.id, title: c.title, grade: c.grade, productKind: c.productKind, priceVnd: c.priceVnd,
               targetSegment: c.targetSegment, }))}
           />

@@ -29,7 +29,10 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
   const [liveRoomLoading, setLiveRoomLoading] = useState(false); const [liveReplaceTarget, setLiveReplaceTarget] = useState<{ kind: "video" | "question";
     itemKey: string; tier: "sgk" | "sbt"; mode: "replace" | "append"; } | null>(null); const [liveCandidateQuery, setLiveCandidateQuery] = useState("");
   const [liveCandidates, setLiveCandidates] = useState<any[]>([]); const [liveCandidateLoading, setLiveCandidateLoading] = useState(false);
-  const [livePreviewQuestion, setLivePreviewQuestion] = useState<any | null>(null); const [tree, setTree] = useState<any>(null);
+  const [livePreviewQuestion, setLivePreviewQuestion] = useState<any | null>(null);
+  const [liveEditVideo, setLiveEditVideo] = useState<{ itemKey: string; refId: number; position: number; title: string; videoUrl: string } | null>(null);
+  const [liveEditQuestion, setLiveEditQuestion] = useState<{ questionId: number; questionType: string; promptTex: string; options: [string, string, string, string]; answerTex: string; explanationTex: string; videoUrl: string; videoTitle: string } | null>(null);
+  const [liveItemSaving, setLiveItemSaving] = useState(false); const [tree, setTree] = useState<any>(null);
   const [loading, setLoading] = useState(false); const [editingChapter, setEditingChapter] = useState<any | null>(null);
   const [editingBp, setEditingBp] = useState<any | null>(null); const [saving, setSaving] = useState(false);
   const [previewLessonId, setPreviewLessonId] = useState<number | null>(null); const [editingFormula, setEditingFormula] = useState<any | null>(null);
@@ -1287,7 +1290,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                               ☑️ Danh sách Video &amp; Câu hỏi ĐANG HIỆN THỰC TẾ trong Phòng Focus Mode của Học sinh — Bỏ tích [✓] là ẩn ngay!
                             </strong>
                             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              <button
+                              <button type="button" className="primary" style={{ fontSize: 11.5, background: "#0f766e" }} onClick={() => setLiveEditVideo({ itemKey: (liveRoomData?.videos?.length ?? 0) === 0 ? "main:1" : `extra_vid_${Date.now()}`, refId: 0, position: (liveRoomData?.videos?.length ?? 0) + 1, title: bp.title || "Video bài giảng", videoUrl: "" })}>+ Dán link Video mới (Drive / MP4)</button><button
                                 type="button"
                                 className="secondary"
                                 style={{ fontSize: 11.5 }}
@@ -1350,7 +1353,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                         >
                                           ▶ Xem thử
                                         </button>) : null}
-                                      <button
+                                      <button type="button" className="primary" style={{ fontSize: 11, padding: "3px 8px", background: "#0f766e" }} onClick={() => setLiveEditVideo({ itemKey: v.itemKey, refId: Number(v.refId ?? 0), position: Number(v.position ?? 1), title: String(v.title ?? ""), videoUrl: String(v.videoUrl ?? "") })}>✏️ Sửa tên &amp; link</button><button
                                         type="button"
                                         className="secondary"
                                         style={{ fontSize: 11, padding: "3px 8px" }}
@@ -1390,7 +1393,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                         </span>
                                       </label>
                                       <div style={{ display: "flex", gap: 5 }}>
-                                        <button
+                                        <button type="button" className="primary" style={{ fontSize: 11, padding: "3px 8px", background: "#2563eb" }} onClick={() => setLiveEditQuestion({ questionId: Number(q.questionId), questionType: String(q.questionType ?? "multiple_choice"), promptTex: String(q.promptTex ?? ""), options: [String(q.options?.[0] ?? ""), String(q.options?.[1] ?? ""), String(q.options?.[2] ?? ""), String(q.options?.[3] ?? "")], answerTex: String(q.answerTex || q.answerDisplay || "A"), explanationTex: String(q.explanationTex ?? ""), videoUrl: String(q.videoUrl ?? ""), videoTitle: String(q.videoTitle || `Video chữa Câu #${q.questionId}`) })}>✏️ Sửa đề · đáp án · video</button><button
                                           type="button"
                                           className="secondary"
                                           style={{ fontSize: 11, padding: "3px 8px" }}
@@ -1477,7 +1480,61 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                           </div>); })}
                                     </div>)}
                                 </div>) : null}
-                              {livePreviewQuestion ? (
+                              {liveEditVideo ? (<div style={{ padding: 12, borderRadius: 10, background: "#f0fdfa", border: "2px solid #0f766e", display: "grid", gap: 8, fontSize: 12.5 }}>
+  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <strong style={{ color: "#0f766e" }}>✏️ Sửa trực tiếp Tiêu đề &amp; Link Video Bài học ({liveEditVideo.itemKey})</strong>
+    <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLiveEditVideo(null)}>Đóng</button>
+  </div>
+  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr auto", gap: 8 }}>
+    <input value={liveEditVideo.title} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, title: e.target.value })} placeholder="Tiêu đề video bài giảng..." />
+    <input value={liveEditVideo.videoUrl} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, videoUrl: e.target.value })} placeholder="Link MP4 hoặc Google Drive..." />
+    <button type="button" className="primary" disabled={liveItemSaving} onClick={async () => {
+      setLiveItemSaving(true);
+      try {
+        await adminV4Fetch("v5-update-room-item-content", { method: "POST", body: JSON.stringify({ kind: "video", courseId: selectedCourseId, lessonId: Number(bp.lessonId), blueprintId: Number(bp.id ?? 0), ...liveEditVideo }) });
+        toast.success("✓ Đã lưu Video bài học & đồng bộ ngay ra Phòng học Học sinh!");
+        setLiveEditVideo(null);
+        await loadLiveRoomItemsV51(selectedCourseId, Number(bp.lessonId));
+        await loadTree(selectedCourseId);
+      } catch (err: any) { toast.fromError(err, "Chưa lưu được video"); } finally { setLiveItemSaving(false); }
+    }}>✓ Lưu Video</button>
+  </div>
+</div>) : null}
+{liveEditQuestion ? (<div style={{ padding: 12, borderRadius: 10, background: "#eff6ff", border: "2px solid #2563eb", display: "grid", gap: 8, fontSize: 12.5 }}>
+  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <strong style={{ color: "#1e40af" }}>✏️ Sửa trực tiếp Nội dung Câu hỏi #{liveEditQuestion.questionId} &amp; Video chữa trong bài</strong>
+    <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLiveEditQuestion(null)}>Đóng</button>
+  </div>
+  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+    <select value={liveEditQuestion.questionType} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, questionType: e.target.value })}>
+      <option value="multiple_choice">Trắc nghiệm 4 lựa chọn (A/B/C/D)</option>
+      <option value="true_false">Đúng / Sai 4 mệnh đề (ĐSĐS)</option>
+      <option value="short_answer">Trả lời ngắn</option>
+    </select>
+    <input value={liveEditQuestion.answerTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, answerTex: e.target.value })} placeholder="Đáp án đúng (VD: A, B, ĐSĐS, 12,5)" />
+  </div>
+  <textarea rows={2} value={liveEditQuestion.promptTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, promptTex: e.target.value })} placeholder="Đề bài câu hỏi (hỗ trợ LaTeX $...$)" />
+  {liveEditQuestion.questionType !== "short_answer" ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 6 }}>
+    {(["A", "B", "C", "D"] as const).map((lbl, oi) => (
+      <input key={lbl} value={liveEditQuestion.options[oi]} onChange={(e) => { const nx: [string, string, string, string] = [...liveEditQuestion.options] as any; nx[oi] = e.target.value; setLiveEditQuestion({ ...liveEditQuestion, options: nx }); }} placeholder={`Phương án ${lbl}`} />
+    ))}
+  </div>) : null}
+  <textarea rows={2} value={liveEditQuestion.explanationTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, explanationTex: e.target.value })} placeholder="Lời giải chi tiết (LaTeX $...$)" />
+  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr auto", gap: 8 }}>
+    <input value={liveEditQuestion.videoTitle} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoTitle: e.target.value })} placeholder="Tiêu đề video chữa câu này" />
+    <input value={liveEditQuestion.videoUrl} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoUrl: e.target.value })} placeholder="Link MP4 / Google Drive video chữa câu này (tùy chọn)" />
+    <button type="button" className="primary" disabled={liveItemSaving} onClick={async () => {
+      setLiveItemSaving(true);
+      try {
+        await adminV4Fetch("v5-update-room-item-content", { method: "POST", body: JSON.stringify({ kind: "question", courseId: selectedCourseId, lessonId: Number(bp.lessonId), blueprintId: Number(bp.id ?? 0), ...liveEditQuestion }) });
+        toast.success(`✓ Đã lưu nội dung Câu #${liveEditQuestion.questionId} & Video chữa!`);
+        setLiveEditQuestion(null);
+        await loadLiveRoomItemsV51(selectedCourseId, Number(bp.lessonId));
+      } catch (err: any) { toast.fromError(err, "Chưa lưu được câu hỏi"); } finally { setLiveItemSaving(false); }
+    }}>✓ Lưu Câu &amp; Video</button>
+  </div>
+</div>) : null}
+{livePreviewQuestion ? (
                                 <div style={{ padding: 10, borderRadius: 10, background: "#f8fafc", border: "1.5px solid #0b6b4f", fontSize: 12.5 }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                                     <strong style={{ color: "#065f46" }}>👁 Xem trước câu hỏi #{livePreviewQuestion.questionId}</strong>
