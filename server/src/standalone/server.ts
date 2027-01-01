@@ -28,7 +28,9 @@ import {
   createClassroomQrSheetV54,
   ensureV54ClassroomSchema,
   exportTeacherClassroomGradebookXlsxV54,
+  getClassroomQrMetaFastV54,
   getClassroomQrPublicStateV54,
+  getOfficialBoGddtCleanPngBytesV54,
   getStudentBackpackV54,
   getTeacherClassroomPostScanReportV54,
   inquireStudentQuestionAndDistillRadarV54,
@@ -3082,10 +3084,23 @@ const server = Bun.serve({
         },
       });
     }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v54/assets/bo-gddt-2025-4so-clean.png") {
+      const pngBytes = getOfficialBoGddtCleanPngBytesV54();
+      if (!pngBytes) return json({ error: "missing official ministry template asset" }, 404);
+      return new Response(req.method === "HEAD" ? null : (pngBytes as unknown as Uint8Array), {
+        status: 200,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          "content-type": "image/png",
+          "content-length": String(pngBytes.byteLength),
+          "cache-control": "public, max-age=31536000, immutable",
+        },
+      });
+    }
     const ministrySheetMatchV54 = /^\/api\/v54\/ministry-sheet\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && ministrySheetMatchV54) {
       const codeParam = (ministrySheetMatchV54[1] ?? "QR2026").toUpperCase();
-      const state = getClassroomQrPublicStateV54(rt.sqlite as any, codeParam);
+      const state = getClassroomQrMetaFastV54(rt.sqlite as any, codeParam);
       const reqOrigin = resolveSafeCanonicalOriginV104(req);
       const htmlDoc = renderMinistry2026TwoSidedSheetHtmlV54({
         code: codeParam,
@@ -3094,6 +3109,7 @@ const server = Bun.serve({
         subjectLabel: state?.subjectCode ?? url.searchParams.get("subject") ?? "TOÁN",
         examVersion4: url.searchParams.get("version") ?? state?.versionCode ?? undefined,
         colorScheme: url.searchParams.get("mono") === "1" ? "mono" : "ministry_red",
+        inlineAsset: url.searchParams.get("inline") === "1",
         origin: reqOrigin,
       });
       return respondTextWithHeadParity(req, htmlDoc, 200, {

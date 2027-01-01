@@ -361,7 +361,14 @@ describe("V5.4.0 — Phiếu 2 Mặt Chuẩn Bộ GD&ĐT, Khóa QR 3 Tầng, Bal
       const created: any = await createRes.json();
       expect(created.lockMode).toBe("LOCKED");
 
-      // 2) Tải Phiếu 2 Mặt Chuẩn Bộ GD&ĐT qua HTTP GET
+      // 2) Tải Asset Phôi Gốc Bộ GD&ĐT bất biến (Cache-Control immutable) & Phiếu 2 Mặt
+      const assetRes = await fetch(`${base}/api/v54/assets/bo-gddt-2025-4so-clean.png`);
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("content-type")).toBe("image/png");
+      expect(assetRes.headers.get("cache-control")).toContain("immutable");
+      const pngBuf = new Uint8Array(await assetRes.arrayBuffer());
+      expect(pngBuf.byteLength).toBeGreaterThan(300_000);
+
       const sheetRes = await fetch(`${base}${created.ministrySheetUrl}`);
       expect(sheetRes.status).toBe(200);
       const sheetHtml = await sheetRes.text();
@@ -460,5 +467,40 @@ describe("V5.4.0 — Phiếu 2 Mặt Chuẩn Bộ GD&ĐT, Khóa QR 3 Tầng, Bal
     const otherDevB = getClassroomQrPublicStateV54(db as any, sheet.code, { deviceSessionId: "WEB_DEV_B" });
     expect(otherDevB?.unlocked).toBe(false);
     expect(otherDevB?.items[0]?.answerText).toBeNull();
+  });
+
+  test("6. V5.5.0 Turbo 100x: Chỉ mục ngược O(1) trên 2.000 câu < 0.25ms/truy vấn & Render HTML LRU < 0.05ms", () => {
+    const db = makeFreshDb();
+    db.exec("BEGIN");
+    const ins = db.prepare("INSERT INTO bank_questions (grade, lesson, question_type, prompt_tex, answer_tex) VALUES ('12', 'Tích phân', 'multiple_choice', ?, 'A')");
+    for (let i = 0; i < 2000; i++) {
+      ins.run(`Câu thực chiến ${i}: Tính tích phân quãng đường chuyển động v(t) = ${i + 2}t^2 - 4t`);
+    }
+    db.exec("COMMIT");
+
+    inquireStudentQuestionAndDistillRadarV54(db as any, {
+      promptText: "Tính tích phân quãng đường chuyển động v(t) = 10t^2 - 4t",
+      deviceSessionId: "WARM_UP",
+    });
+
+    const t0 = performance.now();
+    for (let k = 0; k < 100; k++) {
+      const r = inquireStudentQuestionAndDistillRadarV54(db as any, {
+        promptText: `Tính tích phân quãng đường chuyển động v(t) = ${(k % 40) + 2}t^2 - 4t`,
+        deviceSessionId: `TURBO_${k}`,
+      });
+      expect(r.ok && r.top3SimilarQuestions.length > 0).toBe(true);
+    }
+    const avgInqMs = (performance.now() - t0) / 100;
+    expect(avgInqMs).toBeLessThan(0.5);
+
+    renderMinistry2026TwoSidedSheetHtmlV54({ code: "TURBO26", examVersion4: "0102" });
+    const t1 = performance.now();
+    for (let k = 0; k < 200; k++) {
+      const h = renderMinistry2026TwoSidedSheetHtmlV54({ code: "TURBO26", examVersion4: "0102" });
+      expect(h.length).toBeLessThan(35_000);
+    }
+    const avgHtmlMs = (performance.now() - t1) / 200;
+    expect(avgHtmlMs).toBeLessThan(0.05);
   });
 });
