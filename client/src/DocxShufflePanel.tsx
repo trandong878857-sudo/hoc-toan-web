@@ -1485,6 +1485,43 @@ export function DocxShufflePanel() {
         </div>
       ) : null}
 
+      <div
+        style={{
+          marginBottom: 14,
+          padding: "11px 15px",
+          borderRadius: 12,
+          background: "linear-gradient(135deg, #fff1f2, #ffe4e6)",
+          border: "1.5px solid #fda4af",
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+        }}
+      >
+        <div style={{ fontSize: 13, color: "#881337", lineHeight: 1.45 }}>
+          <b>📋 Phiếu Trả Lời 2 Mặt Gốc Chuẩn Bộ GD&amp;ĐT (Đã gắn Mã QR vào ô chữ ký giám thị &amp; thêm Mặt sau Tự luận):</b> Hỗ trợ cả chế độ <b>Khóa kín giờ thi</b> lẫn chế độ <b>Học sinh quét QR vừa chụp/nộp trên Web → Chấm điểm &amp; mở xem đáp án luôn</b>.
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <a
+            href="/api/v54/ministry-sheet/QR2026"
+            target="_blank"
+            rel="noreferrer"
+            style={{ padding: "7px 13px", borderRadius: 9, background: "#be123c", color: "#fff", fontWeight: 800, fontSize: 12.5, textDecoration: "none" }}
+          >
+            🖨️ Tải Phiếu 2 Mặt Màu Chuẩn Bộ (A4)
+          </a>
+          <a
+            href="/api/v54/ministry-sheet/QR2026?mono=1"
+            target="_blank"
+            rel="noreferrer"
+            style={{ padding: "7px 13px", borderRadius: 9, background: "#1e293b", color: "#fff", fontWeight: 800, fontSize: 12.5, textDecoration: "none" }}
+          >
+            🖨️ Bản Đen Trắng Photocopy
+          </a>
+        </div>
+      </div>
+
       {/* BẢNG ĐIỀU KHIỂN TOÀN QUYỀN CHO ADMIN (OWNER) */}
       {statusInfo.isOwner && adminOpen ? (
         adminLoading && !adminData ? (

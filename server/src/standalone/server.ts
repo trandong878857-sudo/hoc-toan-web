@@ -24,6 +24,23 @@ import {
   TEACHER_PRO_ANNUAL_PLAN_V53,
 } from "../v53UnifiedGrowthAndCompliance";
 import {
+  contributeTeacherExamToEmbargoVaultV54,
+  createClassroomQrSheetV54,
+  ensureV54ClassroomSchema,
+  exportTeacherClassroomGradebookXlsxV54,
+  getClassroomQrPublicStateV54,
+  getStudentBackpackV54,
+  getTeacherClassroomPostScanReportV54,
+  inquireStudentQuestionAndDistillRadarV54,
+  recordStudentPostUnlockTelemetryV54,
+  renderMinistry2026TwoSidedSheetHtmlV54,
+  saveSheetToStudentBackpackV54,
+  setClassroomQrLockModeV54,
+  submitClassroomQrAnswersV54,
+  type QrLockModeV54,
+  type TeacherVaultModeV54,
+} from "../v54UnifiedClassroomAndMinistryOmr";
+import {
   ensureClassroomV5Schema,
   getCourseAdaptiveDashboardV5,
   getOrStartCourseDiagnosticV5,
@@ -223,6 +240,7 @@ ensureAuthAuditLogsSchema(rt.sqlite);
 ensureClassroomV5Schema(rt.sqlite);
 ensureV52GrowthSchema(rt.sqlite as any);
 ensureV53UnifiedSchema(rt.sqlite as any);
+ensureV54ClassroomSchema(rt.sqlite as any);
 if (process.env.HGHD_SKIP_AUTO_CERT_SYNC !== "1") {
   syncOfficialCertificateComplianceV53(rt.sqlite as any, { forcePopulateIfBlank: true });
 }
@@ -2950,6 +2968,184 @@ const server = Bun.serve({
       const sheet = getTeacherExamQrSheetPublicV53(rt.sqlite as any, examQrGetMatchV53[1] ?? "");
       if (!sheet) return json({ ok: false, error: "Mã QR đề thi không tồn tại." }, 404);
       return json(sheet, 200);
+    }
+    // =========================================================================
+    // V5.4 UNIFIED CLASSROOM QR, 2-SIDED MINISTRY OMR/ESSAY SHEET, STUDENT BACKPACK & .XLSX GRADEBOOK
+    // =========================================================================
+    if (req.method === "POST" && pathname === "/api/v54/exam-qr/create") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v54_exam_qr`, 30, RATE_LIMIT_WINDOW_MS)) {
+        return json({ error: "Bạn tạo mã QR đề quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const validLockModes: QrLockModeV54[] = ["LOCKED", "SCHEDULED", "OPEN", "SUBMIT_TO_REVEAL"];
+      const lockMode = validLockModes.includes(body?.lockMode) ? (body.lockMode as QrLockModeV54) : undefined;
+      const out = createClassroomQrSheetV54(rt.sqlite as any, {
+        examTitle: typeof body?.examTitle === "string" ? body.examTitle : undefined,
+        versionCode: typeof body?.versionCode === "string" ? body.versionCode : undefined,
+        gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
+        schoolName: typeof body?.schoolName === "string" ? body.schoolName : undefined,
+        teacherName: typeof body?.teacherName === "string" ? body.teacherName : undefined,
+        ownerTeacherId: typeof body?.ownerTeacherId === "string" ? body.ownerTeacherId : undefined,
+        subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined,
+        teacherIsPro: Boolean(body?.teacherIsPro),
+        lockMode,
+        unlockAtMs: typeof body?.unlockAtMs === "number" ? body.unlockAtMs : undefined,
+        unlockAfterMinutes: typeof body?.unlockAfterMinutes === "number" ? body.unlockAfterMinutes : undefined,
+        items: Array.isArray(body?.items) ? body.items : undefined,
+        versionPermutations: body?.versionPermutations && typeof body.versionPermutations === "object" ? body.versionPermutations : undefined,
+        origin: reqOrigin,
+      });
+      return json(out, 200);
+    }
+    const examQrGetMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && examQrGetMatchV54) {
+      const devId = url.searchParams.get("deviceSessionId") ?? undefined;
+      const stName = url.searchParams.get("studentName") ?? undefined;
+      const sheet = getClassroomQrPublicStateV54(rt.sqlite as any, examQrGetMatchV54[1] ?? "", {
+        deviceSessionId: devId,
+        studentName: stName,
+      });
+      if (!sheet) return json({ ok: false, error: "Mã QR đề thi không tồn tại." }, 404);
+      return json(sheet, 200);
+    }
+    const examQrLockMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/lock-control$/i.exec(pathname);
+    if (req.method === "POST" && examQrLockMatchV54) {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const validModes: QrLockModeV54[] = ["LOCKED", "SCHEDULED", "OPEN", "SUBMIT_TO_REVEAL"];
+      const mode: QrLockModeV54 = validModes.includes(body?.lockMode) ? body.lockMode : "LOCKED";
+      const out = setClassroomQrLockModeV54(rt.sqlite as any, examQrLockMatchV54[1] ?? "", {
+        teacherManageToken: String(body?.teacherManageToken ?? ""),
+        lockMode: mode,
+        unlockAtMs: typeof body?.unlockAtMs === "number" ? body.unlockAtMs : undefined,
+      });
+      if (!out.ok) return json({ ok: false, error: out.error }, out.status);
+      return json(out, 200);
+    }
+    const examQrSubmitMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/submit$/i.exec(pathname);
+    if (req.method === "POST" && examQrSubmitMatchV54) {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const out = submitClassroomQrAnswersV54(rt.sqlite as any, examQrSubmitMatchV54[1] ?? "", {
+        studentName: String(body?.studentName ?? ""),
+        className: typeof body?.className === "string" ? body.className : undefined,
+        sbd8: typeof body?.sbd8 === "string" ? body.sbd8 : undefined,
+        examVersion4: typeof body?.examVersion4 === "string" ? body.examVersion4 : undefined,
+        deviceSessionId: String(body?.deviceSessionId ?? ""),
+        studentAccountKey: typeof body?.studentAccountKey === "string" ? body.studentAccountKey : undefined,
+        answers: body?.answers && typeof body.answers === "object" ? body.answers : {},
+        elapsedSec: typeof body?.elapsedSec === "number" ? body.elapsedSec : undefined,
+      });
+      if (!out.ok) return json({ ok: false, error: out.error }, out.status);
+      return json(out, 200);
+    }
+    const examQrTelMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/telemetry$/i.exec(pathname);
+    if (req.method === "POST" && examQrTelMatchV54) {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const act = body?.action === "practiced_twin" ? "practiced_twin" : "watched_video";
+      const out = recordStudentPostUnlockTelemetryV54(rt.sqlite as any, examQrTelMatchV54[1] ?? "", {
+        deviceSessionId: String(body?.deviceSessionId ?? ""),
+        action: act,
+        questionIndex: typeof body?.questionIndex === "number" ? body.questionIndex : undefined,
+      });
+      return json(out, 200);
+    }
+    const examQrRepMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/teacher-report$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && examQrRepMatchV54) {
+      const token = url.searchParams.get("teacherManageToken") ?? undefined;
+      const forcePro = url.searchParams.get("proPreview") === "1";
+      const rep = getTeacherClassroomPostScanReportV54(rt.sqlite as any, examQrRepMatchV54[1] ?? "", {
+        teacherManageToken: token,
+        forceProPreview: forcePro,
+      });
+      if (!rep) return json({ ok: false, error: "Không tìm thấy báo cáo phiếu QR." }, 404);
+      return json(rep, 200);
+    }
+    const examQrXlsxMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/export\.xlsx$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && examQrXlsxMatchV54) {
+      const codeParam = examQrXlsxMatchV54[1] ?? "";
+      const xlsxBytes = exportTeacherClassroomGradebookXlsxV54(rt.sqlite as any, codeParam);
+      if (!xlsxBytes) return json({ ok: false, error: "Không tìm thấy sổ điểm phiếu QR." }, 404);
+      const safeFile = `So_Diem_Lop_${codeParam.replace(/[^A-Za-z0-9_-]/g, "")}.xlsx`;
+      return new Response(req.method === "HEAD" ? null : (xlsxBytes as unknown as Uint8Array), {
+        status: 200,
+        headers: {
+          ...BASE_SECURITY_HEADERS,
+          "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "content-disposition": `attachment; filename="${safeFile}"`,
+          "content-length": String(xlsxBytes.byteLength),
+          "cache-control": "no-store",
+        },
+      });
+    }
+    const ministrySheetMatchV54 = /^\/api\/v54\/ministry-sheet\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
+    if ((req.method === "GET" || req.method === "HEAD") && ministrySheetMatchV54) {
+      const codeParam = (ministrySheetMatchV54[1] ?? "QR2026").toUpperCase();
+      const state = getClassroomQrPublicStateV54(rt.sqlite as any, codeParam);
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const htmlDoc = renderMinistry2026TwoSidedSheetHtmlV54({
+        code: codeParam,
+        examTitle: state?.examTitle ?? url.searchParams.get("title") ?? undefined,
+        schoolName: state?.schoolName ?? url.searchParams.get("school") ?? undefined,
+        subjectLabel: state?.subjectCode ?? url.searchParams.get("subject") ?? "TOÁN",
+        examVersion4: url.searchParams.get("version") ?? state?.versionCode ?? undefined,
+        colorScheme: url.searchParams.get("mono") === "1" ? "mono" : "ministry_red",
+        origin: reqOrigin,
+      });
+      return respondTextWithHeadParity(req, htmlDoc, 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v54/student-backpack") {
+      const devId = url.searchParams.get("deviceSessionId") ?? undefined;
+      const accKey = url.searchParams.get("studentAccountKey") ?? undefined;
+      return json(getStudentBackpackV54(rt.sqlite as any, { deviceSessionId: devId, studentAccountKey: accKey }), 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v54/student-backpack/save") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const out = saveSheetToStudentBackpackV54(rt.sqlite as any, {
+        code: String(body?.code ?? ""),
+        deviceSessionId: String(body?.deviceSessionId ?? ""),
+        studentAccountKey: String(body?.studentAccountKey ?? ""),
+        studentName: typeof body?.studentName === "string" ? body.studentName : undefined,
+        className: typeof body?.className === "string" ? body.className : undefined,
+      });
+      if (!out.ok) return json({ ok: false, error: out.error }, out.status);
+      return json(out, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/teacher-contribute") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const mode: TeacherVaultModeV54 = body?.vaultMode === "PRIVATE_VAULT" ? "PRIVATE_VAULT" : "EMBARGO_NEXT_SEASON";
+      const out = contributeTeacherExamToEmbargoVaultV54(rt.sqlite as any, {
+        ownerTeacherId: String(body?.ownerTeacherId ?? "teacher_default"),
+        vaultMode: mode,
+        subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined,
+        gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
+        examTitle: String(body?.examTitle ?? "Đề đóng góp Giáo viên"),
+        embargoUntilIso: typeof body?.embargoUntilIso === "string" ? body.embargoUntilIso : undefined,
+        questions: Array.isArray(body?.questions) ? body.questions : [],
+      });
+      return json(out, 200);
+    }
+    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/student-inquiry") {
+      let body: any = {};
+      try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const out = inquireStudentQuestionAndDistillRadarV54(rt.sqlite as any, {
+        promptText: String(body?.promptText ?? ""),
+        gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
+        subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined,
+        deviceSessionId: typeof body?.deviceSessionId === "string" ? body.deviceSessionId : undefined,
+      });
+      if (!out.ok) return json({ ok: false, error: out.error }, out.status);
+      return json(out, 200);
     }
     if (req.method === "POST" && pathname === "/api/v53/duo-match/create") {
       const ip = clientIp(req);
