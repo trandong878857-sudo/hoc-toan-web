@@ -322,14 +322,14 @@ function LibraryImportPanel({ list, onSaved, onClose, codeOnly = false }: { list
     <div className="panel-head"><h2>Nhập đề thi mới</h2><button type="button" className="text-button" onClick={onClose}>Đóng</button></div>
     <p className="form-note">{codeOnly ? "Dịch vụ cơ bản: nhập đề bằng nguồn TeX theo Cách 2 tách thuần code (không dùng AI); phân tích ảnh/PDF bằng AI không thuộc dịch vụ cơ bản. " : ""}Môn Toán (mặc định của app). Điền thông tin kỳ thi, tải file đề lên — app tách câu tự động bằng đúng luồng “Nhập từ nguồn” (Cách 1: AI qua chuỗi Gemini Web (Pro) → Gemini → Groq → OpenRouter; riêng nguồn TeX có thêm Cách 2 tách thuần code). Đề thi thử nhiều môn (V-ACT, tốt nghiệp...) giữ nguyên tất cả các câu để học sinh làm đủ đề. Mỗi câu đều ghi rõ nó thuộc mục nào để học sinh biết khi làm bài. Chỉ câu Toán (Phần 2. Toán học, mục 2.1. Logic, phân tích số liệu) mới đưa được vào ngân hàng câu hỏi — câu khác môn không có nút đưa vào ngân hàng. Đề lưu vào thư viện ở trạng thái <b>Nháp</b> (chưa hoàn thiện): soát xong bấm Duyệt đề để thành <b>Hoàn thiện</b> ở 🔒 Riêng tư, rồi chọn 🌐 Công khai thì học sinh mới xem được. Câu hỏi <b>không</b> tự vào ngân hàng đề — vào từng đề và bấm “Đưa vào ngân hàng đề” ở từng câu Toán khi cần.</p>
     <div className="library-meta-grid">
-      <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input data-vn-ime value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Đề giữa kỳ 1 Toán 10 — THPT ABC" /></label>
+      <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input aria-label="Ví dụ: Đề giữa kỳ 1 Toán 10 — THPT ABC" data-vn-ime value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Đề giữa kỳ 1 Toán 10 — THPT ABC" /></label>
       <label className="library-field"><span>Loại kỳ thi <span className="required-mark" aria-hidden="true">*</span></span>
         <select aria-label="Loại kỳ thi" value={typeChoice} onChange={(e) => setTypeChoice(e.target.value)}>
           {EXAM_TYPE_PRESETS.map((item) => <option key={item} value={item}>{item}</option>)}
           <option value="__custom">Khác — tự nhập…</option>
         </select>
       </label>
-      {typeChoice === "__custom" ? <label className="library-field"><span>Tên kỳ thi khác</span><input value={customType} onChange={(e) => setCustomType(e.target.value)} placeholder="Ví dụ: Thi thử lần 1, Kiểm tra 15 phút…" /></label> : null}
+      {typeChoice === "__custom" ? <label className="library-field"><span>Tên kỳ thi khác</span><input aria-label="Ví dụ: Thi thử lần 1, Kiểm tra 15 phút…" value={customType} onChange={(e) => setCustomType(e.target.value)} placeholder="Ví dụ: Thi thử lần 1, Kiểm tra 15 phút…" /></label> : null}
       <label className="library-field"><span>Tỉnh / Thành phố <span className="optional-mark">(không bắt buộc)</span></span>
         <ProvinceSelect list={list} value={province} onChange={changeProvince} ariaLabel="Chọn tỉnh của trường ra đề" />
       </label>
@@ -337,7 +337,7 @@ function LibraryImportPanel({ list, onSaved, onClose, codeOnly = false }: { list
         <SchoolCombobox value={school} onChange={setSchool} options={importSchoolOptions} ariaLabel="Chọn trường ra đề" placeholder={province ? (hasSchoolCatalog(list, province) ? "Gõ để lọc trong danh sách trường của tỉnh…" : "Gõ tên trường…") : "Chọn tỉnh trước, rồi chọn trường…"} />
       </label>
       <label className="library-field"><span>Năm học <span className="required-mark" aria-hidden="true">*</span></span>
-        <input value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)} list="library-import-years" placeholder="Ví dụ: 2026–2027" />
+        <input aria-label="Ví dụ: 2026–2027" value={schoolYear} onChange={(e) => setSchoolYear(e.target.value)} list="library-import-years" placeholder="Ví dụ: 2026–2027" />
         <datalist id="library-import-years">{list.facets.schoolYears.map((item) => <option key={item} value={item} />)}</datalist>
       </label>
     </div>
@@ -709,11 +709,11 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     {canManage && exam.status === "published" && examVisibilityOf(exam) === "pending_public" ? <p className="form-note">Đề đang ở trạng thái ⏳ <b>Chờ Admin duyệt công khai</b>. {data?.isOwner ? "Admin có thể bấm “🌐 Duyệt Công khai” hoặc “Từ chối về 🔒 Riêng tư”." : "Trong lúc chờ duyệt, thầy/cô vẫn dùng link thi cho lớp mình bình thường."}</p> : null}
     {canManage && metaEdit ? <div className="data-panel library-meta-edit">
       <div className="library-meta-grid">
-        <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></label>
-        <label className="library-field"><span>Loại kỳ thi <span className="required-mark" aria-hidden="true">*</span></span><input value={meta.examType} onChange={(e) => setMeta({ ...meta, examType: e.target.value })} /></label>
-        <label className="library-field"><span>Tỉnh / Thành phố <span className="optional-mark">(không bắt buộc)</span></span><input value={meta.province} onChange={(e) => setMeta({ ...meta, province: e.target.value })} /></label>
-        <label className="library-field"><span>Trường <span className="optional-mark">(không bắt buộc)</span></span><input value={meta.school} onChange={(e) => setMeta({ ...meta, school: e.target.value })} /></label>
-        <label className="library-field"><span>Năm học <span className="required-mark" aria-hidden="true">*</span></span><input value={meta.schoolYear} onChange={(e) => setMeta({ ...meta, schoolYear: e.target.value })} /></label>
+        <label className="library-field"><span>Tên đề <span className="required-mark" aria-hidden="true">*</span></span><input aria-label="Nhập nội dung" value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></label>
+        <label className="library-field"><span>Loại kỳ thi <span className="required-mark" aria-hidden="true">*</span></span><input aria-label="Nhập nội dung" value={meta.examType} onChange={(e) => setMeta({ ...meta, examType: e.target.value })} /></label>
+        <label className="library-field"><span>Tỉnh / Thành phố <span className="optional-mark">(không bắt buộc)</span></span><input aria-label="Nhập nội dung" value={meta.province} onChange={(e) => setMeta({ ...meta, province: e.target.value })} /></label>
+        <label className="library-field"><span>Trường <span className="optional-mark">(không bắt buộc)</span></span><input aria-label="Nhập nội dung" value={meta.school} onChange={(e) => setMeta({ ...meta, school: e.target.value })} /></label>
+        <label className="library-field"><span>Năm học <span className="required-mark" aria-hidden="true">*</span></span><input aria-label="Nhập nội dung" value={meta.schoolYear} onChange={(e) => setMeta({ ...meta, schoolYear: e.target.value })} /></label>
       </div>
       <div className="row-actions"><button type="button" className="primary" disabled={saveMeta.isPending} onClick={() => saveMeta.mutate()}>Lưu thông tin</button><button type="button" className="text-button" onClick={() => setMetaEdit(false)}>Đóng</button></div>
       {saveMeta.error ? <p className="error">{String(saveMeta.error)}</p> : null}
@@ -814,23 +814,23 @@ function QuickAddLibraryEssay({ examId, onAdded }: { examId: number; onAdded: ()
         <button type="button" className="secondary" onClick={() => setOpen(true)}>+ Thêm câu Tự luận</button>
       </div>); }
   return (<div className="data-panel quick-add-essay-panel">
-      <header className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+      <header className="row-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
         <b>Thêm câu Tự luận vào cuối đề</b>
         <button type="button" className="text-button" onClick={() => setOpen(false)}>Đóng</button>
       </header>
       <label className="library-field">
         <span>Mức độ</span>
-        <select value={level} onChange={(e) => setLevel(Number(e.target.value))}>
+        <select aria-label="Chọn tùy chọn" value={level} onChange={(e) => setLevel(Number(e.target.value))}>
           {[1, 2, 3, 4].map((lv) => <option key={lv} value={lv}>Mức {lv} · {LEVEL_NAMES[lv]}</option>)}
         </select>
       </label>
       <label className="library-field">
         <span>Đề bài Tự luận (TeX) <span className="required-mark" aria-hidden="true">*</span></span>
-        <textarea rows={3} value={promptTex} onChange={(e) => setPromptTex(e.target.value)} placeholder="Nhập đề bài Tự luận (hỗ trợ LaTeX $...$)…" spellCheck={false} />
+        <textarea aria-label="Nhập đề bài Tự luận (hỗ trợ LaTeX $...$)…" rows={3} value={promptTex} onChange={(e) => setPromptTex(e.target.value)} placeholder="Nhập đề bài Tự luận (hỗ trợ LaTeX $...$)…" spellCheck={false} />
       </label>
       <label className="library-field">
         <span>Đáp án &amp; Thang điểm chấm <span className="required-mark" aria-hidden="true">*</span></span>
-        <textarea rows={4} value={rubricTex} onChange={(e) => setRubricTex(e.target.value)} placeholder="Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" spellCheck={false} />
+        <textarea aria-label="Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" rows={4} value={rubricTex} onChange={(e) => setRubricTex(e.target.value)} placeholder="Vd: Tìm đúng q = 3: 0,5đ · Kết luận đúng: 0,5đ" spellCheck={false} />
       </label>
       <p className="form-note" style={{ marginTop: -4 }}>Ghi vắn tắt các ý và thang điểm (vd: Tìm đúng q = 3: 0,5đ) để in lời giải và hỗ trợ AI chấm bài.</p>
       <div className="row-actions">
@@ -1295,7 +1295,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                           : exam.examType}
                       </span>
                       {(exam as { needsTeacherReview?: boolean }).needsTeacherReview ? (
-                        <span className="library-chip" style={{ background: "#fef3c7", color: "#92400e", borderColor: "#f59e0b" }}>
+                        <span className="library-chip" style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", borderColor: "#f59e0b" }}>
                           Cần GV phân loại
                         </span>) : null}
                       {exam.schoolYear ? <span className="library-chip">{exam.schoolYear}</span> : null}
@@ -1364,7 +1364,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
                           : exam.examType}
                       </span>
                       {mode === "teacher" && (exam as { needsTeacherReview?: boolean }).needsTeacherReview ? (
-                        <span className="library-chip" style={{ background: "#fef3c7", color: "#92400e", borderColor: "#f59e0b" }}>
+                        <span className="library-chip" style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", borderColor: "#f59e0b" }}>
                           Cần GV phân loại
                         </span>) : null}
                       <span className="library-chip">{exam.schoolYear}</span>

@@ -527,7 +527,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
               <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                 Lượt Free tặng tài khoản mới
               </label>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 min={0}
                 max={200}
@@ -541,7 +541,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
               <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                 Số mã đề tối đa / lần (Gói Free)
               </label>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 min={1}
                 max={50}
@@ -550,12 +550,12 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                   ) }
                 style={{ ...INPUT_STYLE, fontWeight: 700 }}
               />
-            </div><div style={METRIC_STYLE}><label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>Số mã đề tối đa / lần (Gói Đã nạp)</label><input type="number" min={1} max={50} value={adminData.settings.paidMaxVersions} onChange={(e) => setAdminData((prev) => prev ? { ...prev, settings: { ...prev.settings, paidMaxVersions: Number(e.target.value) || 50 } } : prev)} style={{ ...INPUT_STYLE, fontWeight: 700 }} /></div>
+            </div><div style={METRIC_STYLE}><label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>Số mã đề tối đa / lần (Gói Đã nạp)</label><input aria-label="Nhập nội dung" type="number" min={1} max={50} value={adminData.settings.paidMaxVersions} onChange={(e) => setAdminData((prev) => prev ? { ...prev, settings: { ...prev.settings, paidMaxVersions: Number(e.target.value) || 50 } } : prev)} style={{ ...INPUT_STYLE, fontWeight: 700 }} /></div>
             <div style={METRIC_STYLE}>
               <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                 Trần nick nhận Free / IP (30 ngày)
               </label>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 min={1}
                 max={50}
@@ -571,7 +571,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Các gói nạp VietQR hiển thị cho giáo viên:</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 8 }}>
               {adminData.settings.packages.map((pkg, idx) => (<div key={pkg.id} style={{ ...METRIC_STYLE, display: "grid", gap: 6 }}>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="text"
                     value={pkg.label}
                     onChange={(e) => { const val = e.target.value; setAdminData((prev) => { if (!prev) return prev;
@@ -580,7 +580,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                     style={{ ...INPUT_STYLE, fontSize: 12.5, fontWeight: 700 }}
                   />
                   <div style={{ display: "flex", gap: 6 }}>
-                    <input
+                    <input aria-label="Số lượt"
                       type="number"
                       min={1}
                       value={pkg.credits}
@@ -590,7 +590,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                           return { ...prev, settings: { ...prev.settings, packages: nextPkgs } }; }); }}
                       style={{ ...INPUT_STYLE, fontSize: 12.5 }}
                     />
-                    <input
+                    <input aria-label="Giá VND"
                       type="number"
                       min={2000}
                       step={1000}
@@ -623,7 +623,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                 <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                   Môi trường SePay PG
                 </label>
-                <select
+                <select aria-label="Chọn tùy chọn"
                   value={sepayPgEnvDraft}
                   onChange={() => setSepayPgEnvDraft("production")}
                   style={{ ...INPUT_STYLE, fontWeight: 700 }}
@@ -635,7 +635,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                 <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                   Merchant ID (SP-LIVE-... / SP-TEST-...)
                 </label>
-                <input
+                <input aria-label="Nhập Merchant ID từ my.sepay.vn"
                   type="text"
                   value={sepayPgMerchantDraft}
                   onChange={(e) => setSepayPgMerchantDraft(e.target.value)}
@@ -647,7 +647,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                 <label style={{ display: "block", fontSize: 12, color: "var(--dim)", marginBottom: 4 }}>
                   Secret Key {adminData.sepayPg?.hasSecretKey ? `(đang lưu: ${adminData.sepayPg.secretKeyMasked})` : "(chưa lưu)"}
                 </label>
-                <input
+                <input aria-label="Nhập nội dung"
                   type="password"
                   value={sepayPgSecretDraft}
                   onChange={(e) => setSepayPgSecretDraft(e.target.value)}
@@ -661,20 +661,20 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
           { }
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid var(--border)" }}>
             <span style={{ fontSize: 13, fontWeight: 700 }}>Cộng / Trừ lượt cho GV:</span>
-            <input
+            <input aria-label="Nhập hoặc chọn email giáo viên..."
               type="email"
               list="shuffle-teachers-datalist"
               placeholder="Nhập hoặc chọn email giáo viên..."
               value={grantEmail}
               onChange={(e) => setGrantEmail(e.target.value)}
-              style={{ ...INPUT_STYLE, width: 260 }}
+              style={{ ...INPUT_STYLE, width: 260, maxWidth: "100%" as const }}
             />
             <datalist id="shuffle-teachers-datalist">
               {adminData.teachers.map((t) => (<option key={t.id} value={t.email}>
                   {t.name} (Hiện có: {t.credits} lượt)
                 </option>))}
             </datalist>
-            <input
+            <input aria-label="Nhập nội dung"
               type="number"
               value={grantDelta}
               onChange={(e) => setGrantDelta(Number(e.target.value) || 0)}
@@ -754,7 +754,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
         <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--dim)" }}>
           Chọn hoặc kéo thả tệp <b>Word (.doc, .docx)</b> vào khung này để chuyển toàn bộ công thức <b>Word Equation (OMML)</b> và mã <b>TeX ($...$, \[...\])</b> sang đối tượng <b>MathType thật (Equation.DSMT4)</b> hiển thị sắc nét trên Word &amp; LibreOffice, nhấp đúp sửa ngay không cần Toggle TeX.
         </p>
-        <input
+        <input aria-label="Nhập nội dung"
           ref={mtFileInputRef}
           type="file"
           accept={WORD_INPUT_ACCEPT}
@@ -818,21 +818,21 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
               </button>
             </div>) : null}
         </div>
-        <input
+        <input aria-label="Nhập nội dung"
           ref={docxInputRef}
           type="file"
           accept={WORD_INPUT_ACCEPT}
           style={{ display: "none" }}
           onChange={(e) => { void handleSelectDocx(e.target.files?.[0] ?? null); e.target.value = ""; }}
         />
-        <input
+        <input aria-label="Nhập nội dung"
           ref={texInputRef}
           type="file"
           accept={TEX_INPUT_ACCEPT}
           style={{ display: "none" }}
           onChange={(e) => { void handleSelectTexFile(e.target.files?.[0] ?? null); e.target.value = ""; }}
         />
-        {sourceMode === "docx" ? (!docxFile ? (<div
+        {sourceMode === "docx" ? (!docxFile ? (<div role="button" tabIndex={0}
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={(e) => { e.preventDefault(); setDragging(false); void handleSelectDocx(e.dataTransfer.files?.[0] ?? null); }}
@@ -859,7 +859,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                 </div>
               </div>
             </div>)) : (<div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0, maxWidth: "100%" }}>
-            <div
+            <div role="button" tabIndex={0}
               onDragOver={(e) => { e.preventDefault(); setTexDragging(true); }}
               onDragLeave={() => setTexDragging(false)}
               onDrop={(e) => { e.preventDefault(); setTexDragging(false); void handleSelectTexFile(e.dataTransfer.files?.[0] ?? null); }}
@@ -889,7 +889,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                 </>)}
             </div>
             {texEditorOpen ? (<div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, maxWidth: "100%" }}>
-                <textarea
+                <textarea aria-label="Dán trực tiếp mã nguồn đề LaTeX (.tex) vào đây — hệ thống tự động phân tích ngay sau khi d"
                   rows={8}
                   value={texSource}
                   onChange={(e) => setTexSource(e.target.value)}
@@ -1062,14 +1062,14 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                                 background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
                                 border: isAi ? "1.5px solid #d97706" : `1px solid ${!val ? "var(--danger, #b74336)" : "var(--border)"}`, }}
                             >
-                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6 }}>
                                 <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
                                 <div style={{ display: "flex", gap: 3 }}>
                                   {MCQ_LETTERS.map((letter) => { const active = val === letter; return (<button
                                         key={letter}
                                         type="button"
                                         onClick={() => updateSingleAnswer(part.part, qi, active ? "" : letter)}
-                                        style={{ width: 24, height: 24, borderRadius: 6, border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
+                                        style={{ width: 24, height: 44, borderRadius: 6, border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
                                           background: active ? "var(--accent)" : "var(--surface-2)", color: active ? "var(--accent-ink, #fff)" : "var(--text)",
                                           fontWeight: 700, fontSize: 12, cursor: "pointer", padding: 0, }}
                                       >
@@ -1095,7 +1095,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                                 background: isAi ? "rgba(217, 119, 6, 0.08)" : "var(--surface)",
                                 border: isAi ? "1.5px solid #d97706" : `1px solid ${missing ? "var(--danger, #b74336)" : "var(--border)"}`, }}
                             >
-                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6 }}>
                                 <span style={{ fontSize: 12, fontWeight: 700 }}>Câu {q.index}</span>
                                 <div style={{ display: "flex", gap: 4 }}>
                                   {SUB_LABELS.map((lbl, si) => { const ch = chars[si] ?? ""; const isTrue = ch === "Đ"; return (<button
@@ -1131,7 +1131,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                             >
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>Câu {q.index}:</span>
-                                <input
+                                <input aria-label="Đáp số..."
                                   type="text"
                                   value={val}
                                   placeholder="Đáp số..."
@@ -1250,7 +1250,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                     >
                       {preset}
                     </button>))}
-                <input
+                <input aria-label="Nhập nội dung"
                   type="number"
                   min={1}
                   max={statusInfo.maxVersionsAllowed}
@@ -1262,7 +1262,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
             </div>
             <div>
               <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Mã đề bắt đầu</label>
-              <input
+              <input aria-label="Ví dụ: 101 hoặc A01"
                 type="text"
                 value={examCodePrefix}
                 placeholder="Ví dụ: 101 hoặc A01"
@@ -1279,7 +1279,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
             </div>
             <div>
               <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Tiêu đề đầu trang (tùy chọn)</label>
-              <input
+              <input aria-label="Để trống nếu đề đã có khung Sở / Trường"
                 type="text"
                 value={customTitle}
                 placeholder="Để trống nếu đề đã có khung Sở / Trường"
@@ -1289,7 +1289,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
             </div>
             <div>
               <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Seed tái lập (tùy chọn)</label>
-              <input
+              <input aria-label="Để trống = sinh ngẫu nhiên"
                 type="text"
                 inputMode="numeric"
                 value={seedInput}
@@ -1569,12 +1569,12 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
           style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0, 0, 0, 0.56)", display: "grid", placeItems: "center", padding: 16, }}
           onClick={() => setPayModalOpen(false)}
         >
-          <div
+          <div role="button" tabIndex={0}
             style={{ background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 16, padding: "20px 22px",
               maxWidth: 480, width: "100%", boxShadow: "var(--shadow-lg, 0 12px 32px rgba(0,0,0,0.25))", }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", marginBottom: 10 }}>
               <h3 style={{ margin: 0, fontSize: 18 }}>Nạp lượt tải đề trộn (Tự động 24/7)</h3>
               <button type="button" className="secondary" style={{ padding: "4px 10px" }} onClick={() => setPayModalOpen(false)}>
                 Đóng
@@ -1632,7 +1632,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
                     </div>
                   </form>) : null}
                 {activeOrder.qrPayload ? (
-                  <div style={{ display: "inline-block", padding: 10, background: "#fff", borderRadius: 12, border: "1px solid var(--border)" }}>
+                  <div style={{ display: "inline-block", padding: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", borderRadius: 12, border: "1px solid var(--border)" }}>
                     <QrCodeImage
                       payload={activeOrder.qrPayload}
                       alt={`VietQR nạp ${activeOrder.credits} lượt trộn đề`}

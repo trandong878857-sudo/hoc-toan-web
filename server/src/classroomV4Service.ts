@@ -852,13 +852,20 @@ function getClassroomTwoZoneLobbyUncachedV4(db: SqliteDbLike, opts: { studentId?
       zone1ActiveCourses.push(cardDto); } else if (isPublishedStorefront) { if (personalizedGrade && !eligibleGrades.includes(personalizedGrade)) { continue; }
       zone2DiscoverCourses.push(cardDto); } }
   if (personalizedGrade) { const scoreCourseRelevance = (card: any): number => { const k = String(card.canonicalKey || ""); let score = 0;
-      if (k === `toan_${personalizedGrade}_kntt`) { score += learningMode === "exam_only" ? 25 : 60; }
-      if (k === "tn_thpt_2027" || k === "tn_85plus_2027") { score += learningMode === "exam_only" ? 55 : 40;
+      const elig: string[] = Array.isArray(card.eligibleGrades) ? card.eligibleGrades : [];
+      if (k === `toan_${personalizedGrade}_kntt` || (elig.length === 1 && elig[0] === personalizedGrade)) { score += learningMode === "exam_only" ? 75 : 130; }
+      if ((personalizedGrade === "10" || personalizedGrade === "11") && /toán\s*12/i.test(String(card.title ?? "")) && Number(card.priceVnd ?? 0) === 0) {
+        score -= 80;
+        if (card.v5AdaptiveSummary) card.v5AdaptiveSummary.needsDiagnosticGate = false;
+      }
+      if (k === "tn_thpt_2027" || k === "tn_85plus_2027") { score += learningMode === "exam_only" ? 55 : (personalizedGrade === "12" ? 45 : 10);
         if (/thpt|tốt nghiệp|tn_thpt/i.test(examPreferenceBlob)) score += 35; }
       if (k === "vact_2027" && /v-?act|đgnl|đhqg/i.test(examPreferenceBlob)) score += 90;
       if (k === "hsca_2027" && /h-?sca|đhsp|sư phạm/i.test(examPreferenceBlob)) score += 90;
+      if (k === "vsat_2027" && /v-?sat/i.test(examPreferenceBlob)) score += 90;
       if (k === "digital_sat_800" && /\bsat\b|bluebook/i.test(examPreferenceBlob)) score += 90;
       if (card.productKind === "tripwire_pack") score += isReturningBuyer ? -20 : 20; return score; };
+    zone1ActiveCourses.sort((a, b) => scoreCourseRelevance(b) - scoreCourseRelevance(a));
     zone2DiscoverCourses.sort((a, b) => scoreCourseRelevance(b) - scoreCourseRelevance(a)); }
   const personalizedAudienceLabel = personalizedGrade === "10" ? "Lớp 10 (2K11)"
       : personalizedGrade === "11" ? "Lớp 11 (2K10)"
