@@ -384,8 +384,10 @@ export function PublicDuoSplitPayMatchPageV53({ code, onNavigate }: { code: stri
               <><div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a", marginTop: 3 }}>{duo.partnerName}</div><div style={{ fontSize: 13, color: "#334155", marginTop: 4 }}>Phần đóng: <b>{fmtVnd(duo.halfPriceVnd)}</b> · Nội dung CK: <code>{duo.transferMemoB}</code></div></>
             ) : (<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                 <input value={partnerName} onChange={(e) => setPartnerName(e.target.value)} placeholder="Nhập tên của bạn để nhận Suất 2..." style={{ ...S.inp(), flex: 1 }} />
-                <button type="button" disabled={joining} onClick={async () => { setJoining(true); try {
-                    const up = await fetchJsonV53(`/api/v53/duo-match/${encodeURIComponent(duo.code)}/join`, { method: "POST", body: JSON.stringify({ partnerName: partnerName || "Bạn cùng lớp" }) });
+                <button type="button" disabled={joining || partnerName.trim().length < 2} onClick={async () => { const cleanPartner = partnerName.trim();
+                  if (cleanPartner.length < 2) { toast.error("Chưa nhập tên", "Bạn hãy nhập tên thật (ít nhất 2 ký tự) để nhận Suất 2."); return; }
+                  setJoining(true); try {
+                    const up = await fetchJsonV53(`/api/v53/duo-match/${encodeURIComponent(duo.code)}/join`, { method: "POST", body: JSON.stringify({ partnerName: cleanPartner }) });
                     setDuo(up); toast.success("Đã ghép Gói Đôi thành công!", "Hai bạn đã khóa mức giá ưu đãi Gói Đôi.");
                   } catch (e: any) { toast.error("Chưa thể ghép", e?.message || "Thử lại sau"); } finally { setJoining(false); }
                 }} style={S.btn("#2563eb")}>Nhận Suất 2</button>
@@ -395,7 +397,7 @@ export function PublicDuoSplitPayMatchPageV53({ code, onNavigate }: { code: stri
         <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 12, padding: "11px 14px", fontSize: 12.5, color: "#334155" }}>🛡️ {duo.walletFallbackPolicy}</div>
         <div style={S.rowWrap(10)}>
           <button type="button" onClick={async () => { await copySafeV53(duo.zaloInviteText); toast.success("Đã chép tin nhắn mời bạn Zalo!", "Dán gửi cho bạn thân cùng lớp ngay nhé."); }} style={S.btn("#0284c7", "#fff", "none", "10px 16px", 11, 13)}>📲 Sao chép lời mời gửi Zalo cho bạn cùng bàn</button>
-          <button type="button" onClick={() => onNavigate("/thanh-toan")} style={S.btn("#fff", "#0f172a", "1px solid #0f172a", "10px 16px", 11, 13)}>Đến Cổng kích hoạt tài khoản →</button>
+          <button type="button" onClick={() => onNavigate("/bang-gia")} style={S.btn("#fff", "#0f172a", "1px solid #0f172a", "10px 16px", 11, 13)}>Đến Cổng kích hoạt tài khoản →</button>
         </div>
       </section>
     </div>); }
@@ -440,7 +442,7 @@ export function PublicParentDiagnosticReportPageV53({ token, onNavigate }: { tok
               <div style={{ fontWeight: 900, color: "#0f172a", fontSize: 14.5 }}>🏛️ Đơn vị cung cấp chính danh: {rep.legalSeller?.legalName}</div>
               <div>Giấy chứng nhận ĐKHKD số: <b>{rep.legalSeller?.registrationNumber}</b> · Nơi cấp: <b>{rep.legalSeller?.issuedBy}</b> (cấp ngày {rep.legalSeller?.issueDate})</div>
               <div>Hotline hỗ trợ Phụ huynh: <b>{rep.legalSeller?.contactPhone}</b> · Nội dung chuyển khoản tự động mở khóa: <code style={{ background: "#e0f2fe", padding: "2px 7px", borderRadius: 6, fontWeight: 900 }}>{rep.payment?.transferMemo}</code></div>
-              <div style={{ marginTop: 8 }}><button type="button" onClick={() => onNavigate("/thanh-toan")} style={S.btn("#0284c7", "#fff", "none", "9px 16px", 10, 13)}>Mở trang Thanh toán VietQR Chính thức ({fmtVnd(rep.selectedPackage?.priceVnd)}) →</button></div>
+              <div style={{ marginTop: 8 }}><button type="button" onClick={() => onNavigate("/bang-gia")} style={S.btn("#0284c7", "#fff", "none", "9px 16px", 10, 13)}>Mở trang Thanh toán VietQR Chính thức ({fmtVnd(rep.selectedPackage?.priceVnd)}) →</button></div>
             </div>
             {rep.payment?.vietQrSvg && (<div style={{ textAlign: "center", background: "#fff", padding: 10, borderRadius: 12, border: "1px solid #cbd5e1" }}>
                 <div dangerouslySetInnerHTML={{ __html: rep.payment.vietQrSvg }} />

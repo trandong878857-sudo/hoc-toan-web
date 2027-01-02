@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"; import { MathText } from "./MathText"; import { useQuery } from "@tanstack/react-query";
-import { api, type ApiResponse } from "./api"; type InsightsResponse = ApiResponse<typeof api, "listStudentInsights">;
+import { api, getTeacherToken, type ApiResponse } from "./api"; type InsightsResponse = ApiResponse<typeof api, "listStudentInsights">;
 type StudentInsight = InsightsResponse["students"][number]; type ScoresViewMode = "row" | "grid";
 type ScoresSortMode = "score_desc" | "score_asc" | "attempts_desc" | "recent_login" | "name_asc"; const SCORES_VIEW_STORAGE_KEY = "ht-teacher-scores-view";
 function readInitialViewMode(): ScoresViewMode { try { const v = window.localStorage.getItem(SCORES_VIEW_STORAGE_KEY); return v === "grid" ? "grid" : "row";
@@ -10,7 +10,7 @@ export function getSubmittedAveragePercentW8(s: { scores: readonly unknown[]; at
   if (s.scores.length === 0 && s.attempts.length === 0) return null; return s.overallPercent; }
 function formatDateShort(iso: string | null | undefined): string { if (!iso) return "Chưa ghi nhận"; const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return iso; return new Date(ts).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", }); }
-export function TeacherScoresDashboard() { const insights = useQuery({ queryKey: ["student-insights"], queryFn: () => api.listStudentInsights({}), });
+export function TeacherScoresDashboard() { const tok = getTeacherToken() ?? "cookie"; const insights = useQuery({ queryKey: ["student-insights", tok], queryFn: () => api.listStudentInsights({}), });
   const [viewMode, setViewMode] = useState<ScoresViewMode>(() => readInitialViewMode()); const [classFilter, setClassFilter] = useState<string>("");
   const [careFilter, setCareFilter] = useState<"all" | "care" | "good">("all"); const [search, setSearch] = useState<string>("");
   const [sortBy, setSortBy] = useState<ScoresSortMode>("score_desc"); const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);

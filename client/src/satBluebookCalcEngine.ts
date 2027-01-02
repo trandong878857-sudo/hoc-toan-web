@@ -119,15 +119,25 @@ export function compileSatEvaluator(jsExpr: string,): ((x: number, y: number, en
       const mod = __rt.mod;
       const pi = Math.PI;
       const e = Math.E;
-      const v = __env.vars || {};
-      const ls = __env.lists || {};
-      const fn = __env.funcs || {};
-      const a = v.a ?? 1, b = v.b ?? 1, c = v.c ?? 0, d = v.d ?? 0;
-      const h = v.h ?? 0, k = v.k ?? 1, m = v.m ?? 1, n = v.n ?? 1, p = v.p ?? 1, q = v.q ?? 0, r = v.r ?? 2, s = v.s ?? 1, t = v.t ?? 1;
-      const x1 = ls.x1 ?? [], y1 = ls.y1 ?? [], x2 = ls.x2 ?? [], y2 = ls.y2 ?? [], L = ls.L ?? [], L1 = ls.L1 ?? [];
-      const f = fn.f || ((z) => NaN);
-      const g = fn.g || ((z) => NaN);
-      const H = fn.h || ((z) => NaN);
+      const __vars = __env.vars || {};
+      const __lists = __env.lists || {};
+      const __funcs = __env.funcs || {};
+      const a = __vars.a ?? NaN, b = __vars.b ?? NaN, c = __vars.c ?? NaN, d = __vars.d ?? NaN;
+      const i = __vars.i ?? NaN, j = __vars.j ?? NaN, k = __vars.k ?? NaN, l = __vars.l ?? NaN;
+      const m = __vars.m ?? NaN, n = __vars.n ?? NaN, o = __vars.o ?? NaN, p = __vars.p ?? NaN;
+      const q = __vars.q ?? NaN, r = __vars.r ?? NaN, s = __vars.s ?? NaN, t = __vars.t ?? NaN;
+      const u = __vars.u ?? NaN, v = __vars.v ?? NaN, w = __vars.w ?? NaN, z = __vars.z ?? NaN;
+      const A = __vars.A ?? NaN, B = __vars.B ?? NaN, C = __vars.C ?? NaN, D = __vars.D ?? NaN;
+      const E = __vars.E ?? NaN, F = __vars.F ?? NaN, G = __vars.G ?? NaN, I = __vars.I ?? NaN;
+      const J = __vars.J ?? NaN, K = __vars.K ?? NaN, M = __vars.M ?? NaN, N = __vars.N ?? NaN;
+      const O = __vars.O ?? NaN, P = __vars.P ?? NaN, Q = __vars.Q ?? NaN, R = __vars.R ?? NaN;
+      const S = __vars.S ?? NaN, T = __vars.T ?? NaN, U = __vars.U ?? NaN, V = __vars.V ?? NaN;
+      const W = __vars.W ?? NaN, X = __vars.X ?? NaN, Y = __vars.Y ?? NaN, Z = __vars.Z ?? NaN;
+      const x1 = __lists.x1 ?? [], y1 = __lists.y1 ?? [], x2 = __lists.x2 ?? [], y2 = __lists.y2 ?? [], L = __lists.L ?? (__vars.L ?? []), L1 = __lists.L1 ?? [];
+      const f = __funcs.f || ((__z) => __vars.f ?? NaN);
+      const g = __funcs.g || ((__z) => __vars.g ?? NaN);
+      const h = __funcs.h || (__vars.h ?? NaN);
+      const H = __funcs.h || ((__z) => __vars.H ?? NaN);
       return (${jsExpr});
       `,) as (x: number, y: number, env: EvalEnvironment, rt: typeof SAT_MATH_RUNTIME) => any;
     const testEnv: EvalEnvironment = { vars: {}, lists: {}, funcs: {}, degMode: false }; void fn(1, 1, testEnv, SAT_MATH_RUNTIME);
@@ -180,7 +190,30 @@ export function evaluateSatWorkspace(items: SatCalcItem[], degMode: boolean): { 
         const xv = Number(String(r.x ?? "").trim()); const yv = Number(String(r.y ?? "").trim());
         if (String(r.x ?? "").trim() !== "" && String(r.y ?? "").trim() !== "" && Number.isFinite(xv) && Number.isFinite(yv)) { pts.push({ x: xv, y: yv }); } }
       evaluated.push({ id: it.id, color: it.color, kind: "table_data", tablePoints: pts, }); continue; }
-    const raw = it.raw.trim(); if (!raw) { evaluated.push({ id: it.id, color: it.color, kind: "empty" }); continue; }
+    const fullRaw = it.raw.trim(); if (!fullRaw) { evaluated.push({ id: it.id, color: it.color, kind: "empty" }); continue; }
+    let raw = fullRaw; let domainCheck: ((xVal: number, yVal: number) => boolean) | null = null;
+    const domM = /^(.*?)\{([^{}]+)\}\s*$/.exec(fullRaw);
+    if (domM && domM[1]!.trim() && !/\\(?:frac|dfrac|sqrt)\s*$/.test(domM[1]!.trim())) {
+      const condRaw = domM[2]!.replace(/\\le\b|≤/g, "<=").replace(/\\ge\b|≥/g, ">=").trim();
+      const cmp2 = /^([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+)$/.exec(condRaw);
+      const cmp1 = !cmp2 ? /^([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+)$/.exec(condRaw) : null;
+      const mkPred = (l: string, op: string, r: string) => {
+        const lc = compileSatEvaluator(normalizeSatMathToJs(l.trim(), env));
+        const rc = compileSatEvaluator(normalizeSatMathToJs(r.trim(), env));
+        if (!lc || !rc) return null;
+        return (xv: number, yv: number) => {
+          const lv = Number(lc(xv, yv, env)), rv = Number(rc(xv, yv, env));
+          return op === "<" ? lv < rv : op === "<=" ? lv <= rv : op === ">" ? lv > rv : lv >= rv;
+        };
+      };
+      if (cmp2) {
+        const p1 = mkPred(cmp2[1]!, cmp2[2]!, cmp2[3]!), p2 = mkPred(cmp2[3]!, cmp2[4]!, cmp2[5]!);
+        if (p1 && p2) { raw = domM[1]!.trim(); domainCheck = (xv, yv) => p1(xv, yv) && p2(xv, yv); }
+      } else if (cmp1) {
+        const p1 = mkPred(cmp1[1]!, cmp1[2]!, cmp1[3]!);
+        if (p1) { raw = domM[1]!.trim(); domainCheck = p1; }
+      }
+    }
     const sliderM = /^([a-df-wzA-DF-WZ])\s*=\s*(-?\d+(?:\.\d+)?)$/.exec(raw); if (sliderM && sliderM[1] !== "x" && sliderM[1] !== "y") {
       const val = Number(sliderM[2]); env.vars[sliderM[1]!] = val; evaluated.push({ id: it.id, color: it.color, kind: "slider", sliderVar: sliderM[1]!,
         sliderVal: val, }); continue; }
@@ -214,31 +247,54 @@ export function evaluateSatWorkspace(items: SatCalcItem[], degMode: boolean): { 
     const funcDefM = /^([fgh])\s*\(\s*x\s*\)\s*=\s*(.+)$/.exec(raw); if (funcDefM && !/\by\b/.test(funcDefM[2]!)) { const fname = funcDefM[1]!;
       const rhsJs = normalizeSatMathToJs(funcDefM[2]!, env); const compiled = compileSatEvaluator(rhsJs); if (!compiled) {
         evaluated.push({ id: it.id, color: it.color, kind: "invalid", errorMsg: "Kiểm tra lại cú pháp hàm" }); } else { const snapVars = { ...env.vars };
-        const snapLists = { ...env.lists }; const snapFuncs = { ...env.funcs }; const fnClosure = (xVal: number) =>
-          Number(compiled(xVal, 0, { vars: snapVars, lists: snapLists, funcs: snapFuncs, degMode })); env.funcs[fname] = fnClosure; evaluated.push({ id: it.id,
+        const snapLists = { ...env.lists }; const snapFuncs = { ...env.funcs }; const fnClosure = (xVal: number) => {
+          const yOut = Number(compiled(xVal, 0, { vars: snapVars, lists: snapLists, funcs: snapFuncs, degMode }));
+          return domainCheck && !domainCheck(xVal, yOut) ? NaN : yOut; }; env.funcs[fname] = fnClosure; evaluated.push({ id: it.id,
           color: it.color, kind: "func_def", funcName: fname, fnX: fnClosure, }); }
       continue; }
-    const ineqNorm = raw.replace(/\\le\b|≤/g, "<=").replace(/\\ge\b|≥/g, ">="); const ineqM = /^([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+)$/.exec(ineqNorm);
+    const ineqNorm = raw.replace(/\\le\b|≤/g, "<=").replace(/\\ge\b|≥/g, ">=");
+    const compoundIneqM = /^([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+)$/.exec(ineqNorm);
+    if (compoundIneqM) {
+      const op1 = compoundIneqM[2]!, op2 = compoundIneqM[4]!;
+      const bothLess = (op1 === "<" || op1 === "<=") && (op2 === "<" || op2 === "<=");
+      const bothGreater = (op1 === ">" || op1 === ">=") && (op2 === ">" || op2 === ">=");
+      if (bothLess || bothGreater) {
+        const c1 = compileSatEvaluator(normalizeSatMathToJs(compoundIneqM[1]!.trim(), env));
+        const c2 = compileSatEvaluator(normalizeSatMathToJs(compoundIneqM[3]!.trim(), env));
+        const c3 = compileSatEvaluator(normalizeSatMathToJs(compoundIneqM[5]!.trim(), env));
+        if (c1 && c2 && c3) {
+          const isStrict = op1 === "<" || op2 === "<" || op1 === ">" || op2 === ">";
+          const fnXY = (xv: number, yv: number) => {
+            if (domainCheck && !domainCheck(xv, yv)) return NaN;
+            const v1 = Number(c1(xv, yv, env)), v2 = Number(c2(xv, yv, env)), v3 = Number(c3(xv, yv, env));
+            return bothLess ? Math.max(v1 - v2, v2 - v3) : Math.max(v2 - v1, v3 - v2);
+          };
+          evaluated.push({ id: it.id, color: it.color, kind: "inequality_xy", ineqOp: isStrict ? "<" : "<=", fnXY });
+          continue;
+        }
+      }
+    }
+    const ineqM = /^([^<>]+?)\s*(<=|>=|<|>)\s*([^<>]+)$/.exec(ineqNorm);
     if (ineqM) { const lhs = ineqM[1]!.trim(); const op = ineqM[2] as "<=" | ">=" | "<" | ">"; const rhs = ineqM[3]!.trim();
       if ((lhs === "y" || /^[fgh]\s*\(\s*x\s*\)$/.test(lhs)) && !/\by\b/.test(rhs)) { const compiled = compileSatEvaluator(normalizeSatMathToJs(rhs, env));
-        if (compiled) { evaluated.push({ id: it.id, color: it.color, kind: "inequality_y", ineqOp: op, fnX: (xVal) => Number(compiled(xVal, 0, env)), });
+        if (compiled) { evaluated.push({ id: it.id, color: it.color, kind: "inequality_y", ineqOp: op, fnX: (xVal) => { const yOut = Number(compiled(xVal, 0, env)); return domainCheck && !domainCheck(xVal, yOut) ? NaN : yOut; }, });
           continue; } }
       const lhsC = compileSatEvaluator(normalizeSatMathToJs(lhs, env)); const rhsC = compileSatEvaluator(normalizeSatMathToJs(rhs, env)); if (lhsC && rhsC) {
-        const fnXY = op === "<=" || op === "<" ? (xVal: number, yVal: number) => Number(lhsC(xVal, yVal, env)) - Number(rhsC(xVal, yVal, env))
-            : (xVal: number, yVal: number) => Number(rhsC(xVal, yVal, env)) - Number(lhsC(xVal, yVal, env)); evaluated.push({ id: it.id, color: it.color,
+        const fnXY = op === "<=" || op === "<" ? (xVal: number, yVal: number) => (domainCheck && !domainCheck(xVal, yVal) ? NaN : Number(lhsC(xVal, yVal, env)) - Number(rhsC(xVal, yVal, env)))
+            : (xVal: number, yVal: number) => (domainCheck && !domainCheck(xVal, yVal) ? NaN : Number(rhsC(xVal, yVal, env)) - Number(lhsC(xVal, yVal, env))); evaluated.push({ id: it.id, color: it.color,
           kind: "inequality_xy", ineqOp: op, fnXY, }); continue; } }
     const expM = /^y\s*=\s*(.+)$/.exec(raw); if (expM && !/\by\b/.test(expM[1]!)) { const compiled = compileSatEvaluator(normalizeSatMathToJs(expM[1]!, env));
       if (!compiled) { evaluated.push({ id: it.id, color: it.color, kind: "invalid", errorMsg: "Kiểm tra lại cú pháp hàm y = f(x)" }); } else { evaluated.push({
-          id: it.id, color: it.color, kind: "explicit_y", fnX: (xVal) => Number(compiled(xVal, 0, env)), }); }
+          id: it.id, color: it.color, kind: "explicit_y", fnX: (xVal) => { const yOut = Number(compiled(xVal, 0, env)); return domainCheck && !domainCheck(xVal, yOut) ? NaN : yOut; }, }); }
       continue; }
     if (raw.includes("=") && !raw.includes("<") && !raw.includes(">")) { const eqParts = raw.split("=");
       if (eqParts.length === 2 && eqParts[0]!.trim() && eqParts[1]!.trim()) { const lhsJs = normalizeSatMathToJs(eqParts[0]!, env);
         const rhsJs = normalizeSatMathToJs(eqParts[1]!, env); const diffC = compileSatEvaluator(`(${lhsJs}) - (${rhsJs})`); if (diffC) { evaluated.push({
-            id: it.id, color: it.color, kind: "implicit_xy", fnXY: (xVal, yVal) => Number(diffC(xVal, yVal, env)), }); continue; } } }
+            id: it.id, color: it.color, kind: "implicit_xy", fnXY: (xVal, yVal) => (domainCheck && !domainCheck(xVal, yVal) ? NaN : Number(diffC(xVal, yVal, env))), }); continue; } } }
     const hasX = /\bx\b/.test(raw); const hasY = /\by\b/.test(raw); const js = normalizeSatMathToJs(raw, env); const compiled = compileSatEvaluator(js);
     if (compiled && !hasX && !hasY) { const val = Number(compiled(0, 0, env)); if (Number.isFinite(val)) { evaluated.push({ id: it.id, color: it.color,
           kind: "numeric", numericValue: val, fractionText: decimalToFractionText(val), }); continue; } }
-    if (compiled && hasX && !hasY) { evaluated.push({ id: it.id, color: it.color, kind: "explicit_y", fnX: (xVal) => Number(compiled(xVal, 0, env)), });
+    if (compiled && hasX && !hasY) { evaluated.push({ id: it.id, color: it.color, kind: "explicit_y", fnX: (xVal) => { const yOut = Number(compiled(xVal, 0, env)); return domainCheck && !domainCheck(xVal, yOut) ? NaN : yOut; }, });
       continue; }
     evaluated.push({ id: it.id, color: it.color, kind: "invalid", errorMsg: "Kiểm tra lại cú pháp toán học", }); }
   return { evaluated, env }; }

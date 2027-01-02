@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react"; import { fileToBase64 } from "./standalone/client-shim";
+import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react"; import { useEscapeDismiss } from "./useEscapeDismiss"; import { fileToBase64 } from "./standalone/client-shim";
 import { api } from "./api"; import { MathText } from "./MathText"; const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 type ImageMime = (typeof IMAGE_TYPES)[number]; const isImageMime = (value: string): value is ImageMime => (IMAGE_TYPES as readonly string[]).includes(value);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; interface TexEditorProps { label: string; value: string; onChange: (value: string) => void; rows?: number;
@@ -10,15 +10,19 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
   const textareaRef = useRef<HTMLTextAreaElement>(null); const fileRef = useRef<HTMLInputElement>(null);
   const historyRef = useRef<{ stack: string[]; index: number }>({ stack: [value], index: 0 }); const lastPushRef = useRef(0);
   const [showTips, setShowTips] = useState(false); const [uploading, setUploading] = useState(false); const [uploadError, setUploadError] = useState("");
-  const [dragging, setDragging] = useState(false); const [previewSrc, setPreviewSrc] = useState(""); const canUndo = historyRef.current.index > 0;
-  const canRedo = historyRef.current.index < historyRef.current.stack.length - 1; const pushHistory = (next: string) => { const history = historyRef.current;
-    history.stack = history.stack.slice(0, history.index + 1); if (history.stack[history.index] !== next) { history.stack.push(next); history.index += 1; } };
+  const [dragging, setDragging] = useState(false); const [previewSrc, setPreviewSrc] = useState(""); const [, setHistoryVer] = useState(0);
+  useEscapeDismiss(Boolean(previewSrc), () => setPreviewSrc(""));
+  const canUndo = historyRef.current.index > 0 || historyRef.current.stack[historyRef.current.index] !== value;
+  const canRedo = historyRef.current.index < historyRef.current.stack.length - 1;
+  const pushHistory = (next: string) => { const history = historyRef.current;
+    history.stack = history.stack.slice(0, history.index + 1); if (history.stack[history.index] !== next) { history.stack.push(next); history.index += 1; setHistoryVer((v) => v + 1); } };
   const commit = (next: string, caret?: number) => { pushHistory(next); lastPushRef.current = Date.now(); onChange(next);
     if (caret !== undefined) requestAnimationFrame(() => { const el = textareaRef.current; if (el) { el.focus(); el.setSelectionRange(caret, caret); } }); };
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => { const next = event.target.value; onChange(next); const now = Date.now();
     if (now - lastPushRef.current > 700) { lastPushRef.current = now; pushHistory(next); } }; const undo = () => { const history = historyRef.current;
-    if (history.index <= 0) return; history.index -= 1; onChange(history.stack[history.index] ?? ""); requestAnimationFrame(() => textareaRef.current?.focus());
-  }; const redo = () => { const history = historyRef.current; if (history.index >= history.stack.length - 1) return; history.index += 1;
+    if (history.stack[history.index] !== value) { pushHistory(value); }
+    if (history.index <= 0) return; history.index -= 1; setHistoryVer((v) => v + 1); onChange(history.stack[history.index] ?? ""); requestAnimationFrame(() => textareaRef.current?.focus());
+  }; const redo = () => { const history = historyRef.current; if (history.index >= history.stack.length - 1) return; history.index += 1; setHistoryVer((v) => v + 1);
     onChange(history.stack[history.index] ?? ""); requestAnimationFrame(() => textareaRef.current?.focus()); }; const selection = () => {
     const el = textareaRef.current; return { start: el?.selectionStart ?? value.length, end: el?.selectionEnd ?? value.length }; };
   const wrap = (before: string, after: string, placeholderText: string) => { const { start, end } = selection();
@@ -97,8 +101,8 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
     </div>
     {embeddedImages.length ? <div className="tex-embedded-strip">
       <span>{embeddedImages.length} hình đã chèn trong {label} — bấm hình để xem lớn</span>
-      <div className="tex-thumb-grid">{embeddedImages.map((match, index) => { const url = match[2] ?? ""; const alt = match[1] || "Hình ảnh"; return <figure key={`${url}-${index}`} className="tex-thumb"><button type="button" aria-label={`Xem lớn hình ${index + 1} trong ${label}`} onClick={() => setPreviewSrc(url)}><img src={url} alt={alt} /></button><figcaption>{alt}</figcaption><button type="button" className="text-button muted" aria-label={`Xóa hình ${index + 1} khỏi ${label}`} onClick={() => onChange(value.replace(match[0], "").replace(/\n{3,}/g, "\n\n"))}>Xóa hình</button></figure>; })}</div>
+      <div className="tex-thumb-grid">{embeddedImages.map((match, index) => { const url = match[2] ?? ""; const alt = match[1] || "Hình ảnh"; return <figure key={`${url}-${index}`} className="tex-thumb"><button type="button" aria-label={`Xem lớn hình ${index + 1} trong ${label}`} onClick={() => setPreviewSrc(url)}><img src={url} alt={alt} /></button><figcaption>{alt}</figcaption><button type="button" className="text-button muted" aria-label={`Xóa hình ${index + 1} khỏi ${label}`} onClick={() => commit(value.replace(match[0], "").replace(/\n{3,}/g, "\n\n"))}>Xóa hình</button></figure>; })}</div>
     </div> : null}
-    {previewSrc ? <div className="discard-backdrop"><div className="preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem lớn hình trong ${label}`}><header><div><b>Hình đã chèn</b><span>{label}</span></div><button type="button" className="text-button" onClick={() => setPreviewSrc("")}>Đóng</button></header><img className="preview-image" src={previewSrc} alt={`Hình xem lớn trong ${label}`} /><div className="form-actions"><button type="button" className="secondary" onClick={() => setPreviewSrc("")}>Đóng xem trước</button></div></div></div> : null}
+    {previewSrc ? <div className="discard-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setPreviewSrc(""); }}><div className="preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem lớn hình trong ${label}`}><header><div><b>Hình đã chèn</b><span>{label}</span></div><button type="button" className="text-button" onClick={() => setPreviewSrc("")}>Đóng</button></header><img className="preview-image" src={previewSrc} alt={`Hình xem lớn trong ${label}`} /><div className="form-actions"><button type="button" className="secondary" onClick={() => setPreviewSrc("")}>Đóng xem trước</button></div></div></div> : null}
     <section className="tex-preview"><span>Xem trước</span><MathText>{value || "Nội dung sẽ hiện ở đây."}</MathText></section>
   </div>; }

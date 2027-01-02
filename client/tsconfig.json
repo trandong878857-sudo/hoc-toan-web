@@ -23,8 +23,9 @@
     }
   },
   "include": [
-    "src/**/*",
-    "../server/src/**/*",
-    "../server/src/v105Wave6.test.ts"
+    "src/**/*"
+  ],
+  "exclude": [
+    "../server/src/**/*.test.ts"
   ]
 }

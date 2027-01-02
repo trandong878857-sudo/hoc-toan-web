@@ -109,7 +109,7 @@ function VideoSlideCard({ item, isActive, shouldMountMedia, preloadMode, preferr
   onToggleLike: (item: FeedItem) => void; onToggleSave: (item: FeedItem) => void; onOpenComments: (item: FeedItem) => void;
   onOpenDetail: (item: FeedItem) => void; onMarkWatched: (item: FeedItem) => void; onFullscreenSlideChange: (slideKey: string, entering: boolean) => void; }) {
   const videoRef = useRef<HTMLVideoElement | null>(null); const [pausedByUser, setPausedByUser] = useState(false);
-  const markedWatchedRef = useRef(item.watched); const activeUrl = item.category === "calculator" ? preferredModel === "580"
+  const markedWatchedRef = useRef(item.watched); useEffect(() => { markedWatchedRef.current = item.watched; }, [item.key, item.watched]); const activeUrl = item.category === "calculator" ? preferredModel === "580"
         ? item.video580Url || item.video880Url
         : item.video880Url || item.video580Url
       : item.videoUrl; const activeKeys = item.category === "calculator" ? preferredModel === "580" ? item.keys580.length > 0 ? item.keys580

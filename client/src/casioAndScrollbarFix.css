@@ -21,8 +21,10 @@ padding-inline-end: max(16px, calc(50% - 620px)) !important; flex-wrap: nowrap !
 height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important; max-height: calc(100dvh - var(--casio-sticky-top, 70px) - 10px) !important;
 min-height: 440px !important; display: flex !important; flex-direction: column !important; overflow: hidden !important; }
 .casio-lab-stage-bar { flex-shrink: 0 !important; padding: 8px 10px !important; gap: 8px !important; }
-.casio-lab-stage-now { flex-shrink: 0 !important; max-height: 220px !important; overflow-y: auto !important; scrollbar-width: thin !important;
-padding: 8px 12px !important; font-size: 0.82rem !important; line-height: 1.44 !important; }
+.casio-lab-stage, .casio-lab-iframe-wrap, .casio-lab-iframe { outline: none !important; border-style: solid !important; }
+.casio-lab-stage-now { flex-shrink: 0 !important; max-height: 152px !important; overflow-y: auto !important; scrollbar-width: thin !important;
+padding: 7px 11px !important; font-size: 0.81rem !important; line-height: 1.42 !important; }
+.casio-lab-stage-prompt { max-height: 74px !important; overflow-y: auto !important; scrollbar-width: thin !important; padding-right: 4px !important; }
 .casio-lab-stage-now::-webkit-scrollbar { display: block !important; width: 7px !important; }
 .casio-lab-stage-now::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.48) !important; border-radius: 999px !important; }
 .casio-lab-stage-note { flex-shrink: 0 !important; padding: 4px 10px !important; }

@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"; import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { AdminFeedbackPanel } from "./StudentFeedbackModal"; import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api"; import { CasioTwinVideoCard, type CasioTwinVideoItem } from "./CasioSkillReferenceCard";
 import { MathText } from "./MathText"; import { runActionWithTimeout } from "./standalone/client-shim";
 export type VideoCatalogItem = ApiResponse<typeof api, "queryVideoCatalog">["items"][number];
@@ -57,6 +58,7 @@ export function VideoCatalogBrowser({ mode, syncUrl = true, accessCode, sessionT
   const [watchStatus, setWatchStatus] = useState<WatchStatusFilter>(init.watchStatus); const [sortBy, setSortBy] = useState<SortBy>(init.sortBy);
   const [searchInput, setSearchInput] = useState<string>(init.q); const [debouncedQ, setDebouncedQ] = useState<string>(init.q.trim());
   const [page, setPage] = useState<number>(init.page); const [expandedDetailKeys, setExpandedDetailKeys] = useState<Set<string>>(new Set());
+  const [showStaffCommentsPanel, setShowStaffCommentsPanel] = useState(false);
   const topAnchorRef = useRef<HTMLElement | null>(null); const loggedInStudent = mode === "student" && Boolean(accessCode || sessionToken); useEffect(() => {
     const timer = window.setTimeout(() => { const next = searchInput.trim(); setDebouncedQ((prev) => { if (prev !== next) setPage(1); return next; }); }, 300);
     return () => window.clearTimeout(timer); }, [searchInput]); useEffect(() => { if (!syncUrl || typeof window === "undefined") return;
@@ -135,8 +137,16 @@ export function VideoCatalogBrowser({ mode, syncUrl = true, accessCode, sessionT
               {casioPreviewCards > 0 ? (<> · Xem thử miễn phí cho khách: <b>{casioPreviewCards} bài đôi ({casioPreviewCards * 2} tệp)</b></>) : null}
             </p>) : null}
         </div>
-        {mode === "staff" && onAddNew ? (<button type="button" className="primary" onClick={onAddNew}>+ Thêm video</button>) : null}
+        {mode === "staff" ? (<div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <button type="button" className={showStaffCommentsPanel ? "primary" : "secondary"} onClick={() => setShowStaffCommentsPanel((v) => !v)}>
+              💬 {showStaffCommentsPanel ? "Ẩn Bình luận Video" : "Duyệt Bình luận Video"}
+            </button>
+            {onAddNew ? (<button type="button" className="primary" onClick={onAddNew}>+ Thêm video</button>) : null}
+          </div>) : null}
       </header>
+      {mode === "staff" && showStaffCommentsPanel ? (<div style={{ marginBottom: 16, padding: 14, borderRadius: 14, border: "1.5px solid var(--border)", background: "var(--surface)" }}>
+          <AdminFeedbackPanel isOwner={true} initialTab="comments" />
+        </div>) : null}
       {headerExtra}
       { }
       <div className="video-category-tabs" role="tablist" aria-label="Lọc danh mục Kho video">
@@ -385,7 +395,11 @@ export function VideoCatalogBrowser({ mode, syncUrl = true, accessCode, sessionT
                           item.gradeLabel, item.questionCode ?? "",].filter(Boolean), durationSec: item.durationSec, })}
                     </div>
                     {renderSourceNote ? renderSourceNote(item.streamUrl) : null}
-                  </>) : (<p className="form-note">Video chưa có nguồn phát.</p>)}
+                  </>) : item.locked ? (<div style={{ padding: "12px 14px", borderRadius: 12, background: "rgba(245, 158, 11, 0.09)", border: "1px solid rgba(245, 158, 11, 0.35)", display: "grid", gap: 8 }}>
+                    <strong style={{ fontSize: 13.5, color: "#b45309" }}>{item.accessBadge || "🔒 Video thuộc Gói đề thực chiến"}</strong>
+                    <span style={{ fontSize: 12.5, color: "var(--dim)" }}>Mở khóa gói đề tương ứng để xem trọn bộ video chữa chi tiết từng bước câu phân loại này.</span>
+                    <div><button type="button" className="primary" style={{ fontSize: 12.5, padding: "6px 12px" }} onClick={() => window.location.assign("/bang-gia")}>Xem gói đề &amp; mở khóa →</button></div>
+                  </div>) : (<p className="form-note">Video chưa có nguồn phát.</p>)}
                 { }
                 <div className="vc-card-actions">
                   {mode === "student" && item.cardKind === "solution_video" && onSelectVideo ? (<button
