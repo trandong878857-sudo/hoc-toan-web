@@ -4,8 +4,14 @@ export interface TexTableRow { cells: TexTableCell[]; }
 export interface TexTable { columns: number; rows: TexTableRow[]; warnings: string[]; }
 export interface TabularBlock { start: number; end: number; spec: string; body: string; }
 const LAYOUT_COMMANDS =
-  /\\begin\{center\}|\\end\{center\}|\\vspace\*?\{[^{}]*\}|\\hspace\*?\{[^{}]*\}|\\(?:centering|footnotesize|normalsize|noindent|small|large|Large)(?![A-Za-z])/g;
-export function stripLayoutCommands(value: string): string { return value.replace(LAYOUT_COMMANDS, ""); }
+  /\\begin\{center\}|\\end\{center\}|\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?|\\end\{(?:itemize|enumerate)\}|\\vspace\*?\{[^{}]*\}|\\hspace\*?\{[^{}]*\}|\\(?:centering|footnotesize|normalsize|noindent|small|large|Large)(?![A-Za-z])/g;
+export function stripLayoutCommands(value: string): string {
+  return value
+    .replace(/\\item\b\s*/g, "\n• ")
+    .replace(/\\textbf\{([^{}]*)\}/g, "$1")
+    .replace(/\\textit\{([^{}]*)\}/g, "$1")
+    .replace(LAYOUT_COMMANDS, "");
+}
 function readBraced(text: string, start: number): { content: string; end: number } | null { if (text[start] !== "{") return null; let depth = 0;
   for (let i = start; i < text.length; i += 1) { if (text[i] === "{") depth += 1; else if (text[i] === "}") { depth -= 1;
       if (depth === 0) return { content: text.slice(start + 1, i), end: i + 1 }; } }

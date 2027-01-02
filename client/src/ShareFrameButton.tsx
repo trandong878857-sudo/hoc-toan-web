@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 async function exportCanvasQrPngCrossPlatform(canvas: HTMLCanvasElement, fileName: string, shareTitle: string,
 ): Promise<"downloaded" | "shared" | "opened_preview" | "cancelled" | "failed"> { try { const blob: Blob | null = await new Promise((resolve) =>
       canvas.toBlob((b) => resolve(b), "image/png"),); if (!blob) return "failed"; const isMobileDevice = typeof navigator !== "undefined" &&
@@ -9,9 +10,9 @@ async function exportCanvasQrPngCrossPlatform(canvas: HTMLCanvasElement, fileNam
           if (err instanceof Error && err.name === "AbortError") { return "cancelled"; } } } }
     const blobUrl = URL.createObjectURL(blob); const isIosInAppWebView = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
       /Zalo|FBAN|FBAV|Messenger|TikTok/i.test(navigator.userAgent); if (isIosInAppWebView) { window.open(blobUrl, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000); return "opened_preview"; }
+      scheduleManagedTimeoutV605(() => URL.revokeObjectURL(blobUrl), 60_000); return "opened_preview"; }
     const a = document.createElement("a"); a.href = blobUrl; a.download = fileName; a.rel = "noopener"; document.body.appendChild(a); a.click();
-    document.body.removeChild(a); window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000); return "downloaded"; } catch { return "failed"; } }
+    document.body.removeChild(a); scheduleManagedTimeoutV605(() => URL.revokeObjectURL(blobUrl), 30_000); return "downloaded"; } catch { return "failed"; } }
 import { useCallback, useEffect, useState } from "react"; import { createPortal } from "react-dom"; import { api } from "./api";
 import { toast } from "./Toast"; export type ShareFrameKind = "casio" | "cau-hoi" | "kien-thuc"; export interface ShareFrameButtonProps { type: ShareFrameKind;
   slug?: string; questionId?: number; calc?: "580" | "880"; title?: string; subtitle?: string; stemTex?: string; compact?: boolean; label?: string;
@@ -30,7 +31,7 @@ const questionSlugCache = new Map<number, string | null>(); function clientLatex
     .replace(/\\left\.?|\\right\.?/g, "") .replace(/\\[A-Za-z]+/g, "") .replace(/[{}]/g, "") .replace(/\s+/g, " ") .trim();
   if (s.length > maxLen) return `${s.slice(0, maxLen - 1).trimEnd()}…`; return s; }
 async function copyUrlToClipboard(url: string): Promise<boolean> { try { if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(url); return true; } } catch { }
+      await navigator.clipboard.writeText(url); return true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { const ta = document.createElement("textarea"); ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta);
     ta.select(); const ok = document.execCommand("copy"); document.body.removeChild(ta); return ok; } catch { return false; } }
 function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number,): string[] {

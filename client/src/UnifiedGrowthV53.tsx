@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import React, { useEffect, useState } from "react"; import { openCasioDrawer } from "./CasioDrawer"; import { isNativeApp } from "./nativeApp";
 import { SatZeroCostGraphingCalc } from "./SatZeroCostGraphingCalc"; import { toast } from "./Toast"; const S = {
   page: (mw = 960): React.CSSProperties => ({ maxWidth: mw, margin: "18px auto 38px", padding: "0 14px", display: "flex", flexDirection: "column", gap: 15 }),
@@ -7,10 +8,10 @@ import { SatZeroCostGraphingCalc } from "./SatZeroCostGraphingCalc"; import { to
   inp: (w?: number | string): React.CSSProperties => ({ ...(w ? { width: w } : {}), padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", fontSize: 13.5 }),
   rowWrap: (gap = 8): React.CSSProperties => ({ display: "flex", flexWrap: "wrap", alignItems: "center", gap }), };
 async function fetchJsonV53(url: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(url, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
+  const res = await fetchWithTimeoutV605(url, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
   const data = await res.json().catch(() => null); if (!res.ok || !data) throw new Error(data?.error || `HTTP ${res.status}`); return data; }
 async function copySafeV53(text: string): Promise<boolean> {
-  try { if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch {}
+  try { if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return false; }
 const fmtVnd = (v: unknown) => `${Number(v || 0).toLocaleString("vi-VN")}đ`; const SAT_PRESETS_V53 = [
   { label: "Đỉnh Parabol & Giao điểm", seeds: ["f(x) = x^2 - 4x + 1", "g(x) = x - 3", "f(5)"] },
@@ -145,7 +146,7 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
         setSheet(d); if (d.versionCode) setExamVersion4(String(d.versionCode).padStart(4, "0"));
         if (d.mySubmission) { setReceipt(d.mySubmission); setShowSubmitCard(false); } })
       .catch(() => fetchJsonV53(`/api/v53/exam-qr/${encodeURIComponent(code)}`).then(setSheet).catch((e) => setErr(e?.message || "Không tìm thấy phiếu QR đề thi.")));
-  }; const loadBackpack = () => { let acc = ""; try { acc = window.localStorage.getItem("hghd_backpack_acc_v54") || ""; } catch {}
+  }; const loadBackpack = () => { let acc = ""; try { acc = window.localStorage.getItem("hghd_backpack_acc_v54") || ""; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     fetchJsonV53(`/api/v54/student-backpack?deviceSessionId=${encodeURIComponent(getOrCreateDeviceSessionV54())}&studentAccountKey=${encodeURIComponent(acc)}`).then(setBackpack).catch(() => {});
   }; useEffect(() => { reloadSheet(); loadBackpack(); }, [code]); useEffect(() => {
     if (!sheet || sheet.unlocked || sheet.lockMode === "LOCKED" || sheet.lockMode === "SUBMIT_TO_REVEAL") return;
@@ -177,7 +178,7 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
     const acc = accountLinkInput.trim(); if (!acc) { toast.error("Em nhập Số điện thoại hoặc Email để lưu vĩnh viễn vào Balo Đề nhé!"); return; }
     try { await fetchJsonV53("/api/v54/student-backpack/save", {
         method: "POST", body: JSON.stringify({ code, deviceSessionId: getOrCreateDeviceSessionV54(), studentAccountKey: acc, studentName: studentName || receipt?.studentName || "", className: className || receipt?.className || "" }),
-      }); try { window.localStorage.setItem("hghd_backpack_acc_v54", acc); } catch {}
+      }); try { window.localStorage.setItem("hghd_backpack_acc_v54", acc); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       loadBackpack(); toast.success("Đã ghim vĩnh viễn vào Balo Đề Trên Lớp & cộng +2 lượt xem Video 1080p!");
     } catch (e: any) { toast.error(e?.message || "Không lưu được vào Balo Đề."); } };
   const togglePart2Sub = (qKey: string, subIdx: number, val: "Đ" | "S") => setPart2Ans((prev) => { const cur = (prev[qKey] || "____").padEnd(4, "_").split("");
@@ -453,7 +454,7 @@ export function PublicParentDiagnosticReportPageV53({ token, onNavigate }: { tok
     </div>); }
 export function StorefrontGrowthActionStripV53({ onNavigate }: { onNavigate: (path: string) => void }) {
   const nativeSafe = isNativeApp(), [nudge, setNudge] = useState<any | null>(null), [busy, setBusy] = useState<"" | "duo" | "parent">(""); useEffect(() => {
-    if (nativeSafe) return; let actMs = 0; try { actMs = Number(window.localStorage.getItem("hghd_tripwire_39k_activated_ms") || "0"); } catch {}
+    if (nativeSafe) return; let actMs = 0; try { actMs = Number(window.localStorage.getItem("hghd_tripwire_39k_activated_ms") || "0"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     fetchJsonV53(`/api/v53/wallet-nudge${actMs > 0 ? `?activatedAtMs=${actMs}` : ""}`).then((d) => { if (d?.hasActiveWallet) setNudge(d); }).catch(() => {});
   }, [nativeSafe]); if (nativeSafe) return null; return (
     <div style={{ maxWidth: 1160, margin: "10px auto 14px", padding: "0 14px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -467,10 +468,10 @@ export function StorefrontGrowthActionStripV53({ onNavigate }: { onNavigate: (pa
         <div style={S.rowWrap(8)}>
           <button type="button" onClick={() => onNavigate("/may-tinh-do-thi")} style={S.btn("#eff6ff", "#1d4ed8", "1px solid #2563eb", "7px 12px", 9, 12)}>📈 Máy tính Đồ thị SAT Bluebook</button>
           <button type="button" disabled={busy === "duo"} onClick={async () => { setBusy("duo");
-            try { const d = await fetchJsonV53("/api/v53/duo-match/create", { method: "POST", body: JSON.stringify({ courseKey: "tn", creatorName: "Bạn cùng lớp" }) }); await copySafeV53(d.zaloInviteText); toast.success("Đã tạo phòng Ghép Gói Đôi 24h!", "Đã sao chép link mời bạn Zalo."); onNavigate(d.invitePath); } catch {} finally { setBusy(""); }
+            try { const d = await fetchJsonV53("/api/v53/duo-match/create", { method: "POST", body: JSON.stringify({ courseKey: "tn", creatorName: "Bạn cùng lớp" }) }); await copySafeV53(d.zaloInviteText); toast.success("Đã tạo phòng Ghép Gói Đôi 24h!", "Đã sao chép link mời bạn Zalo."); onNavigate(d.invitePath); } catch (_errV605) { recordHandledCatchV605(_errV605); } finally { setBusy(""); }
           }} style={S.btn("#ecfdf5", "#047857", "1px solid #059669", "7px 12px", 9, 12)}>🤝 Ghép Gói Đôi Zalo (169k/bạn)</button>
           <button type="button" disabled={busy === "parent"} onClick={async () => { setBusy("parent");
-            try { const r = await fetchJsonV53("/api/v53/parent-report/create", { method: "POST", body: JSON.stringify({ recommendedPkgKey: "combo_tn_hsca" }) }); await copySafeV53(r.zaloToParentText); toast.success("Đã tạo Phiếu Báo cáo gửi Ba/Mẹ!", "Đã chép sẵn lời nhắn Zalo lễ phép gửi Phụ huynh."); onNavigate(r.reportPath); } catch {} finally { setBusy(""); }
+            try { const r = await fetchJsonV53("/api/v53/parent-report/create", { method: "POST", body: JSON.stringify({ recommendedPkgKey: "combo_tn_hsca" }) }); await copySafeV53(r.zaloToParentText); toast.success("Đã tạo Phiếu Báo cáo gửi Ba/Mẹ!", "Đã chép sẵn lời nhắn Zalo lễ phép gửi Phụ huynh."); onNavigate(r.reportPath); } catch (_errV605) { recordHandledCatchV605(_errV605); } finally { setBusy(""); }
           }} style={S.btn("#f0f9ff", "#0369a1", "1px solid #0284c7", "7px 12px", 9, 12)}>👨‍👩‍👧 Tạo Phiếu gửi Zalo Ba/Mẹ</button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 let installed = false; let baselineViewportHeight = 0; function isEditableElement(el: Element | null): el is HTMLElement {
   if (!el || !(el instanceof HTMLElement)) return false; const tag = el.tagName; if (tag === "TEXTAREA" || tag === "SELECT") return true; if (tag === "INPUT") {
     const type = ((el as HTMLInputElement).type || "text").toLowerCase();
@@ -18,7 +19,7 @@ export function scrollFocusedInputAboveKeyboard(target?: Element | null): void {
     const scroller = findNearestScrollableAncestor(active); if (scroller && Math.abs(delta) > 10) { try {
         if (scroller === document.body || scroller === document.documentElement) { window.scrollBy({ top: delta, behavior: "smooth" }); } else {
           scroller.scrollBy({ top: delta, behavior: "smooth" }); }
-        return; } catch { } }
+        return; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     try { active.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" }); } catch { active.scrollIntoView(); } } }
 export function installCrossPlatformKeyboardViewportGuard(): void { if (installed || typeof window === "undefined" || typeof document === "undefined") return;
   installed = true; const root = document.documentElement; baselineViewportHeight = Math.max(window.innerHeight || 0, window.visualViewport?.height || 0,);

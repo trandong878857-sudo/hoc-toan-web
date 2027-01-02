@@ -1,12 +1,13 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useState } from "react"; import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api"; import { openCasioDrawer, sendCasioHighlight, setActiveCasioShareContext, useCasioEnabled, type CasioModel,
 } from "./CasioDrawer"; import { stripCasioDisclaimerPrefix } from "./casioTextUtils"; import { buildCasioCalculators, CasioStepsChips, useCasioSkillsCatalog,
   type CasioSkillItem, } from "./CasioSkillReferenceCard"; import { MathText } from "./MathText"; import { ShareFrameButton } from "./ShareFrameButton";
 import { StudentFeedbackButton } from "./StudentFeedbackModal"; import { openStudentPlusModal } from "./StudentPlusModal"; import { toast } from "./Toast";
 const PREFERRED_MODEL_KEY = "ht-preferred-casio-model"; export function getPreferredCasioModel(): CasioModel { try {
-    const raw = window.localStorage.getItem(PREFERRED_MODEL_KEY); if (raw === "880") return "880"; } catch { }
+    const raw = window.localStorage.getItem(PREFERRED_MODEL_KEY); if (raw === "880") return "880"; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return "580"; }
-export function setPreferredCasioModel(model: CasioModel): void { try { window.localStorage.setItem(PREFERRED_MODEL_KEY, model); } catch { } }
+export function setPreferredCasioModel(model: CasioModel): void { try { window.localStorage.setItem(PREFERRED_MODEL_KEY, model); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 type ReviewChapterCasioSkill = ApiResponse<typeof api, "getStudentReviewHub">["chapters"][number]["casioSkills"][number];
 function youtubeEmbedUrl(url: string): string | null { try { const u = new URL(url); if (u.hostname.includes("youtu.be")) {
       const id = u.pathname.replace(/^\/+/, "").split("/")[0]; return id ? `https://www.youtube.com/embed/${id}` : null;
@@ -365,9 +366,17 @@ export function ChapterCasioSkillsBlock({ skills, remainingFreeUnlocksToday, acc
     </div>); }
 export function CasioDrawerVideoModal({ open, activeModel, onSelectModel, onClose, }: { open: boolean; activeModel: CasioModel;
   onSelectModel: (m: CasioModel) => void; onClose: () => void; }) { const [keyword, setKeyword] = useState("");
-  const [selectedCode, setSelectedCode] = useState<string | null>(null); const queryClient = useQueryClient(); const studentSession =
-    typeof window !== "undefined" ? window.localStorage.getItem("ht-student-session") ?? "" : ""; const studentCode =
-    typeof window !== "undefined" ? window.localStorage.getItem("ht-student-code") ?? "" : ""; const catalog = useCasioSkillsCatalog({ storefrontOnly: false,
+  const [selectedCode, setSelectedCode] = useState<string | null>(null); const queryClient = useQueryClient(); const { studentSession, studentCode } = (() => {
+    try {
+      return {
+        studentSession: typeof window !== "undefined" ? window.localStorage.getItem("ht-student-session") ?? "" : "",
+        studentCode: typeof window !== "undefined" ? window.localStorage.getItem("ht-student-code") ?? "" : "",
+      };
+    } catch (_e) {
+      recordHandledCatchV605(_e);
+      return { studentSession: "", studentCode: "" };
+    }
+  })(); const catalog = useCasioSkillsCatalog({ storefrontOnly: false,
     sessionToken: studentSession || undefined, accessCode: studentCode || undefined, enabled: open, }); const unlockMut = useMutation({
     mutationFn: (code: string) => api.unlockCasioSkillForToday({ code, sessionToken: studentSession || undefined, accessCode: studentCode || undefined, }),
     onSuccess: () => { toast.success("Đã mở khóa chuyên đề hôm nay"); void queryClient.invalidateQueries({ queryKey: ["casio-skills"] });

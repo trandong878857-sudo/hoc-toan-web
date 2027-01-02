@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef, useState, type ReactNode } from "react"; import { createPortal } from "react-dom"; import { MathText } from "./MathText";
 export type ToastKind = "success" | "error" | "info"; export type ToastItem = { id: number; kind: ToastKind; title: string; message?: string; duration: number;
   onClick?: () => void; actionLabel?: string; };
@@ -21,8 +22,8 @@ export function formatActionError(error: unknown): string { let raw = error inst
     return "Máy chủ trả về một trang lỗi thay vì kết quả. Hãy thử lại sau ít phút."; }
   if (/gateway request timed out|spaces\.cvm\.post/i.test(raw)) {
     return "Máy chủ xử lý quá lâu nên yêu cầu đã hết thời gian chờ. Hãy thử lại — nếu vừa nhập một đề dài, hệ thống mới sẽ chia nhỏ để xử lý nhanh hơn."; }
-  const jsonStart = raw.indexOf("{"); if (jsonStart >= 0) { try { const reason = extractJsonErrorReason(JSON.parse(raw.slice(jsonStart)) as unknown, 0);
-      if (reason) raw = reason; } catch {   } }
+  const jsonStart = raw.indexOf("{"); if (jsonStart >= 0) { try { const reason = extractJsonErrorReason(safeParseJsonV605(raw.slice(jsonStart)) as unknown, 0);
+      if (reason) raw = reason; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (raw === (error instanceof Error ? error.message : raw)) { raw = raw .replace(/^SpaceActionError:\s*/i, "")
       .replace(/^action\s+\S+\s+failed:\s*\d+\s*/i, "") .replace(/^Error:\s*/i, "") .trim(); }
   if (!raw || /^\d{3}$/.test(raw)) { return "Máy chủ báo lỗi nhưng không kèm lý do cụ thể. Hãy thử lại sau ít phút."; }

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { TodayTop3AdaptiveRadarV5, UnifiedMistakeNotebookV5 } from "./ClassroomV5AdaptiveComponents";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState";
 import { ShowroomQuickCheckoutModalV34, invalidateAllEnrollmentAndClassroomQueriesV43, type V34CheckoutTarget } from "./CheckoutSepayV34";
@@ -100,7 +101,7 @@ export function StudentTodayTab({ accessCode, sessionToken, onOpenVideo, onGoCla
         accessCode={accessCode}
         sessionToken={sessionToken}
         onOpenCourseTask={(cid) => { try { const u = new URL(window.location.href); u.searchParams.set("classroomCourseId", String(cid));
-            window.history.replaceState({}, "", u.pathname + u.search); } catch {}
+            window.history.replaceState({}, "", u.pathname + u.search); } catch (_errV605) { recordHandledCatchV605(_errV605); }
           onGoClassroom(); }}
       />
       { }
@@ -123,7 +124,7 @@ export function StudentTodayTab({ accessCode, sessionToken, onOpenVideo, onGoCla
               mode="self-practice"
               embedded
               onComplete={() => { setFormulaGateOpen(false); setFormulaDoneToday(true); try {
-                  window.localStorage.setItem(`ht-today-formula-done-${todayLocalKey()}`, "1"); } catch { }
+                  window.localStorage.setItem(`ht-today-formula-done-${todayLocalKey()}`, "1"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
                 toast.success("✓ Đã thuộc công thức hôm nay", "Chuyển sang Bước 2 làm bài luyện trúng đích nhé!"); }}
               onSkip={() => setFormulaGateOpen(false)}
             />) : (<p className="form-note">Đang chuẩn bị thẻ công thức…</p>)) : formulaDoneToday ? (<div className="today-step-done-row">
@@ -353,11 +354,11 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
   const isInClass = enrolled || approvedClasses.length > 0 || enrolledIds.size > 0; const [showAddCode, setShowAddCode] = useState(Boolean(forceShowAddCode));
   useEffect(() => { if (forceShowAddCode) setShowAddCode(true); }, [forceShowAddCode]); const [magicWelcome, setMagicWelcome] = useState<{ courseId: number;
     courseTitle: string; orderCode: string; classCode?: string; studentName: string; studentEmail: string; hasPassword: boolean; } | null>(() => { try {
-      const raw = window.sessionStorage.getItem("hghd_magic_classroom_welcome_v511"); if (!raw) return null; return JSON.parse(raw); } catch { return null; }
+      const raw = window.sessionStorage.getItem("hghd_magic_classroom_welcome_v511"); if (!raw) return null; return safeParseJsonV605(raw); } catch { return null; }
   }); const [firstTimePwd, setFirstTimePwd] = useState(""); const [pwdSavedDone, setPwdSavedDone] = useState(false); const saveFirstTimePassword = useMutation({
     mutationFn: () => api.setStudentPassword({ sessionToken: sessionToken || undefined, accessCode: accessCode || undefined, newPassword: firstTimePwd, }),
     onSuccess: () => { setPwdSavedDone(true); setFirstTimePwd(""); if (magicWelcome) { const updated = { ...magicWelcome, hasPassword: true };
-        setMagicWelcome(updated); try { window.sessionStorage.setItem("hghd_magic_classroom_welcome_v511", JSON.stringify(updated)); } catch {} }
+        setMagicWelcome(updated); try { window.sessionStorage.setItem("hghd_magic_classroom_welcome_v511", JSON.stringify(updated)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       toast.success("Đã tạo mật khẩu thành công!", "Từ lần sau em có thể đăng nhập bằng Email và mật khẩu này trên mọi thiết bị."); },
     onError: (err) => toast.fromError(err, "Chưa lưu được mật khẩu"), }); useEffect(() => { try {
       window.sessionStorage.removeItem("hghd_magic_login_hint_v511"); const params = new URLSearchParams(window.location.search);
@@ -365,7 +366,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
         window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`); const matched = courses.find((c) => c.id === magicCid);
         if (!magicWelcome) { setMagicWelcome({ courseId: magicCid, courseTitle: matched?.title ?? `Khóa học đã mở #${magicCid}`,
             orderCode: params.get("order")?.toUpperCase() ?? "", studentName: data.student?.name ?? "em", studentEmail: data.student?.email ?? "",
-            hasPassword: true, }); } } } catch {} }, []); const closeAddCodeBox = () => { setShowAddCode(false); onCloseAddCode?.(); };
+            hasPassword: true, }); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); const closeAddCodeBox = () => { setShowAddCode(false); onCloseAddCode?.(); };
   const [classCode, setClassCode] = useState(() => { try { return new URLSearchParams(window.location.search).get("join")?.toUpperCase() ?? ""; } catch {
       return ""; } }); const [lookedUp, setLookedUp] = useState(false); const [activationCode, setActivationCode] = useState("");
   const [activationCourseId, setActivationCourseId] = useState<number>(courses[0]?.id ?? 0);
@@ -399,12 +400,12 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
         className="join-class-form"
         onSubmit={async (e) => { e.preventDefault(); const cleaned = classCode.trim().toUpperCase(); if (cleaned.length < 6) return;
           if (cleaned.length === 6 && !cleaned.startsWith("HT")) { lookupClass.mutate(cleaned); return; }
-          try { const resp = await fetch("/api/trpc/claimPaidOrderByBackupCodeV4", { method: "POST", headers: { "content-type": "application/json",
+          try { const resp = await fetchWithTimeoutV605("/api/trpc/claimPaidOrderByBackupCodeV4", { method: "POST", headers: { "content-type": "application/json",
                 ...(sessionToken ? { "x-student-session": sessionToken } : {}), }, body: JSON.stringify({ orderCode: cleaned,
                 accessCode: accessCode || undefined, sessionToken: sessionToken || undefined, }), }); const payload = await resp.json().catch(() => null);
             const okTitle = payload?.result?.data?.courseTitle || payload?.courseTitle; if (resp.ok && okTitle) { setClassCode(""); closeAddCodeBox();
               await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient); window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh"));
-              toast.success("Đã mở khóa vào Sảnh Trên lớp!", `Gói "${okTitle}" đã sẵn sàng để em vào học.`); return; } } catch {}
+              toast.success("Đã mở khóa vào Sảnh Trên lớp!", `Gói "${okTitle}" đã sẵn sàng để em vào học.`); return; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
           if (cleaned.length === 6) { lookupClass.mutate(cleaned); } else {
             toast.error("Mã chưa khớp", "Hãy kiểm tra lại Mã lớp 6 ký tự hoặc Mã vào lớp HT... trong Email biên lai nhé."); } }}
       >
@@ -475,7 +476,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
           Đang chờ giáo viên duyệt: {pendingClasses.map((c) => c.title).join(", ")}
         </div>) : null}
     </section>); const dismissMagicWelcome = () => { setMagicWelcome(null); try { window.sessionStorage.removeItem("hghd_magic_classroom_welcome_v511");
-    } catch {} }; const welcomeBannerV511 = magicWelcome ? (<section
+    } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const welcomeBannerV511 = magicWelcome ? (<section
       className="data-panel"
       role="status"
       style={{ border: "2px solid #059669", background: "linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)", borderRadius: 16, padding: "16px 18px",

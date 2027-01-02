@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { PushNotifications } from "@capacitor/push-notifications"; import { api } from "./api"; import { isNativeApp, nativePlatform } from "./nativeApp";
 const STUDENT_SESSION_KEY = "ht-student-session"; export const NOTIFICATION_PATHS: readonly string[] = ["/", "/ma-tran", "/de", "/video", "/thu-vien",
   "/ngan-hang", "/lop-hoc", "/lop-hoc/hoc-sinh", "/ban-khoa-hoc", "/hoc", "/hoc/nhiem-vu", "/hoc/tong-quan", "/hoc/tong-quan/cung-co", "/hoc/thu-vien",
@@ -7,7 +8,7 @@ const STUDENT_SESSION_KEY = "ht-student-session"; export const NOTIFICATION_PATH
 function readStudentSessionToken(): string | null { try { return window.localStorage.getItem(STUDENT_SESSION_KEY); } catch { return null; } }
 let sentToken: string | null = null; let listenersInstalled = false; async function sendTokenToServer(token: string): Promise<void> {
   if (sentToken === token) return; const sessionToken = readStudentSessionToken(); if (!sessionToken) return; const platform = nativePlatform(); try {
-    await api.registerPushToken({ sessionToken, platform: platform === "ios" ? "ios" : "android", token, }); sentToken = token; } catch { } }
+    await api.registerPushToken({ sessionToken, platform: platform === "ios" ? "ios" : "android", token, }); sentToken = token; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function initPushNotificationListeners(): void { if (!isNativeApp() || listenersInstalled) return; listenersInstalled = true;
   void PushNotifications.addListener("registration", (token) => { void sendTokenToServer(token.value); });
   void PushNotifications.addListener("registrationError", (error) => { console.warn("[push] Không đăng ký được thông báo đẩy:", error?.error); });
@@ -17,4 +18,4 @@ export function initPushNotificationListeners(): void { if (!isNativeApp() || li
 export async function registerStudentPushToken(sessionToken: string | null): Promise<void> { if (!isNativeApp()) return; if (!sessionToken) return; try {
     const check = await PushNotifications.checkPermissions(); if (check.receive !== "granted") { const asked = await PushNotifications.requestPermissions();
       if (asked.receive !== "granted") return; }
-    await PushNotifications.register(); } catch { } }
+    await PushNotifications.register(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }

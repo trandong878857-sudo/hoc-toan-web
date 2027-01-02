@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
 import { normalizeFormulaSummaryTex } from "./AdaptiveWrongHelp"; import { CasioGuideButton, CasioOpenButton, extractCasioKeysFromText } from "./CasioDrawer";
@@ -5,19 +6,19 @@ import { MathText } from "./MathText"; import { openStudentPlusModal } from "./S
 export const QUICK_ASK_DRAFT_KEY = "ht-quick-ask-draft"; const QUICK_ASK_DRAFT_TTL_MS = 30 * 60_000; export interface QuickAskDraftContext { promptText: string;
   contextKind?: "general" | "bank" | "library" | "lesson"; contextId?: number; contextLabel?: string; returnExamUrl?: string; }
 export function readPendingQuickAskDraft(): QuickAskDraftContext | null { try { const raw = window.sessionStorage.getItem(QUICK_ASK_DRAFT_KEY) ||
-      window.localStorage.getItem(QUICK_ASK_DRAFT_KEY); if (!raw) return null; const parsed = JSON.parse(raw) as QuickAskDraftContext & { ts?: number };
+      window.localStorage.getItem(QUICK_ASK_DRAFT_KEY); if (!raw) return null; const parsed = safeParseJsonV605(raw) as QuickAskDraftContext & { ts?: number };
     if (parsed?.promptText && (!parsed.ts || Date.now() - parsed.ts < QUICK_ASK_DRAFT_TTL_MS)) { return parsed; }
-    clearPendingQuickAskDraft(); } catch { }
+    clearPendingQuickAskDraft(); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return null; }
-export function clearPendingQuickAskDraft(): void { try { window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch {   }
-  try { window.localStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch {   } }
+export function clearPendingQuickAskDraft(): void { try { window.sessionStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { window.localStorage.removeItem(QUICK_ASK_DRAFT_KEY); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function openQuickAskWithContext(payload: QuickAskDraftContext): void {
   const onExamPage = typeof window !== "undefined" && window.location.pathname.startsWith("/thi/"); const enriched: QuickAskDraftContext & { ts: number } = {
     ...payload, returnExamUrl: payload.returnExamUrl ?? (onExamPage ? `${window.location.pathname}${window.location.search}` : undefined), ts: Date.now(), };
-  const serialized = JSON.stringify(enriched); try { window.sessionStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch {   }
-  try { window.localStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch {   }
+  const serialized = JSON.stringify(enriched); try { window.sessionStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { window.localStorage.setItem(QUICK_ASK_DRAFT_KEY, serialized); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   window.dispatchEvent(new CustomEvent<QuickAskDraftContext>("ht-open-quick-ask", { detail: enriched })); if (onExamPage) { let hasStudentAuth = false; try {
-      hasStudentAuth = Boolean(window.localStorage.getItem("ht-student-session") || window.localStorage.getItem("ht-student-code"),); } catch {   }
+      hasStudentAuth = Boolean(window.localStorage.getItem("ht-student-session") || window.localStorage.getItem("ht-student-code"),); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     window.location.assign(hasStudentAuth ? "/hoc/hoi-lien" : "/?auth=login&next=ask"); } }
 type CropRect = { x: number; y: number; w: number; h: number }; type DragMode = "move" | "nw" | "ne" | "sw" | "se" | null; function ImageCropModal({ fileUrl,
   onCancel, onConfirm, }: { fileUrl: string; onCancel: () => void; onConfirm: (result: { previewUrl: string; base64: string; mimeType: "image/jpeg" }) => void;
@@ -113,7 +114,7 @@ const MAX_AUDIO_SECONDS = 30; function pickSupportedAudioMime(): { mimeType: str
   if (typeof MediaRecorder === "undefined") { return { mimeType: "audio/webm", apiMime: "audio/webm" }; }
   const candidates: Array<{ mime: string; api: "audio/webm" | "audio/mp4" | "audio/ogg" }> = [{ mime: "audio/webm;codecs=opus", api: "audio/webm" },
     { mime: "audio/webm", api: "audio/webm" }, { mime: "audio/mp4", api: "audio/mp4" }, { mime: "audio/ogg;codecs=opus", api: "audio/ogg" },];
-  for (const c of candidates) { try { if (MediaRecorder.isTypeSupported(c.mime)) return { mimeType: c.mime, apiMime: c.api }; } catch { } }
+  for (const c of candidates) { try { if (MediaRecorder.isTypeSupported(c.mime)) return { mimeType: c.mime, apiMime: c.api }; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { mimeType: "", apiMime: "audio/webm" }; }
 function blobToBase64(blob: Blob): Promise<string> { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onloadend = () => {
       const str = typeof reader.result === "string" ? reader.result : ""; const idx = str.indexOf(","); resolve(idx >= 0 ? str.slice(idx + 1) : str); };
@@ -138,7 +139,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
   const clampOuterScrollRoot = () => { if (typeof document === "undefined") return;
     const root = document.querySelector<HTMLElement>("[data-generated-space-root]"); if (!root) return;
     const maxTop = Math.max(0, root.scrollHeight - root.clientHeight); if (root.scrollTop > maxTop) { root.scrollTop = maxTop; } };
-  const scrollFeedToBottom = useCallback(() => { window.setTimeout(() => { const feed = feedRef.current; if (feed) {
+  const scrollFeedToBottom = useCallback(() => { scheduleManagedTimeoutV605(() => { const feed = feedRef.current; if (feed) {
         feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" }); }
       clampOuterScrollRoot(); }, 80); }, []); useEffect(() => { if (typeof window === "undefined" || !window.visualViewport) return;
     const vv = window.visualViewport; const syncViewport = () => { if (window.innerWidth > 768) { setMobileViewportH(null); setMobileViewportTop(0);
@@ -158,7 +159,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
     if (incomingContext.returnExamUrl && incomingContext.returnExamUrl.startsWith("/thi/")) { setReturnExamUrl(incomingContext.returnExamUrl); }
     onConsumedContext?.(); }, [incomingContext, onConsumedContext]); const stopRecordingInternal = () => { if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current); recordTimerRef.current = null; }
-    if (recorderRef.current && recorderRef.current.state !== "inactive") { try { recorderRef.current.stop(); } catch {   } }
+    if (recorderRef.current && recorderRef.current.state !== "inactive") { try { recorderRef.current.stop(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     setRecording(false); }; useEffect(() => { return () => { if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
       if (streamRef.current) { for (const t of streamRef.current.getTracks()) t.stop(); } }; }, []); const startRecording = async () => { if (recording) {
       stopRecordingInternal(); return; }
@@ -173,7 +174,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
         const blob = new Blob(chunksRef.current, { type: picked.mimeType || picked.apiMime }); if (blob.size < 128) return; try {
           const base64 = await blobToBase64(blob); const previewUrl = URL.createObjectURL(blob);
           setAttachedAudio({ previewUrl, base64, mimeType: apiAudioMimeRef.current, durationSec: duration }); } catch (err) {
-          toast.fromError(err, "Không xử lý được bản ghi âm"); } }; recorder.start(); setRecording(true); recordTimerRef.current = window.setInterval(() => {
+          toast.fromError(err, "Không xử lý được bản ghi âm"); } }; recorder.start(); setRecording(true); if (recordTimerRef.current) window.clearInterval(recordTimerRef.current); recordTimerRef.current = window.setInterval(() => {
         recordSecRef.current += 1; setRecordSec(recordSecRef.current); if (recordSecRef.current >= MAX_AUDIO_SECONDS) { stopRecordingInternal();
           toast.info("Đã đạt giới hạn 30 giây", "Em nghe lại hoặc bấm Gửi cho Gia sư nhé."); } }, 1000); } catch {
       toast.error("Chưa bật được micro", "Hãy cho phép quyền Micro trên trình duyệt rồi thử lại."); } }; const clearAudio = () => {
@@ -193,7 +194,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
       if (!res.ok) { toast.info("Tạm dừng Hỏi liền", res.replyTex); await queryClient.invalidateQueries({ queryKey: ["student-quick-ask"] }); return; }
       setText(""); setAttachedImage(null); clearAudio(); setContextMeta(null); setDraftThreadActive(false); if (res.threadId) setSelectedThreadId(res.threadId);
       await queryClient.invalidateQueries({ queryKey: ["student-quick-ask"] }); await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] });
-      window.setTimeout(() => { const feed = feedRef.current; if (feed) { feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" }); }
+      scheduleManagedTimeoutV605(() => { const feed = feedRef.current; if (feed) { feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" }); }
         clampOuterScrollRoot(); }, 80); }, onError: (err) => { toast.fromError(err, "Chưa gửi được câu hỏi — lượt hôm nay không bị trừ"); }, });
   const deleteThreadMut = useMutation({ mutationFn: (threadId: number) => api.deleteQuickAskThread({ ...creds, threadId }),
     onSuccess: async (_res, deletedId) => { if (selectedThreadId === deletedId) setSelectedThreadId(undefined);
@@ -396,9 +397,9 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
             value={text}
             disabled={askMutation.isPending || isLocked}
             onChange={(e) => setText(e.target.value)}
-            onFocus={() => { scrollFeedToBottom(); window.setTimeout(() => { composerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            onFocus={() => { scrollFeedToBottom(); scheduleManagedTimeoutV605(() => { composerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
               }, 120); }}
-            onBlur={() => window.setTimeout(clampOuterScrollRoot, 120)}
+            onBlur={() => scheduleManagedTimeoutV605(clampOuterScrollRoot, 120)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSubmit(); } }}
             placeholder={QUICK_ASK_MODE_CHIPS.find((c) => c.key === askMode)?.placeholder ?? "Nhập đề Toán hoặc điều em đang vướng… (Enter để gửi)"}
             maxLength={3000}

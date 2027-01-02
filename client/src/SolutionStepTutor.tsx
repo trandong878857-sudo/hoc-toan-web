@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useState, type RefObject } from "react"; import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api"; import { MathText } from "./MathText"; import { openQuickAskWithContext } from "./quickAskDraft";
 import { openStudentPlusModal, useStudentPlusStatus } from "./StudentPlusModal"; import { formatActionError } from "./Toast"; const QUICK_CHIPS = [
@@ -223,7 +224,7 @@ export function VideoStepTutorTrigger({ videoContainerRef, targetKind, targetId,
       if (boundVideo) boundVideo.removeEventListener("timeupdate", onTime); }; }, [videoContainerRef, targetKind, targetId]); if (!loggedIn) return null;
   if (plusStatus.data && !plusStatus.data.limits.stepTutorEnabled) return null; const captureAndOpen = () => {
     const video = videoContainerRef.current?.querySelector("video") ?? null; let sec = liveSec; let frame: string | undefined; if (video) { try { video.pause();
-      } catch { }
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (Number.isFinite(video.currentTime)) { sec = Math.max(0, Math.floor(video.currentTime)); }
       if (video.videoWidth > 0 && video.videoHeight > 0) { try { const maxW = 960; const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
           const w = Math.max(1, Math.round(video.videoWidth * scale)); const h = Math.max(1, Math.round(video.videoHeight * scale));

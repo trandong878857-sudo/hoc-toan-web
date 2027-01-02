@@ -1,8 +1,9 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import type { Actions } from "../../server/src/actions"; import { createActionClient } from "./standalone/client-shim";
 const rawApi = createActionClient<typeof Actions>(); const TEACHER_TOKEN_KEY = "ht-teacher-token"; export function getTeacherToken(): string | null { try {
-    window.localStorage.removeItem(TEACHER_TOKEN_KEY); } catch { }
+    window.localStorage.removeItem(TEACHER_TOKEN_KEY); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return null; }
-export function setTeacherToken(token: string | null): void { void token; try { window.localStorage.removeItem(TEACHER_TOKEN_KEY); } catch { } }
+export function setTeacherToken(token: string | null): void { void token; try { window.localStorage.removeItem(TEACHER_TOKEN_KEY); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export const api = new Proxy(rawApi, { get(target, prop, receiver) { const value = Reflect.get(target, prop, receiver);
     if (typeof value !== "function") return value; return (args?: Record<string, unknown>) => { const base = args ?? {}; const next = { ...base };
       const token = getTeacherToken(); if (token && !("teacherToken" in next)) next.teacherToken = token;

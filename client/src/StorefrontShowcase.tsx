@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api"; import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery"; import { PersonalDataConsentCheckbox,
   REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter"; import { MathText, stripDuplicateOptionLabel } from "./MathText";
@@ -75,7 +76,7 @@ const COMPASS_GOALS: Array<{ id: TargetFilter; label: string; pillLabel: string 
   sgk_11: "54 bài học · Tờ tóm tắt công thức 1 trang A4 · Bài tập tự chấm & câu tương tự đổi số",
   sgk_10: "44 bài học · Tờ tóm tắt công thức 1 trang A4 · Bài tập tự chấm & câu tương tự đổi số", }; function readCachedBuyerEmail(): string { try {
     return window.localStorage.getItem(BUYER_EMAIL_CACHE_KEY) ?? ""; } catch { return ""; } }
-function saveCachedBuyerEmail(email: string): void { try { if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase()); } catch {}
+function saveCachedBuyerEmail(email: string): void { try { if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase()); } catch (_errV605) { recordHandledCatchV605(_errV605); }
 }
 function segmentBadgeTone(seg: string): string { if (seg === "tn_85plus") return "sr-badge-indigo";
   if (seg === "vact_20" || seg === "dgnl_vact_hsca") return "sr-badge-emerald"; if (seg === "hsca_10_10") return "sr-badge-amber";
@@ -103,9 +104,9 @@ export function StorefrontShowcase({ accessCode, sessionToken, ownerPreview = fa
       if (next) { setFilter(next); if (next === "vact_20") setTripwireTarget("vact"); else if (next === "hsca_10_10") setTripwireTarget("hsca");
         else if (next === "tn_7plus") setTripwireTarget("tn"); else if (next === "sat_math") setTripwireTarget("sat");
         else if (next === "sgk") setTripwireTarget("sgk"); if (custom.detail?.scrollToShelf !== false) { window.requestAnimationFrame(() => {
-            window.setTimeout(() => { const targetElId = next === "sgk" ? "sr-shelf-sgk-sbt" : "sr-shelf-exam-10-10";
+            scheduleManagedTimeoutV605(() => { const targetElId = next === "sgk" ? "sr-shelf-sgk-sbt" : "sr-shelf-exam-10-10";
               const shelf = document.getElementById(targetElId); if (shelf) { shelf.scrollIntoView({ behavior: "smooth", block: "start" });
-                shelf.classList.add("sr-shelf-highlighted"); window.setTimeout(() => shelf.classList.remove("sr-shelf-highlighted"), 1600); } }, 70); }); } } };
+                shelf.classList.add("sr-shelf-highlighted"); scheduleManagedTimeoutV605(() => shelf.classList.remove("sr-shelf-highlighted"), 1600); } }, 70); }); } } };
     const onBuyerEmailUpdated = (ev: Event) => { const custom = ev as CustomEvent<{ email?: string }>; if (custom.detail?.email) {
         setCachedEmail(custom.detail.email.trim().toLowerCase()); } }; window.addEventListener("ht:showroom-select-filter", onSelectFilter);
     window.addEventListener("ht:showroom-buyer-email-updated", onBuyerEmailUpdated); return () => {
@@ -1411,7 +1412,7 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
             "Chào mừng em vào thẳng phòng luyện đề & bài giảng.",); onUnlocked(res.claim.sessionToken, res.courseId); } else { toast.success(
             "Thanh toán thành công!", loggedIn ? "Gói học đã được kích hoạt vào tài khoản của em."
               : `Gói học đã mở cho ${res.claim?.learnerEmail ?? email} — em đăng nhập bằng email để vào học ngay nhé.`,); onUnlocked(null, res.courseId); }
-      } catch {} }, 3000); return () => { alive = false; clearInterval(timer); }; }, [createdOrder, email, loggedIn, onUnlocked, queryClient]);
+      } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 3000); return () => { alive = false; clearInterval(timer); }; }, [createdOrder, email, loggedIn, onUnlocked, queryClient]);
   const quote = quoteQuery.data as | { title: string; commerceMode: string; basePriceVnd: number; tripwireCreditDiscountVnd: number;
         priorPaidDeductionVnd: number; promoDiscountVnd: number; promoMessage: string | null; finalAmountVnd: number; } | undefined;
   const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live"; if (isReviewMode) { return (
@@ -1727,7 +1728,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
     const directExamHref = `/thi/${encodeURIComponent(shareToken)}`; return (<a
         className={btnClass}
         href={directExamHref}
-        onClick={() => { try { window.sessionStorage.setItem("hghd_exam_return_url", window.location.pathname + window.location.search,); } catch {} }}
+        onClick={() => { try { window.sessionStorage.setItem("hghd_exam_return_url", window.location.pathname + window.location.search,); } catch (_errV605) { recordHandledCatchV605(_errV605); } }}
       >
         {label}
       </a>); }; const renderInline50PctNoticeV51 = (slotNumber: number) => {

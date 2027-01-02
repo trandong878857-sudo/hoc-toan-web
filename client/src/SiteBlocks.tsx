@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useState, type ReactNode } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api"; import { EXAM_COUNTDOWN_ENTRIES } from "./examDates"; import { formatActionError, toast } from "./Toast";
 import { useEscapeDismiss } from "./useEscapeDismiss"; export type SiteBlockKey = | "heroSection" | "featuresSection" | "examSection" | "newsSection"
@@ -33,14 +34,14 @@ export function parseIsoExamDate(iso: string): Date | null { const m = (iso ?? "
   const year = Number(m[1]); const month = Number(m[2]); const day = Number(m[3]);
   if (!Number.isFinite(year) || month < 1 || month > 12 || day < 1 || day > 31) return null; return new Date(year, month - 1, day); }
 export function parseExamCardsFromBlocks(blocks?: SiteBlock[]): DynamicExamCard[] {
-  const raw = blocks?.find((b) => b.key === "examCardsJson")?.value?.trim() ?? ""; if (raw) { try { const parsed = JSON.parse(raw) as unknown;
+  const raw = blocks?.find((b) => b.key === "examCardsJson")?.value?.trim() ?? ""; if (raw) { try { const parsed = safeParseJsonV605(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) { const clean: DynamicExamCard[] = parsed
           .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object")) .map((item, idx) => ({
             id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `exam-${idx + 1}`, name: typeof item.name === "string" ? item.name.trim() : "",
             examDate: typeof item.examDate === "string" ? item.examDate.trim() : "", dateText: typeof item.dateText === "string" ? item.dateText.trim() : "",
             tentative: Boolean(item.tentative), registration: typeof item.registration === "string" ? item.registration.trim() : "",
             infoLabel: typeof item.infoLabel === "string" ? item.infoLabel.trim() : "", infoUrl: typeof item.infoUrl === "string" ? item.infoUrl.trim() : "",
-            visible: item.visible !== false, })) .filter((item) => item.name.length > 0); if (clean.length > 0) return clean; } } catch { } }
+            visible: item.visible !== false, })) .filter((item) => item.name.length > 0); if (clean.length > 0) return clean; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const legacyNameKeys: SiteBlockKey[] = ["examCard1Name", "examCard2Name", "examCard3Name", "examCard4Name",];
   return DEFAULT_DYNAMIC_EXAM_CARDS.map((card, idx) => { const legacyKey = legacyNameKeys[idx];
     const override = legacyKey ? blocks?.find((b) => b.key === legacyKey) : undefined; return { ...card,

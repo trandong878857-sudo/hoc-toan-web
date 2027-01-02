@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { Fragment, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, runActionWithTimeout } from "./standalone/client-shim"; import { api, type ApiResponse } from "./api";
@@ -149,7 +150,7 @@ function buildSuggestedSpecRows(gradeLessons: BankLesson[], period: SchoolPeriod
   if ((currentPoints.essay || 0) > 0) { distribute("essay", isShortTest ? [[2, 1], [3, 1]] : [[2, 2], [3, 1]]); }
   return rows; }
 function pulseHighlightElement(el: HTMLElement | null): void { if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" });
-  el.classList.remove("ht-jump-highlight"); void el.offsetWidth; el.classList.add("ht-jump-highlight"); window.setTimeout(() => {
+  el.classList.remove("ht-jump-highlight"); void el.offsetWidth; el.classList.add("ht-jump-highlight"); scheduleManagedTimeoutV605(() => {
     el.classList.remove("ht-jump-highlight"); }, 1550); }
 const FULL_MARKS = 10; type SpecRow = { lesson: string; counts: Record<QuestionType, number[]> };
 const emptySpecCounts = (): Record<QuestionType, number[]> => ({ multiple_choice: [0, 0, 0, 0], true_false: [0, 0, 0, 0], short_answer: [0, 0, 0, 0], essay: [0, 0, 0, 0] });
@@ -225,7 +226,7 @@ export function ShortAnswerBoxes({ value, onChange, disabled, ariaLabel }: { val
   </div>; }
 type EmbedKind = "youtube" | "vimeo" | "direct"; function embedKindOf(src: string): EmbedKind { try { const url = new URL(src);
     if (url.hostname === "youtu.be" || url.hostname === "www.youtube.com" || url.hostname === "youtube.com") return "youtube";
-    if (url.hostname === "vimeo.com" || url.hostname === "www.vimeo.com") return "vimeo"; } catch {   }
+    if (url.hostname === "vimeo.com" || url.hostname === "www.vimeo.com") return "vimeo"; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return "direct"; }
 function embedUrlOf(src: string): string | null { try { const url = new URL(src); if (url.hostname === "youtu.be") {
       const id = url.pathname.split("/").filter(Boolean)[0];
@@ -330,13 +331,13 @@ function TrackedEmbedPlayer({ src, title, onReach80 }: { src: string; title: str
         if (cancelled || !containerRef.current || !w.YT?.Player) return; containerRef.current.innerHTML = ""; const holder = document.createElement("div");
         holder.style.width = "100%"; holder.style.height = "100%"; containerRef.current.appendChild(holder); player = new w.YT.Player(holder, { videoId,
           playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
-          events: { onReady: () => { timer = setInterval(() => { try { const d = player?.getDuration?.() ?? 0; const c = player?.getCurrentTime?.() ?? 0; if (d > 0 && c / d >= 0.8) fire(); } catch {   } }, 600); } },
+          events: { onReady: () => { timer = setInterval(() => { try { const d = player?.getDuration?.() ?? 0; const c = player?.getCurrentTime?.() ?? 0; if (d > 0 && c / d >= 0.8) fire(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 600); } },
         }); }; const w = window as unknown as { YT?: unknown; onYouTubeIframeAPIReady?: () => void };
       if ((w.YT as { Player?: unknown } | undefined)?.Player) create(); else { const prev = w.onYouTubeIframeAPIReady;
         w.onYouTubeIframeAPIReady = () => { prev?.(); create(); };
         if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) { const sc = document.createElement("script"); sc.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(sc); }
       }
-      return () => { cancelled = true; if (timer) clearInterval(timer); try { player?.destroy?.(); } catch {   } }; }
+      return () => { cancelled = true; if (timer) clearInterval(timer); try { player?.destroy?.(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; }
     if (kind === "vimeo") { let cancelled = false;
       let vimeoPlayer: { on: (e: string, cb: (d: { percent: number }) => void) => void; destroy?: () => void } | null = null; const attach = () => {
         const w = window as unknown as { Vimeo?: { Player: new (el: HTMLIFrameElement) => typeof vimeoPlayer } };
@@ -346,7 +347,7 @@ function TrackedEmbedPlayer({ src, title, onReach80 }: { src: string; title: str
         if (!document.querySelector('script[src="https://player.vimeo.com/api/player.js"]')) { const sc = document.createElement("script"); sc.src = "https://player.vimeo.com/api/player.js"; sc.onload = attach; document.head.appendChild(sc); }
         else { const wait = setInterval(() => { if ((window as unknown as { Vimeo?: { Player?: unknown } }).Vimeo?.Player) { clearInterval(wait); attach(); } }, 500); setTimeout(() => clearInterval(wait), 8000); }
       }
-      return () => { cancelled = true; try { vimeoPlayer?.destroy?.(); } catch {   } }; }
+      return () => { cancelled = true; try { vimeoPlayer?.destroy?.(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; }
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, kind]);
@@ -1904,7 +1905,7 @@ function SpecTotalsCells({ calc }: { calc: SpecCalc }) {
 const ROMAN_PARTS = ["I", "II", "III", "IV"];
 type MatrixDraft = { title: string; grade: string; durationMinutes: number; points: Record<QuestionType, number>; specRows: SpecRow[] };
 function readMatrixDraft(key: string): MatrixDraft | null { try { const raw = window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
-    if (!raw) return null; const parsed = JSON.parse(raw) as Partial<MatrixDraft>;
+    if (!raw) return null; const parsed = safeParseJsonV605(raw) as Partial<MatrixDraft>;
     if (!parsed || !Array.isArray(parsed.specRows) || !parsed.specRows.length) return null; const specRows: SpecRow[] = [];
     for (const row of parsed.specRows as SpecRow[]) { if (!row || typeof row.lesson !== "string" || !row.counts) return null; const counts = emptySpecCounts();
       for (const type of TYPE_ORDER) { const values = row.counts[type]; if (!Array.isArray(values)) return null;
@@ -1916,10 +1917,10 @@ function readMatrixDraft(key: string): MatrixDraft | null { try { const raw = wi
     const durationValue = Number(parsed.durationMinutes); return { title: typeof parsed.title === "string" ? parsed.title : "",
       grade: typeof parsed.grade === "string" ? parsed.grade : "", durationMinutes: Number.isFinite(durationValue) ? durationValue : 60, points, specRows, };
   } catch { return null; } }
-function writeMatrixDraft(key: string, draft: MatrixDraft): void { try { window.localStorage.setItem(key, JSON.stringify(draft)); return; } catch {   }
-  try { window.sessionStorage.setItem(key, JSON.stringify(draft)); } catch {   } }
-function clearMatrixDraft(key: string): void { try { window.localStorage.removeItem(key); } catch {   }
-  try { window.sessionStorage.removeItem(key); } catch {   } }
+function writeMatrixDraft(key: string, draft: MatrixDraft): void { try { window.localStorage.setItem(key, JSON.stringify(draft)); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { window.sessionStorage.setItem(key, JSON.stringify(draft)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+function clearMatrixDraft(key: string): void { try { window.localStorage.removeItem(key); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { window.sessionStorage.removeItem(key); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 function MatrixForm({ initial, lessons, onDone, focusNonce = 0 }: { initial?: Matrix; lessons: BankLesson[]; onDone: () => void; focusNonce?: number }) {
   const queryClient = useQueryClient(); const formRef = useRef<HTMLFormElement>(null); const specTableRef = useRef<HTMLTableElement>(null);
   const draftKey = `ht-matrix-draft-real-${initial?.id ?? "new"}`; const [currentPeriod] = useState(() => detectCurrentSchoolPeriod());
@@ -2842,7 +2843,7 @@ function Exams({ data }: { data: BankData }) { const queryClient = useQueryClien
     window.addEventListener("popstate", onPopState); return () => window.removeEventListener("popstate", onPopState); }, []);
   const [viewMode, setViewMode] = useState<ExamViewMode>(() => { try { const saved = window.localStorage.getItem(EXAMS_VIEW_STORAGE_KEY);
       return saved === "grid" ? "grid" : "row"; } catch { return "row"; } }); const pickViewMode = (mode: ExamViewMode) => { setViewMode(mode);
-    try { window.localStorage.setItem(EXAMS_VIEW_STORAGE_KEY, mode); } catch {   } };
+    try { window.localStorage.setItem(EXAMS_VIEW_STORAGE_KEY, mode); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const [lineageFilter, setLineageFilter] = useState<"all" | "root" | "shuffled">("all");
   const [genExamTrack, setGenExamTrack] = useState<"all" | "tn_thpt" | "vact" | "hsca" | "sat" | "school">("all");
   const [searchText, setSearchText] = useState(""); const [highlightId, setHighlightId] = useState<number | null>(null);
@@ -2874,8 +2875,8 @@ function Exams({ data }: { data: BankData }) { const queryClient = useQueryClien
       toast.success("Đã chuyển sang Máy trộn (.zip)", `Đề “${exam.title}” đã nạp sẵn.`); },
     onError: (error) => toast.fromError(error, "Không chuyển được đề sang Máy trộn"), }); const jumpToRoot = (rootId: number) => { setLineageFilter("all");
     setSearchText(""); setHighlightId(rootId);
-    window.setTimeout(() => { document.getElementById(`exam-card-${rootId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120);
-    window.setTimeout(() => setHighlightId((current) => current === rootId ? null : current), 2600); };
+    scheduleManagedTimeoutV605(() => { document.getElementById(`exam-card-${rootId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 120);
+    scheduleManagedTimeoutV605(() => setHighlightId((current) => current === rootId ? null : current), 2600); };
   const queryNorm = searchText.trim().toLocaleLowerCase("vi");
   const classifyGenExamTrack = (exam: BankExam): "tn_thpt" | "vact" | "hsca" | "sat" | "school" => {
     const t = `${exam.title} ${exam.versionCode} ${exam.grade}`.toLowerCase(); if (/h[\s\-_]*sca|đhsp|chuyên biệt/.test(t)) return "hsca";
@@ -2915,7 +2916,7 @@ function Exams({ data }: { data: BankData }) { const queryClient = useQueryClien
   const toggleRootChildren = (rootId: number) => { setExpandedRoots((prev) => { const next = new Set(prev); if (next.has(rootId)) next.delete(rootId);
       else next.add(rootId); return next; }); }; const toggleExamPanel = (examId: number, kind: ExamInlinePanelKind | null) => { setActivePanel((cur) => {
       if (!kind) return cur?.examId === examId ? null : cur; if (cur?.examId === examId && cur.kind === kind) return null; return { examId, kind }; });
-    if (kind) { window.setTimeout(() => { document.getElementById(`exam-card-${examId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, 60); } };
+    if (kind) { scheduleManagedTimeoutV605(() => { document.getElementById(`exam-card-${examId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, 60); } };
   if (openExam) return <ExamPlayer examId={openExam} onBack={closeGeneratedExam} canSwap hideCasioButton />;
   const renderExamNode = (exam: BankExam, opts?: { isChild?: boolean; childCount?: number; childrenExpanded?: boolean; onToggleChildren?: () => void }) => (
     <ExamItem
@@ -3418,10 +3419,10 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
         requestAnimationFrame(() => { const el = sectionRootRef.current?.querySelector<HTMLElement>(".bank-section-head") ?? sectionRootRef.current;
           pulseHighlightElement(el); }); } }; const onJump = (ev: Event) => { const target = (ev as CustomEvent<{ target?: string }>).detail?.target;
       if (!target) return; handleTarget(target); try { const w = window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } };
-        if (w.__htTeacherJumpPending?.target === target) delete w.__htTeacherJumpPending; } catch { } }; window.addEventListener("ht-teacher-jump", onJump);
+        if (w.__htTeacherJumpPending?.target === target) delete w.__htTeacherJumpPending; } catch (_errV605) { recordHandledCatchV605(_errV605); } }; window.addEventListener("ht-teacher-jump", onJump);
     try { const w = window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } };
       if (w.__htTeacherJumpPending && Date.now() - w.__htTeacherJumpPending.ts < 3000) { const pendingTarget = w.__htTeacherJumpPending.target;
-        delete w.__htTeacherJumpPending; handleTarget(pendingTarget); } } catch { }
+        delete w.__htTeacherJumpPending; handleTarget(pendingTarget); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return () => window.removeEventListener("ht-teacher-jump", onJump);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveVariant]); const [search, setSearch] = useState(""); const [questionType, setQuestionType] = useState<QuestionType | "">("");
@@ -3434,7 +3435,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
   const [bankExamTrack, setBankExamTrack] = useState<"all" | "sgk" | "tn_thpt" | "vact" | "hsca" | "sat">("all");
   const [studentAskedOnly, setStudentAskedOnly] = useState(false); const [bankViewMode, setBankViewMode] = useState<BankViewMode>(() => { try {
       const saved = window.localStorage.getItem("ht-bank-view-mode"); return saved === "tree" ? "tree" : "table"; } catch { return "table"; } });
-  const pickBankViewMode = (next: BankViewMode) => { setBankViewMode(next); try { window.localStorage.setItem("ht-bank-view-mode", next); } catch {   } };
+  const pickBankViewMode = (next: BankViewMode) => { setBankViewMode(next); try { window.localStorage.setItem("ht-bank-view-mode", next); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const [bankSortBy, setBankSortBy] = useState<BankSortBy>("newest"); const [bankPageSize, setBankPageSize] = useState<30 | 50>(() => { try {
       return Number(window.localStorage.getItem("ht-bank-page-size")) === 50 ? 50 : 30; } catch { return 30; } }); const [bankPage, setBankPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false); const [review, setReview] = useState<MultiReview | null>(null); const bank = useQuery({
@@ -3551,7 +3552,7 @@ export function QuestionBank({ controlledTab, onTabChange, variant = "bank", isT
       💬 Từ HS hỏi{studentAskedCount > 0 ? ` (${studentAskedCount})` : ""}
     </button>
     {filtersActive ? <button type="button" className="secondary" onClick={clearFilters}>Xóa bộ lọc</button> : null}
-  </div></> : null}{tab === "casio-skills" ? <CasioSkillsManagerPanel prefillQuestion={prefillCasioQuestion} onClearPrefill={() => setPrefillCasioQuestion(null)} videos={(casioVideosQuery.data?.items ?? []).map((v) => ({ id: v.id, title: v.title }))} /> : tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} viewMode={bankViewMode} onViewModeChange={pickBankViewMode} tableData={{ questions: tablePage.data?.questions ?? [], total: tablePage.data?.questionTotal ?? 0, page: bankPage, pageSize: bankPageSize, sortBy: bankSortBy, isLoading: tablePage.isPending && !tablePage.data, isFetching: tablePage.isFetching, error: tablePage.error ? String(tablePage.error) : undefined, onPageChange: (p) => { setBankPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }, onPageSizeChange: (sz) => { setBankPageSize(sz); try { window.localStorage.setItem("ht-bank-page-size", String(sz)); } catch {   } }, onSortChange: (s) => setBankSortBy(s) }} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} onSetCasioAnchor={(question, autoAiDraft) => { setPrefillCasioQuestion({ id: question.id, grade: question.grade, lesson: question.lesson, promptTex: question.promptTex, answerTex: question.answerTex, explanationTex: question.explanationTex, autoAiDraft }); setTab("casio-skills"); }} results={filtersActive ? { questions: resultQuestions, total: results.data?.pages[0]?.questionTotal ?? 0, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, isLoading: results.isPending && !results.data, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <Suspense fallback={<div className="loading">Đang tải thư viện đề thi…</div>}><ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /></Suspense> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
+  </div></> : null}{tab === "casio-skills" ? <CasioSkillsManagerPanel prefillQuestion={prefillCasioQuestion} onClearPrefill={() => setPrefillCasioQuestion(null)} videos={(casioVideosQuery.data?.items ?? []).map((v) => ({ id: v.id, title: v.title }))} /> : tab === "lessons" ? <LessonLibrary lessons={data.lessons} registeredClasses={data.registeredClasses} lessonStats={(data as BankDataExt).lessonStats} /> : tab === "questions" ? <QuestionLibrary data={data} viewMode={bankViewMode} onViewModeChange={pickBankViewMode} tableData={{ questions: tablePage.data?.questions ?? [], total: tablePage.data?.questionTotal ?? 0, page: bankPage, pageSize: bankPageSize, sortBy: bankSortBy, isLoading: tablePage.isPending && !tablePage.data, isFetching: tablePage.isFetching, error: tablePage.error ? String(tablePage.error) : undefined, onPageChange: (p) => { setBankPage(p); window.scrollTo({ top: 0, behavior: "smooth" }); }, onPageSizeChange: (sz) => { setBankPageSize(sz); try { window.localStorage.setItem("ht-bank-page-size", String(sz)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, onSortChange: (s) => setBankSortBy(s) }} filtersActive={filtersActive} onClearFilters={clearFilters} bulkFilter={bulkFilter} bulkTotal={bulkTotal} onSetCasioAnchor={(question, autoAiDraft) => { setPrefillCasioQuestion({ id: question.id, grade: question.grade, lesson: question.lesson, promptTex: question.promptTex, answerTex: question.answerTex, explanationTex: question.explanationTex, autoAiDraft }); setTab("casio-skills"); }} results={filtersActive ? { questions: resultQuestions, total: results.data?.pages[0]?.questionTotal ?? 0, hasMore: Boolean(results.hasNextPage), loadingMore: results.isFetchingNextPage, isLoading: results.isPending && !results.data, onLoadMore: () => void results.fetchNextPage(), error: results.error ? String(results.error) : undefined } : null} /> : tab === "import" ? (review ? <MultiDraftReview review={review} lessons={data.lessons} onFinish={() => { setReview(null); setTab(defaultTabFor(effectiveVariant)); }} onCancel={() => setReview(null)} /> : <ImportQuestions isTeacher={isTeacher} lessons={data.lessons} onDraft={(drafts, grade, source, focusLesson, skippedNote) => setReview({ drafts, grade, source, focusLesson, skippedNote })} />) : tab === "matrices" ? <Matrices data={data} openNewNonce={openNewMatrixNonce} focusFirstCardNonce={focusFirstMatrixNonce} /> : tab === "exams" ? <Exams data={data} /> : tab === "library" ? <Suspense fallback={<div className="loading">Đang tải thư viện đề thi…</div>}><ExamLibrary mode="teacher" canImport codeOnlyImport={isTeacher} /></Suspense> : <SolutionVideos lessons={data.lessons} isTeacher={isTeacher} />}</section>;
 }
 export function PublishedExams({ accessCode, sessionToken, onOpenExam, onExamResult, showEmpty = false, hideList = false, profileCompleted, onRequireProfile, requestOpenExamId = null }: { accessCode?: string; sessionToken?: string; onOpenExam?: (examId: number | null) => void; onExamResult?: (info: { examTitle: string; score: number; total: number; wrongLessons: string[] }) => void; showEmpty?: boolean; hideList?: boolean; profileCompleted?: boolean; onRequireProfile?: (resume: () => void) => void; requestOpenExamId?: number | null } = {}) {
   const list = useQuery({ queryKey: ["published-exams"], queryFn: () => api.listPublishedExams({}), enabled: !hideList });
@@ -3574,7 +3575,7 @@ function VideoManagerViewToggleBar() { const [viewMode, setViewMode] = useState<
       return window.localStorage.getItem("ht-teacher-videos-view") === "row" ? "row" : "grid"; } catch { return "grid"; } });
   const anchorRef = useRef<HTMLDivElement | null>(null); useEffect(() => { const host = anchorRef.current?.closest(".video-manager"); if (host) {
       host.classList.toggle("is-row-view", viewMode === "row"); host.classList.toggle("is-grid-view", viewMode === "grid"); }
-    try { window.localStorage.setItem("ht-teacher-videos-view", viewMode); } catch {} }, [viewMode]); return (
+    try { window.localStorage.setItem("ht-teacher-videos-view", viewMode); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [viewMode]); return (
     <div ref={anchorRef} className="video-toolbar-row">
       <span className="form-note" style={{ margin: 0 }}>
         Chế độ hiển thị danh sách video

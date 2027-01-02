@@ -1,3 +1,4 @@
+import { scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import React, { useEffect, useMemo, useRef, useState } from "react"; import { BLUEBOOK_COLORS, type SatCalcItem, type SatSpecialPoint, detectSatSpecialPoints,
   evaluateSatWorkspace, extractMissingSliderParams, fmtSatNumber, } from "./satBluebookCalcEngine"; export type CalcExprItemV51 = SatCalcItem;
 const KEYPAD_FUNCTIONS: Record<string, Array<{ label: string; insert: string; hint: string }>> = { "Thống kê (Stats)": [
@@ -170,7 +171,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
     const nextRaw = token === "BACKSPACE" ? start !== end ? target.raw.slice(0, start) + target.raw.slice(end)
           : target.raw.slice(0, Math.max(0, start - 1)) + target.raw.slice(start)
         : target.raw.slice(0, start) + token + target.raw.slice(end); commitItems((prev) => prev.map((x) => (x.id === target.id ? { ...x, raw: nextRaw } : x)));
-    window.setTimeout(() => { const el = inputRefs.current[target.id]; if (el) { el.focus();
+    scheduleManagedTimeoutV605(() => { const el = inputRefs.current[target.id]; if (el) { el.focus();
         const pos = token === "BACKSPACE" ? Math.max(0, start - (start === end ? 1 : 0)) : start + token.length; el.setSelectionRange(pos, pos); } }, 0); };
   return (<div
       aria-label="SAT Built-in Graphing Calculator (Bluebook Edition · Zero API Cost)"
@@ -387,21 +388,24 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                               >
                                 ⊞
                               </button>) : null}
-                            {(items.length > 1 || it.raw.length > 0) ? (<button
-                                type="button"
-                                aria-label={items.length > 1 ? "Xóa dòng" : "Xóa biểu thức"}
-                                onClick={() => {
-                                  if (items.length > 1) {
-                                    commitItems((prev) => prev.filter((x) => x.id !== it.id));
-                                  } else {
-                                    commitItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, raw: "", showTable: false } : x)));
-                                    inputRefs.current[it.id]?.focus();
-                                  }
-                                }}
-                                style={{ border: "none", background: "transparent", color: "#94a3b8", fontWeight: 800, fontSize: 13, cursor: "pointer", padding: "0 3px" }}
-                              >
-                                ✕
-                              </button>) : null}
+                            <button
+                              type="button"
+                              title={items.length > 1 ? "Xóa dòng biểu thức" : "Xóa trống biểu thức"}
+                              aria-label={items.length > 1 ? "Xóa dòng" : "Xóa biểu thức"}
+                              onClick={() => {
+                                if (items.length > 1) {
+                                  commitItems((prev) => prev.filter((x) => x.id !== it.id));
+                                } else {
+                                  commitItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, raw: "", showTable: false } : x)));
+                                  inputRefs.current[it.id]?.focus();
+                                }
+                              }}
+                              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, borderRadius: 5, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#475569", cursor: "pointer", padding: 0, flexShrink: 0 }}
+                            >
+                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                              </svg>
+                            </button>
                           </div>
                           { }
                           {ev?.kind === "numeric" && typeof ev.numericValue === "number" ? (

@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useRef, useState } from "react"; import { useQuery } from "@tanstack/react-query"; import { api } from "./api";
 import { openCasioDrawer, sendCasioHighlight, setActiveCasioShareContext, type CasioModel } from "./CasioDrawer";
 import { CasioKeyStrip, CasioStepsChips } from "./CasioSkillReferenceCard"; import { stripCasioDisclaimerPrefix } from "./casioTextUtils";
@@ -10,7 +11,7 @@ interface PublicSharedCoursePayload { found: true; id: number; slug: string; can
   freePreviewCount: number; totalItemCount: number; }
 function SharedCoursePreviewView({ slug, onNavigate, }: { slug: string; onNavigate: (path: string) => void; }) { const query = useQuery({
     queryKey: ["shared-course-preview-w7", slug], retry: false, queryFn: async () => {
-      const res = await fetch(`/api/public/share-course/${encodeURIComponent(slug)}`, { headers: { "x-requested-with": "XMLHttpRequest" }, });
+      const res = await fetchWithTimeoutV605(`/api/public/share-course/${encodeURIComponent(slug)}`, { headers: { "x-requested-with": "XMLHttpRequest" }, });
       if (!res.ok) return null; return (await res.json()) as PublicSharedCoursePayload; }, }); if (query.isPending) { return (
       <section className="shared-frame-shell">
         <div className="shared-frame-card">
@@ -99,13 +100,13 @@ export function parseSharedFrameRoute(pathname: string, search = ""): ParsedShar
   const m = /^\/s\/(casio|cau-hoi|kien-thuc)\/([^/?#]+)$/.exec(clean); if (!m) return null; let slug = m[2] ?? ""; try { slug = decodeURIComponent(slug);
   } catch { return null; }
   if (!slug.trim()) return null; let calc: CasioModel | undefined; try { const params = new URLSearchParams(search); const rawCalc = params.get("calc");
-    if (rawCalc === "580" || rawCalc === "880") calc = rawCalc; } catch { }
+    if (rawCalc === "580" || rawCalc === "880") calc = rawCalc; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return { type: m[1] as ShareFrameKind, slug: slug.trim(), calc }; }
 export function saveShareReturnTo(path: string): void { try { if (path.startsWith("/s/")) { window.sessionStorage.setItem(RETURN_TO_STORAGE_KEY, path); }
-  } catch { } }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function consumeShareReturnTo(): string | null { try { const fromQuery = new URLSearchParams(window.location.search).get("returnTo");
     const saved = fromQuery || window.sessionStorage.getItem(RETURN_TO_STORAGE_KEY); if (saved && saved.startsWith("/s/")) {
-      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY); return saved; } } catch { }
+      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY); return saved; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return null; }
 const QUESTION_TYPE_LABELS: Record<string, string> = { multiple_choice: "Trắc nghiệm", true_false: "Đúng / Sai", short_answer: "Trả lời ngắn", essay: "Tự luận",
 }; export function SharedFrameView({ route, studentSession, studentCode, onNavigate, }: { route: SharedRouteWithCourse; studentSession?: string;

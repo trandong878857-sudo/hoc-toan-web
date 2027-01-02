@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { installCrossPlatformKeyboardViewportGuard } from "./keyboardViewportGuard";
 import { SafeAreaTopScrim, spaceQueryClient } from "./standalone/client-shim"; import { QueryClientProvider } from "@tanstack/react-query";
 import { Component, StrictMode, Suspense, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
@@ -12,9 +13,11 @@ const PublicPricingPageLazy = lazyWithChunkRecovery(() => import("./PublicPricin
 const LegalPolicyPageLazy = lazyWithChunkRecovery(() => import("./LegalPolicyPages").then((m) => ({ default: m.LegalPolicyPage })), "Chính sách pháp lý",);
 const LegalPolicyOverrideLazy = lazyWithChunkRecovery(() => import("./storefrontUiConfigV35").then((m) => ({ default: m.LegalPolicyPageWithOwnerOverrideV36,
     })), "Chính sách pháp lý",); function parseBootstrapLegalPolicySlug(pathname: string): LegalPolicySlug | null { const clean = pathname.replace(/\/+$/, "");
-  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") { return "bao-mat-du-lieu"; }
+  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu" || clean === "/chinh-sach/bao-mat") { return "bao-mat-du-lieu"; }
+  if (clean === "/hoan-tien" || clean === "/chinh-sach/hoan-tien") { return "hoan-tien-huy-goi"; }
+  if (clean === "/chinh-sach-thanh-toan") { return "thanh-toan"; }
   if (clean === "/lien-he") { return "giai-quyet-khieu-nai"; }
-  if (clean === "/chinh-sach/dieu-khoan") { return "dieu-khoan-giao-dich"; }
+  if (clean === "/dieu-khoan" || clean === "/chinh-sach/dieu-khoan") { return "dieu-khoan-giao-dich"; }
   const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean); if (!match) return null; const candidate = match[1]?.toLowerCase() ?? "";
   if (candidate === "bao-ve-du-lieu-ca-nhan" || candidate === "bao-mat-du-lieu") { return "bao-mat-du-lieu"; }
   const hit = LEGAL_POLICY_LINKS.find((item) => item.slug === candidate); return hit ? hit.slug : null; }
@@ -44,7 +47,7 @@ function BootstrapRouter() { const [loc, setLoc] = useState(() => ({ pathname: w
           <PublicPricingPageLazy
             studentSession={session}
             studentCode={code}
-            onStudentSession={(tok) => { try { window.localStorage.setItem("ht-student-session", tok); } catch {}
+            onStudentSession={(tok) => { try { window.localStorage.setItem("ht-student-session", tok); } catch (_errV605) { recordHandledCatchV605(_errV605); }
               elevateToFullApp("/hoc/hom-nay"); }}
             onNavigate={(nextPath) => { const targetClean = nextPath.split("?")[0]?.split("#")[0]?.replace(/\/+$/, "") || "/";
               if (targetClean === "/bang-gia" || parseBootstrapLegalPolicySlug(targetClean) || nextPath === "/") { navigateSpa(nextPath); } else {
@@ -78,7 +81,7 @@ function BootstrapRouter() { const [loc, setLoc] = useState(() => ({ pathname: w
     </RootErrorBoundaryV5>); }
 class RootErrorBoundaryV5 extends Component<{ children: ReactNode }, { err: Error | null }> { override state: { err: Error | null } = { err: null };
   static getDerivedStateFromError(err: Error) { return { err }; }
-  override componentDidCatch(err: Error, info: ErrorInfo) { try { console.error("[RootErrorBoundaryV5]", err, info?.componentStack); } catch {} }
+  override componentDidCatch(err: Error, info: ErrorInfo) { try { console.error("[RootErrorBoundaryV5]", err, info?.componentStack); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   override render(): ReactNode { if (this.state.err) { return (
         <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg, #f7f7f4)" }}>
           <div style={{ maxWidth: 520, width: "100%", padding: 22, borderRadius: 16, background: "#fff", border: "1.5px solid #cbd5e1", display: "grid", gap: 12 }}>
@@ -101,7 +104,7 @@ const rootEl = typeof document !== "undefined" ? document.querySelector<HTMLElem
 if (typeof document !== "undefined" && !rootEl) { throw new Error("missing generated space root element"); }
 if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => { }); }); }
 updateLogoFavicon(); initPushNotificationListeners(); try { const existingSession = window.localStorage.getItem("ht-student-session");
-  if (existingSession) void registerStudentPushToken(existingSession); } catch { }
+  if (existingSession) void registerStudentPushToken(existingSession); } catch (_errV605) { recordHandledCatchV605(_errV605); }
 if (rootEl) createRoot(rootEl).render(<StrictMode>
     <QueryClientProvider client={spaceQueryClient}>
       <div className="hatch-space-root" data-hatch-space-root>

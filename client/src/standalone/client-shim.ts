@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import "./space-styles.css"; import { QueryClient } from "@tanstack/react-query"; import { createElement } from "react";
 import type { CSSProperties } from "react"; import type { ZodType } from "zod"; declare const __HATCH_SPACE_PLATFORM_VERSION__: number | undefined;
 export class SpaceActionError extends Error { status: number; retryAfterMs?: number; retrySafe: boolean; code?: string;
@@ -6,7 +7,7 @@ export class SpaceActionError extends Error { status: number; retryAfterMs?: num
     this.retryAfterMs = retryAfterMs; this.retrySafe = retrySafe; this.code = code; this.issues = issues; this.detail = detail; this.name = "SpaceActionError";
   }
   override toString(): string { return this.message; } }
-export const PERMANENT_ACTION_STATUSES = new Set([400, 401, 403, 404, 409, 413, 415, 422,]); export const MAX_ACTION_RETRIES = 3; const RETRY_BASE_MS = 1_000;
+export const PERMANENT_ACTION_STATUSES = new Set([400, 401, 402, 403, 404, 409, 413, 415, 422,]); export const MAX_ACTION_RETRIES = 3; const RETRY_BASE_MS = 1_000;
 const RETRY_CAP_MS = 30_000; export function shouldRetryAction(failureCount: number, error: unknown): boolean { if (error instanceof SpaceActionError &&
     PERMANENT_ACTION_STATUSES.has(error.status)) { return false; }
   return (error instanceof SpaceActionError && error.retrySafe && failureCount < MAX_ACTION_RETRIES); }
@@ -28,7 +29,7 @@ function createActionCallId(): string { if (typeof globalThis.crypto?.randomUUID
 const INVALID_ARGS_PREFIX = "invalid args: "; function requestSchemaIssues(body: unknown,): Array<{ path: string[]; message: string }> {
   if (body === null || typeof body !== "object") return []; const b = body as Record<string, unknown>; let raw: unknown = "issues" in b ? b.issues : undefined;
   const error = "error" in b ? b.error : undefined; if (raw === undefined && typeof error === "string" && error.startsWith(INVALID_ARGS_PREFIX)) { try {
-      raw = JSON.parse(error.slice(INVALID_ARGS_PREFIX.length)); } catch { return []; } }
+      raw = safeParseJsonV605(error.slice(INVALID_ARGS_PREFIX.length)); } catch { return []; } }
   if (!Array.isArray(raw)) return []; return raw .filter((issue) => issue !== null && typeof issue === "object") .map((issue: any) => {
       const path = Array.isArray(issue.path) ? issue.path.map(String) : []; const message = typeof issue.message === "string" && issue.message.trim().length > 0
           ? issue.message.trim()
@@ -63,7 +64,7 @@ function parseRetryAfterMs(response: Response): number | undefined { const raw =
   const seconds = Number(raw); if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000); const dateMs = Date.parse(raw);
   if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now()); return undefined; }
 async function readActionErrorBody(response: Response): Promise<unknown> { const text = await response.text(); if (text.length === 0) return ""; try {
-    return JSON.parse(text); } catch { return text; } }
+    return safeParseJsonV605(text); } catch { return text; } }
 function failedActionError(name: string, failure: string, response: Response, body: unknown,): SpaceActionError { const issues = requestSchemaIssues(body);
   const detail = actionFailureDetail(name, failure, response.status, body); return new SpaceActionError(issues.length > 0 ? requestSchemaMessage(issues)
       : actionFailureMessage(response.status, body), response.status, parseRetryAfterMs(response), isActionRetrySafe(body), actionErrorCode(body), issues,
@@ -72,7 +73,7 @@ let pendingActionAbortSignal: AbortSignal | undefined; export function runAction
   timeoutMessage = "Máy chủ phản hồi quá 15 giây. Vui lòng bấm Thử lại.",): Promise<T> {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null; let timedOut = false;
   let timerId: ReturnType<typeof setTimeout> | null = null; const timeoutPromise = new Promise<never>((_resolve, reject) => { timerId = setTimeout(() => {
-      timedOut = true; try { controller?.abort(); } catch {}
+      timedOut = true; try { controller?.abort(); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       reject(new SpaceActionError(timeoutMessage, 408, undefined, false, "REQUEST_TIMEOUT", [], `action timed out after ${timeoutMs}ms`,),); }, timeoutMs); });
   let callPromise: Promise<T>; const prevSignal = pendingActionAbortSignal; pendingActionAbortSignal = controller?.signal; try { callPromise = invoke();
   } finally { pendingActionAbortSignal = prevSignal; }

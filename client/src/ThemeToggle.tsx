@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useSyncExternalStore } from "react"; import { api } from "./api"; import { updateLogoFavicon } from "./ColorTheme";
 export type ThemeMode = "light" | "dark"; export type ThemeAccount = | { kind: "owner" } | { kind: "teacher" }
   | { kind: "student"; accessCode?: string; sessionToken?: string }; let current: ThemeMode = "light"; let account: ThemeAccount | null = null;
@@ -5,7 +6,7 @@ let accountKey = ""; const listeners = new Set<() => void>(); let themeSwitchTim
   document.documentElement.classList.add("theme-switching"); window.clearTimeout(themeSwitchTimer);
   themeSwitchTimer = window.setTimeout(() => document.documentElement.classList.remove("theme-switching"), 300);
   document.documentElement.setAttribute("data-theme", next); updateLogoFavicon(); for (const listener of listeners) listener(); }
-function clearLegacyGuestTheme() { try { window.localStorage.removeItem("ht-theme"); } catch {   } }
+function clearLegacyGuestTheme() { try { window.localStorage.removeItem("ht-theme"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function syncAccountTheme(nextAccount: ThemeAccount | null): void { clearLegacyGuestTheme(); const key = nextAccount ? JSON.stringify(nextAccount) : "";
   if (key === accountKey) return; accountKey = key; account = nextAccount; applyTheme("light"); if (!nextAccount) return; const requestedKey = key;
   void api.getMyTheme({ accountKind: nextAccount.kind, accessCode: nextAccount.kind === "student" ? nextAccount.accessCode : undefined,

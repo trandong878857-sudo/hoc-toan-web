@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef, useState } from "react"; import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api, type ApiResponse, type CreateStudentPlusOrderResponse,
   type StudentPlusPackageItem, type StudentPlusStatus, } from "./api"; import { QrCodeImage } from "./QrCode"; import { PersonalDataConsentCheckbox,
@@ -43,7 +44,7 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
         toast.error("Thanh toán chưa thành công", "Vui lòng thử lại hoặc dùng mã VietQR."); } else if (ord) { setReturnOrderCode(ord); setOpen(true); }
       params.delete("plus"); params.delete("order"); params.delete("payment"); const qs = params.toString();
       const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`; window.history.replaceState(window.history.state, "", nextUrl);
-    } catch { } }, [sessionToken, accessCode]); const [promoPkgId, setPromoPkgId] = useState<string>("");
+    } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [sessionToken, accessCode]); const [promoPkgId, setPromoPkgId] = useState<string>("");
   const applyPromo = useMutation({ mutationFn: (vars: { code: string; packageId?: string }) => api.validatePromoCode({ code: vars.code,
         scope: "student_plus", packageId: vars.packageId || promoPkgId || (status?.packages ?? []).find((p) => p.enabled)?.id, }), onSuccess: (res) => { if (res.valid && res.code) {
         setAppliedPromoCode(res.code); setPromoErr(""); setPromoMsg(`✓ Đã áp mã ${res.code} (${res.label || "ưu đãi"}) — giảm ngay khi tạo mã QR.`); } else {
@@ -65,13 +66,13 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
           orderCode: activeOrderCode, }); if (cancelled) return; if (res.found && res.status === "paid") { setPaidDone(true); setReturnOrderCode(null);
           await queryClient.invalidateQueries({ queryKey: ["student-plus-status"] }); await queryClient.invalidateQueries({ queryKey: ["formula-handbook"] });
           toast.success("Đã kích hoạt Học Tốt Plus!", `Đã cộng +${res.durationDays ?? ""} ngày Plus — mở khóa toàn bộ ngay lập tức.`,); onUpgraded?.(); }
-      } catch { } }; void checkOnce(); pollRef.current = window.setInterval(() => { void checkOnce(); }, 3000); return () => { cancelled = true;
+      } catch (_errV605) { recordHandledCatchV605(_errV605); } }; void checkOnce(); pollRef.current = window.setInterval(() => { void checkOnce(); }, 3000); return () => { cancelled = true;
       if (pollRef.current !== null) { window.clearInterval(pollRef.current); pollRef.current = null; } };
   }, [open, activeOrderCode, paidDone, sessionToken, accessCode, queryClient, onUpgraded]); useEffect(() => { if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); }; window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey); }, [open]); if (!open || salesHidden) return null;
   const copyField = async (text: string, key: string) => { if (!text) return; try { await navigator.clipboard.writeText(text); setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(""), 2000); } catch { toast.info("Không sao chép tự động được", "Em hãy bôi đen và sao chép thủ công nhé."); } };
+      scheduleManagedTimeoutV605(() => setCopiedKey(""), 2000); } catch { toast.info("Không sao chép tự động được", "Em hãy bôi đen và sao chép thủ công nhé."); } };
   const enabledPackages: StudentPlusPackageItem[] = (status?.packages ?? []).filter((p) => p.enabled); return (<div
       className="student-plus-backdrop"
       role="dialog"

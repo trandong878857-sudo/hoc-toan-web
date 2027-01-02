@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useState, type ComponentType } from "react"; import { useQuery } from "@tanstack/react-query";
 import type { CheckoutUiClientV36 } from "./CheckoutSepayV34"; export interface StorefrontUiConfigClientV35 { announcementEnabled: boolean;
   announcementText: string; heroBadge: string; heroTitle: string; heroSubtitle: string; stat1Num: string; stat1Label: string; stat2Num: string;
@@ -40,7 +41,7 @@ if (typeof document !== "undefined" && !document.getElementById("ht-v37-katex-up
     }
   `; document.head.appendChild(st); }
 export function useStorefrontUiConfigV35() { const q = useQuery({ queryKey: ["showroom-ui-config-v35"], queryFn: async () => {
-      const r = await fetch("/api/showroom/ui-config"); if (!r.ok) return null; return (await r.json()) as StorefrontUiConfigClientV35; }, staleTime: 20_000,
+      const r = await fetchWithTimeoutV605("/api/showroom/ui-config"); if (!r.ok) return null; return (await r.json()) as StorefrontUiConfigClientV35; }, staleTime: 20_000,
   }); useEffect(() => { if (typeof document === "undefined") return; const hideAi = Boolean(q.data?.disableStudentAiUi);
     document.documentElement.classList.toggle("ht-v35-no-student-ai", hideAi); if (!document.getElementById("ht-v35-no-ai-style")) {
       const st = document.createElement("style"); st.id = "ht-v35-no-ai-style"; st.textContent = `
@@ -89,7 +90,7 @@ export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, Fallback
       </div>
     </main>); }
 export function useOwnerPendingShowroomOrdersCountV35(enabled = true): number { const [pendingCount, setPendingCount] = useState(0); useEffect(() => {
-    if (!enabled) return; let alive = true; fetch("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" })
+    if (!enabled) return; let alive = true; fetchWithTimeoutV605("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" })
       .then(async (r) => (r.ok ? ((await r.json()) as { pendingCount?: number }) : null)) .then((d) => {
         if (alive && d) setPendingCount(Number(d.pendingCount ?? 0)); }) .catch(() => {}); return () => { alive = false; }; }, [enabled]); return pendingCount;
 }

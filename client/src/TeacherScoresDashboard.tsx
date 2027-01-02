@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useMemo, useState } from "react"; import { MathText } from "./MathText"; import { useQuery } from "@tanstack/react-query";
 import { api, getTeacherToken, type ApiResponse } from "./api"; type InsightsResponse = ApiResponse<typeof api, "listStudentInsights">;
 type StudentInsight = InsightsResponse["students"][number]; type ScoresViewMode = "row" | "grid";
@@ -14,7 +15,7 @@ export function TeacherScoresDashboard() { const tok = getTeacherToken() ?? "coo
   const [viewMode, setViewMode] = useState<ScoresViewMode>(() => readInitialViewMode()); const [classFilter, setClassFilter] = useState<string>("");
   const [careFilter, setCareFilter] = useState<"all" | "care" | "good">("all"); const [search, setSearch] = useState<string>("");
   const [sortBy, setSortBy] = useState<ScoresSortMode>("score_desc"); const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
-  const changeView = (mode: ScoresViewMode) => { setViewMode(mode); try { window.localStorage.setItem(SCORES_VIEW_STORAGE_KEY, mode); } catch {} };
+  const changeView = (mode: ScoresViewMode) => { setViewMode(mode); try { window.localStorage.setItem(SCORES_VIEW_STORAGE_KEY, mode); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const students = insights.data?.students ?? []; const classOptions = useMemo(() => { const set = new Set<string>();
     for (const s of students) set.add(s.className || "Chưa xếp lớp"); return [...set].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
   }, [students]); const kpis = useMemo(() => { const scored = students.filter((s) => getSubmittedAveragePercentW8(s) !== null); const avgPercent = scored.length
