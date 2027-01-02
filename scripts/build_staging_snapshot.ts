@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { safeParseJsonV605 } from "../server/src/runtimeSafetyV605";
 import { createHash } from "node:crypto"; import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path"; import { Database } from "bun:sqlite"; import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "../server/src/schema"; import { ensureContractV99Schema } from "../server/src/policy/kernelGates";
@@ -147,7 +148,7 @@ const SAFE_SYNTHETIC_ALLOWLIST = new Set<string>(["0900000000", "0000000000", "s
       if (typeof v === "string") { const lk = k.toLowerCase(); if (lk.includes("secret") || lk.includes("pass") || lk.includes("key") || lk.includes("token") ||
           lk.includes("email") || lk.includes("phone") || lk.includes("account")) { addIdentifier(v, k); } } else if (Array.isArray(v)) {
         for (const item of v) visit(item, k); } else if (v && typeof v === "object") {
-        for (const [ck, cv] of Object.entries(v as Record<string, unknown>)) visit(cv, ck); } }; for (const r of rows) { try { visit(JSON.parse(r.config_json));
+        for (const [ck, cv] of Object.entries(v as Record<string, unknown>)) visit(cv, ck); } }; for (const r of rows) { try { visit(safeParseJsonV605(r.config_json));
       } catch { addIdentifier(r.config_json); } } }
   return Array.from(new Set([...exactIdentifierSet, ...freeTextPiiSet])); }
 export function auditStagingBufferAndCells(opts: { outDbPath: string; sourceFingerprints: readonly string[]; }): PiiAuditResult {
@@ -416,7 +417,7 @@ export function buildStagingSnapshot(opts: { sourcePath: string; outPath: string
     if (hasTable(outDb, "site_storefront_config_v35") && hasColumn(outDb, "site_storefront_config_v35", "config_json")) {
       const stRows = outDb.query(`SELECT id, config_json FROM site_storefront_config_v35`).all() as Array<{ id: number; config_json: string }>;
       const updSt = outDb.prepare(`UPDATE site_storefront_config_v35 SET config_json = ? WHERE id = ?`); for (const r of stRows) { let scrubbedJson = "{}";
-        try { scrubbedJson = JSON.stringify(scrubJsonValueRecursively(JSON.parse(r.config_json))); } catch {
+        try { scrubbedJson = JSON.stringify(scrubJsonValueRecursively(safeParseJsonV605(r.config_json))); } catch {
           scrubbedJson = JSON.stringify({ scrubbed: sanitizeFreeTextPii(r.config_json ?? "") }); }
         updSt.run(scrubbedJson, r.id); } }
     if (hasTable(outDb, "shuffle_billing_settings") && hasColumn(outDb, "shuffle_billing_settings", "sepay_merchant_id")) {

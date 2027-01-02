@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readFileSync } from "node:fs"; import { Database } from "bun:sqlite"; function argValue(name) { const index = process.argv.indexOf(name);
   return index >= 0 ? process.argv[index + 1] : undefined; }
 function normExamTitle(value) { return String(value ?? "") .normalize("NFD") .replace(/[\u0300-\u036f]/g, "") .replace(/đ/g, "d") .replace(/Đ/g, "D")
@@ -8,7 +9,7 @@ const write = process.argv.includes("--write"); if (!write && !process.argv.incl
 const db = new Database(dbPath, { readonly: !write }); const hasColumn = (table) => { const rows = db.query(`SELECT name FROM pragma_table_info(?)`).all(table);
   return rows.some((row) => row.name === "shared_stem_tex"); }; if (!hasColumn("bank_questions") || !hasColumn("library_exam_questions")) {
   console.error("DB chưa có cột shared_stem_tex — hãy áp migration 0047 trước."); process.exit(2); }
-const map = JSON.parse(readFileSync(mapPath, "utf8")); const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map();
+const map = safeParseJsonV605(readFileSync(mapPath, "utf8")); const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map();
 for (const exam of exams) { const key = normExamTitle(exam.title); if (!byNormTitle.has(key)) byNormTitle.set(key, []); byNormTitle.get(key).push(exam); }
 const libRows = db.query("SELECT id, exam_id, position, bank_question_id, shared_stem_tex FROM library_exam_questions").all();
 const libByExamPos = new Map(libRows.map((row) => [`${row.exam_id}\u0000${row.position}`, row]));

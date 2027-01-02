@@ -1,7 +1,8 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readFileSync } from "node:fs"; import { createHash } from "node:crypto"; import { Database } from "bun:sqlite"; const tag = process.argv[2];
 if (!tag) { console.error("Cách dùng: bun apply-migration.mjs <tag> [db] (vd 0047_shared_stem_tex)"); process.exit(2); }
 const dbPath = process.argv[3] ?? "/app/app.db"; const drizzleDir = process.env.DRIZZLE_DIR ?? "/app/drizzle";
-const sql = readFileSync(`${drizzleDir}/${tag}.sql`, "utf8"); const journal = JSON.parse(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8"));
+const sql = readFileSync(`${drizzleDir}/${tag}.sql`, "utf8"); const journal = safeParseJsonV605(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8"));
 const entry = journal.entries.find((e) => e.tag === tag); if (!entry) throw new Error(`Không có entry ${tag} trong drizzle/meta/_journal.json`);
 const hash = createHash("sha256").update(sql).digest("hex"); const db = new Database(dbPath); db.exec("PRAGMA foreign_keys=OFF");
 const existing = db.query("SELECT hash FROM `__drizzle_migrations` WHERE hash = ?").get(hash); if (existing) {

@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readFileSync } from "node:fs"; import { Database } from "bun:sqlite"; const SHARED_STEM_HEADER_PATTERN =
   /(?:^|\s)(?:\\noindent\s*)?(?:\\textbf\s*\{|\\textit\s*\{|\*+)?\s*Dựa vào [^\n]*?để trả lời (?:các câu(?:\s+hỏi)?\s+)?từ\s+(?:câu\s+)?(\d+)\s+(?:đến|tới)\s+(?:câu\s+)?(\d+)/i;
 function argValue(name) { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; }
@@ -8,7 +9,7 @@ const write = process.argv.includes("--write"); if (!write && !process.argv.incl
   console.error("Hãy chọn --dry-run (chỉ báo cáo) hoặc --write (ghi thật)."); process.exit(2); }
 const db = new Database(dbPath, { readonly: !write }); const fkBefore = db.query("PRAGMA foreign_key_check").all(); if (fkBefore.length) {
   console.error("foreign_key_check KHÔNG trống trước khi làm — dừng:", JSON.stringify(fkBefore)); process.exit(3); }
-const map = JSON.parse(readFileSync(mapPath, "utf8")); const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map();
+const map = safeParseJsonV605(readFileSync(mapPath, "utf8")); const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map();
 for (const exam of exams) { const key = normExamTitle(exam.title); if (!byNormTitle.has(key)) byNormTitle.set(key, []); byNormTitle.get(key).push(exam); }
 const libRows = db.query("SELECT id, exam_id, position, bank_question_id, prompt_tex, explanation_tex, shared_stem_tex FROM library_exam_questions").all();
 const libByExamPos = new Map(libRows.map((row) => [`${row.exam_id}\u0000${row.position}`, row]));

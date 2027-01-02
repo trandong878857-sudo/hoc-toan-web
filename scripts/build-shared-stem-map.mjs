@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 import { splitTexQuestionsWithStems } from "../server/src/actions.ts"; const HOME = process.env.HOME ?? "/home/hatch"; const SOURCE_DIRS = [
   join(HOME, "workspace/nhap-de-tex/dgnl"), join(HOME, "workspace/nhap-de-tex/tot-nghiep"),];
@@ -10,7 +11,7 @@ function listTexFiles() { const files = []; for (const dir of SOURCE_DIRS) { for
   for (const file of EXTRA_FILES) files.push(file); return files; }
 const outPath = argValue("--out") ?? join(new URL(".", import.meta.url).pathname, "shared-stem-map.json");
 const result = { generatedAt: new Date().toISOString(), files: [] }; let totalStems = 0; let totalUncertain = 0; let remaps = []; try {
-  const raw = JSON.parse(readFileSync(join(new URL(".", import.meta.url).pathname, "shared-stem-remaps.json"), "utf8")); remaps = raw.remaps ?? [];
+  const raw = safeParseJsonV605(readFileSync(join(new URL(".", import.meta.url).pathname, "shared-stem-remaps.json"), "utf8")); remaps = raw.remaps ?? [];
 } catch { remaps = []; }
 for (const file of listTexFiles()) { const name = file.split("/").pop() ?? file; const source = readFileSync(file, "utf8");
   const { questions, blocks } = splitTexQuestionsWithStems(source); const remapped = []; const headerRangeByNumber = new Map();

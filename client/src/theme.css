@@ -4463,3 +4463,39 @@ white-space: nowrap; }
 .video-dock-action-btn { flex: 0 0 auto; padding: 4px 8px !important; font-size: 0.75rem !important; }
 .lsp-focus-mode-v4 .lsp-card[data-step-panel="1"] { padding: 8px 8px 12px !important; }
 .lsp-focus-mode-v4 .lsp-video-frame { border-radius: 10px !important; min-height: 215px; } }
+
+/* V6.0.5 Responsive & Storefront Polish (BUG-0291..0297) */
+.global-theme-bar {
+  right: 18px !important;
+}
+.status-chips button,
+.chip,
+.exam-badge,
+.storefront-stat-chip {
+  white-space: nowrap;
+}
+.teacher-avatar-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface-2, #e8f3ee);
+  flex-shrink: 0;
+}
+.public-showcase-filters .search-row,
+.bank-search-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+.public-showcase-filters .search-row input,
+.bank-search-row input {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.tikz-figure img,
+.tikz-figure svg {
+  max-width: 100%;
+  height: auto;
+}

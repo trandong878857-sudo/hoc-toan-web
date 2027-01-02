@@ -1,9 +1,10 @@
+import { safeParseJsonV605 } from "../server/src/runtimeSafetyV605";
 import { Database } from "bun:sqlite"; import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const outArg = process.argv.find((a) => a.startsWith("--out=")); const chunkArg = process.argv.find((a) => a.startsWith("--chunk="));
 const outDir = outArg ? outArg.split("=")[1]! : "/tmp/goi-chan-doan-gemini";
 const chunkSize = Math.max(20, Math.min(1000, Number(chunkArg?.split("=")[1] ?? 200) || 200)); const dbPath = process.env.APP_DB_PATH || "./app.db";
 const db = new Database(dbPath, { readonly: true }); const safeOptions = (json: string | null) => {
-  try { const v = JSON.parse(json ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }; type Row = Record<string, unknown>;
+  try { const v = safeParseJsonV605(json ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }; type Row = Record<string, unknown>;
 const records: Row[] = [];
 for (const row of db.query(`SELECT b.id,b.grade,b.lesson,b.question_type,b.level,b.prompt_tex,b.options_json,b.answer_tex,b.explanation_tex,b.shared_stem_tex,
   m.knowledge_codes_json,m.difficulty_level,m.expected_time_ms,m.distractor_reasons_json,m.formula_summary_tex

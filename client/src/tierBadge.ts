@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 export type TierBadgePart = { key: "grade" | "mode" | "goal" | "difficulty" | "coreGroup"; title: string; raw: string; label: string; };
 export type DecodedTierBadge = { code: string | null; shortLabel: string; label: string; parts: TierBadgePart[]; auditSummary: string;
   auditTone: "pass" | "hold" | "unaudited"; auditCount: number | null; isStructured: boolean; }; const MODE_LABELS: Record<string, string> = {
@@ -36,8 +37,8 @@ function describeAudit(auditCount: number | null | undefined): { short: string |
 export function formatTierBadge(tierCode: string | null | undefined, auditCount?: number | null, tierMetaJson?: string | null,): DecodedTierBadge {
   const code = (tierCode ?? "").trim(); const audit = describeAudit(auditCount); if (!code) { return { code: null, shortLabel: "Chưa phân tầng",
       label: "Chưa phân tầng", parts: [], auditSummary: audit.summary, auditTone: audit.tone, auditCount: audit.normalized, isStructured: false, }; }
-  let metaName = ""; if (tierMetaJson) { try { const parsed = JSON.parse(tierMetaJson) as { name?: string; label?: string; title?: string };
-      metaName = String(parsed?.name ?? parsed?.label ?? parsed?.title ?? "").trim(); } catch { } }
+  let metaName = ""; if (tierMetaJson) { try { const parsed = safeParseJsonV605(tierMetaJson) as { name?: string; label?: string; title?: string };
+      metaName = String(parsed?.name ?? parsed?.label ?? parsed?.title ?? "").trim(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const segments = code.split("|").map((s) => s.trim()).filter(Boolean); if (segments.length >= 4) {
     const [rawGrade = "", rawMode = "", rawGoal = "", rawDiff = "", rawCore = ""] = segments; const grade = decodeGradeToken(rawGrade);
     const modeLabel = decodeModeToken(rawMode); const goalLabel = decodeGoalToken(rawGoal); const diff = decodeDifficultyToken(rawDiff);

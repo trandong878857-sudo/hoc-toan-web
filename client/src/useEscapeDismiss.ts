@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef } from "react"; type DismissEntry = { id: number; onClose: () => void; }; let nextLayerId = 1;
 const activeLayerStack: DismissEntry[] = []; let globalListenerAttached = false; function handleGlobalEscapeKey(event: KeyboardEvent): void {
   if (event.key !== "Escape") return; if (activeLayerStack.length === 0) return; const top = activeLayerStack[activeLayerStack.length - 1]; if (!top) return;
@@ -13,5 +14,5 @@ export function useEscapeDismiss(open: boolean, onClose: () => void): void { con
         if (idx >= 0) activeLayerStack.splice(idx, 1); }; }
     if (wasOpenRef.current) { wasOpenRef.current = false; const opener = openerRef.current; openerRef.current = null;
       if (opener && typeof document !== "undefined" && document.contains(opener)) { window.requestAnimationFrame(() => { try {
-            if (document.contains(opener)) opener.focus(); } catch { } }); } }
+            if (document.contains(opener)) opener.focus(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }); } }
     return undefined; }, [open]); }

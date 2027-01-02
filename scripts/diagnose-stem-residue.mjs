@@ -1,6 +1,7 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readFileSync } from "node:fs"; import { Database } from "bun:sqlite"; const PAT =
   /(?:^|\s)(?:\\noindent\s*)?(?:\\textbf\s*\{|\\textit\s*\{|\*+)?\s*Dựa vào [^\n]*?để trả lời (?:các câu(?:\s+hỏi)?\s+)?từ\s+(?:câu\s+)?(\d+)\s+(?:đến|tới)\s+(?:câu\s+)?(\d+)/i;
-const db = new Database("/app/app.db", { readonly: true }); const map = JSON.parse(readFileSync("/app/scripts/shared-stem-map.json", "utf8"));
+const db = new Database("/app/app.db", { readonly: true }); const map = safeParseJsonV605(readFileSync("/app/scripts/shared-stem-map.json", "utf8"));
 function normExamTitle(v) { return String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D")
     .toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim(); }
 const exams = db.query("SELECT id, title FROM library_exams").all(); const byTitle = new Map();

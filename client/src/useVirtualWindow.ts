@@ -1,7 +1,8 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef, useState, type RefObject } from "react"; export function isVirtualListEnabledV105(): boolean {
   if (typeof window === "undefined") return false; try { const w = window as unknown as { __FF_VIRTUAL_LIST_V105?: boolean | string | number };
     if (w.__FF_VIRTUAL_LIST_V105 === false || w.__FF_VIRTUAL_LIST_V105 === "0" || w.__FF_VIRTUAL_LIST_V105 === 0) { return false; }
-    const stored = window.localStorage?.getItem("FF_VIRTUAL_LIST_V105"); if (stored === "0" || stored === "false") return false; } catch { }
+    const stored = window.localStorage?.getItem("FF_VIRTUAL_LIST_V105"); if (stored === "0" || stored === "false") return false; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return true; }
 function findScrollContainer(el: HTMLElement | null): HTMLElement | null { if (!el || typeof window === "undefined") return null;
   let cur: HTMLElement | null = el.parentElement; while (cur) { if (cur.hasAttribute("data-generated-space-root")) { const st = window.getComputedStyle(cur);

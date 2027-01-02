@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { Database } from "bun:sqlite"; import { readFileSync } from "node:fs"; const MAP_PATH = process.argv[2] || "/app/scripts/shared-stem-map.json";
 const DB_PATH = process.argv[3] || "/app/app.db"; const GROUPS = [["ĐGNL - DeOnTap - L10 - DACT.tex", 94, 96], ["ĐGNL - DeOnTap - L11 - DACT.tex", 95, 98],
   ["ĐGNL - DeOnTap - L12 - DACT.tex", 91, 94], ["ĐGNL - DeOnTap - L12 - DACT.tex", 95, 98], ["ĐGNL - DeOnTap - L15 - DACT.tex", 21, 25],
@@ -6,7 +7,7 @@ const DB_PATH = process.argv[3] || "/app/app.db"; const GROUPS = [["ĐGNL - DeOn
   ["ĐGNL - DeOnTap - L8 - DACT.tex", 94, 96], ["ĐGNL - DeOnTap - L9 - DACT.tex", 91, 93], ["ĐGNL - DeOnTap - L9 - DACT.tex", 94, 96],];
 const norm = (s) => (s || "").replace(/\s+/g, " ").trim(); function normExamTitle(value) { return String(value ?? "") .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "") .replace(/đ/g, "d") .replace(/Đ/g, "D") .toLowerCase() .replace(/[-_]/g, " ") .replace(/\s+/g, " ") .trim(); }
-const map = JSON.parse(readFileSync(MAP_PATH, "utf-8")); const db = new Database(DB_PATH, { readonly: true });
+const map = safeParseJsonV605(readFileSync(MAP_PATH, "utf-8")); const db = new Database(DB_PATH, { readonly: true });
 const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map(); for (const e of exams) { const k = normExamTitle(e.title);
   if (!byNormTitle.has(k)) byNormTitle.set(k, []); byNormTitle.get(k).push(e); }
 for (const [file, start, end] of GROUPS) { const entry = map.files.find((f) => f.file === file);

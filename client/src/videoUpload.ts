@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { fileToBase64 } from "./standalone/client-shim"; import { api } from "./api"; export const VIDEO_CHUNK_BYTES = 1_500_000;
 export const MAX_VIDEO_BYTES = 90 * 1024 * 1024;
 export const VIDEO_TOO_BIG_MESSAGE = "Tệp vượt quá 90 MB dung lượng (không phải 90 phút). Với video dài hoặc nặng hơn, hãy tải lên YouTube/Vimeo rồi dán liên kết ở ô bên dưới — phía liên kết không giới hạn thời lượng.";
@@ -11,6 +12,6 @@ export async function uploadVideoFile(file: File, onProgress?: (sentBytes: numbe
       const slice = file.slice(start, Math.min(file.size, start + VIDEO_CHUNK_BYTES), file.type); const encoded = await fileToBase64(slice);
       await api.uploadVideoChunk({ uploadId, index, dataBase64: encoded.dataBase64 }); onProgress?.(Math.min(file.size, start + VIDEO_CHUNK_BYTES), file.size);
     }
-    await api.completeVideoUpload({ uploadId }); return uploadId; } catch { try { await api.cancelVideoUpload({ uploadId }); } catch {   }
+    await api.completeVideoUpload({ uploadId }); return uploadId; } catch { try { await api.cancelVideoUpload({ uploadId }); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw new Error("Tải video lên bị gián đoạn giữa chừng nên chưa lưu được video nào. Hãy kiểm tra kết nối mạng rồi thử tải lại; nếu vẫn lỗi, hãy nén video xuống nhẹ hơn hoặc tải lên YouTube/Vimeo rồi dán liên kết.");
   } }

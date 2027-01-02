@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { Database } from "bun:sqlite"; import { readFileSync } from "node:fs"; function argValue(name) { const index = process.argv.indexOf(name);
   return index >= 0 ? process.argv[index + 1] : undefined; }
 function normExamTitle(value) { return String(value ?? "") .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -10,7 +11,7 @@ function stripTrailingPlaceholders(s) { const lines = String(s ?? "").split("\n"
 const dbPath = argValue("--db") ?? "/app/app.db"; const mapPath = argValue("--map") ?? "/app/scripts/shared-stem-map.json";
 const write = process.argv.includes("--write"); if (!write && !process.argv.includes("--dry-run")) {
   console.error("Hãy chọn --dry-run (chỉ báo cáo) hoặc --write (ghi thật)."); process.exit(2); }
-const map = JSON.parse(readFileSync(mapPath, "utf-8")); const db = new Database(dbPath, { readonly: !write });
+const map = safeParseJsonV605(readFileSync(mapPath, "utf-8")); const db = new Database(dbPath, { readonly: !write });
 const exams = db.query("SELECT id, title FROM library_exams").all(); const byNormTitle = new Map(); for (const e of exams) { const k = normExamTitle(e.title);
   if (!byNormTitle.has(k)) byNormTitle.set(k, []); byNormTitle.get(k).push(e); }
 const TARGETS = [["ĐGNL - DeOnTap - L15 - DACT.tex", 21, 25], ["ĐGNL - DeOnTap - L6 - DACT.tex", 26, 30],]; let fixedLib = 0, fixedBank = 0, alreadyOk = 0;

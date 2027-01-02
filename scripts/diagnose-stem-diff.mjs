@@ -1,5 +1,6 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { Database } from "bun:sqlite"; import { readFileSync } from "node:fs"; const [examId, pos, start, end] = process.argv.slice(2).map(Number);
-const map = JSON.parse(readFileSync("/app/scripts/shared-stem-map.json", "utf-8")); const db = new Database("/app/app.db", { readonly: true });
+const map = safeParseJsonV605(readFileSync("/app/scripts/shared-stem-map.json", "utf-8")); const db = new Database("/app/app.db", { readonly: true });
 const SHARED_STEM_HEADER_PATTERN = /(?:Dựa vào|Căn cứ vào|Dựa trên)\s+(?:thông tin|dữ kiện|dữ liệu|bảng(?:\s+số liệu)?|hình(?:\s+(?:vẽ|ảnh))?|đoạn văn|đoạn trích|thông tin trên|dữ kiện trên|dữ liệu trên)?\s*dưới đây\s+để\s+trả lời(?:\s+các)?\s*(?:câu hỏi\s*)?(?:từ\s+)?câu\s+(\d+)\s+đến\s+câu\s+(\d+)/i;
 function stripEmphasisMarkers(s) { return s.replace(/(?<![A-Za-z0-9\\])\*\*(?!\s|$)/g, "").replace(/(?<![A-Za-z0-9\\])\*(?!\s|$)/g, ""); }
 function stripTexComment(line) { let out = ""; for (let i = 0; i < line.length; i++) { if (line[i] === "%" && line[i - 1] !== "\\") break; out += line[i]; }

@@ -224,7 +224,7 @@ async function bootGateServer(): Promise<void> {
     try {
       srvProc.kill();
       await srvProc.exited;
-    } catch {}
+    } catch (_e) { void _e; }
     srvProc = null;
   }
   srvProc = Bun.spawn(["bun", join(repoDir, "server/src/standalone/server.ts")], {
@@ -250,9 +250,9 @@ async function bootGateServer(): Promise<void> {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     try {
-      const r = await fetch(`${baseUrl}/healthz`);
+      const r = await ((_u, _o) => { const ac = new AbortController(); const _t = setTimeout(() => ac.abort(), 15000); return fetch(_u, Object.assign({}, _o, { signal: ac.signal })).finally(() => clearTimeout(_t)); })(`${baseUrl}/healthz`);
       if (r.status === 200) return;
-    } catch {}
+    } catch (_e) { void _e; }
     await Bun.sleep(100);
   }
   throw new Error("[FAIL-CLOSED] Máy chủ Gate W2 không phản hồi /healthz sau 15 giây!");
@@ -263,7 +263,7 @@ await bootGateServer();
 // ----------------------------------------------------------------------------
 // EV-12 (P0-12): POST /api/auth/staff-login phân giải Owner vs Teacher tại server
 // ----------------------------------------------------------------------------
-const ev12Owner = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const ev12Owner = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.112.0.1" },
   body: JSON.stringify({ email: `  ${OWNER_EMAIL.toUpperCase()}  `, password: OWNER_PASS }),
@@ -274,7 +274,7 @@ assertCond(ev12OwnerBody.ok && ev12OwnerBody.role === "owner", "EV-12", "Owner r
 const ev12OwnerTok = extractCookieVal(getSetCookies(ev12Owner), "ht-owner-session");
 assertCond(ev12OwnerTok && /^[0-9a-f]{64}$/.test(ev12OwnerTok), "EV-12", "Missing 64-hex ht-owner-session");
 
-const ev12Gv = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const ev12Gv = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.112.0.2" },
   body: JSON.stringify({ email: ` ${GV_EMAIL.toUpperCase()} `, password: GV_PASS }),
@@ -288,17 +288,17 @@ console.log(" -> [PASS EV-12] POST /api/auth/staff-login phân giải chuẩn Ow
 // EV-13 (P0-13 + PERF-W2): Thông điệp đồng nhất, dummy KDF đồng chi phí, /healthz p95 <= 50ms
 // ----------------------------------------------------------------------------
 const [fOwner, fGv, fGhost] = await Promise.all([
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.113.0.1" },
     body: JSON.stringify({ email: OWNER_EMAIL, password: "WrongPassword#1" }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.113.0.2" },
     body: JSON.stringify({ email: GV_EMAIL, password: "WrongPassword#1" }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.113.0.3" },
     body: JSON.stringify({ email: "ghost.ev13@synthetic.invalid", password: "WrongPassword#1" }),
@@ -321,7 +321,7 @@ assertCond(
 
 const bgKdf = Promise.all(
   Array.from({ length: 8 }, (_, i) =>
-    fetch(`${baseUrl}/api/auth/staff-login`, {
+    fwtV605(`${baseUrl}/api/auth/staff-login`, {
       method: "POST",
       headers: { "content-type": "application/json", "cf-connecting-ip": `10.113.1.${i + 1}` },
       body: JSON.stringify({ email: `kdf.load.${i}@synthetic.invalid`, password: "WrongPassword#Load" }),
@@ -332,7 +332,7 @@ await Bun.sleep(25);
 const healthSamples: number[] = [];
 for (let i = 0; i < 50; i++) {
   const t0 = performance.now();
-  const hr = await fetch(`${baseUrl}/healthz`);
+  const hr = await ((_u, _o) => { const ac = new AbortController(); const _t = setTimeout(() => ac.abort(), 15000); return fetch(_u, Object.assign({}, _o, { signal: ac.signal })).finally(() => clearTimeout(_t)); })(`${baseUrl}/healthz`);
   assertCond(hr.status === 200, "PERF-W2", `/healthz status=${hr.status}`);
   healthSamples.push(performance.now() - t0);
   await Bun.sleep(8);
@@ -347,7 +347,7 @@ const existTimes: number[] = [];
 const nonExistTimes: number[] = [];
 for (let i = 0; i < 7; i++) {
   const tE = performance.now();
-  const rE = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const rE = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": `10.113.2.${i + 1}` },
     body: JSON.stringify({ email: GV_EMAIL, password: `BadPass#${i}` }),
@@ -356,7 +356,7 @@ for (let i = 0; i < 7; i++) {
   existTimes.push(performance.now() - tE);
 
   const tN = performance.now();
-  const rN = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const rN = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": `10.113.3.${i + 1}` },
     body: JSON.stringify({ email: `nonexist.${i}@synthetic.invalid`, password: `BadPass#${i}` }),
@@ -378,17 +378,17 @@ console.log(
 // EV-14 (P0-14): Khóa SQLite bền vững 15 phút sau 5 lần sai theo (ip_hash, account_key) cho Owner/GV/HS + sống qua restart
 // ----------------------------------------------------------------------------
 for (let i = 1; i <= 5; i++) {
-  const ro = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const ro = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.1.1" },
     body: JSON.stringify({ email: OWNER_EMAIL, password: `BadO#${i}` }),
   });
-  const rg = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const rg = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.2.1" },
     body: JSON.stringify({ email: GV_EMAIL, password: `BadG#${i}` }),
   });
-  const rs = await fetch(`${baseUrl}/actions`, {
+  const rs = await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.3.1" },
     body: JSON.stringify({ action: "loginStudentWithPassword", args: { email: HS_EMAIL, password: `BadS#${i}` } }),
@@ -400,17 +400,17 @@ for (let i = 1; i <= 5; i++) {
 await bootGateServer();
 
 const [oLock6, gLock6, sLock6] = await Promise.all([
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.1.1" },
     body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASS }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.2.1" },
     body: JSON.stringify({ email: GV_EMAIL, password: GV_PASS }),
   }),
-  fetch(`${baseUrl}/actions`, {
+  fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.3.1" },
     body: JSON.stringify({ action: "loginStudentWithPassword", args: { email: HS_EMAIL, password: HS_PASS } }),
@@ -420,17 +420,17 @@ assertCond(oLock6.status === 429 && gLock6.status === 429 && sLock6.status === 4
 
 // IP_B sạch vẫn đăng nhập 200 OK cho cả 3 vai trò (chống DoS khóa email từ IP lạ)
 const [oIpB, gIpB, sIpB] = await Promise.all([
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.9.1" },
     body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASS }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-login`, {
+  fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.9.2" },
     body: JSON.stringify({ email: GV_EMAIL, password: GV_PASS }),
   }),
-  fetch(`${baseUrl}/actions`, {
+  fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.114.9.3" },
     body: JSON.stringify({ action: "loginStudentWithPassword", args: { email: HS_EMAIL, password: HS_PASS } }),
@@ -443,14 +443,14 @@ console.log(" -> [PASS EV-14] Khóa mật khẩu SQLite (ip_hash, account_key) 1
 // EV-15 (P0-15): Khóa rải mật khẩu (credential spraying) theo ip_hash từ lượt sai thứ 15 trả HTTP 429 + Retry-After
 // ----------------------------------------------------------------------------
 for (let i = 1; i <= 14; i++) {
-  const r = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const r = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.115.0.77" },
     body: JSON.stringify({ email: `spray.target.${i}@synthetic.invalid`, password: "SprayWrong#1" }),
   });
   assertCond(r.status === 401, "EV-15", `Spray #${i} expected 401, got ${r.status}`);
 }
-const spray15 = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const spray15 = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.115.0.77" },
   body: JSON.stringify({ email: "spray.target.15@synthetic.invalid", password: "SprayWrong#1" }),
@@ -464,7 +464,7 @@ console.log(` -> [PASS EV-15] Credential spraying ip_hash trả cứng HTTP 429 
 // EV-16 (P0-16): Giảm tốc lũy tiến cấp account_key + distributed_alert=1 khi >= 20 IP thử sai vào 1 tài khoản
 // ----------------------------------------------------------------------------
 for (let i = 1; i <= 22; i++) {
-  const r = await fetch(`${baseUrl}/api/auth/staff-login`, {
+  const r = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": `10.116.1.${i}` },
     body: JSON.stringify({ email: GV_EMAIL, password: `DistBad#${i}` }),
@@ -498,17 +498,17 @@ console.log(
 // EV-17 (P0-17): POST /api/auth/staff-request-code phản hồi đồng nhất 100%, không lộ OWNER_EMAIL / GV
 // ----------------------------------------------------------------------------
 const [rcOwner, rcGv, rcGhost] = await Promise.all([
-  fetch(`${baseUrl}/api/auth/staff-request-code`, {
+  fwtV605(`${baseUrl}/api/auth/staff-request-code`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.117.0.1" },
     body: JSON.stringify({ email: OWNER_EMAIL }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-request-code`, {
+  fwtV605(`${baseUrl}/api/auth/staff-request-code`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.117.0.2" },
     body: JSON.stringify({ email: GV_EMAIL }),
   }),
-  fetch(`${baseUrl}/api/auth/staff-request-code`, {
+  fwtV605(`${baseUrl}/api/auth/staff-request-code`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.117.0.3" },
     body: JSON.stringify({ email: "ghost.otp@synthetic.invalid" }),
@@ -523,13 +523,13 @@ console.log(" -> [PASS EV-17] POST /api/auth/staff-request-code trả payload by
 // EV-18 (P0-18): getOwnerLoginEmail khóa hoàn toàn với khách ẩn danh, Học sinh và Giáo viên ngoài
 // ----------------------------------------------------------------------------
 const hsLoginOk = (await (
-  await fetch(`${baseUrl}/actions`, {
+  await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", "cf-connecting-ip": "10.118.0.1" },
     body: JSON.stringify({ action: "loginStudentWithPassword", args: { email: HS_EMAIL, password: HS_PASS } }),
   })
 ).json()) as { data: { sessionToken: string } };
-const gvLogin18 = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const gvLogin18 = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.118.0.2" },
   body: JSON.stringify({ email: GV_EMAIL, password: GV_PASS }),
@@ -541,7 +541,7 @@ for (const [label, hdrs] of [
   ["student", { "content-type": "application/json", cookie: `ht-student-session=${hsLoginOk.data.sessionToken}` }],
   ["teacher", { "content-type": "application/json", cookie: `ht-teacher-session=${gvTok18}` }],
 ] as const) {
-  const r = await fetch(`${baseUrl}/actions`, {
+  const r = await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: hdrs,
     body: JSON.stringify({ action: "getOwnerLoginEmail", args: {} }),
@@ -578,7 +578,7 @@ console.log(" -> [PASS EV-19] Cookie ht-teacher-session mang đủ cờ HttpOnly
 // ----------------------------------------------------------------------------
 // EV-20 (P0-20): Xoay mã phiên 32-byte mới và xóa ngay bản ghi phiên cũ khi đăng nhập mới hoặc đăng xuất
 // ----------------------------------------------------------------------------
-const gvReLogin = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const gvReLogin = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: {
     "content-type": "application/json",
@@ -590,19 +590,19 @@ const gvReLogin = await fetch(`${baseUrl}/api/auth/staff-login`, {
 const gvTok20 = extractCookieVal(getSetCookies(gvReLogin), "ht-teacher-session")!;
 assertCond(gvTok20 !== gvTok18 && /^[0-9a-f]{64}$/.test(gvTok20), "EV-20", "Teacher token was not rotated!");
 
-const replayOldGv = await fetch(`${baseUrl}/actions`, {
+const replayOldGv = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-teacher-session=${gvTok18}` },
   body: JSON.stringify({ action: "getTeacherOnboarding", args: {} }),
 });
 assertCond(replayOldGv.status === 401, "EV-20", `Replaying revoked teacher cookie expected 401, got ${replayOldGv.status}`);
 
-const logoutRes = await fetch(`${baseUrl}/api/auth/staff-logout`, {
+const logoutRes = await fwtV605(`${baseUrl}/api/auth/staff-logout`, {
   method: "POST",
   headers: { cookie: `ht-teacher-session=${gvTok20}` },
 });
 assertCond(logoutRes.status === 200, "EV-20", "staff-logout status != 200");
-const replayLoggedOutGv = await fetch(`${baseUrl}/actions`, {
+const replayLoggedOutGv = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-teacher-session=${gvTok20}` },
   body: JSON.stringify({ action: "getTeacherOnboarding", args: {} }),
@@ -613,7 +613,7 @@ console.log(" -> [PASS EV-20] Đăng nhập mới và đăng xuất xóa ngay ph
 // ----------------------------------------------------------------------------
 // EV-21 (P0-21): Chuyển vai phát Set-Cookie xóa cookie vai còn lại (Path=/; Secure; SameSite=Lax; Max-Age=0)
 // ----------------------------------------------------------------------------
-const oSw = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const oSw = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.121.0.1" },
   body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASS }),
@@ -626,7 +626,7 @@ assertCond(
   `Owner login missing cross-role clear flags: ${clearGvOnO}`,
 );
 
-const gSw = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const gSw = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: {
     "content-type": "application/json",
@@ -647,7 +647,7 @@ console.log(" -> [PASS EV-21] Chuyển vai đăng nhập phát đủ multi-heade
 // ----------------------------------------------------------------------------
 // EV-22 (P0-22): Ma trận Credential Ca 1 — Đồng thời phiên Owner sống + phiên GV sống -> 409 AMBIGUOUS_SESSION
 // ----------------------------------------------------------------------------
-const oLiveRes = await fetch(`${baseUrl}/api/auth/staff-login`, {
+const oLiveRes = await fwtV605(`${baseUrl}/api/auth/staff-login`, {
   method: "POST",
   headers: { "content-type": "application/json", "cf-connecting-ip": "10.122.0.1" },
   body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASS }),
@@ -655,7 +655,7 @@ const oLiveRes = await fetch(`${baseUrl}/api/auth/staff-login`, {
 const oLiveTok = extractCookieVal(getSetCookies(oLiveRes), "ht-owner-session")!;
 const gLiveTok = gTok21; // vẫn đang sống vì oLiveRes không gửi gTok21 lên
 
-const ambigAct = await fetch(`${baseUrl}/actions`, {
+const ambigAct = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-owner-session=${oLiveTok}; ht-teacher-session=${gLiveTok}` },
   body: JSON.stringify({ action: "getWorkspace", args: {} }),
@@ -669,7 +669,7 @@ console.log(" -> [PASS EV-22] Ma trận Credential Ca 1: Phiên Owner sống + P
 // EV-23 & EV-24 (P0-23, P0-24): Cookie Owner hết hạn + Phiên GV sống -> 403 OWNER_REQUIRED trên route Owner, 200 trên route GV (kèm xóa cookie Owner hỏng)
 // ----------------------------------------------------------------------------
 const staleOwnerHex = "a".repeat(64);
-const ca2a = await fetch(`${baseUrl}/actions`, {
+const ca2a = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-owner-session=${staleOwnerHex}; ht-teacher-session=${gLiveTok}` },
   body: JSON.stringify({ action: "listTeachers", args: {} }),
@@ -679,7 +679,7 @@ const ca2aBody = (await ca2a.json()) as { code: string };
 assertCond(ca2aBody.code === "OWNER_REQUIRED", "EV-23", `Expected OWNER_REQUIRED, got ${ca2aBody.code}`);
 assertCond(findSetCookie(getSetCookies(ca2a), "ht-owner-session")?.includes("Max-Age=0"), "EV-23", "Missing stale owner cookie clear on 403");
 
-const ca2b = await fetch(`${baseUrl}/actions`, {
+const ca2b = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-owner-session=${staleOwnerHex}; ht-teacher-session=${gLiveTok}` },
   body: JSON.stringify({ action: "getWorkspace", args: {} }),
@@ -694,7 +694,7 @@ console.log(" -> [PASS EV-23 & EV-24] Ma trận Credential Ca 2a/2b: Cookie Owne
 // EV-25 (P0-25): Cookie Owner sống + Cookie/Token GV hết hạn gọi thao tác ghi GV -> 401 TEACHER_TOKEN_EXPIRED (0 ghi ngầm sang Owner)
 // ----------------------------------------------------------------------------
 const staleGvHex = "b".repeat(64);
-const ca3 = await fetch(`${baseUrl}/actions`, {
+const ca3 = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-owner-session=${oLiveTok}; ht-teacher-session=${staleGvHex}` },
   body: JSON.stringify({
@@ -720,7 +720,7 @@ console.log(" -> [PASS EV-25] Ma trận Credential Ca 3: Phiên Owner sống + P
 // ----------------------------------------------------------------------------
 // EV-26 (P0-26): Cookie/header méo dạng -> 400 MALFORMED_CREDENTIAL + Set-Cookie Max-Age=0
 // ----------------------------------------------------------------------------
-const ca4 = await fetch(`${baseUrl}/actions`, {
+const ca4 = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: "ht-teacher-session=%E0%A4%A_corrupted" },
   body: JSON.stringify({ action: "getWorkspace", args: {} }),
@@ -734,14 +734,14 @@ console.log(" -> [PASS EV-26] Ma trận Credential Ca 4: Cookie méo dạng tr�
 // ----------------------------------------------------------------------------
 // EV-27 (P0-27): Phiên Giáo viên ngoài hợp lệ gọi mọi endpoint CMS Owner, Quản lý GV, Cài đặt AI -> HTTP 403
 // ----------------------------------------------------------------------------
-const cmsAdminRes = await fetch(`${baseUrl}/api/docx-shuffle/admin/overview`, {
+const cmsAdminRes = await fwtV605(`${baseUrl}/api/docx-shuffle/admin/overview`, {
   headers: { cookie: `ht-teacher-session=${gLiveTok}` },
 });
 assertCond(cmsAdminRes.status === 403, "EV-27", `Shuffle admin overview expected 403, got ${cmsAdminRes.status}`);
 
 for (const ownerAct of [...OWNER_ONLY_ACTIONS_W2].filter((a) => a !== "createTeacher")) {
   assertCond(OWNER_ONLY_ACTIONS_W2.has(ownerAct), "EV-27", `${ownerAct} missing from OWNER_ONLY_ACTIONS_W2`);
-  const r = await fetch(`${baseUrl}/actions`, {
+  const r = await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: `ht-teacher-session=${gLiveTok}` },
     body: JSON.stringify({ action: ownerAct, args: {} }),
@@ -754,7 +754,7 @@ console.log(` -> [PASS EV-27] Phiên Giáo viên ngoài bị chặn cứng HTTP 
 // EV-28 (P0-28): Router client & SPA Firewall chặn GV ngoài kết xuất AdminSovereignStudioV35, TeachersAdminPanel, AiSettingsView
 // ----------------------------------------------------------------------------
 for (const spaPath of ["/lop-hoc", "/ban-khoa-hoc", "/giao-vien", "/cai-dat-ai"]) {
-  const r = await fetch(`${baseUrl}${spaPath}`);
+  const r = await ((_u, _o) => { const ac = new AbortController(); const _t = setTimeout(() => ac.abort(), 15000); return fetch(_u, Object.assign({}, _o, { signal: ac.signal })).finally(() => clearTimeout(_t)); })(`${baseUrl}${spaPath}`);
   assertCond(r.status === 200, "EV-28", `SPA route ${spaPath} status=${r.status}`);
   assertCond((r.headers.get("cache-control") || "").includes("no-store"), "EV-28", `SPA route ${spaPath} missing no-store`);
 }
@@ -775,14 +775,14 @@ console.log(" -> [PASS EV-28] Router client & SPA Firewall (/lop-hoc, /ban-khoa-
 // EV-29 (P0-29): Nút 'Trộn đề (GV)' nhận diện phiên Owner & GV đang hoạt động để vào thẳng /tron-de
 // ----------------------------------------------------------------------------
 const wsOwner29 = ((await (
-  await fetch(`${baseUrl}/actions`, {
+  await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: `ht-owner-session=${oLiveTok}` },
     body: JSON.stringify({ action: "getWorkspace", args: {} }),
   })
 ).json()) as { data: { isOwner: boolean; teacher: unknown } }).data;
 const wsGv29 = ((await (
-  await fetch(`${baseUrl}/actions`, {
+  await fwtV605(`${baseUrl}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: `ht-teacher-session=${gLiveTok}` },
     body: JSON.stringify({ action: "getWorkspace", args: {} }),
@@ -812,7 +812,7 @@ console.log(" -> [PASS EV-29] Nút 'Trộn đề (GV)' nhận diện phiên Owne
 // ----------------------------------------------------------------------------
 // Kiểm tra khóa cứng Phase 2 không suy suyển trên Production
 // ----------------------------------------------------------------------------
-const p2Probe = await fetch(`${baseUrl}/actions`, {
+const p2Probe = await fwtV605(`${baseUrl}/actions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie: `ht-owner-session=${oLiveTok}` },
   body: JSON.stringify({ action: "settleTeacherMarketplacePayout", args: {} }),

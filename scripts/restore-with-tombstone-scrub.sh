@@ -14,7 +14,8 @@ import { runRestoreTombstoneScrubGateDb } from "./server/src/policy/kmsAndLifecy
 
 const dbPath = process.argv[1];
 const tombPath = process.argv[2];
-const hashes = new Set<string>(JSON.parse(readFileSync(tombPath, "utf8")));
+const safeParseTomb = (s: string): string[] => { try { return JSON.parse(s); } catch (e) { throw e; } };
+const hashes = new Set<string>(safeParseTomb(readFileSync(tombPath, "utf8")));
 const sqlite = new Database(dbPath);
 const res = runRestoreTombstoneScrubGateDb(sqlite as any, {
   wormTombstoneHashes: hashes,

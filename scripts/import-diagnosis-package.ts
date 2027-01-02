@@ -1,3 +1,4 @@
+import { safeParseJsonV605 } from "../server/src/runtimeSafetyV605";
 import { Database } from "bun:sqlite"; import { readFileSync, readdirSync, statSync } from "node:fs"; import { join } from "node:path";
 import { parseWrongDiagnoses, validateDiagnosisEntries, type DiagnosisQuestionType } from "../server/src/adaptive/wrongDiagnosis";
 const inArg = process.argv.find((a) => a.startsWith("--in=")); if (!inArg) { console.error("Thiếu --in=<file|thư mục JSONL>"); process.exit(2); }
@@ -5,7 +6,7 @@ const inputPath = inArg.split("=").slice(1).join("="); const dryRun = process.ar
 const dbPath = process.env.APP_DB_PATH || "./app.db"; const files = statSync(inputPath).isDirectory()
   ? readdirSync(inputPath).filter((f) => f.endsWith(".jsonl")).sort().map((f) => join(inputPath, f))
   : [inputPath]; const db = new Database(dbPath); db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");
-const safeOptions = (json: string | null) => { try { const v = JSON.parse(json ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+const safeOptions = (json: string | null) => { try { const v = safeParseJsonV605(json ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
 function loadQuestion(source: string, id: number) {
   if (source === "bank") return db.query("SELECT question_type,options_json,answer_tex FROM bank_questions WHERE id=?").get(id) as any;
   if (source === "library") return db.query("SELECT question_type,options_json,answer_tex FROM library_exam_questions WHERE id=?").get(id) as any;
@@ -20,7 +21,7 @@ const errors: Array<{ file: string; line: number; key: string; errors: string[] 
   (question_source,question_id,distractor_reasons_json,formula_summary_tex) VALUES (?,?,?,?)
   ON CONFLICT(question_source,question_id) DO NOTHING`); for (const file of files) {
   const lines = readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l.trim()); lines.forEach((line, index) => { scanned += 1; let record: any;
-    try { record = JSON.parse(line); } catch { errors.push({ file, line: index + 1, key: "?", errors: ["JSON hỏng"] }); return; }
+    try { record = safeParseJsonV605(line); } catch { errors.push({ file, line: index + 1, key: "?", errors: ["JSON hỏng"] }); return; }
     if (record.benchmark === true && !process.argv.includes("--include-benchmark")) { skippedBenchmark += 1; return; }
     const source = String(record.questionSource ?? ""), id = Number(record.questionId); const key = `${source}:${id}`;
     const question = loadQuestion(source, id); if (!question) { errors.push({ file, line: index + 1, key, errors: ["không tìm thấy câu hỏi"] }); return; }

@@ -81,15 +81,16 @@ done
 curl -fsS "${BASE_URL}/healthz" >/dev/null
 
 # 1. [AT-01 & AT-02] Tải trực tiếp ${BASE_URL}/sw.js qua HTTP và THỰC THI THẬT trong node:vm
-bun -e '
+bun -e 'const fwtV605 = (u, o = {}) => { const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 15000); return fetch(u, Object.assign({}, o, { signal: ac.signal })).finally(() => clearTimeout(t)); };
+
 import vm from "node:vm";
 
 const base = process.argv[1];
-const swRes = await fetch(`${base}/sw.js`);
+const swRes = await fwtV605(`${base}/sw.js`);
 if (swRes.status !== 200) throw new Error(`AT-01 FAIL: GET /sw.js status=${swRes.status}`);
 const swCode = await swRes.text();
 
-const rootHtml = await (await fetch(`${base}/`)).text();
+const rootHtml = await (await fwtV605(`${base}/`)).text();
 const jsMatch = rootHtml.match(/\/assets\/index-[A-Za-z0-9_-]+\.js/);
 const cssMatch = rootHtml.match(/\/assets\/index-[A-Za-z0-9_-]+\.css/);
 if (!jsMatch || !cssMatch) throw new Error("AT-01 FAIL: Không tìm thấy entry JS/CSS trong HTML gốc");
@@ -104,7 +105,7 @@ const cachesApi = {
       async addAll(urls) {
         for (const u of urls) {
           const full = new URL(u, base).toString();
-          const r = await fetch(full);
+          const r = await fwtV605(full);
           if (!r.ok) throw new Error(`addAll fail ${full}`);
           b.set(full, r.clone());
         }
@@ -165,7 +166,7 @@ async function fireFetch(path, mode = "cors", method = "GET", body = undefined) 
     },
   });
   for (const fn of listeners.get("fetch") ?? []) fn({ request: proxy, respondWith: (p) => { respPromise = Promise.resolve(p); } });
-  return respPromise ? { intercepted: true, res: await respPromise } : { intercepted: false, res: await fetch(req) };
+  return respPromise ? { intercepted: true, res: await respPromise } : { intercepted: false, res: await fwtV605(req) };
 }
 
 // Bơm trước 2 kho cũ nhiễm độc để kiểm chứng thực thi AT-02

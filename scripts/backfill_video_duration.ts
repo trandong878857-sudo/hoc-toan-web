@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { recordHandledCatchV605 } from "../server/src/runtimeSafetyV605";
 import { Database } from "bun:sqlite"; import { existsSync } from "node:fs"; import { join, resolve } from "node:path";
 import { readMp4DurationSec } from "../server/src/mp4Duration"; function getArgValue(args: string[], flag: string): string | null {
   const idx = args.indexOf(flag); if (idx >= 0 && args[idx + 1] && !args[idx + 1]!.startsWith("--")) { return args[idx + 1]!; }
@@ -23,7 +24,7 @@ function resolveCandidateFilePath(row: { video_blob_key: string | null; video_ur
       if (existsSync(candidate)) return { kind: "local", path: candidate }; } }
   return { kind: "missing" }; }
 export async function runVideoDurationBackfill(opts: { dbPath: string; blobsDir?: string; casioDir?: string; apply: boolean; limit?: number; }) {
-  const sqlite = new Database(opts.dbPath, opts.apply ? undefined : { readonly: true }); try { sqlite.exec("PRAGMA busy_timeout = 5000;"); } catch {}
+  const sqlite = new Database(opts.dbPath, opts.apply ? undefined : { readonly: true }); try { sqlite.exec("PRAGMA busy_timeout = 5000;"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const cols = (sqlite.query(`PRAGMA table_info(solution_videos)`).all() as Array<{ name: string }>).map((c) => c.name,);
   const hasDurationCol = cols.includes("duration_sec"); if (!hasDurationCol) { if (opts.apply) {
       sqlite.exec(`ALTER TABLE solution_videos ADD COLUMN duration_sec INTEGER`); } else { sqlite.close(); return { mode: "dry-run" as const,

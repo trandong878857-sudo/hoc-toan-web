@@ -1,8 +1,9 @@
+import { safeParseJsonV605 } from "../server/src/runtimeSafetyV605";
 import { Database } from "bun:sqlite"; import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 import { knowledgeSeedNodes } from "../server/src/adaptive/seedKnowledge";
 const outDir = process.argv.find((a) => a.startsWith("--out="))?.split("=")[1] || "/tmp/gan-the-gemini"; const chunkSize = 200;
 const db = new Database(process.env.APP_DB_PATH || "./app.db", { readonly: true });
-const options = (json: string | null) => { try { const v = JSON.parse(json ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+const options = (json: string | null) => { try { const v = safeParseJsonV605(json ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
 const blank = (v: unknown) => !String(v ?? "").trim(); type Row = Record<string, any>; const records: Row[] = [];
 const needs = (r: Row, extra: Record<string, boolean> = {}) => ({ knowledgeCodes: blank(r.knowledge_codes_json) || r.knowledge_codes_json === "[]",
   formulaSummaryTex: blank(r.formula_summary_tex), difficultyReview: true, ...extra, });
