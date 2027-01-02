@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { randomBytes } from "node:crypto"; import { signDriveMp4StreamUrlV51, signSolutionVideoStreamUrl } from "./commercialShowroomService";
 import { renderQrCodeSvg } from "./qrPngGenerator";
 import { buildPublicQuestionSeoSlugV52, stripTexToPlainVietnameseV52, type RawSqliteV52 } from "./v52VideoSeoGrowthEngine";
@@ -20,7 +21,7 @@ function makeShortCode(prefix: string, bytes = 4): string { const alphabet = "AB
 export function syncOfficialCertificateComplianceV53(sqlite: RawSqliteV52, opts: { forcePopulateIfBlank?: boolean } = {},
 ): { updatedCompliance: boolean; scrubbedDesmosRows: number } { let updatedCompliance = false; let scrubbedDesmosRows = 0;
   if (tableExists(sqlite, "site_compliance_settings")) { try {
-      const row = sqlite.prepare("SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1").get() as any; if (row) {
+      const row = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "site_compliance_settings")} FROM site_compliance_settings WHERE id = 1 LIMIT 1`).get() as any; if (row) {
         const curIssuedBy = String(row.issued_by ?? "").trim(); const curReg = String(row.registration_number ?? "").trim();
         const curAddr = String(row.registered_address ?? "").trim(); const curLegal = String(row.legal_name ?? "").trim(); const matchesThisHousehold =
           opts.forcePopulateIfBlank || curLegal.includes("VƯƠNG THỊ BÉ") || curReg.includes("45A8026912") || curIssuedBy.includes("Tân Ninh") ||
@@ -48,11 +49,11 @@ export function syncOfficialCertificateComplianceV53(sqlite: RawSqliteV52, opts:
                    contact_email = ?,
                    updated_at = ?
                WHERE id = 1`,) .run(nextLegal, nextReg, nextTax, nextIssueDate, nextIssuedBy, nextAddr, nextRep, nextPhone, nextEmail, Date.now(),);
-          updatedCompliance = true; } } } catch { } }
+          updatedCompliance = true; } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(sqlite, "courses")) { try { const cols = getColumns(sqlite, "courses"); if (cols.has("description")) { const res = sqlite .prepare(
             `UPDATE courses
              SET description = REPLACE(REPLACE(description, 'máy tính vẽ đồ thị Desmos', 'máy tính vẽ đồ thị SAT chuẩn Bluebook'), 'máy tính đồ thị Desmos', 'máy tính đồ thị SAT chuẩn Bluebook')
-             WHERE description LIKE '%Desmos%'`,) .run(); scrubbedDesmosRows += Number(res?.changes ?? 0); } } catch { } }
+             WHERE description LIKE '%Desmos%'`,) .run(); scrubbedDesmosRows += Number(res?.changes ?? 0); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { updatedCompliance, scrubbedDesmosRows }; }
 export function ensureV53UnifiedSchema(sqlite: RawSqliteV52): void { if (!sqlite || typeof sqlite !== "object") return;
   if (v53EnsuredDbs.has(sqlite as object)) return; try { sqlite.exec(`
@@ -96,7 +97,7 @@ export function ensureV53UnifiedSchema(sqlite: RawSqliteV52): void { if (!sqlite
         weekly_commitment TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL
       );
-    `); v53EnsuredDbs.add(sqlite as object); } catch { } }
+    `); v53EnsuredDbs.add(sqlite as object); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export const TEACHER_PRO_ANNUAL_PLAN_V53 = { planCode: "TEACHER_PRO_YEAR_299K",
   title: "Gói Giáo Viên Pro Cả Năm (Trộn Đề Ma Trận Word MathType + Mã QR Video Giải Hẹn Giờ)", priceVnd: 299000, durationDays: 365, highlights: [
     "Xuất không giới hạn gói .zip nhiều mã đề Word MathType Equation.DSMT4 + đầy đủ Hình vẽ TikZ 300 DPI",
@@ -146,11 +147,11 @@ export function createTeacherExamQrSheetV53(sqlite: RawSqliteV52, input: { examT
     teacherProPlan: TEACHER_PRO_ANNUAL_PLAN_V53, }; }
 export function getTeacherExamQrSheetPublicV53(sqlite: RawSqliteV52, rawCode: string, nowMs = Date.now()) { ensureV53UnifiedSchema(sqlite);
   const code = String(rawCode ?? "").trim().toUpperCase(); if (!code) return null; const row = sqlite
-    .prepare("SELECT * FROM teacher_exam_qr_sheets_v53 WHERE UPPER(code) = ? LIMIT 1") .get(code) as any; if (!row) return null; try { sqlite
-      .prepare("UPDATE teacher_exam_qr_sheets_v53 SET scans_count = scans_count + 1 WHERE code = ?") .run(row.code); } catch { }
+    .prepare(`SELECT ${selectColsV605(sqlite, "teacher_exam_qr_sheets_v53")} FROM teacher_exam_qr_sheets_v53 WHERE UPPER(code) = ? LIMIT 1`) .get(code) as any; if (!row) return null; try { sqlite
+      .prepare("UPDATE teacher_exam_qr_sheets_v53 SET scans_count = scans_count + 1 WHERE code = ?") .run(row.code); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const unlockAtMs = Number(row.unlock_at_ms) || 0; const unlocked = nowMs >= unlockAtMs;
   const remainingSec = unlocked ? 0 : Math.max(1, Math.ceil((unlockAtMs - nowMs) / 1000)); let parsedItems: ExamQrQuestionItemV53[] = []; try {
-    parsedItems = JSON.parse(String(row.items_json || "[]")); } catch { parsedItems = []; }
+    parsedItems = safeParseJsonV605(String(row.items_json || "[]")); } catch { parsedItems = []; }
   return { ok: true as const, code: String(row.code), examTitle: String(row.exam_title), versionCode: String(row.version_code),
     gradeLabel: String(row.grade_label), schoolName: String(row.school_name), teacherName: String(row.teacher_name), unlockAtMs, unlocked, remainingSec,
     scansCount: Number(row.scans_count ?? 0) + 1, items: unlocked ? parsedItems
@@ -166,9 +167,9 @@ export const DUO_BUNDLES_CATALOG_V53: Record<
     savedPerStudentVnd: 40000, }, }; function resolveActiveBankForVietQr(sqlite: RawSqliteV52): { bankBin: string; bankName: string; accountNumber: string;
   accountHolder: string; commerceMode: string; } { let bankBin = ""; let bankName = ""; let accountNumber = ""; let accountHolder = "";
   let commerceMode = "review"; if (tableExists(sqlite, "site_compliance_settings")) { try {
-      const r = sqlite.prepare("SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1").get() as any; if (r) { bankBin = String(r.bank_bin ?? "").trim();
+      const r = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "site_compliance_settings")} FROM site_compliance_settings WHERE id = 1 LIMIT 1`).get() as any; if (r) { bankBin = String(r.bank_bin ?? "").trim();
         bankName = String(r.bank_name ?? "").trim(); accountNumber = String(r.bank_account_number ?? "").trim();
-        accountHolder = String(r.bank_account_holder ?? "").trim(); commerceMode = String(r.commerce_mode ?? "review"); } } catch { } }
+        accountHolder = String(r.bank_account_holder ?? "").trim(); commerceMode = String(r.commerce_mode ?? "review"); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { bankBin, bankName, accountNumber, accountHolder, commerceMode }; }
 export function createDuoSplitMatchV53(sqlite: RawSqliteV52, input: { courseKey?: string; creatorName?: string; origin?: string },) {
   ensureV53UnifiedSchema(sqlite); const rawKey = String(input.courseKey ?? "tn").toLowerCase(); const pkg = rawKey === "hsca" ? DUO_BUNDLES_CATALOG_V53.hsca
@@ -186,7 +187,7 @@ export function createDuoSplitMatchV53(sqlite: RawSqliteV52, input: { courseKey?
   }; }
 export function getDuoSplitMatchPublicV53(sqlite: RawSqliteV52, rawCode: string, origin?: string) { ensureV53UnifiedSchema(sqlite);
   const code = String(rawCode ?? "").trim().toUpperCase(); if (!code) return null;
-  const row = sqlite.prepare("SELECT * FROM duo_split_matches_v53 WHERE UPPER(code) = ? LIMIT 1").get(code) as any; if (!row) return null;
+  const row = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "duo_split_matches_v53")} FROM duo_split_matches_v53 WHERE UPPER(code) = ? LIMIT 1`).get(code) as any; if (!row) return null;
   const base = normalizeOrigin(origin); const inviteUrl = `${base}/ghep-doi/${row.code}`; const now = Date.now();
   const expiresAtMs = Number(row.expires_at_ms) || now; const remainingSec = Math.max(0, Math.floor((expiresAtMs - now) / 1000));
   const savedPerStudentVnd = Math.max(0, Number(row.solo_price_vnd) - Number(row.half_price_vnd)); const bank = resolveActiveBankForVietQr(sqlite);
@@ -205,7 +206,7 @@ export function getDuoSplitMatchPublicV53(sqlite: RawSqliteV52, rawCode: string,
   }; }
 export function joinDuoSplitMatchV53(sqlite: RawSqliteV52, rawCode: string, partnerName?: string, origin?: string) { ensureV53UnifiedSchema(sqlite);
   const code = String(rawCode ?? "").trim().toUpperCase();
-  const row = sqlite.prepare("SELECT * FROM duo_split_matches_v53 WHERE UPPER(code) = ? LIMIT 1").get(code) as any; if (!row) return null;
+  const row = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "duo_split_matches_v53")} FROM duo_split_matches_v53 WHERE UPPER(code) = ? LIMIT 1`).get(code) as any; if (!row) return null;
   const cleanPartner = (partnerName ?? "Bạn cùng bàn").trim().slice(0, 80) || "Bạn cùng bàn"; if (!row.partner_name) { sqlite .prepare(
         `UPDATE duo_split_matches_v53
          SET partner_name = ?, partner_joined_at_ms = ?, status = 'matched_ready'
@@ -224,7 +225,7 @@ export function computeWalletUpgradeNudgeV53(sqlite: RawSqliteV52, input: { acti
       const amtCol = cols.has("amount_vnd") ? "amount_vnd" : cols.has("amount") ? "amount" : null;
       const timeCol = cols.has("paid_at_ms") ? "paid_at_ms" : cols.has("created_at_ms") ? "created_at_ms" : null; if (amtCol && timeCol) { const r = sqlite
           .prepare(`SELECT ${timeCol} AS t FROM course_orders WHERE ${amtCol} = 39000 ORDER BY ${timeCol} DESC LIMIT 1`) .get() as any;
-        if (r?.t) activatedAtMs = Number(r.t); } } catch { } }
+        if (r?.t) activatedAtMs = Number(r.t); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (!activatedAtMs || !Number.isFinite(activatedAtMs)) { return { ok: true, hasActiveWallet: false, creditAmountVnd, targetCourseTitle: chosen.title,
       fullPriceVnd: chosen.price, netPayableVnd, expiresAtMs: 0, remainingHours: 0, urgencyStage: "none", videosWatched: input.videosWatched ?? 0,
       twinsSolved: input.twinsSolved ?? 0, bannerHeadline: "", bannerSubtext: "", notificationEmailSubject: "", }; }
@@ -312,8 +313,8 @@ export function createParentDiagnosticReportV53(sqlite: RawSqliteV52, input: { s
   }; }
 export function getParentDiagnosticReportPublicV53(sqlite: RawSqliteV52, rawToken: string, selectedPkgOverride?: string) { ensureV53UnifiedSchema(sqlite);
   const token = String(rawToken ?? "").trim().toUpperCase(); if (!token) return null; const row = sqlite
-    .prepare("SELECT * FROM parent_diagnostic_reports_v53 WHERE UPPER(token) = ? LIMIT 1") .get(token) as any; if (!row) return null;
-  let topics: ParentTopicDiagnosticV53[] = []; try { topics = JSON.parse(String(row.topics_json || "[]")); } catch { topics = []; }
+    .prepare(`SELECT ${selectColsV605(sqlite, "parent_diagnostic_reports_v53")} FROM parent_diagnostic_reports_v53 WHERE UPPER(token) = ? LIMIT 1`) .get(token) as any; if (!row) return null;
+  let topics: ParentTopicDiagnosticV53[] = []; try { topics = safeParseJsonV605(String(row.topics_json || "[]")); } catch { topics = []; }
   const activeKey = selectedPkgOverride && PARENT_COMBO_PACKAGES_V53[selectedPkgOverride] ? selectedPkgOverride
       : String(row.recommended_pkg_key || "combo_tn_hsca");
   const selectedPkg = PARENT_COMBO_PACKAGES_V53[activeKey] ?? PARENT_COMBO_PACKAGES_V53.combo_tn_hsca!; const bank = resolveActiveBankForVietQr(sqlite);

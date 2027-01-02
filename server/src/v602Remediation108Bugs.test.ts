@@ -110,7 +110,7 @@ describe("Học Gì Học Đi V6.0.2 (Web/Server/Python) & V6.0.1 (Mobile) — 1
   test("4. Mobile V6.0.1 Native iOS/Android, Deep-Links, OTP, Timezone & Store-Safe Parity (#072-#108)", () => {
     if (existsSync(MOB_ROOT)) {
       const appJson = JSON.parse(readFileSync(join(MOB_ROOT, "app.json"), "utf8"));
-      expect(["6.0.1", "6.0.2", "6.0.3"]).toContain(appJson.expo.version);
+      expect(["6.0.1", "6.0.2", "6.0.3", "6.0.4"]).toContain(appJson.expo.version);
       const prefixes = appJson.expo.android.intentFilters[0].data.map((d: any) => d.pathPrefix);
       expect(prefixes).toEqual(["/s", "/thi", "/cau-hoi", "/phieu", "/thach-dau", "/ghep-doi", "/hoc"]);
 

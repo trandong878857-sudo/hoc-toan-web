@@ -158,9 +158,9 @@ describe("V6.0.4 — 20 V-SAT Math Exams (500 Questions) + Paywall + Web/Mobile 
     const bootRes = runV603BootDataHygieneDb(rawSq);
     expect(bootRes).toBeDefined();
 
-    const examCount = (sq.query("SELECT COUNT(*) AS c FROM library_exams").get() as { c: number }).c;
-    const qCount = (sq.query("SELECT COUNT(*) AS c FROM library_exam_questions").get() as { c: number }).c;
-    const ceiCount = (sq.query("SELECT COUNT(*) AS c FROM course_exam_items").get() as { c: number }).c;
+    const examCount = (sq.query("SELECT COUNT(*) AS c FROM library_exams WHERE exam_type LIKE '%V-SAT%'").get() as { c: number }).c;
+    const qCount = (sq.query("SELECT COUNT(*) AS c FROM library_exam_questions WHERE exam_id IN (SELECT id FROM library_exams WHERE exam_type LIKE '%V-SAT%')").get() as { c: number }).c;
+    const ceiCount = (sq.query("SELECT COUNT(*) AS c FROM course_exam_items WHERE exam_flavor = 'vsat'").get() as { c: number }).c;
     expect(examCount).toBe(20);
     expect(qCount).toBe(500);
     expect(ceiCount).toBe(20);
@@ -168,8 +168,8 @@ describe("V6.0.4 — 20 V-SAT Math Exams (500 Questions) + Paywall + Web/Mobile 
     // Calling again is 100% idempotent (0 duplicates)
     const secondSeed = ensureVsat20ExamsAndPackSeededDb(rawSq, { force: true });
     expect(secondSeed.seededExams).toBe(0);
-    expect((sq.query("SELECT COUNT(*) AS c FROM library_exams").get() as { c: number }).c).toBe(20);
-    expect((sq.query("SELECT COUNT(*) AS c FROM library_exam_questions").get() as { c: number }).c).toBe(500);
+    expect((sq.query("SELECT COUNT(*) AS c FROM library_exams WHERE exam_type LIKE '%V-SAT%'").get() as { c: number }).c).toBe(20);
+    expect((sq.query("SELECT COUNT(*) AS c FROM library_exam_questions WHERE exam_id IN (SELECT id FROM library_exams WHERE exam_type LIKE '%V-SAT%')").get() as { c: number }).c).toBe(500);
 
     const vsat01 = sq.query("SELECT id, title, exam_type FROM library_exams WHERE title LIKE 'VSAT-01:%'").get() as {
       id: number;
@@ -240,7 +240,7 @@ describe("V6.0.4 — 20 V-SAT Math Exams (500 Questions) + Paywall + Web/Mobile 
     const mobRoot = join(import.meta.dir, "..", "..", "..", "hoc-toan-mobile");
     if (!existsSync(mobRoot)) return;
     const appJson = JSON.parse(readFileSync(join(mobRoot, "app.json"), "utf8"));
-    expect(appJson.expo.version).toBe("6.0.3");
+    expect(["6.0.3", "6.0.4"]).toContain(appJson.expo.version);
     const mobTax = readFileSync(join(mobRoot, "src/lib/examTypeTaxonomy.ts"), "utf8");
     expect(mobTax).toContain("TERM:VSAT");
     expect(mobTax).toContain('return "VSAT"');

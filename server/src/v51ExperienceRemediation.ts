@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { createHmac } from "node:crypto"; export interface SqliteDbLikeV51 { prepare(sql: string): { run(...params: any[]): any; get(...params: any[]): any;
     all(...params: any[]): any[]; }; exec?(sql: string): void; }
 function tableExistsV51(db: SqliteDbLikeV51, name: string): boolean { try { const row = db
@@ -53,7 +54,7 @@ export const SYNTH_TWIN_ID_OFFSET_V51 = 850_000_000; export function isSynthesiz
   return Number.isFinite(questionId) && questionId >= SYNTH_TWIN_ID_OFFSET_V51 && questionId < 900_000_000; }
 export function loadSynthesizedTwinByIdV51(db: SqliteDbLikeV51, questionId: number): any | null { if (!isSynthesizedTwinIdV51(questionId)) return null;
   ensureV51ExperienceSchema(db); const rawId = questionId - SYNTH_TWIN_ID_OFFSET_V51; const row = db
-    .prepare("SELECT * FROM lesson_synthesized_twins_v51 WHERE id = ? LIMIT 1") .get(rawId); if (!row) return null; return { ...row,
+    .prepare(`SELECT ${selectColsV605(db, "lesson_synthesized_twins_v51")} FROM lesson_synthesized_twins_v51 WHERE id = ? LIMIT 1`) .get(rawId); if (!row) return null; return { ...row,
     id: SYNTH_TWIN_ID_OFFSET_V51 + Number(row.id), parent_question_id: Number(row.base_question_id), }; }
 export function deduplicatePartVideoTitleV51(rawTitle: string, partIndex?: number, totalParts?: number,): string { let clean = String(rawTitle ?? "").trim();
   const prefixRe = /^(?:Video\s*\d+\s*:\s*)?(?:Phần\s*\d+\s*\/\s*\d+\s*:\s*)+/i; const hadPartPrefix = /^Phần\s*\d+\s*\/\s*\d+\s*:/i.test(clean);
@@ -125,7 +126,7 @@ export function getBankItemUsageBadgesV51(db: SqliteDbLikeV51, itemKind: "video"
            LIMIT 200`,) .all(...cleanIds); for (const r of lbiRows) { const id = Number(r.ref_id); if (!out[id]) out[id] = []; const exists = out[id]!.some(
           (x) => x.courseId === Number(r.course_id) && x.lessonId === Number(r.lesson_id),); if (!exists) { out[id]!.push({ courseId: Number(r.course_id),
             courseTitle: String(r.course_title || `Khóa #${r.course_id}`), lessonId: Number(r.lesson_id),
-            lessonTitle: String(r.lesson_title || `Bài #${r.lesson_id}`), }); } } } catch {} }
+            lessonTitle: String(r.lesson_title || `Bài #${r.lesson_id}`), }); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return out; }
 export interface VerifiedSynthesizedTwinDraftV51 { questionType: "multiple_choice" | "true_false" | "short_answer" | "essay"; promptTex: string;
   options: string[]; answerTex: string; explanationTex: string; hintTex: string; }
@@ -137,7 +138,7 @@ export function synthesizeVerifiedMathTwinV51(baseRow: any, variantSeedInput = 1
   const qType: VerifiedSynthesizedTwinDraftV51["questionType"] = qTypeRaw === "multiple_choice" || qTypeRaw === "true_false" || qTypeRaw === "essay" ? qTypeRaw
       : "short_answer"; const origPrompt = String(baseRow.prompt_tex ?? "").trim(); const origAns = String(baseRow.answer_tex ?? "").trim();
   const origExp = String(baseRow.explanation_tex ?? "").trim(); const origHint = String(baseRow.hint_tex ?? "").trim(); const origOpts = (() => { try {
-      const arr = typeof baseRow.options_json === "string" ? JSON.parse(baseRow.options_json)
+      const arr = typeof baseRow.options_json === "string" ? safeParseJsonV605(baseRow.options_json)
           : Array.isArray(baseRow.options) ? baseRow.options
             : []; return Array.isArray(arr) ? arr.map((x) => parseLeadingLettersStrip(String(x ?? ""))) : []; } catch { return []; } })(); const avgCostMatch =
     /C\s*\(\s*x\s*\)\s*=\s*(?:(\d+)\s*)?x\^2\s*\+\s*(\d+)/i.exec(origPrompt);
@@ -220,7 +221,7 @@ export function synthesizeVerifiedMathTwinV51(baseRow: any, variantSeedInput = 1
     options: origOpts, answerTex: origAns, explanationTex: origExp || "Đối chiếu từng bước biến đổi với quy tắc chuẩn trong phiếu công thức.",
     hintTex: origHint || "Viết rõ điều kiện xác định trước khi biến đổi tương đương.", }; }
 export function createOrLoadVerifiedSynthesizedTwinRowV51(db: SqliteDbLikeV51, params: { baseId: number; baseRow: any; courseId: number; lessonId: number;
-    excludeIds: Set<number>; },): any { ensureV51ExperienceSchema(db); const existingRows = db .prepare(`SELECT * FROM lesson_synthesized_twins_v51
+    excludeIds: Set<number>; },): any { ensureV51ExperienceSchema(db); const existingRows = db .prepare(`SELECT ${selectColsV605(db, "lesson_synthesized_twins_v51")} FROM lesson_synthesized_twins_v51
        WHERE base_question_id = ?
        ORDER BY variant_seed ASC, id ASC`,) .all(params.baseId); const origPromptTrim = String(params.baseRow.prompt_tex ?? "").trim();
   for (const r of existingRows) { const synId = SYNTH_TWIN_ID_OFFSET_V51 + Number(r.id);

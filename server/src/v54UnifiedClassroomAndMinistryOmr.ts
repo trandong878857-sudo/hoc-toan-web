@@ -1,3 +1,4 @@
+import { selectColsV605, safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHash, randomBytes } from "node:crypto"; import fs from "node:fs"; import path from "node:path"; import { zipDocx } from "./docxMathtypeConvert";
 import { renderQrCodeSvg } from "./qrPngGenerator";
 import { createTeacherExamQrSheetV53, ensureV53UnifiedSchema, TEACHER_PRO_ANNUAL_PLAN_V53, type ExamQrQuestionItemV53 } from "./v53UnifiedGrowthAndCompliance";
@@ -20,7 +21,7 @@ let cachedBoPngBytes: Uint8Array | null | undefined; let cachedBoDataUri: string
 const makeToken = (prefix: string, bytes = 8): string => { const raw = randomBytes(bytes); let out = prefix;
   for (let i = 0; i < raw.length; i++) out += ALPHABET[(raw[i] ?? 0) % ALPHABET.length]; return out; }; const xmlEscape = (raw: string): string =>
   String(raw).replace(/[&<>"']/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&apos;"));
-const parseJsonSafe = <T>(raw: unknown, fallback: T): T => { if (!raw) return fallback; try { return JSON.parse(String(raw)) as T; } catch { return fallback; }
+const parseJsonSafe = <T>(raw: unknown, fallback: T): T => { if (!raw) return fallback; try { return safeParseJsonV605(String(raw)) as T; } catch { return fallback; }
 }; function getCtx(sqlite: RawSqliteV52): DbTurboCtxV54 { let ctx = dbCtxMap.get(sqlite as object); if (!ctx) {
     ctx = { stmts: new Map(), tables: new Map(), sheetCache: new Map() }; dbCtxMap.set(sqlite as object, ctx); initSchemaAndIndexes(sqlite); }
   return ctx; }
@@ -42,7 +43,7 @@ function initSchemaAndIndexes(sqlite: RawSqliteV52): void { try { ensureV53Unifi
       CREATE INDEX IF NOT EXISTS idx_v54_sub_code_score ON classroom_qr_submissions_v54(code, total_score DESC, submitted_at_ms ASC);
       CREATE INDEX IF NOT EXISTS idx_v54_bp_acc ON student_sheet_backpack_v54(student_account_key, expires_at_ms);
       CREATE INDEX IF NOT EXISTS idx_v54_bp_dev ON student_sheet_backpack_v54(device_session_id, expires_at_ms);
-    `); } catch {} }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function ensureV54ClassroomSchema(sqlite: RawSqliteV52): void { getCtx(sqlite); }
 export function normalizeShortAnswerMinistryV54(raw: string): string { let s = String(raw ?? "").trim().replace(/\s+/g, "").replace(/\./g, ",");
   if (!s) return ""; const neg = s.startsWith("-"); if (neg || s.startsWith("+")) s = s.slice(1); if (s.startsWith(",")) s = `0${s}`;
@@ -57,8 +58,8 @@ function parsePart2StringOrObj(raw: unknown): { a: string; b: string; c: string;
 export function isClassroomSheetUnlockedV54(lockMode: QrLockModeV54, unlockAtMs: number, nowMs = Date.now()): boolean {
   return lockMode === "OPEN" || (lockMode === "SCHEDULED" && unlockAtMs > 0 && nowMs >= unlockAtMs); }
 function getV53SheetRowFast(sqlite: RawSqliteV52, upCode: string): any {
-  return stmt(sqlite, "SELECT * FROM teacher_exam_qr_sheets_v53 WHERE code = ? LIMIT 1").get(upCode)
-    || stmt(sqlite, "SELECT * FROM teacher_exam_qr_sheets_v53 WHERE UPPER(code) = ? LIMIT 1").get(upCode); }
+  return stmt(sqlite, `SELECT ${selectColsV605(sqlite, "teacher_exam_qr_sheets_v53")} FROM teacher_exam_qr_sheets_v53 WHERE code = ? LIMIT 1`).get(upCode)
+    || stmt(sqlite, `SELECT ${selectColsV605(sqlite, "teacher_exam_qr_sheets_v53")} FROM teacher_exam_qr_sheets_v53 WHERE UPPER(code) = ? LIMIT 1`).get(upCode); }
 export function getClassroomQrMetaFastV54(sqlite: RawSqliteV52, codeRaw: string) { const upCode = String(codeRaw ?? "").trim().toUpperCase();
   if (!upCode) return null; const row = getV53SheetRowFast(sqlite, upCode); if (!row) return null;
   const ctrl = stmt(sqlite, "SELECT subject_code FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(upCode); return {
@@ -105,7 +106,7 @@ export function createClassroomQrSheetV54(sqlite: RawSqliteV52, input: {
 export function setClassroomQrLockModeV54(sqlite: RawSqliteV52, codeRaw: string,
   input: { teacherManageToken: string; lockMode: QrLockModeV54; unlockAtMs?: number }, nowMs = Date.now(),) {
   const ctx = getCtx(sqlite), code = String(codeRaw ?? "").trim().toUpperCase();
-  const ctrl = stmt(sqlite, "SELECT * FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(code);
+  const ctrl = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_controls_v54")} FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1`).get(code);
   if (!ctrl) return { ok: false as const, status: 404, error: "Không tìm thấy phiếu QR." };
   if (!input.teacherManageToken || String(ctrl.teacher_manage_token) !== String(input.teacherManageToken)) {
     return { ok: false as const, status: 403, error: "Mã quản trị Giáo viên không hợp lệ." }; }
@@ -120,7 +121,7 @@ export function getClassroomQrPublicStateV54(sqlite: RawSqliteV52, codeRaw: stri
   opts: { deviceSessionId?: string; studentName?: string; nowMs?: number } = {},) { getCtx(sqlite);
   const nowMs = opts.nowMs ?? Date.now(), upCode = String(codeRaw ?? "").trim().toUpperCase(); if (!upCode) return null;
   const v53Row = getV53SheetRowFast(sqlite, upCode); if (!v53Row) return null;
-  const ctrl = stmt(sqlite, "SELECT * FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(upCode);
+  const ctrl = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_controls_v54")} FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1`).get(upCode);
   const v53UnlockAt = Number(v53Row.unlock_at_ms || 0), v53Unlocked = nowMs >= v53UnlockAt;
   const lockMode: QrLockModeV54 = ctrl ? (String(ctrl.lock_mode) as QrLockModeV54) : v53Unlocked ? "OPEN" : "SCHEDULED";
   const unlockAtMs = ctrl ? Number(ctrl.unlock_at_ms || 0) : v53UnlockAt;
@@ -133,9 +134,9 @@ export function getClassroomQrPublicStateV54(sqlite: RawSqliteV52, codeRaw: stri
         .run(upCode, deviceId, stName, nowMs, nowMs);
       stmt(sqlite, "INSERT INTO student_sheet_backpack_v54 (code, device_session_id, student_name, exam_version_4, is_permanent, saved_at_ms, expires_at_ms) VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT(code, device_session_id) DO UPDATE SET expires_at_ms = MAX(student_sheet_backpack_v54.expires_at_ms, excluded.expires_at_ms)")
         .run(upCode, deviceId, stName, ver4, nowMs, nowMs + 30 * 24 * 3600_000); }
-    sqlite.exec("COMMIT"); } catch { try { sqlite.exec("ROLLBACK"); } catch {} }
+    sqlite.exec("COMMIT"); } catch { try { sqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const parsedEntry = getParsedSheetEntry(sqlite, upCode, ctrl, v53Row.items_json);
-  const subRow = deviceId ? stmt(sqlite, "SELECT * FROM classroom_qr_submissions_v54 WHERE code = ? AND device_session_id = ? ORDER BY id DESC LIMIT 1").get(upCode, deviceId) : null;
+  const subRow = deviceId ? stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_submissions_v54")} FROM classroom_qr_submissions_v54 WHERE code = ? AND device_session_id = ? ORDER BY id DESC LIMIT 1`).get(upCode, deviceId) : null;
   const unlockedForViewer = unlocked || (lockMode === "SUBMIT_TO_REVEAL" && Boolean(subRow)); const mySubmission = subRow ? unlockedForViewer ? {
           receiptCode: String(subRow.receipt_code), studentName: String(subRow.student_name), className: String(subRow.class_name),
           sbd8: String(subRow.sbd_8), examVersion4: String(subRow.exam_version_4), submittedAtMs: Number(subRow.submitted_at_ms),
@@ -158,7 +159,7 @@ export function submitClassroomQrAnswersV54(sqlite: RawSqliteV52, codeRaw: strin
   if (!v53Row) return { ok: false as const, status: 404, error: "Mã QR đề thi không tồn tại." };
   const studentName = String(input.studentName ?? "").trim().slice(0, 80);
   if (!studentName) return { ok: false as const, status: 400, error: "Em vui lòng nhập Họ và tên để nộp bài cho thầy cô." };
-  const ctrl = stmt(sqlite, "SELECT * FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(upCode);
+  const ctrl = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_controls_v54")} FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1`).get(upCode);
   const { items, byRoot, versionMap } = getParsedSheetEntry(sqlite, upCode, ctrl, v53Row.items_json);
   const className = String(input.className ?? "").trim().slice(0, 32); const sbd8 = String(input.sbd8 ?? "").replace(/\D/g, "").padStart(8, "0").slice(0, 8);
   const examVersion4 = String(input.examVersion4 || v53Row.version_code || "0101").replace(/\D/g, "").padStart(4, "0").slice(0, 4);
@@ -198,7 +199,7 @@ export function submitClassroomQrAnswersV54(sqlite: RawSqliteV52, codeRaw: strin
       .run(receiptCode, upCode, studentName, className, sbd8, examVersion4, deviceSessionId, studentAccountKey, JSON.stringify(input.answers), part1Score, part2Score, part3Score, essayScore, totalScore, JSON.stringify(wrongArr), elapsedSec, fastSubmitFlag, sharedDeviceFlag, nowMs, nowMs);
     stmt(sqlite, "INSERT INTO student_sheet_backpack_v54 (code, device_session_id, student_account_key, student_name, class_name, exam_version_4, is_permanent, bonus_video_credits, saved_at_ms, expires_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(code, device_session_id) DO UPDATE SET student_name = excluded.student_name, class_name = excluded.class_name, exam_version_4 = excluded.exam_version_4, student_account_key = CASE WHEN excluded.student_account_key != '' THEN excluded.student_account_key ELSE student_sheet_backpack_v54.student_account_key END, is_permanent = MAX(student_sheet_backpack_v54.is_permanent, excluded.is_permanent)")
       .run(upCode, deviceSessionId, studentAccountKey, studentName, className, examVersion4, studentAccountKey ? 1 : 0, studentAccountKey ? 2 : 0, nowMs, studentAccountKey ? nowMs + 5 * 365 * 24 * 3600_000 : nowMs + 30 * 24 * 3600_000);
-    sqlite.exec("COMMIT"); } catch (e) { try { sqlite.exec("ROLLBACK"); } catch {} throw e; }
+    sqlite.exec("COMMIT"); } catch (e) { try { sqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); } throw e; }
   const lockMode: QrLockModeV54 = ctrl ? (String(ctrl.lock_mode) as QrLockModeV54) : "SCHEDULED";
   const unlockAtMs = ctrl ? Number(ctrl.unlock_at_ms || 0) : Number(v53Row.unlock_at_ms || 0);
   const unlocked = (ctrl ? isClassroomSheetUnlockedV54(lockMode, unlockAtMs, nowMs) : nowMs >= unlockAtMs) || lockMode === "SUBMIT_TO_REVEAL"; if (!unlocked) {
@@ -223,7 +224,7 @@ export function getStudentBackpackV54(sqlite: RawSqliteV52, opts: { deviceSessio
   const rows = stmt(sqlite, "SELECT bp.*, s.exam_title, s.grade_label, s.school_name, s.teacher_name, c.lock_mode, c.unlock_at_ms, c.items_v54_json FROM student_sheet_backpack_v54 bp JOIN teacher_exam_qr_sheets_v53 s ON s.code = bp.code LEFT JOIN classroom_qr_controls_v54 c ON c.code = bp.code WHERE bp.expires_at_ms > ? AND ((? != '' AND bp.student_account_key = ?) OR (? != '' AND bp.device_session_id = ?)) ORDER BY bp.saved_at_ms DESC")
     .all(nowMs, acc, acc, dev, dev) as any[];
   const remediationDeck: Array<{ code: string; examTitle: string; rootQuestionIndex: number; lesson: string; promptPreview: string }> = [];
-  const subLookup = stmt(sqlite, "SELECT * FROM classroom_qr_submissions_v54 WHERE code = ? AND ((? != '' AND student_account_key = ?) OR device_session_id = ?) ORDER BY id DESC LIMIT 1");
+  const subLookup = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_submissions_v54")} FROM classroom_qr_submissions_v54 WHERE code = ? AND ((? != '' AND student_account_key = ?) OR device_session_id = ?) ORDER BY id DESC LIMIT 1`);
   const sheets = rows.map((r) => { const lockMode: QrLockModeV54 = r.lock_mode ? (String(r.lock_mode) as QrLockModeV54) : "SCHEDULED";
     const sub = subLookup.get(r.code, acc, acc, r.device_session_id);
     const unlocked = r.lock_mode ? isClassroomSheetUnlockedV54(lockMode, Number(r.unlock_at_ms || 0), nowMs) || (lockMode === "SUBMIT_TO_REVEAL" && Boolean(sub)) : true;
@@ -252,11 +253,11 @@ export function recordStudentPostUnlockTelemetryV54(sqlite: RawSqliteV52, codeRa
 export function getTeacherClassroomPostScanReportV54(sqlite: RawSqliteV52, codeRaw: string,
   opts: { teacherManageToken?: string; forceProPreview?: boolean } = {},) { getCtx(sqlite);
   const code = String(codeRaw ?? "").trim().toUpperCase(), sheet = getV53SheetRowFast(sqlite, code); if (!sheet) return null;
-  const ctrl = stmt(sqlite, "SELECT * FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(code);
+  const ctrl = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_controls_v54")} FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1`).get(code);
   const tokenValid = ctrl && opts.teacherManageToken && String(ctrl.teacher_manage_token) === String(opts.teacherManageToken);
   const isProUnlocked = Boolean(opts.forceProPreview || (ctrl && Number(ctrl.teacher_is_pro) === 1 && tokenValid));
-  const scansRows = stmt(sqlite, "SELECT * FROM classroom_qr_unique_scans_v54 WHERE code = ? ORDER BY first_scanned_at_ms ASC").all(code) as any[];
-  const subRows = stmt(sqlite, "SELECT * FROM classroom_qr_submissions_v54 WHERE code = ? ORDER BY total_score DESC, submitted_at_ms ASC").all(code) as any[];
+  const scansRows = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_unique_scans_v54")} FROM classroom_qr_unique_scans_v54 WHERE code = ? ORDER BY first_scanned_at_ms ASC`).all(code) as any[];
+  const subRows = stmt(sqlite, `SELECT ${selectColsV605(sqlite, "classroom_qr_submissions_v54")} FROM classroom_qr_submissions_v54 WHERE code = ? ORDER BY total_score DESC, submitted_at_ms ASC`).all(code) as any[];
   const bpCountRow = stmt(sqlite, "SELECT COUNT(*) AS cnt FROM student_sheet_backpack_v54 WHERE code = ? AND is_permanent = 1").get(code);
   const submittedDevices = new Set<string>(), wrongFreq = new Map<number, number>();
   let watchedVideoStudents = 0, practicedTwinStudents = 0, scoreSum = 0, suspiciousCount = 0; const studentRoster = subRows.map((s) => {
@@ -327,7 +328,7 @@ export function exportTeacherClassroomGradebookXlsxV54(sqlite: RawSqliteV52, cod
     ["xl/worksheets/sheet2.xml", encUtf8(buildWorksheetXml(s2, [14, 12, 28, 12, 15, 54]))],])); }
 export function getOfficialBoGddtCleanPngBytesV54(): Uint8Array | null { if (cachedBoPngBytes !== undefined) return cachedBoPngBytes;
   for (const p of [path.resolve(process.cwd(), "server/assets/bo-gddt-2025-4so-clean.png"), path.resolve(__dirname, "../assets/bo-gddt-2025-4so-clean.png")]) {
-    try { if (fs.existsSync(p)) { cachedBoPngBytes = new Uint8Array(fs.readFileSync(p)); return cachedBoPngBytes; } } catch {} }
+    try { if (fs.existsSync(p)) { cachedBoPngBytes = new Uint8Array(fs.readFileSync(p)); return cachedBoPngBytes; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   cachedBoPngBytes = null; return null; }
 function getBoDataUri(): string | null { if (cachedBoDataUri !== undefined) return cachedBoDataUri; const b = getOfficialBoGddtCleanPngBytesV54();
   cachedBoDataUri = b ? `data:image/png;base64,${Buffer.from(b).toString("base64")}` : null; return cachedBoDataUri; }
@@ -389,7 +390,7 @@ function getOrBuildBankInvertedIndex(sqlite: RawSqliteV52): BankInvertedIndexV54
   const ctx = getCtx(sqlite); let maxId = 0;
   try { maxId = Number(stmt(sqlite, "SELECT id AS m FROM bank_questions ORDER BY id DESC LIMIT 1").get()?.m || 0); } catch { return null; }
   if (ctx.bankIndex && ctx.bankIndex.maxId === maxId) return ctx.bankIndex; const videoSet = new Set<number>(); if (tableExists(sqlite, "solution_videos")) {
-    try { for (const s of sqlite.prepare("SELECT DISTINCT bank_question_id FROM solution_videos").all() as any[]) videoSet.add(Number(s.bank_question_id)); } catch {}
+    try { for (const s of sqlite.prepare("SELECT DISTINCT bank_question_id FROM solution_videos").all() as any[]) videoSet.add(Number(s.bank_question_id)); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
   const rows = sqlite.prepare("SELECT id, lesson, prompt_tex FROM bank_questions ORDER BY id DESC LIMIT 50000").all() as any[];
   const docs: IndexedBankDocV54[] = [], postings = new Map<string, number[]>(), fingerprints = new Set<string>(); for (let i = 0; i < rows.length; i++) {
@@ -402,7 +403,7 @@ function getOrBuildBankInvertedIndex(sqlite: RawSqliteV52): BankInvertedIndexV54
   return ctx.bankIndex; }
 function getVaultFingerprintsSet(sqlite: RawSqliteV52): Set<string> { const ctx = getCtx(sqlite); if (ctx.vaultFps) return ctx.vaultFps;
   const set = new Set<string>();
-  try { for (const r of stmt(sqlite, "SELECT fingerprint FROM teacher_embargo_fingerprints_v54").all() as any[]) set.add(String(r.fingerprint)); } catch {}
+  try { for (const r of stmt(sqlite, "SELECT fingerprint FROM teacher_embargo_fingerprints_v54").all() as any[]) set.add(String(r.fingerprint)); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   ctx.vaultFps = set; return set; }
 export function contributeTeacherExamToEmbargoVaultV54(sqlite: RawSqliteV52, input: {
     ownerTeacherId: string; vaultMode: TeacherVaultModeV54; subjectCode?: string; gradeLabel?: string; examTitle: string; embargoUntilIso?: string;
@@ -423,7 +424,7 @@ export function contributeTeacherExamToEmbargoVaultV54(sqlite: RawSqliteV52, inp
       .run(vaultCode, ownerTeacherId, vaultMode, String(input.subjectCode || "TOAN").toUpperCase(), String(input.gradeLabel || "Lớp 12"), String(input.examTitle || "Đề đóng góp của Giáo viên").slice(0, 180), embargoUntilIso, validQuestions.length, uniqueNewCount, duplicateSkippedCount, rewardedCredits, JSON.stringify(validQuestions), nowMs);
     sqlite.exec("COMMIT"); return { ok: true as const, vaultCode, vaultMode, embargoUntilIso, neverSharedToPublicBank: vaultMode === "PRIVATE_VAULT",
       totalValidQuestions: validQuestions.length, uniqueNewCount, duplicateSkippedCount, rewardedFreeShuffleCredits: rewardedCredits, };
-  } catch (e) { try { sqlite.exec("ROLLBACK"); } catch {} throw e; } }
+  } catch (e) { try { sqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); } throw e; } }
 export function inquireStudentQuestionAndDistillRadarV54(sqlite: RawSqliteV52,
   input: { promptText: string; gradeLabel?: string; subjectCode?: string; deviceSessionId?: string },) { getCtx(sqlite);
   const nowMs = Date.now(), promptText = String(input.promptText ?? "").trim();

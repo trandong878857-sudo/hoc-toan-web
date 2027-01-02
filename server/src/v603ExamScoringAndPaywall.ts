@@ -1,6 +1,46 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHash } from "node:crypto";
 import { reconcileAndCollectEnrolledCourseIdsV432 } from "./classroomV4Service";
 import { ensureVsat20ExamsAndPackSeededDb } from "./vsat20ExamsSeedV604";
+import { ensureVact20ExamsAndPackSeededDb } from "./vact20ExamsSeedV605";
+
+const LEADING_OPT_LETTER_V605_RE = /^\s*(?:\*\*\s*[A-Da-d]\s*[.)]\s*\*\*|\$\s*[A-Da-d]\s*[.)]\s*\$|\\textbf\{\s*[A-Da-d]\s*[.)]?\s*\}\s*[.)]?|[A-Da-d]\s*[.)])\s*/;
+export function normalizeLatexExplanationAndTikzV605(rawTex: string): string {
+  if (!rawTex || (!rawTex.includes("\\begin{tikzpicture}") && !rawTex.includes("\\begin{itemize}") && !rawTex.includes("\\begin{enumerate}") && !rawTex.includes("\\begin{center}"))) {
+    return rawTex;
+  }
+  let out = rawTex
+    .replace(/\\begin\{center\}\s*(\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\})\s*\\end\{center\}/g, "$1")
+    .replace(/(?:@@TIKZ@@\s*)?(\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\})(?:\s*@@(?:\/TIKZ|END_TIKZ)@@)?/g, "@@TIKZ@@\n$1\n@@/TIKZ@@")
+    .replace(/\\begin\{center\}/g, "\n")
+    .replace(/\\end\{center\}/g, "\n")
+    .replace(/\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?/g, "\n")
+    .replace(/\\end\{(?:itemize|enumerate)\}/g, "\n")
+    .replace(/\\item\b\s*/g, "\n• ");
+  out = out.replace(/\\textbf\{([^{}]+)\}/g, "**$1**");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function scrubOptionLetterPrefixesJsonV605(optionsJson: string): { changed: boolean; json: string } {
+  if (!optionsJson || optionsJson === "[]") return { changed: false, json: optionsJson };
+  try {
+    const arr = safeParseJsonV605(optionsJson);
+    if (!Array.isArray(arr) || arr.length === 0) return { changed: false, json: optionsJson };
+    let changed = false;
+    const cleaned = arr.map((item) => {
+      if (typeof item !== "string") return item;
+      const next = item.replace(LEADING_OPT_LETTER_V605_RE, "").trim();
+      if (next && next !== item) {
+        changed = true;
+        return next;
+      }
+      return item;
+    });
+    return changed ? { changed: true, json: JSON.stringify(cleaned) } : { changed: false, json: optionsJson };
+  } catch {
+    return { changed: false, json: optionsJson };
+  }
+}
 
 export type SpecializedExamFlavorV603 = "hsca" | "dsat" | "vact" | "vsat" | "moet";
 
@@ -492,7 +532,7 @@ export function findFreeSampleExamIdForFlavorV604(
       ).get();
       return r?.id ? Number(r.id) : null;
     }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return null;
 }
 
@@ -598,7 +638,7 @@ function hasStudentActiveCourseAccessV603(
         }
       }
     }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
 
   if (hasTableV603(db, "student_entitlements")) {
     const nowMs = Date.now();
@@ -619,7 +659,7 @@ function hasStudentActiveCourseAccessV603(
           "SELECT 1 AS ok FROM student_entitlements WHERE student_id = ? AND status = 'active' AND expires_at_ms > ? AND scope_id = ? LIMIT 1",
         ).get(studentId, nowMs, sc);
         if (ent) return true;
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
 
@@ -641,7 +681,7 @@ function hasStudentActiveCourseAccessV603(
           const tsMs = rawTs > 0 && rawTs < 1e12 ? rawTs * 1000 : rawTs;
           if (!tsMs || Date.now() - tsMs <= 7 * 86_400_000) return true;
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
   return false;
@@ -906,7 +946,7 @@ export function checkCommercialSolutionVideoLockedV603(
           return { locked: false, requiredFlavor: flavor, badgeLabel: "🎁 Xem thử Đề 01" };
         }
       }
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
 
   // Tìm các khóa gói đề tương ứng
@@ -927,7 +967,7 @@ export function checkCommercialSolutionVideoLockedV603(
             return { locked: false, requiredFlavor: flavor, badgeLabel: "🎓 Đã mở gói đề" };
           }
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
 
@@ -984,19 +1024,31 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
   clearedSharedGuestPreviewRows: number;
   scrubbedJargonRows: number;
   seededVsatExams?: number;
+  seededVactExams?: number;
+  normalizedExamQuestionRows?: number;
 } {
   const db = extractRawSqliteV603(dbOrRaw);
   let disabledLeakedShareLinks = 0;
   let clearedSharedGuestPreviewRows = 0;
   let scrubbedJargonRows = 0;
   let seededVsatExams = 0;
+  let seededVactExams = 0;
+  let normalizedExamQuestionRows = 0;
   if (!db) {
-    return { disabledLeakedShareLinks, clearedSharedGuestPreviewRows, scrubbedJargonRows, seededVsatExams };
+    return { disabledLeakedShareLinks, clearedSharedGuestPreviewRows, scrubbedJargonRows, seededVsatExams, seededVactExams, normalizedExamQuestionRows };
   }
   try {
     const vsatRes = ensureVsat20ExamsAndPackSeededDb(db);
     seededVsatExams = vsatRes.seededExams;
-  } catch {}
+  } catch (err) {
+    console.warn("[v605-boot] seed VSAT warning:", err);
+  }
+  try {
+    const vactRes = ensureVact20ExamsAndPackSeededDb(db);
+    seededVactExams = vactRes.seededExams;
+  } catch (err) {
+    console.warn("[v605-boot] seed VACT warning:", err);
+  }
 
   // 1) Xóa bản ghi tiến độ dùng chung guest:preview (DRIVE-08)
   if (hasTableV603(db, "student_lesson_step_progress")) {
@@ -1006,7 +1058,7 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
         "DELETE FROM student_lesson_step_progress WHERE student_key = 'guest:preview'",
       ).run();
       clearedSharedGuestPreviewRows = Number(info?.changes ?? 0);
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
 
   // 2) Chuẩn hóa is_free_preview trên course_exam_items & thu hồi self-service share links rò rỉ (EXAM-04, EXAM-09, DRIVE-16)
@@ -1024,7 +1076,7 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
            END
            WHERE library_exam_id IS NOT NULL`,
         ).run();
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
 
@@ -1052,7 +1104,7 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
             disabledLeakedShareLinks += 1;
           }
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
 
@@ -1074,7 +1126,7 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
           scrubbedJargonRows += 1;
         }
       }
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
 
   if (hasTableV603(db, "course_v4_meta")) {
@@ -1090,7 +1142,7 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
             scrubbedJargonRows += 1;
           }
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }
   }
 
@@ -1105,8 +1157,47 @@ export function runV603BootDataHygieneDb(dbOrRaw: unknown): {
           scrubbedJargonRows += 1;
         }
       }
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
 
-  return { disabledLeakedShareLinks, clearedSharedGuestPreviewRows, scrubbedJargonRows };
+  // 4) Chuẩn hóa @@TIKZ@@, \begin{itemize} trong HSCA/Library questions & gỡ tiền tố 'A. ' trong options_json (UNF-004, UNF-011)
+  const lqColsV605 = hasTableV603(db, "library_exam_questions") ? getTableColsV603(db, "library_exam_questions") : new Set<string>();
+  if (lqColsV605.has("prompt_tex") && lqColsV605.has("explanation_tex") && lqColsV605.has("options_json")) {
+    try {
+      const qRows = sqlPrepare(
+        db,
+        `SELECT id, prompt_tex, explanation_tex, shared_stem_tex, options_json
+         FROM library_exam_questions
+         WHERE prompt_tex LIKE '%tikzpicture%' OR prompt_tex LIKE '%itemize%' OR prompt_tex LIKE '%enumerate%'
+            OR explanation_tex LIKE '%tikzpicture%' OR explanation_tex LIKE '%itemize%' OR explanation_tex LIKE '%enumerate%'
+            OR shared_stem_tex LIKE '%tikzpicture%' OR shared_stem_tex LIKE '%itemize%'
+            OR options_json LIKE '%"A.%' OR options_json LIKE '%"B.%' OR options_json LIKE '%textbf{A%'`,
+      ).all() as Array<{ id: number; prompt_tex: string; explanation_tex: string; shared_stem_tex: string; options_json: string }>;
+      const updStmt = sqlPrepare(
+        db,
+        `UPDATE library_exam_questions
+         SET prompt_tex = ?, explanation_tex = ?, shared_stem_tex = ?, options_json = ?
+         WHERE id = ?`,
+      );
+      for (const qr of qRows) {
+        const nextPrompt = normalizeLatexExplanationAndTikzV605(String(qr.prompt_tex ?? ""));
+        const nextExpl = normalizeLatexExplanationAndTikzV605(String(qr.explanation_tex ?? ""));
+        const nextStem = normalizeLatexExplanationAndTikzV605(String(qr.shared_stem_tex ?? ""));
+        const optClean = scrubOptionLetterPrefixesJsonV605(String(qr.options_json ?? "[]"));
+        if (
+          nextPrompt !== String(qr.prompt_tex ?? "") ||
+          nextExpl !== String(qr.explanation_tex ?? "") ||
+          nextStem !== String(qr.shared_stem_tex ?? "") ||
+          optClean.changed
+        ) {
+          updStmt.run(nextPrompt, nextExpl, nextStem, optClean.json, Number(qr.id));
+          normalizedExamQuestionRows += 1;
+        }
+      }
+    } catch (err) {
+      console.warn("[v605-boot] normalize library_exam_questions warning:", err);
+    }
+  }
+
+  return { disabledLeakedShareLinks, clearedSharedGuestPreviewRows, scrubbedJargonRows, seededVsatExams, seededVactExams, normalizedExamQuestionRows };
 }

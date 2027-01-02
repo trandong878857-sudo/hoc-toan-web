@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm";
 import { checkCommercialSolutionVideoLockedV603 } from "./v603ExamScoringAndPaywall"; import { memoizeAsyncByDbGenV60, memoizeByDbGenV60 } from "./systemTurboKernelV60";
 function viewerCacheScopeV60(v: VideoCatalogViewerContext): string {
@@ -234,7 +235,7 @@ function loadScopedCatalogEntriesUncachedV60(db: unknown, viewer: VideoCatalogVi
           canEdit: false, createdAtMs, sortOrder: Number(r.position ?? 0), clipCount: 1,
           searchFolded: stripDiacriticsLower(`${r.title} ${summaryTrim} ${r.course_title} ${gradeLabelOf(grade)}`), watched: false, completed: false,
           saved: false, liked: false, }); } } }
-  if (hasTable(db, "casio_skills")) { try { ensureCasioSkillsSchema(db); } catch {}
+  if (hasTable(db, "casio_skills")) { try { ensureCasioSkillsSchema(db); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const casioSettings = getStudentPlusSettings(db); const casioPlusStatus = viewer.studentId ? getStudentPlusStatus(db, viewer.studentId) : null;
     const casioViewerRole: CasioViewerRole = viewer.isOwner ? "owner"
       : viewer.teacherId ? "teacher"
@@ -243,15 +244,15 @@ function loadScopedCatalogEntriesUncachedV60(db: unknown, viewer: VideoCatalogVi
           : "guest"; const enforceCasioPlus = Boolean(casioSettings.billingEnabled && casioSettings.lockAdvancedCasio);
     const unlockedCasioToday = new Set<string>((casioPlusStatus?.quotasToday.unlockedCasioSkillCodes ?? []).map((c: string) => c.toUpperCase()),);
     const activeWhere = viewer.isOwner ? "" : "WHERE COALESCE(is_active, 1) != 0"; const cRows = dbAll<Record<string, unknown>>(db,
-      sql.raw(`SELECT * FROM casio_skills ${activeWhere} ORDER BY COALESCE(sort_order, 0) ASC, id ASC`),); const linkedIds = [...new Set(cRows
+      sql.raw(`SELECT ${selectColsV605(db, "casio_skills")} FROM casio_skills ${activeWhere} ORDER BY COALESCE(sort_order, 0) ASC, id ASC`),); const linkedIds = [...new Set(cRows
           .map((r) => Number(r.video_id ?? 0)) .filter((id) => Number.isFinite(id) && id > 0),),];
     const linkedRawUrlById = new Map<number, { blobKey: string | null; videoUrl: string | null }>(); if (linkedIds.length && hasTable(db, "solution_videos")) {
       const lRows = dbAll<{ id: number; video_blob_key: string | null; video_url: string | null }>(db, sql.raw(
           `SELECT id, video_blob_key, video_url FROM solution_videos WHERE id IN (${linkedIds.map((x) => Math.trunc(x)).join(",")})`,),);
       for (const lr of lRows) { linkedRawUrlById.set(Number(lr.id), { blobKey: lr.video_blob_key, videoUrl: lr.video_url }); } }
     for (const row of cRows) { let calcObj: Record<string, { videoUrl?: unknown; stepsTex?: unknown; keys?: unknown } | null> = {}; try {
-        const parsed: unknown = row.calculators_json ? JSON.parse(String(row.calculators_json)) : null;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { calcObj = parsed as typeof calcObj; } } catch {}
+        const parsed: unknown = row.calculators_json ? safeParseJsonV605(String(row.calculators_json)) : null;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { calcObj = parsed as typeof calcObj; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       const v580Raw = typeof calcObj.fx580vnx?.videoUrl === "string" ? calcObj.fx580vnx.videoUrl.trim() : "";
       const v880Raw = typeof calcObj.fx880btg?.videoUrl === "string" ? calcObj.fx880btg.videoUrl.trim() : "";
       const directRowUrl = String(row.video_url ?? "").trim(); const linkedInfo = row.video_id ? linkedRawUrlById.get(Number(row.video_id)) : undefined;
@@ -328,7 +329,7 @@ function sortEntries(entries: LightweightCatalogEntry[], sortBy: VideoCatalogSor
         const lDiff = (a.lessonId ?? 999_999) - (b.lessonId ?? 999_999); if (lDiff !== 0) return lDiff; const sDiff = a.sortOrder - b.sortOrder;
         return sDiff !== 0 ? sDiff : a.id - b.id; }
       case "newest": default: { const d = b.createdAtMs - a.createdAtMs; return d !== 0 ? d : b.id - a.id; } } }); return arr; }
-function parseKeysArr(raw: unknown): string[] { try { const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw; return Array.isArray(parsed)
+function parseKeysArr(raw: unknown): string[] { try { const parsed: unknown = typeof raw === "string" ? safeParseJsonV605(raw) : raw; return Array.isArray(parsed)
       ? parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
       : []; } catch { return []; } }
 export async function queryVideoCatalogDb(db: unknown, viewer: VideoCatalogViewerContext, args: VideoCatalogFilterArgs,): Promise<VideoCatalogQueryResponse> {
@@ -357,8 +358,8 @@ async function queryVideoCatalogDbUncachedV60(db: unknown, viewer: VideoCatalogV
         video580Url = e.locked ? null : signCasioUrlForPage(viewer.blobs, e.rawVideo580Url, e.casioAccessTier);
         video880Url = e.locked ? null : signCasioUrlForPage(viewer.blobs, e.rawVideo880Url, e.casioAccessTier); streamUrl = video580Url || video880Url;
         const row = e.casioRowRef ?? {}; let calcObj: Record<string, { stepsTex?: unknown; keys?: unknown } | null> = {}; try {
-          const parsed: unknown = row.calculators_json ? JSON.parse(String(row.calculators_json)) : null;
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { calcObj = parsed as typeof calcObj; } } catch {}
+          const parsed: unknown = row.calculators_json ? safeParseJsonV605(String(row.calculators_json)) : null;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { calcObj = parsed as typeof calcObj; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
         topic = String(row.topic ?? "") || (e.grade !== "unassigned" ? `Toán ${e.grade}` : "Bấm máy Casio");
         badge = String(row.badge ?? "") || (e.lessonTitle ?? ""); promptTex = String(row.prompt_tex ?? "").slice(0, 600); if (!e.locked) {
           expectedTex = String(row.expected_tex ?? "").slice(0, 400); tipTex = String(row.tip_tex ?? "").slice(0, 400); steps580Tex =

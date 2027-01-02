@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; export type VideoFeedSqliteDb = { run: (query: ReturnType<typeof sql.raw>) => unknown;
   all: <T = Record<string, unknown>>(query: ReturnType<typeof sql.raw>) => T[]; }; const ensuredDbs = new WeakSet<object>();
 export function ensureVideoFeedSchema(db: VideoFeedSqliteDb): void { if (ensuredDbs.has(db as unknown as object)) return; try { db.run(sql.raw(`
@@ -34,7 +35,7 @@ export function ensureVideoFeedSchema(db: VideoFeedSqliteDb): void { if (ensured
     `)); db.run(sql.raw(`
       CREATE INDEX IF NOT EXISTS student_feed_video_marks_target_idx
       ON student_feed_video_marks (target_kind, target_id, liked)
-    `)); ensuredDbs.add(db as unknown as object); } catch { } }
+    `)); ensuredDbs.add(db as unknown as object); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function normalizeFeedText(raw: string): string { return String(raw ?? "") .normalize("NFD") .replace(/[\u0300-\u036f]/g, "") .replace(/đ/g, "d")
     .replace(/Đ/g, "d") .toLowerCase(); }
 export interface VideoFeedRankingContext { studentGrade: "10" | "11" | "12"; focusChapters: Set<number>; examScopeChapters: Set<number>;
@@ -80,10 +81,10 @@ export function countUnifiedPublicVideosDb(db: unknown): { publicSolutionVideos:
   let casioCardCount = 0; let casioTwinBothCount = 0; let casioCnt = 0; if (hasTbl("casio_skills")) { const cCols = tableCols("casio_skills");
     const activeFilter = cCols.has("is_active") ? sql`WHERE COALESCE(is_active, 1) != 0` : sql``; const cRows = allFn<{ calculators_json?: string | null;
       video_id?: number | null; video_url?: string | null; }>(sql`SELECT calculators_json, video_id, video_url FROM casio_skills ${activeFilter}`) ?? [];
-    for (const r of cRows) { let has580 = false; let has880 = false; try { const parsed: unknown = r.calculators_json ? JSON.parse(r.calculators_json) : null;
+    for (const r of cRows) { let has580 = false; let has880 = false; try { const parsed: unknown = r.calculators_json ? safeParseJsonV605(r.calculators_json) : null;
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { const obj = parsed as Record<string, { videoUrl?: unknown } | null>;
           if (typeof obj.fx580vnx?.videoUrl === "string" && obj.fx580vnx.videoUrl.trim()) has580 = true;
-          if (typeof obj.fx880btg?.videoUrl === "string" && obj.fx880btg.videoUrl.trim()) has880 = true; } } catch {}
+          if (typeof obj.fx880btg?.videoUrl === "string" && obj.fx880btg.videoUrl.trim()) has880 = true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       const directUrl = String(r.video_url ?? "").trim();
       const linkedValid = r.video_id !== null && r.video_id !== undefined && validSolIds.has(Number(r.video_id));
       if (!has580 && (directUrl.length > 0 || linkedValid)) has580 = true; if (has580 || has880) casioCardCount += 1;

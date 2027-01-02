@@ -332,7 +332,7 @@ describe("V6.0.3 Web & V6.0.2 Mobile — 55-Bug Comprehensive Audit Verification
     expect(mobVideos).toContain("Phóng rõ chữ");
     const mobAccount = fs.readFileSync(path.join(MOBILE_ROOT, "src/components/StudentAccountScreen.tsx"), "utf8");
     expect(mobAccount).toContain("predictSchoolUpcomingExam");
-    expect(mobAccount).toMatch(/v6\.0\.[23]/);
+    expect(mobAccount).toMatch(/v6\.0\.[234]/);
     const webPrintCss = fs.readFileSync(path.join(WEB_ROOT, "client/src/lesson-study-player.css"), "utf8");
     expect(webPrintCss).toContain("@media print");
     const webCalc = fs.readFileSync(path.join(WEB_ROOT, "client/src/SatZeroCostGraphingCalc.tsx"), "utf8");

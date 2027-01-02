@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 export type RawSqliteV52 = { exec: (sql: string) => unknown; prepare: (sql: string) => { get: (...args: any[]) => any; all: (...args: any[]) => any[]; run: (...args: any[]) => any }; query?: (sql: string) => any };
 import { signDriveMp4StreamUrlV51, signSolutionVideoStreamUrl } from "./commercialShowroomService";
 import { synthesizeVerifiedMathTwinV51 } from "./v51ExperienceRemediation";
@@ -28,7 +29,7 @@ function v52InvertedSearchV60(sqlite: RawSqliteV52, buildBqWhere: () => string, 
       const words = new Set(`${promptLower} ${lessonLower} ${titleLower} ${trackLower}`.split(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+/).filter((w) => w.length >= 2));
       for (const w of words) { let bucket = tokenMap.get(w); if (!bucket) { bucket = []; tokenMap.set(w, bucket); }
         bucket.push(idx); } }
-    totalIndexed = seenBq.size; } catch {}
+    totalIndexed = seenBq.size; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const built = { gen, totalIndexed, rows, tokenMap }; v52InvertedCacheV60.set(sqlite as object, built); return built; }
 const QUESTIONS_PER_SITEMAP_SHARD = 1000; const SITEMAP_V52_TTL_MS = 60 * 60 * 1000; const v52EnsuredDbs = new WeakSet<object>();
 const v52SitemapShardCache = new Map<string, { xml: string; expiresAt: number }>(); export function clearV52SitemapCache(): void { v52SitemapShardCache.clear();
@@ -66,7 +67,7 @@ export function ensureV52GrowthSchema(sqlite: RawSqliteV52): void { if (!sqlite 
         CREATE INDEX IF NOT EXISTS idx_sv_public_bq_v52
         ON solution_videos(bank_question_id, visibility);
       `); }
-    v52EnsuredDbs.add(sqlite as object); } catch { } }
+    v52EnsuredDbs.add(sqlite as object); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function stripTexToPlainVietnameseV52(tex: string, maxLen = 180): string { const clean = scrubPedagogicalBansV52(tex)
     .replace(/@@TIKZ@@[\s\S]*?(?:@@END_TIKZ@@|@@\/TIKZ@@|\\end\{tikzpicture\})/gi, " [Hình vẽ trực quan] ")
     .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, " [Đồ thị minh họa] ") .replace(/\$\$/g, " ") .replace(/\$/g, " ")
@@ -111,8 +112,8 @@ export function resolveSignedPublicVideoUrlV52(sv: { id?: unknown; video_url?: u
         return `/media/${cleanKey.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`; } } }
   return rawUrl; }
 function parseOptionsJsonSafe(raw: unknown): string[] { if (Array.isArray(raw)) return raw.map((x) => scrubPedagogicalBansV52(String(x ?? "")));
-  if (typeof raw !== "string" || !raw.trim()) return []; try { const parsed = JSON.parse(raw); if (Array.isArray(parsed)) {
-      return parsed.map((x) => scrubPedagogicalBansV52(String(x ?? ""))); } } catch {}
+  if (typeof raw !== "string" || !raw.trim()) return []; try { const parsed = safeParseJsonV605(raw); if (Array.isArray(parsed)) {
+      return parsed.map((x) => scrubPedagogicalBansV52(String(x ?? ""))); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return []; }
 function inferRecommendedCourseMetaV52(sqlite: RawSqliteV52, grade: string, lesson: string, tags: string, track: string,
 ): { targetKey: "tn" | "vact" | "hsca" | "sat" | "sgk"; courseId: number | null; courseTitle: string; tripwireCourseId: number | null } {
@@ -132,7 +133,7 @@ function inferRecommendedCourseMetaV52(sqlite: RawSqliteV52, grade: string, less
         } else if (targetKey === "sgk" && hay.includes("11") && tl.includes("toán 11")) { courseId = Number(r.id); courseTitle = t;
         } else if (targetKey === "sgk" && hay.includes("10") && tl.includes("toán 10")) { courseId = Number(r.id); courseTitle = t;
         } else if (targetKey === "tn" && (tl.includes("tốt nghiệp") || tl.includes("thpt"))) { courseId = Number(r.id); courseTitle = t; } }
-      if (!courseId && rows[0]) { courseId = Number(rows[0].id); courseTitle = String(rows[0].title ?? courseTitle); } } catch {} }
+      if (!courseId && rows[0]) { courseId = Number(rows[0].id); courseTitle = String(rows[0].title ?? courseTitle); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { targetKey, courseId, courseTitle, tripwireCourseId }; }
 export function countApprovedVideoQuestionsV52(sqlite: RawSqliteV52): number {
   if (!tableExistsSqlite(sqlite, "bank_questions") || !tableExistsSqlite(sqlite, "solution_videos")) { return 0; }
@@ -207,7 +208,7 @@ function getPublicQuestionVideoDetailUncachedV52(sqlite: RawSqliteV52, rawSlug: 
       const correctIndex = idxMap[ansRaw] ?? 0; twinChallenge = { promptTex: scrubPedagogicalBansV52(synth.promptTex), options: twinOpts,
         questionType: String(row.question_type ?? "multiple_choice"), correctIndex, answerTex: String(synth.answerTex ?? "A"),
         explanationTex: scrubPedagogicalBansV52(String(synth.explanationTex || "Áp dụng đúng phương pháp trong video bài giảng trên với bộ số mới."),), }; }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   let relatedQuestions: PublicQuestionSeoPayloadV52["relatedQuestions"] = []; if (tableExistsSqlite(sqlite, "solution_videos")) { try {
       const svWhere = buildPublicSolutionVideoWhereSqlV52(sqlite, "sv"); const relRows = sqlite .prepare(`SELECT bq.id, bq.grade, bq.lesson, bq.prompt_tex
            FROM bank_questions bq
@@ -218,7 +219,7 @@ function getPublicQuestionVideoDetailUncachedV52(sqlite: RawSqliteV52, rawSlug: 
            LIMIT 4`,) .all(qid, row.lesson); relatedQuestions = relRows.map((rr: any) => { const rid = Number(rr.id);
         const rSlug = buildPublicQuestionSeoSlugV52(rid, String(rr.lesson ?? ""), String(rr.prompt_tex ?? "")); return { questionId: rid, slug: rSlug,
           path: `/cau-hoi/${rSlug}`, grade: String(rr.grade ?? grade), lesson: scrubPedagogicalBansV52(String(rr.lesson ?? lesson)),
-          plainPreview: stripTexToPlainVietnameseV52(String(rr.prompt_tex ?? ""), 115), hasVideo: true, }; }); } catch {} }
+          plainPreview: stripTexToPlainVietnameseV52(String(rr.prompt_tex ?? ""), 115), hasVideo: true, }; }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const explanationFull = scrubPedagogicalBansV52(String(row.explanation_tex ?? "")); const explanationSummaryTex =
     explanationFull.length > 420 ? `${explanationFull.slice(0, 415).trim()}…` : explanationFull; const recommendedCourse = inferRecommendedCourseMetaV52(
     sqlite, grade, lesson, String(row.tags ?? ""), video?.track ?? "",); return { found: true, questionId: qid, canonicalSlug, canonicalPath, grade, lesson,
@@ -401,7 +402,7 @@ export function createClassmateDuelV52(sqlite: RawSqliteV52, input: { senderName
              GROUP BY bq.id
              ORDER BY (CASE WHEN sv_id IS NOT NULL THEN 1 ELSE 0 END) DESC, bq.id DESC
              LIMIT 10`,) .all(); for (const m of more) { if (pickedRows.length >= 3) break; if (!usedIds.has(Number(m.id))) { pickedRows.push(m);
-            usedIds.add(Number(m.id)); } } } } catch {} }
+            usedIds.add(Number(m.id)); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const storedQuestions: StoredDuelQuestionV52[] = pickedRows.length >= 3 ? pickedRows.slice(0, 3).map((r, idx) => { const qid = Number(r.id);
           const opts = parseOptionsJsonSafe(r.options_json).slice(0, 4); while (opts.length < 4) opts.push(`Phương án ${["A", "B", "C", "D"][opts.length]}`);
           const promptTex = scrubPedagogicalBansV52(String(r.prompt_tex ?? "")); const lesson = scrubPedagogicalBansV52(String(r.lesson ?? topicTitle));
@@ -414,14 +415,14 @@ export function createClassmateDuelV52(sqlite: RawSqliteV52, input: { senderName
           code, sender_name, topic_title, grade_label, target_course_key,
           sender_score, sender_total, sender_time_sec, questions_json, plays_count, created_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?, 3, ?, ?, 0, ?)`,) .run(code, senderName, topicTitle, gradeLabel, rec.targetKey, senderScore, senderTimeSec,
-        JSON.stringify(storedQuestions), Date.now(),); } catch {}
+        JSON.stringify(storedQuestions), Date.now(),); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const duelPath = `/thach-dau/${code}`; const duelUrl = `${base}${duelPath}`;
   const zaloShareText = `⚡ Thách đấu Toán 3 câu tốc độ (${topicTitle})! Mình vừa giải đúng ${senderScore}/3 câu trong ${senderTimeSec} giây trên Học Gì Học Đi. Cậu bấm vào làm thử không cần tải app xem có vượt mình không nhé: ${duelUrl}`;
   return { ok: true, code, duelPath, duelUrl, topicTitle, gradeLabel, senderName, senderScore, senderTotal: 3, senderTimeSec, zaloShareText, }; }
 export function getClassmateDuelPublicV52(sqlite: RawSqliteV52, rawCode: string) { ensureV52GrowthSchema(sqlite);
   const code = String(rawCode ?? "").trim().toUpperCase(); if (!/^TD[A-Z0-9]{3,10}$/.test(code)) return null; try {
-    const row = sqlite.prepare("SELECT * FROM classmate_duels_v52 WHERE code = ? LIMIT 1").get(code); if (!row) return null;
-    const stored = JSON.parse(String(row.questions_json || "[]")) as StoredDuelQuestionV52[]; return { ok: true as const, code: String(row.code),
+    const row = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "classmate_duels_v52")} FROM classmate_duels_v52 WHERE code = ? LIMIT 1`).get(code); if (!row) return null;
+    const stored = safeParseJsonV605(String(row.questions_json || "[]")) as StoredDuelQuestionV52[]; return { ok: true as const, code: String(row.code),
       senderName: String(row.sender_name), topicTitle: String(row.topic_title), gradeLabel: String(row.grade_label),
       targetCourseKey: String(row.target_course_key || "tn"), senderScore: Number(row.sender_score ?? 3), senderTotal: Number(row.sender_total ?? 3),
       senderTimeSec: Number(row.sender_time_sec ?? 48), playsCount: Number(row.plays_count ?? 0), questions: stored.map((q) => ({ slot: q.slot,
@@ -430,15 +431,15 @@ export function getClassmateDuelPublicV52(sqlite: RawSqliteV52, rawCode: string)
 export function submitClassmateDuelV52(sqlite: RawSqliteV52, rawCode: string,
   input: { answers?: Record<string, string>; elapsedSec?: number; playerName?: string; viewerTag?: string },) { ensureV52GrowthSchema(sqlite);
   const code = String(rawCode ?? "").trim().toUpperCase(); if (!/^TD[A-Z0-9]{3,10}$/.test(code)) return null; let row: any = null; try {
-    row = sqlite.prepare("SELECT * FROM classmate_duels_v52 WHERE code = ? LIMIT 1").get(code); } catch { row = null; }
-  if (!row) return null; const stored = JSON.parse(String(row.questions_json || "[]")) as StoredDuelQuestionV52[]; const answers = input.answers ?? {};
+    row = sqlite.prepare(`SELECT ${selectColsV605(sqlite, "classmate_duels_v52")} FROM classmate_duels_v52 WHERE code = ? LIMIT 1`).get(code); } catch { row = null; }
+  if (!row) return null; const stored = safeParseJsonV605(String(row.questions_json || "[]")) as StoredDuelQuestionV52[]; const answers = input.answers ?? {};
   const elapsedSec = Math.min(900, Math.max(3, Math.round(Number(input.elapsedSec ?? 45)))); const viewerTag = input.viewerTag || `guest:duel_${code}`;
   let score = 0; const graded = stored.map((q) => { const picked = String(answers[String(q.slot)] ?? "").trim().toUpperCase();
     const isCorrect = picked === q.correctLetter; if (isCorrect) score += 1; const streamUrl = resolveSignedPublicVideoUrlV52(
       { id: q.videoId, video_url: q.videoUrlRaw, video_blob_key: q.videoBlobKeyRaw }, viewerTag,); return { slot: q.slot, baseQuestionId: q.baseQuestionId,
       pickedLetter: picked || null, correctLetter: q.correctLetter, isCorrect, explanationTex: q.explanationTex, videoStreamUrl: streamUrl || null,
       seoPath: q.seoPath, }; }); try { sqlite.prepare("UPDATE classmate_duels_v52 SET plays_count = COALESCE(plays_count, 0) + 1 WHERE code = ?").run(code);
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const senderScore = Number(row.sender_score ?? 3); const senderTimeSec = Number(row.sender_time_sec ?? 48);
   const senderName = String(row.sender_name || "Bạn cùng lớp"); const won = score > senderScore || (score === senderScore && elapsedSec < senderTimeSec);
   const tied = score === senderScore && elapsedSec === senderTimeSec; const verdictTitle = won
