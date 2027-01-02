@@ -9,7 +9,7 @@ type QueueEntry = { card: PreExamFormulaDrillCard; isRetry: boolean; uid: string
   cardsOverride?: PreExamFormulaDrillCard[]; formulaGateMode?: ExamFormulaGateMode; sessionToken?: string; accessCode?: string;
   mode?: "pre-exam" | "self-practice"; embedded?: boolean; onComplete: () => void; onSkip?: () => void; }) { const drillQuery = useQuery({
     queryKey: ["pre-exam-formula-drill", token ?? "", sessionToken ?? "", accessCode ?? ""], queryFn: () => api.getPreExamFormulaDrill({ token,
-        sessionToken: sessionToken || undefined, accessCode: accessCode || undefined, limit: 6, }), enabled: Boolean(token) && !cardsOverride, retry: false,
+        sessionToken: sessionToken || undefined, accessCode: accessCode || undefined, limit: 3, }), enabled: Boolean(token) && !cardsOverride, retry: false,
     refetchOnWindowFocus: false, }); const [queue, setQueue] = useState<QueueEntry[]>([]); const [initialized, setInitialized] = useState(false);
   const [initialCount, setInitialCount] = useState(0); const [completedUnique, setCompletedUnique] = useState<string[]>([]);
   const [requeuedSlugs, setRequeuedSlugs] = useState<string[]>([]); const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -34,7 +34,7 @@ type QueueEntry = { card: PreExamFormulaDrillCard; isRetry: boolean; uid: string
           advanceNext(false); }, 550); } }, }); const handlePick = (optionTex: string) => { if (submitAnswer.isPending || feedback) return;
     setSelectedOption(optionTex); submitAnswer.mutate(optionTex); }; const cardClass = embedded ? "formula-gate-card formula-gate-card--embedded"
     : "exam-link-card formula-gate-card"; if (!cardsOverride && drillQuery.isPending) { return (<section className={cardClass}>
-        <div className="loading">Đang chọn 6 công thức sát đề…</div>
+        <div className="loading">Đang chọn 3 công thức SGK cốt lõi sát đề…</div>
       </section>); }
   if (!cardsOverride && drillQuery.error) { return (<section className={cardClass}>
         <h2>Khởi động công thức</h2>
@@ -61,13 +61,13 @@ type QueueEntry = { card: PreExamFormulaDrillCard; isRetry: boolean; uid: string
       <div className="formula-gate-head">
         <div className="formula-gate-progress">
           <b>
-            Khởi động công thức · Câu {progressStep}/{initialCount}
+            Khởi động 3 công thức SGK cốt lõi · Câu {progressStep}/{initialCount}
           </b>
           <span className={`formula-tier-badge ${tierInfo.className}`}>{tierInfo.label}</span>
           {isRetry ? <span className="formula-retry-pill">Hỏi lại</span> : null}
         </div>
-        {showSkip ? (<button type="button" className="text-button formula-skip-btn" onClick={onSkip}>
-            {mode === "pre-exam" ? "Bỏ qua, vào đề ngay →" : "Đóng ✕"}
+        {showSkip ? (<button type="button" className="secondary formula-skip-btn" style={{ fontWeight: 800 }} onClick={onSkip}>
+            {mode === "pre-exam" ? "Bỏ qua, vào làm đề ngay →" : "Đóng ✕"}
           </button>) : null}
       </div>
       <div className="formula-gate-bar" aria-hidden="true">

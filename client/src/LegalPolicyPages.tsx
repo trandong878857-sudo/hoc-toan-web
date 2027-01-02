@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react"; import type { PublicCompliance
   usePublicComplianceConfig, type LegalPolicySlug, } from "./LegalFooter"; import { formatActionError, toast } from "./Toast";
 export function parseLegalPolicySlug(pathname: string): LegalPolicySlug | null { const clean = pathname.replace(/\/+$/, "");
   if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") { return "bao-mat-du-lieu"; }
+  if (clean === "/lien-he") { return "giai-quyet-khieu-nai"; }
+  if (clean === "/chinh-sach/dieu-khoan") { return "dieu-khoan-giao-dich"; }
   const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean); if (!match) return null; const candidate = match[1]?.toLowerCase() ?? "";
   if (candidate === "bao-ve-du-lieu-ca-nhan" || candidate === "bao-mat-du-lieu") { return "bao-mat-du-lieu"; }
   const hit = LEGAL_POLICY_LINKS.find((item) => item.slug === candidate); return hit ? hit.slug : null; }

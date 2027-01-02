@@ -44,12 +44,13 @@ export function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"
       if (id && /^\d+$/.test(id)) return { kind: "iframe", url: `https://player.vimeo.com/video/${id}` };
     } } catch { }
   return { kind: "video", url: trimmed }; }
+function escHtmlV60(s: string): string { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 function FallbackMathRenderer({ tex }: { tex: string }) { const html = useMemo(() => { const w = typeof window !== "undefined" ? (window as any) : null;
-    if (!tex) return ""; if (w?.katex?.renderToString) { return String(tex) .replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => { try {
-            return w.katex.renderToString(expr, { displayMode: true, throwOnError: false }); } catch { return expr; } })
-        .replace(/\$([^$\n]+?)\$/g, (_, expr) => { try { return w.katex.renderToString(expr, { displayMode: false, throwOnError: false }); } catch {
-            return expr; } }); }
-    return ""; }, [tex]); if (html) { return <span className="tex-content" dangerouslySetInnerHTML={{ __html: html }} />; }
+    if (!tex || !w?.katex?.renderToString) return ""; const src = String(tex); const tokenRe = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+    let out = "", last = 0; for (const m of src.matchAll(tokenRe)) { const idx = m.index ?? 0; if (idx > last) out += escHtmlV60(src.slice(last, idx));
+      const isDisp = m[1] !== undefined, expr = (m[1] ?? m[2] ?? ""); try { out += w.katex.renderToString(expr, { displayMode: isDisp, throwOnError: false, trust: false });
+      } catch { out += escHtmlV60(expr); } last = idx + m[0].length; }
+    if (last < src.length) out += escHtmlV60(src.slice(last)); return out; }, [tex]); if (html) { return <span className="tex-content" dangerouslySetInnerHTML={{ __html: html }} />; }
   return <span className="tex-content" style={{ whiteSpace: "pre-wrap" }}>{tex}</span>; }
 export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, accessCode, sessionToken, ownerPreview, api = DEFAULT_API, renderMath,
   renderVideoStepTutor, onOpenQuickAsk, onRequestTierUpgrade, hideExternalUpgradeCta = false, onActiveLessonChange, onExitFocusMode,
@@ -66,7 +67,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
   const [errorMsg, setErrorMsg] = useState<string>(""); const requestSeqRef = useRef<number>(0); const loadedKeyRef = useRef<string>("");
   const desiredStepAfterFetchRef = useRef<1 | 2 | 3 | 4 | null>(null); const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null); const [currentSec, setCurrentSec] = useState<number>(0);
-  const [, setPlaybackRate] = useState<number>(1); const [showInlineFormulas, setShowInlineFormulas] = useState<boolean>(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1); const [showInlineFormulas, setShowInlineFormulas] = useState<boolean>(false);
   const [videoLoadError, setVideoLoadError] = useState<boolean>(false); const [videoRetryNonce, setVideoRetryNonce] = useState<number>(0);
   const [selectedRelatedVideoUrl, setSelectedRelatedVideoUrl] = useState<string | null>(null); const [diagModalOpenV5, setDiagModalOpenV5] = useState(false);
   const [diagModalModeV5, setDiagModalModeV5] = useState<"full" | "mini6">("full"); const autoPromptedDiagCoursesRef = useRef<Set<number>>(new Set());
@@ -81,7 +82,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
   const [hintOpenMap, setHintOpenMap] = useState<Record<number, boolean>>({}); const [exFeedbackMap, setExFeedbackMap] = useState<Record<number, any>>({});
   const [exSubmittingId, setExSubmittingId] = useState<number | null>(null);
   const [openSolutionVideoForId, setOpenSolutionVideoForId] = useState<number | null>(null);
-  const [casioDrawerOpen, setCasioDrawerOpen] = useState<boolean>(false); const [casioModel] = useState<"580" | "880">("580");
+  const [casioDrawerOpen, setCasioDrawerOpen] = useState<boolean>(false); const [casioModel, setCasioModel] = useState<"580" | "880">("580");
   const [twinMap, setTwinMap] = useState<Record<number, any>>({}); const [twinLoadingForId, setTwinLoadingForId] = useState<number | null>(null);
   const [twinFeedbackMap, setTwinFeedbackMap] = useState<Record<number, any>>({}); const selectStep = (nextStep: 1 | 2 | 3 | 4) => {
     desiredStepAfterFetchRef.current = null; setActiveStep(nextStep); }; const MathOut = (tex: string | null | undefined) => { const clean = String(tex ?? "");
@@ -637,7 +638,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                     </button>); })}
               </div>
             </div>) : null}
-          <nav className="lsp-compact-stepper" role="tablist" aria-label="4 bước học tập tuần tự" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <nav className="lsp-compact-stepper" role="tablist" aria-label="4 bước học tập tuần tự">
             <button
               type="button"
               role="tab"
@@ -646,10 +647,9 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
               className={`lsp-compact-step-btn${activeStep === 1 ? " is-active" : ""}${s1?.videoCompleted ? " is-done" : ""}`}
               onClick={() => selectStep(1)}
             >
-              <span>{s1?.videoCompleted ? "✓" : "1."}</span>
-              <span>Video Lý thuyết</span>
+              <span className="lsp-compact-step-num">{s1?.videoCompleted ? "✓" : "1"}</span>
+              <span className="lsp-compact-step-lbl">Video</span>
             </button>
-            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
             <button
               type="button"
               role="tab"
@@ -658,10 +658,9 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
               className={`lsp-compact-step-btn${activeStep === 2 ? " is-active" : ""}${s2?.passed ? " is-done" : ""}`}
               onClick={() => selectStep(2)}
             >
-              <span>{s2?.passed ? "✓" : "2."}</span>
-              <span>Khảo Lý thuyết</span>
+              <span className="lsp-compact-step-num">{s2?.passed ? "✓" : "2"}</span>
+              <span className="lsp-compact-step-lbl">Khảo LT</span>
             </button>
-            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
             <button
               type="button"
               role="tab"
@@ -671,12 +670,11 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                 s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7) ? " is-done" : "" }`}
               onClick={() => selectStep(3)}
             >
-              <span>
-                {s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7) ? "✓" : "3."}
+              <span className="lsp-compact-step-num">
+                {s3?.totalCount > 0 && s3.solvedCount >= Math.ceil(s3.totalCount * 0.7) ? "✓" : "3"}
               </span>
-              <span>Bài tập{s3?.totalCount ? ` (${s3.totalCount})` : ""}</span>
+              <span className="lsp-compact-step-lbl">Bài tập{s3?.totalCount ? ` (${s3.totalCount})` : ""}</span>
             </button>
-            <span aria-hidden="true" style={{ color: "#64748b", fontWeight: 900, fontSize: 12, flexShrink: 0 }}>→</span>
             <button
               type="button"
               role="tab"
@@ -685,8 +683,8 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
               className={`lsp-compact-step-btn${activeStep === 4 ? " is-active" : ""}${s4?.lessonCompleted ? " is-done" : ""}`}
               onClick={() => selectStep(4)}
             >
-              <span>{s4?.lessonCompleted ? "✓" : "4."}</span>
-              <span>Qua bài{hasAttemptedLesson ? ` · ${s4?.masteryPct ?? 0}%` : ""}</span>
+              <span className="lsp-compact-step-num">{s4?.lessonCompleted ? "✓" : "4"}</span>
+              <span className="lsp-compact-step-lbl">Qua bài{hasAttemptedLesson ? ` ${s4?.masteryPct ?? 0}%` : ""}</span>
             </button>
           </nav>
           {errorMsg ? <p className="error">{errorMsg}</p> : null}
@@ -708,7 +706,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                         src={ videoRetryNonce > 0 ? `${embedVideo.url}${embedVideo.url.includes("?") ? "&" : "?"}retry=${videoRetryNonce}`
                             : embedVideo.url }
                         onLoadedMetadata={() => { setVideoLoadError(false); const v = videoElRef.current;
-                          if (v && s1?.resumeSec > 5 && s1.resumeSec < (v.duration || 99999) - 10) { v.currentTime = s1.resumeSec; } }}
+                          if (v) { v.playbackRate = playbackRate; if (s1?.resumeSec > 5 && s1.resumeSec < (v.duration || 99999) - 10) { v.currentTime = s1.resumeSec; } } }}
                         onError={() => setVideoLoadError(true)}
                         onTimeUpdate={handleVideoTimeUpdate}
                       >
@@ -765,11 +763,17 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                       </button>); })}
                 </div>) : null}
               {embedVideo?.kind === "video" && (
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, padding: "2px 2px 0" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 6, fontSize: 12, padding: "2px 2px 0" }}>
                   <small style={{ color: "var(--lsp-muted)", fontWeight: 700 }}>
                     {s1?.videoCompleted ? "✓ Đã ghi nhận hoàn thành video bài giảng"
-                      : `Đã xem tối đa ${s1?.maxWatchedPct ?? 0}% (đạt 80% tự tích xanh · chỉnh tốc độ ngay trên khung video)`}
+                      : `Đã xem tối đa ${s1?.maxWatchedPct ?? 0}% (đạt 80% tự tích xanh)`}
                   </small>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
+                    {([0.75, 1, 1.25, 1.5, 2] as const).map((spd) => (
+                      <button key={spd} type="button" onClick={() => handleChangeSpeed(spd)} style={{ padding: "2px 7px", borderRadius: 999, fontSize: 11, fontWeight: 800, border: playbackRate === spd ? "1.5px solid #0b6b4f" : "1px solid #cbd5e1", background: playbackRate === spd ? "#ecfdf5" : "#fff", color: playbackRate === spd ? "#065f46" : "#475569", cursor: "pointer" }}>{spd}x</button>
+                    ))}
+                    <button type="button" onClick={() => { const next = casioModel === "580" ? "880" : "580"; setCasioModel(next); openCasioDrawer({ model: next }); }} style={{ padding: "2px 8px", borderRadius: 999, fontSize: 11, fontWeight: 800, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", cursor: "pointer" }} title="Đổi dòng máy Casio 580VN X / 880BTG">🖩 Casio {casioModel}</button>
+                  </div>
                 </div>)}
               { }
               {s1?.videoUrl && meta?.lessonId && renderVideoStepTutor ? renderVideoStepTutor({ videoContainerRef, lessonId: Number(meta.lessonId), })
@@ -863,9 +867,10 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
               {(s2?.cards?.length ?? 0) === 0 ? (<div className="lsp-callout lsp-callout-ok">
                   Bài học này chuyển thẳng vào thực hành trên khay bài tập SGK.
                 </div>) : ((s2.cards as any[]).map((card, cIdx) => { const resItem = qcResult?.results?.find((r: any) => r.id === card.id);
-                  const revealedCorrectIdx = typeof resItem?.correctIndex === "number" ? resItem.correctIndex
-                      : typeof card.correctIndex === "number" ? card.correctIndex
-                      : null; const tip = resItem?.tipTex ?? card.tipTex; const formula = resItem?.formulaTex ?? card.formulaTex; return (<div
+                  const hasSubmittedQc = Boolean(resItem) || Boolean(s2?.attempted);
+                  const revealedCorrectIdx = hasSubmittedQc
+                    ? (typeof resItem?.correctIndex === "number" ? resItem.correctIndex : typeof card.correctIndex === "number" ? card.correctIndex : null)
+                    : null; const tip = resItem?.tipTex ?? card.tipTex; const formula = resItem?.formulaTex ?? card.formulaTex; return (<div
                       key={card.id}
                       className={`lsp-q-card${ resItem ? (resItem.correct ? " is-correct" : " is-wrong") : "" }`}
                     >
@@ -885,7 +890,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                               <span className="lsp-option-letter">
                                 {String.fromCharCode(65 + oIdx)}
                               </span>
-                              <span style={{ flex: 1 }}>{MathOut(opt)}</span>
+                              <span style={{ flex: 1, minWidth: 0, overflowX: "auto" }}>{MathOut(opt)}</span>
                             </button>); })}
                       </div>
                       {revealedCorrectIdx !== null && (tip || formula) ? (<div className="lsp-callout lsp-callout-hint">
@@ -1195,6 +1200,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           role="dialog"
           aria-modal="true"
           aria-label="Phiếu Tóm Tắt Công Thức 1 Trang A4"
+          className="hghd-a4-modal-backdrop"
           onClick={() => setOnePageSheetModalOpenV51(false)}
           style={{ position: "fixed", inset: 0, zIndex: 2250, background: "rgba(15, 23, 42, 0.68)", display: "flex", alignItems: "center",
             justifyContent: "center", padding: 12, overflowY: "auto", }}
@@ -1221,7 +1227,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                   {meta?.chapterTitle ? ` · ${String(meta.chapterTitle).replace(/\$|\\/g, "")}` : ""}
                 </small>
               </div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <div className="no-print" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className="primary"

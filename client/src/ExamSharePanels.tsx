@@ -84,7 +84,7 @@ const configSummary = (config?: ExamShareLinkConfig | null): string => { if (!co
       <label className="share-link-check"><input type="checkbox" checked={draft.showAnswers} onChange={(e) => set("showAnswers", e.target.checked)} /> Cho xem đáp án đúng và lời giải</label>
       <label className="share-link-check"><input type="checkbox" checked={draft.hideWrongAnswers} disabled={!draft.showAnswers} onChange={(e) => set("hideWrongAnswers", e.target.checked)} /> Ẩn đáp án của câu làm sai (chỉ hiện đáp án câu đúng)</label>
     </div>
-    <button className="primary" disabled={submitting}>{submitting ? "Đang lưu…" : submitLabel}</button>
+    <button type="submit" className="primary" disabled={submitting}>{submitting ? "Đang lưu…" : submitLabel}</button>
   </form>; }
 const attemptStatusLabel = (status: string): string => status === "submitted" ? "Đã nộp" : status === "in_progress" ? "Đang làm" : status === "auto_submitted" ? "Tự nộp" : status === "expired" ? "Hết hạn" : status;
 function EssayGradingModal({ attemptId, linkId, onClose, }: { attemptId: number; linkId: number; onClose: () => void; }) { const queryClient = useQueryClient();

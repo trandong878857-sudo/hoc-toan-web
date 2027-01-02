@@ -113,7 +113,7 @@ export function parseMathTextSegments(value: string, allowTables = true): MathSe
   const hit = lruGetV60(mathSegCacheV60, ck); if (hit !== undefined) return hit;
   return lruSetV60(mathSegCacheV60, ck, parseMathTextSegmentsUncachedV60(value, allowTables)); }
 function parseMathTextSegmentsUncachedV60(value: string, allowTables = true): MathSegment[] { return splitTikzBlocks(value, allowTables); }
-const TIKZ_BLOCK = /@@TIKZ@@([\s\S]*?)@@\/TIKZ@@/g; function splitTabularBlocks(value: string): MathSegment[] { const blocks = findTabularBlocks(value);
+const TIKZ_BLOCK = /@@TIKZ@@([\s\S]*?)@@(?:END_TIKZ|\/TIKZ)@@/g; function splitTabularBlocks(value: string): MathSegment[] { const blocks = findTabularBlocks(value);
   if (blocks.length === 0) return parseTeXInline(value); const segments: MathSegment[] = []; let last = 0; for (const block of blocks) {
     if (block.start > last) segments.push(...parseTeXInline(value.slice(last, block.start))); const table = parseTabularBlock(block);
     if (table) segments.push({ kind: "table", value: "", display: true, table }); else segments.push(...parseTeXInline(value.slice(block.start, block.end)));

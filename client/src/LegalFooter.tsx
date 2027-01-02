@@ -10,6 +10,13 @@ export const HIDDEN_BLOCK_FALLBACK_MESSAGE = "Nền tảng hiện đang mở ph�
     slug: "giai-quyet-khieu-nai", href: "/chinh-sach/giai-quyet-khieu-nai", label: "Tiếp nhận & Giải quyết khiếu nại", shortLabel: "Giải quyết khiếu nại", },];
 export function usePublicComplianceConfig() { return useQuery<PublicComplianceConfig>({ queryKey: ["public-compliance-config"],
     queryFn: () => api.getPublicComplianceConfig({}), staleTime: 60_000, retry: false, }); }
+export function sanitizeBctHtml(raw: string): string {
+  return String(raw ?? "")
+    .replace(/<(script|iframe|object|embed|form|meta|link|style|base)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|iframe|object|embed|form|meta|link|style|base)\b[^>]*\/?>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\b(href|src|xlink:href|action|formaction)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"']*\2/gi, '$1="#"');
+}
 export function isValidBctProfileUrl(rawUrl: string): boolean { const trimmed = (rawUrl ?? "").trim(); if (!trimmed) return false; try {
     const parsed = new URL(trimmed); const host = parsed.hostname.toLowerCase(); return ((parsed.protocol === "http:" || parsed.protocol === "https:") &&
       (host === "online.gov.vn" || host === "www.online.gov.vn")); } catch { return false; } }
@@ -124,7 +131,7 @@ export function LegalFooter({ onNavigate, }: { onNavigate?: (path: string) => vo
             { }
             {showBctCustom ? (<div
                 className="legal-footer-bct"
-                dangerouslySetInnerHTML={{ __html: cfg!.bctCustomHtml }}
+                dangerouslySetInnerHTML={{ __html: sanitizeBctHtml(cfg!.bctCustomHtml) }}
               />) : showBctLinkBadge ? (<div className="legal-footer-bct">
                 <a
                   href={cfg!.bctProfileUrl}

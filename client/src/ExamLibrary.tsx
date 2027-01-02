@@ -633,7 +633,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       }
       await invalidate(); }, onError: (error) => toast.fromError(error, "Chưa đổi được hiển thị của đề"), }); const studentPlus = useStudentPlusStatus({
     sessionToken, accessCode, enabled: mode === "student" && Boolean(sessionToken || accessCode), }); const takeExam = useMutation({
-    mutationFn: () => api.getOrCreateSelfServiceExamLink({ libraryExamId: examId }), onSuccess: (result) => { window.location.href = `/thi/${result.token}`; },
+    mutationFn: () => api.getOrCreateSelfServiceExamLink({ libraryExamId: examId, ...(sessionToken ? { sessionToken } : {}), ...(accessCode ? { accessCode } : {}) } as any), onSuccess: (result) => { window.location.href = `/thi/${result.token}`; },
     onError: (error) => toast.fromError(error, "Chưa mở được đề để làm bài"), }); const removeExam = useMutation({
     mutationFn: () => api.deleteExamLibraryItem({ id: examId }),
     onSuccess: async () => { toast.success("Đã xóa đề khỏi thư viện", "Các câu đã đưa vào ngân hàng đề vẫn còn nguyên trong ngân hàng."); await queryClient.invalidateQueries({ queryKey: ["exam-library"] }); onBack(); },
@@ -722,16 +722,43 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
     {canManage ? <ExamShareCodePanel kind="library" examId={exam.id} shareCode={exam.shareCode ?? null} /> : null}
     {mode === "student" && exam.status === "published" && data.questions.length > 22 && !/v-act|đgnl|h-sca|chuyên biệt/i.test(exam.examType)
       ? <OutlineChunkPanel examId={examId} accessCode={accessCode} sessionToken={sessionToken} autoChunk={chunkIntent} /> : null}
-    {exam.status === "published" ? <div className="library-take-exam-bar">
-      <button type="button" className="primary" disabled={takeExam.isPending} onClick={() => {
-        if (mode === "student" && profileCompleted === false && onRequireProfile) { onRequireProfile(() => takeExam.mutate()); return; }
-        const ps = studentPlus.data;
-        if (mode === "student" && ps && ps.billingEnabled && !ps.isPlus && ps.quotasToday.selfExamsStarted >= ps.limits.freeExamsPerDay) { openStudentPlusModal(
-            `Hôm nay em đã dùng hết ${ps.limits.freeExamsPerDay} lượt tự luyện đề miễn phí trong Thư viện. Nâng cấp Học Tốt Plus để luyện không giới hạn, hoặc hẹn ngày mai tiếp tục miễn phí nhé!`,
-          ); return; }
-        takeExam.mutate(); }}>{takeExam.isPending ? "Đang mở đề…" : "Làm bài thi này"}</button>
-      <span>{data.questions.length} câu — bấm để vào làm bài</span>
-    </div> : null}
+    {exam.status === "published" ? (() => {
+      const anyData = data as any;
+      const isLockedPack = Boolean(anyData.locked && !canViewAnswers);
+      const isDsat = anyData.examFlavor === "dsat" || /digital\s*sat|\bdsat\b/i.test(`${exam.examType} ${exam.title}`);
+      const totalQ = Number(anyData.totalQuestionCount ?? data.questions.length);
+      if (isLockedPack) {
+        return (<div className="library-take-exam-bar" style={{ flexWrap: "wrap", gap: 10, background: "rgba(245, 158, 11, 0.09)", border: "1.5px solid rgba(245, 158, 11, 0.42)", borderRadius: 14, padding: "14px 16px" }}>
+          <div style={{ flex: "1 1 280px" }}>
+            <b style={{ display: "block", color: "#b45309", marginBottom: 4 }}>🔒 Đề thi thuộc {anyData.requiredCourseTitle || "Gói đề thực chiến trả phí"} ({totalQ} câu chuẩn cấu trúc 2027)</b>
+            <span style={{ fontSize: 13 }}>Bên dưới là {data.questions.length} câu xem thử đầu tiên. Em có thể thi thử miễn phí 100% Đề số 01 hoặc kích hoạt gói đề để mở toàn bộ {totalQ} câu &amp; video chữa chi tiết.</span>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="primary" onClick={() => { window.location.href = anyData.requiredCourseId ? `/?course=${anyData.requiredCourseId}` : "/bang-gia"; }}>
+              🎁 Mở khóa trọn gói đề →
+            </button>
+            {isDsat ? (<button type="button" className="secondary" onClick={() => { window.location.href = "/digital-sat/825"; }}>Thi thử DSAT-01 miễn phí</button>)
+              : anyData.examFlavor === "hsca" ? (<button type="button" className="secondary" onClick={() => { api.getOrCreateSelfServiceExamLink({ libraryExamId: 826 }).then((r) => { window.location.href = `/thi/${r.token}`; }).catch(() => { window.location.href = "/?library=1"; }); }}>Thi thử HSCA-01 miễn phí</button>)
+              : anyData.examFlavor === "vsat" && anyData.freeSampleExamId ? (<button type="button" className="secondary" onClick={() => { api.getOrCreateSelfServiceExamLink({ libraryExamId: Number(anyData.freeSampleExamId) }).then((r) => { window.location.href = `/thi/${r.token}`; }).catch(() => { window.location.href = `/?library=1&exam=${anyData.freeSampleExamId}`; }); }}>Thi thử VSAT-01 miễn phí</button>) : null}
+          </div>
+        </div>);
+      }
+      return (<div className="library-take-exam-bar">
+        <button type="button" className="primary" disabled={takeExam.isPending} onClick={() => {
+          if (isDsat) {
+            try { window.sessionStorage.setItem("hghd_exam_return_url", window.location.pathname + window.location.search); } catch {}
+            window.location.href = `/digital-sat/${exam.id}`;
+            return;
+          }
+          if (mode === "student" && profileCompleted === false && onRequireProfile) { onRequireProfile(() => takeExam.mutate()); return; }
+          const ps = studentPlus.data;
+          if (mode === "student" && ps && ps.billingEnabled && !ps.isPlus && ps.quotasToday.selfExamsStarted >= ps.limits.freeExamsPerDay) { openStudentPlusModal(
+              `Hôm nay em đã dùng hết ${ps.limits.freeExamsPerDay} lượt tự luyện đề miễn phí trong Thư viện. Nâng cấp Học Tốt Plus để luyện không giới hạn, hoặc hẹn ngày mai tiếp tục miễn phí nhé!`,
+            ); return; }
+          takeExam.mutate(); }}>{takeExam.isPending ? "Đang mở đề…" : isDsat ? "Làm bài trên Phòng Bluebook 2 Module →" : "Làm bài thi này"}</button>
+        <span>{isDsat ? "44 câu thích ứng (2 Module × 35 phút · Máy tính đồ thị tích hợp)" : `${totalQ} câu — bấm để vào làm bài`}</span>
+      </div>);
+    })() : null}
     <div className="library-question-list">
       {data.questions.map((question, index) => { const group = stemStarts.get(index); return <Fragment key={question.id}>
         {group ? <SharedStemBlock stem={group.stem} start={group.start + 1} end={group.end + 1} /> : null}
@@ -999,14 +1026,14 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
       </div>) : null}
     <div className="status-chips library-scope-chips" role="group" aria-label="Lọc nhanh kỳ thi" style={{ marginBottom: 10 }}>
       {[{ val: "", label: "Tất cả kỳ thi" }, { val: "TERM:THPT", label: "🎓 Tốt nghiệp THPT" }, { val: "TERM:VACT", label: "🧭 ĐGNL V-ACT" },
-        { val: "TERM:HSCA", label: "🏛️ ĐGNL H-SCA (ĐHSP)" }, { val: "TERM:SAT", label: "🌐 Digital SAT" }, { val: "TERM:GK1", label: "GK1" },
+        { val: "TERM:HSCA", label: "🏛️ ĐGNL H-SCA (ĐHSP)" }, { val: "TERM:VSAT", label: "🖥️ V-SAT (150đ)" }, { val: "TERM:SAT", label: "🌐 Digital SAT" }, { val: "TERM:GK1", label: "GK1" },
         { val: "TERM:HK1", label: "HK1" }, { val: "TERM:GK2", label: "GK2" }, { val: "TERM:HK2", label: "HK2" },].map((chip) => (<button
           key={chip.val || "all"}
           type="button"
           className={examType === chip.val ? "active" : ""}
           aria-pressed={examType === chip.val}
           onClick={() => { setExamType(examType === chip.val ? "" : chip.val);
-            if (chip.val === "TERM:HSCA" || chip.val === "TERM:VACT" || chip.val === "TERM:SAT") { setProvince(""); setSchool(""); }
+            if (chip.val === "TERM:HSCA" || chip.val === "TERM:VSAT" || chip.val === "TERM:VACT" || chip.val === "TERM:SAT") { setProvince(""); setSchool(""); }
             clearSelection(); }}
         >
           {chip.label}

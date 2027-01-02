@@ -31,18 +31,36 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
   const [showReference, setShowReference] = useState(false); const [eliminatorMode, setEliminatorMode] = useState(false);
   const [showQuestionGrid, setShowQuestionGrid] = useState(false); const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [submitting, setSubmitting] = useState(false); const [reviewData, setReviewData] = useState<any | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const guestTokenRef = useRef<string>((() => {
+    try {
+      const k = 'ht_dsat_guest_token_v603';
+      let v = window.localStorage.getItem(k) || '';
+      if (v.length < 12) {
+        v = 'dsatg_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        window.localStorage.setItem(k, v);
+      }
+      return v;
+    } catch {
+      return 'dsatg_fallback_session';
+    }
+  })());
   const [reviewModuleTab, setReviewModuleTab] = useState<1 | 2>(1); const desmosContainerRef = useRef<HTMLDivElement | null>(null);
   const desmosInstanceRef = useRef<any | null>(null); const draftRef = useRef(draft); draftRef.current = draft; void desmosApiKey; void desmosContainerRef;
   void desmosInstanceRef; useEffect(() => { let mounted = true; (async () => { setLoading(true); try {
-        const res = await apiCall('startOrResumeSatAttempt', { examId }); if (!mounted) return; setAttemptId(res.attemptId); setStatus(res.status);
+        setBootError(null);
+        const res = await apiCall('startOrResumeSatAttempt', { examId, guestToken: guestTokenRef.current }); if (!mounted) return;
+        if (res?.guestToken) { guestTokenRef.current = String(res.guestToken); try { window.localStorage.setItem('ht_dsat_guest_token_v603', guestTokenRef.current); } catch {} }
+        setAttemptId(res.attemptId); setStatus(res.status);
         setModuleIndex(res.moduleIndex); setQuestions(res.questions || []); setDraft(res.draft || {}); setRemainingSec(res.remainingSec ?? 2100);
-        setCurrentIdx(0); } finally { if (mounted) setLoading(false); } })(); return () => { mounted = false; }; }, [examId, apiCall]); useEffect(() => {
-    if (loading || status === 'COMPLETED' || !attemptId) return; const timer = window.setInterval(() => { setRemainingSec((prev) => { if (prev <= 1) {
-          window.clearInterval(timer); void handleConfirmSubmitModule(); return 0; }
-        if (prev === 301) { setHideClock(false); }
-        return prev - 1; }); }, 1000); return () => window.clearInterval(timer); }, [loading, status, attemptId, moduleIndex]); useEffect(() => {
+        setCurrentIdx(0); } catch (err: any) { if (mounted) setBootError(err instanceof Error ? err.message : String(err)); } finally { if (mounted) setLoading(false); } })(); return () => { mounted = false; }; }, [examId, apiCall]); useEffect(() => {
+    if (loading || status === 'COMPLETED' || !attemptId) return; const timer = window.setInterval(() => { setRemainingSec((prev) => (prev <= 1 ? 0 : prev - 1)); }, 1000);
+    return () => window.clearInterval(timer); }, [loading, status, attemptId, moduleIndex]);
+  useEffect(() => { if (remainingSec === 300) setHideClock(false);
+    if (!loading && status !== 'COMPLETED' && attemptId && remainingSec === 0 && !submitting) { void handleConfirmSubmitModule(); }
+  }, [remainingSec, loading, status, attemptId, submitting]); useEffect(() => {
     if (!attemptId || status === 'COMPLETED') return; const syncTimer = window.setInterval(() => { void apiCall('saveSatModuleDraft', { attemptId, moduleIndex,
-        draftMap: draftRef.current, }); }, 12000); return () => window.clearInterval(syncTimer); }, [attemptId, moduleIndex, status, apiCall]);
+        draftMap: draftRef.current, guestToken: guestTokenRef.current }); }, 12000); return () => window.clearInterval(syncTimer); }, [attemptId, moduleIndex, status, apiCall]);
   const activeReviewQuestions: SatReviewQuestion[] = useMemo(() => { if (!reviewData) return []; return reviewModuleTab === 1 ? reviewData.module1Review || []
       : reviewData.module2Review || []; }, [reviewData, reviewModuleTab]); const currentQuestion =
     status === 'COMPLETED' ? activeReviewQuestions[currentIdx] : questions[currentIdx]; const updateCurrentDraft = (patch: Partial<SatDraftItem>) => {
@@ -53,14 +71,26 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
       ? existing.filter((x) => x !== letter)
       : [...existing, letter]; updateCurrentDraft({ eliminatedOptions: next }); }; const handleConfirmSubmitModule = async () => {
     if (!attemptId || submitting) return; setSubmitting(true); setShowConfirmModal(false); try { if (moduleIndex === 1) {
-        const res = await apiCall('submitSatModule1AndRoute', { attemptId, finalDraftMap: draftRef.current, }); setCalcSeedExprsV51(["y = x^2 - 4x + 3", ""]);
+        const res = await apiCall('submitSatModule1AndRoute', { attemptId, finalDraftMap: draftRef.current, guestToken: guestTokenRef.current }); setCalcSeedExprsV51([""]); setShowDesmos(false);
         setStatus('IN_MODULE_2'); setModuleIndex(2); setQuestions(res.questions || []); setDraft(res.draft || {}); setRemainingSec(res.remainingSec ?? 2100);
-        setCurrentIdx(0); } else { const review = await apiCall('submitSatModule2AndFinish', { attemptId, finalDraftMap: draftRef.current, });
+        setCurrentIdx(0); } else { const review = await apiCall('submitSatModule2AndFinish', { attemptId, finalDraftMap: draftRef.current, guestToken: guestTokenRef.current });
         setStatus('COMPLETED'); setReviewData(review); setReviewModuleTab(1); setCurrentIdx(0); } } finally { setSubmitting(false); } };
   const handleLoadDesmosSeed = (seeds: DesmosExpressionSeed[]) => { setShowDesmos(true); if (Array.isArray(seeds) && seeds.length > 0) {
       const exprs = seeds.map((s) => String(s?.latex ?? "").trim()).filter(Boolean); if (exprs.length > 0) setCalcSeedExprsV51(exprs); } }; if (loading) {
     return (<div className="dsat-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
         <p style={{ fontSize: 16, fontWeight: 600 }}>Đang khởi tạo Phòng thi Digital SAT (Bluebook)...</p>
+      </div>); }
+  if (bootError) {
+    return (<div className="dsat-shell" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <div style={{ maxWidth: 520, background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: 16, padding: 24, textAlign: 'center', display: 'grid', gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 20 }}>🔒 Phòng thi Digital SAT Bluebook</h2>
+          <p style={{ margin: 0, color: '#334155', lineHeight: 1.55 }}>{bootError}</p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+            <button type="button" className="dsat-tool-btn is-active" onClick={() => window.location.assign('/bang-gia')}>Mở khóa Gói 20 Đề SAT →</button>
+            {examId !== 825 ? (<button type="button" className="dsat-tool-btn" onClick={() => window.location.assign('/digital-sat/825')}>Làm thử Đề số 01 miễn phí</button>) : null}
+            <button type="button" className="dsat-tool-btn" onClick={onExit}>← Quay lại</button>
+          </div>
+        </div>
       </div>); }
   const qKey = currentQuestion ? String(currentQuestion.libQuestionId) : '';
   const currentDraft = draft[qKey] ?? { answer: '', markedForReview: false, eliminatedOptions: [] }; const sprFormatError =
@@ -128,7 +158,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
           className={`dsat-desmos-pane ${desmosFloating ? 'is-floating' : ''} ${ showDesmos ? '' : 'is-hidden' }`}
         >
           <div className="dsat-desmos-header">
-            <span>SAT Graphing Calculator (0đ API · Built-in)</span>
+            <span>SAT Graphing Calculator (Chuẩn Bluebook)</span>
             <div className="dsat-desmos-header-actions">
               <button
                 type="button"

@@ -80,7 +80,8 @@ Tìm nghiệm của phương trình $4x + 1 = 0$ (viết dưới dạng số th�
       const bytes = crypto.getRandomValues(new Uint8Array(12)); fp = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
       window.localStorage.setItem("ht-shuffle-dfp", fp); }
     return fp; } catch { return ""; } }
-function authHeaders(): Record<string, string> { const headers: Record<string, string> = { "x-requested-with": "XMLHttpRequest" }; void getTeacherToken();
+function authHeaders(): Record<string, string> { const headers: Record<string, string> = { "x-requested-with": "XMLHttpRequest" };
+  const tok = getTeacherToken(); if (tok && tok !== "cookie-session") headers["authorization"] = `Bearer ${tok}`;
   const fp = getDeviceFingerprint(); if (fp) headers["x-device-fp"] = fp; return headers; }
 function appendAuthQuery(rawUrl: string): string { void getTeacherToken(); return rawUrl; }
 function buildDocxProxyUrl(jobId: string, mode: "files" | "preview", rawPathOrName: string): string { const segs = rawPathOrName.split("/");

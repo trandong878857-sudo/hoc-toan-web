@@ -319,9 +319,18 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       saveTimersRef.current.delete(questionId); void doSaveAnswer(questionId, value); }, 800); saveTimersRef.current.set(questionId, { timer, value }); };
   const setTfPick = (questionId: number, statementIndex: number, mark: string) => { const picks = (answers[questionId] ?? "").split(",");
     const next = [0, 1, 2, 3].map((index) => index === statementIndex ? mark : (picks[index] ?? "")); saveAnswer(questionId, next.join(",")); };
-  const isAnswered = (questionId: number): boolean => { const value = answers[questionId] ?? ""; if (value.trim().startsWith("{")) {
-      const parsed = parseEssayAnswerClient(value); return parsed.photos.length > 0 || parsed.text.trim().length > 0; }
-    return value.trim() !== "" && value.split(",").some((part) => part !== ""); };
+  const isAnswered = (questionId: number): boolean => {
+    const value = answers[questionId] ?? "";
+    const qObj = attempt?.questions.find((it) => it.questionId === questionId) as any;
+    if (qObj && (qObj.vsatMatching || /ghép\s*(?:hợp|nối)/i.test(String(qObj.section ?? "")) || /Phương án lựa chọn\s*\(A\s*[–-]\s*F\)/i.test(String(qObj.promptTex ?? "")))) {
+      const matches = value.match(/[1-4]\s*-\s*[A-F]/gi) ?? [];
+      return matches.length === 4;
+    }
+    if (value.trim().startsWith("{")) {
+      const parsed = parseEssayAnswerClient(value); return parsed.photos.length > 0 || parsed.text.trim().length > 0;
+    }
+    return value.trim() !== "" && value.split(",").some((part) => part !== "");
+  };
   const answeredCount = attempt ? attempt.questions.filter((q) => isAnswered(q.questionId)).length : 0; const jumpToQuestion = (index: number) => {
     if (index < 0 || !attempt || index >= attempt.questions.length) return; setCurrentIndex(index); if (singleQuestionMode) return;
     const el = questionRefs.current[index]; if (!el) return; const scroller = document.querySelector<HTMLElement>("[data-generated-space-root]");
@@ -370,11 +379,11 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     if (needsProfileBeforeExam) return shell(<>{brand}{profileGateCard}</>);
     return shell(<>{brand}<section className="exam-link-card"><h1>{notYetOpen ? "Chưa tới giờ mở đề" : "Đã hết thời gian làm bài"}</h1><p>Đề “{exam.examTitle}” {notYetOpen ? <>chưa mở — giờ mở: <b>{fmtDateTime(exam.openAt)}</b>. Hãy quay lại đúng giờ nhé.</> : <>đã đóng{exam.closeAt ? <> lúc <b>{fmtDateTime(exam.closeAt)}</b></> : null}. Nếu em đã làm bài, kết quả vẫn xem được theo quy định của giáo viên.</>}</p>{resultBlock}{resumeBlock}</section></>);
   }
-  if (exam.hasPassword && !passwordGiven && !attempt && !result) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">1 / 3</span><h1>Đề thi có mật khẩu</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” được bảo vệ bằng mật khẩu — nhập mật khẩu giáo viên đã cho để tiếp tục.</p><form onSubmit={(event) => { event.preventDefault(); if (examPassword.trim()) setPasswordGiven(true); }}><label className="field"><span>Mật khẩu đề thi <span className="required-mark" aria-hidden="true">*</span></span><input type="password" value={examPassword} onChange={(e) => setExamPassword(e.target.value)} required autoComplete="off" placeholder="Nhập mật khẩu đề thi" /></label><button className="primary big" disabled={!examPassword.trim()}>Tiếp tục</button></form></section></>);
+  if (exam.hasPassword && !passwordGiven && !attempt && !result) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">1 / 3</span><h1>Đề thi có mật khẩu</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” được bảo vệ bằng mật khẩu — nhập mật khẩu giáo viên đã cho để tiếp tục.</p><form onSubmit={(event) => { event.preventDefault(); if (examPassword.trim()) setPasswordGiven(true); }}><label className="field"><span>Mật khẩu đề thi <span className="required-mark" aria-hidden="true">*</span></span><input type="password" value={examPassword} onChange={(e) => setExamPassword(e.target.value)} required autoComplete="off" placeholder="Nhập mật khẩu đề thi" /></label><button type="submit" className="primary big" disabled={!examPassword.trim()}>Tiếp tục</button></form></section></>);
   const loggedInStudent = hasValidStudentSession || hasValidStudentCode; const identified = loggedInStudent || guest !== null || teacherGuest !== null;
   if (!identified) {
-    if (isOpen && !wantLogin) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Nhập thông tin để làm bài</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Link này ai cũng làm được — nhập họ tên và lớp của em rồi bấm tiếp tục (không cần đăng nhập).</p><form onSubmit={(event) => { event.preventDefault(); const name = guestNameInput.trim(); const className = guestClassInput.trim(); if (!name || !className) return; setGuest({ name, className, token: "" }); setStudentName(name); }}><label className="field"><span>Họ và tên của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} required maxLength={100} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></label><label className="field"><span>Lớp của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestClassInput} onChange={(e) => setGuestClassInput(e.target.value)} required maxLength={60} autoComplete="off" placeholder="Ví dụ: 12A1" /></label><button className="primary big" disabled={!guestNameInput.trim() || !guestClassInput.trim()}>Tiếp tục</button></form><div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(true)}>Em đã có tài khoản? Đăng nhập để bài làm được lưu vào hồ sơ của em</button></div></section></>);
-    return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Đăng nhập để làm bài</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Nhập email đã đăng ký với giáo viên — hệ thống gửi một mã đăng nhập 6 số về email đó, nhập mã là vào làm bài.</p>{!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><label className="field"><span>Email của em <span className="required-mark" aria-hidden="true">*</span></span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></label><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của em. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}<button className="primary big" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{String(verify.error)}</p> : null}{resendCode.error ? <p className="error">{String(resendCode.error)}</p> : null}<button className="primary big" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>}</section>{isOpen ? <div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(false)}>← Nhập họ tên thay vì đăng nhập</button></div> : null}</>);
+    if (isOpen && !wantLogin) return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Nhập thông tin để làm bài</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Link này ai cũng làm được — nhập họ tên và lớp của em rồi bấm tiếp tục (không cần đăng nhập).</p><form onSubmit={(event) => { event.preventDefault(); const name = guestNameInput.trim(); const className = guestClassInput.trim(); if (!name || !className) return; setGuest({ name, className, token: "" }); setStudentName(name); }}><label className="field"><span>Họ và tên của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} required maxLength={100} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" /></label><label className="field"><span>Lớp của em <span className="required-mark" aria-hidden="true">*</span></span><input value={guestClassInput} onChange={(e) => setGuestClassInput(e.target.value)} required maxLength={60} autoComplete="off" placeholder="Ví dụ: 12A1" /></label><button type="submit" className="primary big" disabled={!guestNameInput.trim() || !guestClassInput.trim()}>Tiếp tục</button></form><div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(true)}>Em đã có tài khoản? Đăng nhập để bài làm được lưu vào hồ sơ của em</button></div></section></>);
+    return shell(<>{brand}<section className="exam-link-card"><span className="step-no">{exam.hasPassword ? "2 / 3" : "1 / 2"}</span><h1>Đăng nhập để làm bài</h1><p>Đề “{typeof exam.examTitle === "string" && (exam.examTitle.includes("$") || exam.examTitle.includes("\\")) ? <MathText>{exam.examTitle}</MathText> : exam.examTitle}” · {exam.grade} · {exam.durationMinutes} phút · {exam.questionCount} câu. Nhập email đã đăng ký với giáo viên — hệ thống gửi một mã đăng nhập 6 số về email đó, nhập mã là vào làm bài.</p>{!sentTo ? <form onSubmit={(event) => { event.preventDefault(); requestCode.mutate(); }}><label className="field"><span>Email của em <span className="required-mark" aria-hidden="true">*</span></span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="Ví dụ: em@example.com" /></label><small className="gate-note">Email phải đúng email giáo viên đã lưu trong hồ sơ của em. Mã có hiệu lực 20 phút và chỉ dùng một lần.</small>{requestCode.error ? <p className="error">{String(requestCode.error)}</p> : null}<button type="submit" className="primary big" disabled={requestCode.isPending}>{requestCode.isPending ? "Đang tạo mã…" : "Gửi mã đăng nhập qua email"}</button></form> : <form onSubmit={(event) => { event.preventDefault(); verify.mutate(); }}><div className="field"><span>Mã 6 số đã gửi tới {sentTo} <span className="required-mark" aria-hidden="true">*</span></span><OtpSixDigitsInput value={otp} onChange={(next) => { setOtp(next); if (verify.error) verify.reset(); }} onComplete={() => { if (!verify.isPending) verify.mutate(); }} disabled={verify.isPending} error={Boolean(verify.error)} ariaLabel={`Mã 6 số đã gửi tới ${sentTo}`} /></div>{delivery === "queued" ? <small className="gate-note">Mã đang được gửi từ hộp thư của giáo viên — kiểm tra cả mục Spam/Quảng cáo nếu chưa thấy sau vài phút.</small> : <small className="gate-note">Hệ thống chưa xác nhận gửi được email tự động. Nếu chưa nhận được thư, hãy nhờ giáo viên đọc mã hỗ trợ trong trang quản lý (mã vẫn dùng được trong 20 phút).</small>}{verify.error ? <p className="error">{String(verify.error)}</p> : null}{resendCode.error ? <p className="error">{String(resendCode.error)}</p> : null}<button type="submit" className="primary big" disabled={verify.isPending || otp.length < 6}>{verify.isPending ? "Đang kiểm tra mã…" : "Đăng nhập"}</button><div className="row-actions"><button type="button" className="secondary" disabled={cooldown > 0 || resendCode.isPending} onClick={() => resendCode.mutate()}>{cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : resendCode.isPending ? "Đang gửi lại…" : "Gửi lại mã"}</button><button type="button" className="text-button" onClick={() => { setSentTo(""); setOtp(""); setDelivery(null); }}>Dùng email khác</button></div></form>}</section>{isOpen ? <div className="row-actions"><button type="button" className="text-button" onClick={() => setWantLogin(false)}>← Nhập họ tên thay vì đăng nhập</button></div> : null}</>);
   }
   if (needsProfileBeforeExam) return shell(<>{brand}{profileGateCard}</>); if (result) { const showAnswers = exam.showAnswers !== false;
     const resultById = new Map((result.results ?? []).map((item) => [item.questionId, item]));
@@ -401,8 +410,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         {result.essayStatus === "pending_essay" ? (<div className="exam-link-essay-pending-banner" role="status">
             Điểm trắc nghiệm: <b>{fmtScore(result.objectiveScore ?? result.score)}/{fmtScore(result.objectiveTotal ?? result.total)}đ</b> · Tự luận: Đã gửi ảnh bài làm, chờ giáo viên chấm.
           </div>) : (<div className="exam-link-score">
-            <span>{result.essayStatus === "graded" ? "Tổng điểm (đã chấm Tự luận)" : "Điểm của em"}</span>
-            <strong>{fmtScore(result.score)}{typeof result.total === "number" ? ` / ${fmtScore(result.total)}` : ""}</strong>
+            <span>{result.essayStatus === "graded" ? "Tổng điểm (đã chấm Tự luận)" : /h-?sca|chuyên\s*biệt/i.test(exam.examTitle) ? "Điểm bài thi H-SCA ĐHSP TP.HCM (Thang 10,0)" : (typeof result.total === "number" && result.total >= 25000) ? "Điểm quy đổi IRT V-ACT ĐHQG TP.HCM" : (result.total === 15000) ? "Điểm bài thi V-SAT (Thang 150)" : "Điểm của em"}</span>
+            <strong>{typeof result.total === "number" && result.total >= 25000 ? `${Math.round((result.score ?? 0) / 100)} / ${Math.round(result.total / 100)}` : `${fmtScore(result.score)}${typeof result.total === "number" ? ` / ${fmtScore(result.total)}` : ""}`}</strong>
+            {/h-?sca|chuyên\s*biệt/i.test(exam.examTitle) && typeof result.score === "number" ? (
+              <small style={{ display: "block", marginTop: 6, color: "var(--dim)", fontWeight: 600 }}>
+                Phiếu điểm chứng nhận H-SCA (làm tròn 1 chữ số thập phân): <b>{(Math.round((result.score / 100) * 10) / 10).toFixed(1).replace(".", ",")} / 10,0</b> · Chuẩn tuyển sinh 2027 ĐHSP TP.HCM (xét điểm thi độc lập, không dùng điểm Học bạ).
+              </small>) : null}
             {result.essayStatus === "graded" && typeof result.objectiveScore === "number" && typeof result.essayScore === "number" ? (
               <small style={{ display: "block", marginTop: 4, color: "var(--dim)", fontWeight: 600 }}>
                 Trắc nghiệm: {fmtScore(result.objectiveScore)}/{fmtScore(result.objectiveTotal)}đ · Tự luận: {fmtScore(result.essayScore)}/{fmtScore(result.essayTotal)}đ
@@ -445,7 +458,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                 {item.correct === null || item.correct === undefined ? (item.essayGraded
                       ? `Tự luận: ${fmtScore(item.pointsHundredths)}/${fmtScore(item.maxPointsHundredths)}đ`
                       : "Tự luận — Đã gửi bài làm, chờ giáo viên chấm")
-                  : item.correct ? "Chính xác" : "Chưa đúng"}
+                  : item.correct ? "Chính xác" : (typeof item.pointsHundredths === "number" && item.pointsHundredths > 0 && typeof item.maxPointsHundredths === "number" && item.pointsHundredths < item.maxPointsHundredths) ? `Đúng một phần (+${(item.pointsHundredths / 100).toFixed(3).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",")}đ)` : "Chưa đúng"}
               </b>
               {item.essayGraded && item.essayComment ? <p className="form-note" style={{ margin: "4px 0" }}><b>Nhận xét của giáo viên:</b> {item.essayComment}</p> : null}
               {!hideThisAnswer && !rapidLocked && item.answerTex ? <div className="solution-answer"><strong>Đáp án:</strong> <MathText>{item.answerTex}</MathText></div> : hideThisAnswer ? <div className="solution-answer"><strong>Đáp án:</strong> Giáo viên đã ẩn đáp án của câu làm sai.</div> : null}
@@ -600,7 +613,132 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
                 guestToken={guest?.token || undefined}
                 onChange={(nextRaw) => saveAnswer(question.questionId, nextRaw)}
               />)
-          : <ShortAnswerBoxes value={value} onChange={(next) => saveAnswer(question.questionId, next)} ariaLabel={`Đáp án của câu ${index + 1}`} />}
+          : (() => {
+              const anyQ = question as any;
+              const isVsatMatch = Boolean(
+                anyQ.vsatMatching ||
+                /ghép\s*(?:hợp|nối)/i.test(String(anyQ.section ?? "")) ||
+                /Phương án lựa chọn\s*\(A\s*[–-]\s*F\)/i.test(String(question.promptTex ?? "")),
+              );
+              if (isVsatMatch) {
+                const pairMap = new Map<string, string>();
+                const rePair = /([1-4])\s*[-:=]\s*([A-Fa-f])/g;
+                let mp: RegExpExecArray | null;
+                while ((mp = rePair.exec(String(value ?? ""))) !== null) {
+                  pairMap.set(mp[1]!, mp[2]!.toUpperCase());
+                }
+                const letters = ["A", "B", "C", "D", "E", "F"];
+                return (<div className="vsat-matching-matrix" role="group" aria-label={`Ghép nối cột trái và cột phải cho câu ${index + 1}`} style={{ display: "grid", gap: 10, marginTop: 12, padding: "12px 14px", borderRadius: 12, border: "1.5px solid var(--border, #cbd5e1)", background: "color-mix(in srgb, var(--accent, #0b6b4f) 4%, var(--surface, #fff))" }}>
+                  <small style={{ color: "var(--dim)", fontWeight: 700 }}>Ghép mỗi ý (1 – 4) với đúng 1 phương án (A – F), mỗi phương án dùng tối đa 1 lần (1,5 điểm/cặp đúng · tối đa 6,0 điểm):</small>
+                  {[1, 2, 3, 4].map((rowNum) => {
+                    const rowKey = String(rowNum);
+                    const pickedLetter = pairMap.get(rowKey) ?? "";
+                    return (<div key={rowKey} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                      <span style={{ minWidth: 56, fontWeight: 800 }}>Ý {rowKey} →</span>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {letters.map((lt) => {
+                          const active = pickedLetter === lt;
+                          const usedElsewhere = !active && [...pairMap.entries()].some(([k, v]) => k !== rowKey && v === lt);
+                          return (<button
+                            key={lt}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              const next = new Map(pairMap);
+                              if (active) {
+                                next.delete(rowKey);
+                              } else {
+                                for (const [k, v] of [...next.entries()]) {
+                                  if (v === lt) next.delete(k);
+                                }
+                                next.set(rowKey, lt);
+                              }
+                              const serialized = [1, 2, 3, 4]
+                                .filter((n) => next.has(String(n)))
+                                .map((n) => `${n}-${next.get(String(n))}`)
+                                .join(",");
+                              saveAnswer(question.questionId, serialized);
+                            }}
+                            style={{
+                              minWidth: 40,
+                              height: 36,
+                              padding: "0 10px",
+                              borderRadius: 9,
+                              border: active ? "2px solid var(--accent, #0b6b4f)" : "1.5px solid var(--border, #cbd5e1)",
+                              background: active ? "var(--accent, #0b6b4f)" : usedElsewhere ? "rgba(148,163,184,0.14)" : "var(--surface, #fff)",
+                              color: active ? "#fff" : usedElsewhere ? "var(--dim)" : "inherit",
+                              fontWeight: 800,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {lt}
+                          </button>);
+                        })}
+                      </div>
+                    </div>);
+                  })}
+                </div>);
+              }
+              const isVsatComputerShort = Boolean(
+                anyQ.isVsatComputerInput ||
+                /trên\s*máy\s*tính|\bV-?SAT\b/i.test(`${exam.examTitle ?? ""} ${anyQ.section ?? ""}`),
+              );
+              if (isVsatComputerShort) {
+                return (<div className="vsat-computer-short-answer" style={{ display: "grid", gap: 6, marginTop: 10, maxWidth: 360 }}>
+                  <small style={{ color: "var(--dim)", fontWeight: 700 }}>Nhập kết quả số (số nguyên, số thập phân dùng dấu phẩy hoặc phân số tối giản a/b):</small>
+                  <input
+                    type="text"
+                    inputMode="text"
+                    maxLength={16}
+                    value={value}
+                    placeholder="Ví dụ: 18, -3, 0,59 hoặc 500/3"
+                    aria-label={`Đáp án của câu ${index + 1}`}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^0-9.,/+-]/g, "").slice(0, 16);
+                      saveAnswer(question.questionId, cleaned);
+                    }}
+                    style={{ padding: "10px 14px", fontSize: 16, fontWeight: 800, borderRadius: 10, border: "1.8px solid var(--border, #94a3b8)" }}
+                  />
+                </div>);
+              }
+              const detectedNums: number[] = Array.isArray(anyQ.hscaComboChoices) && anyQ.hscaComboChoices.length >= 3
+                ? anyQ.hscaComboChoices
+                : (() => {
+                    const s = new Set<number>();
+                    const re = /\[\*\*([1-6])\.\*\*\]|(?:^|\n)\s*\(([1-6])\)\s+/g;
+                    let m: RegExpExecArray | null;
+                    while ((m = re.exec(question.promptTex || "")) !== null) {
+                      const n = Number(m[1] || m[2]);
+                      if (n >= 1 && n <= 6) s.add(n);
+                    }
+                    const arr = [...s].sort((a, b) => a - b);
+                    if (arr.length >= 3 && arr[0] === 1) return arr;
+                    if (/ghép\s*mệnh\s*đề\s*đúng/i.test(String(anyQ.section ?? ""))) return [1, 2, 3, 4];
+                    return [];
+                  })();
+              if (detectedNums.length >= 3) {
+                const pickedSet = new Set(String(value ?? "").replace(/[^1-6]/g, "").split("").filter(Boolean));
+                return (<div className="hsca-combo-checkbox-group" role="group" aria-label={`Chọn các mệnh đề đúng cho câu ${index + 1}`} style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                  <small style={{ color: "var(--dim)", fontWeight: 700 }}>Chọn tất cả các mệnh đề ĐÚNG (chọn đúng &amp; đủ hưởng 0,25đ; chọn đúng 1 mệnh đề trong đáp án hưởng 0,125đ):</small>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                    {detectedNums.map((num) => {
+                      const digit = String(num);
+                      const checked = pickedSet.has(digit);
+                      return (<label key={digit} style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "9px 14px", borderRadius: 11, border: checked ? "2px solid var(--accent, #0b6b4f)" : "1.5px solid var(--border, #cbd5e1)", background: checked ? "color-mix(in srgb, var(--accent, #0b6b4f) 12%, var(--surface, #fff))" : "var(--surface, #fff)", fontWeight: 800, cursor: "pointer", userSelect: "none" }}>
+                        <input type="checkbox" checked={checked} onChange={() => {
+                          const next = new Set(pickedSet);
+                          if (next.has(digit)) next.delete(digit); else next.add(digit);
+                          const joined = [...next].sort().join("");
+                          saveAnswer(question.questionId, joined);
+                        }} />
+                        <span>Mệnh đề ({digit})</span>
+                      </label>);
+                    })}
+                  </div>
+                </div>);
+              }
+              return <ShortAnswerBoxes value={value} onChange={(next) => saveAnswer(question.questionId, next)} ariaLabel={`Đáp án của câu ${index + 1}`} />;
+            })()}
         </fieldset></Fragment>; })}
       {submit.error ? <p className="error">{formatActionError(submit.error)}</p> : null}
       {unsavedWarning ? <div className="exam-link-unsaved-warning" role="alert"><b>Chưa lưu được đáp án của {unsavedWarning}.</b><span>Mạng đang chập chờn nên các đáp án này chưa tới được máy chủ — nộp ngay thì các câu đó sẽ bị tính là chưa làm. Bấm “Thử lưu lại” rồi nộp sau khi thấy “Đã lưu ✓”.</span><div className="row-actions"><button type="button" className="secondary" disabled={retryingSaves || submit.isPending} onClick={() => void retryFailedSaves()}>{retryingSaves ? "Đang thử lưu lại…" : "Thử lưu lại"}</button><button type="button" className="primary" disabled={submit.isPending} onClick={() => submit.mutate({ force: true })}>Vẫn nộp bài (bỏ các câu chưa lưu)</button></div></div> : null}
@@ -612,7 +750,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         <p className="gate-note">Sau khi nộp sẽ không sửa được nữa.</p>
         <div className="row-actions"><button type="button" className="secondary" onClick={() => setConfirmSubmit(false)}>Quay lại làm bài</button><button type="button" className="primary" disabled={submit.isPending} onClick={() => submit.mutate(undefined)}>{submit.isPending ? "Đang nộp…" : "Nộp bài"}</button></div>
       </div> : null}
-      {!singleQuestionMode ? <><button className="primary" disabled={submit.isPending}>{submit.isPending ? "Đang nộp…" : confirmSubmit ? "Bấm lại để xác nhận nộp bài" : "Nộp bài"}</button>
+      {!singleQuestionMode ? <><button type="submit" className="primary" disabled={submit.isPending}>{submit.isPending ? "Đang nộp…" : confirmSubmit ? "Bấm lại để xác nhận nộp bài" : "Nộp bài"}</button>
       {confirmSubmit ? <p className="gate-note">Em đã chắc chắn muốn nộp? Sau khi nộp sẽ không sửa được nữa.</p> : null}</> : null}
     </form>
     {singleQuestionMode ? <div className="exam-link-bottombar" role="navigation" aria-label="Chuyển câu">

@@ -58,6 +58,7 @@ import { EXAM_TYPE_GROUP_OPTIONS, matchesExamTypeFilter, uncoveredExamTypes } fr
               { key: "tn", grade: "" as const, type: "TERM:THPT", label: "🎓 Tốt nghiệp THPT" },
               { key: "vact", grade: "" as const, type: "TERM:VACT", label: "🧭 ĐGNL V-ACT" },
               { key: "hsca", grade: "" as const, type: "TERM:HSCA", label: "🏛️ ĐGNL H-SCA (ĐHSP)" },
+              { key: "vsat", grade: "" as const, type: "TERM:VSAT", label: "🖥️ V-SAT (150đ)" },
               { key: "sat", grade: "" as const, type: "TERM:SAT", label: "🌐 Digital SAT" },]).map((chip) => { const isActive = chip.type !== ""
                 ? examType === chip.type
                 : gradeFilter === chip.grade && !examType.startsWith("TERM:"); return (<button
