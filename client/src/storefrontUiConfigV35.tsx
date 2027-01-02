@@ -63,12 +63,12 @@ export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, Fallback
   const customBody = (uiCfg?.policyOverrides?.[normalizedSlug] ?? uiCfg?.policyOverrides?.[slug] ?? "").trim(); if (!customBody) {
     return <FallbackComponent slug={slug} onNavigate={onNavigate} />; }
   const metaTitle = POLICY_PAGE_CATALOG_V36.find((p) => p.slug === normalizedSlug)?.label.replace(/^\d+\.\s*/, "").replace(/\s*\(\/.*$/, "") ??
-    "Chính sách & Quy định hoạt động"; return (<main style={{ background: "#f8fafc", minHeight: "100vh", padding: "32px 16px 64px", color: "#0f172a" }}>
+    "Chính sách & Quy định hoạt động"; return (<main style={{ background: "var(--v6-bg-subtle, rgb(248, 250, 252))", minHeight: "100dvh", padding: "32px 16px 64px", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
       <div
-        style={{ maxWidth: 860, margin: "0 auto", background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 20, padding: "32px 34px",
+        style={{ maxWidth: 860, margin: "0 auto", background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", borderRadius: 20, padding: "32px 34px",
           boxShadow: "0 10px 30px rgba(15,23,42,0.05)", }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 12, marginBottom: 20 }}>
           <button
             type="button"
             className="secondary"
@@ -79,11 +79,11 @@ export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, Fallback
           </button>
           <span style={{ fontWeight: 900, color: "#1d4ed8", fontSize: 15 }}>Σ Học Gì Học Đi</span>
         </div>
-        <h1 style={{ margin: "0 0 18px", fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.3 }}>
+        <h1 style={{ margin: "0 0 18px", fontSize: 26, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.3 }}>
           {metaTitle}
         </h1>
         <div
-          style={{ whiteSpace: "pre-wrap", fontSize: 16.5, lineHeight: 1.7, color: "#1e293b", }}
+          style={{ whiteSpace: "pre-wrap", fontSize: 16.5, lineHeight: 1.7, color: "var(--v6-text-primary, rgb(15, 23, 42))", }}
         >
           {customBody}
         </div>

@@ -3,7 +3,7 @@ import { formatActionError } from "./Toast"; type HeatmapData = ApiResponse<type
 type HeatmapCell = HeatmapData["students"][number]["cells"][number]; function cellStyle(cell: HeatmapCell): { background: string; color: string } {
   if (!cell.sufficient || cell.rate === null) return { background: "#ececec", color: "#666666" };
   if (cell.rate >= 0.85) return { background: "#15803d", color: "#ffffff" }; if (cell.rate >= 0.65) return { background: "#86efac", color: "#14532d" };
-  if (cell.rate >= 0.4) return { background: "#fde68a", color: "#713f12" }; return { background: "#fca5a5", color: "#7f1d1d" }; }
+  if (cell.rate >= 0.4) return { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#713f12" }; return { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7f1d1d" }; }
 function cellLabel(cell: HeatmapCell): string { if (!cell.sufficient || cell.rate === null) return "—"; return `${Math.round(cell.rate * 100)}%`; }
 function levelWord(rate: number | null, sufficient: boolean): string { if (!sufficient || rate === null) return "chưa đủ dữ liệu";
   if (rate >= 0.85) return "thành thạo"; if (rate >= 0.65) return "vững"; if (rate >= 0.4) return "làm quen"; return "chưa vững"; }
@@ -37,8 +37,8 @@ export function ClassHeatmap({ courseId, className }: { courseId?: number | null
         <div className="heatmap-legend" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }} aria-label="Chú thích màu heat map">
           <span style={{ background: "#15803d", color: "#fff", padding: "2px 8px", borderRadius: 4 }}>≥85% thành thạo</span>
           <span style={{ background: "#86efac", color: "#14532d", padding: "2px 8px", borderRadius: 4 }}>65–84% vững</span>
-          <span style={{ background: "#fde68a", color: "#713f12", padding: "2px 8px", borderRadius: 4 }}>40–64% làm quen</span>
-          <span style={{ background: "#fca5a5", color: "#7f1d1d", padding: "2px 8px", borderRadius: 4 }}>&lt;40% chưa vững</span>
+          <span style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#713f12", padding: "2px 8px", borderRadius: 4 }}>40–64% làm quen</span>
+          <span style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7f1d1d", padding: "2px 8px", borderRadius: 4 }}>&lt;40% chưa vững</span>
           <span style={{ background: "#ececec", color: "#666", padding: "2px 8px", borderRadius: 4 }}>— chưa đủ dữ liệu</span>
         </div>
         <div style={{ overflowX: "auto" }}>

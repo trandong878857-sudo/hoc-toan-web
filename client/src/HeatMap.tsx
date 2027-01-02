@@ -2,8 +2,8 @@ import { useMemo, useState } from "react"; import { useQuery } from "@tanstack/r
 import { formatActionError } from "./Toast"; type Heatmap = ApiResponse<typeof api, "getClassHeatmap">;
 type HeatCell = Heatmap["students"][number]["cells"][number]; type HeatLevel = HeatCell["level"];
 const LEVEL_STYLE: Record<HeatLevel, { background: string; color: string }> = { strong: { background: "#dcfce7", color: "#14532d" },
-  fair: { background: "#dbeafe", color: "#1e3a8a" }, review: { background: "#fef3c7", color: "#713f12" }, weak: { background: "#fee2e2", color: "#7f1d1d" },
-  "no-data": { background: "#f1f5f9", color: "#64748b" }, }; const LEVEL_ORDER: HeatLevel[] = ["strong", "fair", "review", "weak", "no-data"];
+  fair: { background: "#dbeafe", color: "#1e3a8a" }, review: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#713f12" }, weak: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7f1d1d" },
+  "no-data": { background: "var(--v6-bg-muted, rgb(241, 245, 249))", color: "#64748b" }, }; const LEVEL_ORDER: HeatLevel[] = ["strong", "fair", "review", "weak", "no-data"];
 const LEVEL_DEFINITION: Record<HeatLevel, string> = { strong: "Vững — đúng trên 80%", fair: "Khá — đúng 60–80%", review: "Cần củng cố — đúng 50–60%",
   weak: "Yếu — đúng từ 50% trở xuống", "no-data": "Chưa có dữ liệu — làm dưới 3 câu", }; export function HeatMap({ courseId, className, onSelectStudent }: {
   courseId?: number; className?: string; onSelectStudent?: (studentId: number) => void; }) { const [search, setSearch] = useState("");

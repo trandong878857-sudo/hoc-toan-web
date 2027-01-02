@@ -16,6 +16,7 @@ import { useRef } from "react"; export function ShortAnswerBoxes({ value, onChan
           Đáp án dài hơn 4 ký tự — 4 ô chỉ hiện 4 ký tự đầu; khi chấm, hệ thống vẫn đối chiếu toàn bộ đáp án đã nhập.
         </small>) : null}
       {onChange ? (<input
+          aria-label="Ô nhập đáp số trả lời ngắn"
           ref={inputRef}
           className="sa-input"
           value={value}
@@ -32,7 +33,6 @@ import { useRef } from "react"; export function ShortAnswerBoxes({ value, onChan
               raw.endsWith(prev.val.slice(-1) + prev.val.slice(-1))) { return; }
             lastInputRef.current = { val: raw, at: now }; onChange(raw); }}
           inputMode="decimal"
-          aria-label={ariaLabel}
           placeholder="Nhập kết quả — tối đa 4 ký tự như phiếu của Bộ, ví dụ 2026 hoặc 2,4"
         />) : null}
     </div>); }

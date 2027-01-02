@@ -25,7 +25,7 @@ import React, { useRef, useState } from "react"; export function PinchZoomVideoB
           return; }
         gestureRef.current.lastTapAt = now; }
       gestureRef.current.mode = "none"; } }; const toggleQuickZoom = (e: React.MouseEvent) => { e.stopPropagation(); if (scale > 1.1) { setScale(1); setTx(0);
-      setTy(0); } else { setScale(1.85); setTx(0); setTy(0); } }; return (<div
+      setTy(0); } else { setScale(1.85); setTx(0); setTy(0); } }; return (<div role="button" tabIndex={0}
       ref={boxRef}
       className={`ht-pinch-zoom-video-box ${className}`.trim()}
       style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", touchAction: scale > 1.03 ? "none" : "pan-y pinch-zoom", ...style, }}

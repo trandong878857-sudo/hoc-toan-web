@@ -110,7 +110,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
             background: "rgba(255,255,255,0.85)", border: "1px solid rgba(148,163,184,0.3)", }}
         >
           <strong style={{ fontSize: 13.5 }}>Chọn gói đề / khóa học muốn mở cho học sinh:</strong>
-          <select
+          <select aria-label="Chọn tùy chọn"
             value={activeCourseId}
             onChange={(e) => setSelectedCourseId(Number(e.target.value))}
             style={{ flex: "1 1 280px", fontWeight: 700 }}
@@ -126,7 +126,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
           >
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Tên nhóm lớp học thêm (để thầy dễ lọc &amp; quản lý)</b>
-              <input
+              <input aria-label="VD: Lớp V-ACT Offline Tối T3-T5"
                 value={classGroupLabel}
                 onChange={(e) => setClassGroupLabel(e.target.value)}
                 placeholder="VD: Lớp V-ACT Offline Tối T3-T5"
@@ -134,7 +134,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Phạm vi mở khóa</b>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={grantedTier}
                 onChange={(e) => setGrantedTier(e.target.value as "advanced" | "basic")}
               >
@@ -144,7 +144,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Tặng kèm Học Tốt Plus (tùy chọn)</b>
-              <select value={bonusPlusDays} onChange={(e) => setBonusPlusDays(e.target.value)}>
+              <select aria-label="Chọn tùy chọn" value={bonusPlusDays} onChange={(e) => setBonusPlusDays(e.target.value)}>
                 <option value="0">Không tặng thêm Plus (0 ngày)</option>
                 <option value="30">Tặng kèm 30 ngày Plus</option>
                 <option value="90">Tặng kèm 90 ngày Plus (1 học kỳ)</option>
@@ -164,7 +164,8 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
                   : "Chưa có email nào trong ô"}
               </span>
             </div>
-            <textarea
+            <textarea aria-label="Ví dụ thầy copy 2 cột từ Excel hoặc danh sách Zalo dán thẳng vào đây:
+Nguyễn Minh Khôi	min"
               rows={5}
               value={rawEmailsText}
               onChange={(e) => setRawEmailsText(e.target.value)}
@@ -212,7 +213,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
                     ⏳ Chờ em đăng nhập lần đầu: {grantsQuery.data.summary.waitingFirstLoginCount}
                   </span>
                 </div>
-                <select
+                <select aria-label="Chọn tùy chọn"
                   value={filterGroup}
                   onChange={(e) => setFilterGroup(e.target.value)}
                   style={{ fontSize: 12.5, padding: "5px 10px" }}
@@ -259,7 +260,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
           >
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Ghi chú tên học sinh nhận mã (tùy chọn)</b>
-              <input
+              <input aria-label="VD: Em Bảo Ngọc 12A2 - đóng phí lẻ"
                 value={recipientNote}
                 onChange={(e) => setRecipientNote(e.target.value)}
                 placeholder="VD: Em Bảo Ngọc 12A2 - đóng phí lẻ"
@@ -267,7 +268,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Số mã riêng lẻ muốn tạo (1–50)</b>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 min={1}
                 max={50}
@@ -277,7 +278,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
               <b>Quyền của mã</b>
-              <select value={codeTier} onChange={(e) => setCodeTier(e.target.value as "advanced" | "basic")}>
+              <select aria-label="Chọn tùy chọn" value={codeTier} onChange={(e) => setCodeTier(e.target.value as "advanced" | "basic")}>
                 <option value="advanced">Trọn gói 100% (Full đề / SGK + SBT)</option>
                 <option value="basic">Tầng Cơ bản SGK</option>
               </select>
@@ -301,10 +302,10 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
               {freshCodes.map((fc) => (<div
                   key={fc.code}
                   style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px",
-                    borderRadius: 8, background: "#ffffff", }}
+                    borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", }}
                 >
                   <div>
-                    <code style={{ fontSize: 15, fontWeight: 900, color: "#0f172a" }}>{fc.code}</code>
+                    <code style={{ fontSize: 15, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{fc.code}</code>
                     {fc.note ? <span style={{ fontSize: 12.5, marginLeft: 8, opacity: 0.8 }}>({fc.note})</span> : null}
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
@@ -419,12 +420,12 @@ export function StudentQuickActivationCodeBox({ accessCode, sessionToken, defaul
         </span>
       </div>
       {!loggedIn ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
-          <input
+          <input aria-label="Họ và tên của em"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Họ và tên của em"
           />
-          <input
+          <input aria-label="Email của em (bắt buộc) *"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -432,7 +433,7 @@ export function StudentQuickActivationCodeBox({ accessCode, sessionToken, defaul
           />
         </div>) : null}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <input
+        <input aria-label="Dán mã kích hoạt: HT-XXXXXX-XXXXXX"
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
           placeholder="Dán mã kích hoạt: HT-XXXXXX-XXXXXX"

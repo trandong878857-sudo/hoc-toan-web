@@ -1,0 +1,133 @@
+/* ============================================================================
+ * Học Gì Học Đi V6.0.6 — Trụ cột 3 & 4: Hệ Khung Lưới Đa Thiết Bị (Laptop,
+ * Samsung Galaxy Tab S4, iPad, iPhone, Android 320px–1440px), Chuẩn Chạm 44px
+ * & Semantic Theme Tokens (Sáng / Tối / Dịu Mắt).
+ * ============================================================================ */
+
+:root {
+  --v6-bg-page: var(--bg, #f4f5f3);
+  --v6-bg-surface: var(--surface, #ffffff);
+  --v6-bg-subtle: var(--surface-2, #f8fafc);
+  --v6-bg-muted: color-mix(in srgb, var(--surface-2, #f1f5f9) 88%, var(--surface, #ffffff));
+  --v6-bg-green-soft: #f0fdf4;
+  --v6-bg-emerald-soft: #ecfdf5;
+  --v6-bg-blue-soft: #eff6ff;
+  --v6-bg-amber-soft: #fffbeb;
+  --v6-bg-red-soft: #fef2f2;
+  --v6-text-primary: var(--text, #0f172a);
+  --v6-text-secondary: var(--dim, #334155);
+  --v6-text-muted: var(--dim, #475569);
+  --v6-border: var(--border, #cbd5e1);
+  --v6-touch-min: 44px;
+  --v6-safe-top: env(safe-area-inset-top, 0px);
+  --v6-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --v6-safe-left: env(safe-area-inset-left, 0px);
+  --v6-safe-right: env(safe-area-inset-right, 0px);
+}
+
+:root[data-theme="dark"] {
+  --v6-bg-page: var(--bg, #0a1524);
+  --v6-bg-surface: var(--surface, #122339);
+  --v6-bg-subtle: var(--surface-2, #1a2f4a);
+  --v6-bg-muted: color-mix(in srgb, var(--surface-2, #1e293b) 85%, #0f172a);
+  --v6-bg-green-soft: rgba(16, 185, 129, 0.16);
+  --v6-bg-emerald-soft: rgba(5, 150, 105, 0.18);
+  --v6-bg-blue-soft: rgba(59, 130, 246, 0.18);
+  --v6-bg-amber-soft: rgba(245, 158, 11, 0.18);
+  --v6-bg-red-soft: rgba(239, 68, 68, 0.18);
+  --v6-text-primary: var(--text, #e8f1fc);
+  --v6-text-secondary: var(--dim, #cbd5e1);
+  --v6-text-muted: var(--dim, #94a3b8);
+  --v6-border: var(--border, #2c4562);
+}
+
+/* Luôn đảm bảo nút thoát Phòng học Focus Mode & nút điều hướng đạt chuẩn 44x44px */
+.v6-focus-back-btn,
+.learner-back-btn,
+.theme-toggle,
+.icon-button {
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: manipulation;
+}
+
+.v4-fullscreen-focus-overlay {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px)) !important;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px)) !important;
+  padding-left: calc(12px + env(safe-area-inset-left, 0px)) !important;
+  padding-right: calc(12px + env(safe-area-inset-right, 0px)) !important;
+}
+
+/* Điểm gãy chuyên biệt cho Máy tính bảng: Samsung Galaxy Tab S4 (712x1138 & 1138x712) và iPad (768x1024) */
+@media (min-width: 700px) and (max-width: 1080px) {
+  .page-wrap,
+  .builder,
+  .learner-course,
+  .catalog {
+    width: min(1040px, 100%);
+    padding-inline: 16px;
+  }
+
+  .v6-focus-topbar {
+    min-height: 52px !important;
+    max-height: none !important;
+    padding: 6px 12px !important;
+  }
+
+  .lsp-workspace {
+    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .lsp-workspace.is-sidebar-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Màn hình điện thoại phổ thông & điện thoại hẹp (320px - 699px) / Split-View Galaxy Tab S4 (356px) */
+@media (max-width: 699px) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  .page-wrap,
+  .builder,
+  .learner-course,
+  .catalog {
+    padding-inline: 12px;
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .v6-focus-topbar {
+    min-height: 52px !important;
+    max-height: none !important;
+    flex-wrap: wrap !important;
+    row-gap: 6px !important;
+    padding: 6px 10px !important;
+  }
+
+  .learner-hero,
+  .student-head,
+  .studio-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+/* Chuẩn WCAG 2.5.5 & Apple HIG / Android Material cho mọi thiết bị màn hình cảm ứng */
+@media (pointer: coarse) {
+  button,
+  [role="button"],
+  select,
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="number"],
+  input[type="search"] {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}

@@ -1,3 +1,4 @@
+import { installGlobalWebMediaMutexV606 } from "./mediaPlaybackMutexV606";
 import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { installCrossPlatformKeyboardViewportGuard } from "./keyboardViewportGuard";
 import { SafeAreaTopScrim, spaceQueryClient } from "./standalone/client-shim"; import { QueryClientProvider } from "@tanstack/react-query";
@@ -6,7 +7,9 @@ import { createRoot } from "react-dom/client"; import { initChunkRecoveryLifecyc
 import { LEGAL_POLICY_LINKS, type LegalPolicySlug } from "./LegalFooter"; import { PageScrollbar } from "./PageScrollbar";
 import { ThemeToggle } from "./ThemeToggle"; import { updateLogoFavicon } from "./ColorTheme"; import { ToastProvider } from "./Toast";
 import { initPushNotificationListeners, registerStudentPushToken } from "./pushNotifications"; import "./theme.css"; import "./casioHeaderOffsetSync";
-import "./casioAndScrollbarFix.css"; initChunkRecoveryLifecycle(); const FullAppLazy = lazyWithChunkRecovery(
+import "./casioAndScrollbarFix.css";
+import "./v606ResponsiveAndThemeContract.css";
+installGlobalWebMediaMutexV606(); initChunkRecoveryLifecycle(); const FullAppLazy = lazyWithChunkRecovery(
   () => import("./App").then((m) => ({ default: m.App })), "Học Gì Học Đi",); const PublicFastLandingLazy = lazyWithChunkRecovery(
   () => import("./PublicFastLanding").then((m) => ({ default: m.PublicFastLanding })), "Trang chủ Học Gì Học Đi",);
 const PublicPricingPageLazy = lazyWithChunkRecovery(() => import("./PublicPricingPage").then((m) => ({ default: m.PublicPricingPage })), "Bảng giá dịch vụ",);
@@ -84,8 +87,8 @@ class RootErrorBoundaryV5 extends Component<{ children: ReactNode }, { err: Erro
   override componentDidCatch(err: Error, info: ErrorInfo) { try { console.error("[RootErrorBoundaryV5]", err, info?.componentStack); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   override render(): ReactNode { if (this.state.err) { return (
         <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg, #f7f7f4)" }}>
-          <div style={{ maxWidth: 520, width: "100%", padding: 22, borderRadius: 16, background: "#fff", border: "1.5px solid #cbd5e1", display: "grid", gap: 12 }}>
-            <strong style={{ fontSize: 17, color: "#0f172a" }}>Hệ thống vừa cập nhật giao diện học tập</strong>
+          <div style={{ maxWidth: 520, width: "100%", padding: 22, borderRadius: 16, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #cbd5e1", display: "grid", gap: 12 }}>
+            <strong style={{ fontSize: 17, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>Hệ thống vừa cập nhật giao diện học tập</strong>
             <span style={{ fontSize: 14, color: "#475569", lineHeight: 1.55 }}>
               Vui lòng bấm tải lại hoặc quay về trang chủ để tiếp tục phiên học ngay lập tức.
             </span>

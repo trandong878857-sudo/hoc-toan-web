@@ -24,7 +24,7 @@ export function IntakeFields({ grade, domains, value, onChange }: { grade: strin
       strongDomains: level === "strong" ? [...nextStrong, code] : nextStrong, }); }; return <div className="intake-fields">
     <div className="field">
       <span>Điểm kiểm tra / thi Toán gần nhất (0–10)</span>
-      <input type="number" min={0} max={10} step={0.25} inputMode="decimal"
+      <input aria-label="Ví dụ: 7,5 — bỏ trống cũng được" type="number" min={0} max={10} step={0.25} inputMode="decimal"
         value={value.scoreText} placeholder="Ví dụ: 7,5 — bỏ trống cũng được"
         onChange={(e) => onChange({ ...value, scoreText: e.target.value })} />
       {tier ? <small className="gate-note">Học lực hiện tại: <strong>{tier}</strong></small> : null}
@@ -101,12 +101,12 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
   }); return <div className="intake-step2">
     <RegisterStepper current={2} />
     <div
-      style={{ padding: 14, borderRadius: 14, background: "#f0fdf4", border: "1.5px solid #86efac", display: "grid", gap: 8, marginBottom: 10, }}
+      style={{ padding: 14, borderRadius: 14, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1.5px solid #86efac", display: "grid", gap: 8, marginBottom: 10, }}
     >
       <strong style={{ color: "#065f46", fontSize: 14.5 }}>
         ⚡ Tài khoản Lớp {grade} của em đã sẵn sàng!
       </strong>
-      <span style={{ fontSize: 13, color: "#334155" }}>
+      <span style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
         Em có thể vào học ngay lập tức — khi mở bất kỳ khóa luyện nào, hệ thống có sẵn <b>Bài Test Chẩn Đoán Đầu Khóa</b> khách quan để tự phân tích điểm mạnh/yếu chính xác mà không cần tự chấm cảm tính.
       </span>
       <button type="button" className="primary" onClick={onDone} style={{ fontWeight: 800 }}>
@@ -124,11 +124,11 @@ export function StudentIntakeStep2({ sessionToken, grade, province, schoolName, 
       <summary>Thông tin trường lớp (không bắt buộc — có thể bổ sung sau)</summary>
       <div className="field">
         <span>Tỉnh / Thành phố</span>
-        {libraryList.data ? <ProvinceSelect list={libraryList.data} value={selectedProvince} onChange={changeProvince} ariaLabel="Chọn tỉnh / thành phố" /> : <input value={selectedProvince} onChange={(e) => setSelectedProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" />}
+        {libraryList.data ? <ProvinceSelect list={libraryList.data} value={selectedProvince} onChange={changeProvince} ariaLabel="Chọn tỉnh / thành phố" /> : <input aria-label="Ví dụ: Tây Ninh" value={selectedProvince} onChange={(e) => setSelectedProvince(e.target.value)} autoComplete="off" placeholder="Ví dụ: Tây Ninh" />}
       </div>
       <div className="field">
         <span>Trường học</span>
-        {libraryList.data ? <SchoolCombobox value={selectedSchool} onChange={setSelectedSchool} options={schoolOptions} ariaLabel="Chọn trường đang học" placeholder={selectedProvince ? "Gõ để lọc trong danh sách trường của tỉnh…" : "Chọn tỉnh trước, rồi chọn trường…"} /> : <input value={selectedSchool} onChange={(e) => setSelectedSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" />}
+        {libraryList.data ? <SchoolCombobox value={selectedSchool} onChange={setSelectedSchool} options={schoolOptions} ariaLabel="Chọn trường đang học" placeholder={selectedProvince ? "Gõ để lọc trong danh sách trường của tỉnh…" : "Chọn tỉnh trước, rồi chọn trường…"} /> : <input aria-label="Tên trường của em" value={selectedSchool} onChange={(e) => setSelectedSchool(e.target.value)} autoComplete="off" placeholder="Tên trường của em" />}
       </div>
     </details>
     {formError ? <p className="error">{formError}</p> : null}

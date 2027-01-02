@@ -82,6 +82,7 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
         <p><b>Danh sách & trích dẫn</b> — đầu dòng bắt đầu bằng <code>- </code>, <code>1. </code> hoặc <code>&gt; </code>.</p>
       </div> : null}
       <textarea
+        aria-label={label}
         ref={textareaRef}
         value={value}
         onChange={handleChange}
@@ -93,9 +94,8 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
         rows={rows}
         spellCheck={false}
         placeholder={placeholder}
-        aria-label={label}
       />
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="tex-file-input" aria-label={`Tải hình lên cho ${label}`} onChange={onPickFile} />
+      <input aria-label={`Tải hình lên cho ${label}`} ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="tex-file-input" onChange={onPickFile} />
       {uploading ? <p className="tex-upload-status">Đang tải hình lên…</p> : null}
       {uploadError ? <p className="error tex-upload-status">{uploadError}</p> : null}
     </div>
@@ -103,6 +103,6 @@ export function TexEditor({ label, value, onChange, rows = 6, placeholder, requi
       <span>{embeddedImages.length} hình đã chèn trong {label} — bấm hình để xem lớn</span>
       <div className="tex-thumb-grid">{embeddedImages.map((match, index) => { const url = match[2] ?? ""; const alt = match[1] || "Hình ảnh"; return <figure key={`${url}-${index}`} className="tex-thumb"><button type="button" aria-label={`Xem lớn hình ${index + 1} trong ${label}`} onClick={() => setPreviewSrc(url)}><img src={url} alt={alt} /></button><figcaption>{alt}</figcaption><button type="button" className="text-button muted" aria-label={`Xóa hình ${index + 1} khỏi ${label}`} onClick={() => commit(value.replace(match[0], "").replace(/\n{3,}/g, "\n\n"))}>Xóa hình</button></figure>; })}</div>
     </div> : null}
-    {previewSrc ? <div className="discard-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setPreviewSrc(""); }}><div className="preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem lớn hình trong ${label}`}><header><div><b>Hình đã chèn</b><span>{label}</span></div><button type="button" className="text-button" onClick={() => setPreviewSrc("")}>Đóng</button></header><img className="preview-image" src={previewSrc} alt={`Hình xem lớn trong ${label}`} /><div className="form-actions"><button type="button" className="secondary" onClick={() => setPreviewSrc("")}>Đóng xem trước</button></div></div></div> : null}
+    {previewSrc ? <div role="button" tabIndex={0} className="discard-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setPreviewSrc(""); }}><div className="preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem lớn hình trong ${label}`}><header><div><b>Hình đã chèn</b><span>{label}</span></div><button type="button" className="text-button" onClick={() => setPreviewSrc("")}>Đóng</button></header><img className="preview-image" src={previewSrc} alt={`Hình xem lớn trong ${label}`} /><div className="form-actions"><button type="button" className="secondary" onClick={() => setPreviewSrc("")}>Đóng xem trước</button></div></div></div> : null}
     <section className="tex-preview"><span>Xem trước</span><MathText>{value || "Nội dung sẽ hiện ở đây."}</MathText></section>
   </div>; }

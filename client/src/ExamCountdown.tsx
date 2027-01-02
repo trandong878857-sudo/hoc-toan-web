@@ -230,7 +230,7 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
       <div id="ec-2k9-lead-funnel" className="ec-funnel-box">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            <span style={{ padding: "4px 12px", borderRadius: 999, background: "#fbbf24", color: "#0f172a", fontSize: 11.5, fontWeight: 900, textTransform: "uppercase" }}>
+            <span style={{ padding: "4px 12px", borderRadius: 999, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontSize: 11.5, fontWeight: 900, textTransform: "uppercase" }}>
               🔔 Miễn phí 100% · Chống trễ hạn đăng ký &amp; đóng lệ phí
             </span>
           </div>
@@ -287,7 +287,7 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
                   <label htmlFor="ec-alert-name-input" style={{ display: "block", fontSize: 11.5, fontWeight: 700, opacity: 0.78, marginBottom: 4 }}>
                     Tên gọi của em
                   </label>
-                  <input
+                  <input aria-label="VD: Minh Khôi"
                     id="ec-alert-name-input"
                     data-vn-ime
                     className="ec-funnel-input"
@@ -300,7 +300,7 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
                   <label htmlFor="ec-alert-grade-select" style={{ display: "block", fontSize: 11.5, fontWeight: 700, opacity: 0.78, marginBottom: 4 }}>
                     Khối lớp
                   </label>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     id="ec-alert-grade-select"
                     className="ec-funnel-input"
                     value={grade}
@@ -316,7 +316,7 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
                 <label htmlFor="ec-alert-email-input" style={{ display: "block", fontSize: 11.5, fontWeight: 700, opacity: 0.78, marginBottom: 4 }}>
                   Email nhận chuông nhắc mở cổng (*)
                 </label>
-                <input
+                <input aria-label="VD: minhkhoi2k9@gmail.com"
                   id="ec-alert-email-input"
                   type="email"
                   className="ec-funnel-input"

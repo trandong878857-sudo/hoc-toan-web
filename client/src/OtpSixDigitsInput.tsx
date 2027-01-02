@@ -41,6 +41,7 @@ export function OtpSixDigitsInput({ value, onChange, onComplete, disabled = fals
                 –
               </span>) : null}
             <input
+              aria-label={`Chữ số thứ ${index + 1} của mã 6 số`}
               ref={(el) => { inputRefs.current[index] = el; }}
               type="text"
               inputMode="numeric"
@@ -51,7 +52,6 @@ export function OtpSixDigitsInput({ value, onChange, onComplete, disabled = fals
               className={inputClass}
               value={digit}
               disabled={disabled}
-              aria-label={`Chữ số thứ ${index + 1} của mã 6 số`}
               aria-invalid={error || undefined}
               onFocus={(e) => { setFocusedIndex(index); e.currentTarget.select(); }}
               onBlur={() => setFocusedIndex((cur) => (cur === index ? null : cur))}

@@ -83,9 +83,9 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
       </div>); }
   if (bootError) {
     return (<div className="dsat-shell" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <div style={{ maxWidth: 520, background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: 16, padding: 24, textAlign: 'center', display: 'grid', gap: 12 }}>
+        <div style={{ maxWidth: 520, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: '1.5px solid #cbd5e1', borderRadius: 16, padding: 24, textAlign: 'center', display: 'grid', gap: 12 }}>
           <h2 style={{ margin: 0, fontSize: 20 }}>🔒 Phòng thi Digital SAT Bluebook</h2>
-          <p style={{ margin: 0, color: '#334155', lineHeight: 1.55 }}>{bootError}</p>
+          <p style={{ margin: 0, color: "var(--v6-text-secondary, rgb(51, 65, 85))", lineHeight: 1.55 }}>{bootError}</p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
             <button type="button" className="dsat-tool-btn is-active" onClick={() => window.location.assign('/bang-gia')}>Mở khóa Gói 20 Đề SAT →</button>
             {examId !== 825 ? (<button type="button" className="dsat-tool-btn" onClick={() => window.location.assign('/digital-sat/825')}>Làm thử Đề số 01 miễn phí</button>) : null}
@@ -239,7 +239,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
                           onClick={() => updateCurrentDraft({ markedForReview: !currentDraft.markedForReview, }) }
                         >
                           {currentDraft.markedForReview ? '🚩 Đã đánh dấu xem lại' : '🏳️ Mark for Review'}
-                        </button>) : (<span style={{ fontSize: 13, fontWeight: 700, color: '#334155' }}>
+                        </button>) : (<span style={{ fontSize: 13, fontWeight: 700, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                           {currentQuestion.satDomain} ·{' '}
                           {(currentQuestion as SatReviewQuestion).isCorrect ? '✅ Chính xác'
                             : '❌ Chưa đúng'}
@@ -271,8 +271,8 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
                               type="button"
                               disabled={status === 'COMPLETED'}
                               className={`dsat-option-btn ${ isSelected ? 'is-selected' : '' } ${isEliminated ? 'is-eliminated' : ''}`}
-                              style={ isRightKey ? { borderColor: '#16a34a', background: '#f0fdf4' }
-                                  : reviewQ && isSelected && !reviewQ.isCorrect ? { borderColor: '#dc2626', background: '#fef2f2' }
+                              style={ isRightKey ? { borderColor: '#16a34a', background: "var(--v6-bg-green-soft, rgb(240, 253, 244))" }
+                                  : reviewQ && isSelected && !reviewQ.isCorrect ? { borderColor: '#dc2626', background: "var(--v6-bg-red-soft, rgb(254, 242, 242))" }
                                   : undefined }
                               onClick={() => { if (isEliminated) return; updateCurrentDraft({ answer: letter }); }}
                             >
@@ -291,7 +291,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
                           </div>); })}
                     </div>) : (<div className="dsat-spr-input-wrap">
                       {status !== 'COMPLETED' ? (<>
-                          <input
+                          <input aria-label="Nhập số hoặc a/b"
                             type="text"
                             className="dsat-spr-input"
                             value={currentDraft.answer}
@@ -357,7 +357,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
       </div>
       { }
       {showQuestionGrid && (<div className="dsat-q-popover">
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: "wrap" as const, fontWeight: 700 }}>
             <span>
               {status === 'COMPLETED' ? `Danh sách câu Module ${reviewModuleTab}`
                 : `Section 2, Module ${moduleIndex}: Math`}
@@ -378,7 +378,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
                   key={q.libQuestionId}
                   type="button"
                   className={`dsat-q-cell ${answered ? 'is-answered' : ''} ${ currentIdx === idx ? 'is-current' : '' }`}
-                  style={ status === 'COMPLETED' && !(q as SatReviewQuestion).isCorrect ? { background: '#fee2e2', borderColor: '#dc2626', color: '#991b1b' }
+                  style={ status === 'COMPLETED' && !(q as SatReviewQuestion).isCorrect ? { background: "var(--v6-bg-surface, rgb(255, 255, 255))", borderColor: '#dc2626', color: '#991b1b' }
                       : undefined }
                   onClick={() => { setCurrentIdx(idx); setShowQuestionGrid(false); }}
                 >
@@ -389,7 +389,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
         </div>)}
       { }
       <footer className="dsat-bottombar">
-        <div style={{ fontSize: 13.5, fontWeight: 600, color: '#334155' }}>{examTitle}</div>
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>{examTitle}</div>
         <button
           type="button"
           className="dsat-q-picker-btn"
@@ -426,9 +426,9 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
         </div>
       </footer>
       { }
-      {showReference && (<div className="dsat-modal-backdrop" onClick={() => setShowReference(false)}>
-          <div className="dsat-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      {showReference && (<div role="button" tabIndex={0} className="dsat-modal-backdrop" onClick={() => setShowReference(false)}>
+          <div role="button" tabIndex={0} className="dsat-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: "wrap" as const, alignItems: 'center' }}>
               <h3 style={{ margin: 0 }}>SAT Math Reference Sheet (Bảng công thức tra cứu nhanh)</h3>
               <button
                 type="button"
@@ -475,8 +475,8 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
           </div>
         </div>)}
       { }
-      {showConfirmModal && (<div className="dsat-modal-backdrop" onClick={() => setShowConfirmModal(false)}>
-          <div
+      {showConfirmModal && (<div role="button" tabIndex={0} className="dsat-modal-backdrop" onClick={() => setShowConfirmModal(false)}>
+          <div role="button" tabIndex={0}
             className="dsat-modal-card"
             style={{ maxWidth: 480 }}
             onClick={(e) => e.stopPropagation()}
@@ -485,7 +485,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
               {moduleIndex === 1 ? 'Xác nhận khóa sổ Module 1 và chuyển sang Module 2?'
                 : 'Xác nhận nộp hoàn tất bài thi Digital SAT Math?'}
             </h3>
-            <p style={{ lineHeight: 1.6, color: '#334155' }}>
+            <p style={{ lineHeight: 1.6, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
               {unansweredCount > 0
                 ? `Bạn còn ${unansweredCount} câu chưa điền đáp án trong Module ${moduleIndex} (SAT không trừ điểm câu sai, bạn nên điền hết trước khi nộp).`
                 : `Bạn đã trả lời đủ toàn bộ ${questions.length} câu của Module ${moduleIndex}.`}{' '}

@@ -225,7 +225,7 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
                 <div className="field" style={{ marginBottom: 12 }}>
                   <span>Mã ưu đãi / Mã giới thiệu của thầy cô (nếu có)</span>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <input
+                    <input aria-label="VD: THAYDONG20"
                       value={promoInput}
                       onChange={(e) => { setPromoInput(e.target.value.toUpperCase()); if (appliedPromoCode) setAppliedPromoCode("");
                         if (promoErr) setPromoErr(""); }}

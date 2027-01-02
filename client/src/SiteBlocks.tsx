@@ -129,7 +129,7 @@ export function EditableSiteBlock({ blockKey, blocks, editable = false, as = "p"
         value: args ? args.value : draft.trim(), visible: args ? args.visible : draftVisible, }), onSuccess: async () => { setEditing(false);
       await queryClient.invalidateQueries({ queryKey: ["site-content"] }); toast.success("Đã lưu khối nội dung", SITE_BLOCK_LABELS[blockKey]); },
     onError: (error) => toast.fromError(error, "Không lưu được khối nội dung"), }); const startEdit = () => { setDraft(info.value);
-    setDraftVisible(info.visible); setEditing(true); }; if (editing) { return (<div
+    setDraftVisible(info.visible); setEditing(true); }; if (editing) { return (<div role="button" tabIndex={0}
         className="site-block-editor"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -186,7 +186,7 @@ export function EditableSiteBlock({ blockKey, blocks, editable = false, as = "p"
         </div>
       </div>); }
   if (!editable && (!info.visible || !info.value.trim())) return null; const Tag = as; void showToggle; const toggleButton = null;
-  if (editable && (!info.visible || !info.value.trim())) { return (<div className="site-block-hidden" onClick={(e) => e.stopPropagation()}>
+  if (editable && (!info.visible || !info.value.trim())) { return (<div role="button" tabIndex={0} className="site-block-hidden" onClick={(e) => e.stopPropagation()}>
         <span
           role="button"
           tabIndex={0}

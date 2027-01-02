@@ -2,7 +2,7 @@ import { useState } from "react"; import { MathText } from "./MathText"; import 
 import { api, type ApiResponse } from "./api"; import { formatActionError, toast } from "./Toast";
 type MasteryData = ApiResponse<typeof api, "getStudentMastery">; type MasteryTopic = MasteryData["topics"][number];
 type MasteryBuildResult = ApiResponse<typeof api, "buildMasteryReview">; const LEVEL_STYLE: Record<number, { background: string; color: string }> = {
-  0: { background: "#fca5a5", color: "#7f1d1d" }, 1: { background: "#fde68a", color: "#713f12" }, 2: { background: "#86efac", color: "#14532d" },
+  0: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7f1d1d" }, 1: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#713f12" }, 2: { background: "#86efac", color: "#14532d" },
   3: { background: "#15803d", color: "#ffffff" }, }; function formatHoursAgo(hours: number | null, lastAt: number | null): string {
   if (hours === null || lastAt === null) return "chưa làm lần nào"; if (hours < 1) return "vừa làm xong (dưới 1 giờ trước)";
   if (hours < 24) return `${Math.floor(hours)} giờ trước`; const days = Math.floor(hours / 24); return `${days} ngày trước`; }

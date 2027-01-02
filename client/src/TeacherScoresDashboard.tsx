@@ -295,7 +295,7 @@ export function TeacherScoresDashboard() { const tok = getTeacherToken() ?? "coo
                     key={s.id}
                     className={`scores-student-card${s.careNeeded ? " is-care" : ""}`}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "flex-start", gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: "1rem" }}>{s.name}</strong>
                         <small style={{ display: "block", color: "var(--dim)", marginTop: 2 }}>
@@ -325,7 +325,7 @@ export function TeacherScoresDashboard() { const tok = getTeacherToken() ?? "coo
                       </div>) : (<div style={{ fontSize: "0.81rem", color: "var(--dim)" }}>
                         Hoạt động gần nhất: {formatDateShort(s.lastLoginAt)} ({s.loginCount} lần vào học)
                       </div>)}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "auto", paddingTop: 4 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", marginTop: "auto", paddingTop: 4 }}>
                       <small style={{ color: "var(--dim)" }}>Vào học: {formatDateShort(s.lastLoginAt)}</small>
                       <button
                         type="button"

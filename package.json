@@ -40,5 +40,5 @@
     "mathtype": "bun run scripts/mathtype-cli.ts"
   },
   "type": "module",
-  "version": "6.0.5"
+  "version": "6.0.6"
 }

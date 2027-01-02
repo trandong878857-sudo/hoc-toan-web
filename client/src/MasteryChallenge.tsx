@@ -3,9 +3,9 @@ import { api, type ApiResponse } from "./api"; import { formatActionError, toast
 type TeacherMastery = ApiResponse<typeof api, "getTeacherStudentMastery">; type MasteryTopic = TeacherMastery["topics"][number];
 type MasteryBuildResult = ApiResponse<typeof api, "buildMasteryReview">;
 type ReviewDraftRef = { examId: number; title: string; questionCount: number; assigned: boolean; published: boolean };
-const MASTERY_BADGE: Record<number, { background: string; color: string }> = { 0: { background: "#fee2e2", color: "#7f1d1d" },
-  1: { background: "#ffedd5", color: "#7c2d12" }, 2: { background: "#dbeafe", color: "#1e3a8a" }, 3: { background: "#dcfce7", color: "#166534" },
-  4: { background: "#15803d", color: "#ffffff" }, }; const MASTERY_BADGE_FALLBACK = { background: "#f1f5f9", color: "#334155" };
+const MASTERY_BADGE: Record<number, { background: string; color: string }> = { 0: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7f1d1d" },
+  1: { background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#7c2d12" }, 2: { background: "#dbeafe", color: "#1e3a8a" }, 3: { background: "#dcfce7", color: "#166534" },
+  4: { background: "#15803d", color: "#ffffff" }, }; const MASTERY_BADGE_FALLBACK = { background: "var(--v6-bg-muted, rgb(241, 245, 249))", color: "var(--v6-text-secondary, rgb(51, 65, 85))" };
 function formatLastDone(hoursSinceLast: number | null, lastAt: number | null): string { if (hoursSinceLast === null || lastAt === null) return "Chưa làm";
   if (hoursSinceLast < 1) return "Vừa làm xong"; if (hoursSinceLast < 24) return `${Math.floor(hoursSinceLast)} giờ trước`;
   if (hoursSinceLast < 24 * 7) return `${Math.floor(hoursSinceLast / 24)} ngày trước`; return new Date(lastAt).toLocaleDateString("vi-VN"); }

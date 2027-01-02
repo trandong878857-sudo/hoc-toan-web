@@ -169,7 +169,7 @@ export function SolutionStepTutor({ targetKind, targetId, isLessonVideo, explana
             className="step-tutor-form"
             onSubmit={(e) => { e.preventDefault(); submitQuestion(input); }}
           >
-            <input
+            <input aria-label="Nhập nội dung"
               type="text"
               value={input}
               maxLength={500}

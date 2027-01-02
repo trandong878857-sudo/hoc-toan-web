@@ -25,7 +25,20 @@ const LATEX_N_COMMAND_RE =
   /^(?:nabla|natural|ncong|nearrow|neg|neq|ne|nexists|ngeq|ngeqq|ngeqslant|ngtr|ni|nleftarrow|nLeftarrow|nleftrightarrow|nLeftrightarrow|nleq|nleqq|nleqslant|nless|nmid|noindent|nolimits|nonumber|normalsize|notag|notin|not|nparallel|nprec|npreceq|nrightarrow|nRightarrow|nshortmid|nshortparallel|nsim|nsubseteq|nsubseteqq|nsucc|nsucceq|nsupseteq|nsupseteqq|ntriangleleft|ntrianglelefteq|ntriangleright|ntrianglerighteq|nu|nvdash|nvDash|nVdash|nVDash|nwarrow|node|newcommand|newcount|newdimen|newlength|newpage|null|num|newline)(?![A-Za-z])/;
 export function stripDuplicateOptionLabel(option: string, letter: string): string { const text = String(option ?? "");
   const escaped = letter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return text.replace(new RegExp(`^\\s*${escaped}\\s*[.)]\\s*`, "i"), ""); }
-export function normalizeEscapedNewlines(value: string): string { if (!value || !value.includes("\\")) return value;
+
+export function sanitizeEnglishCurrencyForMathTextV606(raw: string): string {
+  if (!raw || !raw.includes("$")) return raw;
+  let unescaped = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "$" && !isEscaped(raw, i)) unescaped++;
+  }
+  const hasEnCurrencyWord = /\b(?:cost|price|dollars?|total|each|per|pays?|paid|buys?|bought|fee|ticket|rent|tax|discount|amount|charge)\b/i.test(raw);
+  if (unescaped % 2 === 0 && !hasEnCurrencyWord) return raw;
+  return raw.replace(/(^|[\s(\[])\$(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?=[\s.,;:?!)\]]|$)/g, "$1\\$$2");
+}
+
+export function normalizeEscapedNewlines(value: string): string { value = sanitizeEnglishCurrencyForMathTextV606(value);
+  if (!value || !value.includes("\\")) return value;
   return value.replace(/(\\+)(r\\n|n)/g, (match, slashes: string, tail: string, offset: number, full: string) => { if (slashes.length % 2 === 0) return match;
     if (tail === "r\\n") { return `${slashes.slice(0, -1)}\n`; }
     const afterBackslash = full.slice(offset + slashes.length); if (LATEX_N_COMMAND_RE.test(afterBackslash)) { return match; }

@@ -339,7 +339,7 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
         <div className="compliance-form-grid">
           <label>
             <span>Họ và tên *</span>
-            <input
+            <input aria-label="Ví dụ: Nguyễn Văn A"
               value={senderName}
               onChange={(e) => setSenderName(e.target.value)}
               required
@@ -348,7 +348,7 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
           </label>
           <label>
             <span>Email hoặc Số điện thoại liên hệ *</span>
-            <input
+            <input aria-label="Email tài khoản hoặc SĐT"
               value={senderContact}
               onChange={(e) => setSenderContact(e.target.value)}
               required
@@ -357,7 +357,7 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
           </label>
           <label className="compliance-field-wide">
             <span>Mã đơn hàng (nếu có)</span>
-            <input
+            <input aria-label="Ví dụ: HTXXXXXXXXXX (bỏ trống nếu là góp ý kỹ thuật)"
               value={orderCode}
               onChange={(e) => setOrderCode(e.target.value)}
               placeholder="Ví dụ: HTXXXXXXXXXX (bỏ trống nếu là góp ý kỹ thuật)"
@@ -365,7 +365,7 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
           </label>
           <label className="compliance-field-wide">
             <span>Nội dung phản ánh / khiếu nại *</span>
-            <textarea
+            <textarea aria-label="Mô tả chi tiết vấn đề bạn gặp phải để nhân sự trực tiếp của chúng tôi rà soát và hỗ trợ nh"
               rows={4}
               value={detail}
               onChange={(e) => setDetail(e.target.value)}

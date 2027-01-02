@@ -59,7 +59,7 @@ function SocraticBox({ questionSource, questionId, selectedOption, accessCode, s
       selectedOption, studentReply, }), onSuccess: (data: SocraticTurn, studentReply) => { setSessionId(data.sessionId); setTurn(data.turn);
       setCanContinue(data.canContinue); setMessages((current) => [...current, ...(studentReply ? [{ role: "student" as const, text: studentReply }] : []),
         { role: "tutor" as const, text: data.reply },]); setReply(""); }, }); if (!messages.length && !send.isPending && !send.error) {
-    return <button type="button" className="secondary" onClick={() => send.mutate(undefined)}>
+    return <button disabled={send.isPending} type="button" className="secondary" onClick={() => send.mutate(undefined)}>
       Hỏi Gia sư AI
     </button>; }
   return <div className="adaptive-socratic" aria-label="Gia sư AI hỏi ngược">

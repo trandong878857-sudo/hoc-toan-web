@@ -55,7 +55,7 @@ export function StudentFeedbackButton({ targetKind, targetId, contextLabel, acce
             </p>
             <label className="field">
               <span>Loại báo lỗi / góp ý</span>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as FeedbackCategory)}
               >
@@ -66,7 +66,7 @@ export function StudentFeedbackButton({ targetKind, targetId, contextLabel, acce
             </label>
             <label className="field">
               <span>Nội dung chi tiết</span>
-              <textarea
+              <textarea aria-label="Mô tả ngắn gọn chỗ em thấy sai hoặc điều em muốn góp ý…"
                 rows={4}
                 maxLength={2000}
                 value={message}
@@ -172,23 +172,23 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
         <div className="data-panel" style={{ display: "grid", gap: 10 }}>
           <b>📅 Thêm / Cập nhật Lịch thi Học kỳ &amp; Giữa kỳ theo Trường THPT</b>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
-            <input value={schoolName} onChange={(e) => setSchoolName(e.target.value)} placeholder="Tên trường (VD: THPT Chuyên Lê Hồng Phong)" />
-            <select value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as any)}>
+            <input aria-label="Tên trường (VD: THPT Chuyên Lê Hồng Phong)" value={schoolName} onChange={(e) => setSchoolName(e.target.value)} placeholder="Tên trường (VD: THPT Chuyên Lê Hồng Phong)" />
+            <select aria-label="Chọn tùy chọn" value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as any)}>
               <option value="all">Cả 3 khối 10–11–12</option>
               <option value="10">Khối 10</option>
               <option value="11">Khối 11</option>
               <option value="12">Khối 12</option>
             </select>
-            <select value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
+            <select aria-label="Chọn tùy chọn" value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
               <option value="GK1">Giữa học kỳ 1 (GK1)</option>
               <option value="HK1">Cuối học kỳ 1 (HK1)</option>
               <option value="GK2">Giữa học kỳ 2 (GK2)</option>
               <option value="HK2">Cuối học kỳ 2 (HK2)</option>
             </select>
-            <input type="date" value={schoolExamDate} onChange={(e) => setSchoolExamDate(e.target.value)} />
+            <input aria-label="Nhập nội dung" type="date" value={schoolExamDate} onChange={(e) => setSchoolExamDate(e.target.value)} />
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input style={{ flex: "1 1 240px" }} value={schoolNote} onChange={(e) => setSchoolNote(e.target.value)} placeholder="Ghi chú phạm vi bài thi (tùy chọn)…" />
+            <input aria-label="Ghi chú phạm vi bài thi (tùy chọn)…" style={{ flex: "1 1 240px" }} value={schoolNote} onChange={(e) => setSchoolNote(e.target.value)} placeholder="Ghi chú phạm vi bài thi (tùy chọn)…" />
             <button type="button" className="primary" disabled={saveScheduleMut.isPending || !schoolName.trim() || !schoolExamDate.trim()} onClick={() => saveScheduleMut.mutate()}>
               {saveScheduleMut.isPending ? "Đang lưu…" : "+ Lưu lịch thi trường"}
             </button>
@@ -229,7 +229,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
                   </div>
                   <p className="feedback-report-message">{c.content}</p>
                   <div className="feedback-report-actions">
-                    <input
+                    <input aria-label="Nhập nội dung"
                       value={replyVal}
                       onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [replyKey]: e.target.value }))}
                       placeholder={`Trả lời trực tiếp dưới ${c.targetSummary}…`}
@@ -363,7 +363,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
           >
             <label className="field">
               <span>Tên trường</span>
-              <input
+              <input aria-label="Ví dụ: THPT Nguyễn Trãi"
                 value={schoolName}
                 onChange={(e) => setSchoolName(e.target.value)}
                 required
@@ -373,7 +373,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
             </label>
             <label className="field">
               <span>Khối áp dụng</span>
-              <select value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as typeof schoolGrade)}>
+              <select aria-label="Chọn tùy chọn" value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as typeof schoolGrade)}>
                 <option value="all">Tất cả khối 10–12</option>
                 <option value="10">Khối 10</option>
                 <option value="11">Khối 11</option>
@@ -382,7 +382,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
             </label>
             <label className="field">
               <span>Kỳ thi</span>
-              <select value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
+              <select aria-label="Chọn tùy chọn" value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
                 {(Object.keys(SCHOOL_EXAM_TERM_LABELS) as SchoolExamTermKind[]).map((k) => (<option key={k} value={k}>
                     {k} — {SCHOOL_EXAM_TERM_LABELS[k]}
                   </option>))}
@@ -390,7 +390,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
             </label>
             <label className="field">
               <span>Ngày thi môn Toán</span>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="date"
                 required
                 value={schoolExamDate}
@@ -399,7 +399,7 @@ export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: 
             </label>
             <label className="field school-schedule-note-field">
               <span>Ghi chú lịch (không bắt buộc)</span>
-              <input
+              <input aria-label="Vd: Sáng Thứ Hai 7h25 · 60 phút"
                 value={schoolNote}
                 onChange={(e) => setSchoolNote(e.target.value)}
                 placeholder="Vd: Sáng Thứ Hai 7h25 · 60 phút"

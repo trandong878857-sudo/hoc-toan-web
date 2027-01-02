@@ -3,7 +3,7 @@
 .teacher-layout.teacher-layout--wide { grid-template-columns: 226px minmax(0, 1fr) 44px !important; } }
 .teacher-center .orders, .teacher-center .import-body, .teacher-center .section-intro, .teacher-center .payment-settings, .teacher-center .ai-settings,
 .teacher-center .bank-import-panel { max-width: none !important; width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; }
-.matrix-flat-table { width: 100%; min-width: 620px; table-layout: auto !important; }
+.matrix-flat-table { width: 100%; min-width: 620px; max-width: 100%; table-layout: auto !important; }
 .matrix-flat-table th { white-space: normal !important; line-height: 1.32 !important; vertical-align: middle !important; overflow-wrap: break-word; }
 .matrix-flat-table .matrix-col-title { width: 38% !important; min-width: 185px !important; }
 .matrix-flat-table .matrix-col-grade { width: 17% !important; min-width: 112px !important; white-space: nowrap; }
