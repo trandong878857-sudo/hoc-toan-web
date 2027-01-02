@@ -129,16 +129,16 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
     <div style={{ display: "grid", gap: 16 }}>
       { }
       <div
-        style={{ padding: 14, borderRadius: 14, background: "#f0fdf4", border: "1.5px solid #86efac", display: "flex", flexWrap: "wrap",
+        style={{ padding: 14, borderRadius: 14, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1.5px solid #86efac", display: "flex", flexWrap: "wrap",
           justifyContent: "space-between", alignItems: "center", gap: 10, }}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {!hideCourseSelectorBar ? (<label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13.5 }}>
               <b>📚 Khóa học đang thiết kế đối xứng 1–1:</b>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={selectedCourseId}
                 onChange={(e) => selectCourse(Number(e.target.value))}
-                style={{ minWidth: 310, fontWeight: 800, padding: "7px 10px", borderRadius: 9 }}
+                style={{ minWidth: 310, maxWidth: "100%" as const, fontWeight: 800, padding: "7px 10px", borderRadius: 9 }}
               >
                 {visibleCourses.map((c) => (<option key={c.id} value={c.id}>
                     #{c.id} · {c.title} ({c.grade})
@@ -223,8 +223,8 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           </button>
         </div>
       </div>
-      {undoDrawerOpen ? (<div style={{ padding: 14, borderRadius: 14, background: "#fffbeb", border: "1.5px solid #fcd34d", display: "grid", gap: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      {undoDrawerOpen ? (<div style={{ padding: 14, borderRadius: 14, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1.5px solid #fcd34d", display: "grid", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <strong style={{ color: "#92400e", fontSize: 13.5 }}>
               ↺ Lịch sử Hoàn tác 1 chạm (Tự động lưu trước mỗi lần sửa bài hoặc gắn video hàng loạt)
             </strong>
@@ -236,7 +236,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             <div style={{ display: "grid", gap: 6 }}>
               {undoSnapshots.map((sn) => (<div
                   key={sn.id}
-                  style={{ padding: "8px 10px", borderRadius: 10, background: "#ffffff", border: "1px solid #fde68a", display: "flex", flexWrap: "wrap",
+                  style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #fde68a", display: "flex", flexWrap: "wrap",
                     justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5, }}
                 >
                   <span>
@@ -257,13 +257,13 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 </div>))}
             </div>)}
         </div>) : null}
-      {bulkMapperOpen ? (<div style={{ padding: 14, borderRadius: 14, background: "#f0fdfa", border: "1.5px solid #2dd4bf", display: "grid", gap: 10 }}>
+      {bulkMapperOpen ? (<div style={{ padding: 14, borderRadius: 14, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #2dd4bf", display: "grid", gap: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <div>
               <strong style={{ color: "#0f766e", fontSize: 14 }}>
                 🎬 Bảng Gắn &amp; Kiểm Tra Video Hàng Loạt Trên 1 Màn Hình ({(tree?.blueprints ?? []).length} bài/chủ đề)
               </strong>
-              <div style={{ fontSize: 12, color: "#334155" }}>
+              <div style={{ fontSize: 12, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                 Dán nhanh link MP4 / Google Drive cho toàn bộ khóa học rồi bấm Lưu 1 lần (không cần mở lẻ từng bài).
               </div>
             </div>
@@ -280,15 +280,15 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             {(tree?.blueprints ?? []).map((bp: any) => (<div
                 key={bp.lessonCode}
                 style={{ display: "grid", gridTemplateColumns: "minmax(200px, 1.1fr) minmax(240px, 1.8fr) auto", gap: 8, alignItems: "center",
-                  padding: "6px 8px", borderRadius: 8, background: "#ffffff", border: "1px solid #ccfbf1", fontSize: 12.5, }}
+                  padding: "6px 8px", borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #ccfbf1", fontSize: 12.5, }}
               >
-                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                <div style={{ fontWeight: 700, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                   #{bp.position} · {bp.title}
                   {Array.isArray(bp.partVideos) && bp.partVideos.length > 1 ? (<span style={{ marginLeft: 6, fontSize: 11, color: "#0f766e" }}>
                       ({bp.partVideos.length} video phần)
                     </span>) : null}
                 </div>
-                <input
+                <input aria-label="Link MP4 hoặc https://drive.google.com/file/d/..."
                   value={bulkBindings[bp.lessonCode] ?? ""}
                   onChange={(e) => setBulkBindings((prev) => ({ ...prev, [bp.lessonCode]: e.target.value }))}
                   placeholder="Link MP4 hoặc https://drive.google.com/file/d/..."
@@ -306,8 +306,8 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           </div>
         </div>) : null}
       { }
-      {previewLessonId !== null ? (<div style={{ border: "2px solid #0b6b4f", borderRadius: 16, padding: 12, background: "#f8fafc" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+      {previewLessonId !== null ? (<div style={{ border: "2px solid #0b6b4f", borderRadius: 16, padding: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", marginBottom: 8 }}>
             <strong style={{ color: "#065f46" }}>
               👁 Phòng học Focus Mode V4 thật của Học sinh (Khóa #{selectedCourseId} — đối xứng 1–1 với mọi chỉnh sửa vừa lưu)
             </strong>
@@ -324,9 +324,9 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
         </div>) : null}
       { }
       {editingChapter ? (<div
-          style={{ border: "2px solid #2563eb", borderRadius: 16, padding: 16, background: "#ffffff", display: "grid", gap: 10, }}
+          style={{ border: "2px solid #2563eb", borderRadius: 16, padding: 16, background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 10, }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <strong style={{ fontSize: 15, color: "#1e40af" }}>
               📂 {editingChapter.chapterCode ? `Sửa Chương / Chặng (${editingChapter.chapterCode})` : "Thêm Chương / Chặng Mới"}
             </strong>
@@ -337,14 +337,14 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Nhãn Chặng / Chương (VD: Chương 1 · SGK Toán 12)</b>
-              <input
+              <input aria-label="Nhập nội dung"
                 value={editingChapter.stageLabel ?? ""}
                 onChange={(e) => setEditingChapter({ ...editingChapter, stageLabel: e.target.value })}
               />
             </label>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Tên Chương / Chủ đề lớn *</b>
-              <input
+              <input aria-label="VD: Chương 1. Ứng dụng đạo hàm để khảo sát hàm số"
                 value={editingChapter.title ?? ""}
                 onChange={(e) => setEditingChapter({ ...editingChapter, title: e.target.value })}
                 placeholder="VD: Chương 1. Ứng dụng đạo hàm để khảo sát hàm số"
@@ -352,7 +352,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </label>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Nhịp học khuyến nghị</b>
-              <input
+              <input aria-label="Thứ 2 · Thứ 4 · Thứ 6 (3 buổi/tuần)"
                 value={editingChapter.weeklyDayPattern ?? ""}
                 onChange={(e) => setEditingChapter({ ...editingChapter, weeklyDayPattern: e.target.value })}
                 placeholder="Thứ 2 · Thứ 4 · Thứ 6 (3 buổi/tuần)"
@@ -361,7 +361,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           </div>
           <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
             <b>Mô tả ngắn của Chương / Chặng</b>
-            <textarea
+            <textarea aria-label="Nhập nội dung"
               rows={2}
               value={editingChapter.summary ?? ""}
               onChange={(e) => setEditingChapter({ ...editingChapter, summary: e.target.value })}
@@ -396,7 +396,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
         </div>) : null}
       { }
       {editingBp ? (<div
-          style={{ border: "2px solid #0d9488", borderRadius: 16, padding: 16, background: "#ffffff", display: "grid", gap: 14, }}
+          style={{ border: "2px solid #0d9488", borderRadius: 16, padding: 16, background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 14, }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <strong style={{ fontSize: 15, color: "#0f766e" }}>
@@ -410,7 +410,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Tên bài học hiển thị *</b>
-              <input
+              <input aria-label="VD: Bài 1. Tính đơn điệu và cực trị của hàm số"
                 value={editingBp.title}
                 onChange={(e) => setEditingBp({ ...editingBp, title: e.target.value })}
                 placeholder="VD: Bài 1. Tính đơn điệu và cực trị của hàm số"
@@ -418,7 +418,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </label>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Thuộc Chương / Chặng</b>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={editingBp.chapterCode}
                 onChange={(e) => setEditingBp({ ...editingBp, chapterCode: e.target.value })}
               >
@@ -431,7 +431,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </label>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Thứ tự bài</b>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 value={editingBp.position}
                 onChange={(e) => setEditingBp({ ...editingBp, position: Number(e.target.value) })}
@@ -457,20 +457,20 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </label>
           </div>
           { }
-          <div style={{ padding: 12, borderRadius: 12, background: "#f0fdf4", border: "1px solid #bbf7d0", display: "grid", gap: 10 }}>
+          <div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1px solid #bbf7d0", display: "grid", gap: 10 }}>
             <strong style={{ fontSize: 13.5, color: "#065f46" }}>
               📘 NGĂN 1 — Trọng tâm SGK · Video Bài giảng · Mốc phân cảnh &amp; Phiếu Tóm tắt 1 trang A4
             </strong>
             <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
               <b>Tóm tắt lý thuyết cốt lõi SGK Kết nối tri thức (hỗ trợ LaTeX $...$)</b>
-              <textarea
+              <textarea aria-label="Nhập nội dung"
                 rows={3}
                 value={editingBp.tier1SgkSummary}
                 onChange={(e) => setEditingBp({ ...editingBp, tier1SgkSummary: e.target.value })}
               />
             </label>
             {editingBp.tier1SgkSummary?.trim() ? (
-              <div style={{ padding: 8, borderRadius: 8, background: "#fff", border: "1px dashed #86efac", fontSize: 12.5 }}>
+              <div style={{ padding: 8, borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px dashed #86efac", fontSize: 12.5 }}>
                 <b style={{ color: "#15803d" }}>Xem trước công thức Ngăn 1: </b>
                 <MathText>{editingBp.tier1SgkSummary}</MathText>
               </div>) : null}
@@ -498,7 +498,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       </button>) : null}
                   </div>
                 </div>
-                <input
+                <input aria-label="/lesson-videos/... hoặc https://drive.google.com/file/d/..."
                   value={editingBp.videoUrl ?? ""}
                   onChange={(e) => setEditingBp({ ...editingBp, videoUrl: e.target.value })}
                   placeholder="/lesson-videos/... hoặc https://drive.google.com/file/d/..."
@@ -506,7 +506,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </div>
               <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
                 <b>Link Phiếu PDF Tóm tắt 1 trang A4</b>
-                <input
+                <input aria-label="/lesson-pdfs/... hoặc https://..."
                   value={editingBp.pdfOnePageUrl ?? ""}
                   onChange={(e) => setEditingBp({ ...editingBp, pdfOnePageUrl: e.target.value })}
                   placeholder="/lesson-pdfs/... hoặc https://..."
@@ -514,7 +514,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </label>
               <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
                 <b>Mã Thẻ Sổ tay Công thức gắn ngữ cảnh (phân cách dấu phẩy)</b>
-                <input
+                <input aria-label="CD4_KSHS, CD11_CONG_THUC_GIAI_NHANH"
                   value={(editingBp.formulaCardCodes ?? []).join(", ")}
                   onChange={(e) => setEditingBp({ ...editingBp, formulaCardCodes: e.target.value .split(",") .map((s) => s.trim()) .filter(Boolean), }) }
                   placeholder="CD4_KSHS, CD11_CONG_THUC_GIAI_NHANH"
@@ -522,7 +522,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </label>
             </div>
             { }
-            <div style={{ padding: 10, borderRadius: 10, background: "#ffffff", border: "1px solid #86efac", display: "grid", gap: 8 }}>
+            <div style={{ padding: 10, borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #86efac", display: "grid", gap: 8 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
                 <b style={{ fontSize: 12.5, color: "#065f46" }}>
                   🎞️ Chuỗi Video Đa Phần của Chủ đề ({(editingBp.partVideos ?? []).length} phần — dùng khi 1 chủ đề tách 2–3 video)
@@ -542,13 +542,13 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                   key={pIdx}
                   style={{ display: "grid", gridTemplateColumns: "minmax(150px, 1fr) minmax(200px, 1.5fr) auto", gap: 6, alignItems: "center", fontSize: 12, }}
                 >
-                  <input
+                  <input aria-label="Nhập nội dung"
                     value={pv.title ?? ""}
                     onChange={(e) => { const next = [...editingBp.partVideos]; next[pIdx] = { ...pv, title: e.target.value };
                       setEditingBp({ ...editingBp, partVideos: next }); }}
                     placeholder={`Tiêu đề Phần ${pIdx + 1}`}
                   />
-                  <input
+                  <input aria-label="Link MP4 / Google Drive của phần này"
                     value={pv.videoUrl ?? ""}
                     onChange={(e) => { const next = [...editingBp.partVideos]; next[pIdx] = { ...pv, videoUrl: e.target.value }; setEditingBp({ ...editingBp,
                         partVideos: next, videoUrl: pIdx === 0 && e.target.value ? e.target.value : editingBp.videoUrl, }); }}
@@ -583,7 +583,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                   </div>
                 </div>))}
             </div>
-            {videoPickerOpen ? (<div style={{ padding: 12, borderRadius: 12, background: "#f8fafc", border: "2px solid #0f766e", display: "grid", gap: 8 }}>
+            {videoPickerOpen ? (<div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "2px solid #0f766e", display: "grid", gap: 8 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ color: "#0f766e", fontSize: 13 }}>
                     🎬 Kho Video Lý Thuyết Chưng Cất &amp; Chữa Bài Có Xem Thử Trực Quan
@@ -593,7 +593,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                   </button>
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>
-                  <input
+                  <input aria-label="Gõ tìm tên chủ đề (VD: Dijkstra, Bayes, Thống kê, Oxyz, V-ACT, SAT…)"
                     value={videoCatalogQuery}
                     onChange={(e) => setVideoCatalogQuery(e.target.value)}
                     placeholder="Gõ tìm tên chủ đề (VD: Dijkstra, Bayes, Thống kê, Oxyz, V-ACT, SAT…)"
@@ -607,7 +607,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                   <div style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto" }}>
                     {videoCatalogItems.map((vid) => (<div
                         key={vid.key}
-                        style={{ padding: "7px 10px", borderRadius: 8, background: "#ffffff", border: "1px solid #cbd5e1", display: "flex", flexWrap: "wrap",
+                        style={{ padding: "7px 10px", borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #cbd5e1", display: "flex", flexWrap: "wrap",
                           justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, }}
                       >
                         <div style={{ flex: "1 1 220px" }}>
@@ -662,7 +662,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </div>
               {(editingBp.sceneTimeline ?? []).map((sc: any, idx: number) => (
                 <div key={idx} style={{ display: "grid", gridTemplateColumns: "90px 90px 1fr auto", gap: 6, alignItems: "center" }}>
-                  <input
+                  <input aria-label="00:00"
                     defaultValue={fmtMmSs(sc.startSec)}
                     onBlur={(e) => { const next = [...editingBp.sceneTimeline]; const startSec = parseMmSs(e.target.value);
                       next[idx] = { ...sc, startSec, durationSec: Math.max(0, Number(sc.endSec ?? startSec) - startSec) };
@@ -670,7 +670,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                     placeholder="00:00"
                     title="Thời điểm bắt đầu (phút:giây)"
                   />
-                  <input
+                  <input aria-label="02:10"
                     defaultValue={fmtMmSs(sc.endSec)}
                     onBlur={(e) => { const next = [...editingBp.sceneTimeline]; const endSec = parseMmSs(e.target.value);
                       next[idx] = { ...sc, endSec, durationSec: Math.max(0, endSec - Number(sc.startSec ?? 0)) };
@@ -678,7 +678,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                     placeholder="02:10"
                     title="Thời điểm kết thúc (phút:giây)"
                   />
-                  <input
+                  <input aria-label="Tên đoạn phân cảnh (VD: Tích vô hướng & Bấm máy Casio)"
                     value={sc.label ?? ""}
                     onChange={(e) => { const next = [...editingBp.sceneTimeline]; next[idx] = { ...sc, label: e.target.value };
                       setEditingBp({ ...editingBp, sceneTimeline: next }); }}
@@ -709,7 +709,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </div>
               {(editingBp.keyFormulasTex ?? []).map((fTex: string, idx: number) => (
                 <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6 }}>
-                  <input
+                  <input aria-label="Nhập công thức TeX (VD: \vec{a}\cdot\vec{b} = xx' + yy' + zz')"
                     value={fTex}
                     onChange={(e) => { const next = [...editingBp.keyFormulasTex]; next[idx] = e.target.value;
                       setEditingBp({ ...editingBp, keyFormulasTex: next }); }}
@@ -727,7 +727,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </div>
           </div>
           { }
-          <div style={{ padding: 12, borderRadius: 12, background: "#fffbeb", border: "1px solid #fde68a", display: "grid", gap: 8 }}>
+          <div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #fde68a", display: "grid", gap: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
               <strong style={{ fontSize: 13.5, color: "#92400e" }}>
                 🔥 NGĂN 2 — Các Dạng Toán Thực Chiến &amp; Mẹo Casio / Chống Bẫy ({(editingBp.dangList ?? []).length} dạng)
@@ -743,13 +743,13 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             </div>
             {(editingBp.dangList ?? []).map((d: any, idx: number) => (
               <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr auto", gap: 8, alignItems: "center" }}>
-                <input
+                <input aria-label="Tên dạng (VD: Dạng 1: Cực trị hàm bậc ba)"
                   value={d.title}
                   onChange={(e) => { const next = [...editingBp.dangList]; next[idx] = { ...d, title: e.target.value };
                     setEditingBp({ ...editingBp, dangList: next }); }}
                   placeholder="Tên dạng (VD: Dạng 1: Cực trị hàm bậc ba)"
                 />
-                <input
+                <input aria-label="Phương pháp giải nhanh / Casio / Bẫy sai dấu"
                   value={d.focusNote}
                   onChange={(e) => { const next = [...editingBp.dangList]; next[idx] = { ...d, focusNote: e.target.value };
                     setEditingBp({ ...editingBp, dangList: next }); }}
@@ -776,9 +776,9 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </div>))}
           </div>
           { }
-          <div style={{ padding: 12, borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "grid", gap: 10 }}>
+          <div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", display: "grid", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
+              <strong style={{ fontSize: 13.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                 ✅ NGĂN 3A — Gói Câu hỏi Luyện tập 4 Định dạng ({(editingBp.mandatoryPack ?? []).length} câu)
               </strong>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -803,7 +803,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               </div>
             </div>
             { }
-            {bankPickerOpen ? (<div style={{ padding: 12, borderRadius: 12, background: "#eff6ff", border: "1.5px solid #93c5fd", display: "grid", gap: 8 }}>
+            {bankPickerOpen ? (<div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1.5px solid #93c5fd", display: "grid", gap: 8 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
                   <strong style={{ fontSize: 13, color: "#1e3a8a" }}>
                     🔍 Kho Ngân hàng 27.717 câu {replacePackIdx !== null ? `(Đang chọn câu để THAY cho Câu #${replacePackIdx + 1})` : "(Bấm '+ Gắp vào bài' để chèn ngay)"}
@@ -825,21 +825,21 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                     </button>))}
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  <select value={bankGrade} onChange={(e) => setBankGrade(e.target.value)}>
+                  <select aria-label="Chọn tùy chọn" value={bankGrade} onChange={(e) => setBankGrade(e.target.value)}>
                     <option value="all">Mọi khối</option>
                     <option value="Lớp 10">Lớp 10</option>
                     <option value="Lớp 11">Lớp 11</option>
                     <option value="Lớp 12">Lớp 12</option>
                     <option value="Ôn thi tốt nghiệp">Ôn thi tốt nghiệp</option>
                   </select>
-                  <select value={bankQType} onChange={(e) => setBankQType(e.target.value)}>
+                  <select aria-label="Chọn tùy chọn" value={bankQType} onChange={(e) => setBankQType(e.target.value)}>
                     <option value="all">Mọi định dạng</option>
                     <option value="multiple_choice">Trắc nghiệm 4 lựa chọn</option>
                     <option value="true_false">Đúng / Sai 4 ý</option>
                     <option value="short_answer">Trả lời ngắn</option>
                     <option value="essay">Tự luận</option>
                   </select>
-                  <input
+                  <input aria-label="Gõ tên bài, chủ đề, từ khóa TeX rồi bấm Tìm..."
                     value={bankQuery}
                     onChange={(e) => setBankQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") void runBankSearch(); }}
@@ -853,15 +853,15 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 <div style={{ maxHeight: 280, overflowY: "auto", display: "grid", gap: 6 }}>
                   {bankResults.map((bq) => (<div
                       key={bq.bankQuestionId}
-                      style={{ padding: "8px 10px", borderRadius: 9, background: "#fff", border: "1px solid #bfdbfe", display: "flex",
-                        justifyContent: "space-between", alignItems: "flex-start", gap: 10, }}
+                      style={{ padding: "8px 10px", borderRadius: 9, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #bfdbfe", display: "flex",
+                        justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "flex-start", gap: 10, }}
                     >
                       <div style={{ fontSize: 12.5, flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 800, color: "#1e40af", marginBottom: 2 }}>
                           #{bq.bankQuestionId} · {bq.grade} · {bq.lesson} · Mức {bq.level} · Đáp án: {bq.answerTex || "Tự luận"}
                           {bq.videoUrl ? " · 🎬 Có video giải" : ""}
                         </div>
-                        <div style={{ color: "#0f172a" }}>
+                        <div style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                           <MathText>{String(bq.promptTex ?? "").slice(0, 220)}</MathText>
                         </div>
                       </div>
@@ -890,13 +890,13 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               const needsFourOptions = q.questionType === "multiple_choice" || q.questionType === "true_false";
               const opts4 = [0, 1, 2, 3].map((i) => String(q.options?.[i] ?? "")); return (<div
                   key={idx}
-                  style={{ padding: 12, borderRadius: 10, background: "#fff", border: "1px solid #cbd5e1", display: "grid", gap: 8, }}
+                  style={{ padding: 12, borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #cbd5e1", display: "grid", gap: 8, }}
                 >
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <b>
                       Câu #{idx + 1} {q.bankQuestionId ? `(Ngân hàng #${q.bankQuestionId})` : ""}
                     </b>
-                    <select
+                    <select aria-label="Chọn tùy chọn"
                       value={q.questionType}
                       onChange={(e) => { const qt = e.target.value; const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, questionType: qt,
                           options: qt === "multiple_choice" || qt === "true_false" ? opts4 : [], }; setEditingBp({ ...editingBp, mandatoryPack: next }); }}
@@ -906,7 +906,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       <option value="short_answer">Trả lời ngắn</option>
                       <option value="essay">Tự luận chốt bước</option>
                     </select>
-                    <select
+                    <select aria-label="Chọn tùy chọn"
                       value={Number(q.level ?? 2)}
                       onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, level: Number(e.target.value) };
                         setEditingBp({ ...editingBp, mandatoryPack: next }); }}
@@ -916,14 +916,14 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       <option value={3}>Mức 3 · Vận dụng</option>
                       <option value={4}>Mức 4 · Vận dụng cao</option>
                     </select>
-                    <input
+                    <input aria-label="Thuộc Dạng (VD: Dạng 1)"
                       value={q.dangLabel ?? ""}
                       onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, dangLabel: e.target.value };
                         setEditingBp({ ...editingBp, mandatoryPack: next }); }}
                       placeholder="Thuộc Dạng (VD: Dạng 1)"
                       style={{ width: 150 }}
                     />
-                    <input
+                    <input aria-label="Đáp án * (VD: A | Đ,Đ,S,Đ | 0,41)"
                       value={q.answerTex ?? ""}
                       onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, answerTex: e.target.value };
                         setEditingBp({ ...editingBp, mandatoryPack: next }); }}
@@ -947,7 +947,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       Xóa câu
                     </button>
                   </div>
-                  <textarea
+                  <textarea aria-label="Nội dung đề bài TeX ($...$)..."
                     rows={2}
                     value={q.promptTex ?? ""}
                     onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, promptTex: e.target.value };
@@ -959,7 +959,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                             : `${String.fromCharCode(97 + oIdx)})`; return (
                           <label key={oIdx} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                             <b>{prefix}</b>
-                            <input
+                            <input aria-label="Nhập nội dung"
                               value={optVal}
                               onChange={(e) => { const nextOpts = [...opts4]; nextOpts[oIdx] = e.target.value; const next = [...editingBp.mandatoryPack];
                                 next[idx] = { ...q, options: nextOpts }; setEditingBp({ ...editingBp, mandatoryPack: next }); }}
@@ -969,14 +969,14 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                           </label>); })}
                     </div>) : null}
                   <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 8 }}>
-                    <textarea
+                    <textarea aria-label="Lời giải chi tiết TeX (hiển thị sau khi học sinh nộp bài)..."
                       rows={2}
                       value={q.explanationTex ?? ""}
                       onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, explanationTex: e.target.value };
                         setEditingBp({ ...editingBp, mandatoryPack: next }); }}
                       placeholder="Lời giải chi tiết TeX (hiển thị sau khi học sinh nộp bài)..."
                     />
-                    <input
+                    <input aria-label="Link Video chữa riêng câu này (tùy chọn)"
                       value={q.videoUrl ?? ""}
                       onChange={(e) => { const next = [...editingBp.mandatoryPack]; next[idx] = { ...q, videoUrl: e.target.value };
                         setEditingBp({ ...editingBp, mandatoryPack: next }); }}
@@ -986,7 +986,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 </div>); })}
           </div>
           { }
-          <div style={{ padding: 12, borderRadius: 12, background: "#f5f3ff", border: "1px solid #ddd6fe", display: "grid", gap: 10 }}>
+          <div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #ddd6fe", display: "grid", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <strong style={{ fontSize: 13.5, color: "#5b21b6" }}>
                 ✍️ NGĂN 3B — Khuôn Tự luận 3 Chốt Bước trên nháp &amp; Đổi số 0đ API ({(editingBp.scaffoldEssayTemplates ?? []).length} khuôn)
@@ -1009,15 +1009,15 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
               const isCustom = tpl.generatorKind === "custom_static" || (Array.isArray(tpl.customSteps) && tpl.customSteps.length > 0);
               const steps3 = [0, 1, 2].map((sIdx) => tpl.customSteps?.[sIdx] ?? { stepIndex: (sIdx + 1) as 1 | 2 | 3, promptLabel: `Bước ${sIdx + 1}:`,
                 placeholder: `Kết quả bước ${sIdx + 1}`, expectedAnswer: "", hintTex: "", }); return (
-                <div key={tIdx} style={{ padding: 10, borderRadius: 10, background: "#fff", border: "1px solid #c4b5fd", display: "grid", gap: 8 }}>
+                <div key={tIdx} style={{ padding: 10, borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #c4b5fd", display: "grid", gap: 8 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 8 }}>
-                    <input
+                    <input aria-label="Tiêu đề bài Tự luận 3 bước"
                       value={tpl.title ?? ""}
                       onChange={(e) => { const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, title: e.target.value };
                         setEditingBp({ ...editingBp, scaffoldEssayTemplates: next }); }}
                       placeholder="Tiêu đề bài Tự luận 3 bước"
                     />
-                    <select
+                    <select aria-label="Chọn tùy chọn"
                       value={tpl.generatorKind ?? "cubic_extrema"}
                       onChange={(e) => { const nextKind = e.target.value; const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl,
                           generatorKind: nextKind, ...(nextKind === "custom_static" && !tpl.customSteps ? { customSteps: steps3 } : {}), };
@@ -1028,7 +1028,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                         </option>))}
                     </select>
                     <div style={{ display: "flex", gap: 6 }}>
-                      <input
+                      <input aria-label="Nhãn Dạng"
                         value={tpl.dangLabel ?? ""}
                         onChange={(e) => { const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, dangLabel: e.target.value };
                           setEditingBp({ ...editingBp, scaffoldEssayTemplates: next }); }}
@@ -1047,7 +1047,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                     </div>
                   </div>
                   {isCustom ? (<div style={{ display: "grid", gap: 8 }}>
-                      <textarea
+                      <textarea aria-label="Đề bài Tự luận (TeX)..."
                         rows={2}
                         value={tpl.customPromptTex ?? ""}
                         onChange={(e) => { const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, customPromptTex: e.target.value };
@@ -1055,21 +1055,21 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                         placeholder="Đề bài Tự luận (TeX)..."
                       />
                       {steps3.map((st: any, sIdx: number) => (<div key={sIdx} style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr 1.2fr", gap: 6 }}>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={st.promptLabel ?? ""}
                             onChange={(e) => { const nextSteps = [...steps3]; nextSteps[sIdx] = { ...st, stepIndex: sIdx + 1, promptLabel: e.target.value };
                               const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, customSteps: nextSteps };
                               setEditingBp({ ...editingBp, scaffoldEssayTemplates: next }); }}
                             placeholder={`Câu hỏi dẫn dắt Bước ${sIdx + 1}`}
                           />
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={st.expectedAnswer ?? ""}
                             onChange={(e) => { const nextSteps = [...steps3]; nextSteps[sIdx] = { ...st, stepIndex: sIdx + 1, expectedAnswer: e.target.value };
                               const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, customSteps: nextSteps };
                               setEditingBp({ ...editingBp, scaffoldEssayTemplates: next }); }}
                             placeholder={`Đáp số chốt Bước ${sIdx + 1} *`}
                           />
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={st.hintTex ?? ""}
                             onChange={(e) => { const nextSteps = [...steps3]; nextSteps[sIdx] = { ...st, stepIndex: sIdx + 1, hintTex: e.target.value };
                               const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, customSteps: nextSteps };
@@ -1077,7 +1077,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                             placeholder={`Gợi ý 1 dòng nếu HS nhầm ở Bước ${sIdx + 1}`}
                           />
                         </div>))}
-                      <textarea
+                      <textarea aria-label="Bài giải mẫu chuẩn 10/10đ hiện ra sau khi học sinh vượt đủ 3 chốt bước..."
                         rows={2}
                         value={tpl.customSolutionTex ?? ""}
                         onChange={(e) => { const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, customSolutionTex: e.target.value };
@@ -1087,7 +1087,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                     </div>) : null}
                   <label style={{ display: "grid", gap: 3, fontSize: 12 }}>
                     <b>⚠️ Cảnh báo lỗi trừ điểm trình bày (mỗi dòng 1 cảnh báo)</b>
-                    <textarea
+                    <textarea aria-label="Nhập nội dung"
                       rows={2}
                       value={(tpl.deductionWarnings ?? []).join("\n")}
                       onChange={(e) => { const next = [...editingBp.scaffoldEssayTemplates]; next[tIdx] = { ...tpl, deductionWarnings: e.target.value
@@ -1113,7 +1113,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           <strong style={{ fontSize: 15, color: "#1e40af" }}>
             🎫 Vé Học &amp; Thi Thử 7 Ngày (39.000đ) là Vé Thông Hành Đa Mục Tiêu (Học viên tự chọn 1 trong 7 khóa gốc bên dưới · Trần 2+2 đề trải nghiệm)
           </strong>
-          <span style={{ fontSize: 13, color: "#334155" }}>
+          <span style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
             Vé 7 ngày không chứa bài học riêng lẻ (nên hiển thị 0 bài riêng), mà nối trực tiếp 1–1 sang 7 khóa học nội dung chuẩn của hệ thống. Bấm vào khóa học bất kỳ bên dưới để <b>chọn / bỏ chọn / thay thế từng Video &amp; Câu hỏi</b> của khóa đó:
           </span>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -1207,7 +1207,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 <div style={{ display: "grid", gap: 8 }}>
                   {chLessons.map((bp: any, bIdx: number) => (<div
                       key={bp.lessonCode}
-                      style={{ padding: "10px 12px", borderRadius: 11, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex",
+                      style={{ padding: "10px 12px", borderRadius: 11, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", display: "flex",
                         justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", }}
                     >
                       <div style={{ display: "grid", gap: 2, flex: 1, minWidth: 220 }}>
@@ -1284,7 +1284,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       </div>
                       { }
                       {liveSelectorLessonId === Number(bp.lessonId) && Number(bp.lessonId) > 0 ? (<div
-                          style={{ flexBasis: "100%", width: "100%", marginTop: 8, padding: 12, borderRadius: 12, background: "#ffffff",
+                          style={{ flexBasis: "100%", width: "100%", marginTop: 8, padding: 12, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))",
                             border: "2px solid #10b981", display: "grid", gap: 10, }}
                         >
                           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -1417,7 +1417,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                 </div>))}
                               { }
                               {liveReplaceTarget ? (<div
-                                  style={{ padding: 10, borderRadius: 10, background: "#eff6ff", border: "1.5px solid #3b82f6", display: "grid", gap: 8, }}
+                                  style={{ padding: 10, borderRadius: 10, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1.5px solid #3b82f6", display: "grid", gap: 8, }}
                                 >
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                     <strong style={{ color: "#1e40af", fontSize: 12.5 }}>
@@ -1428,7 +1428,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                     </button>
                                   </div>
                                   <div style={{ display: "flex", gap: 6 }}>
-                                    <input
+                                    <input aria-label="Nhập nội dung"
                                       value={liveCandidateQuery}
                                       onChange={(e) => setLiveCandidateQuery(e.target.value)}
                                       placeholder={liveReplaceTarget.kind === "video" ? "Tìm tên video hoặc mã bài..." : "Tìm nội dung câu hỏi, chủ đề hoặc ID..."}
@@ -1447,7 +1447,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                     <div style={{ display: "grid", gap: 5, maxHeight: 230, overflowY: "auto" }}>
                                       {liveCandidates.map((cand: any) => { const usedList: any[] = Array.isArray(cand.usedIn) ? cand.usedIn : []; return (<div
                                             key={cand.id}
-                                            style={{ padding: "6px 9px", borderRadius: 8, background: "#ffffff", border: "1px solid #bfdbfe", display: "flex",
+                                            style={{ padding: "6px 9px", borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #bfdbfe", display: "flex",
                                               flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 12, }}
                                           >
                                             <div style={{ flex: 1, minWidth: 210 }}>
@@ -1461,7 +1461,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                                   <span style={{ fontSize: 10.5, fontWeight: 800, color: "#065f46", background: "#dcfce7", padding: "1px 6px", borderRadius: 999 }}>
                                                     ✓ Đang chọn ở: {usedList.map((u) => `${u.courseTitle} (${u.lessonTitle})`).slice(0, 2).join(", ")}
                                                   </span>) : (
-                                                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", background: "#f1f5f9", padding: "1px 6px", borderRadius: 999 }}>
+                                                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", background: "var(--v6-bg-muted, rgb(241, 245, 249))", padding: "1px 6px", borderRadius: 999 }}>
                                                     ○ Chưa gắn phòng học nào
                                                   </span>)}
                                               </div>
@@ -1482,14 +1482,14 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                                           </div>); })}
                                     </div>)}
                                 </div>) : null}
-                              {liveEditVideo ? (<div style={{ padding: 12, borderRadius: 10, background: "#f0fdfa", border: "2px solid #0f766e", display: "grid", gap: 8, fontSize: 12.5 }}>
-  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                              {liveEditVideo ? (<div style={{ padding: 12, borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "2px solid #0f766e", display: "grid", gap: 8, fontSize: 12.5 }}>
+  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
     <strong style={{ color: "#0f766e" }}>✏️ Sửa trực tiếp Tiêu đề &amp; Link Video Bài học ({liveEditVideo.itemKey})</strong>
     <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLiveEditVideo(null)}>Đóng</button>
   </div>
   <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr auto", gap: 8 }}>
-    <input value={liveEditVideo.title} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, title: e.target.value })} placeholder="Tiêu đề video bài giảng..." />
-    <input value={liveEditVideo.videoUrl} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, videoUrl: e.target.value })} placeholder="Link MP4 hoặc Google Drive..." />
+    <input aria-label="Tiêu đề video bài giảng..." value={liveEditVideo.title} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, title: e.target.value })} placeholder="Tiêu đề video bài giảng..." />
+    <input aria-label="Link MP4 hoặc Google Drive..." value={liveEditVideo.videoUrl} onChange={(e) => setLiveEditVideo({ ...liveEditVideo, videoUrl: e.target.value })} placeholder="Link MP4 hoặc Google Drive..." />
     <button type="button" className="primary" disabled={liveItemSaving} onClick={async () => {
       setLiveItemSaving(true);
       try {
@@ -1502,29 +1502,29 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
     }}>✓ Lưu Video</button>
   </div>
 </div>) : null}
-{liveEditQuestion ? (<div style={{ padding: 12, borderRadius: 10, background: "#eff6ff", border: "2px solid #2563eb", display: "grid", gap: 8, fontSize: 12.5 }}>
-  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+{liveEditQuestion ? (<div style={{ padding: 12, borderRadius: 10, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "2px solid #2563eb", display: "grid", gap: 8, fontSize: 12.5 }}>
+  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
     <strong style={{ color: "#1e40af" }}>✏️ Sửa trực tiếp Nội dung Câu hỏi #{liveEditQuestion.questionId} &amp; Video chữa trong bài</strong>
     <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLiveEditQuestion(null)}>Đóng</button>
   </div>
   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-    <select value={liveEditQuestion.questionType} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, questionType: e.target.value })}>
+    <select aria-label="Chọn tùy chọn" value={liveEditQuestion.questionType} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, questionType: e.target.value })}>
       <option value="multiple_choice">Trắc nghiệm 4 lựa chọn (A/B/C/D)</option>
       <option value="true_false">Đúng / Sai 4 mệnh đề (ĐSĐS)</option>
       <option value="short_answer">Trả lời ngắn</option>
     </select>
-    <input value={liveEditQuestion.answerTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, answerTex: e.target.value })} placeholder="Đáp án đúng (VD: A, B, ĐSĐS, 12,5)" />
+    <input aria-label="Đáp án đúng (VD: A, B, ĐSĐS, 12,5)" value={liveEditQuestion.answerTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, answerTex: e.target.value })} placeholder="Đáp án đúng (VD: A, B, ĐSĐS, 12,5)" />
   </div>
-  <textarea rows={2} value={liveEditQuestion.promptTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, promptTex: e.target.value })} placeholder="Đề bài câu hỏi (hỗ trợ LaTeX $...$)" />
+  <textarea aria-label="Đề bài câu hỏi (hỗ trợ LaTeX $...$)" rows={2} value={liveEditQuestion.promptTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, promptTex: e.target.value })} placeholder="Đề bài câu hỏi (hỗ trợ LaTeX $...$)" />
   {liveEditQuestion.questionType !== "short_answer" ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 6 }}>
     {(["A", "B", "C", "D"] as const).map((lbl, oi) => (
-      <input key={lbl} value={liveEditQuestion.options[oi]} onChange={(e) => { const nx: [string, string, string, string] = [...liveEditQuestion.options] as any; nx[oi] = e.target.value; setLiveEditQuestion({ ...liveEditQuestion, options: nx }); }} placeholder={`Phương án ${lbl}`} />
+      <input aria-label="Nhập nội dung" key={lbl} value={liveEditQuestion.options[oi]} onChange={(e) => { const nx: [string, string, string, string] = [...liveEditQuestion.options] as any; nx[oi] = e.target.value; setLiveEditQuestion({ ...liveEditQuestion, options: nx }); }} placeholder={`Phương án ${lbl}`} />
     ))}
   </div>) : null}
-  <textarea rows={2} value={liveEditQuestion.explanationTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, explanationTex: e.target.value })} placeholder="Lời giải chi tiết (LaTeX $...$)" />
+  <textarea aria-label="Lời giải chi tiết (LaTeX $...$)" rows={2} value={liveEditQuestion.explanationTex} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, explanationTex: e.target.value })} placeholder="Lời giải chi tiết (LaTeX $...$)" />
   <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr auto", gap: 8 }}>
-    <input value={liveEditQuestion.videoTitle} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoTitle: e.target.value })} placeholder="Tiêu đề video chữa câu này" />
-    <input value={liveEditQuestion.videoUrl} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoUrl: e.target.value })} placeholder="Link MP4 / Google Drive video chữa câu này (tùy chọn)" />
+    <input aria-label="Tiêu đề video chữa câu này" value={liveEditQuestion.videoTitle} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoTitle: e.target.value })} placeholder="Tiêu đề video chữa câu này" />
+    <input aria-label="Link MP4 / Google Drive video chữa câu này (tùy chọn)" value={liveEditQuestion.videoUrl} onChange={(e) => setLiveEditQuestion({ ...liveEditQuestion, videoUrl: e.target.value })} placeholder="Link MP4 / Google Drive video chữa câu này (tùy chọn)" />
     <button type="button" className="primary" disabled={liveItemSaving} onClick={async () => {
       setLiveItemSaving(true);
       try {
@@ -1537,8 +1537,8 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
   </div>
 </div>) : null}
 {livePreviewQuestion ? (
-                                <div style={{ padding: 10, borderRadius: 10, background: "#f8fafc", border: "1.5px solid #0b6b4f", fontSize: 12.5 }}>
-                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                <div style={{ padding: 10, borderRadius: 10, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1.5px solid #0b6b4f", fontSize: 12.5 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", marginBottom: 6 }}>
                                     <strong style={{ color: "#065f46" }}>👁 Xem trước câu hỏi #{livePreviewQuestion.questionId}</strong>
                                     <button type="button" className="secondary" style={{ fontSize: 11 }} onClick={() => setLivePreviewQuestion(null)}>
                                       Đóng
@@ -1561,7 +1561,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 </div>
               </section>); })}
           { }
-          <details style={{ border: "1.5px solid #86efac", borderRadius: 14, padding: 14, background: "#ffffff" }}>
+          <details style={{ border: "1.5px solid #86efac", borderRadius: 14, padding: 14, background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}>
             <summary style={{ cursor: "pointer", fontWeight: 800, fontSize: 14, color: "#065f46" }}>
               📐 Quản trị 1–1 Sổ tay Công thức 48 trang ({(tree.allFormulaCards ?? []).length} Chủ đề — Sửa trực tiếp từng công thức LaTeX)
             </summary>
@@ -1578,38 +1578,38 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                   + Thêm Chủ đề Công thức mới
                 </button>
               </div>
-              {editingFormula ? (<div style={{ padding: 14, border: "2px solid #0b6b4f", borderRadius: 12, background: "#f0fdf4", display: "grid", gap: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              {editingFormula ? (<div style={{ padding: 14, border: "2px solid #0b6b4f", borderRadius: 12, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", display: "grid", gap: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
                     <strong>✏️ Chỉnh sửa 1–1 Thẻ Công thức `{editingFormula.topicCode}`</strong>
                     <button type="button" className="secondary" onClick={() => setEditingFormula(null)}>
                       Đóng
                     </button>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
-                    <input
+                    <input aria-label="Mã thẻ (VD: CD4_KSHS)"
                       value={editingFormula.topicCode ?? ""}
                       onChange={(e) => setEditingFormula({ ...editingFormula, topicCode: e.target.value })}
                       placeholder="Mã thẻ (VD: CD4_KSHS)"
                     />
-                    <input
+                    <input aria-label="Số thứ tự"
                       type="number"
                       value={editingFormula.topicNumber ?? 1}
                       onChange={(e) => setEditingFormula({ ...editingFormula, topicNumber: Number(e.target.value) })}
                       placeholder="Số thứ tự"
                     />
-                    <input
+                    <input aria-label="Phạm vi khối (VD: Lớp 12 & TN THPT)"
                       value={editingFormula.gradeScope ?? ""}
                       onChange={(e) => setEditingFormula({ ...editingFormula, gradeScope: e.target.value })}
                       placeholder="Phạm vi khối (VD: Lớp 12 & TN THPT)"
                     />
                   </div>
-                  <input
+                  <input aria-label="Tiêu đề chủ đề công thức *"
                     value={editingFormula.title ?? ""}
                     onChange={(e) => setEditingFormula({ ...editingFormula, title: e.target.value })}
                     placeholder="Tiêu đề chủ đề công thức *"
                   />
                   <div style={{ display: "grid", gap: 6 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
                       <b style={{ fontSize: 12.5 }}>Danh sách các dòng Công thức Toán LaTeX ({(editingFormula.formulasTex ?? []).length} mục)</b>
                       <button
                         type="button"
@@ -1622,21 +1622,21 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                       </button>
                     </div>
                     {(editingFormula.formulasTex ?? []).map((fRow: any, fIdx: number) => (
-                      <div key={fIdx} style={{ padding: 8, borderRadius: 8, background: "#fff", border: "1px solid #cbd5e1", display: "grid", gap: 6 }}>
+                      <div key={fIdx} style={{ padding: 8, borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #cbd5e1", display: "grid", gap: 6 }}>
                         <div style={{ display: "grid", gridTemplateColumns: "0.9fr 1.6fr 1fr auto", gap: 6 }}>
-                          <input
+                          <input aria-label="Tên công thức"
                             value={fRow.label ?? ""}
                             onChange={(e) => { const next = [...editingFormula.formulasTex]; next[fIdx] = { ...fRow, label: e.target.value };
                               setEditingFormula({ ...editingFormula, formulasTex: next }); }}
                             placeholder="Tên công thức"
                           />
-                          <input
+                          <input aria-label="Biểu thức LaTeX (VD: S = \frac{4}{3}Rh)"
                             value={fRow.tex ?? ""}
                             onChange={(e) => { const next = [...editingFormula.formulasTex]; next[fIdx] = { ...fRow, tex: e.target.value };
                               setEditingFormula({ ...editingFormula, formulasTex: next }); }}
                             placeholder="Biểu thức LaTeX (VD: S = \frac{4}{3}Rh)"
                           />
-                          <input
+                          <input aria-label="Ghi chú điều kiện"
                             value={fRow.note ?? ""}
                             onChange={(e) => { const next = [...editingFormula.formulasTex]; next[fIdx] = { ...fRow, note: e.target.value };
                               setEditingFormula({ ...editingFormula, formulasTex: next }); }}
@@ -1657,12 +1657,12 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                           </div>) : null}
                       </div>))}
                   </div>
-                  <input
+                  <input aria-label="Mẹo bấm Casio nhanh 580 / 880"
                     value={editingFormula.casioTipTex ?? ""}
                     onChange={(e) => setEditingFormula({ ...editingFormula, casioTipTex: e.target.value })}
                     placeholder="Mẹo bấm Casio nhanh 580 / 880"
                   />
-                  <input
+                  <input aria-label="Lưu ý tránh bẫy mất 0,25đ"
                     value={editingFormula.fastTrickNote ?? ""}
                     onChange={(e) => setEditingFormula({ ...editingFormula, fastTrickNote: e.target.value })}
                     placeholder="Lưu ý tránh bẫy mất 0,25đ"
@@ -1678,7 +1678,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
                 </div>) : null}
               {(tree.allFormulaCards ?? []).map((fc: any) => (<div
                   key={fc.topicCode}
-                  style={{ padding: "8px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex",
+                  style={{ padding: "8px 12px", borderRadius: 10, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", display: "flex",
                     justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", }}
                 >
                   <div>
@@ -1713,11 +1713,11 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             justifyContent: "center", padding: 16, }}
           onClick={() => setInlinePreviewVideoUrl(null)}
         >
-          <div
+          <div role="button" tabIndex={0}
             style={{ width: "min(760px, 100%)", background: "#0f172a", borderRadius: 16, padding: 14, color: "#ffffff", display: "grid", gap: 10, }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
               <strong style={{ fontSize: 14 }}>🎬 Xem thử trực tiếp Video bài giảng</strong>
               <button type="button" className="secondary" onClick={() => setInlinePreviewVideoUrl(null)}>
                 Đóng ✕
@@ -1726,7 +1726,6 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
             <video
               src={inlinePreviewVideoUrl}
               controls
-              autoPlay
               playsInline
               style={{ width: "100%", maxHeight: "72dvh", borderRadius: 10, background: "#000" }}
             />
@@ -1775,7 +1774,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
           ? "Đã cập nhật đồng bộ câu hỏi (Ngân hàng + Đề + Bài học) & đóng báo lỗi!"
           : "Đã phản hồi và đóng báo lỗi!",); setQuickFixReport(null); await loadAll(); } catch (err: any) { toast.fromError(err, "Không xử lý được báo lỗi"); }
   }; return (<div style={{ display: "grid", gap: 16 }}>
-      <nav style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: 6, borderRadius: 12, background: "#f1f5f9", border: "1px solid #cbd5e1" }} aria-label="Phân mục Học viên, Bình luận Video và Lịch thi trường">
+      <nav style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: 6, borderRadius: 12, background: "var(--v6-bg-muted, rgb(241, 245, 249))", border: "1px solid #cbd5e1" }} aria-label="Phân mục Học viên, Bình luận Video và Lịch thi trường">
         <button type="button" className={subTabV603 === "roster_inbox" ? "primary" : "secondary"} style={{ fontSize: 12.5 }} onClick={() => setSubTabV603("roster_inbox")}>
           👩‍🎓 Học viên &amp; Báo lỗi câu hỏi ({data?.openReportCount ?? 0})
         </button>
@@ -1789,7 +1788,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
       {subTabV603 === "video_comments" ? (<AdminFeedbackPanel isOwner={true} initialTab="comments" />) : subTabV603 === "school_schedules" ? (<AdminFeedbackPanel isOwner={true} initialTab="schedules" />) : (<>
       { }
       <section
-        style={{ padding: 14, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "#f8fafc", display: "flex", justifyContent: "space-between",
+        style={{ padding: 14, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", display: "flex", justifyContent: "space-between",
           alignItems: "center", flexWrap: "wrap", gap: 12, }}
       >
         <div style={{ flex: "1 1 300px" }}>
@@ -1803,7 +1802,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 800 }}>
             <span>Ưu đãi HV cũ (%):</span>
-            <input
+            <input aria-label="Nhập nội dung"
               type="number"
               min={0}
               max={80}
@@ -1831,7 +1830,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
         </div>
       </section>
       { }
-      <section style={{ padding: 14, borderRadius: 14, border: "1.5px solid #fca5a5", background: "#fff1f2", display: "grid", gap: 10 }}>
+      <section style={{ padding: 14, borderRadius: 14, border: "1.5px solid #fca5a5", background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
           <strong style={{ fontSize: 14.5, color: "#991b1b" }}>
             ⚑ Hộp thư Góp ý &amp; Báo lỗi Đề / Đáp án Hợp nhất ({data?.openReportCount ?? 0} mục đang chờ xử lý)
@@ -1845,7 +1844,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
             {(data?.reports ?? []).slice(0, 30).map((rep: any) => {
               const isEditingThis = quickFixReport?.id === rep.id && quickFixReport?.sourceTable === rep.sourceTable; return (<div
                   key={`${rep.sourceTable}-${rep.id}`}
-                  style={{ padding: 12, borderRadius: 11, background: "#ffffff", border: "1px solid #fecdd3", display: "grid", gap: 6, }}
+                  style={{ padding: 12, borderRadius: 11, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #fecdd3", display: "grid", gap: 6, }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
                     <span style={{ fontSize: 12.5, fontWeight: 800, color: rep.status === "open" ? "#dc2626" : "#059669" }}>
@@ -1856,24 +1855,24 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                     </span>
                     <small style={{ color: "#64748b" }}>{rep.studentEmail || "Học sinh"}</small>
                   </div>
-                  <div style={{ fontSize: 13, color: "#0f172a" }}>
+                  <div style={{ fontSize: 13, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                     <b>Nội dung HS báo:</b> {rep.note}
                   </div>
-                  {rep.promptSnapshotTex ? (<div style={{ fontSize: 12, color: "#475569", background: "#f8fafc", padding: 8, borderRadius: 8 }}>
+                  {rep.promptSnapshotTex ? (<div style={{ fontSize: 12, color: "#475569", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", padding: 8, borderRadius: 8 }}>
                       <MathText>{rep.promptSnapshotTex}</MathText>
                     </div>) : null}
-                  {isEditingThis ? (<div style={{ display: "grid", gap: 8, padding: 10, background: "#f0fdf4", borderRadius: 8, border: "1px solid #86efac" }}>
+                  {isEditingThis ? (<div style={{ display: "grid", gap: 8, padding: 10, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", borderRadius: 8, border: "1px solid #86efac" }}>
                       <b style={{ fontSize: 12.5, color: "#065f46" }}>
                         ✏️ Sửa trực tiếp 1 chạm (Tự động cập nhật đồng bộ vào Ngân hàng + Đề thi + Bài học V4)
                       </b>
-                      <textarea
+                      <textarea aria-label="Đề bài TeX..."
                         rows={2}
                         value={quickFixReport.updatedPromptTex}
                         onChange={(e) => setQuickFixReport({ ...quickFixReport, updatedPromptTex: e.target.value })}
                         placeholder="Đề bài TeX..."
                       />
                       {quickFixReport.hasOptions ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 6 }}>
-                          {[0, 1, 2, 3].map((oIdx) => (<input
+                          {[0, 1, 2, 3].map((oIdx) => (<input aria-label="Nhập nội dung"
                               key={oIdx}
                               value={quickFixReport.updatedOptions[oIdx] ?? ""}
                               onChange={(e) => { const nextOpts = [...quickFixReport.updatedOptions]; nextOpts[oIdx] = e.target.value;
@@ -1882,24 +1881,24 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                             />))}
                         </div>) : null}
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                        <input
+                        <input aria-label="Đáp án đúng (VD: A | Đ,Đ,S,Đ | 0,41)"
                           value={quickFixReport.updatedAnswerTex}
                           onChange={(e) => setQuickFixReport({ ...quickFixReport, updatedAnswerTex: e.target.value })}
                           placeholder="Đáp án đúng (VD: A | Đ,Đ,S,Đ | 0,41)"
                         />
-                        <input
+                        <input aria-label="Link Video chữa câu hỏi (tùy chọn)"
                           value={quickFixReport.updatedVideoUrl}
                           onChange={(e) => setQuickFixReport({ ...quickFixReport, updatedVideoUrl: e.target.value })}
                           placeholder="Link Video chữa câu hỏi (tùy chọn)"
                         />
                       </div>
-                      <textarea
+                      <textarea aria-label="Lời giải chi tiết TeX..."
                         rows={2}
                         value={quickFixReport.updatedExplanationTex}
                         onChange={(e) => setQuickFixReport({ ...quickFixReport, updatedExplanationTex: e.target.value })}
                         placeholder="Lời giải chi tiết TeX..."
                       />
-                      <input
+                      <input aria-label="Lời nhắn phản hồi cho học sinh..."
                         value={quickFixReport.adminReply}
                         onChange={(e) => setQuickFixReport({ ...quickFixReport, adminReply: e.target.value })}
                         placeholder="Lời nhắn phản hồi cho học sinh..."
@@ -1947,23 +1946,23 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
           </div>)}
       </section>
       { }
-      <section style={{ padding: 14, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "#ffffff", display: "grid", gap: 12 }}>
+      <section style={{ padding: 14, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 12 }}>
         { }
-        <div style={{ padding: 10, borderRadius: 10, background: "#f0fdf4", border: "1px solid #bbf7d0", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <div style={{ padding: 10, borderRadius: 10, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1px solid #bbf7d0", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           <b style={{ fontSize: 12.5, color: "#065f46" }}>⚡ Cấp quyền mở khóa 1 chạm:</b>
-          <input
+          <input aria-label="Email học sinh *"
             value={grantEmail}
             onChange={(e) => setGrantEmail(e.target.value)}
             placeholder="Email học sinh *"
             style={{ flex: "1 1 180px" }}
           />
-          <input
+          <input aria-label="Họ tên (tùy chọn)"
             value={grantName}
             onChange={(e) => setGrantName(e.target.value)}
             placeholder="Họ tên (tùy chọn)"
             style={{ flex: "0 1 150px" }}
           />
-          <select
+          <select aria-label="Chọn tùy chọn"
             value={grantCourseId}
             onChange={(e) => setGrantCourseId(Number(e.target.value))}
             style={{ flex: "1 1 220px" }}
@@ -1981,7 +1980,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
             👩‍🎓 Danh sách Học viên &amp; Tiến độ ({data?.roster?.length ?? 0} ghi danh · {data?.criticalLateStudentCount ?? 0} em trễ &ge; 3 buổi)
           </strong>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={filterCourseId}
               onChange={(e) => setFilterCourseId(Number(e.target.value))}
               style={{ padding: "6px 10px", borderRadius: 8 }}
@@ -2006,7 +2005,7 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
           </div>) : (<div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
               <thead>
-                <tr style={{ background: "#f8fafc", textAlign: "left" }}>
+                <tr style={{ background: "var(--v6-bg-subtle, rgb(248, 250, 252))", textAlign: "left" }}>
                   <th style={{ padding: 8, borderBottom: "1px solid #e2e8f0" }}>Học sinh</th>
                   <th style={{ padding: 8, borderBottom: "1px solid #e2e8f0" }}>Khóa học</th>
                   <th style={{ padding: 8, borderBottom: "1px solid #e2e8f0" }}>Chuyên đề SCĐ</th>

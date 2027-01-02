@@ -1,3 +1,4 @@
+import { runV606BootDataAndCurriculumRemediationDb } from "../v606UnifiedCurriculumAndZeroRegression";
 import { recordHandledCatchV605, safeParseJsonV605 } from "../runtimeSafetyV605";
 import { buildQuestionsSitemapIndexXmlV52, buildQuestionsSitemapShardXmlV52, createClassmateDuelV52, ensureV52GrowthSchema, getClassmateDuelPublicV52,
   getPublicQuestionVideoDetailV52, searchInstantQuestionVideosV52, submitClassmateDuelV52, } from "../v52VideoSeoGrowthEngine"; import {
@@ -75,7 +76,13 @@ if (process.env.HGHD_SKIP_BOOT_W4_HYGIENE !== "1") { try { const w4Res = repairW
       console.log(`[v10.5-w4] Đã chuẩn hóa dữ liệu gốc: ${w4Res.renamedExams} tiêu đề đề thi, ${w4Res.normalizedProvinces} tỉnh/thành.`); } } catch (err) {
     console.error("[v10.5-w4] Lỗi chạy chuẩn hóa dữ liệu W4 lúc khởi động:", err); } }
 void fulfillAnyOrderByCodeV36; schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR); seedFormulaCards(rt.db, { force: true });
-try { const v603Boot = runV603BootDataHygieneDb(rt.sqlite); if (v603Boot.disabledLeakedShareLinks > 0 || v603Boot.clearedSharedGuestPreviewRows > 0 || v603Boot.scrubbedJargonRows > 0) { console.log(`[v6.0.3-boot] Khóa ${v603Boot.disabledLeakedShareLinks} link đề rò rỉ, dọn ${v603Boot.clearedSharedGuestPreviewRows} dòng guest:preview, làm sạch ${v603Boot.scrubbedJargonRows} dòng jargon.`); } } catch (err) { console.warn("[v6.0.3-boot] Hygiene warning:", err); }
+try { const v603Boot = runV603BootDataHygieneDb(rt.sqlite);
+  try {
+    const v606Boot = runV606BootDataAndCurriculumRemediationDb(rt.sqlite as any, STANDALONE_DIR);
+    if (v606Boot.repairedCourseLessonsVideos > 0 || v606Boot.seededLessonQuestions > 0 || v606Boot.escapedCurrencyExamQuestions > 0) {
+      console.log(`[v6.0.6-boot] Đồng bộ ${v606Boot.repairedCourseLessonsVideos} video bài học, ${v606Boot.seededLessonQuestions} câu hỏi bài học, ${v606Boot.seededVsatBlueprints} bài V-SAT, ${v606Boot.reconciledSatCourseExamItems} gói SAT 880 câu, escape ${v606Boot.escapedCurrencyExamQuestions} câu USD.`);
+    }
+  } catch (e606) { console.warn("[v6.0.6-boot] Curriculum sync warning:", e606); } if (v603Boot.disabledLeakedShareLinks > 0 || v603Boot.clearedSharedGuestPreviewRows > 0 || v603Boot.scrubbedJargonRows > 0) { console.log(`[v6.0.3-boot] Khóa ${v603Boot.disabledLeakedShareLinks} link đề rò rỉ, dọn ${v603Boot.clearedSharedGuestPreviewRows} dòng guest:preview, làm sạch ${v603Boot.scrubbedJargonRows} dòng jargon.`); } } catch (err) { console.warn("[v6.0.3-boot] Hygiene warning:", err); }
 const ACTION_COUNT = Object.keys(Actions).length; const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const RATE_LIMITED_ACTIONS = new Set(["getStudentDashboard", "submitQuiz", "submitGeneratedExam", "requestClassJoin", "getClassByCode",
   "previewExamByShareCode", "forkExamByShareCode", "subscribeExamRegistrationAlert",]); const rateLimitHits = new Map<string, number[]>();
@@ -908,7 +915,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { v
       const planHash = typeof body?.planHash === "string" ? body.planHash.trim() : "";
       if (!/^[a-f0-9]{64}$/.test(planHash)) return json({ error: "INVALID_PLAN_HASH" }, 400);
       return json({ rpId: "hocgihocdi.online", alg: -7, challengeB64Url: Buffer.from(planHash, "utf8").toString("base64url") }); }
-    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/healthz" || pathname === "/health" || pathname === "/api/health")) { return respondTextWithHeadParity(req, JSON.stringify({ ok: true, version: "6.0.5" }), 200, {
+    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/healthz" || pathname === "/health" || pathname === "/api/health")) { return respondTextWithHeadParity(req, JSON.stringify({ ok: true, version: "6.0.6" }), 200, {
         ...BASE_SECURITY_HEADERS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", }); }
     if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
       const complianceCfg = getSiteComplianceConfig(rt.db); if (!complianceCfg.enableCasioEmulator) { return new Response("Casio emulator is disabled", {

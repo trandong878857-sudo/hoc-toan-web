@@ -877,7 +877,7 @@ export function StorefrontShowcase({ accessCode, sessionToken, ownerPreview = fa
                 >
                   {gradeMatched ? (<span className="sr-ribbon">★ Đúng khối Lớp {compassGrade} của em</span>) : null}
                   <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8 }}>
                       <span className="sr-badge sr-badge-emerald">{course.badgeText || course.grade}</span>
                       {course.status === "draft" ? (<span className="sr-draft-pill">Nháp Admin</span>) : (
                         <small style={{ fontWeight: 700, opacity: 0.68 }}>{course.grade} · Cả năm</small>)}
@@ -1028,7 +1028,7 @@ export function StorefrontShowcase({ accessCode, sessionToken, ownerPreview = fa
                       ★ Được phụ huynh & học sinh Lớp 12 chọn nhiều nhất
                     </span>) : null}
                   <div style={{ display: "flex", flexDirection: "column", gap: 11, paddingTop: b.isFeatured ? 6 : 0 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
                       <span className="sr-badge sr-badge-purple">
                         {b.badgeText || (saved > 0 ? `TIẾT KIỆM ${fmtVndPlain(saved)}` : b.grade)}
                       </span>
@@ -1119,7 +1119,7 @@ export function StorefrontShowcase({ accessCode, sessionToken, ownerPreview = fa
           {visibleFreeShowcase.map((item) => { const targetCourse = findCourseBySegment(item.previewSeg) ?? data.tripwireCard ?? data.examPacks[0]; return (
               <article key={item.key} className="sr-card" style={{ padding: 17, gap: 12 }}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6 }}>
                     <span className={`sr-badge ${item.badgeCls}`}>{typeof item.badge === "string" && (item.badge.includes("$") || item.badge.includes("\\")) ? <MathText>{item.badge}</MathText> : item.badge}</span>
                     <small style={{ fontWeight: 800, color: "#059669" }}>Miễn phí</small>
                   </div>
@@ -1189,8 +1189,8 @@ export function StorefrontShowcase({ accessCode, sessionToken, ownerPreview = fa
               gradeHint: pTarget === "sgk" ? "10" : pTarget === "sat" ? "11" : "12", tripwireTarget: isTw ? pTarget : undefined, }); }}
         />) : null}
       {reviewNoticeOpen ? (<div className="showroom-overlay" role="dialog" aria-modal="true" onClick={() => setReviewNoticeOpen(false)}>
-          <div className="showroom-modal" style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
-            <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div role="button" tabIndex={0} className="showroom-modal" style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>Tạm khóa thu phí trực tuyến</h2>
               <button type="button" className="secondary" onClick={() => setReviewNoticeOpen(false)}>Đóng</button>
             </div>
@@ -1263,8 +1263,8 @@ const CLIENT_FALLBACK_BY_TARGET: Record<
       : data && !data.sampleLessonVideoUrl ? fallbackBank
         : []; const displayTitle = titleOverride || data?.title || "Đang tải nội dung thử…"; return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="showroom-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+      <div role="button" tabIndex={0} className="showroom-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 12 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
               HỌC &amp; LÀM THỬ TRỰC TIẾP KHÔNG CẦN ĐĂNG NHẬP
@@ -1417,8 +1417,8 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
         priorPaidDeductionVnd: number; promoDiscountVnd: number; promoMessage: string | null; finalAmountVnd: number; } | undefined;
   const isReviewMode = (compliance.data?.commerceMode ?? "review") !== "live"; if (isReviewMode) { return (
       <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
-        <div className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
-          <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <div role="button" tabIndex={0} className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+          <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>Tạm khóa thu phí trực tuyến</h2>
             <button type="button" className="secondary" onClick={onClose}>Đóng</button>
           </div>
@@ -1444,8 +1444,8 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
         </div>
       </div>); }
   return (<div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
-        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+      <div role="button" tabIndex={0} className="showroom-modal" style={{ width: "min(540px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+        <div className="showroom-modal-head" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 10 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", letterSpacing: "0.05em" }}>
               {target.orderPurpose === "tier_upgrade" ? "CHUYỂN GÓI NÂNG CAO (+SÁCH BÀI TẬP) · GIỮ 100% TIẾN ĐỘ"
@@ -1502,7 +1502,7 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
             {!loggedIn ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Họ và tên học sinh *</b>
-                  <input
+                  <input aria-label="Nguyễn Minh Khôi"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Nguyễn Minh Khôi"
@@ -1510,7 +1510,7 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Email mở khóa tự động *</b>
-                  <input
+                  <input aria-label="hocsinh@gmail.com"
                     type="email"
                     value={email}
                     onChange={(e) => { setEmail(e.target.value); saveCachedBuyerEmail(e.target.value); }}
@@ -1526,12 +1526,12 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
                   Tài khoản độc lập thứ 2 cho bạn cùng lớp (mỗi bạn một bảng điểm &amp; cây tiến độ riêng):
                 </strong>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
-                  <input
+                  <input aria-label="Họ tên bạn cùng lớp *"
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
                     placeholder="Họ tên bạn cùng lớp *"
                   />
-                  <input
+                  <input aria-label="Email bạn cùng lớp *"
                     type="email"
                     value={partnerEmail}
                     onChange={(e) => setPartnerEmail(e.target.value)}
@@ -1540,7 +1540,7 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
                 </div>
               </div>) : null}
             <div style={{ display: "flex", gap: 8 }}>
-              <input
+              <input aria-label="Mã ưu đãi / Mã GV đại sứ (nếu có)"
                 value={promoDraft}
                 onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
                 placeholder="Mã ưu đãi / Mã GV đại sứ (nếu có)"
@@ -1561,24 +1561,24 @@ export function ShowroomQuickCheckoutModal({ target, accessCode, sessionToken, o
                 style={{ background: "rgba(148,163,184,0.1)", padding: 14, borderRadius: 16, fontSize: 13.5, display: "flex", flexDirection: "column", gap: 5,
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const }}>
                   <span>Giá gói{isDuo ? " (mua chung 2 tài khoản)" : ""}:</span>
                   <b>{fmtVndPlain(quote.basePriceVnd)}</b>
                 </div>
-                {quote.priorPaidDeductionVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", color: "#047857", fontWeight: 700 }}>
+                {quote.priorPaidDeductionVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, color: "#047857", fontWeight: 700 }}>
                     <span>Trừ khóa lẻ đã mua trong 30 ngày:</span>
                     <span>-{fmtVndPlain(quote.priorPaidDeductionVnd)}</span>
                   </div>) : null}
-                {quote.tripwireCreditDiscountVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", color: "#d97706", fontWeight: 700 }}>
+                {quote.tripwireCreditDiscountVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, color: "#d97706", fontWeight: 700 }}>
                     <span>Khấu trừ 100% Ví vé thử 7 ngày:</span>
                     <span>-{fmtVndPlain(quote.tripwireCreditDiscountVnd)}</span>
                   </div>) : null}
-                {quote.promoDiscountVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", color: "#047857", fontWeight: 700 }}>
+                {quote.promoDiscountVnd > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, color: "#047857", fontWeight: 700 }}>
                     <span>Mã giảm giá ({appliedPromo}):</span>
                     <span>-{fmtVndPlain(quote.promoDiscountVnd)}</span>
                   </div>) : null}
                 <div
-                  style={{ display: "flex", justifyContent: "space-between", fontSize: 16.5, fontWeight: 900, paddingTop: 8, marginTop: 3,
+                  style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, fontSize: 16.5, fontWeight: 900, paddingTop: 8, marginTop: 3,
                     borderTop: "1px solid rgba(148,163,184,0.28)", }}
                 >
                   <span>Số tiền quét VietQR:</span>
@@ -1734,7 +1734,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
       </a>); }; const renderInline50PctNoticeV51 = (slotNumber: number) => {
     if (gatedNoticeSlotV51 !== slotNumber || !topicGate || topicGate.fullSetUnlocked) return null;
     const rem = Math.max(1, topicGate.requiredTopics - topicGate.completedTopics); return (<div
-        style={{ gridColumn: "1 / -1", width: "100%", marginTop: 6, padding: "9px 12px", borderRadius: 11, background: "#fffbeb", border: "1px solid #f59e0b",
+        style={{ gridColumn: "1 / -1", width: "100%", marginTop: 6, padding: "9px 12px", borderRadius: 11, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #f59e0b",
           color: "#92400e", fontSize: 12.5, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, }}
       >
         <span>
@@ -1773,7 +1773,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(265px, 1fr))", gap: 10 }}>
               {data.examSlots.map((slot) => { const phaseLabel = slot.slotNumber <= 10 ? "CHẶNG ĐỢT 1 (28/03)" : "CHẶNG ĐỢT 2 (23/05)"; return (<div
                     key={slot.slotNumber}
-                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: 14,
+                    style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 10, padding: 14,
                       border: "1px solid rgba(16,185,129,0.3)", borderRadius: 16, }}
                   >
                     <div>
@@ -1857,7 +1857,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
                 style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 12, padding: 14,
                   border: "1px solid rgba(148,163,184,0.28)", borderRadius: 16, }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
                   <div>
                     <small style={{ fontWeight: 800, color: "#2563eb" }}>
                       ĐỀ CHÍNH THỨC #{String(slot.slotNumber).padStart(2, "0")}
@@ -1869,7 +1869,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
                   </div>
                   {renderExamActionBtnV51(slot.original?.shareToken, slot.slotNumber, "Làm đề gốc", "primary")}
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
                   <div>
                     <small style={{ fontWeight: 800, color: "#059669" }}>
                       ĐỀ TƯƠNG TỰ ĐỔI SỐ #{String(slot.slotNumber).padStart(2, "0")}B
@@ -1935,7 +1935,7 @@ const TRIPWIRE_SWITCH_OPTIONS: Array<{ key: TripwireTargetKey; label: string }> 
               key={q.questionId}
               style={{ padding: 14, borderRadius: 14, border: "1px solid rgba(148,163,184,0.28)" }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, marginBottom: 6 }}>
                 <strong>Bài tập Sách bài tập #{idx + 1}</strong>
                 {q.isFreeSample ? (<span className="sr-badge sr-badge-emerald">Câu SBT mở thử miễn phí</span>) : null}
               </div>
