@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useRef, useSyncExternalStore, type KeyboardEvent } from "react"; export type ColorThemeId = "blue" | "wine" | "amber" | "green" | "violet" | "minimal";
 export interface ColorThemeOption { id: ColorThemeId; name: string; description: string; swatches: readonly [string, string, string]; }
 export const COLOR_THEME_OPTIONS: readonly ColorThemeOption[] = [
@@ -21,9 +22,9 @@ export function updateLogoFavicon(): void { try { const styles = getComputedStyl
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]'); if (!link) { link = document.createElement("link"); link.rel = "icon";
       document.head.appendChild(link); }
     link.type = "image/svg+xml"; link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (meta) meta.content = accent; } catch { } }
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (meta) meta.content = accent; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 function applyColorTheme(next: ColorThemeId, persist: boolean) { current = next; document.documentElement.setAttribute("data-color-theme", next); if (persist) {
-    try { window.localStorage.setItem(STORAGE_KEY, next); } catch { } }
+    try { window.localStorage.setItem(STORAGE_KEY, next); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   updateLogoFavicon(); for (const listener of listeners) listener(); }
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function getSnapshot(): ColorThemeId { return resolveColorTheme(); }

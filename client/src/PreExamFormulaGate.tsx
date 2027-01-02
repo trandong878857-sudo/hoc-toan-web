@@ -30,7 +30,7 @@ type QueueEntry = { card: PreExamFormulaDrillCard; isRetry: boolean; uid: string
       return api.submitFormulaDrillAnswer({ slug: currentEntry.card.slug, selectedOptionTex: optionTex,
         timeSpentMs: Math.max(0, Date.now() - cardShownAtRef.current), sessionToken: sessionToken || undefined, accessCode: accessCode || undefined, }); },
     onSuccess: (res) => { setFeedback(res); if (res.correct && currentEntry) { setCompletedUnique((prev) =>
-          prev.includes(currentEntry.card.slug) ? prev : [...prev, currentEntry.card.slug],); autoNextTimerRef.current = window.setTimeout(() => {
+          prev.includes(currentEntry.card.slug) ? prev : [...prev, currentEntry.card.slug],); if (autoNextTimerRef.current) clearTimeout(autoNextTimerRef.current); autoNextTimerRef.current = window.setTimeout(() => {
           advanceNext(false); }, 550); } }, }); const handlePick = (optionTex: string) => { if (submitAnswer.isPending || feedback) return;
     setSelectedOption(optionTex); submitAnswer.mutate(optionTex); }; const cardClass = embedded ? "formula-gate-card formula-gate-card--embedded"
     : "exam-link-card formula-gate-card"; if (!cardsOverride && drillQuery.isPending) { return (<section className={cardClass}>

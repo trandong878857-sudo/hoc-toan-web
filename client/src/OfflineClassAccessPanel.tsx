@@ -1,3 +1,4 @@
+import { scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useMemo, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
 import { toast } from "./Toast"; export interface OfflinePanelCourseOption { id: number; title: string; grade?: string; priceVnd?: number;
   targetSegment?: string; }
@@ -25,7 +26,7 @@ export function OfflineClassAccessPanel({ courseId: fixedCourseId, courseTitle: 
   const [freshCodes, setFreshCodes] = useState<Array<{ code: string; note: string }>>([]);
   const detectedEmailCount = useMemo(() => countPreviewUniqueEmails(rawEmailsText), [rawEmailsText]);
   const copyToClipboard = async (text: string, key: string, successTitle = "Đã sao chép vào bộ nhớ tạm") => { if (!text) return; try {
-      await navigator.clipboard.writeText(text); setCopiedKey(key); setTimeout(() => setCopiedKey(""), 2500); toast.success(successTitle); return; } catch {
+      await navigator.clipboard.writeText(text); setCopiedKey(key); scheduleManagedTimeoutV605(() => setCopiedKey(""), 2500); toast.success(successTitle); return; } catch {
       toast.info("Trình duyệt chặn chép tự động", "Thầy hãy bôi đen đoạn văn bản và bấm Ctrl+C nhé."); } }; const grantsQuery = useQuery({
     queryKey: ["offline-class-grants", activeCourseId], enabled: activeCourseId > 0, queryFn: () => (api as unknown as {
           listOfflineClassGrantsAdmin: (args: { courseId: number }) => Promise<{ courseId: number; grants: OfflineGrantRow[]; summary: { totalActive: number;

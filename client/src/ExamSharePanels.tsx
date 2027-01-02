@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, examShareUrl, type ApiResponse, type ExamFormulaGateMode, type ExamShareLinkConfig, type ExamShareLinkConfigPatch, type ExamShareLinkItem, type ExamShareResultVisibility } from "./api";
 import { MathText } from "./MathText"; import { qrcodegen } from "./qrcodegen"; import { formatActionError, toast } from "./Toast";
@@ -307,8 +308,8 @@ export function ExamShareLinksPanel({ source }: { source: ExamShareLinkSource })
     mutationFn: (linkId: number) => api.deleteExamShareLink({ linkId }),
     onSuccess: async () => { setDeleteId(null); await queryClient.invalidateQueries({ queryKey: linksKey }); toast.success("Đã xóa link thi", "Link này không mở được nữa. Link đã có lượt làm bài thì không xóa được — hãy tắt link thay vì xóa."); },
     onError: (error) => { setDeleteId(null); toast.fromError(error, "Không xóa được link thi"); }, }); const copyLink = async (url: string, linkId: number) => {
-    try { await navigator.clipboard.writeText(url); setCopiedId(linkId); setTimeout(() => setCopiedId((current) => current === linkId ? null : current), 2500);
-      return; } catch {   }
+    try { await navigator.clipboard.writeText(url); setCopiedId(linkId); scheduleManagedTimeoutV605(() => setCopiedId((current) => current === linkId ? null : current), 2500);
+      return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào ô link, chọn hết và sao chép bằng tay."); };
   return <section className="data-panel share-link-panel share-link-bright">
     <div className="panel-head"><div><h3 className="share-link-title">Link thi trực tuyến{source.kind === "generated" ? ` — Mã ${source.exam.versionCode}` : ` — ${source.exam.title}`}</h3><span className="share-link-desc">HS mở link làm bài: đếm ngược, tự lưu, giám sát chuyển tab.</span><details className="bank-help"><summary>Link thi hoạt động thế nào?</summary><p>Học sinh mở link làm bài có đồng hồ đếm ngược, tự lưu từng câu và giám sát chuyển tab. Mặc định ai cũng vào được (nhập họ tên + lớp); có thể giới hạn chỉ học sinh đã đăng ký email. Không cần mở đề trong app cho học sinh thấy trước.</p></details></div></div>
@@ -347,7 +348,7 @@ export function ExamShareCodePanel({ kind, examId, shareCode }: { kind: "library
       if (vars.clear) toast.success("Đã tắt chia sẻ đề", "Mã cũ không dùng được nữa. Giáo viên nào đã nhận bản sao trước đó thì bản sao của họ không bị ảnh hưởng.");
       else if (result.shareCode) toast.success("Đã có mã chia sẻ", "Gửi mã này cho giáo viên khác — họ nhập mã vào ô “Nhận đề chia sẻ” trong Thư viện đề thi là nhận được một bản sao.");
     }, onError: (error) => toast.fromError(error, "Chưa đổi được mã chia sẻ"), }); const copyCode = async () => { if (!shareCode) return; try {
-      await navigator.clipboard.writeText(shareCode); setCopied(true); setTimeout(() => setCopied(false), 2500); return; } catch {   }
+      await navigator.clipboard.writeText(shareCode); setCopied(true); scheduleManagedTimeoutV605(() => setCopied(false), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào ô mã, chọn hết và sao chép bằng tay."); };
   return <section className="data-panel share-link-panel share-link-bright">
     <div className="panel-head"><div><h3 className="share-link-title">Chia sẻ đề cho giáo viên khác</h3><span className="share-link-desc">GV khác nhập mã nhận bản sao đầy đủ của đề này.</span><details className="bank-help"><summary>Bản sao hoạt động thế nào?</summary><p>Giáo viên khác nhập mã này vào ô “Nhận đề chia sẻ” trong Thư viện đề thi thì nhận được một bản sao đầy đủ của đề này trong thư viện của họ — rồi tự tạo link thi cho học sinh của họ. Bản sao độc lập với đề gốc: bạn sửa đề gốc cũng không đổi bản sao của họ, và họ chỉ thấy học sinh làm link của họ.</p></details></div></div>
@@ -397,7 +398,7 @@ export type BundleShareItem = { kind: "library" | "generated"; id: number; title
     if (items.length > 0 && !bundle && !createBundle.isPending && !createBundle.isError) { createBundle.mutate({}); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); const copyCode = async () => { if (!bundle?.code) return; try { await navigator.clipboard.writeText(bundle.code); setCopied(true);
-      setTimeout(() => setCopied(false), 2400); toast.success("Đã sao chép mã gói đề", `${bundle.code} (${bundle.examCount} đề)`); return; } catch {   }
+      scheduleManagedTimeoutV605(() => setCopied(false), 2400); toast.success("Đã sao chép mã gói đề", `${bundle.code} (${bundle.examCount} đề)`); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Hãy bôi đen mã gói đề để sao chép", bundle.code); }; const handleSendEmails = () => { const parsed = emailInput .split(/[\n,;]+/)
       .map((s) => s.trim()) .filter(Boolean); if (!parsed.length) { setEmailNotice("Hãy nhập ít nhất 1 địa chỉ email giáo viên đồng nghiệp."); return; }
     setEmailNotice(""); sendEmailsMut.mutate(parsed); }; return (<div className="bundle-modal-backdrop" role="presentation" onClick={onClose}>

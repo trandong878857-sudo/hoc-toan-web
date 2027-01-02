@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useEffect, useState } from "react"; import { isNativeApp } from "./nativeApp"; export const PWA_HINT_DISMISSED_KEY = "ht-pwa-hint-dismissed";
 export type PwaHintEnv = { isStandalone: boolean; dismissed: boolean; isIOS: boolean; hasInstallPrompt: boolean; };
 export type PwaHintState = "hidden" | "ios" | "install" | "generic"; export function getPwaHintState(env: PwaHintEnv): PwaHintState {
@@ -12,8 +13,8 @@ type BeforeInstallPromptEvent = Event & { prompt: () => Promise<void>; userChoic
       event.preventDefault(); setPromptEvent(event as BeforeInstallPromptEvent); }; window.addEventListener("beforeinstallprompt", onPrompt);
     return () => window.removeEventListener("beforeinstallprompt", onPrompt); }, []); const state = getPwaHintState({ isStandalone: detectStandalone(),
     dismissed, isIOS: detectIOS(), hasInstallPrompt: promptEvent !== null, }); if (state === "hidden" || isNativeApp()) return null; const dismiss = () => {
-    try { localStorage.setItem(PWA_HINT_DISMISSED_KEY, "1"); } catch { }
-    setDismissed(true); }; const install = async () => { if (!promptEvent) return; try { await promptEvent.prompt(); } catch { }
+    try { localStorage.setItem(PWA_HINT_DISMISSED_KEY, "1"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+    setDismissed(true); }; const install = async () => { if (!promptEvent) return; try { await promptEvent.prompt(); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     setPromptEvent(null); }; return (<div className="pwa-install-hint" role="region" aria-label="Cài app lên điện thoại">
       <div>
         <b>Cài app Học Toán lên điện thoại</b>

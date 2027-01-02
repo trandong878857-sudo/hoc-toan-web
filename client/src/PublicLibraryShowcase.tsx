@@ -33,9 +33,9 @@ import { EXAM_TYPE_GROUP_OPTIONS, matchesExamTypeFilter, uncoveredExamTypes } fr
         <div className="public-showcase-top-actions">
           {casioVisible ? (<>
               <button type="button" className="secondary" onClick={onOpenCasioLab}>
-                🧮 Phòng bấm máy Casio
+                🎬 Sang Phòng luyện bấm máy
               </button>
-              <CasioOpenButton compact label="Mở máy tính" />
+              <CasioOpenButton compact label="Bật Casio nổi tại chỗ" />
             </>) : null}
           <button type="button" className="primary" onClick={() => onLogin("register")}>
             <EditableSiteBlock blockKey="publicLibRegisterBtn" blocks={blocks} editable={editable} as="span" multiline={false} showToggle={false} />

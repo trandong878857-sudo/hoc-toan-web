@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { AdaptiveCourseGrowthBannerV5, CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents";
 import { PinchZoomVideoBox } from "./PinchZoomVideoBox"; import { openCasioDrawer } from "./CasioDrawer";
 import { closeHistoryDetail, pushHistoryDetail, readHistoryDetail } from "./historyState"; import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -14,7 +15,7 @@ export interface LessonStudyPlayerProps { courseId: number; initialLessonId?: nu
   onOpenQuickAsk?: (prefill: QuickAskPrefillPayload) => void; onRequestTierUpgrade?: () => void; hideExternalUpgradeCta?: boolean;
   onActiveLessonChange?: (lessonId: number) => void; onExitFocusMode?: () => void; freeTrialFirstLesson?: boolean; studentGrade?: string;
   onOpenExamSlotsView?: () => void; }
-async function defaultRpcCall(action: string, input: Record<string, any>): Promise<any> { const res = await fetch("/actions", { method: "POST",
+async function defaultRpcCall(action: string, input: Record<string, any>): Promise<any> { const res = await fetchWithTimeoutV605("/actions", { method: "POST",
     credentials: "same-origin", headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
     body: JSON.stringify({ action, args: input }), }); const json = await res.json().catch(() => ({})); if (!res.ok || json?.error) {
     throw new Error(json?.error?.message || json?.error || `Lỗi gọi ${action} (${res.status})`); }
@@ -42,7 +43,7 @@ export function resolveEmbedVideoUrl(rawUrl: string): { kind: "iframe" | "video"
     }
     if (parsed.hostname.includes("vimeo.com")) { const id = parsed.pathname.split("/").filter(Boolean)[0];
       if (id && /^\d+$/.test(id)) return { kind: "iframe", url: `https://player.vimeo.com/video/${id}` };
-    } } catch { }
+    } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return { kind: "video", url: trimmed }; }
 function escHtmlV60(s: string): string { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 function FallbackMathRenderer({ tex }: { tex: string }) { const html = useMemo(() => { const w = typeof window !== "undefined" ? (window as any) : null;
@@ -138,7 +139,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
     return s1Obj?.sceneTimeline ?? []; }, [room?.step1Lecture, selectedRelatedVideoUrl]); const currentSceneNumber = useMemo(() => {
     for (let i = sceneTimeline.length - 1; i >= 0; i--) { const item = sceneTimeline[i]; if (item && currentSec >= item.startSec - 0.3) { return item.scene; } }
     return sceneTimeline[0]?.scene ?? null; }, [sceneTimeline, currentSec]); const handleSeekScene = (startSec: number) => { setCurrentSec(startSec);
-    const v = videoElRef.current; if (v) { try { v.currentTime = startSec; void v.play(); } catch { } } }; const handleChangeSpeed = (rate: number) => {
+    const v = videoElRef.current; if (v) { try { v.currentTime = startSec; void v.play(); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }; const handleChangeSpeed = (rate: number) => {
     setPlaybackRate(rate); if (videoElRef.current) { videoElRef.current.playbackRate = rate; } }; const handleVideoTimeUpdate = () => {
     const v = videoElRef.current; if (!v || !Number.isFinite(v.currentTime)) return; const nowSec = v.currentTime; setCurrentSec(nowSec);
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Number(room?.step1Lecture?.durationSec || 0);
@@ -203,7 +204,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
       promptText: `Em đang làm ${exercise.sgkBadge}: "${String(exercise.promptTex ?? "").slice(0, 140
       )}...". Nhờ Gia sư AI dò nháp từng bước và chỉ chỗ dễ mắc bẫy giúp em ạ!`, }; if (onOpenQuickAsk) { onOpenQuickAsk(payload); return; }
     if (typeof window !== "undefined") { try { window.sessionStorage.setItem("ht-quick-ask-prefill", JSON.stringify(payload));
-        window.dispatchEvent(new CustomEvent("ht-open-quick-ask", { detail: payload })); } catch { } } }; if (loading && !room) { return (
+        window.dispatchEvent(new CustomEvent("ht-open-quick-ask", { detail: payload })); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }; if (loading && !room) { return (
       <div className="lsp-root lsp-focus-mode-v4" role="status" aria-live="polite">
         {onExitFocusMode ? (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", borderRadius: 12, background: "#0f241d", color: "#f8fafc" }}>
@@ -625,7 +626,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                       key={item.key}
                       type="button"
                       disabled={switchingTripwireTargetV51}
-                      onClick={async () => { setSwitchingTripwireTargetV51(true); try { await fetch("/actions", { method: "POST", credentials: "same-origin",
+                      onClick={async () => { setSwitchingTripwireTargetV51(true); try { await fetchWithTimeoutV605("/actions", { method: "POST", credentials: "same-origin",
                             headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({
                               action: "setStudentTripwireTarget", args: { target: item.key, accessCode, sessionToken }, }), });
                           window.dispatchEvent(new CustomEvent("ht-tripwire-target-changed", { detail: { target: item.key } })); } finally {

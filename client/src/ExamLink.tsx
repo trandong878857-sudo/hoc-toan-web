@@ -1,3 +1,4 @@
+import { confirmDialogV605, safeParseJsonV605, recordHandledCatchV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ExamAttemptQuestion, type ExamAttemptResult, type ExamAttemptResultItem, type ExamAttemptSubmitResult } from "./api";
@@ -20,7 +21,7 @@ const fmtDateTime = (value: number | string | null | undefined): string => { if 
 const fmtRemaining = (totalSeconds: number): string => { const total = Math.max(0, Math.floor(totalSeconds)); const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60); const secs = total % 60;
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}` : `${minutes}:${String(secs).padStart(2, "0")}`; };
-const examDraftStorageKey = (attemptId: number) => `ht-exam-draft:${attemptId}`; interface ExamDraftPayload { answers: Record<number, string>; unsyncedIds: number[]; } const loadExamDraft = (attemptId: number): ExamDraftPayload | null => { try { const raw = window.localStorage.getItem(examDraftStorageKey(attemptId)); if (!raw) return null; const parsed = JSON.parse(raw) as { answers?: Record<string, unknown>; unsyncedIds?: unknown }; const answers: Record<number, string> = {}; if (parsed && typeof parsed.answers === "object" && parsed.answers !== null) { for (const [k, v] of Object.entries(parsed.answers)) { const id = Number(k); if (Number.isInteger(id) && id > 0 && typeof v === "string") answers[id] = v; } } const unsyncedIds = Array.isArray(parsed?.unsyncedIds) ? [...new Set(parsed.unsyncedIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))] : []; return { answers, unsyncedIds }; } catch { return null; } }; const saveExamDraft = (attemptId: number, payload: ExamDraftPayload): void => { try { window.localStorage.setItem(examDraftStorageKey(attemptId), JSON.stringify(payload)); } catch {   } }; const clearExamDraft = (attemptId: number): void => { try { window.localStorage.removeItem(examDraftStorageKey(attemptId)); } catch {   } };
+const examDraftStorageKey = (attemptId: number) => `ht-exam-draft:${attemptId}`; interface ExamDraftPayload { answers: Record<number, string>; unsyncedIds: number[]; } const loadExamDraft = (attemptId: number): ExamDraftPayload | null => { try { const raw = window.localStorage.getItem(examDraftStorageKey(attemptId)); if (!raw) return null; const parsed = safeParseJsonV605(raw) as { answers?: Record<string, unknown>; unsyncedIds?: unknown }; const answers: Record<number, string> = {}; if (parsed && typeof parsed.answers === "object" && parsed.answers !== null) { for (const [k, v] of Object.entries(parsed.answers)) { const id = Number(k); if (Number.isInteger(id) && id > 0 && typeof v === "string") answers[id] = v; } } const unsyncedIds = Array.isArray(parsed?.unsyncedIds) ? [...new Set(parsed.unsyncedIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))] : []; return { answers, unsyncedIds }; } catch { return null; } }; const saveExamDraft = (attemptId: number, payload: ExamDraftPayload): void => { try { window.localStorage.setItem(examDraftStorageKey(attemptId), JSON.stringify(payload)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const clearExamDraft = (attemptId: number): void => { try { window.localStorage.removeItem(examDraftStorageKey(attemptId)); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
 const normalizeSavedAnswers = (saved: unknown): Record<number, string> => { const out: Record<number, string> = {}; if (Array.isArray(saved)) {
     for (const item of saved) { if (item && typeof item === "object" && typeof (item as { questionId?: unknown }).questionId === "number") {
         out[(item as { questionId: number }).questionId] = String((item as { value?: unknown }).value ?? ""); } }
@@ -32,11 +33,11 @@ const normalizeSavedAnswers = (saved: unknown): Record<number, string> => { cons
   url: string; }
 function parseEssayAnswerClient(raw: string): { text: string; photos: EssayPhotoItem[] } { const trimmed = (raw ?? "").trim();
   if (!trimmed) return { text: "", photos: [] }; if (trimmed.startsWith("{")) { try {
-      const obj = JSON.parse(trimmed) as { __essay?: unknown; text?: unknown; photos?: unknown }; if (obj && obj.__essay) {
+      const obj = safeParseJsonV605(trimmed) as { __essay?: unknown; text?: unknown; photos?: unknown }; if (obj && obj.__essay) {
         const text = typeof obj.text === "string" ? obj.text : ""; const photos = Array.isArray(obj.photos) ? obj.photos
               .filter((p): p is { key?: unknown; url?: unknown } => Boolean(p && typeof p === "object"))
               .map((p) => ({ key: String(p.key ?? ""), url: String(p.url ?? "") })) .filter((p) => p.url.length > 0) .slice(0, 3)
-          : []; return { text, photos }; } } catch { } }
+          : []; return { text, photos }; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { text: raw, photos: [] }; }
 function serializeEssayAnswerClient(text: string, photos: EssayPhotoItem[]): string { if (!photos.length) return text;
   return JSON.stringify({ __essay: 1, text, photos: photos.slice(0, 3) }); }
@@ -116,7 +117,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const isOpen = info.data?.accessMode === "open"; const [examPassword, setExamPassword] = useState("");
   const [passwordGiven, setPasswordGiven] = useState(false); type GuestIdentity = { name: string; className: string; token: string };
   const guestStorageKey = `ht-guest-${token}`; const submittedStorageKey = `ht-exam-result-${token}`; const loadGuestIdentity = (): GuestIdentity | null => {
-    try { const raw = window.localStorage.getItem(guestStorageKey); if (!raw) return null; const parsed: unknown = JSON.parse(raw);
+    try { const raw = window.localStorage.getItem(guestStorageKey); if (!raw) return null; const parsed: unknown = safeParseJsonV605(raw);
       if (!parsed || typeof parsed !== "object") return null; const name = (parsed as { name?: unknown }).name;
       const className = (parsed as { className?: unknown }).className; const guestToken = (parsed as { token?: unknown }).token;
       if (typeof name !== "string" || typeof className !== "string" || typeof guestToken !== "string") return null;
@@ -125,7 +126,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const [guestNameInput, setGuestNameInput] = useState(""); const [guestClassInput, setGuestClassInput] = useState("");
   const [studentName, setStudentName] = useState(() => loadGuestIdentity()?.name ?? ""); const clearGuest = () => { setGuest(null); setGuestNameInput("");
     setGuestClassInput(""); setStudentName("");
-    try { window.localStorage.removeItem(guestStorageKey); window.localStorage.removeItem(submittedStorageKey); } catch {   } };
+    try { window.localStorage.removeItem(guestStorageKey); window.localStorage.removeItem(submittedStorageKey); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const [email, setEmail] = useState(""); const [sentTo, setSentTo] = useState(""); const [otp, setOtp] = useState("");
   const [delivery, setDelivery] = useState<"queued" | "unavailable" | null>(null); const [cooldown, setCooldown] = useState(0);
   const readStoredStudentSession = (): string => { try { return window.localStorage.getItem("ht-student-session") ?? ""; } catch { return ""; } };
@@ -137,12 +138,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   }, [initialAccessCode, studentAccessCode]); const sessionName = useQuery({ queryKey: ["exam-student-name", sessionToken],
     queryFn: () => api.getStudentDashboardBySession({ sessionToken }), enabled: Boolean(sessionToken), retry: false, }); useEffect(() => {
     const name = sessionName.data?.student?.name; if (typeof name === "string" && name) setStudentName(name); }, [sessionName.data]); useEffect(() => {
-    if (!sessionName.isError || !sessionToken) return; setSessionToken(""); try { window.localStorage.removeItem("ht-student-session"); } catch {   }
+    if (!sessionName.isError || !sessionToken) return; setSessionToken(""); try { window.localStorage.removeItem("ht-student-session"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }, [sessionName.isError, sessionToken]); const codeName = useQuery({ queryKey: ["exam-student-name-code", studentAccessCode],
     queryFn: () => api.getStudentDashboard({ accessCode: studentAccessCode }), enabled: Boolean(studentAccessCode) && !sessionToken, retry: false, });
   useEffect(() => { const name = codeName.data?.student?.name; if (typeof name === "string" && name) setStudentName(name); }, [codeName.data]);
   useEffect(() => { if (!codeName.isError || !studentAccessCode || sessionToken) return; setStudentAccessCode("");
-    try { window.localStorage.removeItem("ht-student-code"); } catch {   } }, [codeName.isError, studentAccessCode, sessionToken]);
+    try { window.localStorage.removeItem("ht-student-code"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [codeName.isError, studentAccessCode, sessionToken]);
   const knownStudent = sessionName.data?.student ?? codeName.data?.student ?? null;
   const knownStudentProfile = sessionName.data?.profile ?? codeName.data?.profile ?? null; const derivedStudentName =
     knownStudent?.name?.trim() || knownStudent?.email?.split("@")[0] || studentName || "Học sinh"; const derivedStudentClass =
@@ -167,7 +168,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
     onSuccess: (result) => { setDelivery(result.delivery); setCooldown(60); toast.success("Đã gửi lại mã mới", `Mã 6 số mới đang được gửi tới ${sentTo}.`); },
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"), }); const verify = useMutation({
     mutationFn: () => api.verifyEmailLoginCode({ email: sentTo, code: otp.trim() }), onError: (error) => toast.fromError(error, "Mã đăng nhập chưa đúng"),
-    onSuccess: (result) => { setSessionToken(result.sessionToken); setStudentName(result.student.name); try { window.localStorage.setItem("ht-student-session", result.sessionToken); } catch {   } toast.success("Đăng nhập thành công", `Chào ${result.student.name} — em có thể bắt đầu làm bài.`); },
+    onSuccess: (result) => { setSessionToken(result.sessionToken); setStudentName(result.student.name); try { window.localStorage.setItem("ht-student-session", result.sessionToken); } catch (_errV605) { recordHandledCatchV605(_errV605); } toast.success("Đăng nhập thành công", `Chào ${result.student.name} — em có thể bắt đầu làm bài.`); },
   }); const [attempt, setAttempt] = useState<ActiveAttempt | null>(null); const [answers, setAnswers] = useState<Record<number, string>>({});
   const answersRef = useRef<Record<number, string>>({}); useEffect(() => { answersRef.current = answers; }, [answers]);
   const [result, setResult] = useState<ExamAttemptSubmitResult | ExamAttemptResult | null>(null);
@@ -179,7 +180,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const startedStorageKey = `ht-exam-started:${token}`; const [hasLocalStarted, setHasLocalStarted] = useState<boolean>(() => {
     try { return window.localStorage.getItem(startedStorageKey) === "1"; } catch { return false; } });
   const [formulaGateDone, setFormulaGateDone] = useState(false); const rememberSubmittedAttemptId = (attemptId: number) => { setSubmittedAttemptId(attemptId);
-    try { window.localStorage.setItem(submittedStorageKey, String(attemptId)); } catch {   } };
+    try { window.localStorage.setItem(submittedStorageKey, String(attemptId)); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [unsavedWarning, setUnsavedWarning] = useState<string | null>(null); const [retryingSaves, setRetryingSaves] = useState(false);
   const [tabSwitches, setTabSwitches] = useState(0); const [tabWarning, setTabWarning] = useState(false);
@@ -228,10 +229,10 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const flushPendingSavesBeacon = (): void => { const currentAttempt = attemptRef.current; if (!currentAttempt) return;
     const entries = [...saveTimersRef.current.entries()]; if (!entries.length) return; saveTimersRef.current.clear(); const access = attemptAccess();
     for (const [questionId, entry] of entries) { try { const actionCallId = typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID()
-          : `space-action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`; void fetch("/actions", { method: "POST",
+          : `space-action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`; void fetchWithTimeoutV605("/actions", { method: "POST",
           credentials: "same-origin", headers: { "content-type": "application/json", "x-request-id": actionCallId, "x-requested-with": "XMLHttpRequest" },
           body: JSON.stringify({ action: "saveExamAnswer", args: { attemptId: currentAttempt.attemptId, questionId, selectedValue: entry.value, ...access }, actionCallId }),
-          keepalive: true, }).catch(() => undefined); } catch {   } } }; useEffect(() => { if (!attempt || result) return;
+          keepalive: true, }).catch(() => undefined); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }; useEffect(() => { if (!attempt || result) return;
     const onUnload = () => flushPendingSavesBeacon(); window.addEventListener("beforeunload", onUnload); window.addEventListener("pagehide", onUnload);
     return () => { window.removeEventListener("beforeunload", onUnload); window.removeEventListener("pagehide", onUnload); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -254,8 +255,8 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
         return; }
       if (data.guestToken) { const identity: GuestIdentity = { name: data.guestName ?? guestRef.current?.name ?? guestNameInput.trim(),
           className: data.guestClass ?? guestRef.current?.className ?? guestClassInput.trim(), token: data.guestToken, }; setGuest(identity);
-        setStudentName(identity.name); try { window.localStorage.setItem(guestStorageKey, JSON.stringify(identity)); } catch {   } }
-      autoSubmittedRef.current = false; setHasLocalStarted(true); try { window.localStorage.setItem(startedStorageKey, "1"); } catch {   }
+        setStudentName(identity.name); try { window.localStorage.setItem(guestStorageKey, JSON.stringify(identity)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+      autoSubmittedRef.current = false; setHasLocalStarted(true); try { window.localStorage.setItem(startedStorageKey, "1"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       setNow(Date.now());
       const nextAttempt: ActiveAttempt = { attemptId: data.attemptId, deadlineAt: data.deadlineAt, questions: data.questions, tabSwitchCount: data.tabSwitchCount, resumed: data.resumed }; attemptRef.current = nextAttempt; questionTimesRef.current = {}; activeQuestionIdRef.current = data.questions[0]?.questionId ?? null; setAttempt(nextAttempt);
       setTabSwitches(data.tabSwitchCount); setTabWarning(false);
@@ -287,7 +288,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
           return index >= 0 ? `Câu ${index + 1}` : `câu ${questionId}`; }); throw new Error(`UNSAVED:${labels.join(", ")}`); }
       for (const entry of saveRetryTimersRef.current.values()) window.clearTimeout(entry.timer); saveRetryTimersRef.current.clear();
       return api.submitExamAttempt({ attemptId: attemptRef.current!.attemptId, ...attemptAccess(), questionTimesMs: { ...questionTimesRef.current } }); },
-    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) { rememberSubmittedAttemptId(attemptRef.current.attemptId); clearExamDraft(attemptRef.current.attemptId); } setHasLocalStarted(false); try { window.localStorage.removeItem(startedStorageKey); } catch {   } unsyncedIdsRef.current.clear(); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
+    onSuccess: (data) => { void queryClient.invalidateQueries({ queryKey: ["adaptive-mastery"] }); setResult(data); setResultAttemptId(attemptRef.current?.attemptId ?? null); if (attemptRef.current) { rememberSubmittedAttemptId(attemptRef.current.attemptId); clearExamDraft(attemptRef.current.attemptId); } setHasLocalStarted(false); try { window.localStorage.removeItem(startedStorageKey); } catch (_errV605) { recordHandledCatchV605(_errV605); } unsyncedIdsRef.current.clear(); setConfirmSubmit(false); setUnsavedWarning(null); failedSavesRef.current.clear(); },
     onError: (error) => { autoSubmittedRef.current = false; const message = error instanceof Error ? error.message : String(error);
       if (message.startsWith("UNSAVED:")) { setUnsavedWarning(message.slice("UNSAVED:".length)); return; }
       toast.fromError(error, "Không nộp được bài"); }, }); const [now, setNow] = useState(() => Date.now()); useEffect(() => { if (!attempt || result) return;
@@ -344,7 +345,12 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
       scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" }); } else { target.scrollIntoView({ behavior: "smooth", block: "start" }); }
   }, [currentIndex, singleQuestionMode, confirmSubmit, attempt, result]);
   const shell = (children: ReactNode) => <div className="exam-link"><div className="exam-link-inner">{children}</div></div>; const handleBackToLibrary = () => {
-    if (attempt && !result) { if (!window.confirm("Em đang làm bài dở — đáp án đã tự lưu, em có muốn quay lại Thư viện đề thi không?")) return; }
+    if (attempt && !result) {
+      void confirmDialogV605("Em đang làm bài dở — đáp án đã tự lưu, em có muốn quay lại Thư viện đề thi không?").then((ok) => {
+        if (ok) window.location.assign("/?library=1");
+      });
+      return;
+    }
     window.location.assign("/?library=1"); }; const brand = (<header className="exam-link-brand">
       <div className="exam-link-brand-id">
         <span className="public-logo" aria-hidden="true">∑</span>
@@ -365,7 +371,7 @@ export function PublicExamPage({ token, sessionToken: initialSessionToken, acces
   const resultBlock = submittedAttemptId !== null && mayHaveAttempt ? <><p className="gate-note">Em đã nộp bài này rồi — bấm bên dưới để xem lại kết quả. Link tắt hay hết giờ chỉ chặn bắt đầu làm mới, không chặn xem lại kết quả.</p><div className="row-actions"><button type="button" className="primary" disabled={loadingResult} onClick={() => { void refreshResult(submittedAttemptId); }}>{loadingResult ? "Đang tải…" : "Xem lại kết quả đã nộp"}</button></div></> : null;
   const exam = info.data; const registeredStudent = hasValidStudentSession || (studentAccessCode !== "" && !codeName.isError);
   const needsProfileBeforeExam = registeredStudent && knownStudentProfile !== null && !knownStudentProfile.profileCompleted && !knownStudentProfile.commitmentCompleted && !attempt && !result;
-  const goCompleteProfile = () => { try { window.sessionStorage.setItem("ht-pending-exam-token", token); } catch {   }
+  const goCompleteProfile = () => { try { window.sessionStorage.setItem("ht-pending-exam-token", token); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     window.location.assign("/"); }; const profileGateCard = <section className="exam-link-card">
     <span className="step-no">Hồ sơ học tập</span>
     <h1>Hoàn thiện hồ sơ trước khi làm bài</h1>

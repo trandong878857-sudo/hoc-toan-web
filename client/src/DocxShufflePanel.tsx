@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605, recordHandledCatchV605, safeParseJsonV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"; import { getTeacherToken } from "./api";
 import { MathText } from "./MathText"; import { QrCodeImage } from "./QrCode";
 import { PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE } from "./LegalFooter"; import { toast } from "./Toast"; type SourceMode = "docx" | "tex";
@@ -112,16 +113,16 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
   const docxInputRef = useRef<HTMLInputElement | null>(null); const mtFileInputRef = useRef<HTMLInputElement | null>(null);
   const [mtStatus, setMtStatus] = useState<MathtypeServiceStatus | null>(null); const [mtConverting, setMtConverting] = useState<boolean>(false);
   const [mtDragging, setMtDragging] = useState<boolean>(false); const [mtLastStats, setMtLastStats] = useState<MathtypeConvertResponse | null>(null);
-  useEffect(() => { void (async () => { try { const r = await fetch("/api/mathtype/status", { headers: authHeaders() });
-        if (r.ok) setMtStatus((await r.json()) as MathtypeServiceStatus); } catch { } })(); }, []);
+  useEffect(() => { void (async () => { try { const r = await fetchWithTimeoutV605("/api/mathtype/status", { headers: authHeaders() });
+        if (r.ok) setMtStatus((await r.json()) as MathtypeServiceStatus); } catch (_errV605) { recordHandledCatchV605(_errV605); } })(); }, []);
   const handleConvertBlobToMathtype = useCallback(async (fileBlob: Blob, filename: string) => { setMtConverting(true); try { const form = new FormData();
-      form.append("file", fileBlob, filename); const res = await fetch("/api/mathtype/convert-docx", { method: "POST", headers: authHeaders(), body: form, });
+      form.append("file", fileBlob, filename); const res = await fetchWithTimeoutV605("/api/mathtype/convert-docx", { method: "POST", headers: authHeaders(), body: form, });
       if (!res.ok) { const errText = await res.text(); throw new Error(errText || `HTTP ${res.status}`); }
       const data = (await res.json()) as MathtypeConvertResponse; setMtLastStats(data); const bin = atob(data.docxBase64);
       const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i); const blob = new Blob([bytes], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", }); const objUrl = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = objUrl; a.download = data.filename; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 5000); toast.success("Đã xuất Word chuẩn MathType",
+      scheduleManagedTimeoutV605(() => URL.revokeObjectURL(objUrl), 5000); toast.success("Đã xuất Word chuẩn MathType",
         `Tổng ${data.totalMathtypeCount} công thức Equation.DSMT4 (${data.convertedOmmlCount} Word Equation + ${data.convertedTexCount} TeX).`,);
     } catch (err) { toast.fromError(err, "Không chuyển đổi được sang MathType"); } finally { setMtConverting(false); } }, []);
   const texInputRef = useRef<HTMLInputElement | null>(null); const resultRef = useRef<HTMLDivElement | null>(null);
@@ -157,7 +158,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
   const [sepayPgEnvDraft, setSepayPgEnvDraft] = useState<"production">("production");
   const [sepayPgMerchantDraft, setSepayPgMerchantDraft] = useState<string>(""); const [sepayPgSecretDraft, setSepayPgSecretDraft] = useState<string>("");
   const [grantEmail, setGrantEmail] = useState<string>(""); const [grantDelta, setGrantDelta] = useState<number>(10);
-  const refreshStatus = useCallback(async () => { try { const r = await fetch("/api/docx-shuffle/status", { headers: authHeaders() }); if (!r.ok) {
+  const refreshStatus = useCallback(async () => { try { const r = await fetchWithTimeoutV605("/api/docx-shuffle/status", { headers: authHeaders() }); if (!r.ok) {
         setStatusInfo((prev) => ({ ...prev, checking: false })); return; }
       const d: any = await r.json(); const pkgs: CreditPackage[] = Array.isArray(d?.packages) && d.packages.length > 0 ? d.packages : FALLBACK_PACKAGES;
       setStatusInfo({ checking: false, docxAvailable: Boolean(d?.available), version: typeof d?.version === "string" ? d.version : null,
@@ -177,8 +178,8 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
       ipnPath: "/api/sepay/ipn", }, sepayLogs: [], bank: { bankName: "", bankBin: "", bankAccountNumber: "", bankAccountHolder: "",
       sepayConfigured: statusInfo.sepayConfigured, }, orders: [], teachers: [], }), [statusInfo, sepayPgEnvDraft, sepayPgMerchantDraft]);
   const loadAdminOverview = useCallback(async () => { setAdminLoading(true); setAdminError(null); try {
-      const r = await fetch("/api/docx-shuffle/admin/overview", { headers: authHeaders() }); const rawText = await r.text(); let parsed: any = null; try {
-        parsed = rawText ? JSON.parse(rawText) : null; } catch { parsed = null; }
+      const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/overview", { headers: authHeaders() }); const rawText = await r.text(); let parsed: any = null; try {
+        parsed = rawText ? safeParseJsonV605(rawText) : null; } catch { parsed = null; }
       if (!r.ok || !parsed?.settings) { const msg = String(parsed?.error ?? `Không tải được cấu hình quản trị (HTTP ${r.status}).`); setAdminError(msg);
         setAdminData((prev) => prev ?? buildFallbackAdminOverview()); return; }
       const d = parsed as AdminOverview; setAdminData(d); if (d.sepayPg) { setSepayPgEnvDraft("production");
@@ -190,17 +191,17 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
     const orderCode = (params.get("order") ?? "").trim().toUpperCase(); if (!payment && !orderCode) return; try { params.delete("payment");
       params.delete("order"); params.delete("tron-de"); const nextQuery = params.toString();
       const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
-      window.history.replaceState(window.history.state, "", nextUrl); } catch { }
+      window.history.replaceState(window.history.state, "", nextUrl); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (payment === "cancel") { toast.info("Đã hủy thanh toán qua cổng SePay",
         orderCode ? `Đơn ${orderCode} chưa bị trừ tiền. Bạn có thể nạp lại bất cứ lúc nào.` : "Bạn có thể nạp lại bất cứ lúc nào.",); return; }
     if (payment === "error") { toast.error("Thanh toán qua cổng SePay chưa thành công",
         orderCode ? `Giao dịch cho đơn ${orderCode} gặp lỗi. Vui lòng thử lại hoặc quét mã VietQR dự phòng.` : "Vui lòng thử lại sau.",); return; }
     if (payment === "success" && orderCode) { const checkOrderPaid = async () => { for (let attempt = 0; attempt < 6; attempt += 1) { if (cancelled) return;
-          try { const r = await fetch(`/api/docx-shuffle/orders/${encodeURIComponent(orderCode)}`, { headers: authHeaders(), }); if (r.ok) {
+          try { const r = await fetchWithTimeoutV605(`/api/docx-shuffle/orders/${encodeURIComponent(orderCode)}`, { headers: authHeaders(), }); if (r.ok) {
               const d: any = await r.json(); if (d?.status === "paid") { await refreshStatus(); toast.success(
                   `Thanh toán SePay thành công (+${Number(d?.credits) || 0} lượt)!`,
-                  `Đơn ${orderCode} đã được cộng lượt vào tài khoản (số dư hiện tại: ${d?.walletCredits ?? ""} lượt).`,); return; } } } catch { }
-          await new Promise((resolve) => setTimeout(resolve, 2000)); }
+                  `Đơn ${orderCode} đã được cộng lượt vào tài khoản (số dư hiện tại: ${d?.walletCredits ?? ""} lượt).`,); return; } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
+          await new Promise((resolve) => scheduleManagedTimeoutV605(resolve, 2000)); }
         if (!cancelled) { await refreshStatus(); toast.info("Đã ghi nhận quay về từ cổng SePay",
             `Đơn ${orderCode} đang chờ IPN SePay xác nhận — số dư lượt sẽ tự động cập nhật sau vài giây.`,); } }; void checkOrderPaid(); }
     return () => { cancelled = true; }; }, [refreshStatus]); const initFromAnalysis = useCallback((data: AnalyzeResponse, isTex: boolean) => {
@@ -213,7 +214,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
       if (!chosen) return; if (!isWordFileName(chosen.name)) {
         toast.error("Định dạng chưa khớp", "Ở chế độ Word, chỉ nhận tệp .doc hoặc .docx (hoặc chuyển sang tab LaTeX .tex)."); return; }
       setDocxFile(chosen); setAnalysis(null); setAnalyzeError(null); setShuffleResult(null); setJobUnlocked(false); setAnalyzing(true);
-      const fd = new FormData(); fd.append("file", chosen, chosen.name); try { const r = await fetch("/api/docx-shuffle/analyze", { method: "POST",
+      const fd = new FormData(); fd.append("file", chosen, chosen.name); try { const r = await fetchWithTimeoutV605("/api/docx-shuffle/analyze", { method: "POST",
           headers: authHeaders(), body: fd, }); const payload: any = await r.json(); if (!r.ok) {
           const msg = String(payload?.error ?? payload?.detail ?? `Không phân tích được đề (${r.status}).`); setAnalyzeError(msg);
           toast.error("Tiền xử lý chưa thành công", msg); return; }
@@ -224,7 +225,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
       if (!rawTex.trim()) { if (!silent) { toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán mã nguồn LaTeX vào ô bên dưới."); }
         return; }
       lastAnalyzedTexRef.current = rawTex; setAnalyzeError(null); setShuffleResult(null); setJobUnlocked(false); setAnalyzing(true); try {
-        const r = await fetch("/api/docx-shuffle/tex/analyze", { method: "POST", headers: { ...authHeaders(), "content-type": "application/json" },
+        const r = await fetchWithTimeoutV605("/api/docx-shuffle/tex/analyze", { method: "POST", headers: { ...authHeaders(), "content-type": "application/json" },
           body: JSON.stringify({ texSource: rawTex, fileName: fName }), }); const payload: any = await r.json(); if (!r.ok) {
           const msg = sanitizeUiMessage(String(payload?.error ?? `Không đọc được cấu trúc .tex (${r.status}).`)); setAnalyzeError(msg);
           if (!silent) toast.error("Tiền xử lý .tex thất bại", msg); return; }
@@ -238,7 +239,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
     async (mode: "auto" | "solve_missing" | "full_normalize") => { if (!texSource.trim()) {
         toast.error("Chưa có nội dung LaTeX", "Hãy tải tệp .tex hoặc dán nội dung đề LaTeX trước khi gọi AI."); return; }
       setAiPreprocessing(true); setAnalyzeError(null); setShuffleResult(null); setJobUnlocked(false); try {
-        const r = await fetch("/api/docx-shuffle/tex/ai-preprocess", { method: "POST", headers: { ...authHeaders(), "content-type": "application/json" },
+        const r = await fetchWithTimeoutV605("/api/docx-shuffle/tex/ai-preprocess", { method: "POST", headers: { ...authHeaders(), "content-type": "application/json" },
           body: JSON.stringify({ texSource, fileName: texFileName, mode }), }); const payload: any = await r.json(); if (!r.ok) {
           const msg = String(payload?.error ?? `AI chưa xử lý được đề (${r.status}).`); setAnalyzeError(msg); toast.error("AI tiền xử lý chưa thành công", msg);
           return; }
@@ -261,10 +262,10 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
     if (chosen.size > 10 * 1024 * 1024) { toast.error("Tệp quá lớn", `"${chosen.name}" vượt quá giới hạn 10 MB.`); return; }
     const text = await chosen.text(); lastAnalyzedTexRef.current = text; setTexSource(text); setTexFileName(chosen.name);
     await runAnalyzeTex(text, chosen.name, false); }; useEffect(() => { try { const raw = window.sessionStorage.getItem("ht-prefill-shuffle-tex");
-      if (!raw) return; window.sessionStorage.removeItem("ht-prefill-shuffle-tex"); const parsed = JSON.parse(raw) as { fileName?: string; texSource?: string;
+      if (!raw) return; window.sessionStorage.removeItem("ht-prefill-shuffle-tex"); const parsed = safeParseJsonV605(raw) as { fileName?: string; texSource?: string;
         customTitle?: string; examCodePrefix?: string; }; if (parsed.texSource && parsed.texSource.trim()) { const fName = parsed.fileName || "de-ma-tran.tex";
         setSourceMode("tex"); setTexSource(parsed.texSource); setTexFileName(fName); if (parsed.customTitle) setCustomTitle(parsed.customTitle);
-        if (parsed.examCodePrefix) setExamCodePrefix(parsed.examCodePrefix); void runAnalyzeTex(parsed.texSource, fName); } } catch { } }, [runAnalyzeTex]);
+        if (parsed.examCodePrefix) setExamCodePrefix(parsed.examCodePrefix); void runAnalyzeTex(parsed.texSource, fName); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [runAnalyzeTex]);
   const missingAnswerCount = useMemo(() => { if (!analysis) return 0; let missing = 0; for (const p of analysis.parts) { if (p.kind === "essay") continue;
       const arr = editedAnswers[p.part] ?? []; for (let i = 0; i < p.questions.length; i++) { const val = (arr[i] ?? "").trim(); if (!val) missing += 1;
         else if (p.kind === "truefalse" && normalizeTruthChars(val).some((c) => !c)) missing += 1; } }
@@ -293,8 +294,8 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
         fd.append("shuffle_statements", String(noPartsSelected ? false : shuffleStatements)); fd.append("pair_statements", String(pairStatements));
         fd.append("strip_marks", String(stripMarks)); fd.append("make_answer_key", "true"); fd.append("make_zip", "true");
         if (activePartNums.length > 0) fd.append("shuffle_parts", activePartNums.join(","));
-        if (answersModified) fd.append("answer_key", JSON.stringify(akPayload)); r = await fetch("/api/docx-shuffle/shuffle", { method: "POST",
-          headers: authHeaders(), body: fd, }); } else { r = await fetch("/api/docx-shuffle/tex/shuffle", { method: "POST",
+        if (answersModified) fd.append("answer_key", JSON.stringify(akPayload)); r = await fetchWithTimeoutV605("/api/docx-shuffle/shuffle", { method: "POST",
+          headers: authHeaders(), body: fd, }); } else { r = await fetchWithTimeoutV605("/api/docx-shuffle/tex/shuffle", { method: "POST",
           headers: { ...authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ texSource, fileName: texFileName,
             numVersions: Math.min(Math.max(1, numVersions), statusInfo.maxVersionsAllowed),
             seed: seedInput.trim() && /^\d+$/.test(seedInput.trim()) ? Number(seedInput.trim()) : undefined, examCodePrefix: examCodePrefix.trim() || "101",
@@ -306,7 +307,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
       if (!r.ok) { toast.error("Trộn đề thất bại", String(payload?.error ?? payload?.detail ?? `Lỗi (${r.status})`)); return; }
       const res = payload as ShuffleResponse; setShuffleResult(res); setJobUnlocked(Boolean(res.unlocked) || statusInfo.isOwner || !statusInfo.billingEnabled);
       setActiveVersionIdx(0); setPreviewTab("exam-view");
-      toast.success("Đã trộn đề xong (Miễn phí xem trước)", "Kiểm tra bản xem trước bên dưới rồi bấm Tải xuống khi đã ưng ý."); setTimeout(() => {
+      toast.success("Đã trộn đề xong (Miễn phí xem trước)", "Kiểm tra bản xem trước bên dưới rồi bấm Tải xuống khi đã ưng ý."); scheduleManagedTimeoutV605(() => {
         resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80); } catch (err) {
       toast.error("Lỗi kết nối", err instanceof Error ? err.message : "Không gửi được yêu cầu trộn đề."); } finally { setShuffling(false); } };
   const triggerBrowserDownload = (url: string) => { const a = document.createElement("a"); a.href = url; a.setAttribute("download", "");
@@ -316,7 +317,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
     setPayConsentChecked(false); }; const confirmTeacherPaymentOrder = async () => { if (!payConsentChecked) return; if (statusInfo.commerceMode === "review") {
       setPayReviewNotice(true); return; }
     if (statusInfo.commerceMode === "hidden") { setPayModalOpen(false); return; }
-    setCreatingOrder(true); setActiveOrder(null); try { const r = await fetch("/api/docx-shuffle/orders/create", { method: "POST",
+    setCreatingOrder(true); setActiveOrder(null); try { const r = await fetchWithTimeoutV605("/api/docx-shuffle/orders/create", { method: "POST",
         headers: { ...authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ packageId: selectedPkgId }), });
       const d: any = await r.json(); if (!r.ok) { if (d?.reviewBlocked) { setPayReviewNotice(true); return; }
         toast.error("Chưa tạo được mã QR thanh toán", String(d?.error ?? "Vui lòng thử lại sau.")); return; }
@@ -327,7 +328,7 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
           `Quét mã VietQR (từ ${formatVnd(statusInfo.packages[0]?.amountVnd ?? 10_000)} / ${statusInfo.packages[0]?.credits ?? 10} lượt) — thanh toán xong tệp sẽ tự tải xuống ngay.`,
         ); void openPaymentModal(); return; }
       const kind = shuffleResult.source_format === "tex" || sourceMode === "tex" ? "tex" : "docx"; setUnlocking(true); try {
-        const r = await fetch(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, { method: "POST", headers: authHeaders(), });
+        const r = await fetchWithTimeoutV605(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, { method: "POST", headers: authHeaders(), });
         const d: any = await r.json(); if (r.status === 402 || d?.needPayment) { pendingDownloadUrlRef.current = downloadUrl;
           toast.info("Cần nạp thêm lượt tải", "Quét mã VietQR (từ 10.000đ / 10 lượt) — thanh toán xong tệp sẽ tự tải xuống ngay."); void openPaymentModal();
           return; }
@@ -337,28 +338,28 @@ const INPUT_STYLE: CSSProperties = { width: "100%", padding: "8px 10px", borderR
         triggerBrowserDownload(downloadUrl); } finally { setUnlocking(false); } },
     [shuffleResult, jobUnlocked, statusInfo.isOwner, statusInfo.billingEnabled, statusInfo.credits, statusInfo.packages, sourceMode],); useEffect(() => {
     if (!payModalOpen || !activeOrder) return; let cancelled = false; const timer = setInterval(async () => { try {
-        const r = await fetch(`/api/docx-shuffle/orders/${encodeURIComponent(activeOrder.orderCode)}`, { headers: authHeaders(), });
+        const r = await fetchWithTimeoutV605(`/api/docx-shuffle/orders/${encodeURIComponent(activeOrder.orderCode)}`, { headers: authHeaders(), });
         if (!r.ok || cancelled) return; const d: any = await r.json(); if (d?.status === "paid") { cancelled = true; clearInterval(timer);
           setPayModalOpen(false); setActiveOrder(null); await refreshStatus(); toast.success(`Thanh toán thành công (+${activeOrder.credits} lượt)!`,
             "Đã cộng lượt vào tài khoản — đang tự động mở khóa và tải bộ đề của bạn.",); const waitingUrl = pendingDownloadUrlRef.current;
           pendingDownloadUrlRef.current = null; if (waitingUrl && shuffleResult) {
             const kind = shuffleResult.source_format === "tex" || sourceMode === "tex" ? "tex" : "docx";
-            const ur = await fetch(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, { method: "POST",
+            const ur = await fetchWithTimeoutV605(`/api/docx-shuffle/jobs/${kind}/${encodeURIComponent(shuffleResult.job_id)}/unlock`, { method: "POST",
               headers: authHeaders(), }); if (ur.ok) { const ud: any = await ur.json(); setJobUnlocked(true); if (typeof ud?.creditsRemaining === "number") {
                 setStatusInfo((prev) => ({ ...prev, credits: ud.creditsRemaining })); }
-              triggerBrowserDownload(waitingUrl); } } } } catch { } }, 2500); return () => { cancelled = true; clearInterval(timer); };
+              triggerBrowserDownload(waitingUrl); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 2500); return () => { cancelled = true; clearInterval(timer); };
   }, [payModalOpen, activeOrder, refreshStatus, shuffleResult, sourceMode]); const handleSaveAdminSettings = async () => { if (!adminData) return;
     setAdminSaving(true); try { const payload = { ...adminData.settings, sepayPg: { env: sepayPgEnvDraft, merchantId: sepayPgMerchantDraft.trim(),
-          ...(sepayPgSecretDraft.trim() ? { secretKey: sepayPgSecretDraft.trim() } : {}), }, }; const r = await fetch("/api/docx-shuffle/admin/settings", {
+          ...(sepayPgSecretDraft.trim() ? { secretKey: sepayPgSecretDraft.trim() } : {}), }, }; const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/settings", {
         method: "POST", headers: { ...authHeaders(), "content-type": "application/json" }, body: JSON.stringify(payload), }); if (!r.ok) {
         toast.error("Không lưu được cấu hình", "Vui lòng kiểm tra lại các thông số."); return; }
       setSepayPgSecretDraft(""); toast.success("Đã lưu cấu hình thu phí & SePay PG", "Áp dụng ngay cho toàn bộ giáo viên và mặt tiền."); await refreshStatus();
       await loadAdminOverview(); } finally { setAdminSaving(false); } }; const handleAdminGrantCredits = async () => {
-    if (!grantEmail.trim() || !grantDelta) return; const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST",
+    if (!grantEmail.trim() || !grantDelta) return; const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/grant-credits", { method: "POST",
       headers: { ...authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ email: grantEmail.trim(), delta: grantDelta }), });
     const d: any = await r.json(); if (!r.ok) { toast.error("Không cộng được lượt", String(d?.error ?? "Kiểm tra lại email giáo viên.")); return; }
     toast.success("Đã cập nhật ví lượt", `Tài khoản ${d.email} hiện có ${d.credits} lượt.`); setGrantEmail(""); await loadAdminOverview(); };
-  const handleAdminMarkPaid = async (orderCode: string) => { const r = await fetch("/api/docx-shuffle/admin/mark-paid", { method: "POST",
+  const handleAdminMarkPaid = async (orderCode: string) => { const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/mark-paid", { method: "POST",
       headers: { ...authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ orderCode }), }); const d: any = await r.json(); if (!r.ok) {
       toast.error("Không xác nhận được đơn", String(d?.error ?? "")); return; }
     toast.success("Đã duyệt đơn thủ công", `Đã cộng +${d.creditsAdded} lượt cho giáo viên.`); await loadAdminOverview(); };

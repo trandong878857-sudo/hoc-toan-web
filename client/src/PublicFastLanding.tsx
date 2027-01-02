@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query"; import { api } from "./api"; import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { LegalFooter, usePublicComplianceConfig } from "./LegalFooter"; import { MathText } from "./MathText";
@@ -98,7 +99,7 @@ export function PublicFastLanding({ onNavigate, onElevateToFullApp, }: PublicFas
               type="button"
               className="public-nav-link"
               onClick={() => { if (workspaceProbe.data?.isOwner || workspaceProbe.data?.teacher) { onElevateToFullApp("/tron-de"); return; }
-                try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {}
+                try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
                 onElevateToFullApp("/?teacher-register=1"); }}
             >
               <EditableSiteBlock blockKey="navShuffle" blocks={blocks} editable={false} as="span" multiline={false} />
@@ -112,7 +113,7 @@ export function PublicFastLanding({ onNavigate, onElevateToFullApp, }: PublicFas
         <StorefrontShowcase
           ownerPreview={false}
           onOpenCourse={(courseId) => onElevateToFullApp(`/?course=${courseId}`)}
-          onClaimedSession={(tok, courseId) => { try { window.localStorage.setItem("ht-student-session", tok); } catch {}
+          onClaimedSession={(tok, courseId) => { try { window.localStorage.setItem("ht-student-session", tok); } catch (_errV605) { recordHandledCatchV605(_errV605); }
             onElevateToFullApp(`/?course=${courseId}`); }}
         />
         <SiteSection sectionKey="examSection" label="Kỳ thi sắp tới" blocks={blocks} editable={false} className="storefront-exam-wrap">

@@ -1,7 +1,8 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useState, type FormEvent } from "react"; import type { PublicComplianceConfig } from "./api"; import { LEGAL_POLICY_LINKS, LegalFooter,
   usePublicComplianceConfig, type LegalPolicySlug, } from "./LegalFooter"; import { formatActionError, toast } from "./Toast";
 export function parseLegalPolicySlug(pathname: string): LegalPolicySlug | null { const clean = pathname.replace(/\/+$/, "");
-  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") { return "bao-mat-du-lieu"; }
+  if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/chinh-sach/bao-mat" || clean === "/quyen-rieng-tu") { return "bao-mat-du-lieu"; }
   if (clean === "/lien-he") { return "giai-quyet-khieu-nai"; }
   if (clean === "/chinh-sach/dieu-khoan") { return "dieu-khoan-giao-dich"; }
   const match = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean); if (!match) return null; const candidate = match[1]?.toLowerCase() ?? "";
@@ -276,7 +277,7 @@ function ComplaintsPolicyContent({ cfg }: { cfg: PublicComplianceConfig }) {
     setSubmittedRef(refCode); const supportEmail = cfg.contactEmail?.trim(); if (supportEmail) {
       const subject = encodeURIComponent(`[Phản ánh/Khiếu nại ${refCode}] ${senderName.trim()}`); const body = encodeURIComponent(bodyText);
       window.location.href = `mailto:${supportEmail}?subject=${subject}&body=${body}`; } else { try { await navigator.clipboard.writeText(bodyText);
-        toast.success("Đã sao chép nội dung phản ánh", "Bạn có thể gửi trực tiếp tới kênh hỗ trợ của đơn vị chủ quản."); } catch { } } }; return (
+        toast.success("Đã sao chép nội dung phản ánh", "Bạn có thể gửi trực tiếp tới kênh hỗ trợ của đơn vị chủ quản."); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }; return (
     <article className="legal-article">
       <span className="legal-kicker">TUÂN THỦ NGHỊ ĐỊNH 248/2026/NĐ-CP</span>
       <h1>Phương thức tiếp nhận và giải quyết phản ánh, khiếu nại</h1>

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { Fragment, Suspense, useEffect, useMemo, useState, type ReactNode } from "react"; import { lazyWithChunkRecovery } from "./lazyWithChunkRecovery";
 import { findTabularBlocks, parseTabularBlock, stripLayoutCommands, type TexTable, type TexTableCell } from "./texTable"; import katex from "katex";
 const TikzFigure = lazyWithChunkRecovery(() => import("./TikzFigure").then((m) => ({ default: m.TikzFigure })), "Hình vẽ TikZ",); interface MathSegment {
@@ -33,7 +34,7 @@ export function cleanStrayTeXSpacingInText(text: string): string { return text .
     .replace(/\\ldots\b/g, "…") .replace(/\\dots\b/g, "…") .replace(/\\&/g, "&") .replace(/\\%/g, "%") .replace(/\\_/g, "_") .replace(/\\#/g, "#")
     .replace(/\\\$/g, "$") .replace(/~+/g, (m, offset: number, full: string) => offset > 0 && full[offset - 1] === "/" ? m : " ".repeat(m.length),); }
 function readMathTokenForward(value: string, pos: number): number { const n = value.length; if (pos >= n) return -1; const ch = value[pos]!;
-  if (VI_DIACRITIC_RE.test(ch)) return -1; if (ch === "\\") { const beginEnv = /^\\begin\{([A-Za-z*]+)\}/.exec(value.slice(pos)); if (beginEnv?.[1]) {
+  if (VI_DIACRITIC_RE.test(ch)) return -1; if (ch === "\\") { const beginEnv = /^\\begin\{([A-Za-z*]+)\}/.exec(value.slice(pos)); if (beginEnv?.[1] && !/^(?:itemize|enumerate|description|center|flushleft|flushright|quote|quotation|minipage|figure|table)$/i.test(beginEnv[1])) {
       const endTag = `\\end{${beginEnv[1]}}`; const endIdx = value.indexOf(endTag, pos + beginEnv[0].length); if (endIdx >= 0) return endIdx + endTag.length; }
     const cmd = /^\\(?:[A-Za-z]+|[,;:! {}|])/.exec(value.slice(pos))?.[0]; if (!cmd) return -1;
     if (/^\\(?:textbf|textit|emph|newline|dots|ldots)$/.test(cmd)) return -1; let end = pos + cmd.length;
@@ -179,7 +180,7 @@ function RenderedFormula({ value, display }: { value: string; display: boolean }
         return { engine: "plain", needsMathJax: cachedMathJaxRenderer === null, html: "" } as const; } } }, [cleaned, display]); useEffect(() => {
     setMjxFallbackHtml(null); if (!rendered.needsMathJax) return; let alive = true; void loadMathJaxFallback().then((renderFn) => {
       if (!alive || !renderFn) return; try { const mjxHtml = renderFn(cleaned, display); if (mjxHtml && !mjxHtml.includes('data-mml-node="merror"')) {
-          setMjxFallbackHtml(mjxHtml); } } catch {} }); return () => { alive = false; }; }, [cleaned, display, rendered.needsMathJax]); if (mjxFallbackHtml) {
+          setMjxFallbackHtml(mjxHtml); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }); return () => { alive = false; }; }, [cleaned, display, rendered.needsMathJax]); if (mjxFallbackHtml) {
     return <span className={`math-formula ${display ? "display" : "inline"}`} data-math-engine="mathjax" dangerouslySetInnerHTML={{ __html: mjxFallbackHtml }} />;
   }
   if (rendered.engine === "plain") return <code className="tex-unrendered">{value}</code>;

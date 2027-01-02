@@ -1,21 +1,22 @@
+import { safeParseJsonV605, recordHandledCatchV605, fetchWithTimeoutV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef, useState } from "react"; import { MathText, stripDuplicateOptionLabel } from "./MathText";
 import { isNativeApp } from "./nativeApp"; import { toast } from "./Toast";
 import { InlineVideoCasioToggleButtonV53, SameLessonTrapReelSectionV53, SideBySideCasioPanelV53 } from "./UnifiedGrowthV53";
 type TargetKeyV52 = "tn" | "vact" | "hsca" | "sat" | "sgk"; const FREE_DAILY_VIDEO_CAP = 2; function getTodayKeyLocalV52(): string { const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function readWatchedVideoIdsTodayV52(): number[] { try { const raw = window.localStorage.getItem(`hghd_v52_free_videos_${getTodayKeyLocalV52()}`);
-    if (!raw) return []; const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed.map((n) => Number(n)).filter((n) => n > 0) : []; } catch {
+    if (!raw) return []; const parsed = safeParseJsonV605(raw); return Array.isArray(parsed) ? parsed.map((n) => Number(n)).filter((n) => n > 0) : []; } catch {
     return []; } }
 function recordWatchedVideoIdTodayV52(questionId: number): number[] { const cur = readWatchedVideoIdsTodayV52(); if (cur.includes(questionId)) return cur;
-  const next = [...cur, questionId]; try { window.localStorage.setItem(`hghd_v52_free_videos_${getTodayKeyLocalV52()}`, JSON.stringify(next)); } catch {}
+  const next = [...cur, questionId]; try { window.localStorage.setItem(`hghd_v52_free_videos_${getTodayKeyLocalV52()}`, JSON.stringify(next)); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return next; }
-function ensureInputVisibleAboveMobileKeyboard(el: HTMLElement | null) { if (!el || typeof window === "undefined") return; setTimeout(() => { try {
-      el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch {} }, 180); }
+function ensureInputVisibleAboveMobileKeyboard(el: HTMLElement | null) { if (!el || typeof window === "undefined") return; scheduleManagedTimeoutV605(() => { try {
+      el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 180); }
 async function copyTextSafeV52(text: string): Promise<boolean> { try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text);
-      return true; } } catch {}
+      return true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta);
     ta.select(); document.execCommand("copy"); document.body.removeChild(ta); return true; } catch { return false; } }
-async function postJsonV52<T = any>(url: string, body: Record<string, unknown>): Promise<T> { const res = await fetch(url, { method: "POST",
+async function postJsonV52<T = any>(url: string, body: Record<string, unknown>): Promise<T> { const res = await fetchWithTimeoutV605(url, { method: "POST",
     credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", }, body: JSON.stringify(body), });
   const data = await res.json().catch(() => ({})); if (!res.ok) { throw new Error(data?.error || `Lỗi kết nối (${res.status})`); }
   return data as T; }
@@ -250,7 +251,7 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
   const [pickedTwinIdx, setPickedTwinIdx] = useState<number | null>(null);
   const [duelBox, setDuelBox] = useState<{ code: string; zaloShareText: string } | null>(null); const [sideCasioOpenV53, setSideCasioOpenV53] = useState(false);
   useEffect(() => { let cancelled = false; setLoading(true); setErrorMsg(""); setPickedTwinIdx(null); setDuelBox(null);
-    fetch(`/api/v52/public-question/${encodeURIComponent(slug)}`) .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok || !j?.found) {
+    fetchWithTimeoutV605(`/api/v52/public-question/${encodeURIComponent(slug)}`) .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok || !j?.found) {
           throw new Error(j?.error || "Câu hỏi không tồn tại hoặc chưa mở công khai."); }
         return j; }) .then((data) => { if (cancelled) return; setDetail(data); const qid = Number(data.questionId); const cur = readWatchedVideoIdsTodayV52();
         if (isUnlockedLearner || cur.includes(qid) || cur.length < FREE_DAILY_VIDEO_CAP) {
@@ -407,7 +408,7 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
               onClick={async () => { try { const out = await postJsonV52("/api/v52/duel/create", { senderName: "Bạn cùng lớp",
                     seedQuestionId: Number(detail.questionId), lessonHint: String(detail.lesson || ""), gradeHint: String(detail.grade || "Lớp 12"),
                     senderScore: 3, senderTimeSec: 45, }); setDuelBox(out); await copyTextSafeV52(out.zaloShareText);
-                  toast.success("Đã chép link Thách đấu Zalo!", "Dán gửi cho bạn cùng bàn ngay nhé."); } catch {} }}
+                  toast.success("Đã chép link Thách đấu Zalo!", "Dán gửi cho bạn cùng bàn ngay nhé."); } catch (_errV605) { recordHandledCatchV605(_errV605); } }}
               style={{ padding: "6px 12px", borderRadius: 9, border: "1px solid #0284c7", background: "#e0f2fe", color: "#0369a1", fontSize: 12,
                 fontWeight: 850, cursor: "pointer", }}
             >
@@ -517,7 +518,7 @@ export function PublicClassmateDuelPageV52({ code, onNavigate, }: { code: string
   const [answers, setAnswers] = useState<Record<string, string>>({}); const [elapsedSec, setElapsedSec] = useState(0);
   const [submitting, setSubmitting] = useState(false); const [result, setResult] = useState<any | null>(null);
   const [openVideoSlot, setOpenVideoSlot] = useState<number | null>(null); useEffect(() => { let cancelled = false; setLoading(true); setResult(null);
-    setAnswers({}); setElapsedSec(0); fetch(`/api/v52/duel/${encodeURIComponent(code)}`) .then((r) => r.json()) .then((j) => {
+    setAnswers({}); setElapsedSec(0); fetchWithTimeoutV605(`/api/v52/duel/${encodeURIComponent(code)}`) .then((r) => r.json()) .then((j) => {
         if (!cancelled && j?.ok) setDuel(j); }) .catch(() => {}) .finally(() => { if (!cancelled) setLoading(false); }); return () => { cancelled = true; };
   }, [code]); useEffect(() => { if (!duel || result) return; const id = window.setInterval(() => { setElapsedSec((s) => s + 1); }, 1000);
     return () => window.clearInterval(id); }, [duel, result]); if (loading) { return (<div style={{ maxWidth: 880, margin: "28px auto", padding: "0 16px" }}>

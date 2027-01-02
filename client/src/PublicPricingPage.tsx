@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605, fetchWithTimeoutV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useRef, useState } from "react"; import { MathText } from "./MathText";
 import { useMutation, useQuery } from "@tanstack/react-query"; import { api, getTeacherToken, type ApiResponse } from "./api"; import {
   HIDDEN_BLOCK_FALLBACK_MESSAGE, LegalFooter, PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter";
@@ -48,31 +49,31 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
     mutationFn: () => api.loginStudentWithPassword({ email: authVerifyInfo?.email ?? "", password: verifyPassword }), onSuccess: (res) => {
       toast.success("Đăng nhập thành công!", "Gói dịch vụ đã được mở khóa trên tài khoản của em."); onStudentSession?.(res.sessionToken); onNavigate("/"); },
     onError: (err) => toast.fromError(err, "Mật khẩu chưa đúng"), }); const copyField = async (text: string, key: string) => { if (!text) return; try {
-      await navigator.clipboard.writeText(text); setCopiedKey(key); window.setTimeout(() => setCopiedKey(""), 2000); } catch {
+      await navigator.clipboard.writeText(text); setCopiedKey(key); scheduleManagedTimeoutV605(() => setCopiedKey(""), 2000); } catch {
       toast.info("Không sao chép tự động được", "Em hãy bôi đen và sao chép thủ công nhé."); } }; useEffect(() => { if (!cfg || selectedPlan) return; try {
       const raw = window.sessionStorage.getItem(PENDING_CHECKOUT_STORAGE_KEY); if (!raw) return;
-      const parsed = JSON.parse(raw) as { kind?: string; targetId?: string }; if (parsed.kind === "student_plus" && parsed.targetId && hasStudentCreds) {
+      const parsed = safeParseJsonV605(raw) as { kind?: string; targetId?: string }; if (parsed.kind === "student_plus" && parsed.targetId && hasStudentCreds) {
         const pkg = (cfg.pricing.studentPlus.packages ?? []).find((p) => p.id === parsed.targetId && p.enabled);
         window.sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY); if (pkg) { setSelectedPlan({ kind: "student_plus", id: pkg.id,
             label: `Học Tốt Plus — ${pkg.label}`, amountVnd: pkg.amountVnd, durationLabel: `${pkg.days} ngày sử dụng`,
             summary: `Mở khóa kho đề, lời giải chi tiết, Sổ tay công thức 9+, Gia sư AI (${cfg.pricing.studentPlus.plusAiTurnsPerDay} lượt/ngày).`, }); } }
-    } catch { } }, [cfg, hasStudentCreds, selectedPlan]); useEffect(() => { if (!studentCheckout || paidDone || authVerifyInfo) return; let cancelled = false;
+    } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [cfg, hasStudentCreds, selectedPlan]); useEffect(() => { if (!studentCheckout || paidDone || authVerifyInfo) return; let cancelled = false;
     const checkOnce = async () => { try { if (studentCheckout.checkoutClaimToken) { const res = await api.claimPaidCheckoutSession({ orderType: "student_plus",
             orderCode: studentCheckout.orderCode, checkoutClaimToken: studentCheckout.checkoutClaimToken, }); if (cancelled || !res.paid) return;
           if (res.requiresAuthVerification) { setAuthVerifyInfo({ email: res.email ?? guestEmail.trim(), notice: res.notice ||
                 `Thanh toán thành công! Gói đã được cộng vào tài khoản ${res.email ?? guestEmail.trim()} — em hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email để vào học ngay.`,
             }); return; }
           if (res.sessionToken) { setPaidDone(true); try { window.sessionStorage.setItem(POST_CHECKOUT_BANNER_KEY, res.notice ||
-                  "Tài khoản đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",); } catch { }
+                  "Tài khoản đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",); } catch (_errV605) { recordHandledCatchV605(_errV605); }
             toast.success("Thanh toán thành công!", "Đang mở thẳng vào phòng luyện đề cho em…"); onStudentSession?.(res.sessionToken); onNavigate("/"); }
         } else if (hasStudentCreds) { const res = await api.getStudentPlusOrderStatus({ sessionToken: studentSession || undefined,
             accessCode: studentCode || undefined, orderCode: studentCheckout.orderCode, }); if (cancelled) return; if (res.found && res.status === "paid") {
-            setPaidDone(true); toast.success("Đã kích hoạt gói thành công!", `Đã cộng +${res.durationDays ?? ""} ngày sử dụng.`); } } } catch { } };
+            setPaidDone(true); toast.success("Đã kích hoạt gói thành công!", `Đã cộng +${res.durationDays ?? ""} ngày sử dụng.`); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } };
     void checkOnce(); pollRef.current = window.setInterval(() => { void checkOnce(); }, 3000); return () => { cancelled = true; if (pollRef.current !== null) {
         window.clearInterval(pollRef.current); pollRef.current = null; } };
   }, [studentCheckout, paidDone, authVerifyInfo, hasStudentCreds, studentSession, studentCode, guestEmail, onStudentSession, onNavigate]);
   const createTeacherOrder = useMutation({ mutationFn: async (packageId: string) => { const token = getTeacherToken();
-      const r = await fetch("/api/docx-shuffle/orders/create", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json",
+      const r = await fetchWithTimeoutV605("/api/docx-shuffle/orders/create", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json",
           "x-requested-with": "XMLHttpRequest", ...(token ? { authorization: `Bearer ${token}` } : {}), }, body: JSON.stringify({ packageId }), });
       const d = (await r.json().catch(() => ({}))) as Partial<TeacherOrderCheckout> & { error?: string }; if (!r.ok) {
         throw new Error(d?.error || `Không tạo được đơn thanh toán (${r.status}).`); }
@@ -691,7 +692,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
                       type="button"
                       className="text-button"
                       onClick={() => { try { window.sessionStorage.setItem(PENDING_CHECKOUT_STORAGE_KEY, JSON.stringify({
-                              returnTo: window.location.pathname + window.location.search, kind: "student_plus", targetId: selectedPlan.id, }),); } catch { }
+                              returnTo: window.location.pathname + window.location.search, kind: "student_plus", targetId: selectedPlan.id, }),); } catch (_errV605) { recordHandledCatchV605(_errV605); }
                         onNavigate("/?auth=login"); }}
                     >
                       Đã có tài khoản? Đăng nhập trước để cộng trực tiếp

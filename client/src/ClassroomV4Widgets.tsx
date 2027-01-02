@@ -1,6 +1,7 @@
+import { fetchWithTimeoutV605, recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents"; import { shouldShowInAppBackButton } from "./nativeApp";
 import React, { useEffect, useState } from "react"; import { MathText } from "./MathText"; import { CasioOpenButton, openCasioDrawer } from "./CasioDrawer";
-async function callV4Rpc(action: string, args: Record<string, any>): Promise<any> { const res = await fetch("/actions", { method: "POST",
+async function callV4Rpc(action: string, args: Record<string, any>): Promise<any> { const res = await fetchWithTimeoutV605("/actions", { method: "POST",
     credentials: "same-origin", headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ action, args }),
   }); const json = await res.json().catch(() => ({})); if (!res.ok || json?.error) {
     throw new Error(json?.error?.message || json?.error || `Không gọi được ${action}`); }
@@ -131,7 +132,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
     if (Object.keys(init).length === 0) init[0] = true; setExpandedChapters(init); }, [open, activeLessonId, groupedSyllabus.length]); if (!open) return null;
   const handleToggleChuyenDe = async () => { if (!v4Data || togglingCd) return; setTogglingCd(true); try {
       const updated = await callV4Rpc("toggleCourseChuyenDeV4", { courseId, includeChuyenDe: !v4Data.includeChuyenDe, accessCode, sessionToken, });
-      onChuyenDeToggled?.(updated); } catch { } finally { setTogglingCd(false); } }; return (<div
+      onChuyenDeToggled?.(updated); } catch (_errV605) { recordHandledCatchV605(_errV605); } finally { setTogglingCd(false); } }; return (<div
       role="dialog"
       aria-modal="true"
       aria-label="Ngăn điều khiển và mục lục phòng học"
@@ -564,7 +565,7 @@ export function QuestionReportIssueButtonV4({ courseId, lessonId, questionId, qu
   const [open, setOpen] = useState(false); const [reasonCode, setReasonCode] = useState("wrong_answer"); const [note, setNote] = useState("");
   const [sending, setSending] = useState(false); const [sentMsg, setSentMsg] = useState(""); const handleSubmit = async () => { setSending(true); try {
       const res = await callV4Rpc("reportQuestionErrorV4", { courseId, lessonId, questionId: Number(questionId ?? 0), questionCode: questionCode ?? "",
-        reasonCode, note, promptSnapshotTex, accessCode, sessionToken, }); setSentMsg(res?.message || "Đã gửi báo lỗi tới Admin!"); setTimeout(() => {
+        reasonCode, note, promptSnapshotTex, accessCode, sessionToken, }); setSentMsg(res?.message || "Đã gửi báo lỗi tới Admin!"); scheduleManagedTimeoutV605(() => {
         setOpen(false); setSentMsg(""); setNote(""); }, 1500); } catch (err: any) { setSentMsg(err?.message || "Không gửi được báo lỗi."); } finally {
       setSending(false); } }; return (<div style={{ display: "inline-block", position: "relative" }}>
       <button

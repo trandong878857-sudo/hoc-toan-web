@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useState, type ReactNode } from "react"; import { api } from "./api"; import { countdownLabel, daysUntil, EXAM_COUNTDOWN_ENTRIES, formatExamDate,
   type ExamCountdownEntry, type ShowroomExamTargetFilter, } from "./examDates"; import { DEFAULT_DYNAMIC_EXAM_CARDS, parseIsoExamDate, type DynamicExamCard,
 } from "./SiteBlocks"; type AlertTrackKey = "vact" | "hsca" | "sat" | "tot_nghiep"; const ALERT_TRACK_OPTIONS: Array<{ key: AlertTrackKey; label: string }> = [
@@ -27,11 +28,11 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
   const [subscribedDone, setSubscribedDone] = useState(false); const source = cards && cards.length > 0 ? cards : DEFAULT_DYNAMIC_EXAM_CARDS;
   const displayCards = editable ? source : source.filter((c) => c.visible !== false); const todayStr = new Date().toLocaleDateString("vi-VN", { day: "2-digit",
     month: "2-digit", year: "numeric", }); const handleJumpToPack = (filter: ShowroomExamTargetFilter) => { window.dispatchEvent(
-      new CustomEvent("ht:showroom-select-filter", { detail: { filter, scrollToShelf: true } }),); window.setTimeout(() => { const el =
+      new CustomEvent("ht:showroom-select-filter", { detail: { filter, scrollToShelf: true } }),); scheduleManagedTimeoutV605(() => { const el =
         document.getElementById("sr-shelf-exam-10-10") ?? document.querySelector(".sr-root") ?? document.querySelector(".public-library-showcase"); if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "start" }); } }, 60); }; const handleQuickPickAlert = (track: AlertTrackKey) => {
     setSelectedTracks((prev) => (prev.includes(track) ? prev : [...prev, track])); setSubscribedDone(false); setErrorMsg("");
-    const box = document.getElementById("ec-2k9-lead-funnel"); if (box) box.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => {
+    const box = document.getElementById("ec-2k9-lead-funnel"); if (box) box.scrollIntoView({ behavior: "smooth", block: "center" }); scheduleManagedTimeoutV605(() => {
       const inp = document.getElementById("ec-alert-email-input") as HTMLInputElement | null; inp?.focus(); }, 320); };
   const toggleTrack = (track: AlertTrackKey) => { setSelectedTracks((prev) => prev.includes(track) ? prev.filter((k) => k !== track) : [...prev, track],);
     setErrorMsg(""); }; const handleSubmitAlert = async () => { setErrorMsg(""); const cleanEmail = email.trim().toLowerCase();
@@ -42,7 +43,7 @@ export default function ExamCountdown({ titleNode, cards, editable = false, }: {
     setSubmitting(true); try { const rpc = api as unknown as { subscribeExamRegistrationAlert: (args: { email: string; studentName?: string; grade?: string;
           examKeys: AlertTrackKey[]; personalDataConsent: boolean; }) => Promise<{ ok: boolean }>; }; await rpc.subscribeExamRegistrationAlert({
         email: cleanEmail, studentName: studentName.trim() || undefined, grade, examKeys: selectedTracks, personalDataConsent: true, }); try {
-        window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, cleanEmail); } catch {}
+        window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, cleanEmail); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       window.dispatchEvent(new CustomEvent("ht:showroom-buyer-email-updated", { detail: { email: cleanEmail, name: studentName.trim() }, }),);
       setEmail(cleanEmail); setSubscribedDone(true); } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Không thể lưu đăng ký nhắc lịch lúc này, em thử lại nhé."); } finally { setSubmitting(false); } };

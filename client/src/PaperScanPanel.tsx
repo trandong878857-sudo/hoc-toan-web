@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { useRef, useState } from "react"; import { useMutation, useQueryClient } from "@tanstack/react-query"; import { api, type ApiResponse } from "./api";
 import { MathText } from "./MathText"; type ScanResult = ApiResponse<typeof api, "adaptiveAnalyzePaperScan">;
 function computeZoneLaplacian(ctx: CanvasRenderingContext2D, sx: number, sy: number, sampleW: number, sampleH: number): { sharpness: number; contrast: number } {
@@ -33,7 +34,7 @@ async function fileToJpegBase64(file: File): Promise<{ base64: string; previewUr
         "Ảnh bài giấy hơi mờ hoặc thiếu sáng — hệ thống chặn gửi sớm để không làm mất lượt chấm AI của em. Em giữ chắc tay, chụp thẳng góc dưới ánh sáng rõ và viết tách dòng nhé!",
       ); }
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85); return { base64: dataUrl.split(",")[1] ?? "", previewUrl: dataUrl };
-  } finally { try { bitmap.close(); } catch {} } }
+  } finally { try { bitmap.close(); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 export function PaperScanPanel({ accessCode, sessionToken }: { accessCode?: string; sessionToken?: string; }) { const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null); const [previewUrl, setPreviewUrl] = useState(""); const [imageBase64, setImageBase64] = useState("");
   const [fileError, setFileError] = useState(""); const [result, setResult] = useState<ScanResult | null>(null); const analyze = useMutation({

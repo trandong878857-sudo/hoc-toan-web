@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, runActionWithTimeout } from "./standalone/client-shim"; import { useVirtualWindow } from "./useVirtualWindow";
 import { api, type ApiResponse } from "./api"; import { CasioOpenButton } from "./CasioDrawer";
@@ -616,7 +617,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i); const blob = new Blob([bytes], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", }); const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = res.filename; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000); toast.success(includeAnswers ? "Đã xuất Word (Đề + Đáp án & Lời giải)" : "Đã xuất Word (Đề thi)",
+      scheduleManagedTimeoutV605(() => URL.revokeObjectURL(url), 5000); toast.success(includeAnswers ? "Đã xuất Word (Đề + Đáp án & Lời giải)" : "Đã xuất Word (Đề thi)",
         `Tệp ${res.filename} (${res.mathtypeCount} công thức MathType${res.tikzRenderedCount ? `, ${res.tikzRenderedCount} hình TikZ` : ""}).`,); },
     onError: (error) => toast.fromError(error, "Chưa xuất được file Word (.docx)"), }); const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ["exam-library-item", examId] }); await queryClient.invalidateQueries({ queryKey: ["exam-library"] }); };
@@ -746,7 +747,7 @@ function ExamLibraryDetail({ examId, mode, accessCode, sessionToken, onBack, pro
       return (<div className="library-take-exam-bar">
         <button type="button" className="primary" disabled={takeExam.isPending} onClick={() => {
           if (isDsat) {
-            try { window.sessionStorage.setItem("hghd_exam_return_url", window.location.pathname + window.location.search); } catch {}
+            try { window.sessionStorage.setItem("hghd_exam_return_url", window.location.pathname + window.location.search); } catch (_errV605) { recordHandledCatchV605(_errV605); }
             window.location.href = `/digital-sat/${exam.id}`;
             return;
           }
@@ -855,7 +856,7 @@ export function ExamLibrary({ mode, accessCode, sessionToken, onEditProfile, pro
   const [showImport, setShowImport] = useState(false); const [showReceive, setShowReceive] = useState(false);
   const [libraryViewMode, setLibraryViewMode] = useState<"row" | "grid">(() => { try { const saved = window.localStorage.getItem("ht-library-view-mode");
       return saved === "grid" ? "grid" : "row"; } catch { return "row"; } }); const pickLibraryViewMode = (next: "row" | "grid") => { setLibraryViewMode(next);
-    try { window.localStorage.setItem("ht-library-view-mode", next); } catch {   } };
+    try { window.localStorage.setItem("ht-library-view-mode", next); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const [bundleShareItems, setBundleShareItems] = useState<BundleShareItem[] | null>(null);
   const [assignExamId, setAssignExamId] = useState<number | null>(null); const incomingShares = useQuery({ queryKey: ["incoming-direct-shares"],
     queryFn: () => api.listIncomingDirectShares({}), enabled: mode === "teacher", retry: false, });

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import React, { useEffect, useMemo, useRef, useState } from 'react'; import './digital-sat-bluebook.css';
 import { SatZeroCostGraphingCalc } from './SatZeroCostGraphingCalc'; declare global { interface Window { Desmos?: { GraphingCalculator: (el: HTMLElement,
         options?: Record<string, unknown>) => { setBlank: () => void; setExpression: (expr: Record<string, unknown>) => void;
@@ -50,7 +51,7 @@ export const DigitalSatBluebookPlayer: React.FC<DigitalSatBluebookPlayerProps> =
   void desmosInstanceRef; useEffect(() => { let mounted = true; (async () => { setLoading(true); try {
         setBootError(null);
         const res = await apiCall('startOrResumeSatAttempt', { examId, guestToken: guestTokenRef.current }); if (!mounted) return;
-        if (res?.guestToken) { guestTokenRef.current = String(res.guestToken); try { window.localStorage.setItem('ht_dsat_guest_token_v603', guestTokenRef.current); } catch {} }
+        if (res?.guestToken) { guestTokenRef.current = String(res.guestToken); try { window.localStorage.setItem('ht_dsat_guest_token_v603', guestTokenRef.current); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
         setAttemptId(res.attemptId); setStatus(res.status);
         setModuleIndex(res.moduleIndex); setQuestions(res.questions || []); setDraft(res.draft || {}); setRemainingSec(res.remainingSec ?? 2100);
         setCurrentIdx(0); } catch (err: any) { if (mounted) setBootError(err instanceof Error ? err.message : String(err)); } finally { if (mounted) setLoading(false); } })(); return () => { mounted = false; }; }, [examId, apiCall]); useEffect(() => {

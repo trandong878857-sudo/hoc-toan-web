@@ -1,3 +1,4 @@
+import { fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useRef, useState } from "react"; import { MathText } from "./MathText"; import { toast } from "./Toast";
 function getOrCreateV5GuestKey(): string { try { const existing = window.localStorage.getItem("ht-v5-guest-key");
     if (existing && existing.trim().length >= 8) return existing.trim();
@@ -11,7 +12,7 @@ export async function callClassroomV5Api(subPath: string, opts?: { method?: "GET
       if (v !== undefined && v !== null && String(v) !== "") { url.searchParams.set(k, String(v)); } } }
   const headers: Record<string, string> = { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest", "x-hghd-client": "web-v5", };
   if (opts?.sessionToken) { headers["x-student-session"] = opts.sessionToken; }
-  const res = await fetch(url.pathname + url.search, { method, credentials: "include", headers, ...(method === "POST" ? { body: JSON.stringify({ guestKey,
+  const res = await fetchWithTimeoutV605(url.pathname + url.search, { method, credentials: "include", headers, ...(method === "POST" ? { body: JSON.stringify({ guestKey,
             ...(opts?.accessCode ? { accessCode: opts.accessCode } : {}), ...(opts?.sessionToken ? { sessionToken: opts.sessionToken } : {}),
             ...(opts?.body ?? {}), }), }
       : {}), }); const data = await res.json().catch(() => ({})); if (!res.ok || data?.error) {

@@ -1,3 +1,4 @@
+import { confirmDialogV605, recordHandledCatchV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useRef, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
 import { PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter"; import { buildVietQrPayload } from "../../server/src/vietqr"; import { QrCodeImage } from "./QrCode";
 import { toast } from "./Toast"; import { useEscapeDismiss } from "./useEscapeDismiss";
@@ -7,18 +8,18 @@ const ORDER_CLAIM_PREFIX = "ht-v36-claim-"; function readCachedEmail(): string {
 function readActiveStudentSessionTokenV43(explicitToken?: string): string { if (explicitToken && explicitToken.trim()) return explicitToken.trim(); try {
     return (window.localStorage.getItem("ht-student-session") ?? "").trim(); } catch { return ""; } }
 export async function invalidateAllEnrollmentAndClassroomQueriesV43(queryClient: ReturnType<typeof useQueryClient>, orderCode?: string, courseId?: number,
-): Promise<void> { try { window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { orderCode, courseId } })); } catch {}
+): Promise<void> { try { window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { orderCode, courseId } })); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   await Promise.all([orderCode ? queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] })
       : Promise.resolve(), queryClient.invalidateQueries({ queryKey: ["showroom-catalog"] }), queryClient.invalidateQueries({ queryKey: ["my-enrollments"] }),
     courseId ? queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] })
       : queryClient.invalidateQueries({ queryKey: ["course-learner"] }), queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }), queryClient.invalidateQueries({ queryKey: ["workspace"] }),]); }
-function writeCachedEmail(email: string): void { try { if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase()); } catch {} }
+function writeCachedEmail(email: string): void { try { if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase()); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function saveOrderClaimTokenLocalV36(orderCode: string, claimToken: string): void { if (!orderCode || !claimToken) return;
-  const code = orderCode.toUpperCase(); try { window.localStorage.setItem(`${ORDER_CLAIM_PREFIX}${code}`, claimToken); } catch {}
-  try { window.sessionStorage.setItem(`ht-claim-${code}`, claimToken); } catch {} }
+  const code = orderCode.toUpperCase(); try { window.localStorage.setItem(`${ORDER_CLAIM_PREFIX}${code}`, claimToken); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { window.sessionStorage.setItem(`ht-claim-${code}`, claimToken); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function readOrderClaimTokenLocalV36(orderCode: string): string { const code = (orderCode || "").toUpperCase();
-  try { const v = window.localStorage.getItem(`${ORDER_CLAIM_PREFIX}${code}`); if (v) return v; } catch {}
+  try { const v = window.localStorage.getItem(`${ORDER_CLAIM_PREFIX}${code}`); if (v) return v; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { return window.sessionStorage.getItem(`ht-claim-${code}`) ?? window.sessionStorage.getItem(`ht-claim-${orderCode}`) ?? ""; } catch { return ""; } }
 export function parseDedicatedCheckoutRouteV36(pathname: string): string | null { const clean = (pathname || "").replace(/\/+$/, "");
   const m = /^\/thanh-toan\/([A-Za-z0-9_-]{3,40})$/i.exec(clean); return m?.[1] ? m[1].toUpperCase() : null; }
@@ -69,7 +70,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
   const [invAddress, setInvAddress] = useState(""); const [invEmail, setInvEmail] = useState(""); const [invSaved, setInvSaved] = useState(false);
   const unlockedHandledRef = useRef(false); const orderQuery = useQuery({ queryKey: ["public-checkout-order-v36", orderCode, claimToken, activeSessionTok],
     queryFn: async () => { const qs = new URLSearchParams({ claim: claimToken }); if (activeSessionTok) qs.set("session", activeSessionTok);
-      const r = await fetch(`/api/showroom/public-order/${encodeURIComponent(orderCode)}?${qs.toString()}`, {
+      const r = await fetchWithTimeoutV605(`/api/showroom/public-order/${encodeURIComponent(orderCode)}?${qs.toString()}`, {
           headers: activeSessionTok ? { "x-student-session": activeSessionTok } : undefined, },); if (!r.ok) return null;
       return (await r.json()) as PublicCheckoutOrderPayloadV36; },
     refetchInterval: (q) => (q.state.data?.status === "paid" || q.state.data?.isDemoPreview ? false : 3000), }); const data = orderQuery.data; useEffect(() => {
@@ -80,30 +81,30 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
   // đều đảm bảo claim phiên học sinh (0 hỏi lại OTP nếu đã đăng nhập) + làm tươi toàn bộ cache + tự mở Phòng học!
   useEffect(() => { if (!data || data.isDemoPreview || data.status !== "paid" || unlockedHandledRef.current) return; unlockedHandledRef.current = true;
     let alive = true; void (async () => { let claimedTok: string | null = data.claim?.sessionToken ?? (activeSessionTok || null);
-      if (!claimedTok && claimToken) { try { const r = await fetch("/api/showroom/check-transfer", { method: "POST", headers: {
+      if (!claimedTok && claimToken) { try { const r = await fetchWithTimeoutV605("/api/showroom/check-transfer", { method: "POST", headers: {
               "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest", ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}),
             }, body: JSON.stringify({ orderCode: data.orderCode, claimToken, sessionToken: activeSessionTok || undefined,
               deviceHint: navigator.userAgent.slice(0, 100), }), }); if (r.ok) {
             const j = (await r.json()) as { claim?: { sessionToken?: string | null } | null }; if (j.claim?.sessionToken) claimedTok = j.claim.sessionToken; }
-        } catch {} }
-      if (claimedTok) { try { window.localStorage.setItem("ht-student-session", claimedTok); } catch {} }
+        } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+      if (claimedTok) { try { window.localStorage.setItem("ht-student-session", claimedTok); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, data.courseId); if (!alive) return;
       toast.success("Thanh toán thành công!", "Hệ thống đã mở khóa tự động — đang chuyển thẳng vào Phòng học."); if (onUnlockedSession && data.courseId) {
         setTimeout(() => onUnlockedSession(claimedTok, data.courseId), 1100); } })(); return () => { alive = false; };
   }, [data, claimToken, activeSessionTok, onUnlockedSession, orderCode, queryClient]);
   // Đối soát định kỳ 3.5 giây/lần + gọi SePay API dự phòng mỗi 14 giây
   useEffect(() => { if (!data || data.isDemoPreview || data.status === "paid") return; let alive = true; let ticks = 0; const timer = setInterval(async () => {
-      ticks += 1; try { const r = await fetch("/api/showroom/check-transfer", { method: "POST", headers: { "Content-Type": "application/json",
+      ticks += 1; try { const r = await fetchWithTimeoutV605("/api/showroom/check-transfer", { method: "POST", headers: { "Content-Type": "application/json",
             "x-requested-with": "XMLHttpRequest", ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}), }, body: JSON.stringify({
             orderCode: data.orderCode, claimToken, sessionToken: activeSessionTok || undefined, deviceHint: navigator.userAgent.slice(0, 100),
             force: ticks % 4 === 0, }), }); if (!r.ok || !alive) return; setLastPollClockV38(new Date().toLocaleTimeString("vi-VN", { hour12: false }));
         const j = (await r.json()) as { status?: string; courseId?: number;
           claim?: { claimed?: boolean; sessionToken?: string | null; learnerEmail?: string } | null; }; if (j.status === "paid") { clearInterval(timer);
           const resolvedCid = j.courseId || data.courseId; const resolvedTok = j.claim?.sessionToken ?? (activeSessionTok || null); if (resolvedTok) { try {
-              window.localStorage.setItem("ht-student-session", resolvedTok); } catch {} }
+              window.localStorage.setItem("ht-student-session", resolvedTok); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
           await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, resolvedCid); if (!unlockedHandledRef.current) {
             unlockedHandledRef.current = true; toast.success("Thanh toán thành công!", "Hệ thống đã kích hoạt gói học tự động.");
-            if (onUnlockedSession && resolvedCid) { setTimeout(() => onUnlockedSession(resolvedTok, resolvedCid), 1100); } } } } catch {} }, 3500);
+            if (onUnlockedSession && resolvedCid) { setTimeout(() => onUnlockedSession(resolvedTok, resolvedCid), 1100); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 3500);
     return () => { alive = false; clearInterval(timer); }; }, [data, claimToken, activeSessionTok, onUnlockedSession, orderCode, queryClient]);
   const copyField = (val: string, key: string, label: string) => { navigator.clipboard .writeText(val) .then(() => { setCopiedKey(key);
         toast.success(`Đã sao chép ${label}: ${val}`); setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 2200); }) .catch(() => {}); };
@@ -140,7 +141,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
   const showHolderRow = Boolean(ui.showAccountHolderOnCheckout && data.bank.accountHolder); const rawActiveQrUrlV38 =
     qrStep === 0 ? data.vietQrOnlyUrl : qrStep === 1 ? data.sepayQrFallbackUrl : null; const activeQrUrl = rawActiveQrUrlV38
     ? rawActiveQrUrlV38.replace(/template=qronly/g, "template=compact")
-    : null; const downloadQrImage = async () => { const dlUrl = data.vietQrDownloadUrl || activeQrUrl; if (!dlUrl) return; try { const r = await fetch(dlUrl);
+    : null; const downloadQrImage = async () => { const dlUrl = data.vietQrDownloadUrl || activeQrUrl; if (!dlUrl) return; try { const r = await fetchWithTimeoutV605(dlUrl);
       const blob = await r.blob(); const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u;
       a.download = `VietQR-${data.orderCode}.png`; a.click(); URL.revokeObjectURL(u); toast.success("Đã tải ảnh mã QR về thiết bị!"); } catch {
       window.open(dlUrl, "_blank", "noopener,noreferrer"); } }; return (<main
@@ -229,7 +230,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                             style={{ padding: "6px 14px", fontSize: 14 }}
                             onClick={async () => { const clean = emailDraft.trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
                                 toast.error("Email chưa đúng định dạng."); return; }
-                              try { const r = await fetch("/api/showroom/update-order-email", { method: "POST",
+                              try { const r = await fetchWithTimeoutV605("/api/showroom/update-order-email", { method: "POST",
                                   headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({
                                     orderCode: data.orderCode, claimToken, newEmail: clean, }), }); if (r.ok) { writeCachedEmail(clean); setEditingEmail(false);
                                   toast.success("Đã cập nhật email nhận khóa học!");
@@ -297,7 +298,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                   style={{ fontSize: 15, padding: "9px 18px" }}
                   onClick={async () => { if (invName.trim().length < 2 || !invEmail.includes("@")) {
                       toast.error("Hãy nhập Họ tên/Đơn vị và Email nhận hóa đơn."); return; }
-                    try { const r = await fetch("/api/showroom/invoice-request", { method: "POST",
+                    try { const r = await fetchWithTimeoutV605("/api/showroom/invoice-request", { method: "POST",
                         headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ orderCode: data.orderCode,
                           claimToken, buyerName: invName.trim(), taxCode: invTaxCode.trim(), address: invAddress.trim(), receiverEmail: invEmail.trim(), }), });
                       if (r.ok) { setInvSaved(true); setShowInvoiceForm(false); toast.success("Đã ghi nhận thông tin xuất hóa đơn điện tử!");
@@ -344,14 +345,14 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
               </button>) : (<button
                 type="button"
                 disabled={checkingNow || Boolean(data.isDemoPreview)}
-                onClick={async () => { setCheckingNow(true); try { const r = await fetch("/api/showroom/check-transfer", { method: "POST", headers: {
+                onClick={async () => { setCheckingNow(true); try { const r = await fetchWithTimeoutV605("/api/showroom/check-transfer", { method: "POST", headers: {
                         "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest",
                         ...(activeSessionTok ? { "x-student-session": activeSessionTok } : {}), }, body: JSON.stringify({ orderCode: data.orderCode, claimToken,
                         sessionToken: activeSessionTok || undefined, deviceHint: navigator.userAgent.slice(0, 100), force: true, markClaimed: true, }), });
                     const j = (await r.json()) as { status?: string; courseId?: number; claim?: { sessionToken?: string | null } | null; };
                     if (j.status === "paid") { const resolvedCid = j.courseId || data.courseId;
                       const resolvedTok = j.claim?.sessionToken ?? (activeSessionTok || null); unlockedHandledRef.current = true; if (resolvedTok) { try {
-                          window.localStorage.setItem("ht-student-session", resolvedTok); } catch {} }
+                          window.localStorage.setItem("ht-student-session", resolvedTok); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
                       await invalidateAllEnrollmentAndClassroomQueriesV43(queryClient, orderCode, resolvedCid);
                       toast.success("Đã xác nhận khoản chuyển — Đang mở phòng học!"); if (onUnlockedSession && resolvedCid) {
                         onUnlockedSession(resolvedTok, resolvedCid); } } else { setBuyerClaimedPaidV38(true);
@@ -587,7 +588,7 @@ export function ShowroomQuickCheckoutModalV34({ target, accessCode, sessionToken
   const [partnerEmail, setPartnerEmail] = useState(""); const [promoDraft, setPromoDraft] = useState(""); const [appliedPromo, setAppliedPromo] = useState("");
   const [consent, setConsent] = useState(false); const [reviewNoticed, setReviewNoticed] = useState(false);
   const [inlineOrderCode, setInlineOrderCode] = useState<string | null>(null); const uiConfigQuery = useQuery({ queryKey: ["showroom-ui-config-v35"],
-    queryFn: async () => { const r = await fetch("/api/showroom/ui-config"); if (!r.ok) return null;
+    queryFn: async () => { const r = await fetchWithTimeoutV605("/api/showroom/ui-config"); if (!r.ok) return null;
       return (await r.json()) as { checkoutUi?: CheckoutUiClientV36 }; }, staleTime: 30_000, }); const quoteQuery = useQuery({ queryKey: ["showroom-quote",
       target.targetKind, target.targetId, target.tier, target.orderPurpose, isDuo, email.trim().toLowerCase(), appliedPromo, accessCode ?? "",
       sessionToken ?? "",], queryFn: () => api.previewShowroomOrder({ targetKind: target.targetKind, targetId: target.targetId, tier: target.tier,
@@ -1007,7 +1008,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
               className="secondary"
               style={{ fontSize: 12.5, padding: "5px 9px", color: "#dc2626", background: "#ffffff" }}
               disabled={busy}
-              onClick={async () => { if (!window.confirm(`Xóa khóa "${title}" đang lưu?`)) return; setBusy(true); try { await onClearKey(); } finally {
+              onClick={async () => { if (!(await confirmDialogV605(`Xóa khóa "${title}" đang lưu?`))) return; setBusy(true); try { await onClearKey(); } finally {
                   setBusy(false); } }}
             >
               ✕
@@ -1081,8 +1082,8 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
   const [testEmailTarget, setTestEmailTarget] = useState(""); const [manualMatchChoice, setManualMatchChoice] = useState<Record<number, string>>({});
   const [testingWebhook, setTestingWebhook] = useState(false); const [testingMail, setTestingMail] = useState(false); const overviewQuery = useQuery({
     queryKey: ["owner-payment-email-overview-v36"], retry: false, queryFn: async () => {
-      const controller = typeof AbortController !== "undefined" ? new AbortController() : null; let timedOut = false; const timerId = setTimeout(() => {
-        timedOut = true; try { controller?.abort(); } catch {} }, 15_000); try { const r = await fetch("/api/docx-shuffle/admin/cms/payment-email-overview", {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null; let timedOut = false; const timerId = (() => { const _tid = setTimeout(() => {
+        timedOut = true; try { controller?.abort(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 15_000); if (!_tid) clearTimeout(_tid); return _tid; })(); try { const r = await fetch("/api/docx-shuffle/admin/cms/payment-email-overview", {
           credentials: "include", signal: controller?.signal, headers: { "x-requested-with": "XMLHttpRequest" }, });
         if (!r.ok) throw new Error(`Không tải được cấu hình Thanh toán & Email (HTTP ${r.status})`); return (await r.json()) as { bank: { bankBin: string;
             bankName: string; accountNumber: string; accountHolder: string; configured: boolean; }; sepay: { webhookAuthMode: "smart" | "strict" | "none";
@@ -1104,7 +1105,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
     if (d.email.fromName) setFromNameDraft(d.email.fromName); if (!subjectTplDraft && d.email.receiptSubjectTpl) setSubjectTplDraft(d.email.receiptSubjectTpl);
     if (!introTplDraft && d.email.receiptIntroTpl) setIntroTplDraft(d.email.receiptIntroTpl);
     if (!testEmailTarget && (d.email.bccOwnerEmail || d.email.gmailUser)) { setTestEmailTarget(d.email.bccOwnerEmail || d.email.gmailUser); } }, [d]);
-  const postCms = async (endpoint: string, payload: Record<string, unknown>) => { const r = await fetch(`/api/docx-shuffle/admin/cms/${endpoint}`, {
+  const postCms = async (endpoint: string, payload: Record<string, unknown>) => { const r = await fetchWithTimeoutV605(`/api/docx-shuffle/admin/cms/${endpoint}`, {
       method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
       body: JSON.stringify(payload), }); const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
     if (!r.ok) throw new Error(String(j.error || `Lỗi ${r.status}`)); await queryClient.invalidateQueries({ queryKey: ["owner-payment-email-overview-v36"] });
@@ -1628,14 +1629,14 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
       </div>
     </div>); }
 export function AdminRevenueAndOrdersCard() { const queryClient = useQueryClient(); const ordersQuery = useQuery({ queryKey: ["admin-showroom-orders-v34"],
-    queryFn: async () => { const r = await fetch("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" });
+    queryFn: async () => { const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" });
       if (!r.ok) throw new Error("Không tải được thống kê đơn hàng"); return (await r.json()) as { todayRevenueVnd: number; last30dRevenueVnd: number;
         totalPaidRevenueVnd: number; paidCount: number; pendingCount: number; testOrderCount?: number; testOrdersRevenueVnd?: number;
         invoicePendingCount: number; sepayApiTokenConfigured: boolean; sepayEInvoiceConfigured: boolean; emailConfigured?: boolean; orders: Array<{ id: number;
           orderCode: string; learnerName: string; learnerEmail: string; amountVnd: number; status: string; isTestOrder?: boolean; productTitle: string;
           createdAt: number; invoiceRequest: { buyerName: string; taxCode: string; address: string; receiverEmail: string; status: string; } | null; }>; }; },
     refetchInterval: 15_000, }); const approveMut = useMutation({ mutationFn: async (orderCode: string) => {
-      const r = await fetch("/api/docx-shuffle/admin/approve-course-order", { method: "POST", credentials: "include",
+      const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/approve-course-order", { method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ orderCode }), });
       const j = (await r.json()) as { ok?: boolean; error?: string }; if (!r.ok || !j.ok) throw new Error(j.error || "Không duyệt được đơn"); return j; },
     onSuccess: (_, code) => { toast.success(`Đã duyệt & mở khóa ngay đơn ${code}!`);
@@ -1710,7 +1711,7 @@ export function AdminRevenueAndOrdersCard() { const queryClient = useQueryClient
                             type="button"
                             className="secondary"
                             style={{ fontSize: 11, padding: "3px 8px" }}
-                            onClick={async () => { const r = await fetch("/api/docx-shuffle/admin/cms/resend-order-receipt", { method: "POST",
+                            onClick={async () => { const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/cms/resend-order-receipt", { method: "POST",
                                 credentials: "include", headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" },
                                 body: JSON.stringify({ orderCode: o.orderCode }), });
                               const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
