@@ -35,7 +35,7 @@ function RedVVietQrOverlay({ value, size = 256, alt }: { value: string; size?: n
       <div
         aria-hidden="true"
         style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: 44, height: 44, borderRadius: 11,
-          background: "#ffffff", boxShadow: "0 2px 10px rgba(15,23,42,0.2)", display: "flex", alignItems: "center", justifyContent: "center", }}
+          background: "var(--v6-bg-surface, rgb(255, 255, 255))", boxShadow: "0 2px 10px rgba(15,23,42,0.2)", display: "flex", alignItems: "center", justifyContent: "center", }}
       >
         <svg width="28" height="26" viewBox="0 0 32 28" fill="none">
           <path
@@ -110,17 +110,17 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
         toast.success(`Đã sao chép ${label}: ${val}`); setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 2200); }) .catch(() => {}); };
   if (orderQuery.isPending) { return (<main style={{ maxWidth: 960, margin: "32px auto", padding: "0 18px", minHeight: "65vh" }}>
         <div
-          style={{ padding: 36, borderRadius: 16, background: "#ffffff", border: "1px solid #e2e8f0", textAlign: "center", fontSize: 17, fontWeight: 700,
-            color: "#334155", }}
+          style={{ padding: 36, borderRadius: 16, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", textAlign: "center", fontSize: 17, fontWeight: 700,
+            color: "var(--v6-text-secondary, rgb(51, 65, 85))", }}
         >
           Đang tải thông tin đơn hàng #{orderCode}…
         </div>
       </main>); }
   if (!data || !data.found) { return (<main style={{ maxWidth: 720, margin: "40px auto", padding: "0 18px", minHeight: "60vh" }}>
         <div
-          style={{ padding: 32, borderRadius: 18, background: "#ffffff", border: "1px solid #e2e8f0", textAlign: "center", }}
+          style={{ padding: 32, borderRadius: 18, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", textAlign: "center", }}
         >
-          <h2 style={{ margin: "0 0 10px", fontSize: 23, color: "#0f172a" }}>
+          <h2 style={{ margin: "0 0 10px", fontSize: 23, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
             Không tìm thấy đơn hàng #{orderCode}
           </h2>
           <p style={{ margin: "0 0 20px", fontSize: 16, color: "#475569" }}>
@@ -145,13 +145,13 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
       const blob = await r.blob(); const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u;
       a.download = `VietQR-${data.orderCode}.png`; a.click(); URL.revokeObjectURL(u); toast.success("Đã tải ảnh mã QR về thiết bị!"); } catch {
       window.open(dlUrl, "_blank", "noopener,noreferrer"); } }; return (<main
-      style={{ background: embeddedCompact ? "transparent" : "#f8fafc", minHeight: embeddedCompact ? undefined : "calc(100vh - 140px)",
-        padding: embeddedCompact ? "4px 0 12px" : "clamp(14px, 3.5vw, 28px) clamp(10px, 3vw, 16px) 56px", color: "#0f172a", maxWidth: "100%",
+      style={{ background: embeddedCompact ? "transparent" : "var(--v6-bg-subtle, rgb(248, 250, 252))", minHeight: embeddedCompact ? undefined : "calc(100dvh - 140px)",
+        padding: embeddedCompact ? "4px 0 12px" : "clamp(14px, 3.5vw, 28px) clamp(10px, 3vw, 16px) 56px", color: "var(--v6-text-primary, rgb(15, 23, 42))", maxWidth: "100%",
         boxSizing: "border-box", overflowX: "hidden", }}
     >
       <div style={{ maxWidth: 960, width: "100%", minWidth: 0, margin: "0 auto", display: "flex", flexDirection: "column", gap: embeddedCompact ? 14 : 22 }}>
         {data.isDemoPreview ? (<div
-            style={{ padding: "12px 18px", borderRadius: 12, background: "#fef3c7", border: "1.5px solid #f59e0b", color: "#92400e", fontSize: 15,
+            style={{ padding: "12px 18px", borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #f59e0b", color: "#92400e", fontSize: 15,
               fontWeight: 800, display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, }}
           >
             <span>👁️ ĐANG XEM THỬ TRANG THANH TOÁN RIÊNG (/thanh-toan/DEMO) — Mọi thay đổi trong Admin cập nhật trực tiếp tại đây!</span>
@@ -166,7 +166,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
           </div>) : null}
         {/* KHỐI 1: THÔNG TIN ĐƠN HÀNG & TRẠNG THÁI (CHUẨN GIAO DIỆN MẪU HÌNH SỐ 2 — CHỐNG TRÀN 100% TRÊN ĐIỆN THOẠI) */}
         <section
-          style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 16, padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
+          style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", borderRadius: 16, padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
             boxShadow: "0 6px 24px rgba(15,23,42,0.04)", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", overflowWrap: "anywhere", }}
         >
           <div
@@ -186,7 +186,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
             {ui.showInvoiceRequestButton ? (<button
                 type="button"
                 onClick={() => setShowInvoiceForm((v) => !v)}
-                style={{ border: "1.5px solid #2563eb", background: "#ffffff", color: "#1d4ed8", borderRadius: 10, padding: "9px 16px", fontSize: 15,
+                style={{ border: "1.5px solid #2563eb", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#1d4ed8", borderRadius: 10, padding: "9px 16px", fontSize: 15,
                   fontWeight: 700, cursor: "pointer", }}
               >
                 🧾 {invSaved ? "Đã lưu yêu cầu hóa đơn ĐT" : "Yêu cầu xuất hóa đơn điện tử"}
@@ -198,12 +198,12 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
           >
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "baseline", minWidth: 0 }}>
               <div style={{ flex: "1 1 min(340px, 100%)", minWidth: 0 }}>
-                <div style={{ fontWeight: 800, fontSize: baseFs + 1.5, color: "#0f172a", lineHeight: 1.4, overflowWrap: "anywhere", wordBreak: "break-word" }}>
+                <div style={{ fontWeight: 800, fontSize: baseFs + 1.5, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.4, overflowWrap: "anywhere", wordBreak: "break-word" }}>
                   {data.productTitle}
                 </div>
                 <div style={{ marginTop: 6, color: "#475569", fontSize: baseFs - 1, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", minWidth: 0 }}>
                   <span style={{ overflowWrap: "anywhere" }}>
-                    Mã đơn hàng: <strong style={{ color: "#0f172a" }}>#{data.orderCode}</strong>
+                    Mã đơn hàng: <strong style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>#{data.orderCode}</strong>
                   </span>
                   {data.buyerEmailDisplay ? (<>
                       <span>·</span>
@@ -218,7 +218,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                               Sửa email
                             </button>) : null}
                         </span>) : (<span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             type="email"
                             value={emailDraft}
                             onChange={(e) => setEmailDraft(e.target.value)}
@@ -255,37 +255,37 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
             </div>
           </div>
           {showInvoiceForm ? (<div
-              style={{ marginTop: 16, padding: 18, borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", display: "flex",
+              style={{ marginTop: 16, padding: 18, borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", display: "flex",
                 flexDirection: "column", gap: 10, }}
             >
-              <strong style={{ fontSize: 15.5, color: "#0f172a" }}>
+              <strong style={{ fontSize: 15.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                 Thông tin xuất Hóa đơn bán hàng điện tử (Hộ kinh doanh Học Gì Học Đi):
               </strong>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-                <input
+                <input aria-label="Họ tên người mua hoặc Tên đơn vị *"
                   value={invName}
                   onChange={(e) => setInvName(e.target.value)}
                   placeholder="Họ tên người mua hoặc Tên đơn vị *"
-                  style={{ padding: "10px 12px", fontSize: 15, background: "#ffffff", color: "#0f172a" }}
+                  style={{ padding: "10px 12px", fontSize: 15, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
                 />
-                <input
+                <input aria-label="Mã số thuế / CCCD (nếu có)"
                   value={invTaxCode}
                   onChange={(e) => setInvTaxCode(e.target.value)}
                   placeholder="Mã số thuế / CCCD (nếu có)"
-                  style={{ padding: "10px 12px", fontSize: 15, background: "#ffffff", color: "#0f172a" }}
+                  style={{ padding: "10px 12px", fontSize: 15, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
                 />
-                <input
+                <input aria-label="Địa chỉ ghi trên hóa đơn"
                   value={invAddress}
                   onChange={(e) => setInvAddress(e.target.value)}
                   placeholder="Địa chỉ ghi trên hóa đơn"
-                  style={{ padding: "10px 12px", fontSize: 15, background: "#ffffff", color: "#0f172a" }}
+                  style={{ padding: "10px 12px", fontSize: 15, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
                 />
-                <input
+                <input aria-label="Email nhận hóa đơn điện tử *"
                   type="email"
                   value={invEmail}
                   onChange={(e) => setInvEmail(e.target.value)}
                   placeholder="Email nhận hóa đơn điện tử *"
-                  style={{ padding: "10px 12px", fontSize: 15, background: "#ffffff", color: "#0f172a" }}
+                  style={{ padding: "10px 12px", fontSize: 15, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
                 />
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -359,7 +359,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                       setLastPollClockV38(new Date().toLocaleTimeString("vi-VN", { hour12: false }));
                       toast.success("Đã ghi nhận thông báo chuyển khoản!", `Mã đơn ${data.orderCode} đã được đánh dấu ưu tiên và đang quét xác nhận từ ngân hàng mỗi 3 giây.`);
                     } } finally { setCheckingNow(false); } }}
-                style={{ border: "1.5px solid #2563eb", background: "#ffffff", color: "#1d4ed8", fontWeight: 800, fontSize: 15, borderRadius: 10,
+                style={{ border: "1.5px solid #2563eb", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#1d4ed8", fontWeight: 800, fontSize: 15, borderRadius: 10,
                   padding: "9px 16px", cursor: "pointer", }}
               >
                 {checkingNow ? "Đang kiểm tra giao dịch…" : "Tôi đã chuyển khoản · Kiểm tra ngay"}
@@ -368,7 +368,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
         </section>
         {/* KHỐI 2: MÃ VIETQR & THÔNG TIN CHUYỂN KHOẢN 2 CỘT RỘNG RÃI (CHUẨN HÌNH SỐ 2 — CHỐNG TRÀN MOBILE) */}
         {!isPaid ? (<section
-            style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 16, padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
+            style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", borderRadius: 16, padding: "clamp(16px, 4vw, 28px) clamp(14px, 4vw, 30px)",
               boxShadow: "0 6px 24px rgba(15,23,42,0.04)", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", overflowWrap: "anywhere", }}
           >
             {/* QUY TẮC VÀNG: KHI ẨN THẺ TÍN DỤNG -> ẨN LUÔN CẢ KHUNG RADIO ĐỂ KHÔNG BAO GIỜ NHẢY SANG TRANG TRẮNG PAY.SEPAY.VN */}
@@ -411,7 +411,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                   {/* Cột trái: Ảnh QR qronly sắc nét không dính chữ nhỏ li ti + Nút Tải ảnh QR */}
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
                     <div
-                      style={{ padding: 16, borderRadius: 16, border: "1.5px solid #e2e8f0", background: "#ffffff", boxShadow: "0 4px 16px rgba(15,23,42,0.05)",
+                      style={{ padding: 16, borderRadius: 16, border: "1.5px solid #e2e8f0", background: "var(--v6-bg-surface, rgb(255, 255, 255))", boxShadow: "0 4px 16px rgba(15,23,42,0.05)",
                       }}
                     >
                       {activeQrUrl ? (<img
@@ -429,7 +429,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                     <button
                       type="button"
                       onClick={downloadQrImage}
-                      style={{ border: "1.5px solid #cbd5e1", background: "#ffffff", color: "#1d4ed8", borderRadius: 10, padding: "9px 20px", fontSize: 15.5,
+                      style={{ border: "1.5px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#1d4ed8", borderRadius: 10, padding: "9px 20px", fontSize: 15.5,
                         fontWeight: 800, cursor: "pointer", }}
                     >
                       ↓ Tải ảnh QR
@@ -437,7 +437,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                   </div>
                   {/* Cột phải: Bảng Thông tin thanh toán chữ TO RÕ 18px–23px */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                    <h2 style={{ margin: "0 0 4px", fontSize: xl ? 22 : 20, fontWeight: 900, color: "#0f172a" }}>
+                    <h2 style={{ margin: "0 0 4px", fontSize: xl ? 22 : 20, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                       Thông tin thanh toán
                     </h2>
                     <div
@@ -445,7 +445,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                         borderBottom: "1px solid #f1f5f9", }}
                     >
                       <span style={{ fontSize: baseFs, color: "#64748b" }}>Ngân hàng</span>
-                      <strong style={{ fontSize: valFs - 1, color: "#0f172a" }}>
+                      <strong style={{ fontSize: valFs - 1, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                         {data.bank.bankName || data.bank.bankSlug}
                       </strong>
                     </div>
@@ -456,7 +456,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                       <span style={{ fontSize: baseFs, color: "#64748b" }}>Số tài khoản</span>
                       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                         <strong
-                          style={{ fontSize: valFs, color: "#0f172a", fontVariantNumeric: "tabular-nums", letterSpacing: "0.02em", }}
+                          style={{ fontSize: valFs, color: "var(--v6-text-primary, rgb(15, 23, 42))", fontVariantNumeric: "tabular-nums", letterSpacing: "0.02em", }}
                         >
                           {data.bank.accountNumber}
                         </strong>
@@ -476,7 +476,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                           borderBottom: "1px solid #f1f5f9", }}
                       >
                         <span style={{ fontSize: baseFs, color: "#64748b" }}>Thụ hưởng</span>
-                        <strong style={{ fontSize: valFs - 1, color: "#0f172a" }}>{data.bank.accountHolder}</strong>
+                        <strong style={{ fontSize: valFs - 1, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{data.bank.accountHolder}</strong>
                       </div>) : null}
                     <div
                       style={{ display: "grid", gridTemplateColumns: "minmax(96px, 136px) minmax(0, 1fr)", gap: 12, alignItems: "center", paddingBottom: 12,
@@ -485,7 +485,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                       <span style={{ fontSize: baseFs, color: "#64748b" }}>Nội dung CK</span>
                       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                         <strong
-                          style={{ fontSize: valFs, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", padding: "4px 12px", borderRadius: 8,
+                          style={{ fontSize: valFs, color: "#1d4ed8", background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #bfdbfe", padding: "4px 12px", borderRadius: 8,
                             fontVariantNumeric: "tabular-nums", letterSpacing: "0.03em", }}
                         >
                           {data.orderCode}
@@ -521,7 +521,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                       </div>
                     </div>
                     <div
-                      style={{ marginTop: 4, padding: "12px 16px", borderRadius: 10, background: "#f1f5f9", color: "#334155", fontSize: baseFs - 1,
+                      style={{ marginTop: 4, padding: "12px 16px", borderRadius: 10, background: "var(--v6-bg-muted, rgb(241, 245, 249))", color: "var(--v6-text-secondary, rgb(51, 65, 85))", fontSize: baseFs - 1,
                         fontWeight: 600, }}
                     >
                       📱 {ui.qrScanHintText || "Dùng ứng dụng ngân hàng quét mã QR để chuyển khoản"}
@@ -530,17 +530,17 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                 </div>
                 {/* Thanh lưu ý màu xanh dịu cuối khung chuẩn Hình số 2 */}
                 <div
-                  style={{ marginTop: 24, padding: "14px 18px", borderRadius: 12, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1e40af",
+                  style={{ marginTop: 24, padding: "14px 18px", borderRadius: 12, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #bfdbfe", color: "#1e40af",
                     fontSize: baseFs - 0.5, lineHeight: 1.55, }}
                 >
                   ⓘ <b>Nội dung chuyển khoản bắt buộc: {data.orderCode}.</b>{" "}
                   {ui.keepContentNotice || "Vui lòng giữ nguyên nội dung chuyển khoản để hệ thống tự động xác nhận ngay sau vài giây."}
                 </div>
               </>) : data.sepayPgForm?.enabled ? (<div
-                style={{ padding: 22, borderRadius: 14, background: "#f8fafc", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: 14,
+                style={{ padding: 22, borderRadius: 14, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: 14,
                 }}
               >
-                <div style={{ fontSize: baseFs, color: "#0f172a" }}>
+                <div style={{ fontSize: baseFs, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                   Thanh toán thẻ quốc tế Visa / Mastercard / JCB cho đơn <b>#{data.orderCode}</b> ({fmtVnd(data.amountVnd)}).
                 </div>
                 <form action={data.sepayPgForm.actionUrl} method="POST">
@@ -554,20 +554,20 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                 {ui.supportContactText}
               </div>) : null}
             {ui.showPrintAndBackButtons ? (<div
-                style={{ marginTop: 22, paddingTop: 16, borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center",
+                style={{ marginTop: 22, paddingTop: 16, borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center",
                 }}
               >
                 <button
                   type="button"
                   onClick={() => onNavigate("/")}
-                  style={{ border: 0, background: "transparent", color: "#334155", fontSize: 15.5, fontWeight: 700, cursor: "pointer", }}
+                  style={{ border: 0, background: "transparent", color: "var(--v6-text-secondary, rgb(51, 65, 85))", fontSize: 15.5, fontWeight: 700, cursor: "pointer", }}
                 >
                   &lt; Quay lại Mặt tiền
                 </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  style={{ border: "1px solid #cbd5e1", background: "#ffffff", color: "#334155", borderRadius: 8, padding: "7px 16px", fontSize: 15,
+                  style={{ border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-secondary, rgb(51, 65, 85))", borderRadius: 8, padding: "7px 16px", fontSize: 15,
                     fontWeight: 700, cursor: "pointer", }}
                 >
                   🖨️ In đơn hàng
@@ -606,9 +606,9 @@ export function ShowroomQuickCheckoutModalV34({ target, accessCode, sessionToken
           window.dispatchEvent(new PopStateEvent("popstate")); window.scrollTo({ top: 0 }); } catch { window.location.assign(nextUrl); } } else {
         setInlineOrderCode(res.orderCode); } }, onError: (err) => toast.fromError(err, "Chưa tạo được đơn thanh toán"), }); if (inlineOrderCode) { return (
       <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2250, background: "rgba(15, 23, 42, 0.66)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "16px 12px 32px", overflowY: "auto" }}>
-        <div
+        <div role="button" tabIndex={0}
           className="showroom-modal"
-          style={{ width: "min(960px, 100%)", padding: 0, background: "#f8fafc" }}
+          style={{ width: "min(960px, 100%)", padding: 0, background: "var(--v6-bg-subtle, rgb(248, 250, 252))" }}
           onClick={(e) => e.stopPropagation()}
         >
           <DedicatedOrderCheckoutPageV36
@@ -628,18 +628,18 @@ export function ShowroomQuickCheckoutModalV34({ target, accessCode, sessionToken
     (quote?.tripwireDiscountVnd ?? quote?.tripwireCreditDiscountVnd ?? 0) + (quote?.promoDiscountVnd ?? 0);
   const finalAmount = quote?.finalAmountVnd ?? target.basePriceVnd; return (
     <div className="showroom-overlay" role="dialog" aria-modal="true" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2250, background: "rgba(15, 23, 42, 0.66)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "16px 12px 32px", overflowY: "auto" }}>
-      <div
+      <div role="button" tabIndex={0}
         className="showroom-modal"
-        style={{ width: "min(580px, 100%)", maxWidth: "100%", boxSizing: "border-box", overflowWrap: "anywhere", background: "#ffffff", color: "#0f172a",
+        style={{ width: "min(580px, 100%)", maxWidth: "100%", boxSizing: "border-box", overflowWrap: "anywhere", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))",
           padding: "clamp(18px, 4vw, 26px) clamp(16px, 4vw, 28px)", }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "flex-start", gap: 12 }}>
           <div>
             <small style={{ fontWeight: 800, color: "#2563eb", fontSize: 12.5, letterSpacing: "0.04em" }}>
               ĐẶT GÓI HỌC &amp; MỞ KHÓA TỰ ĐỘNG QUA VIETQR
             </small>
-            <h2 style={{ margin: "4px 0 0", fontSize: 20, fontWeight: 900, lineHeight: 1.35, color: "#0f172a" }}>
+            <h2 style={{ margin: "4px 0 0", fontSize: 20, fontWeight: 900, lineHeight: 1.35, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
               {target.title}
             </h2>
           </div>
@@ -666,56 +666,56 @@ export function ShowroomQuickCheckoutModalV34({ target, accessCode, sessionToken
           </div>) : null}
         {!loggedIn ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 14.5 }}>
-              <b style={{ color: "#0f172a" }}>
+              <b style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                 Email nhận gói học &amp; biên lai <span style={{ color: "#dc2626" }}>*</span>
               </b>
-              <input
+              <input aria-label="VD: hocsinh@gmail.com"
                 type="email"
                 value={email}
                 onChange={(e) => { setEmail(e.target.value); writeCachedEmail(e.target.value); }}
                 placeholder="VD: hocsinh@gmail.com"
-                style={{ fontSize: 15.5, padding: "10px 12px", borderColor: email && !emailValid ? "#dc2626" : "#cbd5e1", background: "#f8fafc",
-                  color: "#0f172a", }}
+                style={{ fontSize: 15.5, padding: "10px 12px", borderColor: email && !emailValid ? "#dc2626" : "#cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))",
+                  color: "var(--v6-text-primary, rgb(15, 23, 42))", }}
               />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 14.5 }}>
-              <b style={{ color: "#334155" }}>Họ và tên (tùy chọn)</b>
-              <input
+              <b style={{ color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>Họ và tên (tùy chọn)</b>
+              <input aria-label="Để trống tự lấy theo email"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Để trống tự lấy theo email"
-                style={{ fontSize: 15.5, padding: "10px 12px", background: "#f8fafc", color: "#0f172a", borderColor: "#cbd5e1" }}
+                style={{ fontSize: 15.5, padding: "10px 12px", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "var(--v6-text-primary, rgb(15, 23, 42))", borderColor: "#cbd5e1" }}
               />
             </label>
           </div>) : null}
         {isDuo ? (<div
-            style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", padding: 14, borderRadius: 14, display: "flex", flexDirection: "column", gap: 8, }}
+            style={{ background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", border: "1px solid #a7f3d0", padding: 14, borderRadius: 14, display: "flex", flexDirection: "column", gap: 8, }}
           >
             <strong style={{ fontSize: 14, color: "#047857" }}>
               Tài khoản độc lập thứ 2 cho bạn cùng học:
             </strong>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
-              <input
+              <input aria-label="Email bạn cùng học *"
                 type="email"
                 value={partnerEmail}
                 onChange={(e) => setPartnerEmail(e.target.value)}
                 placeholder="Email bạn cùng học *"
-                style={{ fontSize: 15, padding: "9px 12px", background: "#ffffff", color: "#0f172a" }}
+                style={{ fontSize: 15, padding: "9px 12px", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
               />
-              <input
+              <input aria-label="Tên bạn cùng học"
                 value={partnerName}
                 onChange={(e) => setPartnerName(e.target.value)}
                 placeholder="Tên bạn cùng học"
-                style={{ fontSize: 15, padding: "9px 12px", background: "#ffffff", color: "#0f172a" }}
+                style={{ fontSize: 15, padding: "9px 12px", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
               />
             </div>
           </div>) : null}
         <div style={{ display: "flex", gap: 8 }}>
-          <input
+          <input aria-label="Mã ưu đãi (nếu có)"
             value={promoDraft}
             onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
             placeholder="Mã ưu đãi (nếu có)"
-            style={{ flex: 1, fontSize: 15, padding: "9px 12px", background: "#f8fafc", color: "#0f172a" }}
+            style={{ flex: 1, fontSize: 15, padding: "9px 12px", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
           />
           <button
             type="button"
@@ -731,19 +731,19 @@ export function ShowroomQuickCheckoutModalV34({ target, accessCode, sessionToken
             {quote.promoMessage || quote.promoError}
           </small>) : null}
         <div
-          style={{ background: "#f8fafc", border: "1px solid #e2e8f0", padding: "14px 18px", borderRadius: 14, fontSize: 15.5, display: "flex",
+          style={{ background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", padding: "14px 18px", borderRadius: 14, fontSize: 15.5, display: "flex",
             flexDirection: "column", gap: 8, }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const }}>
             <span style={{ color: "#475569" }}>Tạm tính:</span>
             <b>{fmtVnd(basePrice)}</b>
           </div>
-          {totalDiscount > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", color: "#059669", fontWeight: 700 }}>
+          {totalDiscount > 0 ? (<div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, color: "#059669", fontWeight: 700 }}>
               <span>Ưu đãi / Khấu trừ ví:</span>
               <span>-{fmtVnd(totalDiscount)}</span>
             </div>) : null}
           <div
-            style={{ display: "flex", justifyContent: "space-between", fontSize: 19, fontWeight: 900, paddingTop: 8, borderTop: "1px solid #e2e8f0", }}
+            style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, fontSize: 19, fontWeight: 900, paddingTop: 8, borderTop: "1px solid #e2e8f0", }}
           >
             <span>Tổng thanh toán:</span>
             <span style={{ color: "#1d4ed8" }}>{fmtVnd(finalAmount)}</span>
@@ -821,19 +821,19 @@ export function InlineClassroomVietQrPanelV43({ courseId, courseTitle, priceVnd,
         (quote.promoDiscountVnd ?? 0)
       : (originalPriceVnd && originalPriceVnd > priceVnd ? originalPriceVnd - priceVnd : 0)),); return (<section
       aria-label="Đăng ký & mở khóa tự động qua VietQR"
-      style={{ background: "#ffffff", border: "1.5px solid #cbd5e1", borderRadius: 16, padding: "clamp(16px, 4vw, 24px)",
+      style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #cbd5e1", borderRadius: 16, padding: "clamp(16px, 4vw, 24px)",
         boxShadow: "0 6px 22px rgba(15,23,42,0.05)", display: "grid", gap: 14, maxWidth: "100%", minWidth: 0, boxSizing: "border-box", overflowWrap: "anywhere",
       }}
     >
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
         <div style={{ flex: "1 1 min(260px, 100%)", minWidth: 0 }}>
           <span
-            style={{ display: "inline-block", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.04em", color: "#be123c", background: "#ffe4e6",
+            style={{ display: "inline-block", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.04em", color: "#be123c", background: "var(--v6-bg-surface, rgb(255, 255, 255))",
               padding: "3px 9px", borderRadius: 999, marginBottom: 6, }}
           >
             VIETQR TỰ ĐỘNG · MỞ THẲNG PHÒNG HỌC SAU ~3 GIÂY
           </span>
-          <h2 style={{ margin: 0, fontSize: "clamp(18px, 4.4vw, 21px)", fontWeight: 900, color: "#0f172a", lineHeight: 1.35 }}>
+          <h2 style={{ margin: 0, fontSize: "clamp(18px, 4.4vw, 21px)", fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.35 }}>
             Đăng ký trọn bộ: {courseTitle}
           </h2>
         </div>
@@ -854,36 +854,36 @@ export function InlineClassroomVietQrPanelV43({ courseId, courseTitle, priceVnd,
         Quét mã <b>VietQR chính thức</b> bằng ứng dụng ngân hàng — hệ thống tự động đối soát qua SePay, mở thẳng Phòng học Focus Mode trên tài khoản của em (không cần nhập lại mã kích hoạt thủ công) và gửi biên lai về Gmail.
       </p>
       {loggedIn ? (<div
-          style={{ padding: "10px 14px", borderRadius: 11, background: "#f0fdf4", border: "1px solid #86efac", color: "#166534", fontSize: 13.5,
+          style={{ padding: "10px 14px", borderRadius: 11, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1px solid #86efac", color: "#166534", fontSize: 13.5,
             fontWeight: 700, }}
         >
           ✓ Đang gắn trực tiếp với tài khoản học sinh đang đăng nhập của em — thanh toán xong khóa học tự mở ngay lập tức.
         </div>) : (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 12 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14, minWidth: 0 }}>
-            <b style={{ color: "#0f172a" }}>
+            <b style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
               Email nhận khóa học &amp; biên lai <span style={{ color: "#dc2626" }}>*</span>
             </b>
-            <input
+            <input aria-label="VD: hocsinh@gmail.com"
               type="email"
               value={email}
               onChange={(e) => { setEmail(e.target.value); writeCachedEmail(e.target.value); }}
               placeholder="VD: hocsinh@gmail.com"
               style={{ fontSize: 16, padding: "10px 12px", borderRadius: 10, border: `1px solid ${email && !emailValid ? "#dc2626" : "#cbd5e1"}`,
-                background: "#f8fafc", color: "#0f172a", maxWidth: "100%", boxSizing: "border-box", }}
+                background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "var(--v6-text-primary, rgb(15, 23, 42))", maxWidth: "100%", boxSizing: "border-box", }}
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14, minWidth: 0 }}>
-            <b style={{ color: "#334155" }}>Họ và tên học sinh</b>
-            <input
+            <b style={{ color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>Họ và tên học sinh</b>
+            <input aria-label="Để trống tự lấy theo email"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Để trống tự lấy theo email"
-              style={{ fontSize: 16, padding: "10px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a",
+              style={{ fontSize: 16, padding: "10px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "var(--v6-text-primary, rgb(15, 23, 42))",
                 maxWidth: "100%", boxSizing: "border-box", }}
             />
           </label>
           <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 14 }}>
-            <b style={{ color: "#334155" }}>Khối lớp đang học</b>
+            <b style={{ color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>Khối lớp đang học</b>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {(["10", "11", "12"] as const).map((g) => (<button
                   key={g}
@@ -900,7 +900,7 @@ export function InlineClassroomVietQrPanelV43({ courseId, courseTitle, priceVnd,
       {duoEligible ? (
         <div style={{ padding: "12px 14px", borderRadius: 12, background: isDuo ? "#f0fdf4" : "#f8fafc", border: `1.5px solid ${isDuo ? "#16a34a" : "#cbd5e1"}`, display: "grid", gap: 10 }}>
           <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, cursor: "pointer", flexWrap: "wrap" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 800, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
               <input type="checkbox" checked={isDuo} onChange={(e) => setIsDuo(e.target.checked)} />
               👯 Chế độ &ldquo;Đôi bạn cùng bàn&rdquo; — Mua chung 2 bạn tiết kiệm ~16%
             </span>
@@ -909,28 +909,28 @@ export function InlineClassroomVietQrPanelV43({ courseId, courseTitle, priceVnd,
             </span>
           </label>
           {isDuo ? (<div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(210px, 100%), 1fr))", gap: 10 }}>
-              <input
+              <input aria-label="Email bạn học cùng mở khóa *"
                 type="email"
                 value={partnerEmail}
                 onChange={(e) => setPartnerEmail(e.target.value)}
                 placeholder="Email bạn học cùng mở khóa *"
-                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: `1px solid ${partnerEmail && !duoPartnerValid ? "#dc2626" : "#86efac"}`, background: "#fff" }}
+                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: `1px solid ${partnerEmail && !duoPartnerValid ? "#dc2626" : "#86efac"}`, background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}
               />
-              <input
+              <input aria-label="Tên bạn cùng bàn (tùy chọn)"
                 value={partnerName}
                 onChange={(e) => setPartnerName(e.target.value)}
                 placeholder="Tên bạn cùng bàn (tùy chọn)"
-                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff" }}
+                style={{ fontSize: 15, padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}
               />
             </div>) : null}
         </div>) : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <input
+        <input aria-label="Mã ưu đãi / Mã thầy cô (nếu có)"
           value={promoDraft}
           onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
           placeholder="Mã ưu đãi / Mã thầy cô (nếu có)"
-          style={{ flex: "1 1 180px", minWidth: 0, fontSize: 15, padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#f8fafc",
-            color: "#0f172a", }}
+          style={{ flex: "1 1 180px", minWidth: 0, fontSize: 15, padding: "9px 12px", borderRadius: 10, border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))",
+            color: "var(--v6-text-primary, rgb(15, 23, 42))", }}
         />
         <button
           type="button"
@@ -973,7 +973,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
   maskedPreview: string; placeholder: string; onSaveNewKey: (val: string) => Promise<void>; onClearKey?: () => Promise<void>; }) {
   const [editing, setEditing] = useState(false); const [draft, setDraft] = useState(""); const [busy, setBusy] = useState(false); if (!editing && hasKey) {
     return (<div
-        style={{ padding: "12px 16px", borderRadius: 14, background: "#ecfdf5", border: "2px solid #10b981", display: "flex", flexWrap: "wrap",
+        style={{ padding: "12px 16px", borderRadius: 14, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", border: "2px solid #10b981", display: "flex", flexWrap: "wrap",
           alignItems: "center", justifyContent: "space-between", gap: 10, }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -983,7 +983,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
           />
           <strong style={{ fontSize: 14, color: "#065f46" }}>{title}</strong>
           <span
-            style={{ background: "#ffffff", border: "1px solid #6ee7b7", color: "#047857", padding: "3px 10px", borderRadius: 999, fontFamily: "monospace",
+            style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #6ee7b7", color: "#047857", padding: "3px 10px", borderRadius: 999, fontFamily: "monospace",
               fontSize: 13.5, fontWeight: 800, }}
           >
             🔒 {maskedPreview}
@@ -998,7 +998,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
           <button
             type="button"
             className="secondary"
-            style={{ fontSize: 12.5, padding: "5px 11px", background: "#ffffff" }}
+            style={{ fontSize: 12.5, padding: "5px 11px", background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}
             onClick={() => { setDraft(""); setEditing(true); }}
           >
             🔄 Đổi khóa
@@ -1006,7 +1006,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
           {onClearKey ? (<button
               type="button"
               className="secondary"
-              style={{ fontSize: 12.5, padding: "5px 9px", color: "#dc2626", background: "#ffffff" }}
+              style={{ fontSize: 12.5, padding: "5px 9px", color: "#dc2626", background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}
               disabled={busy}
               onClick={async () => { if (!(await confirmDialogV605(`Xóa khóa "${title}" đang lưu?`))) return; setBusy(true); try { await onClearKey(); } finally {
                   setBusy(false); } }}
@@ -1016,7 +1016,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
         </div>
       </div>); }
   if (!editing && !hasKey) { return (<div
-        style={{ padding: "12px 16px", borderRadius: 14, background: "#fffbeb", border: "1.5px dashed #f59e0b", display: "flex", flexWrap: "wrap",
+        style={{ padding: "12px 16px", borderRadius: 14, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1.5px dashed #f59e0b", display: "flex", flexWrap: "wrap",
           alignItems: "center", justifyContent: "space-between", gap: 10, }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -1026,7 +1026,7 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
           />
           <strong style={{ fontSize: 14, color: "#78350f" }}>{title}</strong>
           <span
-            style={{ background: "#fef3c7", color: "#b45309", padding: "2px 9px", borderRadius: 999, fontSize: 11.5, fontWeight: 900, }}
+            style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#b45309", padding: "2px 9px", borderRadius: 999, fontSize: 11.5, fontWeight: 900, }}
           >
             CHƯA NHẬP
           </span>
@@ -1041,16 +1041,16 @@ function VisualKeyLampBadgeV36({ title, hasKey, maskedPreview, placeholder, onSa
         </button>
       </div>); }
   return (<div
-      style={{ padding: "12px 16px", borderRadius: 14, background: "#eff6ff", border: "2px solid #2563eb", display: "flex", flexWrap: "wrap",
+      style={{ padding: "12px 16px", borderRadius: 14, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "2px solid #2563eb", display: "flex", flexWrap: "wrap",
         alignItems: "center", gap: 8, }}
     >
       <strong style={{ fontSize: 13.5, color: "#1e3a8a" }}>{title}:</strong>
-      <input
+      <input aria-label="Nhập nội dung"
         type="text"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         placeholder={placeholder}
-        style={{ flex: "1 1 220px", padding: "7px 11px", fontSize: 13.5, background: "#ffffff", color: "#0f172a" }}
+        style={{ flex: "1 1 220px", padding: "7px 11px", fontSize: 13.5, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
         autoFocus
       />
       <button
@@ -1132,13 +1132,13 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           style={{ padding: "14px 16px", borderRadius: 16, background: webhookHealthy ? "#ecfdf5" : "#fef2f2",
             border: webhookHealthy ? "2px solid #10b981" : "2px solid #ef4444", display: "flex", flexDirection: "column", gap: 10, }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
                 style={{ width: 14, height: 14, borderRadius: 999, background: webhookHealthy ? "#10b981" : "#ef4444",
                   boxShadow: webhookHealthy ? "0 0 0 4px rgba(16,185,129,0.25)" : "0 0 0 4px rgba(239,68,68,0.25)", }}
               />
-              <strong style={{ fontSize: 15, color: "#0f172a" }}>Cổng Webhook SePay</strong>
+              <strong style={{ fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>Cổng Webhook SePay</strong>
             </div>
             <span
               style={{ background: webhookHealthy ? "#10b981" : "#ef4444", color: "#ffffff", padding: "2px 10px", borderRadius: 999, fontSize: 11.5,
@@ -1151,7 +1151,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
             <button
               type="button"
               className="secondary"
-              style={{ fontSize: 12, padding: "5px 10px", background: "#ffffff" }}
+              style={{ fontSize: 12, padding: "5px 10px", background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}
               onClick={() => { navigator.clipboard.writeText(webhookUrl); toast.success(`Đã chép URL Webhook: ${webhookUrl}`); }}
             >
               📋 Chép URL Webhook
@@ -1174,13 +1174,13 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           style={{ padding: "14px 16px", borderRadius: 16, background: d.bank.configured ? "#ecfdf5" : "#fffbeb",
             border: d.bank.configured ? "2px solid #10b981" : "2px solid #f59e0b", display: "flex", flexDirection: "column", gap: 10, }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
                 style={{ width: 14, height: 14, borderRadius: 999, background: d.bank.configured ? "#10b981" : "#f59e0b",
                   boxShadow: "0 0 0 4px rgba(16,185,129,0.22)", }}
               />
-              <strong style={{ fontSize: 15, color: "#0f172a" }}>Trang QR Riêng</strong>
+              <strong style={{ fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>Trang QR Riêng</strong>
             </div>
             <span
               style={{ background: d.bank.configured ? "#10b981" : "#f59e0b", color: "#ffffff", padding: "2px 10px", borderRadius: 999, fontSize: 11.5,
@@ -1206,13 +1206,13 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           style={{ padding: "14px 16px", borderRadius: 16, background: d.email.isReady ? "#ecfdf5" : "#fffbeb",
             border: d.email.isReady ? "2px solid #10b981" : "2px solid #f59e0b", display: "flex", flexDirection: "column", gap: 10, }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
                 style={{ width: 14, height: 14, borderRadius: 999, background: d.email.isReady ? "#10b981" : "#f59e0b",
                   boxShadow: d.email.isReady ? "0 0 0 4px rgba(16,185,129,0.22)" : "0 0 0 4px rgba(245,158,11,0.22)", }}
               />
-              <strong style={{ fontSize: 15, color: "#0f172a" }}>Gửi Gmail Biên Lai</strong>
+              <strong style={{ fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>Gửi Gmail Biên Lai</strong>
             </div>
             <span
               style={{ background: d.email.isReady ? "#10b981" : "#f59e0b", color: "#ffffff", padding: "2px 10px", borderRadius: 999, fontSize: 11.5,
@@ -1222,12 +1222,12 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
             </span>
           </div>
           <div style={{ display: "flex", gap: 6 }}>
-            <input
+            <input aria-label="Gmail nhận thử..."
               type="email"
               value={testEmailTarget}
               onChange={(e) => setTestEmailTarget(e.target.value)}
               placeholder="Gmail nhận thử..."
-              style={{ flex: 1, padding: "5px 9px", fontSize: 12.5, background: "#ffffff", color: "#0f172a" }}
+              style={{ flex: 1, padding: "5px 9px", fontSize: 12.5, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}
             />
             <button
               type="button"
@@ -1248,7 +1248,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
         style={{ padding: 18, borderRadius: 16, border: "1.5px solid #cbd5e1", background: "var(--surface, #ffffff)", display: "flex", flexDirection: "column",
           gap: 14, }}
       >
-        <strong style={{ fontSize: 16, color: "#0f172a" }}>
+        <strong style={{ fontSize: 16, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
           🎛️ Tùy Chỉnh Trang Thanh Toán Riêng (/thanh-toan/...) — Bấm 1 Chạm Đổi Ngay
         </strong>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(270px, 100%), 1fr))", gap: 10 }}>
@@ -1302,7 +1302,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
           {checkoutDraft.showAccountHolderOnCheckout ? (<label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
               <b>Tên Thụ hưởng muốn hiển thị (thay cho tên cá nhân)</b>
-              <input
+              <input aria-label="VD: Hộ kinh doanh Học Gì Học Đi"
                 value={checkoutDraft.customAccountHolderLabel}
                 onChange={(e) => setCheckoutDraft({ ...checkoutDraft, customAccountHolderLabel: e.target.value })}
                 placeholder="VD: Hộ kinh doanh Học Gì Học Đi"
@@ -1310,7 +1310,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
             </label>) : null}
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Cỡ chữ Trang thanh toán</b>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={checkoutDraft.fontScale}
               onChange={(e) => setCheckoutDraft({ ...checkoutDraft, fontScale: e.target.value === "xlarge" ? "xlarge" : "large", }) }
             >
@@ -1320,28 +1320,28 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Tiêu đề đầu trang thanh toán</b>
-            <input
+            <input aria-label="Nhập nội dung"
               value={checkoutDraft.pageTitle}
               onChange={(e) => setCheckoutDraft({ ...checkoutDraft, pageTitle: e.target.value })}
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Lời cảm ơn dưới tiêu đề</b>
-            <input
+            <input aria-label="Nhập nội dung"
               value={checkoutDraft.pageSubtitle}
               onChange={(e) => setCheckoutDraft({ ...checkoutDraft, pageSubtitle: e.target.value })}
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Dòng nhắc giữ nguyên nội dung chuyển khoản</b>
-            <input
+            <input aria-label="Nhập nội dung"
               value={checkoutDraft.keepContentNotice}
               onChange={(e) => setCheckoutDraft({ ...checkoutDraft, keepContentNotice: e.target.value })}
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Dòng Hotline / Zalo hỗ trợ cuối trang (để trống nếu ẩn)</b>
-            <input
+            <input aria-label="VD: Cần hỗ trợ mở khóa nhanh liên hệ Zalo thầy Đông: 09xx..."
               value={checkoutDraft.supportContactText}
               onChange={(e) => setCheckoutDraft({ ...checkoutDraft, supportContactText: e.target.value })}
               placeholder="VD: Cần hỗ trợ mở khóa nhanh liên hệ Zalo thầy Đông: 09xx..."
@@ -1365,8 +1365,8 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           gap: 10, }}
       >
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-          <strong style={{ fontSize: 16, color: "#0f172a" }}>🔐 Khóa Kết Nối Tự Động SePay</strong>
-          <select
+          <strong style={{ fontSize: 16, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>🔐 Khóa Kết Nối Tự Động SePay</strong>
+          <select aria-label="Chọn tùy chọn"
             value={d.sepay.webhookAuthMode}
             onChange={async (e) => { await postCms("save-sepay-secrets", { webhookAuthMode: e.target.value }); toast.success("Đã đổi chế độ kiểm tra Webhook!");
             }}
@@ -1396,7 +1396,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
         {checkoutDraft.enableCreditCardCheckout ? (<div style={{ display: "grid", gap: 8, paddingTop: 6 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <b style={{ fontSize: 13 }}>Merchant ID Cổng Thẻ:</b>
-              <input
+              <input aria-label="SP-LIVE-..."
                 value={pgMerchantDraft}
                 onChange={(e) => setPgMerchantDraft(e.target.value)}
                 placeholder="SP-LIVE-..."
@@ -1427,13 +1427,13 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
         style={{ padding: 18, borderRadius: 16, border: "1.5px solid #cbd5e1", background: "var(--surface, #ffffff)", display: "flex", flexDirection: "column",
           gap: 12, }}
       >
-        <strong style={{ fontSize: 16, color: "#0f172a" }}>
+        <strong style={{ fontSize: 16, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
           📨 Gửi Gmail Biên Lai Tự Động &amp; Mẫu Thư (Không Cần Chạm Vào Máy Chủ)
         </strong>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Địa chỉ Gmail dùng để gửi đi (Gmail SMTP miễn phí)</b>
-            <input
+            <input aria-label="VD: thaydong@gmail.com"
               type="email"
               value={gmailUserDraft}
               onChange={(e) => setGmailUserDraft(e.target.value)}
@@ -1442,7 +1442,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Tên thương hiệu người gửi</b>
-            <input
+            <input aria-label="Học Gì Học Đi"
               value={fromNameDraft}
               onChange={(e) => setFromNameDraft(e.target.value)}
               placeholder="Học Gì Học Đi"
@@ -1450,7 +1450,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
             <b>Gửi bản sao (BCC) mọi biên lai về Gmail của thầy</b>
-            <input
+            <input aria-label="Nhập Gmail của thầy để nhận 1 bản mỗi khi có đơn..."
               type="email"
               value={bccDraft}
               onChange={(e) => setBccDraft(e.target.value)}
@@ -1474,7 +1474,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
           <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
               <b>Email tên miền riêng (nếu dùng Resend / Brevo)</b>
-              <input
+              <input aria-label="noreply@mail.hocgihocdi.online"
                 value={fromEmailDraft}
                 onChange={(e) => setFromEmailDraft(e.target.value)}
                 placeholder="noreply@mail.hocgihocdi.online"
@@ -1500,11 +1500,11 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
             />
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
               <b>Tiêu đề Email biên lai (hỗ trợ &#123;&#123;ten_goi&#125;&#125;, &#123;&#123;ma_don&#125;&#125;)</b>
-              <input value={subjectTplDraft} onChange={(e) => setSubjectTplDraft(e.target.value)} />
+              <input aria-label="Nhập nội dung" value={subjectTplDraft} onChange={(e) => setSubjectTplDraft(e.target.value)} />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
               <b>Lời mở đầu trong Email biên lai</b>
-              <input value={introTplDraft} onChange={(e) => setIntroTplDraft(e.target.value)} />
+              <input aria-label="Nhập nội dung" value={introTplDraft} onChange={(e) => setIntroTplDraft(e.target.value)} />
             </label>
           </div>
         </details>
@@ -1524,11 +1524,11 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
         style={{ padding: 18, borderRadius: 16, border: "1.5px solid #cbd5e1", background: "var(--surface, #ffffff)", display: "flex", flexDirection: "column",
           gap: 12, }}
       >
-        <strong style={{ fontSize: 16, color: "#0f172a" }}>
+        <strong style={{ fontSize: 16, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
           📜 Nhật Ký Biến Động &amp; Webhook SePay Thời Gian Thực ({d.forensicLogs.length} bản tin gần nhất — Tự động hồi tố V3.8)
         </strong>
         {d.forensicLogs.filter((x) => x.gateway !== "TEST_NOI_BO").length === 0 ? (<div
-            style={{ padding: "12px 14px", borderRadius: 10, border: "1.5px solid #f59e0b", background: "#fffbeb", color: "#92400e", fontSize: 13.5,
+            style={{ padding: "12px 14px", borderRadius: 10, border: "1.5px solid #f59e0b", background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", color: "#92400e", fontSize: 13.5,
               lineHeight: 1.55, }}
           >
             <b>⚠️ Máy chủ chưa nhận được gói tin ngân hàng thật nào từ SePay gửi vào <code>/sepay-webhook</code>.</b>
@@ -1578,7 +1578,7 @@ export function AdminSepayAndEmailControlCenterV36() { const queryClient = useQu
                       </td>
                       <td style={{ padding: "8px 6px" }}>
                         {canManualMatch ? (<div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <input
+                            <input aria-label="Mã đơn HT..."
                               list={`pending-orders-list-${lg.id}`}
                               value={manualMatchChoice[lg.id] ?? lg.extractedOrderCode ?? ""}
                               onChange={(e) => setManualMatchChoice({ ...manualMatchChoice, [lg.id]: e.target.value.toUpperCase() }) }

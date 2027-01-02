@@ -89,12 +89,12 @@ export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, Fallback
   const customBody = (uiCfg?.policyOverrides?.[normalizedSlug] ?? uiCfg?.policyOverrides?.[slug] ?? "").trim(); if (!customBody) {
     return <FallbackComponent slug={slug} onNavigate={onNavigate} />; }
   const metaTitle = POLICY_PAGE_CATALOG_V36.find((p) => p.slug === normalizedSlug)?.label.replace(/^\d+\.\s*/, "").replace(/\s*\(\/.*$/, "") ??
-    "Chính sách & Quy định hoạt động"; return (<main style={{ background: "#f8fafc", minHeight: "100vh", padding: "32px 16px 64px", color: "#0f172a" }}>
+    "Chính sách & Quy định hoạt động"; return (<main style={{ background: "var(--v6-bg-subtle, rgb(248, 250, 252))", minHeight: "100dvh", padding: "32px 16px 64px", color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
       <div
-        style={{ maxWidth: 860, margin: "0 auto", background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 20, padding: "32px 34px",
+        style={{ maxWidth: 860, margin: "0 auto", background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", borderRadius: 20, padding: "32px 34px",
           boxShadow: "0 10px 30px rgba(15,23,42,0.05)", }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 12, marginBottom: 20 }}>
           <button
             type="button"
             className="secondary"
@@ -105,11 +105,11 @@ export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, Fallback
           </button>
           <span style={{ fontWeight: 900, color: "#1d4ed8", fontSize: 15 }}>Σ Học Gì Học Đi</span>
         </div>
-        <h1 style={{ margin: "0 0 18px", fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.3 }}>
+        <h1 style={{ margin: "0 0 18px", fontSize: 26, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.3 }}>
           {metaTitle}
         </h1>
         <div
-          style={{ whiteSpace: "pre-wrap", fontSize: 16.5, lineHeight: 1.7, color: "#1e293b", }}
+          style={{ whiteSpace: "pre-wrap", fontSize: 16.5, lineHeight: 1.7, color: "var(--v6-text-primary, rgb(15, 23, 42))", }}
         >
           {customBody}
         </div>
@@ -220,7 +220,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
             <button
               type="button"
               onClick={() => { setTab("courses"); openNewExamPackForm(); }}
-              style={{ border: 0, background: "#fbbf24", color: "#0f172a", fontWeight: 900, padding: "8px 13px", borderRadius: 11, cursor: "pointer",
+              style={{ border: 0, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 900, padding: "8px 13px", borderRadius: 11, cursor: "pointer",
                 fontSize: 12.5, }}
             >
               + Tạo Khóa Học / Gói Đề Mới
@@ -286,7 +286,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               style={{ padding: 18, borderRadius: 16, border: "2px solid #2563eb", background: "var(--surface, #ffffff)", display: "flex",
                 flexDirection: "column", gap: 12, }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
                 <strong style={{ fontSize: 16, color: "#1d4ed8" }}>
                   {editingCourse.id ? `✏️ Chỉnh sửa toàn diện Gói #${editingCourse.id}` : "✨ Tạo mới Gói Luyện Đề / Khóa Học lên Mặt tiền"}
                 </strong>
@@ -297,7 +297,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(225px, 1fr))", gap: 10 }}>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Tên gói hiển thị trên thẻ Mặt tiền *</b>
-                  <input
+                  <input aria-label="VD: Kho Đề Thi Thử Học Kỳ 2 Toán 12 Trường & Sở"
                     value={editingCourse.title ?? ""}
                     onChange={(e) => setEditingCourse({ ...editingCourse, title: e.target.value })}
                     placeholder="VD: Kho Đề Thi Thử Học Kỳ 2 Toán 12 Trường & Sở"
@@ -305,7 +305,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Loại hình sản phẩm *</b>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={editingCourse.productKind ?? "exam_pack"}
                     onChange={(e) => setEditingCourse({ ...editingCourse, productKind: e.target.value, storefrontShelf: e.target.value === "course_2tier"
                             ? "sgk_sbt"
@@ -319,7 +319,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Đặt ở Kệ nào trên Mặt tiền *</b>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={editingCourse.storefrontShelf ?? "exam_10_10"}
                     onChange={(e) => setEditingCourse({ ...editingCourse, storefrontShelf: e.target.value })}
                   >
@@ -331,7 +331,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Nhóm Kỳ thi trên bộ lọc La bàn *</b>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={editingCourse.targetSegment ?? "tn_7plus"}
                     onChange={(e) => setEditingCourse({ ...editingCourse, targetSegment: e.target.value })}
                   >
@@ -342,7 +342,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Dòng Khối lớp / Phụ đề nhỏ</b>
-                  <input
+                  <input aria-label="VD: Lớp 12 (2K9) · Cập nhật liên tục"
                     value={editingCourse.grade ?? ""}
                     onChange={(e) => setEditingCourse({ ...editingCourse, grade: e.target.value })}
                     placeholder="VD: Lớp 12 (2K9) · Cập nhật liên tục"
@@ -350,7 +350,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Nhãn Huy hiệu (Badge góc trên thẻ)</b>
-                  <input
+                  <input aria-label="VD: TRƯỜNG & SỞ 2026–2027"
                     value={editingCourse.badgeText ?? ""}
                     onChange={(e) => setEditingCourse({ ...editingCourse, badgeText: e.target.value })}
                     placeholder="VD: TRƯỜNG & SỞ 2026–2027"
@@ -358,7 +358,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Giá bán thực thu (VNĐ) *</b>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     value={editingCourse.priceVnd ?? 199000}
                     onChange={(e) => setEditingCourse({ ...editingCourse, priceVnd: Number(e.target.value) })}
@@ -366,7 +366,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Giá gốc gạch ngang (VNĐ — 0 nếu tắt)</b>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     value={editingCourse.listPriceVnd ?? 0}
                     onChange={(e) => setEditingCourse({ ...editingCourse, listPriceVnd: Number(e.target.value) })}
@@ -374,7 +374,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Giá Đôi bạn 2 tài khoản (VNĐ — 0 nếu tắt)</b>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     value={editingCourse.duoPriceVnd ?? 0}
                     onChange={(e) => setEditingCourse({ ...editingCourse, duoPriceVnd: Number(e.target.value) })}
@@ -382,7 +382,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Thứ tự đứng trên kệ (1, 2, 3...)</b>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     value={editingCourse.storefrontOrder ?? 1}
                     onChange={(e) => setEditingCourse({ ...editingCourse, storefrontOrder: Number(e.target.value) })}
@@ -390,7 +390,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                   <b>Trạng thái mở bán</b>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={editingCourse.status ?? "published"}
                     onChange={(e) => setEditingCourse({ ...editingCourse, status: e.target.value })}
                   >
@@ -405,7 +405,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 >
                   <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                     <b>Giá Nâng cao +SBT (VNĐ)</b>
-                    <input
+                    <input aria-label="Nhập nội dung"
                       type="number"
                       value={editingCourse.advancedPriceVnd ?? 399000}
                       onChange={(e) => setEditingCourse({ ...editingCourse, advancedPriceVnd: Number(e.target.value) })}
@@ -413,7 +413,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   </label>
                   <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                     <b>Bù nâng cấp sớm (VNĐ)</b>
-                    <input
+                    <input aria-label="Nhập nội dung"
                       type="number"
                       value={editingCourse.earlyUpgradeDiffVnd ?? 150000}
                       onChange={(e) => setEditingCourse({ ...editingCourse, earlyUpgradeDiffVnd: Number(e.target.value) })}
@@ -421,7 +421,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   </label>
                   <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                     <b>Số ngày ưu đãi bù sớm</b>
-                    <input
+                    <input aria-label="Nhập nội dung"
                       type="number"
                       value={editingCourse.earlyUpgradeDays ?? 14}
                       onChange={(e) => setEditingCourse({ ...editingCourse, earlyUpgradeDays: Number(e.target.value) })}
@@ -429,7 +429,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   </label>
                   <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                     <b>Bù nâng cấp sau hạn (VNĐ)</b>
-                    <input
+                    <input aria-label="Nhập nội dung"
                       type="number"
                       value={editingCourse.lateUpgradeDiffVnd ?? 179000}
                       onChange={(e) => setEditingCourse({ ...editingCourse, lateUpgradeDiffVnd: Number(e.target.value) })}
@@ -438,7 +438,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </div>) : null}
               <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                 <b>Dòng &quot;🎯 Dành cho ai&quot; trên thẻ Mặt tiền</b>
-                <input
+                <input aria-label="VD: Học sinh 2K9 muốn cọ xát đề thi thử mới nhất của các Trường Chuyên & Sở GD&ĐT cả nước."
                   value={editingCourse.audienceText ?? ""}
                   onChange={(e) => setEditingCourse({ ...editingCourse, audienceText: e.target.value })}
                   placeholder="VD: Học sinh 2K9 muốn cọ xát đề thi thử mới nhất của các Trường Chuyên & Sở GD&ĐT cả nước."
@@ -446,7 +446,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
                 <b>Mô tả quyền lợi hiển thị trên thẻ</b>
-                <textarea
+                <textarea aria-label="Nhập nội dung"
                   rows={3}
                   value={editingCourse.description ?? ""}
                   onChange={(e) => setEditingCourse({ ...editingCourse, description: e.target.value })}
@@ -558,10 +558,10 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         >
           <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 14, flex: 1 }}>
             <b style={{ color: "#064e3b" }}>🎛️ Khóa học đang chỉnh sửa (1 cửa duy nhất — Bài học · Video · Đề thi):</b>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={selected2TierId || selectedPackId || (bootQuery.data?.courses?.[0]?.id ?? 0)}
               onChange={(e) => { const cid = Number(e.target.value); setSelected2TierId(cid); setSelectedPackId(cid); setActiveDrawerExam(null); }}
-              style={{ minWidth: 320, fontWeight: 800, padding: "8px 12px", borderRadius: 10 }}
+              style={{ minWidth: 320, maxWidth: "100%" as const, fontWeight: 800, padding: "8px 12px", borderRadius: 10 }}
             >
               {[...(bootQuery.data?.courses ?? [])] .filter((c) => Number(c.priceVnd ?? 0) > 0 || c.productKind === "tripwire_pack") .sort((a, b) => {
                   const aTw = a.productKind === "tripwire_pack" ? 1 : 0; const bTw = b.productKind === "tripwire_pack" ? 1 : 0;
@@ -600,37 +600,37 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 📥 Nạp Đề LaTeX Chuẩn ex_test Thuần Thuật Toán (Không Cần Bất Kỳ API Key AI Nào!)
               </strong>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
-                <input
+                <input aria-label="Tên đề thi (VD: Đề Thi Thử Sở Hà Nội Lần 1) *"
                   value={texTitle}
                   onChange={(e) => setTexTitle(e.target.value)}
                   placeholder="Tên đề thi (VD: Đề Thi Thử Sở Hà Nội Lần 1) *"
                 />
-                <input
+                <input aria-label="Trường / Sở (tùy chọn)"
                   value={texSchool}
                   onChange={(e) => setTexSchool(e.target.value)}
                   placeholder="Trường / Sở (tùy chọn)"
                 />
-                <input
+                <input aria-label="Tỉnh / Thành phố (tùy chọn)"
                   value={texProvince}
                   onChange={(e) => setTexProvince(e.target.value)}
                   placeholder="Tỉnh / Thành phố (tùy chọn)"
                 />
-                <input
+                <input aria-label="Kỳ thi (VD: Thi thử THPT)"
                   value={texExamType}
                   onChange={(e) => setTexExamType(e.target.value)}
                   placeholder="Kỳ thi (VD: Thi thử THPT)"
                 />
-                <select value={texGrade} onChange={(e) => setTexGrade(e.target.value)}>
+                <select aria-label="Chọn tùy chọn" value={texGrade} onChange={(e) => setTexGrade(e.target.value)}>
                   <option value="12">Khối 12</option>
                   <option value="11">Khối 11</option>
                   <option value="10">Khối 10</option>
                 </select>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
                   <b>Chọn tệp .tex:</b>
-                  <input type="file" accept=".tex,text/plain" onChange={onReadTexFile} />
+                  <input aria-label="Nhập nội dung" type="file" accept=".tex,text/plain" onChange={onReadTexFile} />
                 </label>
               </div>
-              <textarea
+              <textarea aria-label="Hoặc dán trực tiếp nội dung file .tex chứa các khối \begin{ex} ... \end{ex} vào đây..."
                 rows={6}
                 value={texRawContent}
                 onChange={(e) => setTexRawContent(e.target.value)}
@@ -688,7 +688,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                       <div style={{ fontWeight: 800, fontSize: 14, marginTop: 3 }}>{s.resolvedTitle}</div>
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                      <select
+                      <select aria-label="Chọn tùy chọn"
                         value={s.formulaGateMode}
                         onChange={async (e) => { await cmsFetch("update-slot", { slotItemId: s.slotItemId, formulaGateMode: e.target.value });
                           toast.success("Đã đổi chế độ nhắc công thức!"); await refreshAll(); }}
@@ -775,7 +775,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
                     <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
                       <b>Dạng câu hỏi</b>
-                      <select
+                      <select aria-label="Chọn tùy chọn"
                         value={qForm.questionType}
                         onChange={(e) => setQForm({ ...qForm, questionType: e.target.value })}
                       >
@@ -786,7 +786,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                     </label>
                     <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
                       <b>Đáp án đúng (VD: A, C, ĐSĐS hoặc 12,5)</b>
-                      <input
+                      <input aria-label="Nhập nội dung"
                         value={qForm.answerTex}
                         onChange={(e) => setQForm({ ...qForm, answerTex: e.target.value })}
                       />
@@ -794,7 +794,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   </div>
                   <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
                     <b>Đề bài (hỗ trợ đầy đủ công thức LaTeX $...$)</b>
-                    <textarea
+                    <textarea aria-label="Nhập nội dung"
                       rows={3}
                       value={qForm.promptTex}
                       onChange={(e) => setQForm({ ...qForm, promptTex: e.target.value })}
@@ -805,7 +805,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                       {(["A / Ý a)", "B / Ý b)", "C / Ý c)", "D / Ý d)"] as const).map((lbl, idx) => (
                         <label key={lbl} style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 12 }}>
                           <b>{lbl}</b>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={qForm.options[idx] ?? ""}
                             onChange={(e) => { const next: [string, string, string, string] = [...qForm.options] as [string, string, string, string,];
                               next[idx] = e.target.value; setQForm({ ...qForm, options: next }); }}
@@ -814,7 +814,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                     </div>) : null}
                   <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
                     <b>Lời giải chi tiết (LaTeX)</b>
-                    <textarea
+                    <textarea aria-label="Nhập nội dung"
                       rows={3}
                       value={qForm.explanationTex}
                       onChange={(e) => setQForm({ ...qForm, explanationTex: e.target.value })}
@@ -871,12 +871,12 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                         </div>
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr auto", gap: 6 }}>
-                        <input
+                        <input aria-label="Tiêu đề video"
                           value={draft.title}
                           onChange={(e) => setVideoDraftByPos({ ...videoDraftByPos, [q.position]: { ...draft, title: e.target.value }, }) }
                           placeholder="Tiêu đề video"
                         />
-                        <input
+                        <input aria-label="Dán link Google Drive video hoặc đường dẫn MP4 (xóa trắng để gỡ)"
                           value={draft.url}
                           onChange={(e) => setVideoDraftByPos({ ...videoDraftByPos, [q.position]: { ...draft, url: e.target.value }, }) }
                           placeholder="Dán link Google Drive video hoặc đường dẫn MP4 (xóa trắng để gỡ)"
@@ -900,12 +900,12 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
           <div style={{ padding: 14, borderRadius: 14, border: "1px solid rgba(148,163,184,0.32)", background: "var(--surface, #fff)" }}>
             <h4 style={{ margin: "0 0 10px" }}>+ Tìm &amp; Tích Chọn Gắn Đề Có Sẵn Trong Kho Vào Gói Đang Chọn</h4>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, marginBottom: 10 }}>
-              <input
+              <input aria-label="Tìm tên trường, sở, tên đề, khối lớp..."
                 value={examSearch}
                 onChange={(e) => setExamSearch(e.target.value)}
                 placeholder="Tìm tên trường, sở, tên đề, khối lớp..."
               />
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={examSourceFilter}
                 onChange={(e) => setExamSourceFilter(e.target.value as "all" | "library" | "generated")}
               >
@@ -913,17 +913,17 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 <option value="library">Thư viện đề đã nhập</option>
                 <option value="generated">Đề sinh từ Ma trận</option>
               </select>
-              <select value={attachRole} onChange={(e) => setAttachRole(e.target.value as "original" | "twin")}>
+              <select aria-label="Chọn tùy chọn" value={attachRole} onChange={(e) => setAttachRole(e.target.value as "original" | "twin")}>
                 <option value="original">Gắn làm: Đề gốc chính thức</option>
                 <option value="twin">Gắn làm: Đề đổi số Twin</option>
               </select>
-              <input
+              <input aria-label="Thời gian (phút, VD: 90)"
                 type="number"
                 value={attachDuration}
                 onChange={(e) => setAttachDuration(e.target.value)}
                 placeholder="Thời gian (phút, VD: 90)"
               />
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={attachGate}
                 onChange={(e) => setAttachGate(e.target.value as "recommended" | "off" | "required")}
               >
@@ -965,7 +965,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               {filteredAvailableExams.slice(0, 120).map((ex) => { const k = `${ex.sourceKind}:${ex.examId}`; const checked = Boolean(pickedExamKeys[k]);
                 return (<label
                     key={k}
-                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 10px", borderRadius: 10,
+                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10, padding: "8px 10px", borderRadius: 10,
                       border: "1px solid rgba(148,163,184,0.22)", background: checked ? "rgba(37,99,235,0.08)" : "transparent", cursor: "pointer",
                       fontSize: 12.5, }}
                   >
@@ -1002,7 +1002,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
       { }
       {(tab === "courses" || tab === "bundles") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <h4 style={{ margin: 0 }}>Danh sách các Gói Combo Lộ Trình Tiết Kiệm</h4>
             <button
               type="button"
@@ -1022,35 +1022,35 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 {editingBundle.bundleId ? `✏️ Sửa Gói Combo #${editingBundle.bundleId}` : "✨ Tạo Gói Combo Mới"}
               </strong>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-                <input
+                <input aria-label="Tên gói Combo *"
                   value={editingBundle.title}
                   onChange={(e) => setEditingBundle({ ...editingBundle, title: e.target.value })}
                   placeholder="Tên gói Combo *"
                 />
-                <input
+                <input aria-label="Nhãn huy hiệu (VD: TIẾT KIỆM 99.000Đ)"
                   value={editingBundle.badgeText}
                   onChange={(e) => setEditingBundle({ ...editingBundle, badgeText: e.target.value })}
                   placeholder="Nhãn huy hiệu (VD: TIẾT KIỆM 99.000Đ)"
                 />
-                <input
+                <input aria-label="Giá bán Combo (VNĐ)"
                   type="number"
                   value={editingBundle.priceVnd}
                   onChange={(e) => setEditingBundle({ ...editingBundle, priceVnd: Number(e.target.value) })}
                   placeholder="Giá bán Combo (VNĐ)"
                 />
-                <input
+                <input aria-label="Tổng giá lẻ gạch ngang (VNĐ)"
                   type="number"
                   value={editingBundle.listPriceVnd}
                   onChange={(e) => setEditingBundle({ ...editingBundle, listPriceVnd: Number(e.target.value) })}
                   placeholder="Tổng giá lẻ gạch ngang (VNĐ)"
                 />
-                <input
+                <input aria-label="Số ngày tặng Plus (VD: 120)"
                   type="number"
                   value={editingBundle.grantPlusDays}
                   onChange={(e) => setEditingBundle({ ...editingBundle, grantPlusDays: Number(e.target.value) })}
                   placeholder="Số ngày tặng Plus (VD: 120)"
                 />
-                <select
+                <select aria-label="Chọn tùy chọn"
                   value={editingBundle.status}
                   onChange={(e) => setEditingBundle({ ...editingBundle, status: e.target.value })}
                 >
@@ -1058,7 +1058,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   <option value="draft">Ẩn về Nháp</option>
                 </select>
               </div>
-              <textarea
+              <textarea aria-label="Mô tả ngắn gói Combo"
                 rows={2}
                 value={editingBundle.subtitle}
                 onChange={(e) => setEditingBundle({ ...editingBundle, subtitle: e.target.value })}
@@ -1087,7 +1087,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                           #{c.id} · <b>{c.title}</b> ({fmtVnd(c.priceVnd)})
                         </span>
                       </label>
-                      {pickedTier ? (<select
+                      {pickedTier ? (<select aria-label="Chọn tùy chọn"
                           value={pickedTier}
                           onChange={(e) => setEditingBundle({ ...editingBundle, selectedCourses: { ...editingBundle.selectedCourses,
                                 [c.id]: e.target.value as "basic" | "advanced", }, }) }
@@ -1159,7 +1159,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
       {tab === "storefront_text" && !bootQuery.isPending && !bootQuery.isError && !uiDraft ? (<div
           role="status"
           style={{ padding: 20, borderRadius: 14, border: "1px solid rgba(148,163,184,0.35)", background: "var(--surface, #fff)", display: "flex",
-            alignItems: "center", justifyContent: "space-between", gap: 12, }}
+            alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 12, }}
         >
           <span>Đang chuẩn bị dữ liệu cấu hình mặt tiền…</span>
           <button type="button" className="secondary" onClick={() => void bootQuery.refetch()}>
@@ -1202,7 +1202,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               />
               <span>Bật thanh thông báo nổi trên cùng Mặt tiền (Announcement Banner)</span>
             </label>
-            <input
+            <input aria-label="Nội dung thông báo mùa thi / mã ưu đãi..."
               value={uiDraft.announcementText}
               onChange={(e) => setUiDraft({ ...uiDraft, announcementText: e.target.value })}
               placeholder="Nội dung thông báo mùa thi / mã ưu đãi..."
@@ -1211,17 +1211,17 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
           { }
           <div style={{ display: "grid", gap: 8 }}>
             <strong style={{ fontSize: 13.5 }}>Khối Hero Đầu Trang Chủ &amp; 4 Ô Con Số Thống Kê</strong>
-            <input
+            <input aria-label="Dòng huy hiệu nhỏ phía trên tiêu đề Hero"
               value={uiDraft.heroBadge}
               onChange={(e) => setUiDraft({ ...uiDraft, heroBadge: e.target.value })}
               placeholder="Dòng huy hiệu nhỏ phía trên tiêu đề Hero"
             />
-            <input
+            <input aria-label="Tiêu đề lớn Hero"
               value={uiDraft.heroTitle}
               onChange={(e) => setUiDraft({ ...uiDraft, heroTitle: e.target.value })}
               placeholder="Tiêu đề lớn Hero"
             />
-            <textarea
+            <textarea aria-label="Đoạn mô tả dưới tiêu đề Hero"
               rows={2}
               value={uiDraft.heroSubtitle}
               onChange={(e) => setUiDraft({ ...uiDraft, heroSubtitle: e.target.value })}
@@ -1229,31 +1229,31 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
             />
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
               <div style={{ display: "grid", gap: 4 }}>
-                <input value={uiDraft.stat1Num} onChange={(e) => setUiDraft({ ...uiDraft, stat1Num: e.target.value })} placeholder="Ô 1: Con số" />
-                <input value={uiDraft.stat1Label} onChange={(e) => setUiDraft({ ...uiDraft, stat1Label: e.target.value })} placeholder="Ô 1: Nhãn" />
+                <input aria-label="Ô 1: Con số" value={uiDraft.stat1Num} onChange={(e) => setUiDraft({ ...uiDraft, stat1Num: e.target.value })} placeholder="Ô 1: Con số" />
+                <input aria-label="Ô 1: Nhãn" value={uiDraft.stat1Label} onChange={(e) => setUiDraft({ ...uiDraft, stat1Label: e.target.value })} placeholder="Ô 1: Nhãn" />
               </div>
               <div style={{ display: "grid", gap: 4 }}>
-                <input value={uiDraft.stat2Num} onChange={(e) => setUiDraft({ ...uiDraft, stat2Num: e.target.value })} placeholder="Ô 2: Con số" />
-                <input value={uiDraft.stat2Label} onChange={(e) => setUiDraft({ ...uiDraft, stat2Label: e.target.value })} placeholder="Ô 2: Nhãn" />
+                <input aria-label="Ô 2: Con số" value={uiDraft.stat2Num} onChange={(e) => setUiDraft({ ...uiDraft, stat2Num: e.target.value })} placeholder="Ô 2: Con số" />
+                <input aria-label="Ô 2: Nhãn" value={uiDraft.stat2Label} onChange={(e) => setUiDraft({ ...uiDraft, stat2Label: e.target.value })} placeholder="Ô 2: Nhãn" />
               </div>
               <div style={{ display: "grid", gap: 4 }}>
-                <input value={uiDraft.stat3Num} onChange={(e) => setUiDraft({ ...uiDraft, stat3Num: e.target.value })} placeholder="Ô 3: Con số" />
-                <input value={uiDraft.stat3Label} onChange={(e) => setUiDraft({ ...uiDraft, stat3Label: e.target.value })} placeholder="Ô 3: Nhãn" />
+                <input aria-label="Ô 3: Con số" value={uiDraft.stat3Num} onChange={(e) => setUiDraft({ ...uiDraft, stat3Num: e.target.value })} placeholder="Ô 3: Con số" />
+                <input aria-label="Ô 3: Nhãn" value={uiDraft.stat3Label} onChange={(e) => setUiDraft({ ...uiDraft, stat3Label: e.target.value })} placeholder="Ô 3: Nhãn" />
               </div>
               <div style={{ display: "grid", gap: 4 }}>
-                <input value={uiDraft.stat4Num} onChange={(e) => setUiDraft({ ...uiDraft, stat4Num: e.target.value })} placeholder="Ô 4: Con số" />
-                <input value={uiDraft.stat4Label} onChange={(e) => setUiDraft({ ...uiDraft, stat4Label: e.target.value })} placeholder="Ô 4: Nhãn" />
+                <input aria-label="Ô 4: Con số" value={uiDraft.stat4Num} onChange={(e) => setUiDraft({ ...uiDraft, stat4Num: e.target.value })} placeholder="Ô 4: Con số" />
+                <input aria-label="Ô 4: Nhãn" value={uiDraft.stat4Label} onChange={(e) => setUiDraft({ ...uiDraft, stat4Label: e.target.value })} placeholder="Ô 4: Nhãn" />
               </div>
             </div>
           </div>
           <div style={{ display: "grid", gap: 8 }}>
             <strong style={{ fontSize: 13.5 }}>Tiêu Đề &amp; Mô Tả 3 Kệ Hàng Chính</strong>
-            <input value={uiDraft.examShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, examShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Luyện Đề" />
-            <textarea rows={2} value={uiDraft.examShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, examShelfDesc: e.target.value })} placeholder="Mô tả Kệ Luyện Đề" />
-            <input value={uiDraft.sgkShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, sgkShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Phòng Học 4 Bước" />
-            <textarea rows={2} value={uiDraft.sgkShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, sgkShelfDesc: e.target.value })} placeholder="Mô tả Kệ Phòng Học 4 Bước" />
-            <input value={uiDraft.comboShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, comboShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Combo" />
-            <textarea rows={2} value={uiDraft.comboShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, comboShelfDesc: e.target.value })} placeholder="Mô tả Kệ Combo" />
+            <input aria-label="Tiêu đề Kệ Luyện Đề" value={uiDraft.examShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, examShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Luyện Đề" />
+            <textarea aria-label="Mô tả Kệ Luyện Đề" rows={2} value={uiDraft.examShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, examShelfDesc: e.target.value })} placeholder="Mô tả Kệ Luyện Đề" />
+            <input aria-label="Tiêu đề Kệ Phòng Học 4 Bước" value={uiDraft.sgkShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, sgkShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Phòng Học 4 Bước" />
+            <textarea aria-label="Mô tả Kệ Phòng Học 4 Bước" rows={2} value={uiDraft.sgkShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, sgkShelfDesc: e.target.value })} placeholder="Mô tả Kệ Phòng Học 4 Bước" />
+            <input aria-label="Tiêu đề Kệ Combo" value={uiDraft.comboShelfTitle} onChange={(e) => setUiDraft({ ...uiDraft, comboShelfTitle: e.target.value })} placeholder="Tiêu đề Kệ Combo" />
+            <textarea aria-label="Mô tả Kệ Combo" rows={2} value={uiDraft.comboShelfDesc} onChange={(e) => setUiDraft({ ...uiDraft, comboShelfDesc: e.target.value })} placeholder="Mô tả Kệ Combo" />
           </div>
           { }
           <div
@@ -1266,12 +1266,12 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               Thầy có thể khai báo cặp cụm từ gốc → cụm từ hiển thị mới tại bảng cấu hình tập trung bên dưới (đã bỏ nút nổi sửa từng chữ trực tiếp để không che giao diện di động):
             </small>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
-              <input
+              <input aria-label="Chữ gốc đang hiển thị trên web..."
                 value={newReplaceFrom}
                 onChange={(e) => setNewReplaceFrom(e.target.value)}
                 placeholder="Chữ gốc đang hiển thị trên web..."
               />
-              <input
+              <input aria-label="Chữ mới thầy muốn đổi thành..."
                 value={newReplaceTo}
                 onChange={(e) => setNewReplaceTo(e.target.value)}
                 placeholder="Chữ mới thầy muốn đổi thành..."
@@ -1289,10 +1289,10 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 {Object.entries(uiDraft.customTextMap ?? {}).map(([origText, replacedText]) => (<div
                     key={origText}
                     style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "center", fontSize: 12.5, padding: "6px 10px",
-                      borderRadius: 8, background: "#ffffff", border: "1px solid #cbd5e1", }}
+                      borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #cbd5e1", }}
                   >
                     <span style={{ color: "#64748b", overflow: "hidden", textOverflow: "ellipsis" }}>{origText}</span>
-                    <input
+                    <input aria-label="Nhập nội dung"
                       value={replacedText}
                       onChange={(e) => setUiDraft({ ...uiDraft, customTextMap: { ...(uiDraft.customTextMap ?? {}), [origText]: e.target.value }, }) }
                     />
@@ -1312,7 +1312,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
           <div style={{ padding: 14, borderRadius: 14, border: "1px solid #cbd5e1", display: "grid", gap: 8 }}>
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
               <strong style={{ fontSize: 14 }}>📜 Soạn thảo / Ghi đè nội dung 5 trang Chính sách (/chinh-sach/*)</strong>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={activePolicySlug}
                 onChange={(e) => setActivePolicySlug(e.target.value)}
                 style={{ fontWeight: 700, fontSize: 12.5 }}
@@ -1322,7 +1322,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                   </option>))}
               </select>
             </div>
-            <textarea
+            <textarea aria-label="Để trống nếu dùng bản chuẩn mặc định của hệ thống; hoặc gõ/dán toàn văn nội dung chính sác"
               rows={6}
               value={uiDraft.policyOverrides?.[activePolicySlug] ?? ""}
               onChange={(e) => setUiDraft({ ...uiDraft, policyOverrides: { ...(uiDraft.policyOverrides ?? {}), [activePolicySlug]: e.target.value, }, }) }
@@ -1334,7 +1334,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
             <summary style={{ cursor: "pointer", fontWeight: 800 }}>
               🎨 Tùy chỉnh CSS giao diện nâng cao (đổi cỡ chữ, màu sắc hoặc ẩn bất kỳ thành phần nào)
             </summary>
-            <textarea
+            <textarea aria-label="/* VD: .site-footer { font-size: 15px; } */"
               rows={4}
               value={uiDraft.customCss ?? ""}
               onChange={(e) => setUiDraft({ ...uiDraft, customCss: e.target.value })}
@@ -1355,7 +1355,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         </div>) : null}
       { }
       {tab === "library" ? (
-        <div style={{ padding: 18, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "#f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+        <div style={{ padding: 18, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <div>
             <b>Thư viện đề thi đã được gộp thống nhất về mục “Đề thi → Thư viện đề”</b>
             <div style={{ fontSize: 13, color: "#475569" }}>Quản lý tập trung tại một nơi duy nhất với đầy đủ bộ lọc tách riêng TN THPT · V-ACT · H-SCA · Digital SAT.</div>
@@ -1368,7 +1368,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
       {(tab === "orders" || tab === "payment_sepay") && !bootQuery.isPending && !bootQuery.isError ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <AdminTab8RosterAndErrorInboxV4 courses={(bootQuery.data?.courses ?? []).map((c) => ({ id: c.id, title: c.title, priceVnd: c.priceVnd }))} />
-          <details open={tab === "payment_sepay"} style={{ border: "1.5px solid #93c5fd", borderRadius: 16, padding: 14, background: "#ffffff" }}>
+          <details open={tab === "payment_sepay"} style={{ border: "1.5px solid #93c5fd", borderRadius: 16, padding: 14, background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}>
             <summary style={{ cursor: "pointer", fontWeight: 900, fontSize: 14.5, color: "#1e40af" }}>
               💳 Bảng điều khiển Đèn LED SePay · Trang QR /thanh-toan &amp; Đối soát Gmail tự động
             </summary>
@@ -1384,18 +1384,18 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               ⚡ Cấp Quyền Mở Khóa Gói Đề / Khóa Học / Combo Trực Tiếp Cho Học Sinh (Theo Email)
             </h4>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
-              <input
+              <input aria-label="Email học sinh (VD: em@gmail.com) *"
                 type="email"
                 value={grantEmail}
                 onChange={(e) => setGrantEmail(e.target.value)}
                 placeholder="Email học sinh (VD: em@gmail.com) *"
               />
-              <input
+              <input aria-label="Họ tên học sinh (tùy chọn)"
                 value={grantName}
                 onChange={(e) => setGrantName(e.target.value)}
                 placeholder="Họ tên học sinh (tùy chọn)"
               />
-              <select value={grantTarget} onChange={(e) => setGrantTarget(e.target.value)}>
+              <select aria-label="Chọn tùy chọn" value={grantTarget} onChange={(e) => setGrantTarget(e.target.value)}>
                 <optgroup label="Gói Luyện Đề & Khóa Học">
                   {(bootQuery.data?.courses ?? []).map((c) => (<option key={`c-${c.id}`} value={`course:${c.id}`}>
                       Gói #{c.id}: {c.title}
@@ -1407,7 +1407,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                     </option>))}
                 </optgroup>
               </select>
-              <select value={grantTier} onChange={(e) => setGrantTier(e.target.value as "advanced" | "basic")}>
+              <select aria-label="Chọn tùy chọn" value={grantTier} onChange={(e) => setGrantTier(e.target.value as "advanced" | "basic")}>
                 <option value="advanced">Mở trọn gói Nâng cao (+SBT / Trọn bộ đề)</option>
                 <option value="basic">Mở tầng Cơ bản SGK</option>
               </select>
@@ -1426,7 +1426,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
               </button>
             </div>
             {lastIssuedCodeMsg ? (
-              <div style={{ padding: "8px 12px", borderRadius: 10, background: "#ecfdf5", color: "#047857", fontSize: 12.5, fontWeight: 700 }}>
+              <div style={{ padding: "8px 12px", borderRadius: 10, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", color: "#047857", fontSize: 12.5, fontWeight: 700 }}>
                 ✓ {lastIssuedCodeMsg}
               </div>) : null}
             {(bootQuery.data?.recentEnrollments.length ?? 0) > 0 ? (<details style={{ marginTop: 4 }}>
@@ -1460,17 +1460,17 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
           <div style={{ padding: 16, borderRadius: 14, border: "1px solid rgba(148,163,184,0.3)" }}>
             <h4 style={{ margin: "0 0 10px" }}>🎟️ Tạo &amp; Quản Lý Mã Giảm Giá (Voucher)</h4>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
-              <input
+              <input aria-label="Mã (VD: THAYDONG10)"
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
                 placeholder="Mã (VD: THAYDONG10)"
               />
-              <input
+              <input aria-label="Mô tả ngắn"
                 value={promoLabel}
                 onChange={(e) => setPromoLabel(e.target.value)}
                 placeholder="Mô tả ngắn"
               />
-              <input
+              <input aria-label="% giảm (VD: 10)"
                 type="number"
                 value={promoPct}
                 onChange={(e) => setPromoPct(e.target.value)}
@@ -1518,7 +1518,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 </button>) : null}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, marginTop: 10 }}>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={broadcastExam}
                 onChange={(e) => setBroadcastExam(e.target.value as "hsca" | "vact" | "sat" | "tot_nghiep")}
               >
@@ -1527,12 +1527,12 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                 <option value="sat">Tệp theo dõi Digital SAT</option>
                 <option value="tot_nghiep">Tệp theo dõi Tốt nghiệp THPT</option>
               </select>
-              <input
+              <input aria-label="Tiêu đề thông báo"
                 value={broadcastHeadline}
                 onChange={(e) => setBroadcastHeadline(e.target.value)}
                 placeholder="Tiêu đề thông báo"
               />
-              <input
+              <input aria-label="Nội dung ngắn gửi học sinh"
                 value={broadcastBody}
                 onChange={(e) => setBroadcastBody(e.target.value)}
                 placeholder="Nội dung ngắn gửi học sinh"
@@ -1567,7 +1567,7 @@ export function OwnerStudioModalDialogV35({ open, onClose, }: { open: boolean; o
       style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(15,23,42,0.68)", backdropFilter: "blur(4px)", padding: "16px 12px",
         overflowY: "auto", display: "flex", alignItems: "flex-start", justifyContent: "center", }}
     >
-      <div
+      <div role="button" tabIndex={0}
         onClick={(e) => e.stopPropagation()}
         style={{ margin: "auto", width: "min(1120px, 100%)", background: "var(--surface, #ffffff)", color: "var(--text, #0f172a)", borderRadius: 22,
           padding: 20, boxShadow: "0 25px 65px rgba(15,23,42,0.4)", }}

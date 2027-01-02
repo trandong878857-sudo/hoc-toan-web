@@ -1,3 +1,4 @@
+import { pauseAllActiveWebMediaV606, setWebMediaOverlayLockV606 } from "./mediaPlaybackMutexV606";
 import { fetchWithTimeoutV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { AdaptiveCourseGrowthBannerV5, CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents";
 import { PinchZoomVideoBox } from "./PinchZoomVideoBox"; import { openCasioDrawer } from "./CasioDrawer";
@@ -88,12 +89,37 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
   const [twinFeedbackMap, setTwinFeedbackMap] = useState<Record<number, any>>({}); const selectStep = (nextStep: 1 | 2 | 3 | 4) => {
     desiredStepAfterFetchRef.current = null; setActiveStep(nextStep); }; const MathOut = (tex: string | null | undefined) => { const clean = String(tex ?? "");
     if (!clean) return null; return renderMath ? renderMath(clean) : <FallbackMathRenderer tex={clean} />; }; useEffect(() => {
-    if (typeof window === "undefined") return; const mq = window.matchMedia("(min-width: 1024px)"); const onResizeMq = (ev: MediaQueryListEvent) => {
+    if (typeof window === "undefined") return; const mq = window.matchMedia("screen and (min-width: 700px) and (max-width: 4096px)"); const onResizeMq = (ev: MediaQueryListEvent) => {
       setSidebarOpen(ev.matches); }; if (typeof mq.addEventListener === "function") { mq.addEventListener("change", onResizeMq);
       return () => mq.removeEventListener("change", onResizeMq); }
     return undefined; }, []); useEffect(() => { if (typeof window === "undefined") return; const onTwChanged = () => { loadedKeyRef.current = "";
       setActiveLessonId(undefined); setTripwireTargetNonceV51((n) => n + 1); }; window.addEventListener("ht-tripwire-target-changed", onTwChanged);
     return () => window.removeEventListener("ht-tripwire-target-changed", onTwChanged); }, []); useEffect(() => {
+    const anyOverlayBlockingVideo = Boolean(diagModalOpenV5 || controlDrawerOpen || formulaDrawerOpen || onePageSheetModalOpenV51 || activeStep !== 1);
+    setWebMediaOverlayLockV606("focus-room-overlay", Boolean(diagModalOpenV5));
+    if (anyOverlayBlockingVideo) {
+      try { videoElRef.current?.pause(); } catch (_e) { recordHandledCatchV605(_e); }
+      if (diagModalOpenV5) pauseAllActiveWebMediaV606(null);
+    }
+    return () => setWebMediaOverlayLockV606("focus-room-overlay", false);
+  }, [diagModalOpenV5, controlDrawerOpen, formulaDrawerOpen, onePageSheetModalOpenV51, activeStep]);
+  useEffect(() => {
+    const onUnwind = () => {
+      if (diagModalOpenV5) { setDiagModalOpenV5(false); return; }
+      if (formulaDrawerOpen) { setFormulaDrawerOpen(false); return; }
+      if (controlDrawerOpen) { setControlDrawerOpen(false); return; }
+      if (onePageSheetModalOpenV51) { setOnePageSheetModalOpenV51(false); return; }
+      onExitFocusMode?.();
+    };
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onUnwind(); };
+    window.addEventListener("ht-unwind-focus-overlay", onUnwind);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("ht-unwind-focus-overlay", onUnwind);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [diagModalOpenV5, formulaDrawerOpen, controlDrawerOpen, onePageSheetModalOpenV51, onExitFocusMode]);
+  useEffect(() => {
     if (initialLessonId && Number(initialLessonId) !== activeLessonId) { setActiveLessonId(Number(initialLessonId)); } }, [initialLessonId]);
   const fetchRoom = async (opts?: { keepStep?: boolean; targetLessonId?: number; targetTier?: LessonTier }) => { const reqSeq = ++requestSeqRef.current;
     const reqLessonId = opts?.targetLessonId ?? activeLessonId; const reqTier = opts?.targetTier ?? tier; setLoading(true); setErrorMsg(""); try {
@@ -207,11 +233,11 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
         window.dispatchEvent(new CustomEvent("ht-open-quick-ask", { detail: payload })); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }; if (loading && !room) { return (
       <div className="lsp-root lsp-focus-mode-v4" role="status" aria-live="polite">
         {onExitFocusMode ? (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", borderRadius: 12, background: "#0f241d", color: "#f8fafc" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10, padding: "8px 12px", borderRadius: 12, background: "#0f241d", color: "#f8fafc" }}>
             <button
               type="button"
               onClick={onExitFocusMode}
-              style={{ height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(255,255,255,0.22)", background: "rgba(255,255,255,0.12)", color: "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer" }}
+              style={{ height: 44, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(255,255,255,0.22)", background: "rgba(255,255,255,0.12)", color: "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer" }}
             >
               ← Quay lại Sảnh Trên lớp
             </button>
@@ -273,7 +299,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
         {ex.sharedStemTex ? (<div className="lsp-callout" style={{ background: "var(--lsp-surface-alt)" }}>
             {MathOut(ex.sharedStemTex)}
           </div>) : null}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "flex-start", gap: 10 }}>
           <div style={{ fontSize: "0.98rem", lineHeight: 1.65, flex: 1 }}>{MathOut(ex.promptTex)}</div>
           <QuestionReportIssueButtonV4
             courseId={courseId}
@@ -331,7 +357,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           </div>)}
         { }
         {qType === "short_answer" && (<div className="lsp-short-wrap">
-            <input
+            <input aria-label="Nhập đáp số (VD: -0,375 hoặc 1403)"
               type="text"
               inputMode="decimal"
               className="lsp-short-input"
@@ -353,7 +379,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           </div>)}
         { }
         {qType === "essay" && (<div style={{ display: "grid", gap: 10 }}>
-            <input
+            <input aria-label="Đáp số cuối cùng trên giấy nháp (nếu là bài tính toán)"
               type="text"
               className="lsp-short-input"
               placeholder="Đáp số cuối cùng trên giấy nháp (nếu là bài tính toán)"
@@ -563,6 +589,48 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           onSetVideoSpeed={(spd) => { setActiveStep(1); handleChangeSpeed(spd); }}
           onRefreshRoom={() => void fetchRoom({ keepStep: true })}
         />) : null}
+      <div
+        className="v6-persona-flex-bar"
+        role="toolbar"
+        aria-label="Chọn chế độ học linh hoạt theo năng lực"
+        style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 12px", marginBottom: 8, borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid var(--v6-border, rgb(203, 213, 225))" }}
+      >
+        <span style={{ fontSize: 12.5, fontWeight: 800, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
+          🎛️ Lộ trình linh hoạt theo mục tiêu của em:
+        </span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <button
+            type="button"
+            onClick={() => { setTier("sgk"); setActiveStep(1); }}
+            style={{ minHeight: 44, padding: "0 12px", borderRadius: 999, border: "1px solid var(--v6-border, rgb(203, 213, 225))", background: tier === "sgk" && activeStep <= 2 ? "#0b6b4f" : "var(--v6-bg-surface, rgb(255, 255, 255))", color: tier === "sgk" && activeStep <= 2 ? "#ffffff" : "var(--v6-text-primary, rgb(15, 23, 42))", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
+          >
+            🌱 Mất gốc · Học chắc từ Video &amp; Công thức
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTier("sgk"); setActiveStep(3); }}
+            style={{ minHeight: 44, padding: "0 12px", borderRadius: 999, border: "1px solid var(--v6-border, rgb(203, 213, 225))", background: tier === "sgk" && activeStep === 3 ? "#0b6b4f" : "var(--v6-bg-surface, rgb(255, 255, 255))", color: tier === "sgk" && activeStep === 3 ? "#ffffff" : "var(--v6-text-primary, rgb(15, 23, 42))", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
+          >
+            📘 Trung bình-Khá · Luyện chuẩn SGK
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTier("sbt"); setActiveStep(3); }}
+            style={{ minHeight: 44, padding: "0 12px", borderRadius: 999, border: "1px solid var(--v6-border, rgb(203, 213, 225))", background: tier === "sbt" ? "#0b6b4f" : "var(--v6-bg-surface, rgb(255, 255, 255))", color: tier === "sbt" ? "#ffffff" : "var(--v6-text-primary, rgb(15, 23, 42))", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
+          >
+            🚀 Khá giỏi 8.5–10đ · Vượt trạm Vận dụng cao
+          </button>
+          {onOpenExamSlotsView ? (
+            <button
+              type="button"
+              onClick={onOpenExamSlotsView}
+              style={{ minHeight: 44, padding: "0 12px", borderRadius: 999, border: "1px solid rgba(16,185,129,0.45)", background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", color: "#065f46", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
+            >
+              ⚡ Chỉ giải đề thực chiến
+            </button>
+          ) : null}
+        </div>
+      </div>
       <CourseDiagnosticModalV5
         open={diagModalOpenV5}
         courseId={Number(room?.effectiveCourseId ?? courseId ?? 0)}
@@ -611,7 +679,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
         <div className="lsp-stage">
           {room?.redirectedFromTripwire ? (<div
               style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, padding: "5px 10px", marginBottom: 6,
-                borderRadius: 10, background: "#eff6ff", border: "1px solid #bfdbfe", fontSize: 11.5, }}
+                borderRadius: 10, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #bfdbfe", fontSize: 11.5, }}
               aria-label="Chọn 1 trong 7 khóa học của Vé 7 ngày"
             >
               <strong style={{ color: "#1e40af" }}>🎫 Vé 7 ngày (chọn 1/7 khóa đồng bộ Lý thuyết &amp; Bộ đề):</strong>
@@ -692,10 +760,14 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           { }
           {activeStep === 1 && (<section className="lsp-card" data-step-panel="1" aria-label="Bước 1: Video bài giảng phân cảnh và Phiếu PDF 1 trang">
               <div className="lsp-video-frame" ref={videoContainerRef}>
-                {embedVideo ? (embedVideo.kind === "iframe" ? (<iframe
+                {diagModalOpenV5 ? (
+                  <div style={{ minHeight: 220, display: "flex", alignItems: "center", justifyContent: "center", padding: 20, textAlign: "center", color: "#e2e8f0", background: "#0f172a", borderRadius: 12, fontWeight: 700 }}>
+                    🔇 Video bài giảng đang tạm khóa âm thanh để em tập trung hoàn thành Bài Đánh giá đầu vào.
+                  </div>
+                ) : embedVideo ? (embedVideo.kind === "iframe" ? (<iframe
                       src={embedVideo.url}
                       title={meta?.title}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
                     />) : (<PinchZoomVideoBox style={{ width: "100%", height: "100%" }}>
                       <video
@@ -773,7 +845,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                     {([0.75, 1, 1.25, 1.5, 2] as const).map((spd) => (
                       <button key={spd} type="button" onClick={() => handleChangeSpeed(spd)} style={{ padding: "2px 7px", borderRadius: 999, fontSize: 11, fontWeight: 800, border: playbackRate === spd ? "1.5px solid #0b6b4f" : "1px solid #cbd5e1", background: playbackRate === spd ? "#ecfdf5" : "#fff", color: playbackRate === spd ? "#065f46" : "#475569", cursor: "pointer" }}>{spd}x</button>
                     ))}
-                    <button type="button" onClick={() => { const next = casioModel === "580" ? "880" : "580"; setCasioModel(next); openCasioDrawer({ model: next }); }} style={{ padding: "2px 8px", borderRadius: 999, fontSize: 11, fontWeight: 800, border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", cursor: "pointer" }} title="Đổi dòng máy Casio 580VN X / 880BTG">🖩 Casio {casioModel}</button>
+                    <button type="button" onClick={() => { const next = casioModel === "580" ? "880" : "580"; setCasioModel(next); openCasioDrawer({ model: next }); }} style={{ padding: "2px 8px", borderRadius: 999, fontSize: 11, fontWeight: 800, border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "var(--v6-text-primary, rgb(15, 23, 42))", cursor: "pointer" }} title="Đổi dòng máy Casio 580VN X / 880BTG">🖩 Casio {casioModel}</button>
                   </div>
                 </div>)}
               { }
@@ -815,7 +887,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                       Bấm để mở ngay trang A4 tổng hợp định lý, công thức &amp; in ra giấy / lưu PDF đối chiếu khi làm bài.
                     </span>
                   </div>
-                  <div className="lsp-toolbar" onClick={(e) => e.stopPropagation()}>
+                  <div role="button" tabIndex={0} className="lsp-toolbar" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       className="primary"
@@ -905,7 +977,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                             </div>) : null}
                         </div>) : null}
                     </div>); }))}
-              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between", flexWrap: "wrap" as const }}>
                 <button type="button" className="secondary" onClick={() => selectStep(1)}>
                   ← Quay lại Video & Phiếu PDF
                 </button>
@@ -939,7 +1011,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                     <div
                       role="group"
                       aria-label="Chọn Mức 1 Cơ bản hoặc Mức 2 Thực chiến"
-                      style={{ display: "inline-flex", gap: 4, padding: 3, borderRadius: 10, background: "#f1f5f9", border: "1px solid #cbd5e1", }}
+                      style={{ display: "inline-flex", gap: 4, padding: 3, borderRadius: 10, background: "var(--v6-bg-muted, rgb(241, 245, 249))", border: "1px solid #cbd5e1", }}
                     >
                       <button
                         type="button"
@@ -1000,7 +1072,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                     >
                       {v4Data.activeBlueprint.dangList.map((d: any) => (<div
                           key={d.code}
-                          style={{ padding: "9px 12px", borderRadius: 11, background: "#f8fafc", border: "1px solid #cbd5e1", fontSize: 12.5, }}
+                          style={{ padding: "9px 12px", borderRadius: 11, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", fontSize: 12.5, }}
                         >
                           <strong style={{ color: "#0b6b4f", display: "block" }}>{MathOut(d.title)}</strong>
                           {d.focusNote ? <span style={{ color: "#475569" }}>{MathOut(d.focusNote)}</span> : null}
@@ -1066,7 +1138,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                   {renderInteractiveQuestionBody(activeExercise, exFeedbackMap[activeExercise.questionId])}
                   { }
                   {twinMap[activeExercise.questionId]?.twinExercise && (<div className="lsp-twin-box">
-                      <div className="lsp-badges-row" style={{ justifyContent: "space-between" }}>
+                      <div className="lsp-badges-row" style={{ justifyContent: "space-between", flexWrap: "wrap" as const }}>
                         <span className="lsp-badge lsp-badge-sgk">
                           🔄 {twinMap[activeExercise.questionId].matchBadge}
                         </span>
@@ -1101,7 +1173,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                       </div>) : null}
                   </div>
                 </div>)}
-              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between", flexWrap: "wrap" as const }}>
                 <button type="button" className="secondary" onClick={() => selectStep(2)}>
                   ← Quay lại Bước 2
                 </button>
@@ -1172,7 +1244,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                   </small>
                 </div>
               </div>
-              <div className="lsp-toolbar" style={{ justifyContent: "space-between" }}>
+              <div className="lsp-toolbar" style={{ justifyContent: "space-between", flexWrap: "wrap" as const }}>
                 <button type="button" className="secondary" onClick={() => selectStep(3)}>
                   ← Quay lại Khay bài tập SGK
                 </button>
@@ -1209,7 +1281,7 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
           <article
             onClick={(e) => e.stopPropagation()}
             className="hghd-onepage-a4-sheet"
-            style={{ width: "min(820px, 100%)", maxHeight: "90dvh", overflowY: "auto", background: "#ffffff", color: "#0f172a", borderRadius: 16,
+            style={{ width: "min(820px, 100%)", maxHeight: "90dvh", overflowY: "auto", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", borderRadius: 16,
               border: "2px solid #0b6b4f", boxShadow: "0 24px 64px rgba(15, 23, 42, 0.35)", padding: "18px 22px", display: "grid", gap: 14, }}
           >
             <header
@@ -1254,46 +1326,46 @@ export function LessonStudyPlayer({ courseId, initialLessonId, bankLessonId, acc
                 </button>
               </div>
             </header>
-            {meta?.summary ? (<div style={{ padding: "10px 13px", borderRadius: 11, background: "#f0fdf4", border: "1px solid #86efac", fontSize: 13.5 }}>
+            {meta?.summary ? (<div style={{ padding: "10px 13px", borderRadius: 11, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1px solid #86efac", fontSize: 13.5 }}>
                 <strong style={{ color: "#065f46" }}>🎯 Tóm tắt trọng tâm bài học: </strong>
                 <span>{MathOut(meta.summary)}</span>
               </div>) : null}
             <div style={{ display: "grid", gap: 8 }}>
-              <strong style={{ fontSize: 14, color: "#0f172a" }}>📐 Hệ thống Công thức &amp; Định lý cốt lõi cần thuộc:</strong>
+              <strong style={{ fontSize: 14, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>📐 Hệ thống Công thức &amp; Định lý cốt lõi cần thuộc:</strong>
               {(s1?.onePageSheet?.keyFormulasTex ?? []).length > 0 ? ((s1.onePageSheet.keyFormulasTex as string[])
                   .flatMap((fTex: string) => splitCompoundDisplayFormulaTex(fTex)) .map((subTex: string, idx: number) => (<div
                       key={idx}
-                      style={{ padding: "10px 14px", borderRadius: 11, background: "#f8fafc", border: "1px solid #cbd5e1", }}
+                      style={{ padding: "10px 14px", borderRadius: 11, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", }}
                     >
                       {MathOut(subTex.includes("$") ? subTex : `$$${subTex}$$`)}
                     </div>))) : (v4Data?.contextualFormulaCards?.length ?? 0) > 0 ? (
                 (v4Data.contextualFormulaCards as any[]).slice(0, 6).map((fc: any, idx: number) => (<div
                     key={fc.id ?? idx}
-                    style={{ padding: "10px 14px", borderRadius: 11, background: "#f8fafc", border: "1px solid #cbd5e1", }}
+                    style={{ padding: "10px 14px", borderRadius: 11, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", }}
                   >
                     <strong style={{ display: "block", color: "#0b6b4f", marginBottom: 4 }}>{fc.title}</strong>
                     {fc.formulaTex ? MathOut(fc.formulaTex.includes("$") ? fc.formulaTex : `$$${fc.formulaTex}$$`) : null}
                   </div>))) : ((s2?.cards ?? []).map((c: any, idx: number) => (<div
                     key={c.id ?? idx}
-                    style={{ padding: "10px 14px", borderRadius: 11, background: "#f8fafc", border: "1px solid #cbd5e1", }}
+                    style={{ padding: "10px 14px", borderRadius: 11, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", }}
                   >
                     {MathOut(c.promptTex)}
                   </div>)))}
             </div>
             {(v4Data?.activeBlueprint?.dangList?.length ?? 0) > 0 ? (<div style={{ display: "grid", gap: 8 }}>
-                <strong style={{ fontSize: 14, color: "#0f172a" }}>🧭 Sơ đồ Dạng bài &amp; Phản xạ Giải nhanh:</strong>
+                <strong style={{ fontSize: 14, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>🧭 Sơ đồ Dạng bài &amp; Phản xạ Giải nhanh:</strong>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
                   {v4Data.activeBlueprint.dangList.map((d: any) => (<div
                       key={d.code}
-                      style={{ padding: "9px 12px", borderRadius: 10, background: "#fffbeb", border: "1px solid #fde68a", fontSize: 12.5, }}
+                      style={{ padding: "9px 12px", borderRadius: 10, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #fde68a", fontSize: 12.5, }}
                     >
                       <strong style={{ color: "#92400e", display: "block" }}>{MathOut(d.title)}</strong>
                       {d.focusNote ? <span>{MathOut(d.focusNote)}</span> : null}
                     </div>))}
                 </div>
               </div>) : sceneTimeline.length > 0 ? (<div style={{ display: "grid", gap: 6 }}>
-                <strong style={{ fontSize: 14, color: "#0f172a" }}>🎬 Các mốc kiến thức trong bài giảng:</strong>
-                {sceneTimeline.map((sc) => (<div key={sc.scene} style={{ fontSize: 13, color: "#334155" }}>
+                <strong style={{ fontSize: 14, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>🎬 Các mốc kiến thức trong bài giảng:</strong>
+                {sceneTimeline.map((sc) => (<div key={sc.scene} style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                     • <b>{formatClock(sc.startSec)}</b>: {sc.label}
                   </div>))}
               </div>) : null}

@@ -461,10 +461,14 @@ function loadLessonExercisesForTier(db: SqliteDbLike, params: { bankLesson: any 
       const isCanonicalSgk = /^SGK/i.test(String(r.external_code ?? ""));
       if (!isCanonicalSgk && rows.length > 6 && params.quickCheckIds.has(Number(r.id))) continue; const tagsStr = String(r.tags ?? "").toUpperCase();
       const srcBook = hasSourceBookCol ? String(r.source_book ?? "").toUpperCase() : ""; const lvl = Number(r.level ?? 2);
-      const isSbt = srcBook.includes("SBT") || tagsStr.includes("SBT") || lvl >= 4; if (params.tier === "sgk" && !isSbt) {
+      const isSbt = srcBook.includes("SBT") || tagsStr.includes("SBT") || lvl >= 3; if (params.tier === "sgk" && !isSbt) {
         rawQuestions.push({ ...r, _sourceKind: "bank" }); } else if (params.tier === "sbt" && isSbt) { rawQuestions.push({ ...r, _sourceKind: "bank" }); } }
     if (params.tier === "sgk" && rawQuestions.length === 0 && rows.length > 0) { for (const r of rows.slice(0, 10)) {
-        if (!params.quickCheckIds.has(Number(r.id))) { rawQuestions.push({ ...r, _sourceKind: "bank" }); } } } }
+        if (!params.quickCheckIds.has(Number(r.id))) { rawQuestions.push({ ...r, _sourceKind: "bank" }); } } }
+    if (params.tier === "sbt" && rawQuestions.length === 0 && rows.length > 0) {
+      const sortedHard = [...rows].sort((a, b) => Number(b.level ?? 2) - Number(a.level ?? 2) || Number(b.id ?? 0) - Number(a.id ?? 0));
+      for (const r of sortedHard.slice(0, 10)) { rawQuestions.push({ ...r, _sourceKind: "bank" }); }
+    } }
   const v4Bp = (params as any).v4ActiveBp; const v4Pack: any[] = Array.isArray(v4Bp?.mandatoryPack) ? v4Bp.mandatoryPack : [];
   if (v4Pack.length > 0 && (Boolean(v4Bp?.adminCustomized) || rawQuestions.length === 0)) { if (Boolean(v4Bp?.adminCustomized)) { rawQuestions.length = 0; }
     const bpIdNum = Math.max(1, Number(v4Bp?.id ?? 1)); const candidateRows = v4Pack.map((q: any, idx: number) => {
@@ -473,13 +477,13 @@ function loadLessonExercisesForTier(db: SqliteDbLike, params: { bankLesson: any 
         question_type: String(q.questionType ?? "multiple_choice"), level: lvl, prompt_tex: String(q.promptTex ?? ""),
         options_json: JSON.stringify(Array.isArray(q.options) ? q.options : []), answer_tex: String(q.answerTex ?? ""),
         explanation_tex: String(q.explanationTex ?? ""), hint_tex: String(q.hintTex ?? ""), video_url: String(q.videoUrl ?? ""),
-        _v4VideoUrl: String(q.videoUrl ?? ""), _sourceKind: linkedBankId > 0 && !v4Bp?.adminCustomized ? "bank" : "v4_blueprint", _isSbtItem: lvl >= 4, }; });
+        _v4VideoUrl: String(q.videoUrl ?? ""), _sourceKind: linkedBankId > 0 && !v4Bp?.adminCustomized ? "bank" : "v4_blueprint", _isSbtItem: lvl >= 3, }; });
     const filteredForTier = params.tier === "sbt" ? candidateRows.filter((r) => r._isSbtItem)
         : candidateRows.filter((r) => !r._isSbtItem && !params.quickCheckIds.has(Number(r.id))); const chosenV4Rows = filteredForTier.length > 0
         ? filteredForTier
         : params.tier === "sgk" ? candidateRows
           : candidateRows.slice(-Math.min(3, candidateRows.length)); rawQuestions.push(...chosenV4Rows); }
-  if (params.tier === "sgk" && rawQuestions.length === 0 && params.activeCourseLesson?.id && tableExists(db, "questions")) {
+  if (rawQuestions.length === 0 && params.activeCourseLesson?.id && tableExists(db, "questions")) {
     const qCols = getTableColumns(db, "questions"); if (qCols.has("lesson_id")) { const cqs = db
         .prepare(`SELECT ${selectColsV605(db, "questions")} FROM questions WHERE lesson_id = ? ORDER BY id ASC LIMIT 20`) .all(params.activeCourseLesson.id); for (const cq of cqs) {
         rawQuestions.push({ id: cq.id, question_type: cq.question_type ?? "multiple_choice", level: cq.level ?? 2, prompt_tex: cq.prompt_tex ?? cq.prompt ?? "",
@@ -679,7 +683,8 @@ export function createLessonStudyPlayerActions(db: SqliteDbLike, options?: { man
                   ? "(LOWER(COALESCE(sv.kind, '')) = 'vact' OR sv.track LIKE '%V-ACT%' OR sv.track LIKE '%VACT%' OR sv.title LIKE '%V-ACT%' OR sv.title LIKE '%VACT%')"
                   : cKey === "digital_sat_800"
                     ? "(LOWER(COALESCE(sv.kind, '')) = 'sat' OR sv.track LIKE '%SAT%' OR sv.title LIKE '%Digital SAT%' OR sv.title LIKE '%SAT Math%' OR sv.title LIKE '%[SAT%')"
-                    : cKey.startsWith("tn_") ? "(sv.track LIKE '%THPT%' OR sv.title LIKE '%THPT%')"
+                    : cKey === "vsat_2027" ? "(LOWER(COALESCE(sv.kind, '')) = 'vsat' OR sv.track LIKE '%V-SAT%' OR sv.title LIKE '%V-SAT%' OR sv.track LIKE '%THPT%')"
+                      : cKey.startsWith("tn_") ? "(sv.track LIKE '%THPT%' OR sv.title LIKE '%THPT%')"
                       : ""; if (trackCondSql && (hasTrack || hasKind)) { const subKwMap: Record<string, string[]> = {
                 VACT27_B01_LOGIC_SAP_XEP: ["logic", "sắp xếp", "mệnh đề", "chia nhóm"],
                 VACT27_B02_PHAN_TICH_SO_LIEU: ["số liệu", "biểu đồ", "phần trăm", "sản lượng"], VACT27_B03_DAI_SO_MU_LOGA: ["lôgarit", "mũ", "lãi", "cấp số"],
