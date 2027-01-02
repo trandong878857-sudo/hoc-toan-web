@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "../runtimeSafetyV605";
 import { buildQuestionsSitemapIndexXmlV52, buildQuestionsSitemapShardXmlV52, createClassmateDuelV52, ensureV52GrowthSchema, getClassmateDuelPublicV52,
   getPublicQuestionVideoDetailV52, searchInstantQuestionVideosV52, submitClassmateDuelV52, } from "../v52VideoSeoGrowthEngine"; import {
   computeWalletUpgradeNudgeV53, createDuoSplitMatchV53, createParentDiagnosticReportV53, createTeacherExamQrSheetV53, ensureV53UnifiedSchema,
@@ -99,7 +100,10 @@ function json(body: unknown, status = 200, extraHeaders?: Record<string, string>
 function statusForError(err: unknown): number { const explicitStatus =
     err && typeof err === "object" && typeof (err as { status?: unknown }).status === "number" ? (err as { status: number }).status
       : null; if (explicitStatus !== null && explicitStatus >= 400 && explicitStatus <= 599) { return explicitStatus; }
-  const msg = err instanceof Error ? err.message : String(err); const lower = msg.toLocaleLowerCase("vi"); if (
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.startsWith("COMMERCIAL_EXAM_PACK_LOCKED:")) return 402;
+  if (msg.startsWith("DIGITAL_SAT_USE_BLUEBOOK:")) return 409;
+  const lower = msg.toLocaleLowerCase("vi"); if (
     lower.includes("email hoặc mật khẩu chưa đúng") || lower.includes("mật khẩu hiện tại chưa đúng") || lower.includes("mã xác thực chưa đúng") ||
     lower.includes("mã đăng nhập chưa đúng") || lower.includes("tài khoản này chưa đặt mật khẩu") || lower.includes("đã bị thu hồi") ||
     lower.includes("hãy đăng nhập")) { return 401; }
@@ -122,7 +126,7 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
     return json({ error: `unknown action: ${name}` }, 404); }
   if (PHASE2_GATED_ACTIONS_11.has(name)) { const p2 = evaluatePhase2RuntimeUnlockStatus(rt.sqlite); if (!p2.unlocked) { try {
         recordOutOfBandRejectionAuditDb(rt.sqlite, { actorKey: `ip:${clientIp(req)}`, actionName: name, resourceRef: "http_rpc_gate",
-          decisionCode: "DENIED_PHASE2_API_GATE", detail: p2.reasonCode, }); } catch {}
+          decisionCode: "DENIED_PHASE2_API_GATE", detail: p2.reasonCode, }); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       return json({ error: "Tính năng Sàn/Phase 2 đang tắt cứng trên Production theo quy chế vận hành.", code: "PHASE2_DISABLED_ON_PRODUCTION",
           reason: p2.reasonCode, }, 403,); } }
   const hasAuthorizationHeader = (req.headers.get("authorization") ?? "").trim().length > 0; const credGate = evaluateRequestCredentialMatrixW2({ req,
@@ -206,6 +210,8 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
     const status = err instanceof Error && err.message.includes("timed out") ? 504 : statusForError(err);
     const message = err instanceof Error ? err.message : String(err); const errCode =
       err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code
+        : message.startsWith("COMMERCIAL_EXAM_PACK_LOCKED:") ? "COMMERCIAL_EXAM_PACK_LOCKED"
+        : message.startsWith("DIGITAL_SAT_USE_BLUEBOOK:") ? "DIGITAL_SAT_USE_BLUEBOOK"
         : undefined; if (isPasswordLoginAction && normalizedLoginEmail && status === 401) {
       const fail = recordPasswordFailureW2(rt.sqlite, ip, loginAudienceW2, normalizedLoginEmail); if (fail.ipSprayLockedNow) { recordAuthAuditLog(rt.sqlite, {
           eventType: "login_password", actorRole: loginAudienceW2, accountKeyRaw: normalizedLoginEmail, ip, outcome: "rate_limited",
@@ -320,7 +326,7 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
             headers["content-length"] = String(altBytes.byteLength);
             return new Response(req.method === "HEAD" ? null : altBytes, { status: 200, headers });
           }
-        } catch {}
+        } catch (_errV605) { recordHandledCatchV605(_errV605); }
         if (/^(?:favicon\.ico|apple-touch-icon\.png|icon-192\.png|icon-512(?:-maskable)?\.png)$/i.test(rel)) {
           const fbBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
           return new Response(req.method === "HEAD" ? null : fbBytes, {
@@ -340,7 +346,7 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
             headers: { ...BASE_SECURITY_HEADERS, "content-type": resolveStaticContentType(rel, "image/png"), "content-length": String(iconBytes.byteLength), "cache-control": "public, max-age=86400" },
           });
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
       const fbBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
       return new Response(req.method === "HEAD" ? null : fbBytes, {
         status: 200,
@@ -363,7 +369,7 @@ async function authorizeDocxShuffle(req: Request, url: URL, hasValidBrowserOrigi
   const hasAuthorizationHeader = (req.headers.get("authorization") ?? "").trim().length > 0; const gate = evaluateRequestCredentialMatrixW2({ req, url,
     standaloneDir: STANDALONE_DIR, sqlite: rt.sqlite, routeKind: "shuffle_teacher", cookieAuthAllowed: hasAuthorizationHeader ? false : hasValidBrowserOrigin,
   }); if (!gate.allow) { let errMsg = "Hãy đăng nhập tài khoản giáo viên để sử dụng tính năng này."; try {
-      const body = (await gate.response.clone().json()) as { error?: string }; if (body?.error) errMsg = body.error; } catch {}
+      const body = (await gate.response.clone().json()) as { error?: string }; if (body?.error) errMsg = body.error; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return { ok: false, status: gate.response.status || 401, error: errMsg }; }
   if (gate.isOwner) { return { ok: true, isOwner: true, teacherId: 0, email: "owner@local" }; }
   if (gate.teacher) { return { ok: true, isOwner: false, teacherId: gate.teacher.id, email: gate.teacher.email }; }
@@ -513,7 +519,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
         fd.append("shuffle_parts", body.shuffleParts .map((x: unknown) => Number(x)) .filter((x: number) => Number.isInteger(x) && x > 0) .join(","),); }
       if (body?.answerKey && typeof body.answerKey === "object") { fd.append("answer_key", JSON.stringify(body.answerKey)); } }
     try { const r = await fetch(`${TRONDE_API_URL}${endpoint}`, { method: "POST", headers: upstreamHeaders, body: fd, signal: AbortSignal.timeout(120_000), });
-      const text = await r.text(); let payload: any = null; try { payload = JSON.parse(text); } catch { payload = { detail: text }; }
+      const text = await r.text(); let payload: any = null; try { payload = safeParseJsonV605(text); } catch { payload = { detail: text }; }
       if (!r.ok) { return json({ error: payload?.detail ?? payload?.error ?? `Lỗi máy trộn (${r.status})` }, r.status); }
       if (isShuffle && typeof payload?.job_id === "string") { const unlocked = isShuffleJobUnlocked(db, { isOwner: auth.isOwner, teacherId: auth.teacherId,
           jobKey: `docx:${payload.job_id}`, }); return json({ ...payload, unlocked, creditsRemaining: wallet.credits }, 200); }
@@ -539,7 +545,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
       forwardBody = outForm; } else { const rawCt = req.headers.get("content-type"); if (rawCt) upstreamHeaders["content-type"] = rawCt;
       forwardBody = await req.arrayBuffer(); }
     try { const r = await fetch(`${TRONDE_API_URL}${endpoint}`, { method: "POST", headers: upstreamHeaders, body: forwardBody,
-        signal: AbortSignal.timeout(120_000), }); const text = await r.text(); let payload: any = null; try { payload = JSON.parse(text); } catch {
+        signal: AbortSignal.timeout(120_000), }); const text = await r.text(); let payload: any = null; try { payload = safeParseJsonV605(text); } catch {
         payload = { detail: text }; }
       if (!r.ok) { return json({ error: payload?.detail ?? payload?.error ?? `Lỗi máy trộn (${r.status})` }, r.status); }
       if (isShuffle && typeof payload?.job_id === "string") { const unlocked = isShuffleJobUnlocked(db, { isOwner: auth.isOwner, teacherId: auth.teacherId,
@@ -583,7 +589,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
         return json({ error: "Mở khóa bộ đề (1 lượt) để xem và tải toàn bộ bảng đáp án.", needPayment: true }, 402); } }
     try { const r = await fetch(`${TRONDE_API_URL}/api/v1/jobs/${jobId}/${mode}/${encodeURIComponent(safeName)}`, { headers: upstreamHeaders,
           signal: AbortSignal.timeout(60_000), },); if (!r.ok) { const errTxt = await r.text(); let detail = `Không tải được tệp (${r.status}).`; try {
-          const parsedErr: any = JSON.parse(errTxt); if (typeof parsedErr?.detail === "string") detail = parsedErr.detail; } catch { }
+          const parsedErr: any = safeParseJsonV605(errTxt); if (typeof parsedErr?.detail === "string") detail = parsedErr.detail; } catch (_errV605) { recordHandledCatchV605(_errV605); }
         return json({ error: detail }, r.status); }
       const outHeaders: Record<string, string> = { "content-type": r.headers.get("content-type") ?? "application/octet-stream",
         "cache-control": "private, max-age=600", }; const cd = r.headers.get("content-disposition"); if (cd) outHeaders["content-disposition"] = cd;
@@ -659,7 +665,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
       try { const res = adminMarkShuffleOrderPaid(db, orderCode); return json(res, 200); } catch (err) {
         return json({ error: err instanceof Error ? err.message : "Không duyệt được đơn." }, 400); } } }
   return json({ error: "not found" }, 404); }
-const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { const url = new URL(req.url); const pathname = url.pathname;
+const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { void req.signal; const url = new URL(req.url); const pathname = url.pathname;
     const earlyGuard = interceptSecurityAndSeoPreRoutingV34(req, url, clientIp(req)); if (earlyGuard) return earlyGuard; const csrfK1 = checkStructuralCsrfK1({
       req, url, ip: clientIp(req), sqlite: rt.sqlite, }); if (!csrfK1.ok) return csrfK1.response;
     const publicOrderMatchV36 = /^\/api\/showroom\/public-order\/([A-Za-z0-9_-]{3,40})$/i.exec(pathname); if (req.method === "GET" && publicOrderMatchV36) {
@@ -765,7 +771,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
           const ct = (req.headers.get("content-type") ?? "").toLowerCase();
           if (ct.includes("application/json")) { const b: any = await req.json(); email = email || String(b?.email ?? ""); token = token || String(b?.token ?? ""); }
           else { const txt = await req.text(); const sp = new URLSearchParams(txt); email = email || (sp.get("email") ?? ""); token = token || (sp.get("token") ?? ""); }
-        } catch {}
+        } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       if (req.method !== "POST") {
         const escAttr = (v: string) => v.replace(/[&<>"']/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;"));
@@ -844,7 +850,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       let claim = null; if (claimToken) { try { const { claimPaidShowroomOrderSession } = await import("../commercialShowroomService");
           claim = claimPaidShowroomOrderSession(rt.db, { orderCode, claimToken, deviceHint: String(body?.deviceHint ?? ""), currentSessionToken:
               typeof body?.sessionToken === "string" && body.sessionToken.trim() ? body.sessionToken.trim()
-                : req.headers.get("x-student-session") ?? null, }); } catch {} }
+                : req.headers.get("x-student-session") ?? null, }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       return json({ status: "paid", courseId: ord.courseId, claim, sepayPgForm }, 200); }
     const driveMp4Match = /^\/api\/media\/drive-mp4\/([A-Za-z0-9_-]{20,64})$/.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && driveMp4Match) { const driveId = driveMp4Match[1]!;
@@ -867,8 +873,13 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         .orderBy(asc(schema.lessons.position), asc(schema.lessons.id)) .limit(1); if (!firstLesson) return new Response("not found", { status: 404 });
       return resolveAndStreamSolutionVideoV34({ req, standaloneDir: STANDALONE_DIR, rtBlobs: rt.blobs, blobKey: firstLesson.blobKey,
         videoUrl: firstLesson.videoUrl, }); }
-    const solStreamMatch = /^\/api\/media\/solution-stream\/(\d+)$/.exec(pathname); if ((req.method === "GET" || req.method === "HEAD") && solStreamMatch) {
-      const videoId = Number(solStreamMatch[1]); const exp = Number(url.searchParams.get("exp") ?? "0"); const viewerTag = url.searchParams.get("v") ?? "";
+    const solStreamMatch = /^\/api\/media\/solution-stream(?:\/(\d+))?$/.exec(pathname); if ((req.method === "GET" || req.method === "HEAD") && solStreamMatch) {
+      const rawVid = solStreamMatch[1] ?? url.searchParams.get("id") ?? "";
+      const videoId = /^\d+$/.test(rawVid) ? Number(rawVid) : 0;
+      if (videoId <= 0) {
+        return new Response(JSON.stringify({ error: "Thiếu mã video hoặc chữ ký xác thực phiên phát.", code: "STREAM_AUTH_REQUIRED" }), { status: 401, headers: { ...BASE_SECURITY_HEADERS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
+      const exp = Number(url.searchParams.get("exp") ?? "0"); const viewerTag = url.searchParams.get("v") ?? "";
       const sig = url.searchParams.get("sig") ?? ""; if (!verifySolutionVideoStreamSignature({ videoId, exp, viewerTag, sig })) {
         return new Response("forbidden", { status: 403, headers: { "cache-control": "no-store" } }); }
       const [vRow] = await rt.db .select({ id: schema.solutionVideos.id, kind: schema.solutionVideos.kind, track: schema.solutionVideos.track, title: schema.solutionVideos.title, bankQuestionId: schema.solutionVideos.bankQuestionId, blobKey: schema.solutionVideos.videoBlobKey, videoUrl: schema.solutionVideos.videoUrl }) .from(schema.solutionVideos)
@@ -897,7 +908,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const planHash = typeof body?.planHash === "string" ? body.planHash.trim() : "";
       if (!/^[a-f0-9]{64}$/.test(planHash)) return json({ error: "INVALID_PLAN_HASH" }, 400);
       return json({ rpId: "hocgihocdi.online", alg: -7, challengeB64Url: Buffer.from(planHash, "utf8").toString("base64url") }); }
-    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/healthz" || pathname === "/health" || pathname === "/api/health")) { return respondTextWithHeadParity(req, JSON.stringify({ ok: true, version: "6.0.4" }), 200, {
+    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/healthz" || pathname === "/health" || pathname === "/api/health")) { return respondTextWithHeadParity(req, JSON.stringify({ ok: true, version: "6.0.5" }), 200, {
         ...BASE_SECURITY_HEADERS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", }); }
     if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
       const complianceCfg = getSiteComplianceConfig(rt.db); if (!complianceCfg.enableCasioEmulator) { return new Response("Casio emulator is disabled", {
@@ -935,7 +946,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         join(process.cwd(), "blobs", "lesson-videos", relVid), join(process.cwd(), "public", "lesson-videos", relVid),];
       let foundVidPath: string | null = null;
       for (const cand of vidCandidates) {
-        try { if (existsSync(cand) && statSync(cand).isFile() && statSync(cand).size > 0) { foundVidPath = cand; break; } } catch {}
+        try { if (existsSync(cand) && statSync(cand).isFile() && statSync(cand).size > 0) { foundVidPath = cand; break; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       if (!foundVidPath) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
       const vidViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
@@ -954,7 +965,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const pdfCandidates = [`/srv/hoc-toan/blobs/lesson-pdfs/${relPdf}`, join(rt.blobsDir, "lesson-pdfs", relPdf),
         join(STANDALONE_DIR, "blobs", "lesson-pdfs", relPdf), join(process.cwd(), "blobs", "lesson-pdfs", relPdf),
         join(process.cwd(), "public", "lesson-pdfs", relPdf),]; let foundPdfPath: string | null = null; for (const candidatePath of pdfCandidates) { try {
-          if (existsSync(candidatePath) && statSync(candidatePath).isFile()) { foundPdfPath = candidatePath; break; } } catch {} }
+          if (existsSync(candidatePath) && statSync(candidatePath).isFile()) { foundPdfPath = candidatePath; break; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       if (!foundPdfPath) { return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS); }
       const viewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR }); const pdfGate = authorizeLessonPdfAccessW3({ db: rt.db,
         sqlite: rt.sqlite, relPdf, viewer, }); if (!pdfGate.allowed) { return new Response(req.method === "HEAD" ? null : "unauthorized", {
@@ -1068,7 +1079,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         try {
           const w = rt.sqlite.query("SELECT total_purchased FROM teacher_shuffle_wallets WHERE teacher_id = ? LIMIT 1").get(qrViewer.teacherId) as { total_purchased?: number } | null;
           verifiedTeacherPro = Number(w?.total_purchased ?? 0) > 0;
-        } catch {}
+        } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       if (!verifiedTeacherPro && process.env.DISABLE_SEPAY_POLLER === "1" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")) {
         verifiedTeacherPro = Boolean(body?.teacherIsPro);
@@ -1133,7 +1144,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         try {
           const ctrlRow = rt.sqlite.query("SELECT owner_teacher_id FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(codeParam) as { owner_teacher_id?: string } | null;
           staffOwnsSheet = Boolean(ctrlRow && String(ctrlRow.owner_teacher_id) === String(xlsxViewer.teacherId));
-        } catch {}
+        } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       if (!manageTok && !staffOwnsSheet) {
         return json({ ok: false, error: "Cần mã quản trị Giáo viên hoặc phiên đăng nhập chủ phiếu để tải sổ điểm Excel." }, 401);
@@ -1296,7 +1307,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
               headers: { ...BASE_SECURITY_HEADERS, "content-type": "image/png", "content-length": String(pngBytes.byteLength), "cache-control": "public, max-age=86400" },
             });
           }
-        } catch {}
+        } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       const fbPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
       return new Response(req.method === "HEAD" ? null : fbPng, {
@@ -1307,7 +1318,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
     if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/manifest.json" || pathname === "/manifest.webmanifest")) {
       let manifestJson = '{"name":"Học Gì Học Đi","short_name":"Học Gì Học Đi","start_url":"/","scope":"/","display":"standalone","lang":"vi","background_color":"#F4F5F3","theme_color":"#0B6B4F","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"/icon-512-maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}';
       for (const mc of [join(CLIENT_DIST, "manifest.webmanifest"), join(STANDALONE_DIR, "client", "public", "manifest.webmanifest")]) {
-        try { if (existsSync(mc)) { manifestJson = readFileSync(mc, "utf8"); break; } } catch {}
+        try { if (existsSync(mc)) { manifestJson = readFileSync(mc, "utf8"); break; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       return respondTextWithHeadParity(req, manifestJson, 200, {
         ...BASE_SECURITY_HEADERS,
@@ -1360,7 +1371,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
           return respondTextWithHeadParity(req, baseHtml404, 404, { ...BASE_SECURITY_HEADERS, ...ANTI_STALE_HTML_SW_HEADERS,
             "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex, nofollow", }); }
         if (seoMeta) { const indexFile = Bun.file(join(CLIENT_DIST, "index.html")); if (await indexFile.exists()) { const baseHtml = await indexFile.text();
-            const injected = injectRouteSeoHtml(baseHtml, seoMeta); return respondTextWithHeadParity(req, injected, 200, { ...BASE_SECURITY_HEADERS,
+            const injected = injectSeoCanonicalAndMetaIntoIndexHtml(injectRouteSeoHtml(baseHtml, seoMeta), req, url); return respondTextWithHeadParity(req, injected, 200, { ...BASE_SECURITY_HEADERS,
               ...ANTI_STALE_HTML_SW_HEADERS, "content-type": "text/html; charset=utf-8", vary: "Host", }); } } }
       return handleStatic(req, url, pathname); }
     return buildBranded404ResponseV34(req, pathname); }, }); console.log(`[server] hoc-toan-standalone dang chay: localhost:${server.port}`);

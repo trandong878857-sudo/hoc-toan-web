@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createHash, randomBytes } from "node:crypto"; import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os"; import { join } from "node:path"; import type { Database } from "bun:sqlite"; import { eq } from "drizzle-orm";
 import * as schema from "../schema"; import { createOwnerSession, isOwnerConfigured, OWNER_COOKIE_NAME, OWNER_SESSION_TTL_MS, ownerConfigDir,
@@ -59,7 +60,7 @@ export function ensureWave2AuthSchema(sqlite: Database): void { sqlite.exec(`
     );
   `); }
 function readOwnerPasswordFingerprintW2(standaloneDir?: string): string | null { try { const dir = ownerConfigDir(standaloneDir || process.cwd());
-    const p = join(dir, "owner.json"); if (!existsSync(p)) return null; const parsed = JSON.parse(readFileSync(p, "utf-8")) as { passwordHash?: unknown };
+    const p = join(dir, "owner.json"); if (!existsSync(p)) return null; const parsed = safeParseJsonV605(readFileSync(p, "utf-8")) as { passwordHash?: unknown };
     if (typeof parsed?.passwordHash !== "string" || !parsed.passwordHash) return null; return sha256HexSync(parsed.passwordHash); } catch { return null; } }
 export function getCurrentOwnerSessionEpochW2(sqlite: Database, standaloneDir?: string): number { ensureWave2AuthSchema(sqlite);
   const pwFp = readOwnerPasswordFingerprintW2(standaloneDir) ?? ""; const nowMs = Date.now(); const row = sqlite
@@ -79,12 +80,12 @@ export function bumpOwnerSessionEpochW2(sqlite: Database, standaloneDir?: string
 interface OwnerSessionEntryWithEpoch { tokenHash: string; expiresAt: string; sessionEpoch?: number; }
 function readOwnerSessionsFileW2(standaloneDir: string): OwnerSessionEntryWithEpoch[] { try {
     const path = join(ownerConfigDir(standaloneDir), "owner-sessions.json"); if (!existsSync(path)) return [];
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as { sessions?: OwnerSessionEntryWithEpoch[] };
+    const parsed = safeParseJsonV605(readFileSync(path, "utf-8")) as { sessions?: OwnerSessionEntryWithEpoch[] };
     return Array.isArray(parsed?.sessions) ? parsed.sessions : []; } catch { return []; } }
 function writeOwnerSessionsFileW2(standaloneDir: string, sessions: OwnerSessionEntryWithEpoch[]): void { const dir = ownerConfigDir(standaloneDir);
   mkdirSync(dir, { recursive: true }); const path = join(dir, "owner-sessions.json"); const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, JSON.stringify({ sessions }, null, 2), { mode: 0o600 }); try { chmodSync(tmp, 0o600); } catch {}
-  renameSync(tmp, path); try { chmodSync(path, 0o600); } catch {} }
+  writeFileSync(tmp, JSON.stringify({ sessions }, null, 2), { mode: 0o600 }); try { chmodSync(tmp, 0o600); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  renameSync(tmp, path); try { chmodSync(path, 0o600); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function createOwnerSessionWithEpochW2(standaloneDir: string, sqlite: Database,): { token: string; expiresAt: Date; sessionEpoch: number } {
   const epoch = getCurrentOwnerSessionEpochW2(sqlite, standaloneDir); const created = createOwnerSession(standaloneDir);
   const tokenHash = sha256HexSync(created.token); const sessions = readOwnerSessionsFileW2(standaloneDir).map((s) =>
@@ -149,7 +150,7 @@ export function recordPasswordFailureW2(sqlite: Database, ip: string, audience: 
            last_failure_at_ms = excluded.last_failure_at_ms,
            locked_until_ms = excluded.locked_until_ms`,) .run(pairKey, pairFailures, pairStart, nowMs, pairLock);
     const curSpray = readActiveRateRow(sqlite, "ip_spray", ipHash, nowMs); let sprayPeers: string[] = []; try {
-      sprayPeers = curSpray ? (JSON.parse(curSpray.distinct_peers_json) as string[]) : []; } catch { sprayPeers = []; }
+      sprayPeers = curSpray ? (safeParseJsonV605(curSpray.distinct_peers_json) as string[]) : []; } catch { sprayPeers = []; }
     if (!sprayPeers.includes(accountKey) && sprayPeers.length < 64) { sprayPeers.push(accountKey); }
     const sprayFailures = (curSpray?.failures ?? 0) + 1; const sprayStart = curSpray?.window_started_at_ms ?? nowMs; const sprayLock =
       sprayFailures >= IP_SPRAY_MAX_FAILURES ? nowMs + AUTH_RATE_WINDOW_MS : curSpray?.locked_until_ms ?? null; sqlite .query(`INSERT INTO auth_rate_limits
@@ -164,7 +165,7 @@ export function recordPasswordFailureW2(sqlite: Database, ip: string, audience: 
            distinct_peers_json = excluded.distinct_peers_json`,)
       .run(ipHash, sprayFailures, sprayPeers.length, sprayStart, nowMs, sprayLock, JSON.stringify(sprayPeers));
     const curDist = readActiveRateRow(sqlite, "account_dist", accountKey, nowMs); let distIps: string[] = []; try {
-      distIps = curDist ? (JSON.parse(curDist.distinct_peers_json) as string[]) : []; } catch { distIps = []; }
+      distIps = curDist ? (safeParseJsonV605(curDist.distinct_peers_json) as string[]) : []; } catch { distIps = []; }
     if (!distIps.includes(ipHash) && distIps.length < 128) { distIps.push(ipHash); }
     const distFailures = (curDist?.failures ?? 0) + 1; const distStart = curDist?.window_started_at_ms ?? nowMs;
     const prog = computeAccountProgressiveDelayMs(distFailures); sqlite .query(`INSERT INTO auth_rate_limits
@@ -233,7 +234,7 @@ export function recordOtpVerifyFailureW2(sqlite: Database, ip: string, audience:
            window_started_at_ms = excluded.window_started_at_ms,
            last_failure_at_ms = excluded.last_failure_at_ms`,) .run(verifyKey, otpFailures, otpStart, nowMs);
     const curSpray = readActiveRateRow(sqlite, "ip_spray", ipHash, nowMs); let sprayPeers: string[] = []; try {
-      sprayPeers = curSpray ? (JSON.parse(curSpray.distinct_peers_json) as string[]) : []; } catch { sprayPeers = []; }
+      sprayPeers = curSpray ? (safeParseJsonV605(curSpray.distinct_peers_json) as string[]) : []; } catch { sprayPeers = []; }
     if (!sprayPeers.includes(accountKey) && sprayPeers.length < 64) { sprayPeers.push(accountKey); }
     const sprayFailures = (curSpray?.failures ?? 0) + 1; const sprayStart = curSpray?.window_started_at_ms ?? nowMs; const sprayLock =
       sprayFailures >= IP_SPRAY_MAX_FAILURES ? nowMs + AUTH_RATE_WINDOW_MS : curSpray?.locked_until_ms ?? null; sqlite .query(`INSERT INTO auth_rate_limits
@@ -278,7 +279,7 @@ export function checkStructuralCsrfK1(opts: { req: Request; url: URL; ip: string
   if (origin.length > 0) { if (origin.toLowerCase() === "null" || !isAllowedCsrfOriginK1(origin, opts.url)) {
       return deny("CSRF_ORIGIN_MISMATCH", "Yêu cầu bị từ chối do nguồn gốc (Origin) không khớp."); } } else if (referer.length > 0) {
     if (!isAllowedCsrfOriginK1(referer, opts.url)) { return deny("CSRF_REFERER_MISMATCH", "Yêu cầu bị từ chối do nguồn gốc (Referer) không khớp."); } }
-  const isStrictWriteRoute = pathname === "/actions" || pathname.startsWith("/api/docx-shuffle/") || pathname.startsWith("/owner/") ||
+  const isStrictWriteRoute = pathname === "/actions" || pathname === "/api/actions" || pathname.startsWith("/api/action/") || pathname.startsWith("/api/docx-shuffle/") || pathname.startsWith("/owner/") ||
     pathname.startsWith("/api/auth/") || pathname.startsWith("/api/mathtype/") || pathname.startsWith("/api/showroom/") ||
     pathname.startsWith("/api/classroom-v5/") || pathname === "/auth/webauthn/approve-challenge"; if (isStrictWriteRoute) {
     const contentType = (opts.req.headers.get("content-type") ?? "").trim().toLowerCase();
@@ -369,7 +370,7 @@ export function lookupActiveCliPatDetailedSqliteW2(sqlite: Database, patToken: s
          LIMIT 1`,) .get(tokenHash) as { id: number; principalKind: string; principalId: number; scopesJson: string; sessionEpoch: number; expiresAtMs: number;
       revokedAtMs: number | null; } | null; if (!row) { return { ok: false, status: 401, code: "PAT_INVALID",
         error: "Personal Access Token (PAT) không tồn tại hoặc không hợp lệ.", }; }
-    let scopes: string[] = []; try { const parsed = JSON.parse(row.scopesJson || "[]"); if (Array.isArray(parsed)) scopes = parsed.map(String); } catch {}
+    let scopes: string[] = []; try { const parsed = safeParseJsonV605(row.scopesJson || "[]"); if (Array.isArray(parsed)) scopes = parsed.map(String); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (row.principalKind === "owner") { if (!standaloneDir || !isOwnerConfigured(standaloneDir)) { return { ok: false, status: 401, code: "PAT_EPOCH_REVOKED",
           error: "Personal Access Token (PAT) đã mất hiệu lực do tài khoản chủ sở hữu chưa cấu hình hoặc đã xoay khóa.", }; }
       const currentOwnerEpoch = getCurrentOwnerSessionEpochW2(sqlite, standaloneDir); if (Number(row.sessionEpoch ?? 1) !== currentOwnerEpoch) { return {
@@ -383,12 +384,12 @@ export function lookupActiveCliPatDetailedSqliteW2(sqlite: Database, patToken: s
       if (row.revokedAtMs !== null) { return { ok: false, status: 401, code: "PAT_REVOKED", error: "Personal Access Token (PAT) đã bị thu hồi.", }; }
       if (nowMs >= Number(row.expiresAtMs)) { return { ok: false, status: 401, code: "PAT_EXPIRED", error: "Personal Access Token (PAT) đã hết hạn sử dụng.", };
       }
-      try { sqlite.query(`UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?`).run(nowMs, row.id); } catch {}
+      try { sqlite.query(`UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?`).run(nowMs, row.id); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       return { ok: true, kind: "teacher", teacher: { id: tRow.id, name: tRow.name, email: tRow.email, status: tRow.status, sessionToken: patToken, }, scopes, };
     } else { return { ok: false, status: 401, code: "PAT_INVALID", error: "Personal Access Token (PAT) có chủ thể không hợp lệ.", }; }
     if (row.revokedAtMs !== null) { return { ok: false, status: 401, code: "PAT_REVOKED", error: "Personal Access Token (PAT) đã bị thu hồi.", }; }
     if (nowMs >= Number(row.expiresAtMs)) { return { ok: false, status: 401, code: "PAT_EXPIRED", error: "Personal Access Token (PAT) đã hết hạn sử dụng.", }; }
-    try { sqlite.query(`UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?`).run(nowMs, row.id); } catch {}
+    try { sqlite.query(`UPDATE cli_personal_tokens SET last_used_at_ms = ? WHERE id = ?`).run(nowMs, row.id); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return { ok: true, kind: "owner", scopes }; } catch { return { ok: false, status: 401, code: "PAT_INVALID",
       error: "Không xác thực được Personal Access Token (PAT).", }; } }
 export function lookupActiveCliPatSqliteW2(sqlite: Database, patToken: string | null, standaloneDir?: string,): | { kind: "owner"; scopes: string[] }
@@ -599,7 +600,7 @@ export async function handleStaffRequestCodeW2(opts: { req: Request; ip: string;
     }); return jsonWithSetCookies({ error: rl.error, code: rl.code, retryAfterSec: rl.retryAfterSec, }, 429, [], { "retry-after": String(rl.retryAfterSec) },);
   }
   const ownerEmail = normalizeStaffEmailW2(process.env.OWNER_EMAIL); if (!ownerEmail || email !== ownerEmail) { try {
-      await opts.dispatchTeacherCodeIfEligible(email); } catch { } }
+      await opts.dispatchTeacherCodeIfEligible(email); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   recordAuthAuditLog(opts.sqlite, { eventType: "otp_request", actorRole: "staff", accountKeyRaw: email, ip: opts.ip, outcome: "ok",
     detailCode: "OTP_REQUEST_ACCEPTED", }); return jsonWithSetCookies({ ok: true, cooldownSec: 60, expiresInSec: 1200, delivery: "queued",
       message: "Nếu email thuộc tài khoản hợp lệ hỗ trợ mã đăng nhập, hệ thống đã gửi mã 6 số có hiệu lực 20 phút.", }, 200,); }

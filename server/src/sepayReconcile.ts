@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; import type { Ctx } from "./standalone/shim"; import type { SepayWebhookPayload } from "./sepay";
 import { processVerifiedSepayPayload } from "./actions"; const MIN_POLL_INTERVAL_MS = 20_000; const PENDING_WINDOW_MS = 48 * 3600_000;
 const SEPAY_LIST_URL = "https://my.sepay.vn/userapi/transactions/list?limit=50";
@@ -10,13 +11,13 @@ function tableExists(db: unknown, name: string): boolean { return Boolean(dbAll<
 export function hasRecentPendingOrders(db: unknown, nowMs: number = Date.now()): boolean { const sinceMs = nowMs - PENDING_WINDOW_MS;
   if (tableExists(db, "student_plus_orders")) { try { const hit = dbAll<{ id: number }>(db,
         sql`SELECT id FROM student_plus_orders WHERE status = 'pending' AND created_at >= ${sinceMs} AND expires_at > ${nowMs} LIMIT 1`,)[0];
-      if (hit) return true; } catch { } }
+      if (hit) return true; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(db, "orders")) { try { const hit = dbAll<{ id: number }>(db,
         sql`SELECT id FROM orders WHERE status = 'pending' AND created_at >= ${sinceMs} AND (expires_at IS NULL OR expires_at > ${nowMs}) LIMIT 1`,)[0];
-      if (hit) return true; } catch { } }
+      if (hit) return true; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(db, "shuffle_credit_orders")) { try { const hit = dbAll<{ id: number }>(db,
         sql`SELECT id FROM shuffle_credit_orders WHERE status = 'pending' AND created_at >= ${sinceMs} AND expires_at > ${nowMs} LIMIT 1`,)[0];
-      if (hit) return true; } catch { } }
+      if (hit) return true; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return false; }
 export interface SepayReconcileResult { ran: boolean; reason?: "unconfigured" | "no_pending_orders" | "throttled" | "http_error" | "network_error";
   checkedCount: number; fulfilledCount: number; duplicateCount: number; }

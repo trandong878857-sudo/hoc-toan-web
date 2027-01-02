@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createHash, randomBytes } from "node:crypto"; import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs"; import { join } from "node:path"; export const OWNER_COOKIE_NAME = "ht-owner-session";
 export const OWNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; export const MIN_OWNER_PASSWORD_LENGTH = 8;
@@ -9,7 +10,7 @@ function writePrivateJson(path: string, data: unknown) { const tmp = `${path}.tm
   writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 }); chmodSync(tmp, 0o600); renameSync(tmp, path); chmodSync(path, 0o600); }
 interface OwnerConfig { passwordHash: string; createdAt: string; }
 interface OwnerSessionRow { tokenHash: string; expiresAt: string; }
-function readOwnerConfig(dir: string): OwnerConfig | null { try { const parsed = JSON.parse(readFileSync(ownerFile(dir), "utf-8")) as OwnerConfig;
+function readOwnerConfig(dir: string): OwnerConfig | null { try { const parsed = safeParseJsonV605(readFileSync(ownerFile(dir), "utf-8")) as OwnerConfig;
     return typeof parsed?.passwordHash === "string" ? parsed : null; } catch { return null; } }
 export function isOwnerConfigured(standaloneDir: string): boolean { return readOwnerConfig(ownerConfigDir(standaloneDir)) !== null; }
 export async function setOwnerPassword(standaloneDir: string, password: string,): Promise<void> { if (password.length < MIN_OWNER_PASSWORD_LENGTH) {
@@ -20,7 +21,7 @@ export async function verifyOwnerPassword(standaloneDir: string, password: strin
   const cfg = readOwnerConfig(ownerConfigDir(standaloneDir)); if (!cfg) return false; try { return await Bun.password.verify(password, cfg.passwordHash);
   } catch { return false; } }
 function sha256Hex(value: string): string { return createHash("sha256").update(value).digest("hex"); }
-function readSessions(dir: string): OwnerSessionRow[] { try { const parsed = JSON.parse(readFileSync(sessionsFile(dir), "utf-8"),
+function readSessions(dir: string): OwnerSessionRow[] { try { const parsed = safeParseJsonV605(readFileSync(sessionsFile(dir), "utf-8"),
     ) as { sessions?: OwnerSessionRow[] }; return Array.isArray(parsed?.sessions) ? parsed.sessions : []; } catch { return []; } }
 function writeSessions(dir: string, sessions: OwnerSessionRow[]) { ensureDir(dir); writePrivateJson(sessionsFile(dir), { sessions }); }
 function pruneExpired(sessions: OwnerSessionRow[]): OwnerSessionRow[] { const now = Date.now();
@@ -36,7 +37,7 @@ export function revokeOwnerSession(standaloneDir: string, token: string | null |
   const dir = ownerConfigDir(standaloneDir); writeSessions(dir, readSessions(dir).filter((s) => s.tokenHash !== sha256Hex(token)),); }
 export function revokeAllOwnerSessions(standaloneDir: string): void { writeSessions(ownerConfigDir(standaloneDir), []); }
 export function clearOwnerAuth(standaloneDir: string): void { const dir = ownerConfigDir(standaloneDir); for (const f of [ownerFile(dir), sessionsFile(dir)]) {
-    try { if (existsSync(f)) unlinkSync(f); } catch { } } }
+    try { if (existsSync(f)) unlinkSync(f); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 export function ownerCookieSecure(): boolean { return process.env.OWNER_COOKIE_SECURE !== "0"; }
 export function ownerSessionCookie(token: string, expiresAt: Date, secure: boolean,): string { const parts = [`${OWNER_COOKIE_NAME}=${token}`, "HttpOnly",
     "Path=/", "SameSite=Lax", `Max-Age=${Math.floor(OWNER_SESSION_TTL_MS / 1000)}`, `Expires=${expiresAt.toUTCString()}`,]; if (secure) parts.push("Secure");

@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { evaluatePolicyP1ToP8, isValidGrantToken, resolveActionPolicyVector, type GrantToken, type PolicyDecision, type PolicyEvalContext,
 } from "./policyRegistry"; import { sha256HexSync } from "./cryptoApprovalAndBulk"; import type { TmpfsHostSealController } from "./kmsAndLifecycle";
 export const HARD_PAGINATION_MAX_LIMIT = 50; export const MAX_OPEN_LINK_WINDOW_MS = 30 * 86_400_000; export const DEFAULT_OPEN_LINK_MAX_USES = 200;
@@ -203,8 +204,8 @@ export function isQuestionUnderGlobalContestLockDb(rawSqlite: { query: (q: strin
 export function isBankQuestionQuarantinedP0P1(row: { auditCount?: number | null; audit_count?: number | null; tierMetaJson?: string | null;
   tier_meta_json?: string | null; }): boolean { const ac = row.auditCount ?? row.audit_count; if (typeof ac === "number" && ac < 2) return true;
   const metaRaw = row.tierMetaJson ?? row.tier_meta_json; if (metaRaw && typeof metaRaw === "string") { try {
-      const parsed = JSON.parse(metaRaw) as { audit_round2_status?: string }; if (parsed.audit_round2_status === "FLAGGED_P0" ||
-        parsed.audit_round2_status === "FLAGGED_P1") { return true; } } catch {} }
+      const parsed = safeParseJsonV605(metaRaw) as { audit_round2_status?: string }; if (parsed.audit_round2_status === "FLAGGED_P0" ||
+        parsed.audit_round2_status === "FLAGGED_P1") { return true; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return false; }
 export function acquireExamLinkSlotAtomicG5(
   rawSqlite: { exec: (s: string) => void; query: (q: string) => { all: (...p: any[]) => any[]; run: (...p: any[]) => any } }, linkId: number,
@@ -217,7 +218,7 @@ export function acquireExamLinkSlotAtomicG5(
         throw new Error("LINK_MAX_USES_REACHED: Link thi đã hết số lượt tham gia tối đa."); }
       rawSqlite.exec("COMMIT"); return { usedCount: row.used_count + 1, maxUses: row.max_uses }; }
     rawSqlite .query(`UPDATE exam_share_links SET used_count = COALESCE(used_count, 0) + 1 WHERE id = ?`) .run(linkId); rawSqlite.exec("COMMIT");
-    return { usedCount: row.used_count + 1, maxUses: null }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch {}
+    return { usedCount: row.used_count + 1, maxUses: null }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }
 export async function executeThroughSixKernelGates<T>(opts: {
   rawSqlite: { exec: (s: string) => void; query: (q: string) => { all: (...p: any[]) => any[]; run: (...p: any[]) => any } };
@@ -232,7 +233,7 @@ export async function executeThroughSixKernelGates<T>(opts: {
   const dedupeKey = isMutation && opts.actionCallId
       ? sha256HexSync(`${actorKey}|ep:${p.liveSessionEpoch}|ev:${p.entitlementVer}|${vec.action}|${opts.actionCallId}`)
       : null; if (dedupeKey) { const cached = opts.rawSqlite .query(`SELECT response_json FROM write_idempotency_ledger WHERE dedupe_key = ? LIMIT 1`)
-      .all(dedupeKey)[0] as { response_json?: string } | undefined; if (cached?.response_json) { const parsed = JSON.parse(cached.response_json) as T;
+      .all(dedupeKey)[0] as { response_json?: string } | undefined; if (cached?.response_json) { const parsed = safeParseJsonV605(cached.response_json) as T;
       const redacted = opts.redactOutputG6 ? opts.redactOutputG6(parsed, decision) : parsed; return { status: 200, headers: {
           "cache-control": decision.obligations.privateNoStore ? "private, no-store" : "public, max-age=60", }, body: { data: redacted }, }; } }
   const rawResult = await opts.runHandlerG5(decision.grantToken); if (dedupeKey) { opts.rawSqlite .query(`INSERT OR REPLACE INTO write_idempotency_ledger (

@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605, safeParseJsonV605 } from "../runtimeSafetyV605";
 import { createPublicKey, verify as edVerify } from "node:crypto"; import { existsSync, readFileSync } from "node:fs";
 import { sha256HexSync } from "./cryptoApprovalAndBulk"; import { scrubDynamicStudentPiiAndRecordTombstoneDb } from "./kmsAndLifecycle";
 export const FROZEN_METRICS_V103 = { migrationsBaseline8edebfd: 79, migrationsTotalV103: 84, actionsBaseline8edebfd: 328, actionsDeletedPhase0: 1,
@@ -21,7 +22,7 @@ export const PHASE2_GATED_ACTIONS_11 = new Set<string>(["manageCourseTeachers", 
       opts.decisionCode, prevHash, eventHash, opts.detail.slice(0, 240),); return { seqNo: Number(res.lastInsertRowid ?? 0), eventHash }; }
 export function executeWithRollbackSafeAuditDb<T>(rawSqlite: RawSqliteLike, meta: { actorKey: string; actionName: string; resourceRef: string; nowMs?: number },
   fn: () => T,): T { rawSqlite.exec("BEGIN IMMEDIATE"); try { const out = fn(); rawSqlite.exec("COMMIT"); return out; } catch (err) { try {
-      rawSqlite.exec("ROLLBACK"); } catch { }
+      rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const msg = err instanceof Error ? err.message : String(err); recordOutOfBandRejectionAuditDb(rawSqlite, { actorKey: meta.actorKey,
       actionName: meta.actionName, resourceRef: meta.resourceRef,
       decisionCode: msg.includes("PHASE2_DB_TRIGGER_ABORT") ? "DENIED_TRIGGER_ROLLBACK" : "DENIED_MUTATION_ROLLBACK", detail: msg, nowMs: meta.nowMs, });
@@ -48,7 +49,7 @@ export function evaluatePhase2RuntimeUnlockStatus(rawSqlite: RawSqliteLike, opts
   const mPath = opts?.manifestPath ?? process.env.HGHD_PHASE2_MANIFEST_PATH ?? "/etc/hghd/phase2_activation_manifest.json";
   const pubPem = opts?.pinnedLegalGovernanceEd25519PubPem ?? process.env.HGHD_LEGAL_GOVERNANCE_PUBKEY_PEM ?? ""; if (!pubPem || !existsSync(mPath)) {
     return { unlocked: false, dbRole, verifiedGatesCount: verifiedGates.length, reasonCode: "PROD_SIGNED_MANIFEST_MISSING" }; }
-  try { const manifest = JSON.parse(readFileSync(mPath, "utf8")) as SignedPhase2ActivationManifest;
+  try { const manifest = safeParseJsonV605(readFileSync(mPath, "utf8")) as SignedPhase2ActivationManifest;
     const expectedConcat = sha256HexSync(verifiedGates.map((g) => `${g.gate_code}:${g.evidence_pdf_sha256}`).join("|"));
     if (manifest.gatesSha256Concat !== expectedConcat) {
       return { unlocked: false, dbRole, verifiedGatesCount: verifiedGates.length, reasonCode: "PROD_MANIFEST_HASH_MISMATCH" }; }
@@ -81,12 +82,12 @@ export function requestRefundBeforeRevokeDb(rawSqlite: RawSqliteLike, opts: { st
       .run(opts.refundAmountVnd, opts.orderCode, opts.nowMs); rawSqlite.exec("COMMIT"); const checkEnt = rawSqlite
       .query(`SELECT status FROM student_entitlements WHERE id = ?`) .all(opts.entitlementId)[0] as { status: string }; return {
       refundRequestId: Number(ins.lastInsertRowid ?? 0), entitlementStillActive: checkEnt.status === "active", }; } catch (err) { try {
-      rawSqlite.exec("ROLLBACK"); } catch {}
+      rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }
 export function confirmRefundPayoutAndRevokeAtomicDb(rawSqlite: RawSqliteLike, opts: { refundRequestId: number; bankPayoutTxRef: string; nowMs: number; },
 ): { revoked: true; newEntitlementVer: number } { const txRef = opts.bankPayoutTxRef.trim(); if (txRef.length < 6) {
     throw new Error("BANK_PAYOUT_REF_REQUIRED: Bat buoc nhap ma tham chieu giao dich ngan hang hoan tien that."); }
-  rawSqlite.exec("BEGIN IMMEDIATE"); try { const reqRow = rawSqlite .query(`SELECT * FROM refund_requests_two_phase WHERE id = ? LIMIT 1`)
+  rawSqlite.exec("BEGIN IMMEDIATE"); try { const reqRow = rawSqlite .query(`SELECT ${selectColsV605(rawSqlite, "refund_requests_two_phase")} FROM refund_requests_two_phase WHERE id = ? LIMIT 1`)
       .all(opts.refundRequestId)[0] as any; if (!reqRow || reqRow.status !== "REFUND_PENDING_PAYOUT") { throw new Error("REFUND_REQ_NOT_PENDING"); }
     rawSqlite .query(`UPDATE refund_requests_two_phase
             SET status = 'REFUND_PAID_AND_REVOKED', bank_payout_tx_ref = ?, paid_and_revoked_at_ms = ?
@@ -98,7 +99,7 @@ export function confirmRefundPayoutAndRevokeAtomicDb(rawSqlite: RawSqliteLike, o
          VALUES ('CASH_OUT_REFUND', 'REFUND_PAYABLE', 'BANK_CASH', ?, ?, ?, 'Da chi hoan tien that va thu hoi quyen hoc', ?)`,)
       .run(reqRow.refund_amount_vnd, reqRow.order_code, txRef, opts.nowMs); rawSqlite.exec("COMMIT"); const stu = rawSqlite
       .query(`SELECT entitlement_ver FROM students WHERE id = ?`) .all(reqRow.student_id)[0] as { entitlement_ver?: number } | undefined;
-    return { revoked: true, newEntitlementVer: Number(stu?.entitlement_ver ?? 2) }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch {}
+    return { revoked: true, newEntitlementVer: Number(stu?.entitlement_ver ?? 2) }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }
 export function runMandatoryObligationCronTickDb(rawSqlite: RawSqliteLike, opts?: { nowMs?: number; tombstonePepper?: string },
 ): { erasedExpiredPendingStudents: number; expiredEntitlementsSwept: number } { const nowMs = opts?.nowMs ?? Date.now();
@@ -129,7 +130,7 @@ export function routeSepayIncomingWithSuspenseQuarantineDb(rawSqlite: RawSqliteL
         ) VALUES ('SUSPENSE_UNALLOCATED_CASH', 'BANK_CASH', 'SUSPENSE_REFUND_LIABILITY', ?, ?, ?, ?, ?)`,)
       .run(opts.transferAmountVnd, opts.orderCodeRaw, opts.sepayTxId, reason, nowMs); rawSqlite.exec("COMMIT");
     return { outcome: "QUARANTINED_TO_SUSPENSE_24H", obligationId: Number(ins.lastInsertRowid ?? 0) }; } catch (err) { try { rawSqlite.exec("ROLLBACK");
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }
 export function checkThreeAxisAntiSalamiBulk24hDb(rawSqlite: RawSqliteLike, opts: { principalRoot: string; targetTableScope: string; actionFamily: string;
     explicitCount?: number; preCountQuery?: { sql: string; params?: readonly unknown[] }; nowMs: number; },

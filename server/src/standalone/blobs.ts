@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createHash, createHmac, randomBytes } from "node:crypto"; import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path"; import { Database } from "bun:sqlite"; import type { BlobClient, BlobMetadata } from "./shim";
 export interface LocalBlobClient extends BlobClient { resolve(key: string, query?: { exp?: string; sig?: string; bypassPrivateAuth?: boolean },
@@ -20,7 +21,7 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient { c
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL,
     object_id TEXT NOT NULL
-  )`); const getRow = db.query("SELECT * FROM blobs WHERE key = ?"); const listRows = db.query("SELECT * FROM blobs WHERE key LIKE ? ORDER BY key ASC",);
+  )`); const getRow = db.query(`SELECT ${selectColsV605(db, "blobs")} FROM blobs WHERE key = ?`); const listRows = db.query(`SELECT ${selectColsV605(db, "blobs")} FROM blobs WHERE key LIKE ? ORDER BY key ASC`,);
   const countObject = db.query("SELECT COUNT(*) as n FROM blobs WHERE object_id = ?",); const upsert = db.query(`INSERT INTO blobs
     (key, content_type, size_bytes, etag, visibility, created_at_ms, updated_at_ms, object_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -47,7 +48,7 @@ export function createBlobClient(options: BlobStoreOptions): LocalBlobClient { c
       const exp = Math.floor(Date.now() / 1000) + (opts?.expiresInSeconds ?? 3600); return `${mediaUrl(key)}?exp=${exp}&sig=${sign(key, exp)}`; },
     async delete(key) { const row = getRow.get(key) as any; if (!row) return; deleteRow.run(key);
       const stillUsed = (countObject.get(row.object_id) as any).n as number; if (stillUsed === 0) { try { const { unlinkSync } = await import("node:fs");
-          unlinkSync(objectPath(row.object_id)); } catch { } } }, async head(key) { const row = getRow.get(key) as any; return row ? rowToMeta(row) : null; },
+          unlinkSync(objectPath(row.object_id)); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }, async head(key) { const row = getRow.get(key) as any; return row ? rowToMeta(row) : null; },
     async list(prefix) { const rows = listRows.all(`${prefix ?? ""}%`) as any[]; return rows.map(rowToMeta); }, resolve(key, query) {
       const row = getRow.get(key) as any; if (!row) return null; const meta = rowToMeta(row); if (meta.visibility === "public") {
         const path = objectPath(row.object_id); return existsSync(path) ? { path, meta } : null; }

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { randomBytes } from "node:crypto"; import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os"; import { join } from "node:path"; import { deflateRawSync } from "node:zlib"; import { ExamWordBuilder,
   tikzPlaceholderParagraph, wordImageMissingNote, type ProvidedTikzImage, type WordDocumentMeta, type WordSection, } from "./docx";
@@ -425,7 +426,7 @@ function buildMappingCsv(parts: TexShufflePartReport[]): string { const lines = 
   return `\uFEFF${lines.join("\n")}\n`; }
 function cleanupExpiredTexJobs(): void { try { if (!existsSync(TEX_JOBS_DIR)) return; const cutoff = Date.now() - TEX_JOB_TTL_MS;
     for (const name of readdirSync(TEX_JOBS_DIR)) { const dir = join(TEX_JOBS_DIR, name); try { const st = statSync(dir);
-        if (st.isDirectory() && st.mtimeMs < cutoff) { rmSync(dir, { recursive: true, force: true }); } } catch { } } } catch { } }
+        if (st.isDirectory() && st.mtimeMs < cutoff) { rmSync(dir, { recursive: true, force: true }); } } catch (_errV605) { recordHandledCatchV605(_errV605); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function resolveTexJobFile(jobId: string, fileName: string): { path: string; data: Uint8Array } | null { if (!/^[0-9a-f]{16}$/.test(jobId)) return null;
   const safe = fileName.replace(/[^A-Za-z0-9._-]/g, ""); if (!safe || safe === "." || safe === "..") return null; const full = join(TEX_JOBS_DIR, jobId, safe);
   if (!existsSync(full)) return null; return { path: full, data: new Uint8Array(readFileSync(full)) }; }

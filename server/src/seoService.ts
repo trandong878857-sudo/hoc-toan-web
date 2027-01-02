@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; import { getPublicShowroomCatalog } from "./commercialShowroomService";
 import { getSiteComplianceConfig } from "./complianceService"; import { getCanonicalPlatformCounts, getSqliteMutationStamp } from "./policy/canonicalCounts";
 import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog"; import { getStudentPlusSettings } from "./studentPlusService"; import {
@@ -35,11 +36,11 @@ export function buildSitemapXml(db: unknown, origin?: string, nowMs: number = Da
         sql`SELECT skill_code, slug, updated_at FROM casio_skills WHERE COALESCE(is_active, 1) = 1 ORDER BY id DESC LIMIT 500`,); for (const s of skills) {
         const slug = (s.slug || s.skill_code || s.code || "").trim(); if (!slug) continue;
         const lm = s.updated_at ? new Date(Number(s.updated_at)).toISOString().slice(0, 10) : todayIso; entries.push({
-          loc: `${base}/s/casio/${encodeURIComponent(slug)}`, lastmod: lm, changefreq: "weekly", priority: "0.8", }); } } catch { } }
+          loc: `${base}/s/casio/${encodeURIComponent(slug)}`, lastmod: lm, changefreq: "weekly", priority: "0.8", }); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(db, "courses")) { try { const archivedIds = getArchivedCourseIdsW2Db(db); const courses = dbAll<{ id: number; updated_at?: number }>(db,
         sql`SELECT id, updated_at FROM courses WHERE status = 'published' AND owner_id = 0 ORDER BY id DESC LIMIT 500`,); for (const c of courses) {
         if (archivedIds.has(Number(c.id))) continue; const lm = c.updated_at ? new Date(Number(c.updated_at)).toISOString().slice(0, 10) : todayIso;
-        entries.push({ loc: `${base}/?course=${Number(c.id)}`, lastmod: lm, changefreq: "weekly", priority: "0.8", }); } } catch { } }
+        entries.push({ loc: `${base}/?course=${Number(c.id)}`, lastmod: lm, changefreq: "weekly", priority: "0.8", }); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(db, "library_exams")) { try { const exams = dbAll<{ id: number; updated_at?: number }>(db, sql`
           SELECT id, updated_at FROM library_exams
           WHERE status = 'published'
@@ -48,7 +49,7 @@ export function buildSitemapXml(db: unknown, origin?: string, nowMs: number = Da
           ORDER BY id DESC
           LIMIT 2000
         `,); for (const e of exams) { const lm = e.updated_at ? new Date(Number(e.updated_at)).toISOString().slice(0, 10) : todayIso; entries.push({
-          loc: `${base}/?library=1&exam=${Number(e.id)}`, lastmod: lm, changefreq: "monthly", priority: "0.7", }); } } catch { } }
+          loc: `${base}/?library=1&exam=${Number(e.id)}`, lastmod: lm, changefreq: "monthly", priority: "0.7", }); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const urlsXml = entries .map((item) => `  <url>\n    <loc>${escapeXml(item.loc)}</loc>${
           item.lastmod ? `\n    <lastmod>${escapeXml(item.lastmod)}</lastmod>` : ""
         }\n    <changefreq>${item.changefreq}</changefreq>\n    <priority>${item.priority}</priority>\n  </url>`,) .join("\n");
@@ -102,17 +103,17 @@ function buildLiveCatalogSeoSnapshot(db: unknown): CatalogSeoSnapshot { let comm
   const examAndSgkItems: Array<{ title: string; priceVnd: number; grade: string }> = [];
   const comboItems: Array<{ title: string; priceVnd: number; grade: string }> = [];
   const plusItems: Array<{ label: string; amountVnd: number; days: number }> = []; let bankQuestionCount = 0; let examCount = 0; let videoCardCount = 0;
-  let casioCardCount = 0; try { const comp = getSiteComplianceConfig(db); commerceMode = comp.commerceMode; } catch { }
+  let casioCardCount = 0; try { const comp = getSiteComplianceConfig(db); commerceMode = comp.commerceMode; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { const counts = getCanonicalPlatformCounts(db); bankQuestionCount = counts.bankQuestionCount; examCount = counts.examCount;
-    videoCardCount = counts.videoCardCount; casioCardCount = counts.casioCardCount; } catch { }
+    videoCardCount = counts.videoCardCount; casioCardCount = counts.casioCardCount; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   if (commerceMode !== "hidden") { try { const catalog = getPublicShowroomCatalog(db, { ownerPreview: false }); if (catalog.tripwireCard) { tripwireItems.push({
           title: catalog.tripwireCard.title, priceVnd: Math.max(0, Number(catalog.tripwireCard.priceVnd ?? 0)), grade: catalog.tripwireCard.grade, }); }
       for (const c of [...catalog.examPacks, ...catalog.twoTierCourses]) { const price = Math.max(0, Number(c.priceVnd ?? 0));
         examAndSgkItems.push({ title: c.title, priceVnd: price, grade: c.grade }); }
       for (const b of catalog.bundles) { const price = Math.max(0, Number(b.priceVnd ?? 0));
-        comboItems.push({ title: b.title, priceVnd: price, grade: b.grade }); } } catch { }
+        comboItems.push({ title: b.title, priceVnd: price, grade: b.grade }); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     try { const plus = getStudentPlusSettings(db); for (const p of plus.packages) { if (p.enabled && p.amountVnd > 0) {
-          plusItems.push({ label: p.label, amountVnd: p.amountVnd, days: p.days }); } } } catch { } }
+          plusItems.push({ label: p.label, amountVnd: p.amountVnd, days: p.days }); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const allPaidPrices = [...tripwireItems.map((i) => i.priceVnd), ...examAndSgkItems.map((i) => i.priceVnd), ...comboItems.map((i) => i.priceVnd),
     ...plusItems.map((i) => i.amountVnd),].filter((v) => v > 0); const tripwirePriceText = fmtVndRange(tripwireItems.map((i) => i.priceVnd), "39.000đ",);
   const examAndSgkRangeText = fmtVndRange(examAndSgkItems.map((i) => i.priceVnd), "249.000đ–299.000đ",); const comboRangeText = fmtVndRange(
@@ -159,7 +160,7 @@ const SEO_SNAPSHOT_TTL_MS = 15_000; const seoSnapshotCache = new WeakMap<
 function resolveKnownLegalPolicySlug(clean: string): string | null { if (clean === "/chinh-sach" || clean === "/bao-mat" || clean === "/quyen-rieng-tu") {
     return "bao-mat-du-lieu"; }
   const m = /^\/chinh-sach\/([a-z0-9-]+)$/i.exec(clean); if (!m) return null; const rawSlug = m[1]?.toLowerCase() ?? "";
-  const slug = rawSlug === "bao-ve-du-lieu-ca-nhan" ? "bao-mat-du-lieu" : rawSlug; return LEGAL_POLICY_SEO[slug] ? slug : null; }
+  const slug = (rawSlug === "bao-ve-du-lieu-ca-nhan" || rawSlug === "bao-mat") ? "bao-mat-du-lieu" : rawSlug === "hoan-tien" ? "hoan-tien-huy-goi" : rawSlug === "dieu-khoan" ? "dieu-khoan-giao-dich" : rawSlug; return LEGAL_POLICY_SEO[slug] ? slug : null; }
 export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: string): RouteSeoMeta | null { const clean = pathname.replace(/\/+$/, "") || "/";
   const rawSqlite = ((db as any)?.$client ?? (typeof (db as any)?.prepare === "function" ? db : null)) as RawSqliteV52 | null;
   if (rawSqlite && clean.startsWith("/cau-hoi/")) { const qSlug = clean.slice("/cau-hoi/".length).trim();
@@ -197,7 +198,7 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
         title: policy.title, description: policy.description, canonicalUrl: `${base}/chinh-sach/${slug}`, imageUrl, jsonLd: baseAppJsonLd, }; } }
   return null; }
 const STATIC_LOADING_PLACEHOLDER_RE = /<div class="app-shell"><div class="loading full">Đang mở không gian học…<\/div><\/div>/;
-export function injectRouteSeoHtml(baseHtml: string, meta: RouteSeoMeta): string { const safeTitle = escapeHtmlAttr(meta.title);
+export function injectRouteSeoHtml(baseHtml: string, meta: RouteSeoMeta): string { baseHtml = baseHtml.replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, ""); const safeTitle = escapeHtmlAttr(meta.title);
   const safeDesc = escapeHtmlAttr(meta.description); const safeUrl = escapeHtmlAttr(meta.canonicalUrl); const safeImg = escapeHtmlAttr(meta.imageUrl);
   const jsonLdText = JSON.stringify(meta.jsonLd).replace(/</g, "\\u003c"); const seoBlock = [`<meta name="description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeUrl}" />`, `<meta property="og:type" content="website" />`, `<meta property="og:site_name" content="Học Gì Học Đi" />`,

@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"; import { sha256HexSync } from "./cryptoApprovalAndBulk";
 export interface KeyInventorySpecV99 { readonly keyId: | "KEY-01" | "KEY-02" | "KEY-03" | "KEY-04" | "KEY-05" | "KEY-06" | "KEY-07" | "KEY-08" | "KEY-09"
     | "KEY-10" | "KEY-11" | "KEY-12" | "KEY-13" | "KEY-14"; readonly name: string; readonly purpose: string; readonly storageLocation: string;
@@ -91,7 +92,7 @@ export function claimGuestAttemptAtomicDb(
           WHERE id = ? AND student_id IS NULL`,) .run(opts.studentId, opts.attemptId); rawSqlite .query(`UPDATE guest_attempt_pins
             SET claimed_by_student_id = ?, claimed_at_ms = ?
           WHERE attempt_id = ?`,) .run(opts.studentId, opts.nowMs, opts.attemptId); rawSqlite.exec("COMMIT"); return { claimed: true, attemptId: opts.attemptId,
-      solutionsUnlocked: !opts.isGlobalContestLocked, }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch {}
+      solutionsUnlocked: !opts.isGlobalContestLocked, }; } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }
 export function scrubDynamicStudentPiiAndRecordTombstoneDb(
   rawSqlite: { exec: (s: string) => void; query: (q: string) => { all: (...p: any[]) => any[]; run: (...p: any[]) => any } }, opts: { studentId: number;

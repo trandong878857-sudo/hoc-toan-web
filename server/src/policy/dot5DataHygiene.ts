@@ -1,3 +1,4 @@
+import { selectColsV605, safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import type { Database } from "bun:sqlite"; import { isGarbageExamTitleW4, normalizeCanonicalProvinceW4 } from "./w4DataHygiene"; import {
   CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, inferLegacyExamGroupFromTitleForRemediation, } from "../uxExperienceRound2Service";
 import { validateQuestionTikz } from "../tikzValidator"; function stripDiacriticsLower(raw: string): string { return String(raw ?? "") .normalize("NFD")
@@ -126,7 +127,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
     syncedGradeOrTypeCount: 0, syncedGradeOrTypeDetails: [], unlinkedSemesterFromTnShelfCount: 0, deduplicatedCount: 0, dedupGroups: [], };
   if (!hasTable(sqlite, "library_exams")) return empty; const now = Date.now(); sqlite.exec(`
     CREATE TABLE IF NOT EXISTS backup_dot5_exams AS
-    SELECT * FROM library_exams;
+    SELECT ${selectColsV605(sqlite, "library_exams")} FROM library_exams;
   `); sqlite.exec(`
     CREATE TABLE IF NOT EXISTS backup_dot5_exams_dedup (
       canonical_exam_id INTEGER NOT NULL,
@@ -195,7 +196,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
   let unlinkedSemesterFromTnShelfCount = 0;
   if (hasTable(sqlite, "courses") && hasTable(sqlite, "course_exam_items") && hasColumn(sqlite, "courses", "target_segment")) { sqlite.exec(`
       CREATE TABLE IF NOT EXISTS backup_dot5_unlinked_tn_items AS
-      SELECT * FROM course_exam_items WHERE 1 = 0;
+      SELECT ${selectColsV605(sqlite, "course_exam_items")} FROM course_exam_items WHERE 1 = 0;
     `); const tnItems = sqlite .query(`SELECT cei.id, cei.title_override, COALESCE(le.title, '') AS lib_title, COALESCE(le.exam_type, '') AS lib_type,
                 ${hasInferredGrade ? "COALESCE(le.inferred_grade, '')" : "''"} AS lib_grade
            FROM course_exam_items cei
@@ -205,7 +206,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
       .all() as Array<{ id: number; title_override: string; lib_title: string; lib_type: string; lib_grade: string }>; for (const it of tnItems) {
       const combined = `${it.title_override} ${it.lib_title}`.trim(); const grp = inferLegacyExamGroupFromTitleForRemediation(combined, it.lib_type);
       const isSemester = grp === "GK1" || grp === "HK1" || grp === "GK2" || grp === "HK2"; const isNon12 = it.lib_grade === "10" || it.lib_grade === "11";
-      if (isSemester || isNon12) { sqlite.query(`INSERT OR IGNORE INTO backup_dot5_unlinked_tn_items SELECT * FROM course_exam_items WHERE id = ?`).run(it.id);
+      if (isSemester || isNon12) { sqlite.query(`INSERT OR IGNORE INTO backup_dot5_unlinked_tn_items SELECT ${selectColsV605(sqlite, "course_exam_items")} FROM course_exam_items WHERE id = ?`).run(it.id);
         sqlite.query(`DELETE FROM course_exam_items WHERE id = ?`).run(it.id); unlinkedSemesterFromTnShelfCount += 1; } } }
   const qCountByExam = new Map<number, number>(); if (hasTable(sqlite, "library_exam_questions")) { const qCntRows = sqlite
       .query(`SELECT exam_id, COUNT(*) AS c FROM library_exam_questions GROUP BY exam_id`) .all() as Array<{ exam_id: number; c: number }>;
@@ -253,7 +254,7 @@ export function auditAndDemoteBrokenTikzQuestionsDb(sqlite: Database): AuditTikz
            OR options_json LIKE '%tikzpicture%' OR options_json LIKE '%@@TIKZ@@%'`,) .all() as Array<{ id: number; prompt_tex: string; options_json: string;
       explanation_tex: string; shared_stem_tex: string; audit_count: number | null; tags: string; }>; let passedCount = 0;
   const demotedDetails: Array<{ id: number; issues: string[] }> = []; for (const r of rows) { let options: string[] = []; try {
-      const parsed = JSON.parse(r.options_json); if (Array.isArray(parsed)) options = parsed.map((x) => String(x ?? "")); } catch {}
+      const parsed = safeParseJsonV605(r.options_json); if (Array.isArray(parsed)) options = parsed.map((x) => String(x ?? "")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const check = validateQuestionTikz({ promptTex: r.prompt_tex, sharedStemTex: r.shared_stem_tex, options, explanationTex: r.explanation_tex, });
     if (check.ok) { passedCount += 1; continue; }
     const existingTags = String(r.tags ?? "").trim(); const hasTag = /\bneeds_review\b/i.test(existingTags);

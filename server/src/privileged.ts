@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { execFile } from "node:child_process"; import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"; import { tmpdir } from "node:os";
 import { join } from "node:path"; import { promisify } from "node:util"; import { deflateRawSync } from "node:zlib";
 import { definePrivilegedContracts, definePrivilegedHandlers, z } from "./standalone/shim";
@@ -18,7 +19,7 @@ function imageSizePx(bytes: Buffer): { widthPx: number; heightPx: number } { try
         const segmentLength = bytes.readUInt16BE(offset + 2); if (segmentLength < 2) break; offset += 2 + segmentLength; } }
     if (bytes.length >= 30 && bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" && bytes.subarray(12, 16).toString("latin1") === "VP8X") {
       const width = (bytes[24] ?? 0) | ((bytes[25] ?? 0) << 8) | ((bytes[26] ?? 0) << 16);
-      const height = (bytes[27] ?? 0) | ((bytes[28] ?? 0) << 8) | ((bytes[29] ?? 0) << 16); return { widthPx: width + 1, heightPx: height + 1 }; } } catch { }
+      const height = (bytes[27] ?? 0) | ((bytes[28] ?? 0) << 8) | ((bytes[29] ?? 0) << 16); return { widthPx: width + 1, heightPx: height + 1 }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return { widthPx: 0, heightPx: 0 }; }
 export const Privileged = definePrivilegedContracts({ rasterizePdf: { request: z.object({ pdfDataBase64: z.string().min(100).max(30_000_000),
       maxPages: z.number().int().min(1).max(30), }), response: z.object({ pageCount: z.number().int().min(0), pages: z.array(z.object({ dataBase64: z.string(),
@@ -134,7 +135,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
       parts.push({ inline_data: { mime_type: image.mimeType, data: image.dataBase64 } }); }
     const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: maxOutputTokens ?? 65_536, };
     if (temperature !== undefined) generationConfig.temperature = temperature; if (responseSchemaJson) { try {
-        generationConfig.responseSchema = JSON.parse(responseSchemaJson) as unknown; } catch { } }
+        generationConfig.responseSchema = safeParseJsonV605(responseSchemaJson) as unknown; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     const timeoutError = `Google Gemini phản hồi quá ${Math.round(fetchTimeoutMs / 1000)} giây nên app chủ động cắt lượt gọi (model có thể đang quá tải, trả lời chậm) — lỗi này không phải lỗi của key.`;
     const fetchSignal = AbortSignal.timeout(fetchTimeoutMs); let response: Response; try {
       response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
@@ -145,11 +146,11 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
       return { ok: false, status: 0, text: "", error: `Không kết nối được tới Google Gemini API (${errorName || "lỗi mạng"}).` }; }
     const raw = await response.text().catch(() => ""); if (!raw && fetchSignal.aborted) return { ok: false, status: 0, text: "", error: timeoutError };
     if (!response.ok) { let message = `Google Gemini API trả lỗi HTTP ${response.status}.`; try {
-        const parsed = JSON.parse(raw) as { error?: { message?: string } }; if (parsed.error?.message) message = parsed.error.message.slice(0, 500);
-      } catch {   }
+        const parsed = safeParseJsonV605(raw) as { error?: { message?: string } }; if (parsed.error?.message) message = parsed.error.message.slice(0, 500);
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
       return { ok: false, status: response.status, text: "", error: message }; }
-    try { const parsed = JSON.parse(raw) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; promptFeedback?: { blockReason?: string }; };
+    try { const parsed = safeParseJsonV605(raw) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; promptFeedback?: { blockReason?: string }; };
       const text = (parsed.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join(""); if (!text.trim()) {
         const reason = parsed.promptFeedback?.blockReason ? ` (lý do: ${parsed.promptFeedback.blockReason})` : "";
         return { ok: false, status: 0, text: "", error: `Gemini không trả nội dung cho lượt gọi này${reason}.` }; }
@@ -169,11 +170,11 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
         return { ok: false, status: 0, text: "", error: timeoutError }; }
       return { ok: false, status: 0, text: "", error: `Không kết nối được tới Groq API (${errorName || "lỗi mạng"}).` }; }
     const raw = await response.text().catch(() => ""); if (!raw && fetchSignal.aborted) return { ok: false, status: 0, text: "", error: timeoutError };
-    if (!response.ok) { let message = `Groq API trả lỗi HTTP ${response.status}.`; try { const parsed = JSON.parse(raw) as { error?: { message?: string } };
-        if (parsed.error?.message) message = parsed.error.message.slice(0, 500); } catch {   }
+    if (!response.ok) { let message = `Groq API trả lỗi HTTP ${response.status}.`; try { const parsed = safeParseJsonV605(raw) as { error?: { message?: string } };
+        if (parsed.error?.message) message = parsed.error.message.slice(0, 500); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
       return { ok: false, status: response.status, text: "", error: message }; }
-    try { const parsed = JSON.parse(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; }; const choice = parsed.choices?.[0];
+    try { const parsed = safeParseJsonV605(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; }; const choice = parsed.choices?.[0];
       const text = choice?.message?.content ?? ""; if (!text.trim()) { const reason = choice?.finish_reason ? ` (finish_reason: ${choice.finish_reason})` : "";
         return { ok: false, status: 0, text: "", error: `Groq không trả nội dung cho lượt gọi này${reason}.` }; }
       return { ok: true, status: response.status, text, error: "" }; } catch {
@@ -193,11 +194,11 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
       return { ok: false, status: 0, text: "", error: `Không kết nối được tới OpenRouter API (${errorName || "lỗi mạng"}).` }; }
     const raw = await response.text().catch(() => ""); if (!raw && fetchSignal.aborted) return { ok: false, status: 0, text: "", error: timeoutError };
     if (!response.ok) { let message = `OpenRouter API trả lỗi HTTP ${response.status}.`; try {
-        const parsed = JSON.parse(raw) as { error?: { message?: string } }; if (parsed.error?.message) message = parsed.error.message.slice(0, 500);
-      } catch {   }
+        const parsed = safeParseJsonV605(raw) as { error?: { message?: string } }; if (parsed.error?.message) message = parsed.error.message.slice(0, 500);
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
       return { ok: false, status: response.status, text: "", error: message }; }
-    try { const parsed = JSON.parse(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[];
+    try { const parsed = safeParseJsonV605(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[];
         error?: { message?: string; code?: number | string }; }; if (parsed.error?.message) {
         const code = typeof parsed.error.code === "number" ? parsed.error.code : 0; let message = parsed.error.message.slice(0, 500);
         if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
@@ -221,11 +222,11 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
       return { ok: false, status: 0, text: "", error: `Không kết nối được tới FreeLLMAPI (${errorName || "lỗi mạng"}) — kiểm tra container freellmapi còn chạy trên máy chủ không.` };
     }
     const raw = await response.text().catch(() => ""); if (!raw && fetchSignal.aborted) return { ok: false, status: 0, text: "", error: timeoutError };
-    if (!response.ok) { let message = `FreeLLMAPI trả lỗi HTTP ${response.status}.`; try { const parsed = JSON.parse(raw) as { error?: { message?: string } };
-        if (parsed.error?.message) message = parsed.error.message.slice(0, 500); } catch {   }
+    if (!response.ok) { let message = `FreeLLMAPI trả lỗi HTTP ${response.status}.`; try { const parsed = safeParseJsonV605(raw) as { error?: { message?: string } };
+        if (parsed.error?.message) message = parsed.error.message.slice(0, 500); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
       return { ok: false, status: response.status, text: "", error: message }; }
-    try { const parsed = JSON.parse(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[];
+    try { const parsed = safeParseJsonV605(raw) as { choices?: { message?: { content?: string }; finish_reason?: string }[];
         error?: { message?: string; code?: number | string }; }; if (parsed.error?.message) {
         const code = typeof parsed.error.code === "number" ? parsed.error.code : 0; let message = parsed.error.message.slice(0, 500);
         if (apiKey && message.includes(apiKey)) message = message.split(apiKey).join("***");
@@ -247,7 +248,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
     if (!response.ok) {
       return { ok: false, status: response.status, error: response.status === 401 || response.status === 403 ? "FreeLLMAPI từ chối key này (sai key thống nhất hoặc key đã bị xóa trong dashboard FreeLLMAPI)." : `FreeLLMAPI trả lỗi HTTP ${response.status} khi kiểm tra key.` };
     }
-    try { const parsed = JSON.parse(raw) as { data?: unknown };
+    try { const parsed = safeParseJsonV605(raw) as { data?: unknown };
       if (!Array.isArray(parsed.data)) return { ok: false, status: response.status, error: "FreeLLMAPI trả về danh sách model không đúng định dạng — kiểm tra lại địa chỉ router trong Cài đặt AI." };
       return { ok: true, status: response.status, error: "" }; } catch {
       return { ok: false, status: 0, error: "Phản hồi của FreeLLMAPI không phải JSON hợp lệ ở tầng giao thức." }; } },
@@ -264,7 +265,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
     if (!response.ok) {
       return { ok: false, loggedIn: false, status: response.status, error: `Cầu nối Gemini Web (Pro) trả lỗi HTTP ${response.status} ở endpoint /health — địa chỉ này có thể chưa trỏ đúng vào chương trình cầu nối.` };
     }
-    try { const parsed = JSON.parse(raw) as { ok?: unknown; loggedIn?: unknown }; if (parsed.ok !== true) {
+    try { const parsed = safeParseJsonV605(raw) as { ok?: unknown; loggedIn?: unknown }; if (parsed.ok !== true) {
         return { ok: false, loggedIn: false, status: response.status, error: "Địa chỉ đã lưu có phản hồi nhưng không đúng định dạng cầu nối Gemini Web (thiếu ok: true ở /health) — hãy kiểm tra lại Bridge URL." };
       }
       return { ok: true, loggedIn: parsed.loggedIn === true, status: response.status, error: "" }; } catch {
@@ -280,7 +281,7 @@ export const PrivilegedHandlers = definePrivilegedHandlers(Privileged, { async f
     }
     const raw = await response.text().catch(() => ""); if (!raw && fetchSignal.aborted) return { ok: false, status: 0, text: "", error: timeoutError };
     let parsed: { ok?: unknown; text?: unknown; error?: unknown } | null = null; try {
-      parsed = JSON.parse(raw) as { ok?: unknown; text?: unknown; error?: unknown }; } catch { parsed = null; }
+      parsed = safeParseJsonV605(raw) as { ok?: unknown; text?: unknown; error?: unknown }; } catch { parsed = null; }
     if (!response.ok) { let message = `Cầu nối Gemini Web (Pro) trả lỗi HTTP ${response.status}.`;
       if (parsed && typeof parsed.error === "string" && parsed.error.trim()) message = parsed.error.slice(0, 500);
       else if (response.status === 401 || response.status === 403) message = "Cầu nối từ chối Bridge Secret (HTTP 401/403) — secret đã lưu trong app không khớp secret của chương trình cầu nối trên máy của bạn.";

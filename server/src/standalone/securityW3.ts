@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "../runtimeSafetyV605";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 import type { Database } from "bun:sqlite"; import { hashClientIpW2, lookupActiveTeacherSessionSqliteW2, runWithKdfSemaphore, sha256HexSync,
@@ -8,7 +9,7 @@ import { checkCommercialSolutionVideoLockedV603 } from "../v603ExamScoringAndPay
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set(["/sepay-webhook", "/api/sepay/ipn", "/api/webhooks/sepay"]);
 const SESSION_COOKIE_RE = /\b(?:ht-owner-session|ht-teacher-session|ht-student-session)\s*=/;
-const SENSITIVE_CSRF_PREFIXES = ["/owner/", "/api/auth/", "/api/docx-shuffle/", "/api/mathtype/"];
+const SENSITIVE_CSRF_PREFIXES = ["/owner/", "/api/auth/", "/api/action/", "/api/actions", "/api/docx-shuffle/", "/api/mathtype/"];
 const CLI_PAT_AUTH_RE = /^Bearer\s+hghd_pat_[A-Za-z0-9_-]{16,160}$/i; export const UNIFORM_OTP_ERROR_MSG = "Mã xác thực chưa đúng hoặc đã hết hạn.";
 const auditedSqliteSet = new WeakSet<object>(); export function ensureAuthAuditLogsSchema(sqlite: Database | null | undefined): void {
   if (!sqlite || auditedSqliteSet.has(sqlite)) return; try { sqlite.exec(`
@@ -24,7 +25,7 @@ const auditedSqliteSet = new WeakSet<object>(); export function ensureAuthAuditL
       );
       CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_created ON auth_audit_logs(created_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_event ON auth_audit_logs(event_type, created_at_ms DESC);
-    `); auditedSqliteSet.add(sqlite); } catch { } }
+    `); auditedSqliteSet.add(sqlite); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function hashAccountKeyForAudit(rawAccountKey: string | null | undefined): string { const clean = (rawAccountKey ?? "").trim().toLowerCase();
   if (!clean) return "none"; return createHash("sha256").update(`hghd-acct-audit-v105-w3:${clean}`).digest("hex").slice(0, 32); }
 export function recordAuthAuditLog(sqlite: Database | null | undefined, entry: { eventType: string; actorRole: string; accountKeyRaw?: string | null;
@@ -33,7 +34,7 @@ export function recordAuthAuditLog(sqlite: Database | null | undefined, entry: {
     const ipH = entry.ipHash ?? hashClientIpW2(entry.ip ?? "unknown"); sqlite .query(`INSERT INTO auth_audit_logs (
            created_at_ms, event_type, actor_role, account_key_hash, ip_hash, outcome, detail_code
          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,) .run(entry.nowMs ?? Date.now(), entry.eventType.slice(0, 64), entry.actorRole.slice(0, 32), accHash.slice(0, 64),
-        ipH.slice(0, 64), entry.outcome.slice(0, 24), entry.detailCode.slice(0, 80),); } catch { } }
+        ipH.slice(0, 64), entry.outcome.slice(0, 24), entry.detailCode.slice(0, 80),); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 function normalizeOriginString(raw: string): string | null { const trimmed = raw.trim(); if (!trimmed || trimmed.toLowerCase() === "null") return null; try {
     const parsed = new URL(trimmed); if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null; return parsed.origin.toLowerCase(); } catch {
     return null; } }
@@ -81,7 +82,7 @@ export function loadOrCreateOtpPepper(standaloneDir?: string): string { const en
   try { if (existsSync(keyPath)) { const existing = readFileSync(keyPath, "utf8").trim(); if (existing.length >= 32) {
         cachedOtpPepper = { dir: keyPath, secret: existing }; return existing; } }
     const dir = join(keyPath, ".."); mkdirSync(dir, { recursive: true }); const generated = randomBytes(32).toString("hex");
-    writeFileSync(keyPath, `${generated}\n`, { encoding: "utf8", mode: 0o600 }); try { chmodSync(keyPath, 0o600); } catch { }
+    writeFileSync(keyPath, `${generated}\n`, { encoding: "utf8", mode: 0o600 }); try { chmodSync(keyPath, 0o600); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     cachedOtpPepper = { dir: keyPath, secret: generated }; return generated; } catch { const fallback = randomBytes(32).toString("hex");
     cachedOtpPepper = { dir: keyPath, secret: fallback }; return fallback; } }
 export function computeOtpPreHashW3(pepper: string, audience: "student" | "teacher", normalizedEmail: string, code: string,): string {
@@ -183,9 +184,9 @@ export function authorizeCasioVideoAccessW3(opts: { db: unknown; sqlite: Databas
           const hasCol = sqliteHasColumnW3(sqlite, "student_daily_quota_usage", "casio_unlocked_codes_json"); if (hasCol) { const qRow = sqlite .query(
                 `SELECT casio_unlocked_codes_json FROM student_daily_quota_usage WHERE student_id = ? ORDER BY date_key DESC LIMIT 1`,)
               .get(viewer.studentId) as { casio_unlocked_codes_json?: string } | null; if (qRow?.casio_unlocked_codes_json) {
-              const unlocked = JSON.parse(qRow.casio_unlocked_codes_json) as unknown[];
+              const unlocked = safeParseJsonV605(qRow.casio_unlocked_codes_json) as unknown[];
               if (Array.isArray(unlocked) && unlocked.some((c) => String(c).toUpperCase() === skillCodeUpper)) {
-                return { allowed: true, status: 200, reason: "CASIO_QUOTA_UNLOCKED", isPublicSample: false }; } } } } } catch { }
+                return { allowed: true, status: 200, reason: "CASIO_QUOTA_UNLOCKED", isPublicSample: false }; } } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       return { allowed: false, status: 403, reason: "CASIO_PLUS_REQUIRED", isPublicSample: false }; } }
   if (sqlite && sqliteHasTableW3(sqlite, "solution_videos")) { const hasVis = sqliteHasColumnW3(sqlite, "solution_videos", "visibility");
     const hasOwnerId = sqliteHasColumnW3(sqlite, "solution_videos", "owner_id");
@@ -272,7 +273,7 @@ export function revokeStudentSessionByTokenSqliteW3(sqlite: Database | null | un
     if (sqliteHasColumnW3(sqlite, "student_sessions", "token")) {
       sqlite.query("DELETE FROM student_sessions WHERE token = ?").run(clean);
     }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
 }
 export function readStudentSessionCookieW3(req: Request): string | null {
   return readNamedCookieFromRequest(req, STUDENT_COOKIE_NAME);
@@ -366,7 +367,7 @@ export function authorizeLessonVideoAccessW3(opts: {
         if (getStudentPlusStatus(db, viewer.studentId).isPlus) {
           return { allowed: true, status: 200, reason: "PLUS_STUDENT_LESSON_VIDEO", isFreePreview: false };
         }
-      } catch {}
+      } catch (_errV605) { recordHandledCatchV605(_errV605); }
       return { allowed: false, status: 403, reason: "LESSON_VIDEO_ENROLLMENT_REQUIRED", isFreePreview: false };
     }
   }

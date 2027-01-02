@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { spawn } from "node:child_process"; import { timingSafeEqual } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path"; import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ async function runCmdCapture(cmd: string[], timeoutMs = 8000, keepHome = false):
   if (!bin) return { code: -1, stdout: "" }; return new Promise((resolve) => { try { const homeDir = keepHome && process.env.HOME ? process.env.HOME : "/tmp";
       const child = spawn(bin, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: homeDir, TMPDIR: "/tmp" }, });
       const chunks: Buffer[] = []; let settled = false; const finish = (code: number, stdout: string) => { if (settled) return; settled = true;
-        clearTimeout(timer); resolve({ code, stdout: stdout.trim() }); }; const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { }
+        clearTimeout(timer); resolve({ code, stdout: stdout.trim() }); }; const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         finish(-1, ""); }, timeoutMs); child.stdout?.on("data", (d: Buffer) => chunks.push(Buffer.from(d))); child.on("error", () => finish(-1, ""));
       child.on("close", (code) => finish(code ?? -1, Buffer.concat(chunks).toString("utf-8"))); } catch { resolve({ code: -1, stdout: "" }); } }); }
 let bundledFontsBootstrapped = false; async function ensureBundledRepoFontsRegistered(): Promise<void> {
@@ -34,7 +35,7 @@ let bundledFontsBootstrapped = false; async function ensureBundledRepoFontsRegis
     const confPath = join(fontConfDir, "65-mathtype.conf"); if (!existsSync(confPath)) { writeFileSync(confPath,
         `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig><dir>${userFontDir}</dir><alias binding="same"><family>Symbol</family><prefer><family>Symbol Tiger</family><family>Euclid Symbol</family></prefer></alias><alias binding="same"><family>MT Extra</family><prefer><family>MT Extra</family><family>Mt Extra Tiger</family></prefer></alias><alias binding="same"><family>Times New Roman</family><prefer><family>Liberation Serif</family></prefer></alias></fontconfig>`,
         "utf-8",); }
-    await runCmdCapture(["fc-cache", "-f", userFontDir], 8000, true); } catch { } }
+    await runCmdCapture(["fc-cache", "-f", userFontDir], 8000, true); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export async function probeMathtypeHostStatus(forceRefresh = false): Promise<HostEnvStatus> { await ensureBundledRepoFontsRegistered();
   if (!forceRefresh && cachedHostStatus && Date.now() - cachedHostStatus.checkedAt < 60_000) { return cachedHostStatus; }
   const [loRes, fcRes] = await Promise.all([runCmdCapture(["soffice", "--version"], 6000, false), runCmdCapture(["fc-list", ":", "family"], 6000, true),]);
@@ -52,11 +53,11 @@ export async function renderDocxToPdfViaLibreOffice(docxBytes: Uint8Array): Prom
             "--headless", "--nologo", "--nolockcheck", "--norestore", "--convert-to", "pdf", "--outdir", workDir, inPath,], {
             stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, HOME: "/tmp", TMPDIR: "/tmp",
               ...(process.env.HOME ? { XDG_DATA_HOME: `${process.env.HOME}/.local/share` } : {}), }, },); let settled = false; const done = (c: number) => {
-          if (settled) return; settled = true; clearTimeout(timer); resolve(c); }; const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { }
+          if (settled) return; settled = true; clearTimeout(timer); resolve(c); }; const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
           done(-1); }, 45_000); child.on("error", () => done(-1)); child.on("close", (c) => done(c ?? -1)); } catch { resolve(-1); } });
     if (loCode !== 0) return null; const pdfBuf = readFileSync(outPath);
     return pdfBuf.byteLength > 0 ? new Uint8Array(pdfBuf.buffer, pdfBuf.byteOffset, pdfBuf.byteLength) : null; } catch { return null; } finally { try {
-      rmSync(workDir, { recursive: true, force: true }); } catch { } } }
+      rmSync(workDir, { recursive: true, force: true }); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 function sanitizeOutputStem(rawName: string, fallback = "tai-lieu"): string {
   const base = basename(rawName || fallback).replace(/\.docx$/i, "").replace(/\.tex$/i, "");
   const cleaned = base.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, ""); return cleaned || fallback; }

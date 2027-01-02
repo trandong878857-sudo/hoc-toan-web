@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto"; import { join } from "node:path"; import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite"; import * as schema from "../schema"; import { PrivilegedHandlers } from "../privileged";
@@ -17,7 +18,7 @@ let runtime: StandaloneRuntime | null = null; export function initRuntime(standa
     if (!hasStudents && existsSync(journalPath)) {
       sqlite.exec("PRAGMA foreign_keys=OFF");
       sqlite.exec("CREATE TABLE IF NOT EXISTS `__drizzle_migrations` (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric)");
-      const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries?: Array<{ tag: string; when: number }> };
+      const journal = safeParseJsonV605(readFileSync(journalPath, "utf8")) as { entries?: Array<{ tag: string; when: number }> };
       const alterRe = /^ALTER\s+TABLE\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\s+ADD\s+COLUMN\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\b/i;
       for (const ent of journal.entries ?? []) {
         const sqlFile = join(standaloneDir, "drizzle", `${ent.tag}.sql`);
@@ -34,15 +35,15 @@ let runtime: StandaloneRuntime | null = null; export function initRuntime(standa
           }
           try { sqlite.exec(st); } catch (e) { if (!(m && e instanceof Error && /duplicate column/i.test(e.message))) { /* keep going on optional legacy table */ } }
         }
-        try { sqlite.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)").run(h, ent.when); } catch {}
+        try { sqlite.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)").run(h, ent.when); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       }
       sqlite.exec("PRAGMA foreign_keys=ON");
     }
-  } catch {}
-  wrapSqliteTurboV60(sqlite); try { ensureContractV99Schema(sqlite as any); } catch {   }
-  try { sqlite.exec("ALTER TABLE bank_questions ADD COLUMN audit_count INTEGER NOT NULL DEFAULT 2"); } catch { }
-  try { sqlite.exec("ALTER TABLE library_exams ADD COLUMN showcase_pinned INTEGER NOT NULL DEFAULT 0"); } catch { }
-  try { sqlite.exec("ALTER TABLE teachers ADD COLUMN province TEXT NOT NULL DEFAULT ''"); } catch { }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  wrapSqliteTurboV60(sqlite); try { ensureContractV99Schema(sqlite as any); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { sqlite.exec("ALTER TABLE bank_questions ADD COLUMN audit_count INTEGER NOT NULL DEFAULT 2"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { sqlite.exec("ALTER TABLE library_exams ADD COLUMN showcase_pinned INTEGER NOT NULL DEFAULT 0"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { sqlite.exec("ALTER TABLE teachers ADD COLUMN province TEXT NOT NULL DEFAULT ''"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { sqlite.exec(`
       CREATE TABLE IF NOT EXISTS formula_cards (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,7 +60,7 @@ let runtime: StandaloneRuntime | null = null; export function initRuntime(standa
         correct_index INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { sqlite.exec(`
       CREATE TABLE IF NOT EXISTS student_formula_mastery (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,10 +76,10 @@ let runtime: StandaloneRuntime | null = null; export function initRuntime(standa
     `); sqlite.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS student_formula_mastery_student_slug_unique
       ON student_formula_mastery(student_id, card_slug)
-    `); } catch { }
-  try { sqlite.exec("ALTER TABLE exam_share_links ADD COLUMN formula_gate_mode TEXT NOT NULL DEFAULT 'recommended'"); } catch { }
-  try { ensureLibraryOwnerApprovedMigration(sqlite, join(standaloneDir, "drizzle")); } catch { }
-  try { ensureCasioSkillsMigration(sqlite, join(standaloneDir, "drizzle")); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { sqlite.exec("ALTER TABLE exam_share_links ADD COLUMN formula_gate_mode TEXT NOT NULL DEFAULT 'recommended'"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { ensureLibraryOwnerApprovedMigration(sqlite, join(standaloneDir, "drizzle")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { ensureCasioSkillsMigration(sqlite, join(standaloneDir, "drizzle")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const db = drizzle(sqlite, { schema }); const mediaSecret = loadMediaSecret(standaloneDir);
   if (!process.env.MEDIA_STREAM_SECRET?.trim() && mediaSecret.length >= 16) { process.env.MEDIA_STREAM_SECRET = mediaSecret; }
   const blobs = createBlobClient({ dir: blobsDir, secret: mediaSecret, }); runtime = { standaloneDir, appDbPath, blobsDir, sqlite, db, blobs, close() {

@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { createHash, randomBytes } from "node:crypto"; import { sql } from "drizzle-orm"; import { buildSepayPgCheckout, type SepayPgCheckoutData,
   type SepayPgConfig, } from "./sepay"; import { getEffectiveSepayPgConfig } from "./shuffleService";
 import { getComplianceIfInitialized, type CommerceMode } from "./complianceService"; import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr";
@@ -68,7 +69,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         packages_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   for (const alterSql of [sql`ALTER TABLE student_plus_settings ADD COLUMN step_tutor_enabled INTEGER NOT NULL DEFAULT 1`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN step_tutor_min_level INTEGER NOT NULL DEFAULT 3`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN free_deep_questions_per_day INTEGER NOT NULL DEFAULT 1`,
@@ -77,7 +78,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
     sql`ALTER TABLE student_plus_settings ADD COLUMN free_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 3`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN plus_quick_ask_daily_limit INTEGER NOT NULL DEFAULT 30`,
     sql`ALTER TABLE student_plus_settings ADD COLUMN lock_advanced_casio INTEGER NOT NULL DEFAULT 1`,
-    sql`ALTER TABLE student_plus_settings ADD COLUMN free_casio_plus_unlocks_per_day INTEGER NOT NULL DEFAULT 1`,]) { try { d.run(alterSql); } catch { } }
+    sql`ALTER TABLE student_plus_settings ADD COLUMN free_casio_plus_unlocks_per_day INTEGER NOT NULL DEFAULT 1`,]) { try { d.run(alterSql); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS student_plus_subscriptions (
         student_id INTEGER PRIMARY KEY,
@@ -85,7 +86,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         total_days_purchased INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS student_plus_orders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,7 +106,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         paid_at INTEGER,
         created_at INTEGER NOT NULL
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS student_daily_quota_usage (
         student_id INTEGER NOT NULL,
@@ -117,12 +118,12 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         deep_question_keys_json TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY (student_id, date_vn)
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   for (const quotaAlter of [sql`ALTER TABLE student_daily_quota_usage ADD COLUMN deep_question_keys_json TEXT NOT NULL DEFAULT '[]'`,
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_used INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_off_topic_count INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_daily_quota_usage ADD COLUMN quick_ask_locked_until INTEGER`,
-    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN unlocked_casio_skills_json TEXT NOT NULL DEFAULT '[]'`,]) { try { d.run(quotaAlter); } catch { } }
+    sql`ALTER TABLE student_daily_quota_usage ADD COLUMN unlocked_casio_skills_json TEXT NOT NULL DEFAULT '[]'`,]) { try { d.run(quotaAlter); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS student_quick_ask_threads (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -133,7 +134,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
-    `); d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_threads_student_idx ON student_quick_ask_threads (student_id, updated_at)`); } catch { }
+    `); d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_threads_student_idx ON student_quick_ask_threads (student_id, updated_at)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS student_quick_ask_messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -150,7 +151,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         harvested_bank_id INTEGER,
         created_at INTEGER NOT NULL
       )
-    `); d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_messages_thread_idx ON student_quick_ask_messages (thread_id, id)`); } catch { }
+    `); d.run(sql`CREATE INDEX IF NOT EXISTS student_quick_ask_messages_thread_idx ON student_quick_ask_messages (thread_id, id)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS step_tutor_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,8 +167,8 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
-    `); } catch { }
-  try { d.run(sql`ALTER TABLE exam_share_links ADD COLUMN is_self_service INTEGER NOT NULL DEFAULT 0`); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { d.run(sql`ALTER TABLE exam_share_links ADD COLUMN is_self_service INTEGER NOT NULL DEFAULT 0`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   for (const tierAlterSql of [sql`ALTER TABLE student_plus_subscriptions ADD COLUMN active_tier TEXT NOT NULL DEFAULT 'self_paced_plus'`,
     sql`ALTER TABLE student_plus_subscriptions ADD COLUMN last_paid_amount_vnd INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_plus_subscriptions ADD COLUMN last_paid_at INTEGER`,
@@ -187,7 +188,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
     sql`ALTER TABLE courses ADD COLUMN school_year TEXT NOT NULL DEFAULT '2026-2027'`, sql`ALTER TABLE orders ADD COLUMN guest_grade TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE orders ADD COLUMN package_tier TEXT NOT NULL DEFAULT ''`, sql`ALTER TABLE orders ADD COLUMN claim_token_hash TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE orders ADD COLUMN claim_token_used_at INTEGER`, sql`ALTER TABLE orders ADD COLUMN email_existed_at_create INTEGER NOT NULL DEFAULT 0`,]) {
-    try { d.run(tierAlterSql); } catch { } }
+    try { d.run(tierAlterSql); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS ai_similar_question_variants (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -203,7 +204,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         explanation_tex TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL
       )
-    `); d.run(sql`CREATE INDEX IF NOT EXISTS ai_similar_variants_source_idx ON ai_similar_question_variants (source_kind, source_question_id)`,); } catch { }
+    `); d.run(sql`CREATE INDEX IF NOT EXISTS ai_similar_variants_source_idx ON ai_similar_question_variants (source_kind, source_question_id)`,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   ensurePromoSchema(db); const now = Date.now(); const defaultPkgs = JSON.stringify(DEFAULT_STUDENT_PLUS_PACKAGES); try { d.run(sql`
       INSERT OR IGNORE INTO student_plus_settings (
         id,
@@ -218,7 +219,7 @@ export function ensureStudentPlusSchema(db: unknown): void { if (!db || typeof d
         packages_json,
         updated_at
       ) VALUES (1, 1, 1, 1, 3, 3, 1, 40, 10, ${defaultPkgs}, ${now})
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   initializedDbs.add(db); }
 function normalizePackages(raw: unknown): StudentPlusPackage[] { if (!Array.isArray(raw)) return DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p }));
   const cleaned: StudentPlusPackage[] = []; for (const item of raw) { if (!item || typeof item !== "object") continue;
@@ -235,12 +236,12 @@ export function getStudentPlusSettings(db: unknown): StudentPlusSettings { ensur
     lock_advanced_formulas: number; lock_advanced_casio?: number; free_casio_plus_unlocks_per_day?: number; plus_ai_turns_per_day: number;
     plus_essay_ai_grades_per_day: number; step_tutor_enabled?: number; step_tutor_min_level?: number; free_deep_questions_per_day?: number;
     plus_deep_questions_per_day?: number; max_turns_per_deep_question?: number; free_quick_ask_daily_limit?: number; plus_quick_ask_daily_limit?: number;
-    packages_json: string; updated_at: number; }>(db, sql`SELECT * FROM student_plus_settings WHERE id = 1 LIMIT 1`)[0]; if (!row) { return {
+    packages_json: string; updated_at: number; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_settings")} FROM student_plus_settings WHERE id = 1 LIMIT 1`)[0]; if (!row) { return {
       billingEnabled: true, autoFreeForEnrolled: true, freeExamsPerDay: 1, freeExplanationsPerDay: 3, freeAiTurnsPerDay: 3, lockAdvancedFormulas: true,
       lockAdvancedCasio: true, freeCasioPlusUnlocksPerDay: 1, plusAiTurnsPerDay: 40, plusEssayAiGradesPerDay: 10, stepTutorEnabled: true, stepTutorMinLevel: 3,
       freeDeepQuestionsPerDay: 1, plusDeepQuestionsPerDay: 25, maxTurnsPerDeepQuestion: 8, freeQuickAskDailyLimit: 3, plusQuickAskDailyLimit: 30,
       packages: DEFAULT_STUDENT_PLUS_PACKAGES.map((p) => ({ ...p })), updatedAt: Date.now(), }; }
-  let parsedPkgs: unknown = null; try { parsedPkgs = JSON.parse(row.packages_json); } catch { parsedPkgs = null; }
+  let parsedPkgs: unknown = null; try { parsedPkgs = safeParseJsonV605(row.packages_json); } catch { parsedPkgs = null; }
   return { billingEnabled: Boolean(row.billing_enabled), autoFreeForEnrolled: Boolean(row.auto_free_for_enrolled),
     freeExamsPerDay: Math.max(0, Number(row.free_exams_per_day ?? 1)), freeExplanationsPerDay: Math.max(0, Number(row.free_explanations_per_day ?? 3)),
     freeAiTurnsPerDay: Math.max(0, Number(row.free_ai_turns_per_day ?? 3)), lockAdvancedFormulas: Boolean(row.lock_advanced_formulas),
@@ -319,7 +320,7 @@ export function generateUniqueOrderCodeAcrossAllTables(db: unknown): string { en
       suffix += ORDER_CODE_ALPHABET[b % ORDER_CODE_ALPHABET.length] ?? "A"; }
     const candidate = `HT${suffix}`; if (!isOrderCodeTakenAcrossAllTables(db, candidate)) return candidate; }
   throw new Error("Không tạo được mã đơn hàng duy nhất, vui lòng thử lại."); }
-function parseUnlockedKeys(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = JSON.parse(raw);
+function parseUnlockedKeys(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = safeParseJsonV605(raw);
     if (!Array.isArray(parsed)) return []; return parsed.map((v) => String(v)).filter((v) => v.length > 0); } catch { return []; } }
 export function getStudentDailyQuotaUsage(db: unknown, studentId: number, dateVn: string = currentDateVn(),): StudentDailyQuotaUsage {
   ensureStudentPlusSchema(db); const row = dbAll<{ self_exams_started: number; unlocked_explanations_json: string; unlocked_casio_skills_json?: string;
@@ -361,7 +362,7 @@ export function studentHasEnrolledFreePlus(db: unknown, studentId: number, nowMs
           const kind = String(row.product_kind ?? "").trim(); if (kind === "tripwire_pack") {
             const enrolledAt = Number(row.basic_enrolled_at ?? row.created_at ?? 0);
             return enrolledAt > 0 && nowMs >= enrolledAt && nowMs - enrolledAt <= 7 * DAY_MS; }
-          return true; }); if (hasValidOwnerCourse) return true; } catch { } } else { const enrolled = dbAll<{ id: number }>(db,
+          return true; }); if (hasValidOwnerCourse) return true; } catch (_errV605) { recordHandledCatchV605(_errV605); } } else { const enrolled = dbAll<{ id: number }>(db,
         sql`SELECT id FROM course_enrollments WHERE student_id = ${studentId} LIMIT 1`,)[0]; if (enrolled) return true; } }
   if (tableExists(db, "class_memberships") && tableExists(db, "courses")) { const approvedOwnerClass = dbAll<{ id: number }>(db, sql`
         SELECT cm.id
@@ -410,7 +411,7 @@ function maybeAutoFillRecentMathScore(db: unknown, studentId: number): void { if
       `,); if (attempts.length < 2) return;
     const sum10 = attempts.reduce((acc, a) => acc + Math.max(0, Math.min(10, (Number(a.score) / Number(a.max_score)) * 10)), 0);
     const avg10 = Math.round((sum10 / attempts.length) * 10) / 10; const d = db as AnyDrizzleDb;
-    d.run(sql`UPDATE students SET recent_math_score = ${avg10} WHERE id = ${studentId} AND recent_math_score IS NULL`); } catch { } }
+    d.run(sql`UPDATE students SET recent_math_score = ${avg10} WHERE id = ${studentId} AND recent_math_score IS NULL`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function grantStudentPlusDays(db: unknown, opts: { studentId: number; deltaDays: number; countAsPurchase?: boolean; activeTier?: StudentPackageTier;
     paidAmountVnd?: number; durationDays?: number; schoolYear?: string; replaceExpiry?: boolean; nowMs?: number; },
 ): { studentId: number; expiresAt: number; totalDaysPurchased: number; activeTier: StudentPackageTier } { ensureStudentPlusSchema(db);
@@ -447,7 +448,7 @@ export function grantStudentPlusDays(db: unknown, opts: { studentId: number; del
   `); if (tableExists(db, "students")) { try { if (nextTier === "self_paced_plus" && opts.replaceExpiry) {
         d.run(sql`UPDATE students SET learning_mode = 'roadmap' WHERE id = ${opts.studentId}`); maybeAutoFillRecentMathScore(db, opts.studentId);
       } else if ((nextTier === "exam_only" || nextTier === "exam_pro") && opts.activeTier) {
-        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`); } } catch { } }
+        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { studentId: opts.studentId, expiresAt: nextExpires, totalDaysPurchased: nextTotalPurchased, activeTier: nextTier, }; }
 export function resolveStudentEntitlements(db: unknown, student: { id: number; learningMode?: string | null }, nowMs: number = Date.now(),
 ): StudentEntitlementsResult { ensureStudentPlusSchema(db); const activeSchoolYear = currentSchoolYear(nowMs); let effectiveTier: EffectiveStudentTier = "free";
@@ -457,11 +458,11 @@ export function resolveStudentEntitlements(db: unknown, student: { id: number; l
       enrolledClassCount = Math.max(0, Number(approved?.cnt ?? 0)); if (enrolledClassCount > 0 && tableExists(db, "courses")) {
         const ownerClass = dbAll<{ cnt: number }>(db,
           sql`SELECT COUNT(*) AS cnt FROM class_memberships cm INNER JOIN courses c ON c.id = cm.course_id WHERE cm.student_id = ${student.id} AND cm.status = 'approved' AND c.owner_id = 0`,
-        )[0]; if (Number(ownerClass?.cnt ?? 0) > 0) { promoteTier("class_full"); } } } catch { } }
+        )[0]; if (Number(ownerClass?.cnt ?? 0) > 0) { promoteTier("class_full"); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (tableExists(db, "student_entitlements")) { try { const v99Rows = dbAll<{ ai_tier: string }>(db,
         sql`SELECT ai_tier FROM student_entitlements WHERE student_id = ${student.id} AND status = 'active' AND expires_at_ms > ${nowMs}`,);
       for (const r of v99Rows) { const t = String(r.ai_tier ?? "").trim(); if (t === "exam_only" || t === "exam_pro" || t === "self_paced_plus") {
-          promoteTier(t); } } } catch {} }
+          promoteTier(t); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const sub = getStudentPlusSubscription(db, student.id); if (sub && sub.expiresAt > nowMs) { promoteTier(sub.activeTier); }
   let featureOverrides: Record<string, unknown> = {}; const hasEnrolledCourseAiAccess = studentHasEnrolledCourseAiAccess(db, student.id, nowMs);
   if (tableExists(db, "course_enrollments") && tableExists(db, "courses")) { try { const courseCols = tableColumns(db, "courses");
@@ -485,9 +486,9 @@ export function resolveStudentEntitlements(db: unknown, student: { id: number; l
         } else if (kind === "course_2tier" || kind === "self_paced_course") { promoteTier("self_paced_plus"); hasActiveEnrolledCourse = true;
         } else if (pt === "exam_only" || pt === "exam_pro" || pt === "self_paced_plus" || pt === "class_full") { promoteTier(pt);
           hasActiveEnrolledCourse = true; } else { promoteTier("class_full"); hasActiveEnrolledCourse = true; }
-        if (c.features_json && c.features_json.trim().startsWith("{")) { try { const parsed = JSON.parse(c.features_json) as Record<string, unknown>;
-            for (const [k, v] of Object.entries(parsed)) { if (v === true) featureOverrides[k] = true; } } catch { } } }
-      if (hasActiveEnrolledCourse) { featureOverrides.showClassTab = true; } } catch { } }
+        if (c.features_json && c.features_json.trim().startsWith("{")) { try { const parsed = safeParseJsonV605(c.features_json) as Record<string, unknown>;
+            for (const [k, v] of Object.entries(parsed)) { if (v === true) featureOverrides[k] = true; } } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
+      if (hasActiveEnrolledCourse) { featureOverrides.showClassTab = true; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   let rawLearningMode = student.learningMode; if (!rawLearningMode && tableExists(db, "students")) { try { const row = dbAll<{ learning_mode?: string | null }>(
         db, sql`SELECT learning_mode FROM students WHERE id = ${student.id} LIMIT 1`,)[0]; rawLearningMode = row?.learning_mode ?? null; } catch {
       rawLearningMode = null; } }
@@ -507,13 +508,13 @@ export function ensureStudentForPaidOrder(db: unknown, opts: { studentId: number
   const d = db as AnyDrizzleDb; const normalizedEmail = opts.email.trim().toLowerCase(); const tier = String(opts.packageTier ?? "").trim();
   const defaultLearningMode: StudentLearningMode = tier === "exam_only" || tier === "exam_pro" ? "exam_only" : "roadmap"; if (opts.studentId > 0) {
     if (tableExists(db, "students") && defaultLearningMode === "exam_only") { try {
-        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`); } catch { } }
+        d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${opts.studentId} AND COALESCE(commitment_completed, 0) = 0`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     return { studentId: opts.studentId, created: false }; }
   if (!tableExists(db, "students")) { return { studentId: 0, created: false }; }
   if (normalizedEmail) { const existing = dbAll<{ id: number; commitment_completed?: number | null }>(db,
       sql`SELECT id, commitment_completed FROM students WHERE LOWER(TRIM(email)) = ${normalizedEmail} LIMIT 1`,)[0]; if (existing) {
       if (defaultLearningMode === "exam_only" && !existing.commitment_completed) { try {
-          d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${existing.id}`); } catch { } }
+          d.run(sql`UPDATE students SET learning_mode = 'exam_only' WHERE id = ${existing.id}`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       return { studentId: Number(existing.id), created: false }; } }
   const displayName = opts.name.trim() || (normalizedEmail ? normalizedEmail.split("@")[0] : "Học sinh") || "Học sinh";
   const cleanGrade = ["10", "11", "12"].includes((opts.guestGrade ?? "").trim()) ? (opts.guestGrade ?? "").trim()
@@ -609,7 +610,7 @@ export interface StepTutorSessionRow { id: number; studentId: number; targetKind
   updatedAt: number; }
 function mapStepTutorSession(r: { id: number; student_id: number; target_kind: string; target_id: number; video_timestamp_sec: number | null;
   focused_step_tex: string; messages_json: string; understood: number; off_topic_strikes: number; locked_until: number | null; created_at: number;
-  updated_at: number; }): StepTutorSessionRow { let messages: StepTutorMessage[] = []; try { const parsed = JSON.parse(r.messages_json);
+  updated_at: number; }): StepTutorSessionRow { let messages: StepTutorMessage[] = []; try { const parsed = safeParseJsonV605(r.messages_json);
     if (Array.isArray(parsed)) messages = parsed as StepTutorMessage[]; } catch { messages = []; }
   return { id: Number(r.id), studentId: Number(r.student_id), targetKind: (r.target_kind as StepTutorTargetKind) ?? "bank", targetId: Number(r.target_id),
     videoTimestampSec: r.video_timestamp_sec !== null && r.video_timestamp_sec !== undefined ? Number(r.video_timestamp_sec) : null,
@@ -621,12 +622,12 @@ export function getOrCreateStepTutorSession(db: unknown, opts: { studentId: numb
     const found = dbAll<{ id: number; student_id: number; target_kind: string; target_id: number;
       video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
       understood: number; off_topic_strikes: number; locked_until: number | null; created_at: number; updated_at: number; }>(db,
-      sql`SELECT * FROM step_tutor_sessions WHERE id = ${opts.sessionId} AND student_id = ${opts.studentId} LIMIT 1`,)[0];
+      sql`SELECT ${selectColsSqlRawV605(db, "step_tutor_sessions")} FROM step_tutor_sessions WHERE id = ${opts.sessionId} AND student_id = ${opts.studentId} LIMIT 1`,)[0];
     if (found) return mapStepTutorSession(found); }
   const latest = dbAll<{ id: number; student_id: number; target_kind: string; target_id: number;
     video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
     understood: number; off_topic_strikes: number; locked_until: number | null; created_at: number; updated_at: number; }>(db, sql`
-      SELECT * FROM step_tutor_sessions
+      SELECT ${selectColsSqlRawV605(db, "step_tutor_sessions")} FROM step_tutor_sessions
       WHERE student_id = ${opts.studentId}
         AND target_kind = ${opts.targetKind}
         AND target_id = ${opts.targetId}
@@ -644,7 +645,7 @@ export function getOrCreateStepTutorSession(db: unknown, opts: { studentId: numb
   `); const created = dbAll<{ id: number; student_id: number; target_kind: string; target_id: number;
     video_timestamp_sec: number | null; focused_step_tex: string; messages_json: string;
     understood: number; off_topic_strikes: number; locked_until: number | null; created_at: number; updated_at: number; }>(db, sql`
-      SELECT * FROM step_tutor_sessions
+      SELECT ${selectColsSqlRawV605(db, "step_tutor_sessions")} FROM step_tutor_sessions
       WHERE student_id = ${opts.studentId}
         AND target_kind = ${opts.targetKind}
         AND target_id = ${opts.targetId}
@@ -771,7 +772,7 @@ export function getStudentPlusOrderStatus(db: unknown, opts: { orderCode: string
   status?: "pending" | "paid" | "expired"; packageLabel?: string; durationDays?: number; amountVnd?: number; paidAt?: number | null; expiresAt?: number | null;
   subscriptionExpiresAt?: number | null; isPlus?: boolean; } { ensureStudentPlusSchema(db); const row = dbAll<{ order_code: string; student_id: number;
     package_label: string; duration_days: number; amount_vnd: number; status: string; expires_at: number; paid_at: number | null;
-  }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { found: false };
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { found: false };
   if (!opts.isOwner && opts.studentId !== undefined && Number(row.student_id) !== opts.studentId) { return { found: false }; }
   const effectiveStatus: "pending" | "paid" | "expired" = row.status === "paid" ? "paid"
       : row.status === "expired" || row.expires_at <= Date.now() ? "expired"
@@ -801,11 +802,11 @@ function activatePaidStudentPlusOrder(db: unknown, row: { id: number; order_code
         productCode: catalogCode, studentIds: [resolved.studentId], paidAmountVnd: Number(row.amount_vnd ?? 0), paidAtMs: now, sourceKind: "sepay_order",
         customCycleDays: Math.max(1, Number(row.duration_days) || 14), });
       if (insertedEntIds.length > 0 && pkgTier !== COMMERCIAL_CATALOG_17_V99[catalogCode]?.aiTier) { for (const entId of insertedEntIds) { rawSql
-            .query(`UPDATE student_entitlements SET ai_tier = ? WHERE id = ?`) .run(pkgTier, entId); } } } } catch { }
+            .query(`UPDATE student_entitlements SET ai_tier = ? WHERE id = ?`) .run(pkgTier, entId); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   if ((row.promo_code ?? "").trim() && (row.order_code ?? "").trim()) { try { recordPaidPromoRedemption(db, { code: row.promo_code ?? "",
         orderKind: "student_plus", orderCode: row.order_code ?? "", buyerEmail: row.student_email ?? "",
         originalAmountVnd: Number(row.original_amount_vnd ?? row.amount_vnd), discountAmountVnd: Number(row.discount_amount_vnd ?? 0),
-        finalAmountVnd: Number(row.amount_vnd), nowMs: now, }); } catch { } }
+        finalAmountVnd: Number(row.amount_vnd), nowMs: now, }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if ((row.student_email ?? "").includes("@") && (row.order_code ?? "").trim()) { const expStr = new Date(granted.expiresAt).toLocaleDateString("vi-VN");
     void sendOrderReceiptEmail({ email: row.student_email ?? "", recipientName: row.student_name ?? "em", orderCode: row.order_code ?? "",
       itemLabel: row.package_label || "Gói Học Tốt Plus", amountVnd: Number(row.amount_vnd),
@@ -818,7 +819,7 @@ export function tryFulfillSepayStudentPlusOrder(db: unknown, opts: { orderCode: 
   ensureStudentPlusSchema(db); const row = dbAll<{ id: number; order_code: string; student_id: number; student_email: string; student_name: string;
     guest_grade?: string | null; package_id?: string | null; package_tier?: string | null; duration_days: number; amount_vnd: number; received_vnd: number;
     upgrade_from_tier?: string | null; upgrade_credit_vnd?: number | null; status: string; expires_at: number;
-  }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
   if (row.status === "paid") { return { matched: true, logStatus: "duplicate", message: "duplicate",
       note: `Đơn Học sinh Plus ${row.order_code} đã thanh toán trước đó.`, }; }
   if (row.expires_at <= Date.now()) { return { matched: true, logStatus: "expired", message: "expired",
@@ -851,7 +852,7 @@ export function tryFulfillSepayPgStudentPlusOrder(db: unknown, opts: { orderCode
     id: number; order_code: string; student_id: number; student_email: string; student_name: string; guest_grade?: string | null; package_id?: string | null;
     package_tier?: string | null; duration_days: number; amount_vnd: number; received_vnd: number; upgrade_from_tier?: string | null;
     upgrade_credit_vnd?: number | null; status: string; expires_at: number;
-  }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
   if (row.status === "paid") { return { matched: true, logStatus: "duplicate", message: "duplicate",
       note: `Đơn Học sinh Plus ${row.order_code} đã thanh toán trước đó (SePay PG).`, }; }
   const paidVnd = Math.max(0, Math.floor(opts.paidAmountVnd)); if (paidVnd < Number(row.amount_vnd)) { const d = db as AnyDrizzleDb;
@@ -878,7 +879,7 @@ export function adminMarkStudentPlusOrderPaid(db: unknown, orderCode: string,): 
   ensureStudentPlusSchema(db); const row = dbAll<{ id: number; student_id: number; student_email?: string | null; student_name?: string | null;
     guest_grade?: string | null; package_id?: string | null; package_tier?: string | null; duration_days: number; amount_vnd: number;
     upgrade_from_tier?: string | null; upgrade_credit_vnd?: number | null; status: string;
-  }>(db, sql`SELECT * FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`)[0]; if (!row) throw new Error("Không tìm thấy đơn Học sinh Plus.");
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`)[0]; if (!row) throw new Error("Không tìm thấy đơn Học sinh Plus.");
   if (row.status === "paid") { const sub = getStudentPlusSubscription(db, Number(row.student_id));
     return { ok: true, daysAdded: 0, expiresAt: sub?.expiresAt ?? Date.now() }; }
   const d = db as AnyDrizzleDb; ensurePromoSchema(db); const now = Date.now(); d.run(sql`
@@ -922,7 +923,7 @@ export function previewTierUpgrade(db: unknown, opts: { studentId: number; targe
           daysToExam = Math.ceil((examTs - now) / DAY_MS); } }
       if ((daysToExam !== null && daysToExam >= 0 && daysToExam < 14) || isGrade12Late) { sprintWarning = true; sprintWarningMessage =
           "Kỳ thi của em chỉ còn rất gần — em có thể ưu tiên chọn gói Vé Nước Rút (Luyện đề Pro) cho tiết kiệm, hoặc xác nhận tiếp tục nếu vẫn muốn mua gói dài hạn.";
-      } } catch { } }
+      } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   let creditVnd = 0; let creditRule: TierUpgradePreview["creditRule"] = "none"; const sub = getStudentPlusSubscription(db, opts.studentId);
   const subEligible = Boolean(sub && sub.expiresAt > now && sub.lastPaidAmountVnd > 0 && (sub.schoolYear === activeSchoolYear || !sub.schoolYear),);
   if (subEligible && sub) { const elapsedMs = sub.lastPaidAt ? Math.max(0, now - sub.lastPaidAt) : Number.POSITIVE_INFINITY; let submittedExamsCount = 0;
@@ -957,7 +958,7 @@ export function previewTierUpgrade(db: unknown, opts: { studentId: number; targe
               WHERE lc.student_id = ${opts.studentId} AND l.course_id = ${recentPack.course_id}
             `,)[0]; openedItems = Math.max(0, Number(doneRow?.cnt ?? 0)); }
         const unusedRatio = Math.max(0, Math.min(1, (totalItems - openedItems) / totalItems));
-        creditVnd = Math.floor((Number(recentPack.amount_vnd) * unusedRatio) / 1000) * 1000; if (creditVnd > 0) creditRule = "exam_pack_unused"; } } catch { } }
+        creditVnd = Math.floor((Number(recentPack.amount_vnd) * unusedRatio) / 1000) * 1000; if (creditVnd > 0) creditRule = "exam_pack_unused"; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (creditVnd >= pkg.amountVnd) { return { allowed: false,
       reason: "Giá trị khấu trừ hiện tại đã bằng hoặc vượt giá gói đích — không áp dụng nâng tầng tự động.", currentTier, targetTier, targetPackageId: pkg.id,
       targetPackageLabel: pkg.label, targetAmountVnd: pkg.amountVnd, targetDays: pkg.days, creditVnd, payableVnd: 0, creditRule, sprintWarning,
@@ -980,7 +981,7 @@ export function getStudentPlusAdminOverview(db: unknown) { ensureStudentPlusSche
   const now = Date.now(); const orders: StudentPlusOrderRow[] = dbAll<{ id: number; order_code: string; student_id: number; student_email: string;
     student_name: string; package_id: string; package_label: string; duration_days: number; amount_vnd: number; received_vnd: number; status: string;
     paid_via: string | null; sepay_tx_id: string | null; expires_at: number; paid_at: number | null; created_at: number;
-  }>(db, sql`SELECT * FROM student_plus_orders ORDER BY id DESC LIMIT 100`).map((r) => ({ id: Number(r.id), orderCode: r.order_code,
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders ORDER BY id DESC LIMIT 100`).map((r) => ({ id: Number(r.id), orderCode: r.order_code,
     studentId: Number(r.student_id), studentEmail: r.student_email ?? "", studentName: r.student_name ?? "", packageId: r.package_id,
     packageLabel: r.package_label ?? "", durationDays: Number(r.duration_days), amountVnd: Number(r.amount_vnd), receivedVnd: Number(r.received_vnd ?? 0),
     status: r.status === "paid" ? "paid"

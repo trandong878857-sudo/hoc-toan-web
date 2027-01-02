@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { z } from "zod"; import { aiComplete } from "./actions"; import type { Ctx } from "./standalone/shim"; import { analyzeTexExam, extractSafePreambleDefs,
   extractTexExamCode, injectPreambleDefsIntoTikzBlocks, type TexAnalyzeResponse, type TexQuestionKind, } from "./texShuffler";
 export type TexAiPreprocessMode = "auto" | "solve_missing" | "full_normalize"; export interface TexAiPreprocessResult { analysis: TexAnalyzeResponse & {
@@ -136,7 +137,7 @@ export async function aiPreprocessTexExam(opts: { ctx: Ctx; texSource: string; f
           w.includes("không đủ 4 phương án") || w.includes("không đủ 4 mệnh đề") || w.includes("chưa đủ 4 phương án") || w.includes("ngữ liệu dùng chung") ||
           w.includes("gộp nhiều câu"),); const mustFullNormalize = hasStructuralIssue || parsed.total_questions === 0 ||
         (parsed.total_questions <= 1 && opts.texSource.length > 350); if (parsed.total_questions > 0 && !mustFullNormalize) {
-        return await runSolveMissingOnly(parsed, runAi, remainingQuota); } } catch { } }
+        return await runSolveMissingOnly(parsed, runAi, remainingQuota); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const { preamble, body: rawBody } = splitPreamble(opts.texSource); const safePreambleDefs = extractSafePreambleDefs(preamble ?? "");
   const body = safePreambleDefs ? injectPreambleDefsIntoTikzBlocks(rawBody, safePreambleDefs) : rawBody;
   const { frozenTex, vault, hints, positions: graphPositions } = freezeGraphics(body); if (frozenTex.length > 180_000) {

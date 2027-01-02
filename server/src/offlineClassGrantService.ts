@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHash, randomBytes } from "node:crypto"; import { sql } from "drizzle-orm"; export type OfflineGrantTier = "basic" | "advanced"; type AnySqlDb = {
   run: (q: ReturnType<typeof sql>) => unknown; all: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[]; };
 function dbRun(db: unknown, q: ReturnType<typeof sql>): void { (db as AnySqlDb).run(q); }
@@ -7,7 +8,7 @@ function tableExists(db: unknown, tableName: string): boolean { const rows = dbA
 function getTableColumns(db: unknown, tableName: string): Set<string> { if (!tableExists(db, tableName)) return new Set();
   const rows = dbAll<{ name: string }>(db, sql.raw(`PRAGMA table_info(${tableName})`)); return new Set(rows.map((r) => String(r.name))); }
 function addColumnIfMissing(db: unknown, tableName: string, colName: string, colDdl: string): void { const cols = getTableColumns(db, tableName);
-  if (cols.size === 0 || cols.has(colName)) return; try { dbRun(db, sql.raw(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDdl}`)); } catch { } }
+  if (cols.size === 0 || cols.has(colName)) return; try { dbRun(db, sql.raw(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDdl}`)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 const initializedDbs = new WeakSet<object>(); export function ensureOfflineClassGrantSchema(db: unknown): void {
   if (db && typeof db === "object" && initializedDbs.has(db)) { return; }
   dbRun(db, sql`
@@ -76,7 +77,7 @@ function grantStudentPlusBonusSafe(db: unknown, studentId: number, days: number,
           expires_at = excluded.expires_at,
           total_days_purchased = excluded.total_days_purchased,
           updated_at = excluded.updated_at
-      `,); } catch { } }
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 function ensureApprovedClassMembershipSafe(db: unknown, courseId: number, studentId: number, nowMs: number): void {
   if (!tableExists(db, "class_memberships")) return; try { const existing = dbAll<{ id: number; status: string }>(db,
       sql`SELECT id, status FROM class_memberships WHERE course_id = ${courseId} AND student_id = ${studentId} LIMIT 1`,)[0];
@@ -85,12 +86,12 @@ function ensureApprovedClassMembershipSafe(db: unknown, courseId: number, studen
         ); } else { dbRun(db, sql`INSERT INTO class_memberships (course_id, student_id, status) VALUES (${courseId}, ${studentId}, 'approved')`,); }
     } else if (existing.status !== "approved") { if (cols.has("updated_at")) { dbRun(db,
           sql`UPDATE class_memberships SET status = 'approved', updated_at = ${nowMs} WHERE id = ${existing.id}`,); } else {
-        dbRun(db, sql`UPDATE class_memberships SET status = 'approved' WHERE id = ${existing.id}`); } } } catch { } }
+        dbRun(db, sql`UPDATE class_memberships SET status = 'approved' WHERE id = ${existing.id}`); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function upsertEnrollmentForGrantOrCode(db: unknown, opts: { studentId: number; courseId: number; grantedTier: OfflineGrantTier;
     grantSource: "offline_class" | "individual_code"; classGroupLabel?: string; activationCodeId?: number | null; nowMs?: number; },): void {
   ensureOfflineClassGrantSchema(db); const nowMs = opts.nowMs ?? Date.now(); const cols = getTableColumns(db, "course_enrollments"); const existing = dbAll<{
     id: number; enrolled_tier?: string; paid_amount_vnd?: number; grant_source?: string; }>(db,
-    sql`SELECT * FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${opts.courseId} LIMIT 1`,)[0];
+    sql`SELECT ${selectColsSqlRawV605(db, "course_enrollments")} FROM course_enrollments WHERE student_id = ${opts.studentId} AND course_id = ${opts.courseId} LIMIT 1`,)[0];
   const desiredTier: OfflineGrantTier = opts.grantedTier === "basic" ? "basic" : "advanced"; if (existing) { const nextTier: OfflineGrantTier =
       existing.enrolled_tier === "advanced" || desiredTier === "advanced" ? "advanced" : "basic"; const wasPaid = Number(existing.paid_amount_vnd ?? 0) > 0 ||
       existing.grant_source === "purchase_or_code" || existing.grant_source === "individual_code"; const preservedSource =
@@ -290,11 +291,11 @@ export function revokeOfflineCourseGrantAdmin(db: unknown, opts: { courseId: num
       sql`SELECT id FROM students WHERE LOWER(TRIM(COALESCE(email, ''))) = ${row.student_email} LIMIT 1`,)[0];
     if (byEm?.id) targetStudentIds.add(Number(byEm.id)); }
   for (const sid of targetStudentIds) { const enr = dbAll<{ id: number; paid_amount_vnd?: number; activation_code_id?: number | null; grant_source?: string; }>(
-      db, sql`SELECT * FROM course_enrollments WHERE student_id = ${sid} AND course_id = ${opts.courseId} LIMIT 1`,)[0]; if (enr) {
+      db, sql`SELECT ${selectColsSqlRawV605(db, "course_enrollments")} FROM course_enrollments WHERE student_id = ${sid} AND course_id = ${opts.courseId} LIMIT 1`,)[0]; if (enr) {
       const paidRealMoney = Number(enr.paid_amount_vnd ?? 0) > 0; const usedPaidCode = enr.activation_code_id != null && enr.grant_source !== "offline_class";
       if (!paidRealMoney && !usedPaidCode) { dbRun(db, sql`DELETE FROM course_enrollments WHERE id = ${enr.id}`); enrollmentRemoved = true;
         if (tableExists(db, "class_memberships")) { try { dbRun(db,
-              sql`DELETE FROM class_memberships WHERE course_id = ${opts.courseId} AND student_id = ${sid}`,); } catch {} } } } }
+              sql`DELETE FROM class_memberships WHERE course_id = ${opts.courseId} AND student_id = ${sid}`,); } catch (_errV605) { recordHandledCatchV605(_errV605); } } } } }
   return { ok: true, revokedEmail: row.student_email, enrollmentRemoved, }; }
 export function annotateActivationCodeMeta(db: unknown, codeId: number, meta: { recipientNote?: string; grantedTier?: OfflineGrantTier },): void {
   ensureOfflineClassGrantSchema(db); const note = String(meta.recipientNote ?? "").trim().slice(0, 160);

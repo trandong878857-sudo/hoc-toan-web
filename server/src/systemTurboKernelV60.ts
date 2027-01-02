@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 export class BoundedLruV60<V> { private readonly map = new Map<string, V>(); constructor(private readonly maxEntries = 4096) {}
   get(key: string): V | undefined { const val = this.map.get(key); if (val === undefined) return undefined; this.map.delete(key); this.map.set(key, val);
     return val; }
@@ -28,7 +29,7 @@ export function wrapSqliteTurboV60<T extends object>(sqliteInput: T): T { const 
   const origRun = typeof sqlite.run === "function" ? sqlite.run.bind(sqlite) : null;
   const origPrepare = typeof sqlite.prepare === "function" ? sqlite.prepare.bind(sqlite) : null;
   const origQuery = typeof sqlite.query === "function" ? sqlite.query.bind(sqlite) : null; if (origExec) { try { origExec("PRAGMA cache_size = -65536");
-      origExec("PRAGMA temp_store = MEMORY"); origExec("PRAGMA mmap_size = 268435456"); } catch { }
+      origExec("PRAGMA temp_store = MEMORY"); origExec("PRAGMA mmap_size = 268435456"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     sqlite.exec = (sqlText: string, ...rest: any[]) => { const res = origExec(sqlText, ...rest);
       if (typeof sqlText === "string" && isMutatingSqlV60(sqlText)) bumpDbWriteGenV60(sqlite); return res; }; }
   if (origRun) { sqlite.run = (sqlText: string, ...rest: any[]) => { const res = origRun(sqlText, ...rest);
@@ -123,7 +124,7 @@ export function instrumentActionsModuleTurboV60<T extends Record<string, any>>(a
       const genBefore = getDbWriteGenV60(rawSqlite);
       const cacheKey = buildActionCacheKeyV60(rawSqlite, isOwner, name, args, viewerScope);
       const hit = actionResultCacheV60.get(cacheKey);
-      if (hit && hit.gen === genBefore && hit.expiresAt > Date.now()) { return hit.value !== undefined ? hit.value : JSON.parse(hit.jsonText); }
+      if (hit && hit.gen === genBefore && hit.expiresAt > Date.now()) { return hit.value !== undefined ? hit.value : safeParseJsonV605(hit.jsonText); }
       const res = await origHandler(ctx, args);
       storeCachedActionJsonV60(rawSqlite, genBefore, isOwner, name, args, res, 30_000, viewerScope); return res; }; def.__v60Instrumented = true; }
   return actions; }

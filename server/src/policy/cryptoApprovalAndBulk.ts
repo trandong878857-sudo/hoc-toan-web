@@ -1,3 +1,4 @@
+import { selectColsV605, safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createHash, createPublicKey, createSign, createVerify, generateKeyPairSync, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs"; export const BULK_RECORD_THRESHOLD = 20; export const SLIDING_WINDOW_24H_MS = 86_400_000;
 export const PLAN_MAX_TTL_MS = 10 * 60 * 1000; export const BREAK_GLASS_REVIEW_SLA_MS = 24 * 3600 * 1000; export interface PlanTargetFreeze {
@@ -23,7 +24,7 @@ export interface ApproverPubkeyEntry { readonly credId: string; readonly publicK
 export interface ReadOnlyApproverRegistry { readonly approvers: Record<string, readonly ApproverPubkeyEntry[]>; readonly witnessEd25519PublicKeyPem: string; }
 export function loadExternalApproverRegistry(customPath?: string, fallbackInMemory?: ReadOnlyApproverRegistry,): ReadOnlyApproverRegistry {
   const path = customPath ?? process.env.HGHD_APPROVER_PUBKEYS_PATH ?? "/etc/hghd/approver_pubkeys.json"; if (existsSync(path)) {
-    return JSON.parse(readFileSync(path, "utf8")) as ReadOnlyApproverRegistry; }
+    return safeParseJsonV605(readFileSync(path, "utf8")) as ReadOnlyApproverRegistry; }
   if (fallbackInMemory) return fallbackInMemory; return { approvers: {}, witnessEd25519PublicKeyPem: "" }; }
 export function signPlanHashES256(privateKeyPem: string, planHash: string): string { const signer = createSign("SHA256"); signer.update(planHash); signer.end();
   return signer.sign(privateKeyPem, "base64url"); }
@@ -91,7 +92,7 @@ export function createFrozenApprovalTicketDb(rawSqlite: { query: (q: string) => 
 export function attachCryptographicApprovalSignatureDb(rawSqlite: { query: (q: string) => { all: (...p: any[]) => any[]; run: (...p: any[]) => any } },
   registry: ReadOnlyApproverRegistry, opts: { ticketId: string; approverId: string; webauthnCredId: string; es256Signature: string; witnessCosig: string;
     witnessReachable?: boolean; },): void { if (opts.witnessReachable === false) { throw new Error("WITNESS_UNREACHABLE"); }
-  const row = rawSqlite .query(`SELECT * FROM approval_tickets WHERE id = ? LIMIT 1`) .all(opts.ticketId)[0] as any;
+  const row = rawSqlite .query(`SELECT ${selectColsV605(rawSqlite, "approval_tickets")} FROM approval_tickets WHERE id = ? LIMIT 1`) .all(opts.ticketId)[0] as any;
   if (!row) throw new Error("TICKET_NOT_FOUND"); if (!row.is_break_glass && row.requester_id === opts.approverId) { throw new Error("SELF_APPROVAL_FORBIDDEN");
   }
   if (row.approver_id && row.approver_id !== opts.approverId) { throw new Error("APPROVER_MISMATCH"); }
@@ -107,10 +108,10 @@ export function executeApprovedPlanAtomicT2<TResult>(
     isPrincipalLiveAndAuthorized: (principalId: string, plan: CanonicalExecutionPlanV99) => boolean;
     getLiveTargetVersion: (targetId: number) => { row_ver: number; row_sha256?: string } | null;
     applyTargetsMutation: (targets: readonly PlanTargetFreeze[]) => TResult; },): TResult { rawSqlite.exec("BEGIN IMMEDIATE"); try { const row = rawSqlite
-      .query(`SELECT * FROM approval_tickets WHERE id = ? LIMIT 1`) .all(opts.ticketId)[0] as any; if (!row) throw new Error("TICKET_NOT_FOUND");
+      .query(`SELECT ${selectColsV605(rawSqlite, "approval_tickets")} FROM approval_tickets WHERE id = ? LIMIT 1`) .all(opts.ticketId)[0] as any; if (!row) throw new Error("TICKET_NOT_FOUND");
     if (opts.nowMs > Number(row.expires_at_ms)) { throw new Error("PLAN_EXPIRED_10M"); }
     if (Number(row.nonce_used) !== 0 || row.status === "consumed") { throw new Error("NONCE_ALREADY_CONSUMED"); }
-    const plan = JSON.parse(row.canonical_plan_json) as CanonicalExecutionPlanV99; const recomputed = computePlanHashV99(plan);
+    const plan = safeParseJsonV605(row.canonical_plan_json) as CanonicalExecutionPlanV99; const recomputed = computePlanHashV99(plan);
     if (recomputed !== row.plan_hash || recomputed !== opts.expectedPlanHash) { throw new Error("PLAN_HASH_TAMPERED"); }
     if (!row.is_break_glass && plan.requester_id === row.approver_id) { throw new Error("SELF_APPROVAL_FORBIDDEN"); }
     if (row.is_break_glass && hasOverdueBreakGlassReview(rawSqlite, plan.requester_id, opts.nowMs)) { throw new Error("BREAK_GLASS_LOCKED_OVERDUE_REVIEW"); }
@@ -135,5 +136,5 @@ export function executeApprovedPlanAtomicT2<TResult>(
           decision, plan_hash, prev_hash, event_hash, worm_receipt
         ) VALUES (?, ?, ?, 'S3_CHILD_PII_FIN', 'SC_BULK_OR_EXPORT', ?, 'EXECUTED_T2', ?, ?, ?, ?)`,) .run(opts.nowMs, `${plan.requester_id}+${row.approver_id}`,
         plan.action, `targets:${plan.targets.length}`, recomputed, prevHash, eventHash, row.witness_cosig,); rawSqlite.exec("COMMIT"); return out;
-  } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch { }
+  } catch (err) { try { rawSqlite.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     throw err; } }

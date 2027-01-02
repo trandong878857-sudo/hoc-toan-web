@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"; import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path"; import { SePayPgClient } from "sepay-pg-node"; import { extractOrderCodeFromContent } from "./vietqr";
 export type SepayWebhookPayload = { id: number; gateway: string; transactionDate: string; accountNumber: string; subAccount: string; code: string | null;
@@ -15,8 +16,8 @@ function normalizeSepayPgEnv(raw: unknown): SepayPgEnv | null { if (typeof raw !
 export function maskSecretKey(secret: string): string { const s = secret.trim(); if (!s) return ""; if (s.length <= 8) return "••••••••";
   return `${s.slice(0, 4)}••••••${s.slice(-4)}`; }
 function readSepayJsonFile(): { path: string; data: Record<string, unknown> } | null { for (const path of sepayConfigPaths()) { try {
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>; if (parsed && typeof parsed === "object") {
-        return { path, data: parsed }; } } catch { } }
+      const parsed = safeParseJsonV605(readFileSync(path, "utf8")) as Record<string, unknown>; if (parsed && typeof parsed === "object") {
+        return { path, data: parsed }; } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return null; }
 export function saveSepayPgConfigToFile(patch: { env?: SepayPgEnv; merchantId?: string; secretKey?: string; }): boolean { const existing = readSepayJsonFile();
   const targetPath = existing?.path ?? sepayConfigPaths().find((p) => existsSync(dirname(p))) ?? null; if (!targetPath) return false; try {
@@ -58,9 +59,9 @@ export function buildSepayPgCheckout(opts: { config: SepayPgConfig; orderCode: s
     console.warn("[sepay-pg] Không khởi tạo được checkout fields:", err instanceof Error ? err.message : err); return null; } }
 export function sepayConfigPaths(): string[] { return ["/app/server/config/sepay.json", "/srv/hoc-toan/server/config/sepay.json"]; }
 export function loadSepayWebhookSecret(): string | null { const fromEnv = (process.env.SEPAY_WEBHOOK_SECRET ?? "").trim(); if (fromEnv) return fromEnv;
-  for (const path of sepayConfigPaths()) { try { const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  for (const path of sepayConfigPaths()) { try { const parsed = safeParseJsonV605(readFileSync(path, "utf8")) as Record<string, unknown>;
       const secret = typeof parsed.webhookSecret === "string" ? parsed.webhookSecret.trim() : ""; if (secret) return secret;
-      console.warn(`[sepay] File cấu hình không có webhookSecret: ${path}`); return null; } catch { } }
+      console.warn(`[sepay] File cấu hình không có webhookSecret: ${path}`); return null; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   console.warn("[sepay] Chưa cấu hình webhook secret (server/config/sepay.json) — webhook đang TẮT, mọi giao dịch sẽ bị từ chối."); return null; }
 function timingSafeEqualHex(a: string, b: string): boolean { const ha = createHash("sha256").update(a, "utf8").digest();
   const hb = createHash("sha256").update(b, "utf8").digest(); return timingSafeEqual(ha, hb); }
@@ -131,6 +132,6 @@ export function verifySepayPgIpnRequest(opts: { rawBody: string; parsedBody?: Re
   const bodySig = typeof opts.parsedBody?.signature === "string" ? opts.parsedBody.signature.trim() : "";
   if (bodySig && secretKey && opts.pgConfig.merchantId && opts.parsedBody) { try { const client = new SePayPgClient({ env: opts.pgConfig.env,
         merchant_id: opts.pgConfig.merchantId, secret_key: secretKey, }); const expected = client.checkout.signFields(opts.parsedBody);
-      if (timingSafeEqualHex(bodySig, expected)) return { ok: true }; } catch { }
+      if (timingSafeEqualHex(bodySig, expected)) return { ok: true }; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return { ok: false, reason: "body_signature_mismatch" }; }
   return { ok: false, reason: "missing_credentials" }; }

@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; import { ensureShuffleSchema } from "./shuffleService"; export type PromoDiscountKind = "percent" | "fixed_vnd";
 export type PromoScope = "all" | "student_plus" | "course" | "shuffle"; export type PromoOrderKind = "student_plus" | "course" | "shuffle";
 export interface PromoCodeRow { id: number; code: string; label: string; discountKind: PromoDiscountKind; discountValue: number; maxDiscountVnd: number | null;
@@ -40,7 +41,7 @@ export function ensurePromoSchema(db: unknown): void { if (!db || typeof db !== 
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { d.run(sql`
       CREATE TABLE IF NOT EXISTS promo_redemptions (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -58,14 +59,14 @@ export function ensurePromoSchema(db: unknown): void { if (!db || typeof db !== 
         paid_at INTEGER NOT NULL
       )
     `); d.run(sql`CREATE INDEX IF NOT EXISTS promo_redemptions_code_email_idx ON promo_redemptions (promo_code_id, buyer_email)`);
-    d.run(sql`CREATE INDEX IF NOT EXISTS promo_redemptions_affiliate_idx ON promo_redemptions (affiliate_teacher_id, paid_at)`); } catch { }
+    d.run(sql`CREATE INDEX IF NOT EXISTS promo_redemptions_affiliate_idx ON promo_redemptions (affiliate_teacher_id, paid_at)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   for (const alterSql of [sql`ALTER TABLE student_plus_orders ADD COLUMN promo_code TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE student_plus_orders ADD COLUMN original_amount_vnd INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE student_plus_orders ADD COLUMN discount_amount_vnd INTEGER NOT NULL DEFAULT 0`,
     sql`ALTER TABLE orders ADD COLUMN promo_code TEXT NOT NULL DEFAULT ''`, sql`ALTER TABLE orders ADD COLUMN original_amount_vnd INTEGER NOT NULL DEFAULT 0`,
-    sql`ALTER TABLE orders ADD COLUMN discount_amount_vnd INTEGER NOT NULL DEFAULT 0`,]) { try { d.run(alterSql); } catch { } }
+    sql`ALTER TABLE orders ADD COLUMN discount_amount_vnd INTEGER NOT NULL DEFAULT 0`,]) { try { d.run(alterSql); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   initializedPromoDbs.add(db); }
-function parseTiersJson(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = JSON.parse(raw);
+function parseTiersJson(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = safeParseJsonV605(raw);
     if (!Array.isArray(parsed)) return []; return parsed.map((v) => String(v).trim()).filter(Boolean); } catch { return []; } }
 function mapPromoRow(r: Record<string, unknown>): PromoCodeRow { return { id: Number(r.id), code: String(r.code ?? ""), label: String(r.label ?? ""),
     discountKind: r.discount_kind === "fixed_vnd" ? "fixed_vnd" : "percent", discountValue: Math.max(0, Number(r.discount_value ?? 0)),
@@ -85,7 +86,7 @@ export function validatePromoCodeForAmount(db: unknown, opts: { code: string; sc
     nowMs?: number; },): PromoValidationResult { ensurePromoSchema(db); const base = Math.max(0, Math.round(opts.baseAmountVnd));
   const cleanCode = normalizePromoCode(opts.code); if (cleanCode.length < 3) {
     return { valid: false, reason: "Mã giảm giá phải có từ 3 ký tự trở lên.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
-  const rawRow = dbAll<Record<string, unknown>>(db, sql`SELECT * FROM promo_codes WHERE code = ${cleanCode} LIMIT 1`,)[0]; if (!rawRow) {
+  const rawRow = dbAll<Record<string, unknown>>(db, sql`SELECT ${selectColsSqlRawV605(db, "promo_codes")} FROM promo_codes WHERE code = ${cleanCode} LIMIT 1`,)[0]; if (!rawRow) {
     return { valid: false, reason: "Không tìm thấy mã ưu đãi này.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
   const promo = mapPromoRow(rawRow); const now = opts.nowMs ?? Date.now(); if (!promo.enabled) {
     return { valid: false, reason: "Mã ưu đãi này hiện đang tạm tắt.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
@@ -117,7 +118,7 @@ export function recordPaidPromoRedemption(db: unknown, opts: { code: string; ord
     originalAmountVnd: number; discountAmountVnd: number; finalAmountVnd: number; nowMs?: number; },
 ): { recorded: boolean; rewardedCredits: number; affiliateTeacherId: number | null } { ensurePromoSchema(db); const cleanCode = normalizePromoCode(opts.code);
   if (!cleanCode) return { recorded: false, rewardedCredits: 0, affiliateTeacherId: null }; const rawRow = dbAll<Record<string, unknown>>(db,
-    sql`SELECT * FROM promo_codes WHERE code = ${cleanCode} LIMIT 1`,)[0];
+    sql`SELECT ${selectColsSqlRawV605(db, "promo_codes")} FROM promo_codes WHERE code = ${cleanCode} LIMIT 1`,)[0];
   if (!rawRow) return { recorded: false, rewardedCredits: 0, affiliateTeacherId: null }; const promo = mapPromoRow(rawRow);
   const now = opts.nowMs ?? Date.now(); const cleanEmail = (opts.buyerEmail ?? "").trim().toLowerCase();
   const original = Math.max(0, Math.round(opts.originalAmountVnd || opts.finalAmountVnd + opts.discountAmountVnd));
@@ -147,11 +148,11 @@ export function recordPaidPromoRedemption(db: unknown, opts: { code: string; ord
         ON CONFLICT(teacher_id) DO UPDATE SET
           credits = credits + ${rewardedCredits},
           updated_at = ${now}
-      `); } catch { } }
+      `); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return { recorded: true, rewardedCredits, affiliateTeacherId: promo.affiliateTeacherId }; }
 export function listPromoCodesAdmin(db: unknown): { promos: PromoAdminSummaryRow[];
   totals: { totalRedemptions: number; totalRevenueVnd: number; totalRewardedCredits: number; totalCommissionVnd: number }; } { ensurePromoSchema(db);
-  const rows = dbAll<Record<string, unknown>>(db, sql`SELECT * FROM promo_codes ORDER BY id DESC LIMIT 200`); const aggRows = dbAll<{ promo_code_id: number;
+  const rows = dbAll<Record<string, unknown>>(db, sql`SELECT ${selectColsSqlRawV605(db, "promo_codes")} FROM promo_codes ORDER BY id DESC LIMIT 200`); const aggRows = dbAll<{ promo_code_id: number;
     cnt: number; rev: number; disc: number; creds: number; comm: number; }>(db, sql`
       SELECT promo_code_id,
              COUNT(*) AS cnt,
@@ -164,7 +165,7 @@ export function listPromoCodesAdmin(db: unknown): { promos: PromoAdminSummaryRow
     `,); const aggById = new Map(aggRows.map((a) => [Number(a.promo_code_id), a])); const teacherMap = new Map<number, { name: string; email: string }>();
   if (tableExists(db, "teachers")) { try { const tRows = dbAll<{ id: number; name: string; email: string }>(db,
         sql`SELECT id, name, email FROM teachers LIMIT 500`,);
-      for (const t of tRows) teacherMap.set(Number(t.id), { name: t.name ?? "", email: t.email ?? "" }); } catch { } }
+      for (const t of tRows) teacherMap.set(Number(t.id), { name: t.name ?? "", email: t.email ?? "" }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   let totalRedemptions = 0; let totalRevenueVnd = 0; let totalRewardedCredits = 0; let totalCommissionVnd = 0;
   const promos: PromoAdminSummaryRow[] = rows.map((raw) => { const p = mapPromoRow(raw); const agg = aggById.get(p.id);
     const t = p.affiliateTeacherId ? teacherMap.get(p.affiliateTeacherId) : undefined; const paidOrdersCount = Number(agg?.cnt ?? 0);
@@ -247,7 +248,7 @@ export function savePromoCodeAdmin(db: unknown, input: { id?: number; code: stri
         enabled = excluded.enabled,
         updated_at = excluded.updated_at
     `); }
-  const saved = dbAll<Record<string, unknown>>(db, sql`SELECT * FROM promo_codes WHERE code = ${code} LIMIT 1`)[0];
+  const saved = dbAll<Record<string, unknown>>(db, sql`SELECT ${selectColsSqlRawV605(db, "promo_codes")} FROM promo_codes WHERE code = ${code} LIMIT 1`)[0];
   if (!saved) throw new Error("Không lưu được mã giảm giá."); return mapPromoRow(saved); }
 export function togglePromoCodeAdmin(db: unknown, id: number, enabled: boolean): { ok: boolean } { ensurePromoSchema(db); const d = db as AnyDrizzleDb;
   d.run(sql`UPDATE promo_codes SET enabled = ${enabled ? 1 : 0}, updated_at = ${Date.now()} WHERE id = ${id}`); return { ok: true }; }

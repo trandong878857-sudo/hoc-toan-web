@@ -1,3 +1,4 @@
+import { safeParseJsonV605 } from "./runtimeSafetyV605";
 import { createHash } from "node:crypto"; import { existsSync, readFileSync } from "node:fs"; import { join } from "node:path"; export type SqliteLike = {
   exec: (sql: string) => unknown; query: (sql: string) => { all: (...params: (string | number | null)[]) => unknown[];
     get: (...params: (string | number | null)[]) => unknown; }; prepare: (sql: string) => { run: (...params: (string | number | null)[]) => unknown; }; };
@@ -9,7 +10,7 @@ function tableExists(sqlite: SqliteLike, tableName: string): boolean { const row
 function readMigrationMeta(drizzleDir: string, tag: string,): { sql: string; hash: string; when: number } | null {
   const sqlPath = join(drizzleDir, `${tag}.sql`); const journalPath = join(drizzleDir, "meta", "_journal.json");
   if (!existsSync(sqlPath) || !existsSync(journalPath)) return null; const sql = readFileSync(sqlPath, "utf8");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries?: Array<{ tag?: string; when?: number }>; };
+  const journal = safeParseJsonV605(readFileSync(journalPath, "utf8")) as { entries?: Array<{ tag?: string; when?: number }>; };
   const entry = journal.entries?.find((e) => e.tag === tag); if (!entry || typeof entry.when !== "number") return null;
   const hash = createHash("sha256").update(sql).digest("hex"); return { sql, hash, when: entry.when }; }
 function recordDrizzleMigrationIfNeeded(sqlite: SqliteLike, drizzleDir: string, tag: string,): { recorded: boolean; hash: string | null } {

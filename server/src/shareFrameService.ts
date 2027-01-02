@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { eq, or, sql } from "drizzle-orm"; import * as schema from "./schema"; import { getArchivedCourseIdsW2Db } from "./policy/w2DataAndCatalog"; import {
   ensureCasioSkillsSchema, extractCasioPreviewStepTex, normalizeCasioAccessTier, parseCasioKeys, resolveDefaultCasioAccessTier, } from "./casioSkillsService";
 import { latexToPlainUnicode } from "./latexToPlainUnicode"; import { buildSharePath, decodeQuestionSlug, encodeQuestionSlug, isValidPublicSlug,
@@ -13,21 +14,21 @@ export interface SharedFrameFound { found: true; type: ShareFrameType; slug: str
 export interface SharedFrameNotFound { found: false; reason: string; }
 export type SharedFrameResult = SharedFrameFound | SharedFrameNotFound; export interface SharedFrameOgMeta { title: string; description: string; url: string;
   image: string; type: "article"; }
-function parseJsonStringArray(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = JSON.parse(raw);
+function parseJsonStringArray(raw: string | null | undefined): string[] { if (!raw) return []; try { const parsed = safeParseJsonV605(raw);
     if (!Array.isArray(parsed)) return []; return parsed .map((item) => { if (typeof item === "string") return item;
         if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") { return (item as { text: string }).text; }
         return ""; }) .filter((x) => x.length > 0); } catch { return []; } }
 interface ParsedCalcEntry { stepsTex: string; keys: string[]; videoUrl: string; }
 function parseCalculatorsFromRow(row: typeof schema.casioSkills.$inferSelect): { c580: ParsedCalcEntry; c880: ParsedCalcEntry; } {
   let raw580: Partial<ParsedCalcEntry> | null = null; let raw880: Partial<ParsedCalcEntry> | null = null; if (row.calculatorsJson) { try {
-      const parsed = JSON.parse(row.calculatorsJson) as Record<string, any>; if (parsed && typeof parsed === "object") {
+      const parsed = safeParseJsonV605(row.calculatorsJson) as Record<string, any>; if (parsed && typeof parsed === "object") {
         const entry580 = parsed.fx580vnx ?? parsed["580"] ?? null; const entry880 = parsed.fx880btg ?? parsed["880"] ?? null;
         if (entry580 && typeof entry580 === "object") { raw580 = { stepsTex: typeof entry580.stepsTex === "string" ? entry580.stepsTex : "",
             keys: Array.isArray(entry580.keys) ? entry580.keys.filter((x: unknown): x is string => typeof x === "string") : [],
             videoUrl: typeof entry580.videoUrl === "string" ? entry580.videoUrl.trim() : "", }; }
         if (entry880 && typeof entry880 === "object") { raw880 = { stepsTex: typeof entry880.stepsTex === "string" ? entry880.stepsTex : "",
             keys: Array.isArray(entry880.keys) ? entry880.keys.filter((x: unknown): x is string => typeof x === "string") : [],
-            videoUrl: typeof entry880.videoUrl === "string" ? entry880.videoUrl.trim() : "", }; } } } catch { } }
+            videoUrl: typeof entry880.videoUrl === "string" ? entry880.videoUrl.trim() : "", }; } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   const steps580 = (raw580?.stepsTex || row.steps580Tex || row.steps580TexKntt || "").trim();
   const steps880 = (raw880?.stepsTex || row.steps880Tex || row.steps880TexKntt || "").trim(); const keys580 = raw580?.keys?.length ? raw580.keys
     : parseCasioKeys(row.keys580Json || row.keys580JsonKntt); const keys880 = raw880?.keys?.length ? raw880.keys
@@ -188,8 +189,8 @@ export function getPublicSharedCoursePreviewDb(db: unknown, slug: string,): Shar
     const tables = new Set((d.all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table'`) ?? []).map((t) => String(t.name)),);
     if (!tables.has("courses")) return null; const archivedIds = getArchivedCourseIdsW2Db(db); const idPrefixMatch = /^(\d+)(?:-|$)/.exec(cleanSlug);
     const parsedId = idPrefixMatch ? Number(idPrefixMatch[1]) : null; const rows = parsedId && Number.isInteger(parsedId) && parsedId > 0
-      ? d.all<Record<string, unknown>>(sql`SELECT * FROM courses WHERE id = ${parsedId} LIMIT 1`)
-      : d.all<Record<string, unknown>>(sql`SELECT * FROM courses WHERE status = 'published' ORDER BY id DESC LIMIT 500`);
+      ? d.all<Record<string, unknown>>(sql`SELECT ${selectColsSqlRawV605(db, "courses")} FROM courses WHERE id = ${parsedId} LIMIT 1`)
+      : d.all<Record<string, unknown>>(sql`SELECT ${selectColsSqlRawV605(db, "courses")} FROM courses WHERE status = 'published' ORDER BY id DESC LIMIT 500`);
     let matched: Record<string, unknown> | null = null; if (parsedId && rows[0]) { const c = rows[0];
       if (String(c.status ?? "") === "published" && !archivedIds.has(Number(c.id))) { matched = c; } } else {
       const targetNorm = normalizeCourseShareSlug(cleanSlug); if (targetNorm) { for (const c of rows) {

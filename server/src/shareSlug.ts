@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHmac, timingSafeEqual } from "node:crypto"; import { existsSync, readFileSync } from "node:fs"; import { join } from "node:path";
 export { latexToPlainUnicode } from "./latexToPlainUnicode"; export type ShareFrameType = "casio" | "cau-hoi" | "kien-thuc";
 const BASE62_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"; const SIG_LENGTH = 8; const QUESTION_PREFIX = "q_";
@@ -8,7 +9,7 @@ export function resolveShareSecret(opts?: { secret?: string; standaloneDir?: str
   if (fromEnv.length >= 16) return fromEnv; const dir = opts?.standaloneDir ?? process.cwd(); const cached = secretCacheByDir.get(dir);
   if (cached) return cached; const candidatePaths = [join(dir, ".media-secret"), join(dir, "..", ".media-secret")]; for (const file of candidatePaths) { try {
       if (existsSync(file)) { const saved = readFileSync(file, "utf-8").trim(); if (saved.length >= 16) { secretCacheByDir.set(dir, saved); return saved; } }
-    } catch { } }
+    } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return FALLBACK_DEV_SECRET; }
 function toBase62(value: number): string { if (value === 0) return "0"; let n = value >>> 0; let out = ""; while (n > 0) { out = BASE62_ALPHABET[n % 62]! + out;
     n = Math.floor(n / 62); }

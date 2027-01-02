@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { signMagicClassroomEntryV51 } from "./v51ExperienceRemediation"; import { adminDeleteChapterV4, adminDeleteFormulaCardV4, adminDeleteLessonV4Blueprint,
   adminGetCourseV4StudioTree, adminSetCourseEssayModeV4, adminGetRosterAndErrorInboxV4, adminManageStudentEnrollmentV4, adminReorderChapterV4,
   adminReorderLessonV4Blueprint, adminResolveQuestionErrorReportV4, adminSearchBankQuestionsForV4Studio, adminUpsertChapterV4, adminUpsertFormulaCardV4,
@@ -61,7 +62,7 @@ export const DEFAULT_EMAIL_CONFIG_V36: EmailConfigRowV36 = { enabled: true, prov
   receiptSubjectTpl: "Biên lai mở khóa: {{ten_goi}} (#{{ma_don}}) — Học Gì Học Đi",
   receiptIntroTpl: "Hệ thống Học Gì Học Đi xác nhận đã nhận thanh toán và kích hoạt tự động gói học vào tài khoản của em:",
   receiptFooterTpl: "Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này.", updatedAt: 0, };
-const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lien-he", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/may-tinh-do-thi", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
+const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lien-he", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/may-tinh-do-thi", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video", "/dang-nhap", "/dang-ky", "/hoan-tien", "/quyen-rieng-tu", "/dieu-khoan", "/chinh-sach/bao-mat", "/chinh-sach/hoan-tien", "/chinh-sach-thanh-toan"]);
 const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/bao-cao-phu-huynh/", "/cau-hoi/", "/digital-sat/", "/e/", "/embed/", "/ghep-doi/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thach-dau/", "/thanh-toan/", "/thi/"];
 const SEO_301_ALIASES: Record<string, string> = { "/index.html": "/", "/index.htm": "/", "/home": "/", "/trang-chu": "/", "/showroom": "/",
   "/banggia": "/bang-gia", "/bang-gia-khoa-hoc": "/bang-gia", "/pricing": "/bang-gia", "/goi-hoc": "/bang-gia", "/mua-goi": "/bang-gia",
@@ -149,8 +150,11 @@ export function injectSeoCanonicalAndMetaIntoIndexHtml(baseHtml: string, req: Re
   const isPrivateCheckout = url.pathname.startsWith("/thanh-toan"); const pageMeta = isPrivateCheckout ? { title: "Thanh Toán Đơn Hàng — Học Gì Học Đi",
         description: "Trang thanh toán chuyển khoản VietQR mở khóa tự động của nền tảng Học Gì Học Đi.", }
     : SEO_PAGE_META[url.pathname]; let html = baseHtml; const canonicalTag = `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`;
-  if (/<link\s+rel=["']canonical["'][^>]*>/i.test(html)) { html = html.replace(/<link\s+rel=["']canonical["'][^>]*>/i, canonicalTag); } else {
-    html = html.replace("</head>", `  ${canonicalTag}\n</head>`); }
+  html = html.replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, "");
+  html = html.replace("</head>", `  ${canonicalTag}\n</head>`);
+  if (canonicalQuery && /<meta\s+property=["']og:url["'][^>]*>/i.test(html)) {
+    html = html.replace(/<meta\s+property=["']og:url["'][^>]*>/i, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`);
+  }
   if (isPrivateCheckout && !/<meta\s+name=["']robots["']/i.test(html)) {
     html = html.replace("</head>", `  <meta name="robots" content="noindex, nofollow" />\n</head>`); }
   if (pageMeta) { const safeTitle = escapeHtmlAttr(pageMeta.title); const safeDesc = escapeHtmlAttr(pageMeta.description);
@@ -208,8 +212,8 @@ function safeTimingEqual(a: string, b: string): boolean { if (!a || !b) return f
 export function maskSecretVisualV36(raw: string | null | undefined): string { const s = String(raw ?? "").trim(); if (!s) return "";
   if (s.length <= 6) return `••••${s.slice(-2)}`; const prefix = s.startsWith("spsk_") ? "spsk_" : s.startsWith("re_") ? "re_" : s.slice(0, 3);
   return `${prefix}••••••••${s.slice(-4)}`; }
-function safeJsonArray(raw: unknown): string[] { try { const parsed = JSON.parse(String(raw ?? "[]"));
-    if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? "")); } catch {}
+function safeJsonArray(raw: unknown): string[] { try { const parsed = safeParseJsonV605(String(raw ?? "[]"));
+    if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? "")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return []; }
 export function cleanExamDisplayTitleV35(raw: string): string { return String(raw ?? "") .replace(/^\s*\[?\s*(?:DĐGVT|DDGVT)\s*\d*\s*\]?\s*[-–—·:|]?\s*/i, "")
     .replace(/\b(?:DĐGVT|DDGVT)\s*\d*\b\s*[-–—·:|]?\s*/gi, "") .replace(/\s*[-–—·|]?\s*\bMã(?:\s*đề)?\s*[A-Za-z0-9]{2,8}\b/gi, "")
@@ -236,22 +240,22 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
   (globalThis as unknown as { __htIsMailConfiguredV36?: () => boolean }).__htIsMailConfiguredV36 = () => isEmailConfiguredV36(latestInitializedDbRef);
   const rawSqV60 = (db as any)?.$client ?? (db as any)?.session?.client ?? db;
   if (v34InitializedDbs.has(db) || (rawSqV60 && typeof rawSqV60 === "object" && v34InitializedDbs.has(rawSqV60))) return; v34InitializedDbs.add(db);
-  if (rawSqV60 && typeof rawSqV60 === "object") v34InitializedDbs.add(rawSqV60); try { ensureCommercialShowroomSchema(db); } catch {}
-  try { dbRun(db, sql`ALTER TABLE courses ADD COLUMN audience_text TEXT NOT NULL DEFAULT ''`); } catch {}
+  if (rawSqV60 && typeof rawSqV60 === "object") v34InitializedDbs.add(rawSqV60); try { ensureCommercialShowroomSchema(db); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { dbRun(db, sql`ALTER TABLE courses ADD COLUMN audience_text TEXT NOT NULL DEFAULT ''`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`
         CREATE TABLE IF NOT EXISTS site_storefront_config_v35 (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           config_json TEXT NOT NULL DEFAULT '{}',
           updated_at INTEGER NOT NULL DEFAULT 0
         )
-      `,); } catch {}
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`
         CREATE TABLE IF NOT EXISTS sepay_secret_config_v36 (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           config_json TEXT NOT NULL DEFAULT '{}',
           updated_at INTEGER NOT NULL DEFAULT 0
         )
-      `,); } catch {}
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`
         CREATE TABLE IF NOT EXISTS sepay_webhook_forensic_logs_v36 (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -273,7 +277,7 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
           http_status INTEGER NOT NULL DEFAULT 200,
           raw_payload TEXT NOT NULL DEFAULT ''
         )
-      `,); } catch {}
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`
         CREATE TABLE IF NOT EXISTS email_settings_v36 (
           id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -291,7 +295,7 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
           error_text TEXT NOT NULL DEFAULT '',
           log_label TEXT NOT NULL DEFAULT ''
         )
-      `,); } catch {}
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`
         CREATE TABLE IF NOT EXISTS order_invoice_requests (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -307,51 +311,51 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )
-      `,); } catch {}
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "site_content")) { dbRun(db, sql`
           UPDATE site_content
              SET value = 'Học Gì Học Đi'
            WHERE key IN ('headerSub', 'headerBrand', 'footerBrand')
              AND (value LIKE '%Học Toán Online%' OR trim(coalesce(value, '')) = '')
-        `,); } } catch {}
-  try { void recoverPendingOrdersFromForensicLogsV38(db).catch(() => {}); } catch {}
+        `,); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { void recoverPendingOrdersFromForensicLogsV38(db).catch(() => {}); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "orders") && !hasColumnSafeV34(db, "orders", "is_test_order")) {
-      dbRun(db, sql`ALTER TABLE orders ADD COLUMN is_test_order INTEGER NOT NULL DEFAULT 0`); } } catch {}
+      dbRun(db, sql`ALTER TABLE orders ADD COLUMN is_test_order INTEGER NOT NULL DEFAULT 0`); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRun(db, sql`PRAGMA journal_mode = WAL`); dbRun(db, sql`PRAGMA synchronous = NORMAL`); dbRun(db, sql`PRAGMA temp_store = MEMORY`);
-    dbRun(db, sql`PRAGMA cache_size = -64000`); dbRun(db, sql`PRAGMA busy_timeout = 5000`); } catch {}
+    dbRun(db, sql`PRAGMA cache_size = -64000`); dbRun(db, sql`PRAGMA busy_timeout = 5000`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "bank_questions")) { const bqCols = new Set(dbAll<{ name: string }>(db, sql`PRAGMA table_info(bank_questions)`).map((c) => c.name));
-      if (bqCols.has("lesson_id")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_lesson ON bank_questions(lesson_id, id)`); } catch {}
-        if (bqCols.has("grade")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_grade ON bank_questions(grade, lesson_id)`); } catch {}
+      if (bqCols.has("lesson_id")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_lesson ON bank_questions(lesson_id, id)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+        if (bqCols.has("grade")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_bank_questions_grade ON bank_questions(grade, lesson_id)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         } }
       if (bqCols.has("grade") && bqCols.has("status") && bqCols.has("visibility")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_status_vis ON bank_questions(grade, status, visibility)`); } catch {} }
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_status_vis ON bank_questions(grade, status, visibility)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       if (bqCols.has("updated_at") && bqCols.has("id")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_updated_id ON bank_questions(updated_at DESC, id DESC)`); } catch {} }
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_updated_id ON bank_questions(updated_at DESC, id DESC)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       if (bqCols.has("owner_id") && bqCols.has("status") && bqCols.has("updated_at")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_owner_status_updated ON bank_questions(owner_id, status, updated_at DESC)`); } catch {} }
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_owner_status_updated ON bank_questions(owner_id, status, updated_at DESC)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       if (bqCols.has("grade") && bqCols.has("lesson")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_lesson ON bank_questions(grade, lesson)`); } catch {} }
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_grade_lesson ON bank_questions(grade, lesson)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       if (bqCols.has("audit_count") && bqCols.has("status") && bqCols.has("visibility")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_audit_status_vis ON bank_questions(audit_count, status, visibility)`); dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v60_bq_updated_id ON bank_questions(updated_at DESC, id DESC)`); dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v60_bq_prompt_tex ON bank_questions(prompt_tex)`); } catch {} }
-      if (bqCols.has("tier_code")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_tier_code ON bank_questions(tier_code)`); } catch {} } }
-  } catch {}
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_audit_status_vis ON bank_questions(audit_count, status, visibility)`); dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v60_bq_updated_id ON bank_questions(updated_at DESC, id DESC)`); dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v60_bq_prompt_tex ON bank_questions(prompt_tex)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+      if (bqCols.has("tier_code")) { try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_bq_tier_code ON bank_questions(tier_code)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "library_exam_questions")) { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_leq_exam_id ON library_exam_questions(exam_id)`);
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_leq_exam_cover ON library_exam_questions(exam_id, section, level, bank_question_id)`); } } catch {}
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_leq_exam_cover ON library_exam_questions(exam_id, section, level, bank_question_id)`); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "library_exams")) {
-      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_lex_vis_status_updated ON library_exams(status, visibility, updated_at DESC, id DESC)`); } } catch {}
+      dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_lex_vis_status_updated ON library_exams(status, visibility, updated_at DESC, id DESC)`); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "generated_exam_questions")) { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_w5_geq_exam_id ON generated_exam_questions(exam_id)`); }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "teacher_search_history")) { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_tsh_query ON teacher_search_history(query)`); }
-  } catch {}
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "solution_videos")) { try {
-        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_owner_vis_updated ON solution_videos(owner_id, visibility, updated_at DESC, id DESC)`); } catch {}
-      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_qid ON solution_videos(bank_question_id)`); } catch {}
-      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_lesson_vis ON solution_videos(bank_lesson_id, visibility)`); } catch {}
+        dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_owner_vis_updated ON solution_videos(owner_id, visibility, updated_at DESC, id DESC)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_qid ON solution_videos(bank_question_id)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_k7_sv_bank_lesson_vis ON solution_videos(bank_lesson_id, visibility)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (!hasColumnSafeV34(db, "solution_videos", "duration_sec")) { try { dbRun(db, sql`ALTER TABLE solution_videos ADD COLUMN duration_sec INTEGER`);
         } catch (err) { console.error("[boot-hygiene] solution_videos.duration_sec column add failed:", err); } }
-      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`); } catch {}
+      try { dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_v37_solution_videos_kind_vis ON solution_videos(kind, visibility, created_at DESC)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       if (hasColumnSafeV34(db, "solution_videos", "duration_sec")) { try {
-          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_dot53_sv_duration ON solution_videos(duration_sec)`); } catch {} }
+          dbRun(db, sql`CREATE INDEX IF NOT EXISTS idx_dot53_sv_duration ON solution_videos(duration_sec)`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       try { dbRun(db, sql`
             UPDATE solution_videos
                SET kind = CASE
@@ -365,12 +369,12 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
              WHERE kind IS NULL
                 OR kind NOT IN ('solution', 'lesson', 'exam_prep', 'vact', 'hsca', 'sat')
                 OR (kind = 'exam_prep' AND (lower(coalesce(track, '')) LIKE 'hsca%' OR lower(coalesce(track, '')) LIKE '%h-sca%' OR lower(coalesce(track, '')) LIKE 'sat%'))
-          `,); } catch {}
+          `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       try { dbRun(db, sql`
             UPDATE solution_videos
                SET visibility = 'public'
              WHERE visibility IS NULL OR visibility NOT IN ('public', 'private')
-          `,); } catch {} } } catch {}
+          `,); } catch (_errV605) { recordHandledCatchV605(_errV605); } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "orders")) { if (!hasColumnSafeV34(db, "orders", "expired_at")) { dbRun(db, sql`ALTER TABLE orders ADD COLUMN expired_at INTEGER`);
       }
       if (hasColumnSafeV34(db, "orders", "claimed_paid_at") && hasColumnSafeV34(db, "orders", "created_at")) { try {
@@ -432,16 +436,16 @@ export function ensureV34SchemaAndHygiene(db: unknown): void { if (!db || typeof
       for (const l of driveLessons) { const fid1 = extractGoogleDriveFileId(l.video_url); if (fid1) {
           dbRun(db, sql`UPDATE lessons SET video_url = ${`/api/media/drive-mp4/${fid1}`} WHERE id = ${l.id}`); }
         const fid2 = extractGoogleDriveFileId(l.advanced_video_url); if (fid2) {
-          dbRun(db, sql`UPDATE lessons SET advanced_video_url = ${`/api/media/drive-mp4/${fid2}`} WHERE id = ${l.id}`); } } } } catch {}
+          dbRun(db, sql`UPDATE lessons SET advanced_video_url = ${`/api/media/drive-mp4/${fid2}`} WHERE id = ${l.id}`); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "library_exams")) { const dirtyRows = dbAll<{ id: number; title: string }>(db,
         sql`SELECT id, title FROM library_exams WHERE title LIKE '%DĐGVT%' OR title LIKE '%DDGVT%'`,); for (const r of dirtyRows) {
         const cleaned = cleanExamDisplayTitleV35(r.title); if (cleaned && cleaned !== r.title) {
-          dbRun(db, sql`UPDATE library_exams SET title = ${cleaned} WHERE id = ${r.id}`); } } } } catch {}
+          dbRun(db, sql`UPDATE library_exams SET title = ${cleaned} WHERE id = ${r.id}`); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (tableExists(db, "courses") && tableExists(db, "course_exam_items")) { const tnCourses = dbAll<{ id: number }>(db,
         sql`SELECT id FROM courses WHERE owner_id = 0 AND target_segment = 'tn_7plus'`,); for (const c of tnCourses) { const hasPreview = dbAll<{ id: number }>(
           db, sql`SELECT id FROM course_exam_items WHERE course_id = ${c.id} AND is_free_preview = 1 LIMIT 1`,)[0]; if (!hasPreview) {
           const firstSlot = dbAll<{ id: number }>(db, sql`SELECT id FROM course_exam_items WHERE course_id = ${c.id} ORDER BY slot_number ASC LIMIT 1`,)[0];
-          if (firstSlot) { dbRun(db, sql`UPDATE course_exam_items SET is_free_preview = 1 WHERE id = ${firstSlot.id}`); } } } } } catch {} }
+          if (firstSlot) { dbRun(db, sql`UPDATE course_exam_items SET is_free_preview = 1 WHERE id = ${firstSlot.id}`); } } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function getStorefrontUiConfigV35(db: unknown, opts?: { fastSkipCanonical?: boolean },): StorefrontUiConfigV35 { ensureV34SchemaAndHygiene(db);
   const canonical = opts?.fastSkipCanonical ? ({ sgkLessonVideoCount: 0, examCount: 0, bankQuestionCount: 0, videoClipCount: 0, casioClipCount: 0,
       } as ReturnType<typeof getCanonicalPlatformCounts>)
@@ -457,11 +461,11 @@ export function getStorefrontUiConfigV35(db: unknown, opts?: { fastSkipCanonical
     stat3Num: resolveHeroStat(cfg.stat3Num, /^(?:24\.?000|27\.?595)\+?(?:\s*câu)?$/i, liveStat3),
     stat4Num: resolveHeroStat(cfg.stat4Num, /^46\s*Video$/i, liveStat4), }); try { const row = dbAll<{ config_json: string }>(db,
       sql`SELECT config_json FROM site_storefront_config_v35 WHERE id = 1 LIMIT 1`,)[0]; if (row?.config_json) {
-      const parsed = JSON.parse(row.config_json) as Partial<StorefrontUiConfigV35>; return applyCanonicalHeroStats({ ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
+      const parsed = safeParseJsonV605(row.config_json) as Partial<StorefrontUiConfigV35>; return applyCanonicalHeroStats({ ...DEFAULT_STOREFRONT_UI_CONFIG_V35,
         ...parsed, checkoutUi: { ...DEFAULT_CHECKOUT_UI_SETTINGS_V36, ...(parsed.checkoutUi ?? {}), }, customTextMap:
           parsed.customTextMap && typeof parsed.customTextMap === "object" ? parsed.customTextMap
             : {}, policyOverrides: parsed.policyOverrides && typeof parsed.policyOverrides === "object" ? parsed.policyOverrides
-            : {}, }); } } catch {}
+            : {}, }); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return applyCanonicalHeroStats({ ...DEFAULT_STOREFRONT_UI_CONFIG_V35, checkoutUi: { ...DEFAULT_CHECKOUT_UI_SETTINGS_V36 }, customTextMap: {},
     policyOverrides: {}, }); }
 export function saveStorefrontUiConfigV35(db: unknown, patch: Partial<StorefrontUiConfigV35>,): StorefrontUiConfigV35 { ensureV34SchemaAndHygiene(db);
@@ -484,12 +488,12 @@ export function getPaymentAndCheckoutConfigV36(db: unknown): SepaySecretConfigRo
     einvoiceTemplateCode: (process.env.SEPAY_EINVOICE_TEMPLATE_CODE ?? "2").trim(), einvoiceSeries: (process.env.SEPAY_EINVOICE_SERIES ?? "C26HKD").trim(),
     updatedAt: 0, }; try { const row = dbAll<{ config_json: string; updated_at: number }>(db,
       sql`SELECT config_json, updated_at FROM sepay_secret_config_v36 WHERE id = 1 LIMIT 1`,)[0]; if (row?.config_json) {
-      const plainConfigJson = decryptConfigEnvelopeV104(row.config_json); const parsed = JSON.parse(plainConfigJson) as Partial<SepaySecretConfigRowV36>;
+      const plainConfigJson = decryptConfigEnvelopeV104(row.config_json); const parsed = safeParseJsonV605(plainConfigJson) as Partial<SepaySecretConfigRowV36>;
       return { ...base, ...parsed, webhookSecretKey: parsed.webhookSecretKey !== undefined ? String(parsed.webhookSecretKey).trim()
             : base.webhookSecretKey, sepayApiToken: parsed.sepayApiToken !== undefined ? String(parsed.sepayApiToken).trim()
             : base.sepayApiToken, pgMerchantId: parsed.pgMerchantId !== undefined ? String(parsed.pgMerchantId).trim()
             : base.pgMerchantId, pgSecretKey: parsed.pgSecretKey !== undefined && String(parsed.pgSecretKey).trim() ? String(parsed.pgSecretKey).trim()
-            : base.pgSecretKey, updatedAt: Number(row.updated_at ?? parsed.updatedAt ?? 0), }; } } catch {}
+            : base.pgSecretKey, updatedAt: Number(row.updated_at ?? parsed.updatedAt ?? 0), }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return base; }
 export function savePaymentAndCheckoutConfigV36(db: unknown, patch: Record<string, unknown>,): SepaySecretConfigRowV36 { ensureV34SchemaAndHygiene(db);
   const cur = getPaymentAndCheckoutConfigV36(db); const next: SepaySecretConfigRowV36 = { ...cur };
@@ -521,13 +525,13 @@ export function getEmailConfigV36(db: unknown): EmailConfigRowV36 { ensureV34Sch
     resendApiKey: (process.env.RESEND_API_KEY ?? "").trim(), brevoApiKey: (process.env.BREVO_API_KEY ?? "").trim(),
     replyToEmail: (process.env.MAIL_REPLY_TO ?? "hotro@hocgihocdi.online").trim(), }; try { const row = dbAll<{ config_json: string; updated_at: number }>(db,
       sql`SELECT config_json, updated_at FROM email_settings_v36 WHERE id = 1 LIMIT 1`,)[0]; if (row?.config_json) {
-      const parsed = JSON.parse(row.config_json) as Partial<EmailConfigRowV36>; return { ...envBase, ...parsed,
+      const parsed = safeParseJsonV605(row.config_json) as Partial<EmailConfigRowV36>; return { ...envBase, ...parsed,
         gmailUser: parsed.gmailUser !== undefined ? String(parsed.gmailUser).trim() : envBase.gmailUser, gmailAppPassword:
           parsed.gmailAppPassword !== undefined && String(parsed.gmailAppPassword).trim() ? String(parsed.gmailAppPassword).trim()
             : envBase.gmailAppPassword, resendApiKey: parsed.resendApiKey !== undefined && String(parsed.resendApiKey).trim()
             ? String(parsed.resendApiKey).trim()
             : envBase.resendApiKey, brevoApiKey: parsed.brevoApiKey !== undefined && String(parsed.brevoApiKey).trim() ? String(parsed.brevoApiKey).trim()
-            : envBase.brevoApiKey, updatedAt: Number(row.updated_at ?? 0), }; } } catch {}
+            : envBase.brevoApiKey, updatedAt: Number(row.updated_at ?? 0), }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return envBase; }
 export function saveEmailConfigV36(db: unknown, patch: Record<string, unknown>): EmailConfigRowV36 { ensureV34SchemaAndHygiene(db);
   const cur = getEmailConfigV36(db); const next: EmailConfigRowV36 = { ...cur }; if (typeof patch.enabled === "boolean") next.enabled = patch.enabled; if (
@@ -570,7 +574,7 @@ function recordEmailDeliveryLogV36(db: unknown, entry: { toEmail: string; subjec
           ${String(entry.errorText ?? "").slice(0, 400)},
           ${String(entry.logLabel ?? "").slice(0, 200)}
         )
-      `,); } catch {} }
+      `,); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export async function deliverMailWithSqliteConfigV36(db: unknown, opts: { to: string; subject: string; text: string; html: string; logLabel: string },
 ): Promise<{ ok: boolean; error?: string; provider?: string }> { if (!db) { return { ok: false, error: "Chưa kết nối cơ sở dữ liệu cấu hình Email." }; }
   const cfg = getEmailConfigV36(db); if (!cfg.enabled) { recordEmailDeliveryLogV36(db, { toEmail: opts.to, subject: opts.subject, provider: "disabled",
@@ -624,7 +628,7 @@ export async function deliverMailWithSqliteConfigV36(db: unknown, opts: { to: st
   return { ok: false, error: combinedErr }; }
 function resolveDriveCacheDir(standaloneDir: string): string { const candidates = [join(standaloneDir, "blobs", "drive-mp4-cache"),
     "/srv/hoc-toan/blobs/drive-mp4-cache", "/app/blobs/drive-mp4-cache", join(standaloneDir, "data", "drive-mp4-cache"),]; for (const dir of candidates) { try {
-      mkdirSync(dir, { recursive: true }); return dir; } catch {} }
+      mkdirSync(dir, { recursive: true }); return dir; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return "/tmp"; }
 function isValidMediaHeaderBufferW4(buf: Buffer): boolean { if (buf.length < 1024) return false;
   const headText = buf.subarray(0, 128).toString("utf8").toLowerCase();
@@ -654,12 +658,12 @@ const V43_THEORY_DRIVE_FILENAME_MAP: Record<string, string> = { "1LFZkhoWinsvhkf
   const cacheDir = resolveDriveCacheDir(standaloneDir); const destPath = join(cacheDir, `${driveFileId}.mp4`); try { if (existsSync(destPath)) {
       const sz = statSync(destPath).size; if (sz >= 50_000) { const probe = readFileSync(destPath).subarray(0, 1024); if (isValidMediaHeaderBufferW4(probe)) {
           return destPath; } }
-      try { unlinkSync(destPath); } catch {} }
+      try { unlinkSync(destPath); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     const mappedTheoryName = V43_THEORY_DRIVE_FILENAME_MAP[driveFileId]; if (mappedTheoryName) { const altCandidates = [join(cacheDir, mappedTheoryName),
         join(standaloneDir, "blobs", "lesson-videos", mappedTheoryName), join("/srv/hoc-toan/blobs/drive-mp4-cache", mappedTheoryName),
         join("/srv/hoc-toan/blobs/lesson-videos", mappedTheoryName),]; for (const altP of altCandidates) {
         if (existsSync(altP) && statSync(altP).size >= 50_000) { const probe = readFileSync(altP).subarray(0, 1024);
-          if (isValidMediaHeaderBufferW4(probe)) return altP; } } } } catch {}
+          if (isValidMediaHeaderBufferW4(probe)) return altP; } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const existingJob = driveMp4InFlight.get(driveFileId); if (existingJob) return existingJob; const job = (async (): Promise<string | null> => {
     const candidateUrls = [`https://drive.usercontent.google.com/download?id=${driveFileId}&export=download&confirm=t`,
       `https://drive.google.com/uc?export=download&id=${driveFileId}&confirm=t`,
@@ -667,7 +671,7 @@ const V43_THEORY_DRIVE_FILENAME_MAP: Record<string, string> = { "1LFZkhoWinsvhkf
             "User-Agent": "Mozilla/5.0 (compatible; HocGiHocDi-MediaStreamer/3.6)", }, signal: AbortSignal.timeout(30_000), }); if (!res.ok) continue;
         const ab = await res.arrayBuffer(); const buf = Buffer.from(ab); if (buf.length < 50_000 || !isValidMediaHeaderBufferW4(buf)) { continue; }
         const tmpPath = `${destPath}.part.${process.pid}.${Date.now()}.tmp`; writeFileSync(tmpPath, buf); renameSync(tmpPath, destPath); return destPath;
-      } catch {} }
+      } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     return null; })(); driveMp4InFlight.set(driveFileId, job); try { return await job; } finally { driveMp4InFlight.delete(driveFileId); } }
 export interface DriveVideoAuthResultW3 { allowed: boolean; status: 200 | 401 | 403; isPublicSample: boolean; reason: string; }
 function hasColumnSafeV34(db: unknown, table: string, column: string): boolean { if (!tableExists(db, table)) return false; try {
@@ -799,7 +803,7 @@ export function schedulePrewarmPreviewVideosV34(db: unknown, standaloneDir: stri
           ORDER BY id ASC
           LIMIT 16
         `,); for (const r of rows) { const fid = extractGoogleDriveFileId(r.video_url); if (fid) { await ensureGoogleDriveMp4CachedOnDisk(standaloneDir, fid); }
-      } } catch {} }, 5000); if (typeof (timer as unknown as { unref?: () => void }).unref === "function") {
+      } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 5000); if (typeof (timer as unknown as { unref?: () => void }).unref === "function") {
     (timer as unknown as { unref: () => void }).unref(); } }
 export function serveLocalMp4WithIosByteRange(req: Request, filePath: string, contentType = "video/mp4", cacheControl = "private, max-age=3600",): Response {
   const file = Bun.file(filePath); const size = file.size; if (!Number.isFinite(size) || size <= 0) {
@@ -830,7 +834,7 @@ export async function resolveAndStreamSolutionVideoV34(opts: { req: Request; sta
         resolve(r, "blobs", "lesson-videos", baseName), resolve(r, "blobs", "solution-videos", clean), resolve(r, "blobs", "solution-videos", baseName),
         resolve(r, "blobs", "casio-videos", clean.replace(/^casio-videos\//, "")),
         resolve(r, "data", "blobs", clean),]; for (const c of candidates) { try { if (existsSync(c) && statSync(c).isFile() && statSync(c).size > 0) return c;
-        } catch {} } }
+        } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
     if (/\.mp4$/i.test(baseName)) { const casioHit = resolveCasioMp4OnDiskW4(baseName, roots.map((r) => resolve(r, "blobs", "casio-videos")),);
       if (casioHit) return casioHit; }
     return null; }; const driveIdFromUrl = extractGoogleDriveFileId(videoUrl) || extractGoogleDriveFileId(blobKey); if (driveIdFromUrl) {
@@ -839,13 +843,13 @@ export async function resolveAndStreamSolutionVideoV34(opts: { req: Request; sta
   if (blobKey) { try { const signed = await rtBlobs.getUrl(blobKey, { expiresInSeconds: 1800 }); if (signed) { const u = new URL(signed, "http://localhost");
         const rawKey = decodeURIComponent(u.pathname.replace(/^\/media\//, ""));
         const hit = rtBlobs.resolve(rawKey, { exp: u.searchParams.get("exp") ?? undefined, sig: u.searchParams.get("sig") ?? undefined, });
-        if (hit && existsSync(hit.path)) { return serveLocalMp4WithIosByteRange(req, hit.path, hit.meta.contentType || "video/mp4"); } } } catch {}
+        if (hit && existsSync(hit.path)) { return serveLocalMp4WithIosByteRange(req, hit.path, hit.meta.contentType || "video/mp4"); } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const diskHit = tryDiskCandidates(blobKey); if (diskHit) { return serveLocalMp4WithIosByteRange(req, diskHit, "video/mp4"); } }
   if (videoUrl) { const trimmed = videoUrl.trim(); if (trimmed.startsWith("/media/")) {
       const keyPart = decodeURIComponent(trimmed.slice("/media/".length).split("?")[0] ?? ""); try {
         const signed = await rtBlobs.getUrl(keyPart, { expiresInSeconds: 1800 }); const u = new URL(signed, "http://localhost");
         const hit = rtBlobs.resolve(keyPart, { exp: u.searchParams.get("exp") ?? undefined, sig: u.searchParams.get("sig") ?? undefined, });
-        if (hit && existsSync(hit.path)) { return serveLocalMp4WithIosByteRange(req, hit.path, hit.meta.contentType || "video/mp4"); } } catch {}
+        if (hit && existsSync(hit.path)) { return serveLocalMp4WithIosByteRange(req, hit.path, hit.meta.contentType || "video/mp4"); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       const diskHit = tryDiskCandidates(keyPart); if (diskHit) return serveLocalMp4WithIosByteRange(req, diskHit, "video/mp4"); }
     if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
       const diskHit = tryDiskCandidates(trimmed); if (diskHit) return serveLocalMp4WithIosByteRange(req, diskHit, "video/mp4", "public, max-age=86400"); }
@@ -925,7 +929,7 @@ export function getPublicCheckoutOrderDetailsV36(db: unknown, rawOrderCode: stri
       const rawEmail = String(ord.learner_email ?? ""); const amt = Number(ord.amount_vnd ?? 0); const origAmt = Number(ord.original_amount_vnd ?? amt) || amt;
       const discAmt = Number(ord.discount_amount_vnd ?? Math.max(0, origAmt - amt)); let claimResult = null; if (ord.status === "paid" && hasValidClaim) { try {
           claimResult = claimPaidShowroomOrderSession(db, { orderCode, claimToken: claimToken.trim(), currentSessionToken: currentSessionToken ?? null,
-            peekOnly: true, }); } catch {} }
+            peekOnly: true, }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       return { found: true, isDemoPreview: false, orderKind: "showroom", orderCode, status: String(ord.status ?? "pending"),
         courseId: Number(ord.course_id ?? 0), productTitle: String(ord.bundle_title || ord.course_title || `Gói học trực tuyến #${ord.course_id}`),
         basePriceVnd: origAmt, discountAmountVnd: discAmt, amountVnd: amt, buyerEmailDisplay: hasValidClaim ? rawEmail : maskEmailPublic(rawEmail),
@@ -935,7 +939,7 @@ export function getPublicCheckoutOrderDetailsV36(db: unknown, rawOrderCode: stri
         sepayPgForm: buildSepayPgCheckoutFormForOrder(db, { orderCode, amountVnd: amt, description: `Thanh toan don ${orderCode}`, originUrl, }), checkoutUi, };
     } }
   if (tableExists(db, "shuffle_credit_orders")) { const sOrd = dbAll<Record<string, unknown>>(db,
-      sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${orderCode} LIMIT 1`,)[0]; if (sOrd) { const amt = Number(sOrd.amount_vnd ?? 0); return {
+      sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders WHERE order_code = ${orderCode} LIMIT 1`,)[0]; if (sOrd) { const amt = Number(sOrd.amount_vnd ?? 0); return {
         found: true, isDemoPreview: false, orderKind: "shuffle", orderCode, status: String(sOrd.status ?? "pending"), courseId: 0,
         productTitle: `Gói nạp +${Number(sOrd.credits ?? 0)} lượt Trộn đề Giáo viên`, basePriceVnd: amt, discountAmountVnd: 0, amountVnd: amt,
         buyerEmailDisplay: maskEmailPublic(String(sOrd.teacher_email ?? "")), canEditEmail: false, createdAt: Number(sOrd.created_at ?? Date.now()), bank: {
@@ -943,7 +947,7 @@ export function getPublicCheckoutOrderDetailsV36(db: unknown, rawOrderCode: stri
           configured: Boolean(accClean), }, ...buildQrUrls(amt, orderCode), sepayPgForm: buildSepayPgCheckoutFormForOrder(db, { orderCode, amountVnd: amt,
           description: `Thanh toan don ${orderCode}`, originUrl, }), checkoutUi, }; } }
   if (tableExists(db, "student_plus_orders")) { const pOrd = dbAll<Record<string, unknown>>(db,
-      sql`SELECT * FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`,)[0]; if (pOrd) { const amt = Number(pOrd.amount_vnd ?? 0); return {
+      sql`SELECT ${selectColsSqlRawV605(db, "student_plus_orders")} FROM student_plus_orders WHERE order_code = ${orderCode} LIMIT 1`,)[0]; if (pOrd) { const amt = Number(pOrd.amount_vnd ?? 0); return {
         found: true, isDemoPreview: false, orderKind: "student_plus", orderCode, status: String(pOrd.status ?? "pending"), courseId: 0,
         productTitle: String(pOrd.package_label || `Gói Học Tốt Plus (+${Number(pOrd.duration_days ?? 30)} ngày)`), basePriceVnd: amt, discountAmountVnd: 0,
         amountVnd: amt, buyerEmailDisplay: "", canEditEmail: false, createdAt: Number(pOrd.created_at ?? Date.now()), bank: { bankBin: bank.bankBin,
@@ -989,7 +993,7 @@ function mirrorToLegacySepayLog(db: unknown, txId: string, amount: number, statu
           ) VALUES (
             ${txId}, ${orderId}, ${status}, ${Math.round(amount)}, ${note.slice(0, 400)}, ${rawPayload.slice(0, 4000)}, ${nowSec}
           )
-        `,); } } catch {} }
+        `,); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export async function recoverPaidOrderFromForensicLogsV38(db: unknown, rawOrderCode: string, expectedAmountVnd: number,
 ): Promise<{ recovered: boolean; txId: string; amountIn: number }> { ensureV34SchemaAndHygiene(db);
   const cleanCode = String(rawOrderCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1015,7 +1019,7 @@ export async function recoverPaidOrderFromForensicLogsV38(db: unknown, rawOrderC
                    match_status = 'fulfilled',
                    note = ${`Đã hồi tố & mở khóa tự động đơn ${cleanCode} từ Nhật ký Forensic.`}
              WHERE id = ${lg.id}
-          `,); } catch {}
+          `,); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       return { recovered: true, txId, amountIn: Number(lg.amount_vnd ?? 0) }; } }
   return { recovered: false, txId: "", amountIn: 0 }; }
 async function recoverPendingOrdersFromForensicLogsV38(db: unknown): Promise<void> {
@@ -1064,7 +1068,7 @@ export async function fulfillAnyOrderByCodeV36(db: unknown, orderCode: string, t
         ); }
       await fulfillShowroomOrderSideEffects(db, ord.id, null, now); if (tableExists(db, "order_invoice_requests")) { const invReq = dbAll<{ buyer_name: string;
           tax_code: string; address: string; receiver_email: string; einvoice_status: string;
-        }>(db, sql`SELECT * FROM order_invoice_requests WHERE order_code = ${cleanCode} LIMIT 1`)[0]; if (invReq && invReq.einvoice_status === "pending") {
+        }>(db, sql`SELECT ${selectColsSqlRawV605(db, "order_invoice_requests")} FROM order_invoice_requests WHERE order_code = ${cleanCode} LIMIT 1`)[0]; if (invReq && invReq.einvoice_status === "pending") {
           const crsTitle = dbAll<{ title: string }>(db, sql`SELECT title FROM courses WHERE id = ${ord.course_id} LIMIT 1`)[0]?.title ??
             `Gói học #${ord.course_id}`; await saveInvoiceRequestAndMaybeCreateSepayEInvoice(db, { orderCode: cleanCode, buyerName: invReq.buyer_name,
             taxCode: invReq.tax_code, address: invReq.address, receiverEmail: invReq.receiver_email, itemName: crsTitle, amountVnd: ord.amount_vnd,
@@ -1078,7 +1082,7 @@ export async function fulfillAnyOrderByCodeV36(db: unknown, orderCode: string, t
         alreadyPaid: shRes.logStatus === "duplicate", note: shRes.note || `Đã xử lý đơn nạp lượt ${cleanCode} (${shRes.logStatus}).`, orderId: null, }; }
     const shPgRes = tryFulfillSepayPgShuffleOrder(db, { orderCode: cleanCode, txId, paidAmountVnd, }); if (shPgRes.matched) { return {
         fulfilled: shPgRes.logStatus === "fulfilled", alreadyPaid: shPgRes.logStatus === "duplicate",
-        note: shPgRes.note || `Đã xử lý đơn PG nạp lượt ${cleanCode}.`, orderId: null, }; } } catch {}
+        note: shPgRes.note || `Đã xử lý đơn PG nạp lượt ${cleanCode}.`, orderId: null, }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { if (allowManualZero && paidAmountVnd <= 0) { adminMarkStudentPlusOrderPaid(db, cleanCode);
       return { fulfilled: true, alreadyPaid: false, note: `Đã duyệt thủ công (Step-Up) đơn Học sinh Plus ${cleanCode}.`, orderId: null }; }
     const plRes = tryFulfillSepayStudentPlusOrder(db, { orderCode: cleanCode, txId, transferAmount: paidAmountVnd,
@@ -1087,7 +1091,7 @@ export async function fulfillAnyOrderByCodeV36(db: unknown, orderCode: string, t
         note: plRes.note || `Đã xử lý đơn Học sinh Plus ${cleanCode}.`, orderId: null, }; }
     const plPgRes = tryFulfillSepayPgStudentPlusOrder(db, { orderCode: cleanCode, txId, paidAmountVnd, }); if (plPgRes.matched) { return {
         fulfilled: plPgRes.logStatus === "fulfilled", alreadyPaid: plPgRes.logStatus === "duplicate",
-        note: plPgRes.note || `Đã xử lý đơn PG Học sinh Plus ${cleanCode}.`, orderId: null, }; } } catch {}
+        note: plPgRes.note || `Đã xử lý đơn PG Học sinh Plus ${cleanCode}.`, orderId: null, }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return { fulfilled: false, alreadyPaid: false, note: `Không tìm thấy đơn hàng nào khớp mã ${cleanCode}.`, orderId: null, }; }
 const SEPAY_HMAC_MAX_SKEW_MS = 300_000; function isFreshSepayHmacTimestampW3(tsHeader: string, nowMs: number): boolean { const clean = tsHeader.trim();
   if (!clean || !/^\d{10,13}$/.test(clean)) return false; const raw = Number(clean); if (!Number.isFinite(raw) || raw <= 0) return false;
@@ -1104,7 +1108,7 @@ export function ensureSepayProcessedWebhooksSchemaW3(rawSqlite: unknown, db: unk
     )
   `; try { if (rawSqlite && typeof (rawSqlite as { exec?: (s: string) => void }).exec === "function") { (rawSqlite as { exec: (s: string) => void }).exec(ddl);
       return; }
-    dbRun(db, sql.raw(ddl)); } catch { } }
+    dbRun(db, sql.raw(ddl)); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 function verifyHmacCandidate(rawBody: string, timestamp: string | null, signatureHeader: string, secret: string): boolean {
   const cleanSig = signatureHeader.trim().replace(/^sha256=/i, "").replace(/^hmac-sha256=/i, "").trim(); if (!cleanSig || !secret) return false;
   const ts = timestamp ? timestamp.trim() : ""; const payloads = ts ? [`${ts}.${rawBody}`, rawBody, `${ts}:${rawBody}`, `${ts}\n${rawBody}`, `${rawBody}.${ts}`]
@@ -1120,7 +1124,7 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
   if (/^Apikey\s+/i.test(authHeader)) { authScheme = "Apikey"; extractedToken = authHeader.replace(/^Apikey\s+/i, "").trim(); } else if (sigHeader) {
     authScheme = "HMAC-SHA256"; extractedToken = sigHeader; } else if (xSecretHeader) { authScheme = "X-Secret-Key"; extractedToken = xSecretHeader;
   } else if (/^Bearer\s+/i.test(authHeader)) { authScheme = "Bearer"; extractedToken = authHeader.replace(/^Bearer\s+/i, "").trim(); }
-  let parsed: Record<string, unknown> | null = null; try { const j = JSON.parse(rawBody); if (j && typeof j === "object") parsed = j as Record<string, unknown>;
+  let parsed: Record<string, unknown> | null = null; try { const j = safeParseJsonV605(rawBody); if (j && typeof j === "object") parsed = j as Record<string, unknown>;
   } catch { parsed = null; }
   const isPgIpn = Boolean(parsed && typeof parsed.notification_type === "string" && parsed.order);
   const pgOrderObj = isPgIpn && parsed?.order && typeof parsed.order === "object" ? (parsed.order as Record<string, unknown>) : null; const pgTxObj =
@@ -1152,7 +1156,7 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
               note = ${note.slice(0, 450)},
               http_status = ${httpStatus}
           WHERE id = ${forensicId}
-        `,); mirrorToLegacySepayLog(db, sepayTxId, amountVnd, matchStatus, note, rawBody, orderId); } catch {}
+        `,); mirrorToLegacySepayLog(db, sepayTxId, amountVnd, matchStatus, note, rawBody, orderId); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return new Response(JSON.stringify(responseBody), { status: httpStatus, headers: { ...BASE_SECURITY_HEADERS,
         "content-type": "application/json; charset=utf-8", "cache-control": "no-store", }, }); }; if (!parsed) {
     return finalizeWebhook(400, false, "invalid_json", "", "Payload không phải JSON hợp lệ.", null, { success: false, message: "invalid json", }); }
@@ -1180,7 +1184,7 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
     const candidateOrd = findMatchingOrderCodeInTextV36(db, rawContent); if (candidateOrd?.orderCode && candidateOrd.expectedAmountVnd > 0) { try {
         const pullCheck = await checkSepayTransactionsApiForOrder(db, { orderCode: candidateOrd.orderCode,
           expectedAmountVnd: candidateOrd.expectedAmountVnd, force: true, }); if (pullCheck.matched) { authOk = true;
-          authNote = `Xác thực đối soát trực tiếp qua SePay Bank API (${pullCheck.txId ?? "TLS Pull-Verified"})`; } } catch {} } }
+          authNote = `Xác thực đối soát trực tiếp qua SePay Bank API (${pullCheck.txId ?? "TLS Pull-Verified"})`; } } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
   if (!authOk) { recordAuthAuditLog(rawSqlite as any, { eventType: "sepay_webhook_blocked", actorRole: "sepay_webhook", accountKeyRaw: endpointPath, ip,
       outcome: "deny", detailCode: "SEPAY_AUTH_REJECTED", }); return finalizeWebhook(401, false, "auth_rejected",
       findMatchingOrderCodeInTextV36(db, rawContent)?.orderCode ?? "",
@@ -1211,7 +1215,7 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
       inTx = true; sq.query(`INSERT INTO sepay_processed_webhooks (
            dedup_key, sepay_tx_id, endpoint, order_code, amount_vnd, outcome_status, processed_at_ms
          ) VALUES (?, ?, ?, ?, ?, 'processing', ?)`,).run(dedupKey, sepayTxId, endpointPath, initialOrderCode, amountVnd, now); sq.exec("COMMIT"); inTx = false;
-    } catch (lockErr) { if (inTx) { try { sq.exec("ROLLBACK"); } catch {} }
+    } catch (lockErr) { if (inTx) { try { sq.exec("ROLLBACK"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
       const errMsg = lockErr instanceof Error ? lockErr.message : String(lockErr); if (/UNIQUE|PRIMARY KEY|CONSTRAINT/i.test(errMsg)) {
         recordAuthAuditLog(rawSqlite as any, { eventType: "sepay_webhook_blocked", actorRole: "sepay_webhook", accountKeyRaw: dedupKey, ip, outcome: "deny",
           detailCode: "SEPAY_REPLAY_DUPLICATE", }); return finalizeWebhook(200, true, "duplicate", initialOrderCode,
@@ -1225,7 +1229,7 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
       throw lockErr; } }
   const updateDedupOutcome = (outcomeStatus: string, resolvedOrderCode: string): void => { try { dbRun(db, sql`UPDATE sepay_processed_webhooks
             SET outcome_status = ${outcomeStatus}, order_code = ${resolvedOrderCode}
-            WHERE dedup_key = ${dedupKey}`,); } catch {} }; if (!foundOrder) { let obligationId: number | undefined; if (canQuarantineSuspense && rawSqlite) {
+            WHERE dedup_key = ${dedupKey}`,); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; if (!foundOrder) { let obligationId: number | undefined; if (canQuarantineSuspense && rawSqlite) {
       const q = routeSepayIncomingWithSuspenseQuarantineDb(rawSqlite, { sepayTxId, orderCodeRaw: rawContent.slice(0, 120), transferAmountVnd: amountVnd,
         targetCourseOwnerId: null, isPhase2MarketplacePayload, nowMs: now, }); obligationId = q.obligationId; }
     const statusLabel = isPhase2MarketplacePayload ? "quarantined_phase2_off" : "no_match"; updateDedupOutcome(statusLabel, ""); return finalizeWebhook(200,
@@ -1476,9 +1480,9 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/payment-email-overview") { const payCfg = getPaymentAndCheckoutConfigV36(db);
     const mailCfg = getEmailConfigV36(db); const uiCfg = getStorefrontUiConfigV35(db); const bank = resolveUnifiedOwnerBank(db);
     const forensicLogs = tableExists(db, "sepay_webhook_forensic_logs_v36") ? dbAll<Record<string, unknown>>(db,
-          sql`SELECT * FROM sepay_webhook_forensic_logs_v36 ORDER BY id DESC LIMIT 80`,)
+          sql`SELECT ${selectColsSqlRawV605(db, "sepay_webhook_forensic_logs_v36")} FROM sepay_webhook_forensic_logs_v36 ORDER BY id DESC LIMIT 80`,)
       : []; const emailLogs = tableExists(db, "email_delivery_logs_v36") ? dbAll<Record<string, unknown>>(db,
-          sql`SELECT * FROM email_delivery_logs_v36 ORDER BY id DESC LIMIT 60`,)
+          sql`SELECT ${selectColsSqlRawV605(db, "email_delivery_logs_v36")} FROM email_delivery_logs_v36 ORDER BY id DESC LIMIT 60`,)
       : []; const pendingOrders: Array<{ orderCode: string; label: string; amountVnd: number }> = []; if (tableExists(db, "orders")) { const nowMs = Date.now();
       const hasExpiredAt = hasColumnSafeV34(db, "orders", "expired_at"); const pRows = dbAll<{ order_code: string; learner_email: string; amount_vnd: number;
         status: string; expires_at: number | null; expired_at?: number | null; claimed_paid_at: number | null; }>(db, hasExpiredAt
@@ -1616,7 +1620,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
     const hasT = (name: string) => existingTables.has(name); const archivedIds = hasT("course_archive_audit_w2") ? new Set(
           dbAll<{ course_id: number }>(db, sql`SELECT course_id FROM course_archive_audit_w2`).map((r) => Number(r.course_id),),)
       : new Set<number>(); const rawCourses = hasT("courses") ? dbAll<Record<string, unknown>>(db,
-          sql`SELECT * FROM courses WHERE owner_id = 0 ORDER BY storefront_shelf DESC, storefront_order ASC, id DESC`,
+          sql`SELECT ${selectColsSqlRawV605(db, "courses")} FROM courses WHERE owner_id = 0 ORDER BY storefront_shelf DESC, storefront_order ASC, id DESC`,
         ).filter((c) => !archivedIds.has(Number(c.id)))
       : []; const examCountsByCourse = new Map<number, { orig: number; twin: number }>(); if (hasT("course_exam_items")) {
       const slotRows = dbAll<{ course_id: number; variant_role: string; cnt: number }>(db,
@@ -1654,7 +1658,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
         lateUpgradeDiffVnd: Number(c.late_upgrade_diff_vnd ?? 179000), earlyUpgradeDays: Number(c.early_upgrade_days ?? 14),
         duoPriceVnd: Number(c.duo_price_vnd ?? 0), tripwireCreditEligible: Boolean(Number(c.tripwire_credit_eligible ?? 1)), originalExamCount: origCnt,
         twinExamCount: twinCnt, lessonCount: lessonCnt, enrollmentCount: enrCnt, }; }); const rawBundles = hasT("product_bundles")
-      ? dbAll<Record<string, unknown>>(db, sql`SELECT * FROM product_bundles ORDER BY storefront_order ASC, id ASC`,)
+      ? dbAll<Record<string, unknown>>(db, sql`SELECT ${selectColsSqlRawV605(db, "product_bundles")} FROM product_bundles ORDER BY storefront_order ASC, id ASC`,)
       : []; const bundleItemsByBundle = new Map<number, Array<{ course_id: number; granted_tier: string; title: string }>>();
     if (hasT("product_bundle_items")) { const allBundleItems = dbAll<{ bundle_id: number; course_id: number; granted_tier: string; title: string }>(db, sql`
           SELECT bi.bundle_id, bi.course_id, bi.granted_tier,
@@ -1712,7 +1716,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
           title: rawT, cleanTitle: cleanExamDisplayTitleV35(rawT), grade: String(r.grade ?? "Lớp 12"), school: "",
           examType: `${Number(r.duration_minutes ?? 90)} phút`, visibility: Number(r.published ?? 0) ? "public" : "private",
           status: Number(r.published ?? 0) ? "published" : "draft", questionCount: Number(r.q_cnt ?? 0), }); } }
-    const promos = hasT("promo_codes") ? dbAll<Record<string, unknown>>(db, sql`SELECT * FROM promo_codes ORDER BY id DESC LIMIT 100`)
+    const promos = hasT("promo_codes") ? dbAll<Record<string, unknown>>(db, sql`SELECT ${selectColsSqlRawV605(db, "promo_codes")} FROM promo_codes ORDER BY id DESC LIMIT 100`)
       : []; const recentEnrollments = hasT("course_enrollments") && hasT("students") ? dbAll<{ enrollment_id: number; student_id: number; student_name: string;
             student_email: string; course_id: number; course_title: string; enrolled_tier: string; created_at: number; }>(db, sql`
               SELECT ce.id AS enrollment_id, s.id AS student_id, s.name AS student_name,
@@ -1950,7 +1954,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>; const slotItemId = Number(body.slotItemId ?? 0);
     if (!slotItemId) return jsonResp({ error: "Thiếu slotItemId." }, 400); const existing = dbAll<{ id: number; course_id: number; slot_number: number;
       title_override: string; duration_minutes: number; is_free_preview: number; share_link_id: number | null;
-    }>(db, sql`SELECT * FROM course_exam_items WHERE id = ${slotItemId} LIMIT 1`)[0];
+    }>(db, sql`SELECT ${selectColsSqlRawV605(db, "course_exam_items")} FROM course_exam_items WHERE id = ${slotItemId} LIMIT 1`)[0];
     if (!existing) return jsonResp({ error: "Không tìm thấy đề trong gói." }, 404);
     const nextTitle = body.titleOverride !== undefined ? String(body.titleOverride).trim() : existing.title_override; const nextDuration =
       body.durationMinutes !== undefined ? Math.max(10, Math.min(300, Math.round(Number(body.durationMinutes))))
@@ -2117,7 +2121,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
     return jsonResp({ ok: true, removed: false, normalizedUrl, driveCachedQueued: Boolean(driveId) }); }
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/course-lessons") { const courseId = Number(url.searchParams.get("courseId") ?? "0");
     if (!courseId || !tableExists(db, "lessons")) return jsonResp({ courseId, lessons: [] }); const rows = dbAll<Record<string, unknown>>(db,
-      sql`SELECT * FROM lessons WHERE course_id = ${courseId} ORDER BY position ASC, id ASC`,); const lessons = rows.map((l) => { const lid = Number(l.id);
+      sql`SELECT ${selectColsSqlRawV605(db, "lessons")} FROM lessons WHERE course_id = ${courseId} ORDER BY position ASC, id ASC`,); const lessons = rows.map((l) => { const lid = Number(l.id);
       const basicCnt = tableExists(db, "lesson_bank_items") ? dbAll<{ cnt: number }>(db,
             sql`SELECT COUNT(*) AS cnt FROM lesson_bank_items WHERE lesson_id = ${lid} AND content_tier = 'basic'`,)[0]?.cnt ?? 0
         : 0; const advCnt = tableExists(db, "lesson_bank_items") ? dbAll<{ cnt: number }>(db,
@@ -2258,7 +2262,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
     const enrRow = dbAll<{ student_id: number; course_id: number }>(db,
       sql`SELECT student_id, course_id FROM course_enrollments WHERE id = ${enrollmentId} LIMIT 1`,)[0];
     dbRun(db, sql`DELETE FROM course_enrollments WHERE id = ${enrollmentId}`); if (enrRow) { try { if (tableExists(db, "class_memberships")) { dbRun(db,
-            sql`DELETE FROM class_memberships WHERE student_id = ${enrRow.student_id} AND course_id = ${enrRow.course_id}`,); } } catch {}
+            sql`DELETE FROM class_memberships WHERE student_id = ${enrRow.student_id} AND course_id = ${enrRow.course_id}`,); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       try { if (tableExists(db, "offline_course_email_grants")) { const stuRow = dbAll<{ email: string | null }>(db,
             sql`SELECT email FROM students WHERE id = ${enrRow.student_id} LIMIT 1`,)[0]; const emailLower = (stuRow?.email ?? "").trim().toLowerCase();
           if (emailLower) { dbRun(db, sql`
@@ -2274,7 +2278,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
               WHERE course_id = ${enrRow.course_id}
                 AND student_id = ${enrRow.student_id}
                 AND status = 'active'
-            `,); } } catch {}
+            `,); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
       try { if (tableExists(db, "student_entitlements")) { const courseRef = `course:${enrRow.course_id}`; const classRef = `class_grant:${enrRow.course_id}`;
           dbRun(db, sql`
               UPDATE student_entitlements
@@ -2282,18 +2286,18 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
               WHERE student_id = ${enrRow.student_id}
                 AND (scope_id = ${courseRef} OR scope_id = ${classRef} OR source_ref_id = ${String(enrRow.course_id)})
                 AND status IN ('active', 'on_leave')
-            `,); dbRun(db, sql`UPDATE students SET entitlement_ver = COALESCE(entitlement_ver, 1) + 1 WHERE id = ${enrRow.student_id}`,); } } catch {} }
+            `,); dbRun(db, sql`UPDATE students SET entitlement_ver = COALESCE(entitlement_ver, 1) + 1 WHERE id = ${enrRow.student_id}`,); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     return jsonResp({ ok: true }); }
   if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/download-db-backup") {
     const stepTicket = req.headers.get("x-step-up-ticket") ?? url.searchParams.get("stepUpTicket");
     const stepCheck = verifyAndConsumeStepUpTicketV104Db(db, stepTicket, "download_db_backup"); if (!stepCheck.ok) {
       return jsonResp({ ok: false, code: stepCheck.code, error: stepCheck.message }, 403); }
-    try { dbRun(db, sql`PRAGMA wal_checkpoint(PASSIVE)`); } catch {}
+    try { dbRun(db, sql`PRAGMA wal_checkpoint(PASSIVE)`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const dbCandidates = [process.env.DATABASE_PATH ?? "", join(standaloneDir, "app.db"), join(standaloneDir, "data", "app.db"), "/app/app.db",
       "/app/data/app.db", "/srv/hoc-toan/app.db", "/srv/hoc-toan/data/app.db",].filter(Boolean); for (const cand of dbCandidates) { try {
         if (existsSync(cand) && statSync(cand).isFile()) { const file = Bun.file(cand); const stamp = new Date().toISOString().slice(0, 10);
           return new Response(file, { status: 200, headers: { ...BASE_SECURITY_HEADERS, "content-type": "application/x-sqlite3",
-              "content-disposition": `attachment; filename="hocgihocdi-backup-${stamp}.db"`, "cache-control": "no-store", }, }); } } catch {} }
+              "content-disposition": `attachment; filename="hocgihocdi-backup-${stamp}.db"`, "cache-control": "no-store", }, }); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     return jsonResp({ error: "Không định vị được tệp app.db trên đĩa máy chủ." }, 404); }
   const rawSqliteV4 = (db as any)?.$client ?? (db as any)?.session?.client; if (rawSqliteV4 && pathname.startsWith("/api/docx-shuffle/admin/cms/v4-")) { try {
       if (req.method === "GET" && pathname === "/api/docx-shuffle/admin/cms/v4-course-tree") { const courseId = Number(url.searchParams.get("courseId") ?? 0);
@@ -2352,7 +2356,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
           if (qid >= 900_000_000) {
             const bpId = Math.floor((qid - 900_000_000) / 100), idx = (qid - 900_000_000) % 100;
             const bpRow = (rawSqliteV4 as any).query("SELECT mandatory_pack_json FROM lesson_v4_blueprints WHERE id = ? LIMIT 1").get(bpId) as any;
-            const pack = (() => { try { const a = JSON.parse(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+            const pack = (() => { try { const a = safeParseJsonV605(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
             const hit = pack[idx] ?? {};
             return { answerTex: String(hit.answerTex ?? ""), explanationTex: String(hit.explanationTex ?? ""), videoUrl: String(hit.videoUrl ?? ""), videoTitle: String(hit.videoTitle ?? "") };
           }
@@ -2394,7 +2398,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
             if (bpRow) {
               const pm = /^part:(\d+)$/.exec(itemKey);
               if (pm) {
-                const pIdx = Number(pm[1]) - 1, parts = (() => { try { const a = JSON.parse(String(bpRow.part_videos_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+                const pIdx = Number(pm[1]) - 1, parts = (() => { try { const a = safeParseJsonV605(String(bpRow.part_videos_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
                 if (parts[pIdx]) { parts[pIdx] = { ...parts[pIdx], title, videoUrl: rawUrl }; (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET part_videos_json = ?, video_url = CASE WHEN ? = 0 THEN ? ELSE video_url END, admin_customized = 1, updated_at = ? WHERE id = ?").run(JSON.stringify(parts), pIdx, rawUrl, now, bpIdIn); }
               } else if (itemKey === "main:1") {
                 (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET video_url = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(rawUrl, now, bpIdIn);
@@ -2412,7 +2416,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
         if (qid >= 900_000_000) {
           const bpId = Math.floor((qid - 900_000_000) / 100), idx = (qid - 900_000_000) % 100;
           const bpRow = (rawSqliteV4 as any).query("SELECT mandatory_pack_json FROM lesson_v4_blueprints WHERE id = ? LIMIT 1").get(bpId) as any;
-          const pack = (() => { try { const a = JSON.parse(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
+          const pack = (() => { try { const a = safeParseJsonV605(String(bpRow?.mandatory_pack_json || "[]")); return Array.isArray(a) ? a : []; } catch { return []; } })();
           if (!pack[idx]) return jsonResp({ error: "Không tìm thấy câu hỏi trong bài học." }, 404);
           pack[idx] = { ...pack[idx], questionType: qType, promptTex, options: qType === "short_answer" || qType === "essay" ? [] : opts, answerTex, explanationTex, videoUrl: normVid, videoTitle: vidTitle };
           (rawSqliteV4 as any).query("UPDATE lesson_v4_blueprints SET mandatory_pack_json = ?, admin_customized = 1, updated_at = ? WHERE id = ?").run(JSON.stringify(pack), now, bpId);
@@ -2420,7 +2424,7 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
         }
         const optJson = JSON.stringify(qType === "short_answer" || qType === "essay" ? [] : opts);
         (rawSqliteV4 as any).query("UPDATE bank_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ?, updated_at = ? WHERE id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, now, qid);
-        try { (rawSqliteV4 as any).query("UPDATE library_exam_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE bank_question_id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, qid); } catch {}
+        try { (rawSqliteV4 as any).query("UPDATE library_exam_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE bank_question_id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, qid); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         if (rawVid) {
           const exSv = (rawSqliteV4 as any).query("SELECT id FROM solution_videos WHERE bank_question_id = ? ORDER BY id DESC LIMIT 1").get(qid) as any;
           if (exSv?.id) (rawSqliteV4 as any).query("UPDATE solution_videos SET title = ?, video_url = ?, visibility = 'public', updated_at = ? WHERE id = ?").run(vidTitle, normVid, now, exSv.id);

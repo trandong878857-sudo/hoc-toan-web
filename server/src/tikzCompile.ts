@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { spawn } from "node:child_process"; import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 import { join } from "node:path"; import { deflateSync, inflateSync } from "node:zlib"; import type { ProvidedTikzImage } from "./docx";
@@ -61,13 +62,13 @@ export function autoCropWhiteBorderPng(pngBytes: Uint8Array, padPx = 16): Uint8A
 function runSubprocess(bin: string, args: string[], cwd: string, timeoutMs: number): Promise<number> { return new Promise((resolve) => { try {
       const child = spawn(bin, args, { cwd, stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, HOME: cwd, TMPDIR: cwd }, }); let settled = false;
       const done = (code: number) => { if (settled) return; settled = true; clearTimeout(timer); resolve(code); }; const timer = setTimeout(() => { try {
-          child.kill("SIGKILL"); } catch { }
+          child.kill("SIGKILL"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         done(-1); }, timeoutMs); child.on("error", () => done(-1)); child.on("close", (code) => done(code ?? -1)); } catch { resolve(-1); } }); }
 async function compileSingleTikzToPng(code: string): Promise<ProvidedTikzImage | null> { if (!isSafeTikzCode(code)) return null;
   const sha = createHash("sha256").update(`${TIKZ_RENDER_VERSION}\n${code.trim()}`).digest("hex"); const cachePath = join(TIKZ_CACHE_DIR, `${sha}.png`); try {
     mkdirSync(TIKZ_CACHE_DIR, { recursive: true }); if (existsSync(cachePath)) { const cached = new Uint8Array(readFileSync(cachePath));
       if (cached.byteLength > 24) { const { widthPx, heightPx } = readPngDimensions(cached); if (widthPx > 0 && heightPx > 0) {
-          return { dataBase64: Buffer.from(cached).toString("base64"), widthPx, heightPx, dpi: 300 }; } } } } catch { }
+          return { dataBase64: Buffer.from(cached).toString("base64"), widthPx, heightPx, dpi: 300 }; } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const workDir = mkdtempSync(join(tmpdir(), "hoc-toan-tikz-run-")); const texPath = join(workDir, "figure.tex"); const pdfPath = join(workDir, "figure.pdf");
   const pngPath = join(workDir, "figure.png"); try { writeFileSync(texPath, buildTikzFigureTex(code), "utf-8"); const pdfCode = await runSubprocess("pdflatex",
       ["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "figure.tex"], workDir, 25_000,);
@@ -75,15 +76,15 @@ async function compileSingleTikzToPng(code: string): Promise<ProvidedTikzImage |
       ["-png", "-r", "300", "-singlefile", "figure.pdf", "figure"], workDir, 20_000,); if (ppmCode !== 0 || !existsSync(pngPath)) return null;
     const rawPngBytes = new Uint8Array(readFileSync(pngPath)); if (rawPngBytes.byteLength < 24) return null;
     const pngBytes = autoCropWhiteBorderPng(rawPngBytes, 16); try { mkdirSync(TIKZ_CACHE_DIR, { recursive: true }); writeFileSync(cachePath, pngBytes);
-    } catch { }
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const { widthPx, heightPx } = readPngDimensions(pngBytes); if (widthPx <= 0 || heightPx <= 0) return null; return {
       dataBase64: Buffer.from(pngBytes).toString("base64"), widthPx, heightPx, dpi: 300, }; } catch { return null; } finally { try {
-      rmSync(workDir, { recursive: true, force: true }); } catch { } } }
+      rmSync(workDir, { recursive: true, force: true }); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 export async function rasterizeSvgFallbackToPng(svg: string): Promise<ProvidedTikzImage | null> { if (!svg.trim()) return null;
   const sha = createHash("sha256").update(`svg-v3\n${svg}`).digest("hex"); const cachePath = join(TIKZ_CACHE_DIR, `svg-${sha}.png`); try {
     mkdirSync(TIKZ_CACHE_DIR, { recursive: true }); if (existsSync(cachePath)) { const cached = new Uint8Array(readFileSync(cachePath));
       const { widthPx, heightPx } = readPngDimensions(cached); if (widthPx > 0 && heightPx > 0) {
-        return { dataBase64: Buffer.from(cached).toString("base64"), widthPx, heightPx, dpi: 300 }; } } } catch { }
+        return { dataBase64: Buffer.from(cached).toString("base64"), widthPx, heightPx, dpi: 300 }; } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const workDir = mkdtempSync(join(tmpdir(), "hoc-toan-svg-run-")); const svgPath = join(workDir, "fig.svg"); const pngPath = join(workDir, "fig.png");
   const pdfPath = join(workDir, "fig.pdf"); try { writeFileSync(svgPath, svg, "utf-8"); let ok = false;
     const rsvgCode = await runSubprocess("rsvg-convert", ["-d", "300", "-p", "300", "-b", "white", "-o", "fig.png", "fig.svg"], workDir, 12_000);
@@ -93,10 +94,9 @@ export async function rasterizeSvgFallbackToPng(svg: string): Promise<ProvidedTi
         const ppmCode = await runSubprocess("pdftoppm", ["-png", "-r", "300", "-singlefile", "fig.pdf", "fig"], workDir, 15_000);
         if (ppmCode === 0 && existsSync(pngPath)) ok = true; } }
     if (!ok || !existsSync(pngPath)) return null; const cropped = autoCropWhiteBorderPng(new Uint8Array(readFileSync(pngPath)), 14);
-    const { widthPx, heightPx } = readPngDimensions(cropped); if (widthPx <= 0 || heightPx <= 0) return null; try { writeFileSync(cachePath, cropped); } catch {
-    }
+    const { widthPx, heightPx } = readPngDimensions(cropped); if (widthPx <= 0 || heightPx <= 0) return null; try { writeFileSync(cachePath, cropped); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return { dataBase64: Buffer.from(cropped).toString("base64"), widthPx, heightPx, dpi: 300 }; } catch { return null; } finally { try {
-      rmSync(workDir, { recursive: true, force: true }); } catch { } } }
+      rmSync(workDir, { recursive: true, force: true }); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 export async function compileTikzBlocksToPngMap(texStrings: string[]): Promise<Map<string, ProvidedTikzImage>> {
   const uniqueByToken = new Map<string, string>(); for (const raw of texStrings) {
     if (!raw || (!raw.includes("tikzpicture") && !raw.includes("@@TIKZ@@"))) continue; for (const seg of parseTexSegments(raw)) {

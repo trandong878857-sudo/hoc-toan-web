@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { randomBytes } from "node:crypto"; import { sql } from "drizzle-orm"; import { buildSepayPgCheckout, loadSepayPgConfig, saveSepayPgConfigToFile,
   toSepayPgPublicStatus, type SepayPgCheckoutData, type SepayPgConfig, type SepayPgEnv, type SepayPgPublicStatus, } from "./sepay";
 import { buildVietQrPayload, ORDER_CODE_ALPHABET } from "./vietqr"; import { getComplianceIfInitialized } from "./complianceService";
@@ -47,7 +48,7 @@ export function ensureShuffleSchema(db: unknown): void { if (!db || typeof db !=
       canonical_email TEXT NOT NULL DEFAULT '',
       updated_at INTEGER NOT NULL
     )
-  `); try { d.run(sql`ALTER TABLE teacher_shuffle_wallets ADD COLUMN initial_free_grant_applied INTEGER NOT NULL DEFAULT 0`); } catch {}
+  `); try { d.run(sql`ALTER TABLE teacher_shuffle_wallets ADD COLUMN initial_free_grant_applied INTEGER NOT NULL DEFAULT 0`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   d.run(sql`
     CREATE TABLE IF NOT EXISTS shuffle_free_grants (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,11 +82,11 @@ export function ensureShuffleSchema(db: unknown): void { if (!db || typeof db !=
       paid_at INTEGER,
       created_at INTEGER NOT NULL
     )
-  `); try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_auto_enabled INTEGER NOT NULL DEFAULT 1`); } catch {}
-  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN course_sales_enabled INTEGER NOT NULL DEFAULT 1`); } catch {}
-  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_pg_env TEXT NOT NULL DEFAULT ''`); } catch {}
-  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_merchant_id TEXT NOT NULL DEFAULT ''`); } catch {}
-  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_secret_key TEXT NOT NULL DEFAULT ''`); } catch {}
+  `); try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_auto_enabled INTEGER NOT NULL DEFAULT 1`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN course_sales_enabled INTEGER NOT NULL DEFAULT 1`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_pg_env TEXT NOT NULL DEFAULT ''`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_merchant_id TEXT NOT NULL DEFAULT ''`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+  try { d.run(sql`ALTER TABLE shuffle_billing_settings ADD COLUMN sepay_secret_key TEXT NOT NULL DEFAULT ''`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   const now = Date.now(); const defaultPkgs = JSON.stringify(DEFAULT_SHUFFLE_PACKAGES); d.run(sql`
     INSERT OR IGNORE INTO shuffle_billing_settings (
       id, billing_enabled, sepay_auto_enabled, course_sales_enabled, free_credits_on_signup, free_max_versions, paid_max_versions, max_free_accounts_per_ip_30d, packages_json, updated_at
@@ -102,10 +103,10 @@ export function isDisposableEmailDomain(rawEmail: string): boolean { const clean
   return false; }
 export function getShuffleBillingSettings(db: unknown): ShuffleBillingSettings { ensureShuffleSchema(db); const rows = dbAll<{ billing_enabled: number;
     sepay_auto_enabled?: number; course_sales_enabled?: number; free_credits_on_signup: number; free_max_versions: number; paid_max_versions: number;
-    max_free_accounts_per_ip_30d: number; packages_json: string; }>(db, sql`SELECT * FROM shuffle_billing_settings WHERE id = 1 LIMIT 1`); const row = rows[0];
+    max_free_accounts_per_ip_30d: number; packages_json: string; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_billing_settings")} FROM shuffle_billing_settings WHERE id = 1 LIMIT 1`); const row = rows[0];
   if (!row) { return { billingEnabled: true, sepayAutoEnabled: true, courseSalesEnabled: true, freeCreditsOnSignup: 3, freeMaxVersions: 4, paidMaxVersions: 50,
       maxFreeAccountsPerIp30d: 2, packages: DEFAULT_SHUFFLE_PACKAGES, }; }
-  let packages = DEFAULT_SHUFFLE_PACKAGES; try { const parsed = JSON.parse(row.packages_json); if (Array.isArray(parsed) && parsed.length > 0) {
+  let packages = DEFAULT_SHUFFLE_PACKAGES; try { const parsed = safeParseJsonV605(row.packages_json); if (Array.isArray(parsed) && parsed.length > 0) {
       packages = parsed .map((p: any, idx: number) => ({ id: typeof p?.id === "string" && p.id.trim() ? p.id.trim() : `pack_${idx + 1}`,
           label: typeof p?.label === "string" && p.label.trim() ? p.label.trim() : `${Number(p?.credits) || 10} lượt`,
           credits: Math.max(1, Math.floor(Number(p?.credits) || 10)), amountVnd: Math.max(2000, Math.floor(Number(p?.amountVnd) || 10_000)), })) .slice(0, 6); }
@@ -161,7 +162,7 @@ export function updateSepayPgConfig(db: unknown, patch: { env?: SepayPgEnv; merc
 export function getOrInitTeacherShuffleWallet(db: unknown, opts: { teacherId: number; email: string; ipHash?: string; deviceFp?: string },
 ): TeacherShuffleWallet & { grantNote?: string } { ensureShuffleSchema(db); const d = db as AnyDrizzleDb; const existing = dbAll<{ teacher_id: number;
     credits: number; total_purchased: number; free_grant_claimed: number; initial_free_grant_applied?: number;
-  }>(db, sql`SELECT * FROM teacher_shuffle_wallets WHERE teacher_id = ${opts.teacherId} LIMIT 1`)[0]; if (existing) {
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "teacher_shuffle_wallets")} FROM teacher_shuffle_wallets WHERE teacher_id = ${opts.teacherId} LIMIT 1`)[0]; if (existing) {
     const settingsExisting = getShuffleBillingSettings(db);
     const alreadyApplied = Boolean(existing.free_grant_claimed) || Boolean(existing.initial_free_grant_applied); if (!alreadyApplied &&
       existing.credits === 0 && existing.total_purchased === 0 && settingsExisting.freeCreditsOnSignup > 0 && opts.email && !isDisposableEmailDomain(opts.email)
@@ -264,7 +265,7 @@ export function createShuffleCreditOrder(db: unknown, opts: { teacherId: number;
 export function getShuffleOrderStatus(db: unknown, opts: { orderCode: string; teacherId?: number; isOwner?: boolean },
 ): { found: boolean; status?: string; credits?: number; amountVnd?: number; paidAt?: number | null; walletCredits?: number } { ensureShuffleSchema(db);
   const row = dbAll<{ order_code: string; teacher_id: number; teacher_email: string; credits: number; amount_vnd: number; status: string;
-    paid_at: number | null; }>(db, sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { found: false };
+    paid_at: number | null; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { found: false };
   if (!opts.isOwner && opts.teacherId !== undefined && row.teacher_id !== opts.teacherId) { return { found: false }; }
   const wallet = getOrInitTeacherShuffleWallet(db, { teacherId: row.teacher_id, email: row.teacher_email }); return { found: true, status: row.status,
     credits: row.credits, amountVnd: row.amount_vnd, paidAt: row.paid_at, walletCredits: wallet.credits, }; }
@@ -273,7 +274,7 @@ export function tryFulfillSepayShuffleOrder(db: unknown, opts: { orderCode: stri
     ownerBankAccountNumber: string; },): { matched: boolean;
   logStatus?: "duplicate" | "expired" | "no_bank_config" | "wrong_account" | "underpaid" | "fulfilled"; message?: string; note?: string; } {
   ensureShuffleSchema(db); const row = dbAll<{ id: number; order_code: string; teacher_id: number; teacher_email: string; credits: number; amount_vnd: number;
-    received_vnd: number; status: string; expires_at: number; }>(db, sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
+    received_vnd: number; status: string; expires_at: number; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0];
   if (!row) return { matched: false }; if (row.status === "paid") { return { matched: true, logStatus: "duplicate", message: "duplicate",
       note: `Đơn trộn đề ${row.order_code} đã thanh toán trước đó.`, }; }
   if (row.expires_at <= Date.now()) { return { matched: true, logStatus: "expired", message: "expired",
@@ -308,7 +309,7 @@ export function tryFulfillSepayShuffleOrder(db: unknown, opts: { orderCode: stri
 export function tryFulfillSepayPgShuffleOrder(db: unknown, opts: { orderCode: string; txId: string; paidAmountVnd: number; },): { matched: boolean;
   logStatus?: "duplicate" | "expired" | "underpaid" | "fulfilled"; message?: string; note?: string; } { ensureShuffleSchema(db); const row = dbAll<{ id: number;
     order_code: string; teacher_id: number; teacher_email: string; credits: number; amount_vnd: number; received_vnd: number; status: string;
-    expires_at: number; }>(db, sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
+    expires_at: number; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders WHERE order_code = ${opts.orderCode} LIMIT 1`)[0]; if (!row) return { matched: false };
   if (row.status === "paid") { return { matched: true, logStatus: "duplicate", message: "duplicate",
       note: `Đơn trộn đề ${row.order_code} đã thanh toán trước đó (SePay PG).`, }; }
   const paidVnd = Math.max(0, Math.floor(opts.paidAmountVnd)); if (paidVnd < row.amount_vnd) { const d = db as AnyDrizzleDb;
@@ -348,7 +349,7 @@ export function adminAdjustTeacherCredits(db: unknown, opts: { teacherId: number
   `); return getOrInitTeacherShuffleWallet(db, { teacherId: opts.teacherId, email: opts.teacherEmail }); }
 export function adminMarkShuffleOrderPaid(db: unknown, orderCode: string,): { ok: boolean; creditsAdded: number } { ensureShuffleSchema(db); const row = dbAll<{
     id: number; teacher_id: number; teacher_email: string; credits: number; amount_vnd: number; status: string;
-  }>(db, sql`SELECT * FROM shuffle_credit_orders WHERE order_code = ${orderCode} LIMIT 1`)[0]; if (!row) throw new Error("Không tìm thấy đơn nạp lượt.");
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders WHERE order_code = ${orderCode} LIMIT 1`)[0]; if (!row) throw new Error("Không tìm thấy đơn nạp lượt.");
   if (row.status === "paid") return { ok: true, creditsAdded: 0 }; getOrInitTeacherShuffleWallet(db, { teacherId: row.teacher_id, email: row.teacher_email });
   const d = db as AnyDrizzleDb; const now = Date.now(); d.run(sql`
     UPDATE shuffle_credit_orders
@@ -369,8 +370,8 @@ export function getShuffleAdminOverview(db: unknown): { settings: ShuffleBilling
   const settings = getShuffleBillingSettings(db); const rawOrders = dbAll<{ id: number; order_code: string; teacher_id: number; teacher_email: string;
     package_id: string; credits: number; amount_vnd: number; received_vnd: number; status: "pending" | "paid" | "expired"; paid_via: string | null;
     sepay_tx_id: string | null; expires_at: number; paid_at: number | null; created_at: number;
-  }>(db, sql`SELECT * FROM shuffle_credit_orders ORDER BY created_at DESC LIMIT 60`); const rawWallets = dbAll<{ teacher_id: number; canonical_email: string;
-    credits: number; total_purchased: number; }>(db, sql`SELECT * FROM teacher_shuffle_wallets ORDER BY updated_at DESC LIMIT 200`);
+  }>(db, sql`SELECT ${selectColsSqlRawV605(db, "shuffle_credit_orders")} FROM shuffle_credit_orders ORDER BY created_at DESC LIMIT 60`); const rawWallets = dbAll<{ teacher_id: number; canonical_email: string;
+    credits: number; total_purchased: number; }>(db, sql`SELECT ${selectColsSqlRawV605(db, "teacher_shuffle_wallets")} FROM teacher_shuffle_wallets ORDER BY updated_at DESC LIMIT 200`);
   let sepayLogs: SepayWebhookLogItem[] = []; try { const hasSepayLogsTable = Boolean(dbAll<{ name: string }>(db,
         sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sepay_webhook_logs' LIMIT 1`,)[0],); if (hasSepayLogsTable) {
       const rawLogs = dbAll<{ id: number; sepay_transaction_id: string; received_at: number | string; status: string; note: string; }>(db,

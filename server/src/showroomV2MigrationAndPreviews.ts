@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; type AnyDb = { run: (q: ReturnType<typeof sql>) => unknown;
   all: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[]; }; function dbRunSafe(db: unknown, q: ReturnType<typeof sql>): void {
   (db as AnyDb).run(q); }
@@ -98,7 +99,7 @@ export function cleanLivingDdgvtTitle(rawTitle: string, school?: string | null, 
   return `${title} — Năm học 2026–2027`.normalize("NFC").slice(0, 240); }
 export function runShowroomV2CatalogMigration(db: unknown): void { if (!db || typeof db !== "object") return;
   if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return; try {
-    dbRunSafe(db, sql`ALTER TABLE orders ADD COLUMN tripwire_target TEXT NOT NULL DEFAULT ''`); } catch { }
+    dbRunSafe(db, sql`ALTER TABLE orders ADD COLUMN tripwire_target TEXT NOT NULL DEFAULT ''`); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { dbRunSafe(db, sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,);
     const done = dbAllSafe<{ flag_key: string }>(db,
       sql`SELECT flag_key FROM ux_round2_migrations WHERE flag_key IN ('showroom_v2_vact20_hsca_split_2026_12_23', 'showroom_v3_living_tn2627_clear_copy_ai_2026_12_23') LIMIT 1`,
@@ -256,7 +257,7 @@ export function runShowroomV2CatalogMigration(db: unknown): void { if (!db || ty
           )
         `,); dbRunSafe(db, sql`INSERT OR REPLACE INTO site_content (key, value, visible) VALUES ('howSection', 'Mua khóa học tự động qua VietQR', 0)`,); }
     dbRunSafe(db, sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v2_vact20_hsca_split_2026_12_23', ${now})`,);
-  } catch { } }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function runShowroomV3LivingCatalogMigration(db: unknown): void { if (!db || typeof db !== "object") return;
   if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return; try { dbRunSafe(db,
       sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,);
@@ -347,9 +348,9 @@ export function runShowroomV3LivingCatalogMigration(db: unknown): void { if (!db
             UPDATE exam_share_links
             SET formula_gate_mode = 'recommended'
             WHERE required_course_id IS NOT NULL
-          `,); } catch { } }
+          `,); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     dbRunSafe(db, sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v3_living_tn2627_clear_copy_ai_2026_12_23', ${now})`,
-    ); } catch { } }
+    ); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function runShowroomV31CatalogMigration(db: unknown): void { if (!db || typeof db !== "object") return;
   if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return; try { dbRunSafe(db,
       sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,);
@@ -376,7 +377,7 @@ export function runShowroomV31CatalogMigration(db: unknown): void { if (!db || t
               AND target_segment IN ('vact_20', 'hsca_10_10')
           `,); } }
     dbRunSafe(db, sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v31_ddgvt_only_preview_combo_2026_12_23', ${now})`,
-    ); } catch { } }
+    ); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function runShowroomV32CatalogMigration(db: unknown): void { if (!db || typeof db !== "object") return;
   if (!tableExistsSafe(db, "courses") || !tableExistsSafe(db, "product_bundles")) return; try { dbRunSafe(db,
       sql`CREATE TABLE IF NOT EXISTS ux_round2_migrations (flag_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,);
@@ -393,4 +394,4 @@ export function runShowroomV32CatalogMigration(db: unknown): void { if (!db || t
           dbRunSafe(db, sql`UPDATE library_exams SET title = ${clean} WHERE id = ${row.id}`); } } }
     dbRunSafe(db,
       sql`INSERT OR REPLACE INTO ux_round2_migrations (flag_key, applied_at) VALUES ('showroom_v32_modal_preview_review_logo_2026_12_24', ${Date.now()})`,);
-  } catch { } }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); } }

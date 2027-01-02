@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"; import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path"; import { sql, type SQL } from "drizzle-orm"; import * as schema from "../schema";
 export const APPROVED_BANK_MIN_AUDIT_COUNT = 2; export function approvedBankQuestionWhereSql(): SQL {
@@ -8,7 +9,7 @@ const auditColCheckedDbs = new WeakMap<object, boolean>(); export function hasBa
   if (!db || typeof db !== "object") return false; const cached = auditColCheckedDbs.get(db); if (cached !== undefined) return cached; try {
     const d = db as { all?: <T>(q: ReturnType<typeof sql>) => T[] }; if (typeof d.all === "function") {
       const cols = d.all<{ name?: string }>(sql`PRAGMA table_info(bank_questions)`) ?? []; const has = cols.some((c) => c.name === "audit_count");
-      auditColCheckedDbs.set(db, has); return has; } } catch {}
+      auditColCheckedDbs.set(db, has); return has; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return false; }
 const tierColsEnsuredDbs = new WeakSet<object>(); export function ensureBankAuditTierColumnsW7Db(db: unknown): void { if (!db || typeof db !== "object") return;
   if (tierColsEnsuredDbs.has(db)) return; tierColsEnsuredDbs.add(db);
@@ -16,8 +17,8 @@ const tierColsEnsuredDbs = new WeakSet<object>(); export function ensureBankAudi
   if (typeof d.all !== "function" || typeof d.run !== "function") return; try { const hasTbl = d.all<{ name: string }>(
       sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bank_questions' LIMIT 1`,)[0]; if (!hasTbl) return;
     const cols = new Set((d.all<{ name: string }>(sql`PRAGMA table_info(bank_questions)`) ?? []).map((c) => c.name)); if (!cols.has("tier_code")) {
-      try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_code TEXT`); } catch {} }
-    if (!cols.has("tier_meta_json")) { try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_meta_json TEXT`); } catch {} } } catch {} }
+      try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_code TEXT`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+    if (!cols.has("tier_meta_json")) { try { d.run(sql`ALTER TABLE bank_questions ADD COLUMN tier_meta_json TEXT`); } catch (_errV605) { recordHandledCatchV605(_errV605); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export function countCanonicalApprovedBankQuestionsDb(db: unknown): number { const d = db as { all?: <T>(q: ReturnType<typeof sql>) => T[] };
   if (typeof d?.all !== "function") return 0; try { const hasTbl = d.all<{ name: string }>(
       sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bank_questions' LIMIT 1`,)[0]; if (!hasTbl) return 0;
@@ -29,7 +30,7 @@ export function countCanonicalApprovedBankQuestionsDb(db: unknown): number { con
 const ALLOWED_CANONICAL_HOSTS = new Set<string>(["hocgihocdi.online", "www.hocgihocdi.online"]);
 export function resolveSafeCanonicalOriginV104(req: Request): string { const configuredBase = (process.env.PUBLIC_BASE_URL ?? "").trim(); if (configuredBase) {
     try { const parsed = new URL(configuredBase); if (ALLOWED_CANONICAL_HOSTS.has(parsed.hostname.toLowerCase())) { return "https://hocgihocdi.online";
-      } } catch {} }
+      } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (process.env.NODE_ENV !== "production" && !req.headers.get("x-forwarded-host")) {
     const rawHost = (req.headers.get("host") ?? "").split(",")[0]?.trim().toLowerCase() ?? ""; if (/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(rawHost)) {
       return `http://${rawHost}`;
@@ -41,7 +42,7 @@ const ENVELOPE_PREFIX = "enc:v104:aes256gcm:"; function resolveExternalEncryptio
     return createHash("sha256").update(envKey, "utf8").digest(); }
   const candidates = [process.env.MEDIA_SECRET_FILE ?? "", "/app/.media-secret", "/srv/hoc-toan/.media-secret", join(process.cwd(), ".media-secret"),
   ].filter(Boolean); for (const p of candidates) { try { if (existsSync(p)) { const raw = readFileSync(p, "utf8").trim(); if (raw.length >= 16) {
-          return createHash("sha256").update(raw, "utf8").digest(); } } } catch {} }
+          return createHash("sha256").update(raw, "utf8").digest(); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return null; }
 export function encryptConfigEnvelopeV104(plainJson: string): string { const key = resolveExternalEncryptionKey32(); if (!key) return plainJson;
   const iv = randomBytes(12); const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -192,7 +193,7 @@ export function auditAndRemediatePostExposureW1Db(rawSqlite: RawSqliteW1, opts?:
           if (hasTbl("course_enrollments") && hasTbl("students")) { const email = String(o.learner_email ?? "").trim().toLowerCase(); const stu = email
               ? rawSqlite.query(`SELECT id FROM students WHERE lower(email) = ? LIMIT 1`).all(email)[0]
               : undefined; const stuId = Number(stu?.id ?? 0); if (stuId > 0) { const enrs = rawSqlite
-                .query(`SELECT * FROM course_enrollments WHERE student_id = ? AND course_id = ?`) .all(stuId, Number(o.course_id)); for (const enr of enrs) {
+                .query(`SELECT ${selectColsV605(rawSqlite, "course_enrollments")} FROM course_enrollments WHERE student_id = ? AND course_id = ?`) .all(stuId, Number(o.course_id)); for (const enr of enrs) {
                 rawSqlite .query(`INSERT INTO w1_quarantined_enrollments_backup
                       (enrollment_id, student_id, course_id, activation_code_id, enrolled_tier, paid_amount_vnd, order_code, quarantined_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,) .run(Number(enr.id), stuId, Number(o.course_id), enr.activation_code_id ?? null,

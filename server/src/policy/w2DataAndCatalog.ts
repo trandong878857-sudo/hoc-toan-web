@@ -1,3 +1,4 @@
+import { selectColsV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { memoizeByDbGenV60 } from "../systemTurboKernelV60";
 import { sql } from "drizzle-orm"; import { CANONICAL_EXAM_TYPE_LABEL_BY_GROUP, canonicalExamTypeGroup, inferLegacyExamGroupFromTitleForRemediation,
   type CanonicalExamTypeGroup, } from "../uxExperienceRound2Service";
@@ -27,7 +28,7 @@ export function syncOwnerBankConfigUnifiedDb(db: unknown, patch: { bankBin?: str
                    bank_account_holder = ${cleanHolder !== undefined ? cleanHolder : cur.bank_account_holder},
                    updated_at = ${now}
              WHERE id = 1
-          `,); } } catch {} }
+          `,); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (hasTable(db, "teacher_payment_instructions") && (hasBin || hasName || hasAcc || hasHolder || hasInstr)) { try { const curT = dbAll<{ bank_bin: string;
         bank_name: string; bank_account_number: string; bank_account_holder: string; payment_instructions: string; }>(db,
         sql`SELECT bank_bin, bank_name, bank_account_number, bank_account_holder, payment_instructions FROM teacher_payment_instructions WHERE teacher_id = 0 LIMIT 1`,
@@ -48,7 +49,7 @@ export function syncOwnerBankConfigUnifiedDb(db: unknown, patch: { bankBin?: str
             bank_account_number = excluded.bank_account_number,
             bank_account_holder = excluded.bank_account_holder,
             updated_at = excluded.updated_at
-        `,); } catch {} } }
+        `,); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
 export type CanonicalFeedbackCategoryFilter = | "all" | "wrong_answer" | "tex_display" | "video_issue" | "feature_idea" | "other";
 export function normalizeFeedbackCategoryFilterV104(rawCategory: string | undefined | null): { canonicalCategory: CanonicalFeedbackCategoryFilter;
   keywordMatcher: ((row: { category: string; targetKind: string; message: string }) => boolean) | null; } {
@@ -84,7 +85,7 @@ function resolveCanonicalCourseContentCountsUncachedV60(db: unknown, course: { i
         const meta = dbAll<{ product_kind: string; target_segment: string; grade: string }>(db,
           sql`SELECT COALESCE(product_kind, '') AS product_kind, COALESCE(target_segment, '') AS target_segment, COALESCE(grade, '') AS grade FROM courses WHERE id = ${cid} LIMIT 1`,
         )[0]; if (meta) { if (!productKind) productKind = meta.product_kind; if (!targetSegment) targetSegment = meta.target_segment;
-          if (!gradeStr) gradeStr = meta.grade; } } } catch {} }
+          if (!gradeStr) gradeStr = meta.grade; } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   let origCnt = 0; let twinCnt = 0; let examQuestionCnt = 0; if (hasTable(db, "course_exam_items")) { const slotRows = dbAll<{ variant_role: string;
       cnt: number; }>(db, sql`SELECT variant_role, COUNT(*) AS cnt FROM course_exam_items WHERE course_id = ${cid} GROUP BY variant_role`,);
     origCnt = Number(slotRows.find((r) => r.variant_role === "original")?.cnt ?? 0);
@@ -154,7 +155,7 @@ export function loadSynthesizedCourseLessonsWhenLegacyEmptyDb(db: unknown, cours
     const cols = dbAll<{ name: string }>(db, sql`PRAGMA table_info(courses)`).map((c) => c.name);
     if (cols.includes("product_kind") && cols.includes("target_segment")) { const meta = dbAll<{ product_kind?: string; target_segment?: string }>(db,
         sql`SELECT product_kind, target_segment FROM courses WHERE id = ${cid} LIMIT 1`,)[0]; productKind = String(meta?.product_kind ?? "");
-      targetSegment = String(meta?.target_segment ?? ""); } } catch {}
+      targetSegment = String(meta?.target_segment ?? ""); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   if (productKind === "course_2tier" || targetSegment.startsWith("sgk_")) { const gradeNum = inferSgkGradeNumber(targetSegment, course.grade);
     if (gradeNum && hasTable(db, "lesson_study_assets")) { const assets = dbAll<{ id: number; display_title: string; lesson_title: string;
         chapter_title: string; summary: string; duration_sec: number; video_url: string; video_drive_url: string; }>(db, sql`
@@ -310,7 +311,7 @@ export function remediateWave2DataDb(rawSqlite: RawSqliteW2, opts?: { dryRun?: b
     const cCols = rawSqlite.query(`PRAGMA table_info(courses)`).all().map((c) => String(c.name)); if (cCols.includes("storefront_shelf")) {
       const activeShowroomCount = Number(rawSqlite
           .query(`SELECT COUNT(*) AS c FROM courses WHERE owner_id = 0 AND storefront_shelf != 'none' AND status = 'published'`) .all()[0]?.c ?? 0,);
-      if (activeShowroomCount >= 4) { const legacyCandidates = rawSqlite .query(`SELECT * FROM courses
+      if (activeShowroomCount >= 4) { const legacyCandidates = rawSqlite .query(`SELECT ${selectColsV605(rawSqlite, "courses")} FROM courses
               WHERE owner_id = 0
                 AND (
                   (status = 'published' AND COALESCE(storefront_shelf, 'none') = 'none')
